@@ -173,12 +173,16 @@ const SENSITIVE_SEPARATOR = new RegExp(
 );
 const ADDRESS_IN_TEXT = /(?:https?|wss?):\/\/[^\s"'<>)]+/gi;
 
-/** Values that are sensitive under any name: Bearer and Basic values, JWTs and mail addresses, also encoded. */
+/**
+ * Values that are sensitive under any name: Bearer and Basic values, JWTs and mail addresses, also encoded. A mail address
+ * is looked for from the start of a word only, together with the ones joined to it (`a@b.ch%2Cc@d.ch`), so a long word
+ * is read once and not from each of its letters.
+ */
 const redactValues = (text: string): string =>
   text
     .replace(/\b(Bearer|Basic)(?:\s|%20|\+)+[A-Za-z0-9._~+/=%-]+/gi, `$1 ${REMOVED}`)
     .replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)?/g, REMOVED)
-    .replace(/[\w.%+-]+(?:@|%40)[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}/gi, REMOVED);
+    .replace(/(?<![\w.%+-])(?:[\w.%+-]+(?:@|%40)[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,})+/gi, REMOVED);
 
 /** The address without user, password, fragment and the values that may carry a secret. */
 export function redactUrl(raw: string): string {
@@ -209,6 +213,15 @@ export function redactText(text: string): string {
         : address,
   );
   return redactValues(`${clean}${first ? REMOVED : ''}`);
+}
+
+/** The line of a request no route of the guard saw when its test ended. */
+export function unroutedFields(run: Pick<EnvironmentRun, 'name' | 'origin' | 'allowed'>, method: string, url: string) {
+  const sent = { source: 'browser', method, url } as const;
+  // a page closed while it loads; had the request left the browser, the refusing proxy would have reported it
+  return refusal(run, method, url) === null
+    ? ({ ...sent, outcome: 'aborted', reason: 'the page closed before the guard sent it' } as const)
+    : ({ ...sent, outcome: 'unchecked', reason: "the browser sent it without the guard's route" } as const);
 }
 
 /** The attachment that carries the log of one test from `environment-guard.ts` to the reporter. */
@@ -280,7 +293,11 @@ export interface EnvironmentRun {
   readonly specs: readonly string[];
   readonly allowed: readonly AllowedRequest[];
   readonly outputDir: string;
+  /** How long a request may stay without a sign of an answer. */
+  readonly timeoutMs: number;
 }
+
+const TIMEOUT_MS = 30_000;
 
 /** The run named by E2E_RUN_ENVIRONMENT; a missing or unknown name stops it before anything is sent. */
 export function resolveEnvironmentRun(env: NodeJS.ProcessEnv): EnvironmentRun {
@@ -296,6 +313,7 @@ export function resolveEnvironmentRun(env: NodeJS.ProcessEnv): EnvironmentRun {
       specs: [...entries].filter(([, places]) => places[name]).map(([spec]) => spec),
       allowed: loadAllowedRequests(),
       outputDir: join(WEB_DIR, 'environment-results', name),
+      timeoutMs: TIMEOUT_MS,
     };
   }
   if (name === '' || name === 'ci' || !testConfig)
@@ -311,7 +329,7 @@ export function resolveEnvironmentRun(env: NodeJS.ProcessEnv): EnvironmentRun {
  * proves the run mode against a local server: a loopback origin only, and `allowed` is the versioned list when absent.
  */
 function testOnlyRun(name: string, config: unknown): EnvironmentRun {
-  const { origin, specsDir, specs, outputDir, allowed } = config as Partial<EnvironmentRun>;
+  const { origin, specsDir, specs, outputDir, allowed, timeoutMs } = config as Partial<EnvironmentRun>;
   const errors = allowed === undefined ? [] : allowedListErrors(allowed);
   if (!/^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(origin ?? '')) errors.push('origin must be a loopback origin');
   if (!isAbsolute(specsDir ?? '') || !existsSync(specsDir!)) errors.push('specsDir must be an existing directory');
@@ -325,5 +343,6 @@ function testOnlyRun(name: string, config: unknown): EnvironmentRun {
     specs: specs!,
     outputDir: outputDir!,
     allowed: allowed ?? loadAllowedRequests(),
+    timeoutMs: timeoutMs ?? TIMEOUT_MS,
   };
 }

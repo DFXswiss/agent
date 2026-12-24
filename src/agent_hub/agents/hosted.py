@@ -39,9 +39,9 @@ makes by hand; what is new here:
   as it is and derive nothing themselves, so a suspended session is never shown as starting (2026-12-04: the page said
   "Orchestrator wird gestartet" for two days while the session was paused for model quota). `orchestrators` names it
   once more while its task is not closed, for the web client of ADR-432 section 7 during a rollout.
-- **`newest_main`** and **`newest_main_device`**: the Telegram channel runs in the newest main session of the user's
-  hosted orchestrator - the row of `view` (`orchestrator`) - on its device (`agent_hub.telegram`, the
-  device request `telegram.link`).
+- **`channel`** and **`newest_main_device`**: the Telegram channel runs in the newest main session of the user's
+  hosted orchestrator - the row of `view` (`orchestrator`) - that has a device, on that device (`agent_hub.telegram`,
+  the device request `telegram.link`); **`newest_main`** is that row's newest main session, with a device or not yet.
 """
 
 from __future__ import annotations
@@ -95,6 +95,12 @@ _NEWEST_MAIN_SQL = (
 )
 """`newest_main`: the session and device of the row of `view` (`_view_sql`), built from the same parts, without the
 columns only `status` judges."""
+_CHANNEL_SQL = (
+    f"SELECT s.id, s.device_id{_HOSTED} LEFT JOIN LATERAL (SELECT s.id, s.device_id FROM hub.session s"
+    " WHERE s.task_id = t.id AND s.depth = 0 AND s.device_id IS NOT NULL ORDER BY s.created_at DESC, s.id DESC LIMIT 1)"
+    f" s ON true{_THE_ONE}"
+)
+"""`channel`: as `_NEWEST_MAIN_SQL`, of the main sessions that have a device."""
 
 
 def _view_sql() -> str:
@@ -161,14 +167,23 @@ def mark(connection: Connection, user: UUID, task_id: UUID, now: datetime) -> No
 def newest_main(connection: Connection, user: UUID) -> tuple[UUID, UUID | None] | None:
     """`(session, device)` of the newest main session of the user's hosted orchestrator (the row of `view`, which
     `GET /v1/me/orchestrator` names as `orchestrator`, `THE_ONE_ORDER`; the device None before the session has one),
-    None without a hosted orchestrator or without a main session. The Telegram channel runs in
-    that session (its status, `agent_hub.telegram`). It reads only the session and its device (`_NEWEST_MAIN_SQL`, the
-    same parts as `_view_sql`), since every status report of a device asks it."""
+    None without a hosted orchestrator or without a main session. It reads only the session and its device
+    (`_NEWEST_MAIN_SQL`, the same parts as `_view_sql`)."""
     row = connection.execute(_NEWEST_MAIN_SQL, (user,)).fetchone()
     if row is None:
         return None
     session_id, device = row
     return None if session_id is None else (cast(UUID, session_id), cast(UUID | None, device))
+
+
+def channel(connection: Connection, user: UUID) -> tuple[UUID, UUID] | None:
+    """`(session, device)` the user's Telegram channel runs in (`agent_hub.telegram`, asked by every status report of a
+    device): the newest main session of the user's hosted orchestrator that has a device, None without one. While a new
+    main session waits for its device, or fails before it gets one, the device of the one before keeps the bot: it tells
+    the chat that its messages are kept (ADR-706 section 4), where with no device serving nobody would answer and
+    Telegram drops them after 24 hours. The new session's device takes the channel over as soon as it has one."""
+    row = connection.execute(_CHANNEL_SQL, (user,)).fetchone()
+    return None if row is None or row[0] is None else (cast(UUID, row[0]), cast(UUID, row[1]))
 
 
 _CONNECTED = (
@@ -189,9 +204,9 @@ def connected(connection: Connection, session_id: UUID, user: UUID) -> bool:
 
 
 def newest_main_device(connection: Connection, user: UUID) -> UUID | None:
-    """The device of `newest_main`, None without one: the Telegram channel runs there (also the link request
+    """The device of `channel`, None without one: the Telegram channel runs there (also the link request
     `telegram.link`, `agent_hub.requests.store`)."""
-    found = newest_main(connection, user)
+    found = channel(connection, user)
     return None if found is None else found[1]
 
 

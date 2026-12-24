@@ -287,7 +287,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
     - the filter "Responsible person" (default "All") of the calm filter bar on both pages, the choice in the address (`?person=`), its counts the hub's for that person (ADR-1516 section 6)
   - Chart: the open pull requests over time at the top of the landing page, below the heading (ADR-1516 section 8), the page's one exception to the calm pages (C6, C14; ADR-796 section 10); it follows the filter "Responsible person" through the address
   - One page: while the feature `pulls_one_page` is on, `/o/:org/pulls` is the one complete page of the pull requests instead (ADR-1516 section 9, ADR-796 section 11, `OnePullsPage.tsx`), a page that shows everything (`data-calm-page="full-list"`)
-    - top to bottom: the heading; the filter "Responsible person" of the whole page, its choices with each person's open and old pull requests (`#people`) and one sentence what it filters; the chart; the chosen workgroup (`?wg=`, the default without it) with its tabs and the hub's five figures, each filtering the list in place
+    - top to bottom: the heading; the filter "Responsible person" of the whole page, while no person is chosen each person's open and old pull requests (`#people`), and one sentence what it filters; the chart; the chosen workgroup (`?wg=`, the default without it) with its tabs and the hub's five figures, each filtering the list in place
     - then every repository of the setting with "Open on GitHub, repositories of the setting" and one sentence why it may differ from the workgroup's "Open, linked to tasks"
     - then "Every open pull request" (`#open`, ADR-1516 section 10, contracts/changes/PULLS-EVERY-OPEN.md, `EveryOpenPull.tsx`): the hub's list of every open pull request of the setting's repositories (`GET /v1/orgs/{org}/pulls/open-all`), the feature pull requests and below them the release pull requests, each list with the hub's total
     - each row: repository and number (a link to the pull request on GitHub), title, author, responsible task and person or "No task", age, last change, the state in plain words, what blocks it and who acts next
@@ -3214,10 +3214,16 @@ creator is the one the hub names for the task (the session that captured it with
 its first `task.meta` written by a person or an agent): a creator's session the user reads (the asking session,
 labelled "Session that asked a person", or an orchestrator, labelled "Orchestrator") is itself a node and the tasks it created hang below it; otherwise the agent or the person is a node at
 the top, named as everywhere (§7.1, ADR-073: "Agent of <name>", "Name not known yet", the ID never as the main line), or "Creator not recorded".
-Each session shows exactly its short ID (the first two groups
-of the ID), its model (the name in a badge whose colour follows the model family – colour and name, never colour
-alone), its start time (§12.4) and how many sessions or tasks it started; a task's main session also its title (a link
-to the task) and the pin.
+In a cycle of creators (tasks that created each other) each orchestrator no top node reaches heads a card of its own
+tasks, every session a node once.
+Each session shows exactly its model (the name as a plain word, wrapping; the family stays a data attribute), its start
+time (§12.4, the shared `TimeLabel`: the exact time behind its button, by keyboard and touch) and, in a read the hub did
+not cut, how many sessions or tasks it started; a task's main session also its title (a link to the task) and, in the
+row's menu, the pin ("Pin" / "Remove the pin") and its session page.
+The page shows no ID, not even in a tooltip (§12.3c C7, C9): a subagent's row, and a creator's session at the top while
+its task is listed (the hub names `creator.session` apart from the capped `sessions`), link to the session page, which
+shows it; a creator's session without that link (the read does not say its organization) and a person or agent without
+a known name keep their ID behind the copy control of `NameWithId`.
 The header names the time of the data and the number of sessions, in total and per model.
 Structure only: no prompt, answer, brief or tool call.
 
@@ -3230,13 +3236,47 @@ holds in every browser; the top nodes follow the best placed task each holds, al
 The page shows
 the read as it is, with the hub's figures of the head (`totals`, also over sessions a cut answer leaves out; owner rule
 2026-12-10: no live session is merged into the tree, nothing is counted in the browser).
-Live: a session the read does
-not show that reached the browser after the read was sent (a new session, also of a task created since) or a changed
-model of a shown one reads the tree again at most once per window of the
-monitoring overview after the last read (§9.1, `RELOAD_MS`, 15 seconds), also after a read that failed.
+Live, by one rule for the first read and every later one (`readAgain` of `core/sessions/starts.ts`): each attempt takes
+a snapshot of the browser's store as it is sent (the sessions with their models, the version of each attention record
+including its state); the page reads again for what the store holds now that was not in that snapshot in that form and
+that the shown tree does not show (a session, also of a task created since, a changed model, a record of a listed
+task), and once after a failed attempt; a second failure in a row ends the retries until a new change, a new connection
+round or "Reload".
+It reads at most once per window of the monitoring overview after the last attempt (§9.1, `RELOAD_MS`, 15 seconds);
+starting any read ("Reload", a new connection round, a pin) cancels that timer, which only the attempt that ended last
+sets again.
+What the person may no longer read is not shown: the page starts anew for another organization (keyed by it); a read or
+the live channel of the organization ended by a final refusal (the channel's `FATAL_CODES` but `session_expired`, after
+which the person signs in again on the page) drops the tree for the neutral page.
+The page watches two sets of workgroups of the verified organization state, kept apart: those the person reads (the hub
+lists tasks only by this access) and those released to support (through which the hub may name a creator's session);
+a workgroup lost from either set drops the tree at once and reads again, also while it stays in the other set, and one
+gained in either set reads again and keeps the tree; an answer still on its way then writes nothing, not even its task
+rows into the shared store.
+The first arrival of that state is checked once: the tree on the page and an answer sent before it that lists a task of
+a workgroup the person does not read (a release does not count) drop the tree and read again; a later answer is not
+checked (the hub may know a newer grant).
+Any other failure keeps the last tree with the note of the failure.
 The rows are a windowed list
 `starts.tree` (100 rows at first, 50 per move, at most 200), indented by depth up to four levels (deeper rows name their
 level).
+Below a creator at the top (a person, an agent, an orchestrator or asking session, or "Creator not recorded") its tasks stand in up to four groups, in this order: "Waiting", "Running", "No agent", "Finished".
+A group without a task is not shown, and within a group the read's order stays (pinned first, the newest pin first and a repeated pin keeping its time, then the newest activity), so a pinned task stands first in its group (in the card's one list while the card is ungrouped).
+The card at the top that holds it comes first - its creator's card, or, for a creator inside another task's tree, that tree.
+The hub names each task's group in the read (`group` of `start_task`, 03-api.md §4.6) from the `work_state` of its attention record: waiting for merge and waiting are "Waiting", working is "Running", no agent is "No agent" (also a paused or stuck task and one with a result: the words of the row's ring), finished is "Finished".
+The ring and word of a task's row come from the same read (the `attention` of its `task_row`), never from a record another page left in the browser's store, and the read's records are not put into that store.
+While a task of a creator has no group (no record, or a state the hub does not group, also from an older hub that sends none), that creator's tasks stand ungrouped as one list: no task is shown in a group it may not belong to.
+Every main session stays a row: a task with several main sessions has each of them in its group.
+The subagents below a task, and the tasks an orchestrator inside the tree created, stay in their tree as before.
+A group is a row of the same windowed list with the shared toggle of a list row (`DisclosureTrigger` of `ui/calm/Disclosure.tsx`): its label at the card's content edge, its count in the quiet mono style and the chevron after it, one button of at least 44 px with `aria-expanded`, a thin divider between two groups.
+It has no `aria-controls`: the windowed list has no container per group, and a closed group renders no row it could name.
+Open at first: the person's own card (without one the first card), in a card "Waiting" and "Running" (with neither, its first group); "No agent", "Finished" and what a session started are closed.
+What the person opens or closes holds by the row's key over every new read of the tree.
+The figures of a card are the hub's (`creators` of the read): the distinct tasks of the creator, never its main sessions, and its tasks per group; the browser counts none of them.
+While a card is open its head reads "started 15 tasks" and each group row carries its count; while it is closed its head reads "started 15 tasks · 5 waiting · 2 running", a part with zero left out; a line breaks only after a separator, never before one.
+A cut read (`more` or `sessions_cut`) and an older hub send no figures, and the page then shows none; a card whose tasks have no group shows only how many tasks it started.
+An `attention` frame of a listed task whose record the read does not show in that version reads the tree again by the same rule, so group, ring and figures change together; every new connection round of the live channel reads it again (`useLiveReload`), as missed frames are not replayed.
+On a phone a task's row is its title line with the row menu at its right end, then one or two lines of facts.
 The tree of one task is its tab "Sessions" (§5.3, the same view at the scope of the task); a task's title links
 to the task.
 View type of the UI health report: `starts`.
@@ -5846,7 +5886,16 @@ Its part is `web/src/ui/screens/topic-settings/BoardsSection.tsx` and its reads 
   The hub refuses a stale version with `409 version_conflict`, and a write at an archived board's own version with `409 conflict` (`archived`), said in words of its own.
   The dialog says calmly that nothing was saved, with "Reload", which closes it and reads the section again; nothing is overwritten.
   A change repeated after its first `PUT` got no answer is refused for its version as well; the dialog then says that the earlier save may have arrived or the board was changed meanwhile, with "Reload", never that nothing was saved.
-  When the row is stored and the names fail, the line says that the columns (or the board's settings) are saved and their names (or its name) are not, and the dialog closes, so no later save of it sends the version it read before.
+  When the columns are stored and their names fail, the line says that the columns are saved and their names are not, and the dialog closes, so no later save of it sends the version it read before.
+  When the settings of "Name and mode" are stored and the name fails, the dialog says that the settings are saved and the name is not and keeps the typed name: it holds the board as the hub answered it, so saving again writes only the name, and a later change of the settings is sent at the version the hub answered.
+  Closed then, the dialog reads the section again; a name refused there as not readable in this browser is said with the settings saved as well.
+  A save that sends nothing while an earlier change of the dialog got no answer says that the earlier save may have arrived, with "Reload", never that the board is saved.
+  A name, column names and quick filters are written over the newest profile read at the save: a name or quick filters the newest profile already holds are not sealed again, so a write whose answer was lost is sealed once.
+  Only the column names and quick filters changed in the dialog replace the newest ones, so another writer's since the dialog opened stay; quick filters of both that would pass ten are refused as a board changed meanwhile.
+  A save of the columns that changed no column name neither reads nor seals the profile.
+  "Name and mode" and the quick filters close without a notice when there is nothing to write; the columns' dialog sends its `PUT` with every save and says the columns saved.
+  The column names and quick filters a dialog offers follow the profile as it opened, the same its save writes over.
+  A name is counted in characters (code points), as the contract of `board.profile` counts them.
   While a save of "Name and mode" runs, its name, mode, swimlanes and unit take no change.
 - **The reads.**
   The topic's boards (`GET /v1/orgs/{org}/topics/{topic}/boards`, one request) and every `board.profile` of the organization read to the start, at every visit once the view's own read answered and after every write, with a read of their own: a failed read is said in the section with "Reload" and the rest of the view stays; nothing is read after the view is left.

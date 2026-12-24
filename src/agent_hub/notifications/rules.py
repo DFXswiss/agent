@@ -77,6 +77,10 @@ A `notification` row is content-free: recipient, kind, org, workgroup, task, a r
   job's transaction of that organization and sent after its commit (also as a push notification).
 - `message.direct` (`direct_message_rule`, ADR-1050 C5): to the recipient person of a new direct message, inside the
   transaction that stores it (`agent_hub.directmessages.store`); `ref` = `<sender person>:<message>`.
+- `deploy.attention` (`write_deploy`, ADR-849 section 7): to each person asked for an open deploy request who reads
+  the target's workgroup, once per request and person (`agent_hub.deploy.attention`), `ref` =
+  `deploy:<target>:<request ID>`, no task; written in the transaction that inserts the person's attention record and
+  sent after its commit (also as a push notification).
 - `rotation.required` is no longer created (KOR-34, ADR-058 section 3: owed rotations run silently in the admins'
   browsers, 06-web.md section 11 job 4); the kind stays valid so that existing rows still list and render.
 
@@ -224,6 +228,17 @@ def milestone_rule(
     (`agent_hub.milestones.service.record`) writes it once per recorded transition, `ref` `<milestone>:<seq>`, no
     task."""
     return _write(connection, recipient, kind, at, org_id=org_id, wg_id=wg_id, ref=ref)
+
+
+DEPLOY_ATTENTION = "deploy.attention"
+
+
+def write_deploy(
+    connection: Connection, recipient: UUID, at: datetime, *, org_id: UUID, wg_id: UUID, ref: str
+) -> list[Notification]:
+    """One `deploy.attention` row (ADR-849 section 7): the caller (`agent_hub.deploy.attention`) writes it once per
+    request and person, `ref` `deploy:<target>:<request ID>`, no task."""
+    return _write(connection, recipient, DEPLOY_ATTENTION, at, org_id=org_id, wg_id=wg_id, ref=ref)
 
 
 def _wg_reader(connection: Connection, wg_id: UUID, user_id: UUID) -> bool:

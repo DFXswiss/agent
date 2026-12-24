@@ -44,7 +44,7 @@ import asyncio
 import re
 import time
 from collections.abc import Callable, Mapping
-from typing import Any, TypeVar
+from typing import Any, ClassVar, TypeVar
 
 from agent_hub.dfx_app.provider import Answer, DfxAppError, DfxAppProvider, RoleView
 from agent_hub.github_budgets.hub_meter import GRAPHQL
@@ -97,6 +97,10 @@ def _mapped(error: DfxAppError) -> GitHubAppError:
 
 class ReaderApp(GitHubApp):
     """The reader's client over the provider's role `reader` (module docstring). It holds no key and no token."""
+
+    concurrent_reads: ClassVar[bool] = False
+    """The provider's calls are synchronous on the reader's loop (module docstring): requests never run beside each
+    other here, so the facts of auto-merge are built one at a time (`agent_hub.automerge.hubfacts.at_once`)."""
 
     def __init__(self, provider: DfxAppProvider, *, clock: Callable[[], float] = time.time) -> None:
         # GitHubApp.__init__ is not called: this client holds no credentials and mints nothing itself

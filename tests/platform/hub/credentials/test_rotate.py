@@ -146,8 +146,8 @@ def test_a_rotation_carries_a_primary_record_of_every_kind(desk: Desk) -> None:
         if kind == records.TELEGRAM_BOT:
             body["bot_id"] = BOT_ID
         if kind == records.KAS:
-            # while `org_kas` is on a user stores no `kas` record any more (`org_owned`, ADR-418 as amended on
-            # 2026-12-23); one stored before stays the user's and its rotation carries it
+            # while `org_kas` and `org_subscriptions` are on a user stores no `kas` record any more (`org_owned`,
+            # ADR-418 as amended on 2026-12-23); one stored before stays the user's and its rotation carries it
             _stored_before(desk, writer, record)
         else:
             assert writer.browser.put(f"/v1/me/credentials/{kind}", json=body).status_code == 200, kind

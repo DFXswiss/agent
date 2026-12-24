@@ -157,7 +157,10 @@ The chart
 
 Work VM start waits (owner, 2026-12-03): a work VM request that waited longer than 60 s in the device's capacity queue
 logs `runner.alert workvm_start_wait workvm_id=… queue_s=… held_back=… outcome=…` (what held it back last: `turn`,
-`cpu`, `memory`, `disk` or `slot`; `started`, or `timeout`, `cancelled`, `failed` when it ended without a VM) and writes the audit row `runner.alert` `{alert: "workvm_start_wait", value: <seconds>}`
+`cpu`, `memory`, `disk` or `slot`, or, for a start the hub admits, the reason the hub named last in `held_back` of its
+answer `waiting` (`turn`, `busy`, `disk`; its `refused` keeps the reason of the device's own check; ML-16,
+contracts/changes/ML-16-WORK-START-HELD-BACK.md), as in `runner.workvm start_phases` (13-work-vm.md);
+`started`, or `timeout`, `cancelled`, `failed` when it ended without a VM) and writes the audit row `runner.alert` `{alert: "workvm_start_wait", value: <seconds>}`
 with target the work VM; `agent-runner doctor` fails `workvm_queue` while a request has waited longer than 60 s, with
 `granted_s`, the time since the queue's last grant: the runner release's preflight lets a queue that granted within
 900 s pass as normal load (ADR-953).
@@ -427,6 +430,7 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
     An outcome of `agent_hub_github_mirror_deliveries_total` names at most `totals.NAMES_MAX` events or actions; every further one is counted under the name `other`.
     `agent-hub ghmirror totals` checks the totals against their rows (runbook `hub-operation.md`).
     Since ADR-2032 S4 the ties also name S4's three tables and the open reasons its three kinds (`check_run`, `status`, `workflow_run`).
+    Since the reviews of ADR-2032 S3b (#2258) the ties also name `gh_review` and the open reasons the kinds `pull_review` and `review_thread`.
 - Metric: `agent_ci_github_requests_total` (every GitHub request of the CI controller, by type of work, endpoint and the runner's outcome - `counted`, `not_modified`, `cached`, `fresh`, `coalesced`; one meter for all of the controller's clients and its whole life; the controller's textfile `agent_ci.prom`, ADR-2032 S0)
   - Type: counter
   - Labels: `type`, `endpoint`, `outcome`
@@ -442,6 +446,10 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   a line per reason of `agent_hub.webhooks.store.SKIP_REASONS`, a closed set, 0 without a skip; `hub.github_delivery_count` outcome `handoff_skipped`, hub migration `20261222181539_github_hook_kind`; hub textfile; no alert, it is the expected count of the stored `app` deliveries)
   - Type: counter
   - Labels: `reason`
+- Metric: `agent_hub_pull_facts_waiting` (open heads whose facts of auto-merge are older than their newest change, as the pull reader last measured them) / `agent_hub_pull_facts_wait_seconds` (how long the oldest of them waits) /
+  `agent_hub_pull_facts_lag_seconds` (seconds from a change of an open head to the build of its facts) / `agent_hub_pull_facts_late_total` (builds taken more than 120 s after the change); kept in the hub process, hub textfile, `agent_hub.pulls.metrics.Facts`
+  - Type: gauge / gauge / histogram / counter
+  - Labels: –
 - Metric: `agent_hub_device_start_failures` (sessions whose start failed on a device in the last 30 minutes, each once: sessions that ended `failed` with a start cause before they ever worked (one the runner reports, `delivery_failed` in the start chain included, or `stalled` when the hub's watchdog ended a start that hung),
   and sessions with a `workvm.request` on the device that failed `upstream_error`, the runner's answer to a failed clone, boot or resume of a work VM and to anything else that went wrong unexpectedly in the request - an executor exception, or a code outside the closed list that its pipeline replaces by `upstream_error` (`workvm_unavailable` does not count:
   nothing started, or a resume that failed while the volume was away or its instance could not be confirmed gone, kept stopped with its disk, which `agent-runner-vm-start-failed` reports),
@@ -908,6 +916,9 @@ The rules:
 - Rule: `agent-hub-pulls-read-failing` (warning, ADR-1316 P5)
   - Expression (sketch): `sum by (server) (increase(agent_hub_pulls_read_failures_total[15m])) > 5` - the failed reads of the hub's pull reader by code, in `agent_hub.prom`; the repository's `hub.core_repo.read_failure*` names GitHub's words
   - For: 15m
+- Rule: `agent-hub-pull-facts-late` (warning, the follow-up of #2576)
+  - Expression (sketch): `max by (server) (agent_hub_pull_facts_wait_seconds) > 120` - how long the oldest change of an open head waits for its facts of auto-merge, as the pull reader measures it at the start of a pass, at most every 30 seconds (the gauge stands still while it runs no pass), in `agent_hub.prom`; the log line `pulls.facts late` names the heads
+  - For: 0m
 - Rule: `agent-hub-database-growth` (warning, task 01a2699c)
   - Expression (sketch): `max by (server) (agent_hub_database_bytes - agent_hub_database_bytes offset 24h) > 2 GiB` - two samples of the hub's textfile 24 h apart; the expected rate and its basis: runbook `hub-storage.md` section 5
   - For: 60m

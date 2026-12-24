@@ -552,7 +552,11 @@ class Waiter:
     since: float = 0.0
     """Since when its place waits (the admission's clock): the queue is ordered by it."""
     reason: str | None = None
-    """What held it back at its last look (`_held_back`, or `turn`); None while nothing did."""
+    """What held it back at its last look (`_held_back`, or `turn`), or the reason the hub named last for its ticket
+    (`_hub_held`, ML-16); None while nothing did."""
+    hub_message: str | None = None
+    """The sentence of the hub's last `held_back` for its ticket (`_hub_held`), shown to the session while it waits;
+    None while the hub named none (a hub before ML-16), and again from its first answer that is no wait."""
     grant: dict[str, Any] | None = None
     yield_pool: bool = False
     """The hub's grant ordered the ready agent pool VMs to give their disk to this start (`GRANT_YIELD`, WORK-DISK.md);
@@ -601,6 +605,37 @@ def _outcome(error: BaseException) -> str:
     if isinstance(error, OperationFailed) and error.code == "timeout":
         return "timeout"
     return "cancelled" if isinstance(error, asyncio.CancelledError) else "failed"
+
+
+HUB_REASON = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+"""A reason of the hub's `held_back` as the contract gives it (`api/device-work-start.response.json`); another value
+is not written into a log line."""
+HUB_MESSAGE_MAX = 400
+"""The longest sentence of the hub's `held_back` (its contract)."""
+HUB_REFUSED = "refused"
+"""The hub's reason after this device's own physical check refused its grant: that check named why (`_held_back`)."""
+
+
+def _hub_held(waiter: Waiter, answer: str | Mapping[str, Any]) -> str:
+    """The state of the hub's answer to a work start poll (`Deps.start_request`: the state alone, or the answer with
+    its `held_back`, ML-16), with the hub's reason and sentence kept on `waiter`: the device passes on what the hub
+    says and judges nothing (rule E-76). An answer without `held_back` - a hub before ML-16, a poll before the
+    ticket's retry time - keeps what the hub said last. The hub's `refused` keeps the reason this device's own check
+    gave (`_held_back`): that check is what the hub names. Every other answer than a wait (a move, a grant, an end)
+    drops the sentence, which named the figures of a wait that is over; a poll the hub did not answer (`NO_ANSWER`)
+    keeps it. The reason stays: it is what held the start back last, which its `start_phases` line names."""
+    state = answer if isinstance(answer, str) else str(answer.get("state"))
+    if state not in ("waiting", NO_ANSWER):
+        waiter.hub_message = None
+        return state
+    held = None if isinstance(answer, str) else answer.get("held_back")
+    if isinstance(held, Mapping):
+        reason, message = held.get("reason"), held.get("message")
+        if isinstance(reason, str) and HUB_REASON.match(reason) and not (reason == HUB_REFUSED and waiter.reason):
+            waiter.reason = reason
+        if isinstance(message, str) and message.strip():
+            waiter.hub_message = message.strip()[:HUB_MESSAGE_MAX]
+    return state
 
 
 def _held_back(*, fits: bool, disk: bool, admit: Ticket | None) -> str:
@@ -742,8 +777,9 @@ class Deps:
     boundary_ok: Callable[[], Awaitable[bool]]
     free_memory_mib: Callable[[], Awaitable[int]]
     log: Callable[[str], None]
-    start_request: Callable[[Mapping[str, Any]], Awaitable[str]] | None
-    """Mandatory wiring. Only standalone harnesses without a hub pass None."""
+    start_request: Callable[[Mapping[str, Any]], Awaitable[str | Mapping[str, Any]]] | None
+    """Mandatory wiring. Only standalone harnesses without a hub pass None. It answers the state of the hub's answer,
+    or the answer itself where it names why the start waits (`held_back`, ML-16: `_hub_held`)."""
     emit: Callable[[Any, str, Mapping[str, Any]], Awaitable[None]] = field(default_factory=lambda: _no_emit)
     """Writes an event of the session (`Identity`, kind, body); default: none."""
     real_free_memory_mib: Callable[[], Awaitable[int]] | None = None
@@ -2047,7 +2083,8 @@ class WorkVms:
 
     def _measured(self, vm: WorkVm, phases: Mapping[str, float], held_back: str | None = None) -> None:
         """Count the phases of a VM start (`start_times`) and log them (`start_phases`; pooled: no clone) with what held
-        it back last in the queue (`held_back`: `turn`, `cpu`, `memory`, `disk`, `slot`; `none`). A start that waited
+        it back last in the queue (`held_back`: `turn`, `cpu`, `memory`, `disk`, `slot`, or the reason the hub named for
+        its ticket, `_hub_held`: `turn`, `busy`, `disk`, ...; `none`). A start that waited
         longer than `SLOW_QUEUE_SECONDS` raises the alarm (`_slow_start`)."""
         cold = "clone" in phases
         times = self.start_times
@@ -2116,7 +2153,7 @@ class WorkVms:
         try:
             while self.deps.now() < deadline:
                 self._withdrawn_meanwhile(waiter)
-                state = await send({**request, "action": action})
+                state = _hub_held(waiter, await send({**request, "action": action}))
                 self._withdrawn_meanwhile(waiter)
                 if state == NO_ANSWER:
                     # the hub did not answer this poll: the same ticket asks again, keeping its action and place
@@ -5327,7 +5364,9 @@ class WorkVms:
         position, message = self._queue_position(start), STARTING
         waiting = self._waiting_place(start)
         if start.ticket is not None and start.ticket in self.hub_calls:
-            message += " Waiting for central VM assignment."
+            # the hub's own sentence of why the start waits (ML-16, `_hub_held`); a hub before it names none
+            said = self.hub_calls[start.ticket].hub_message
+            message += f" {said}" if said else " Waiting for central VM assignment."
         elif waiting is not None:
             where = await self._device(session.org_id)
             estimate, count, window = self.deps.admission.estimate_s(WORK, waiting)

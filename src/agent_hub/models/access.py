@@ -1018,7 +1018,8 @@ NO_JIT = "SET LOCAL jit = off"
 """No JIT compilation for the rest of the decision's transaction (`counted`): the planner estimates a count after a
 reading as a fixed share of every order of the subscription, so with a long history its estimate passes
 `jit_above_cost` and compiling took 30-60 ms of a statement that runs in 0.1-6 ms (300,000 sessions), as
-`agent_hub.monitoring.capacity._no_jit` and `agent_hub.pulls.overview.NO_JIT` found for their reads."""
+`agent_hub.monitoring.capacity._no_jit` found for its reads and `agent_hub.pulls.read.NO_JIT` for the summary and the
+list of the pull requests (#2567)."""
 
 
 @dataclass(frozen=True)
@@ -1247,10 +1248,11 @@ class Facts:
     refuses it before any device is asked, ADR-1027 section 13)."""
     relay_record: bool = False
     """For a task pinned to a relayed family: its owner holds a usable record of the pinned kind, sealed to a central
-    executor (`relay.has_record`, the credential store's `has_usable`); False for every other session."""
+    executor (`relay.has_record`, the credential store's `has_usable`); False for every other session, and False
+    without a read once production logs bar the family (`_logs_bar`)."""
     relay_served: bool = False
     """For a task pinned to a relayed family: the central model relay serves the session now (`relay.deployed`); False
-    for every other session."""
+    for every other session, and False without a read once production logs bar the family (`_logs_bar`)."""
     urgency: str = "normal"
     """The urgency of the session's task (`hub.task.urgency`): the threshold of the hold by urgency (ADR-1148,
     `urgency.rule.THRESHOLDS`)."""
@@ -1437,7 +1439,9 @@ def facts_of(
     limited = (
         None if pinned is None else combinations.limit(pinned.program, depth=row[3], profile=row[21], continues=row[22])
     )
-    relayed = pinned if pinned is not None and pinned.relayed else None
+    logs = bool(row[17])
+    # a family production logs bar gets no access whatever its record and relay say (`_fixed`): neither is asked then
+    relayed = pinned if pinned is not None and pinned.relayed and not _barred(logs, pinned) else None
     return Facts(
         session=UUID(str(session_id)),
         org=row[0],
@@ -1459,7 +1463,7 @@ def facts_of(
         bound=bool(row[15]),
         # the time the order waits for, without the session's offset (`spread`): a time of the next try keeps to it
         waiting=None if row[16] is None else parse_time(row[16]) - offset(session_id),
-        logs=bool(row[17]),
+        logs=logs,
         pinned=pinned,
         unavailable=held.unavailable or limited,
         relay_record=relayed is not None and relay.has_record(connection, row[1], relayed, root_key),
@@ -1679,6 +1683,15 @@ _LATER = {None: 1, DEFERRED: 2, RATE_LIMITED: 3}
 (`_ranked_steps`); 0 is the record the session runs on, 4 one that is not free."""
 
 
+def _spent(held: Sequence[limits.Limit], reading: dict[str, Any] | None, now: datetime) -> bool:
+    """The record is used up - by a limit of its use or by its newest reading -, not only refusing the session's model:
+    what tells the two reasons apart in the decision log (`_ranked_steps`), as `candidates` does for the first
+    program."""
+    return any(limit.kind == limits.EXHAUSTED for limit in held) or (
+        reading is not None and quotas.subscription_state(reading["windows"], now) is not None
+    )
+
+
 def _ranked_steps(connection: Connection, facts: Facts, org: OrgRecords, reader: Reader | None) -> list[Step]:
     """The steps of the records of the pinned family an organization holds, when it holds a further one (ADR-1882), in
     the order `_program_order` takes them: the first free one is the choice.
@@ -1721,12 +1734,15 @@ def _ranked_steps(connection: Connection, facts: Facts, org: OrgRecords, reader:
         reading = readings.get(record)
         step = Step(REFUSED, why=TOKEN) if key in stale else _judged(facts, held, reading)
         reason, until = _RECORD_REASON.get(step.state, step.why), None if step.probe else step.until
+        if step.state == USED_UP and not _spent(held, reading, facts.now):
+            reason = REFUSES_MODEL
         if step.state == FREE:
-            deferred = [limit.until or facts.now for limit in held if limit.kind == limits.DEFERRED]
+            deferred = [limit.until for limit in held if limit.kind == limits.DEFERRED]
             tried = _on_probation(live[key])
             deferred += [tried] if tried is not None and tried > facts.now else []
             reason = RATE_LIMITED if key in limited else DEFERRED if deferred else None
-            until = limited[key] if key in limited else max(deferred, default=None)
+            # a deferral without an end names none, as the first program's log (`candidates`)
+            until = limited[key] if key in limited else max((end for end in deferred if end is not None), default=None)
         figures, read_at = _read_at(reading)
         free = product(figures, facts.now)
         place = 4 if step.state != FREE else 0 if key == keep and reason in KEPT else _LATER[reason]
@@ -2848,8 +2864,13 @@ def _logs_bar(facts: Facts) -> bool:
     provider families (`combinations.logs_permitted`; no pin: the walk's own rule, `walk` with `logs`): its pinned
     step is left out, fail closed (ADR-775 section 3 as amended on 2026-12-23). False for the second program's
     family `openai`: its sessions are treated exactly like the first program's."""
-    pinned = facts.pinned
-    return facts.logs and (pinned is None or not combinations.logs_permitted(pinned.family, pinned.kind))
+    return _barred(facts.logs, facts.pinned)
+
+
+def _barred(logs: bool, pinned: combinations.Combination | None) -> bool:
+    """The rule of `_logs_bar` on its two values, for `facts_of`, which applies it before it asks for the record and
+    the relay of a relayed family."""
+    return logs and (pinned is None or not combinations.logs_permitted(pinned.family, pinned.kind))
 
 
 def _walked(
@@ -3157,8 +3178,9 @@ TASKS = "SELECT DISTINCT task_id FROM hub.session WHERE id = ANY(%s) ORDER BY ta
 
 def lock_tasks(connection: Connection, sessions: Iterable[UUID]) -> None:
     """Lock the task rows of `sessions`, in the order of the task IDs: two callers never hold them in different
-    orders. A caller that writes audit rows for several sessions takes them all here first, before its first write
-    takes the lock of the audit chain (`decide_again`, `agent_hub.models.occasions.credential_sessions`)."""
+    orders. A caller that writes audit rows for several sessions takes them all here first, right after the lock of the
+    audit chain (`taskstate.lock_task` takes it before the first row; `decide_again`,
+    `agent_hub.models.occasions.credential_sessions`)."""
     for (task,) in connection.execute(TASKS, (sorted(set(sessions)),)).fetchall():
         lock_task(connection, task)
 

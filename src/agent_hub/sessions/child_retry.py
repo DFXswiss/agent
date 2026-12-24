@@ -20,13 +20,19 @@ like the attempt of a main session:
   attempt takes over its own combination (`hub.session_combination`) in the same transaction, so its access, device
   state and relay read it as they read the refused child (its operations are bounded by its `review` profile alone,
   like those of any review subagent, ADR-1882 as amended on 2026-12-23), and it goes only
-  to a device that announced that program's runtime, at its creation and in the sweep. A task that has read production
+  to a device that announced that program's runtime, at its creation and in the sweep - and while only a further
+  subscription of the organization is usable, only to one that opens it. Its access is judged again at that moment by
+  the rule of its request (`usable`, `agent_hub.agents.review_child.usable`): the attempt takes the combination found
+  now with the device feature it needs (`agent_hub.agents.combinations.Combination.needs`), and when none is usable it
+  falls back at once with that reason, `quota` or `credential` (`Plan.unusable`). A task that has read production
   logs meanwhile gets such an attempt like any other (ADR-775 section 3 as amended on 2026-12-23: the family of such a
   child, `openai`, is one of `agent_hub.agents.combinations.LOG_PROVIDERS` - the only family `hub.session_combination`
   admits). When no device
   of that program takes the attempt at its creation, it falls back instead (ADR-1882 amendment of 2026-12-23, reason
   `no_device`): the attempt is an ordinary child of the task on the base's `review2_model`, without the combination,
-  placed as any child's attempt, and the task keeps the fallback (`agent_hub.agents.review2_fallback`);
+  placed as any child's attempt, and the task keeps the fallback (`agent_hub.agents.review2_fallback`). So such an
+  attempt waits for a device only when its model is no base's preferred one any more, where no fallback model exists
+  (`_fallback`); the sweep then asks only which feature it needs (`needed`);
 - it is placed through the scheduler's candidates of the task (`agent_hub.scheduler.load.inputs`, judged for the task's
   model and program, and for the subagent setting as `agent_hub.operations.placement.device_for` judges a child): the
   first eligible device, the least strained first (`agent_hub.scheduler.core.room_key`, ADR-1284), with room for a
@@ -86,8 +92,8 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.agents import review2_fallback, review_child
-from agent_hub.agents.combinations import RUNTIME_FEATURES
+from agent_hub.agents import combinations, review2_fallback, review_child
+from agent_hub.agents.combinations import RUNTIME_FEATURES, Combination
 from agent_hub.crypto.ids import uuid7
 from agent_hub.device.features import (
     CAPACITY_MOVE,
@@ -97,6 +103,7 @@ from agent_hub.device.features import (
     other_announced,
     outdated_devices,
 )
+from agent_hub.features import ADMIN_PRIVATE_ACCESSES
 from agent_hub.models import access
 from agent_hub.operations import placement
 from agent_hub.scheduler import load, settings
@@ -117,6 +124,57 @@ not imported: that module imports the transitions, which import this one)."""
 
 
 @dataclass(frozen=True)
+class Reviewer:
+    """A review child of the second program (ADR-1882): what decides whether its attempt has an access and which device
+    feature that needs (`usable`)."""
+
+    program: str
+    kind: str
+    """The access kind of its own combination: only a subscription may need a device feature (`needed`)."""
+    model: str
+    org: UUID
+    owner: UUID
+
+
+def _reviewer(own: tuple[Any, Any, Any], org: Any, owner: Any) -> Reviewer | None:
+    """The `Reviewer` of a child of the organization `org` and the owner `owner` with its own combination `own`
+    (`agent_program`, `access_kind`, `model_id` of `hub.session_combination`); None for a child without one."""
+    program, kind, model = own
+    if program is None:
+        return None
+    return Reviewer(str(program), str(kind), str(model), UUID(str(org)), UUID(str(owner)))
+
+
+def usable(connection: Connection, reviewer: Reviewer | None, now: datetime) -> tuple[Combination | None, str | None]:
+    """The combination the child's attempt can run on now, or None with the reason why there is none
+    (`review_child.usable`); `(None, None)` for every other child, without a statement."""
+    if reviewer is None:
+        return None, None
+    known = settings.access()
+    return review_child.usable(
+        connection,
+        reviewer.program,
+        owner=reviewer.owner,
+        org=reviewer.org,
+        model=reviewer.model,
+        now=now,
+        admin_on=known is not None and known.features.enabled(ADMIN_PRIVATE_ACCESSES),
+    )
+
+
+def needed(connection: Connection, reviewer: Reviewer | None, now: datetime) -> str | None:
+    """The device feature the access of a waiting attempt needs now besides its program's runtime, for the sweep
+    (`Combination.needs`: `model.program_records` while only a further subscription of the organization is usable). None
+    for every other child, for one on an API key, which needs no record of the organization, without a statement, and
+    for one no combination of which is usable: a review child waits only where no fallback exists (module docstring), so
+    it goes to a device of its program, whose access decision then judges it."""
+    if reviewer is None or reviewer.kind != combinations.SUBSCRIPTION:
+        return None
+    found, _reason = usable(connection, reviewer, now)
+    return None if found is None else found.needs
+
+
+@dataclass(frozen=True)
 class Plan:
     """The next attempt of a refused child (module docstring)."""
 
@@ -134,6 +192,13 @@ class Plan:
     runtime: str | None = None
     """The device feature of that own program: the attempt goes only to a device that announced it (`device_for`,
     `candidates`); None for every other child, which runs its task's program."""
+    reviewer: Reviewer | None = None
+    """The review child whose access was judged again (`usable`); None for every other child."""
+    access: Combination | None = None
+    """The combination its attempt can run on now, as a request would get it: a subscription, or the owner's API key
+    once every one is used up; its `needs` is the device feature it needs besides `runtime`."""
+    unusable: str | None = None
+    """Why no combination is usable now (`quota`, `credential`): the attempt falls back with this reason (`start`)."""
 
 
 def planned(connection: Connection, task: TaskRow, session_id: UUID, now: datetime) -> Plan | None:
@@ -144,14 +209,14 @@ def planned(connection: Connection, task: TaskRow, session_id: UUID, now: dateti
     # a main session has no parent: no row (the parent of a child requested it, so it runs on a device)
     row = connection.execute(
         "SELECT c.first_working_at IS NULL, COALESCE(c.retry_of, c.id), p.device_id, p.state,"
-        " c.subagent_setting_model IS NOT NULL, sc.agent_program"
+        " c.subagent_setting_model IS NOT NULL, c.owner_id, sc.agent_program, sc.access_kind, sc.model_id"
         " FROM hub.session c JOIN hub.session p ON p.id = c.parent_session_id"
         " LEFT JOIN hub.session_combination sc ON sc.session_id = c.id WHERE c.id = %s",
         (session_id,),
     ).fetchone()
     if row is None:
         return None
-    fresh, first, parent_device, parent_state, setting, program = row
+    fresh, first, parent_device, parent_state, setting, owner, program, kind, model = row
     if not fresh or parent_state in ENDING:
         return None
     if not announced(connection, parent_device, SUBAGENT_RETRY):
@@ -164,6 +229,8 @@ def planned(connection: Connection, task: TaskRow, session_id: UUID, now: dateti
             "SELECT count(*) FROM hub.session WHERE id = %s OR retry_of = %s", (first, first)
         ).fetchone(),
     )[0]
+    reviewer = _reviewer((program, kind, model), task.org_id, owner)
+    found, unusable = usable(connection, reviewer, now)
     return Plan(
         refused=session_id,
         first=UUID(str(first)),
@@ -172,6 +239,9 @@ def planned(connection: Connection, task: TaskRow, session_id: UUID, now: dateti
         held=attempts >= settings.capacity_refusals(),
         combined=program is not None,
         runtime=None if program is None else RUNTIME_FEATURES.get(program),
+        reviewer=reviewer,
+        access=found,
+        unusable=unusable,
     )
 
 
@@ -191,12 +261,13 @@ def device_for(
     *,
     setting: bool = False,
     runtime: str | None = None,
+    needs: str | None = None,
 ) -> UUID | None:
     """The device of a child's attempt (module docstring): the first eligible candidate with room for a child that is
     not the parent's device - for a child that took the subagent setting (`setting`) only one that announced
     `model.access_order`, as `agent_hub.operations.placement.device_for`, and for a child of its own program
-    (`runtime`, a review child of ADR-1882) only one that announced that program's runtime, as the child's own
-    placement; None: none now, the attempt waits."""
+    (`runtime`, a review child of ADR-1882) only one that announced that program's runtime and what its access needs
+    (`needs`), as the child's own placement; None: none now, the attempt waits."""
     found = load.for_model(
         connection,
         load.inputs(connection, task.wg_id, now, binding.online_window(), owner=task.owner_id, task=task.id),
@@ -206,7 +277,8 @@ def device_for(
     # ADR-1284), the scheduler's order among equals - the smallest occupancy of now once it takes the child, the lowest
     # load score, the turn of the round (ADR-1452; the caller holds the task row); a child of its own program only on
     # the devices that run it (ADR-1882)
-    current = load.refreshed(connection, load.with_runtime(connection, found.candidates, runtime))
+    running = load.with_runtime(connection, load.with_runtime(connection, found.candidates, runtime), needs)
+    current = load.refreshed(connection, running)
     usable = fitting(connection, placement.order(current, now), str(parent_device), now, setting=setting)
     return UUID(usable[0].device_id) if usable else None
 
@@ -245,10 +317,12 @@ def following(connection: Connection, candidates: list[Candidate], feature: str)
     return [item for item in candidates if item.device_id not in outdated]
 
 
-def _fallback(connection: Connection, plan: Plan) -> review2_fallback.Fallback | None:
-    """The fallback of a refused review child of the second program whose attempt no device of its program takes now
-    (ADR-1882 amendment of 2026-12-23, reason `no_device`): its preferred model's base model, None for a model that is
-    no preferred Review 2 model."""
+def _fallback(
+    connection: Connection, plan: Plan, reason: str = review2_fallback.NO_DEVICE
+) -> review2_fallback.Fallback | None:
+    """The fallback of a refused review child of the second program (ADR-1882 amendment of 2026-12-23) with its
+    `reason` - no access of it is usable now (`Plan.unusable`), or no device of its program takes its attempt
+    (`no_device`): its preferred model's base model, None for a model that is no preferred Review 2 model."""
     row = connection.execute(
         "SELECT model_id FROM hub.session_combination WHERE session_id = %s", (plan.refused,)
     ).fetchone()
@@ -256,9 +330,7 @@ def _fallback(connection: Connection, plan: Plan) -> review2_fallback.Fallback |
     if row is None or found is None:
         return None
     program, base_model = found
-    return review2_fallback.Fallback(
-        model=base_model, preferred=str(row[0]), program=program, reason=review2_fallback.NO_DEVICE
-    )
+    return review2_fallback.Fallback(model=base_model, preferred=str(row[0]), program=program, reason=reason)
 
 
 def _operation_of(connection: Connection, session: UUID) -> UUID | None:
@@ -271,15 +343,18 @@ def start(connection: Connection, task: TaskRow, plan: Plan, now: datetime, effe
     """Create and place the next attempt of the refused child (after the refusal is stored, so the scheduler sees it);
     its ID. The caller holds the task row."""
     child = UUID(uuid7(int(now.timestamp() * 1000)))
-    device = (
-        None
-        if plan.held
-        else device_for(connection, task, plan.parent_device, now, setting=plan.setting, runtime=plan.runtime)
-    )
-    # ADR-1882 amendment of 2026-12-23: a review child of the second program that no device of its program takes now
-    # falls back - its attempt is an ordinary child of the task on the base's `review2_model`
-    # (a held attempt waits for its hold as an ordinary child, then is placed as any)
-    fallback = _fallback(connection, plan) if plan.combined and device is None else None
+    # ADR-1882 amendment of 2026-12-23: a review child of the second program that has no usable access now, or that no
+    # device of its program takes now, falls back - its attempt is an ordinary child of the task on the base's
+    # `review2_model` (a held attempt waits for its hold as an ordinary child, then is placed as any)
+    fallback = None if plan.unusable is None else _fallback(connection, plan, plan.unusable)
+    device: UUID | None = None
+    if fallback is None and not plan.held:
+        needs = None if plan.access is None else plan.access.needs
+        device = device_for(
+            connection, task, plan.parent_device, now, setting=plan.setting, runtime=plan.runtime, needs=needs
+        )
+    if fallback is None and plan.combined and device is None:
+        fallback = _fallback(connection, plan)
     if fallback is not None and not plan.held:
         device = device_for(connection, task, plan.parent_device, now, setting=plan.setting)
     hold = now + timedelta(seconds=settings.refusal_hold_seconds()) if plan.held else None
@@ -303,6 +378,9 @@ def start(connection: Connection, task: TaskRow, plan: Plan, now: datetime, effe
     )
     if fallback is not None:
         review2_fallback.record(connection, task.id, fallback, now, _operation_of(connection, plan.refused))
+    elif plan.reviewer is not None and plan.access is not None:
+        # its access was judged again: the combination found now, read by the attempt's access, device state and relay
+        review_child.pin(connection, child, plan.access, plan.reviewer.model, now)
     elif plan.combined:
         # a review child of the second program (ADR-1882): the attempt is the same child, so it keeps the refused
         # one's own combination - read before the task's pin by its access, device state and relay
@@ -369,26 +447,29 @@ def candidates(
     """The candidates of a waiting child attempt (`agent_hub.scheduler.reschedule`) while the hub switch
     `child_anywhere` is off, by the same filter as at its creation (`fitting`: announced `subagent.retry`, never its
     parent's device, room for a child, the subagent setting; and for a review child of its own program the devices
-    that announced that program's runtime, as `device_for`); None for a session that is no child attempt. While the
-    switch is on, the sweep reads `waiting` and takes `waiting_candidates` instead."""
+    that announced that program's runtime and what its access needs, as `device_for`); None for a session that is no
+    child attempt. While the switch is on, the sweep reads `waiting` and takes `waiting_candidates` instead."""
     parent = parent_device(connection, session_id)
     if parent is None:
         return None
-    setting, program = cast(
-        tuple[bool, str | None],
+    setting, org, owner, program, kind, model = cast(
+        tuple[Any, ...],
         connection.execute(
-            "SELECT s.subagent_setting_model IS NOT NULL, sc.agent_program FROM hub.session s"
+            "SELECT s.subagent_setting_model IS NOT NULL, s.org_id, s.owner_id, sc.agent_program, sc.access_kind,"
+            " sc.model_id FROM hub.session s"
             " LEFT JOIN hub.session_combination sc ON sc.session_id = s.id WHERE s.id = %s",
             (session_id,),
         ).fetchone(),
     )
-    own = None if program is None else RUNTIME_FEATURES.get(program)
-    return fitting(connection, load.with_runtime(connection, found, own), parent, now, setting=bool(setting))
+    running = load.with_runtime(connection, found, None if program is None else RUNTIME_FEATURES.get(program))
+    needs = needed(connection, _reviewer((program, kind, model), org, owner), now)
+    return fitting(connection, load.with_runtime(connection, running, needs), parent, now, setting=bool(setting))
 
 
 WAITING_SQL = (
     "SELECT p.device_id::text, c.retry_of IS NOT NULL, c.subagent_setting_model IS NOT NULL,"
-    " o.state IN ('accepted', 'executing'), sc.agent_program, c.created_at FROM hub.session c"
+    " o.state IN ('accepted', 'executing'), sc.agent_program, c.created_at, sc.access_kind, sc.model_id, c.org_id,"
+    " c.owner_id FROM hub.session c"
     " JOIN hub.session p ON p.id = c.parent_session_id JOIN hub.operation o ON o.id = c.origin_operation_id"
     " LEFT JOIN hub.session_combination sc ON sc.session_id = c.id WHERE c.id = %s"
 )
@@ -450,6 +531,8 @@ class Waiting:
     device that announced it, as at its creation (`Plan.runtime`); None for a child of its task's program."""
     created_at: datetime
     """Its creation (`hub.session.created_at`), from which `overdue` counts its wait."""
+    reviewer: Reviewer | None = None
+    """What decides the device feature its access needs besides that runtime (`needed`)."""
 
     def overdue(self, now: datetime) -> bool:
         """A first child that has waited `OVERDUE` or longer at the hub time `now`: the pass that holds its rows ends it
@@ -477,7 +560,8 @@ def waiting(connection: Connection, session_id: UUID | str) -> Waiting | None:
     if row is None:
         return None
     runtime = None if row[4] is None else RUNTIME_FEATURES.get(row[4])
-    return Waiting(str(row[0]), bool(row[1]), bool(row[2]), bool(row[3]), runtime, row[5])
+    reviewer = _reviewer((row[4], row[6], row[7]), row[8], row[9])
+    return Waiting(str(row[0]), bool(row[1]), bool(row[2]), bool(row[3]), runtime, row[5], reviewer)
 
 
 def waiting_candidates(
@@ -486,8 +570,10 @@ def waiting_candidates(
     """The candidates of a waiting child that is not orphaned (`agent_hub.scheduler.reschedule`, while the hub switch
     `child_anywhere` is on) - an attempt after a refusal, or a first child that waits since its registration
     (`agent_hub.operations.placement.Waits`) - by the same filter as at its creation (`fitting`), and for a review
-    child of its own program only the devices that announced that program's runtime, as `device_for` (ADR-1882)."""
+    child of its own program only the devices that announced that program's runtime and what its access needs, as
+    `device_for` (ADR-1882)."""
     own = load.with_runtime(connection, found, child.runtime)
+    own = load.with_runtime(connection, own, needed(connection, child.reviewer, now))
     return fitting(connection, own, child.parent_device, now, setting=child.setting, attempt=child.attempt)
 
 

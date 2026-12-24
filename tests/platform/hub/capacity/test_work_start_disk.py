@@ -21,7 +21,7 @@ from agent_hub.capacity import disk, room, starts
 from agent_hub.scheduler import diskroom, occupancy
 from agent_hub.scheduler.core import Capacity
 from tests.platform.hub.capacity.test_moves import ROOM, Moves
-from tests.platform.hub.capacity.test_work_start import PATH, request
+from tests.platform.hub.capacity.test_work_start import PATH, request, waits
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import Actor, World, new_id
 from tests.platform.hub.tasks.support import Desk
@@ -118,10 +118,10 @@ def test_a_start_whose_disk_does_not_fit_now_gets_no_grant_and_names_the_disk(sc
     scene.desk.offline(scene.room)
     scene.desk.online(scene.short, MINI_FULL)
     client = scene.fleet.client(scene.short)
-    assert client.post(PATH, json=sized(session, 1, 1)).json() == {"state": "waiting"}
+    assert waits(client.post(PATH, json=sized(session, 1, 1)).json()) == ("waiting", "disk")
     assert ticket(scene, session) == [(None, "disk", 15 * GIB, False)]
     scene.desk.hub.clock.advance(4)
-    assert client.post(PATH, json=sized(session, 1, 1)).json() == {"state": "waiting"}  # no grant-refuse round
+    assert waits(client.post(PATH, json=sized(session, 1, 1)).json()) == ("waiting", "disk")  # no grant-refuse round
     scene.desk.hub.clock.advance(4)
     scene.desk.online(scene.short, {**MINI_FULL, disk.ROOM: 20 * GIB})  # VMs ended: the disk came free
     assert client.post(PATH, json=sized(session, 1, 1)).json() == {"state": "grant"}
@@ -149,13 +149,61 @@ def test_a_start_short_of_disk_moves_to_a_device_with_disk(scene: Moves) -> None
     assert ticket(scene, session)[0][:2] == (None, "moving")
 
 
+MARKS = 12
+"""Open release marks booking the target of a move: each books the need stored at its request (`release_need_mib`,
+`MARK_MIB`), together more than the target's free RAM (`ROOM`: 40,000 MiB)."""
+MARK_MIB = 4096
+
+
+def test_a_target_booked_by_many_moves_is_weighed_in_one_batch(scene: Moves, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#2651: the move weighed each target with `room.booked_mib`, which read the need of every task moving there on its
+    own - one round of statements per booked move on the request path (ADR-1191). Now the targets are read together
+    (`room.booked_many`): one batch, the needs of all `MARKS` moving tasks in it, and the answer of before - the target
+    booked beyond its RAM takes no move, the start waits for the disk of its own device and the record of room
+    elsewhere reads that target's bookings from the move."""
+    booking = [scene.task(state="idle")[1] for _ in range(MARKS)]
+    _, session = scene.task(state="working")
+    scene.desk.execute(
+        "UPDATE hub.session SET release_target = %s, release_requested_at = %s, release_closed_at = NULL,"
+        " release_cut = false, release_need_mib = %s WHERE id = ANY(%s::uuid[])",
+        scene.room.id,
+        scene.now() - timedelta(hours=1),
+        MARK_MIB,
+        booking,
+    )
+    with scene.desk.hub.pool.connection() as connection:  # the scene books the target beyond its free RAM
+        assert room.booked_many(connection, [scene.room.id], scene.now())[scene.room.id] >= MARKS * MARK_MIB
+    scene.desk.online(scene.short, MINI_FULL, load=(5, 10))
+    scene.desk.online(scene.room, ROOMY, load=(55, 30))
+    batches: list[list[str]] = []
+    needs: list[str] = []
+    booked_many, need_mib = room.booked_many, room.need_mib
+
+    def many(*args: Any, **options: Any) -> dict[str, int]:
+        batches.append([str(device) for device in args[1]])
+        return booked_many(*args, **options)
+
+    def one(*args: Any, **options: Any) -> int:
+        needs.append(str(args[1]))
+        return need_mib(*args, **options)
+
+    monkeypatch.setattr(room, "booked_many", many)
+    monkeypatch.setattr(room, "need_mib", one)
+    client = scene.fleet.client(scene.short)
+    assert waits(client.post(PATH, json=sized(session, 1, 1)).json()) == ("waiting", "disk")
+    assert scene.mark(session).requested_at is None
+    assert batches == [[scene.room.id]]  # the move's one batch; the record reads it from there
+    assert len(needs) <= 1, needs  # at most the plan's own need of the judged task, never one per booked move
+    assert ticket(scene, session)[0][:2] == (None, "disk")
+
+
 def test_a_target_without_disk_is_never_chosen(scene: Moves) -> None:
     """A target of a move must hold the disk now: a device with RAM but no disk is no target."""
     _, session = scene.task(state="working")
     scene.desk.online(scene.short, MINI_FULL, load=(55, 30))
     scene.desk.online(scene.room, MINI_FULL, load=(5, 10))
     client = scene.fleet.client(scene.short)
-    assert client.post(PATH, json=sized(session, 1, 1)).json() == {"state": "waiting"}
+    assert waits(client.post(PATH, json=sized(session, 1, 1)).json()) == ("waiting", "disk")
     assert scene.mark(session).requested_at is None
 
 
@@ -197,7 +245,7 @@ def test_a_subagent_that_fits_later_waits_with_the_disk_as_reason(scene: Moves) 
     sub = child(scene, task, session)
     scene.desk.online(scene.short, MINI_FULL)
     client = scene.fleet.client(scene.short)
-    assert client.post(PATH, json=sized(sub, 1, 1)).json() == {"state": "waiting"}
+    assert waits(client.post(PATH, json=sized(sub, 1, 1)).json()) == ("waiting", "disk")
     assert ticket(scene, sub) == [(None, "disk", 15 * GIB, False)]
 
 
@@ -232,11 +280,11 @@ def test_a_main_session_waits_while_another_device_could_hold_it_later(scene: Mo
     scene.desk.online(scene.short, NEW_MINI)
     scene.desk.online(scene.room, MINI_FULL)
     client = scene.fleet.client(scene.short)
-    assert client.post(PATH, json=sized(session, 1, 8)).json() == {"state": "waiting"}
+    assert waits(client.post(PATH, json=sized(session, 1, 8)).json()) == ("waiting", "disk")
     assert ticket(scene, session) == [(None, "disk", 120 * GIB, False)]
     scene.desk.hub.clock.advance(4)
     scene.desk.offline(scene.room)
-    assert client.post(PATH, json=sized(session, 1, 8)).json() == {"state": "waiting"}
+    assert waits(client.post(PATH, json=sized(session, 1, 8)).json()) == ("waiting", "disk")
 
 
 def test_a_device_that_never_takes_part_in_moves_ends_a_start_it_can_never_hold(scene: Moves) -> None:
@@ -257,7 +305,7 @@ def test_a_session_in_its_cooldown_waits_instead_of_ending(scene: Moves) -> None
     scene.desk.execute("UPDATE hub.task SET moved_at = %s WHERE id = %s", scene.now(), task)
     scene.desk.online(scene.short, NEW_MINI)
     client = scene.fleet.client(scene.short)
-    assert client.post(PATH, json=sized(session, 1, 8)).json() == {"state": "waiting"}
+    assert waits(client.post(PATH, json=sized(session, 1, 8)).json()) == ("waiting", "disk")
     assert ticket(scene, session)[0][1] == "disk"
 
 
@@ -268,7 +316,7 @@ def test_a_start_too_large_for_the_device_never_holds_back_a_smaller_one(scene: 
     scene.desk.offline(scene.room)
     scene.desk.online(scene.short, {**MINI_FULL, disk.ROOM: 40 * GIB})
     client = scene.fleet.client(scene.short)
-    assert client.post(PATH, json=sized(big, 1, 8)).json() == {"state": "waiting"}
+    assert waits(client.post(PATH, json=sized(big, 1, 8)).json()) == ("waiting", "disk")
     scene.desk.hub.clock.advance(3)  # the big ticket is due and has not polled since
     assert client.post(PATH, json=sized(small, 2, 2)).json() == {"state": "grant"}
     assert ticket(scene, big) == [(None, "disk", 120 * GIB, False)]
@@ -280,7 +328,7 @@ def test_a_disk_wait_never_takes_the_one_grant_of_the_device(scene: Moves) -> No
     scene.desk.offline(scene.room)
     scene.desk.online(scene.short, {**MINI_FULL, disk.ROOM: 20 * GIB})
     client = scene.fleet.client(scene.short)
-    assert client.post(PATH, json=sized(first, 1, 2)).json() == {"state": "waiting"}
+    assert waits(client.post(PATH, json=sized(first, 1, 2)).json()) == ("waiting", "disk")
     assert client.post(PATH, json=sized(second, 2, 1)).json() == {"state": "grant"}
     assert scene.desk.rows("SELECT count(*) FROM hub.work_start WHERE target IS NOT NULL") == [(1,)]
 
@@ -290,12 +338,12 @@ def test_the_reasons_turn_busy_and_refused(scene: Moves) -> None:
     scene.desk.offline(scene.room)
     client = scene.fleet.client(scene.short)
     assert client.post(PATH, json=sized(first, 1, 2)).json() == {"state": "grant"}
-    assert client.post(PATH, json=sized(second, 2, 2)).json() == {"state": "waiting"}
+    assert waits(client.post(PATH, json=sized(second, 2, 2)).json()) == ("waiting", "busy")
     assert ticket(scene, second)[0][1] == "busy"
-    assert client.post(PATH, json=sized(first, 1, 2, action="refuse")).json() == {"state": "waiting"}
+    assert waits(client.post(PATH, json=sized(first, 1, 2, action="refuse")).json()) == ("waiting", "refused")
     assert ticket(scene, first)[0][1] == "refused"
     scene.desk.hub.clock.advance(3)  # both are due: the older one keeps the device's turn
-    assert client.post(PATH, json=sized(second, 2, 2)).json() == {"state": "waiting"}
+    assert waits(client.post(PATH, json=sized(second, 2, 2)).json()) == ("waiting", "turn")
     assert ticket(scene, second)[0][1] == "turn"
 
 
@@ -313,7 +361,7 @@ def test_a_start_that_waits_for_disk_ends_at_the_backstop(scene: Moves) -> None:
     scene.desk.online(scene.short, DFX26001)
     client = scene.fleet.client(scene.short)
     for _ in range(3):
-        assert client.post(PATH, json=sized(session, 1, 8)).json() == {"state": "waiting"}
+        assert waits(client.post(PATH, json=sized(session, 1, 8)).json()) == ("waiting", "disk")
         scene.desk.hub.clock.advance(4)
     scene.desk.hub.clock.advance(BACKSTOP_S)
     scene.desk.online(scene.short, DFX26001)
@@ -341,7 +389,7 @@ def test_a_release_answered_busy_is_not_asked_again_at_once_and_the_backstop_end
     requested = scene.mark(session).requested_at
     scene.answer(session, "busy")
     scene.desk.hub.clock.advance(4)
-    assert client.post(PATH, json=sized(session, 1, 1)).json() == {"state": "waiting"}
+    assert waits(client.post(PATH, json=sized(session, 1, 1)).json()) == ("waiting", "disk")
     assert scene.mark(session).requested_at == requested  # no new release asked of the busy device
     assert ticket(scene, session)[0][:2] == (None, "disk")
     scene.desk.hub.clock.advance(BACKSTOP_S)
@@ -374,7 +422,7 @@ def test_a_subagent_on_a_mini_its_parent_fills_ends_at_the_backstop(scene: Moves
     sub = child(scene, task, session)
     scene.desk.online(scene.short, {**NEW_MINI, disk.ROOM: 40 * GIB})
     client = scene.fleet.client(scene.short)
-    assert client.post(PATH, json=sized(sub, 1, 4)).json() == {"state": "waiting"}
+    assert waits(client.post(PATH, json=sized(sub, 1, 4)).json()) == ("waiting", "disk")
     scene.desk.hub.clock.advance(BACKSTOP_S)
     scene.desk.online(scene.short, {**NEW_MINI, disk.ROOM: 40 * GIB})
     answer = client.post(PATH, json=sized(sub, 1, 4)).json()
@@ -387,12 +435,12 @@ def test_the_queue_of_a_device_with_room_keeps_the_runner_deadline(scene: Moves)
     scene.desk.offline(scene.room)
     client = scene.fleet.client(scene.short)
     assert client.post(PATH, json=sized(first, 1, 2)).json() == {"state": "grant"}
-    assert client.post(PATH, json=sized(second, 2, 2)).json() == {"state": "waiting"}
+    assert waits(client.post(PATH, json=sized(second, 2, 2)).json()) == ("waiting", "busy")
     for _ in range(BACKSTOP_S // 20 + 1):  # the grant's runner polls within its lease, the other one waits on
         scene.desk.hub.clock.advance(20)
         scene.desk.online(scene.short, ROOM)
         assert client.post(PATH, json=sized(first, 1, 2)).json() == {"state": "grant"}
-        assert client.post(PATH, json=sized(second, 2, 2)).json() == {"state": "waiting"}
+        assert waits(client.post(PATH, json=sized(second, 2, 2)).json()) == ("waiting", "busy")
     assert ticket(scene, second)[0][1:] == ("busy", 30 * GIB, False)
 
 
@@ -454,7 +502,7 @@ def test_the_pool_alone_is_not_enough_while_work_vms_hold_the_rest(scene: Moves)
     scene.desk.offline(scene.room)
     scene.desk.online(scene.short, {**M6_WITH_POOL, disk.ROOM: 8 * GIB})
     client = scene.fleet.client(scene.short)
-    assert client.post(PATH, json=sized(session, 1, 8)).json() == {"state": "waiting"}
+    assert waits(client.post(PATH, json=sized(session, 1, 8)).json()) == ("waiting", "disk")
     assert ticket(scene, session)[0][1] == "disk"
 
 
@@ -472,7 +520,7 @@ def test_a_quota_of_100_never_holds_120_and_bounds_the_pool(scene: Moves) -> Non
     assert client.post(PATH, json=sized(sub, 2, 4, action="close")).json() == {"state": "closed"}
     scene.desk.hub.clock.advance(4)
     scene.desk.online(scene.short, {**MINI_QUOTA, disk.ROOM: 40 * GIB, disk.POOL: 0})  # the parent holds 60 of it
-    assert client.post(PATH, json=sized(sub, 3, 4)).json() == {"state": "waiting"}
+    assert waits(client.post(PATH, json=sized(sub, 3, 4)).json()) == ("waiting", "disk")
     assert ticket(scene, sub)[-1][1] == "disk"
 
 
@@ -485,7 +533,7 @@ def test_an_unknown_ticket_refused_or_closed_is_closed_and_an_early_poll_waits(s
     assert client.post(PATH, json=sized(first, 7, 2, action="refuse")).json() == {"state": "closed"}
     assert ticket(scene, first) == []
     assert client.post(PATH, json=sized(first, 1, 2)).json() == {"state": "grant"}
-    assert client.post(PATH, json=sized(second, 2, 2)).json() == {"state": "waiting"}
+    assert waits(client.post(PATH, json=sized(second, 2, 2)).json()) == ("waiting", "busy")
     assert ticket(scene, second)[0][1] == "busy"
     assert client.post(PATH, json=sized(first, 1, 2, action="close")).json() == {"state": "closed"}
     # its retry time lies 3 s ahead: the device's grant is free now, but the early poll is not judged
@@ -520,16 +568,17 @@ def test_targets_booked_full_are_weighed_up_to_the_bound(scene: Moves, monkeypat
     for device in targets:
         scene.desk.online(device, ROOMY, load=(1, 2))
     scene.desk.offline(scene.room)
-    reads: list[str] = []
+    reads: list[list[str]] = []
 
-    def full(_db: Any, device_id: str, _now: Any, **_kw: Any) -> int:
-        reads.append(device_id)
-        return 10_000_000  # every target is booked full
+    def full(_db: Any, device_ids: Any, _now: Any, **_kw: Any) -> dict[str, int]:
+        reads.append([str(device) for device in device_ids])
+        return dict.fromkeys(reads[-1], 10_000_000)  # every target is booked full
 
-    monkeypatch.setattr(room, "booked_mib", full)
+    monkeypatch.setattr(room, "booked_many", full)
     client = scene.fleet.client(scene.short)
     assert client.post(PATH, json=sized(session, 1, 1)).json() == {"state": "grant"}
-    assert len(reads) == starts.WEIGHED
+    # the bookings of exactly the bound of targets, in one batch (ADR-1191: a fixed number of statements)
+    assert [len(batch) for batch in reads] == [starts.WEIGHED]
     assert scene.mark(session).requested_at is None
 
 
@@ -642,11 +691,11 @@ def test_a_heartbeat_between_the_reads_of_the_figures_and_of_the_reservations_gr
     scene.desk.offline(scene.room)
     armed = image_race(scene, monkeypatch, session)
     client = scene.fleet.client(scene.short)
-    assert client.post(PATH, json=sized(session, 1, 1)).json() == {"state": "waiting"}
+    assert waits(client.post(PATH, json=sized(session, 1, 1)).json()) == ("waiting", "disk")
     assert not armed
     assert ticket(scene, session) == [(None, "disk", 15 * GIB, False)]
     scene.desk.hub.clock.advance(4)
-    assert client.post(PATH, json=sized(session, 1, 1)).json() == {"state": "waiting"}
+    assert waits(client.post(PATH, json=sized(session, 1, 1)).json()) == ("waiting", "disk")
     scene.desk.hub.clock.advance(4)
     measured_free(scene, 15 * GIB)
     assert client.post(PATH, json=sized(session, 1, 1)).json() == {"state": "grant"}
@@ -678,9 +727,11 @@ def test_a_heartbeat_without_measured_figures_after_an_image_placement_grants_no
     scene.desk.execute("UPDATE hub.device SET updated_at = %s WHERE id = %s", scene.now(), scene.short.id)
     assert _reserved(scene).image_mib == (10 * GIB if promised else 0)
     client = scene.fleet.client(scene.short)
-    assert client.post(PATH, json=sized(session, 1, 1)).json() == {"state": "waiting" if promised else "grant"}
+    answer = client.post(PATH, json=sized(session, 1, 1)).json()
     if not promised:
+        assert answer == {"state": "grant"}
         return  # as before: the legacy room, or the runner's own check, decides
+    assert waits(answer) == ("waiting", "disk")
     assert ticket(scene, session) == [(None, "disk", 15 * GIB, False)]
     scene.desk.hub.clock.advance(4)
     measured_free(scene, 40 * GIB)  # 40 GiB less the promise of 10 GiB hold the 15 GiB of one core
@@ -718,7 +769,7 @@ def test_a_measurement_time_without_complete_figures_keeps_a_started_builds_prom
     _measured(scene, figures)  # measured beyond `SKEW` after the start, received now
     assert _reserved(scene).image_mib == 10 * GIB
     client = scene.fleet.client(scene.short)
-    assert client.post(PATH, json=sized(session, 1, 1)).json() == {"state": "waiting"}
+    assert waits(client.post(PATH, json=sized(session, 1, 1)).json()) == ("waiting", "disk")
     assert ticket(scene, session) == [(None, "disk", 15 * GIB, False)]
     scene.desk.hub.clock.advance(4)
     measured_free(scene, 40 * GIB)  # complete: it holds the build VM's disk
@@ -747,7 +798,7 @@ def test_a_grant_reserves_the_clone_base_its_vm_really_takes(scene: Moves) -> No
     assert ticket(scene, first) == [(None, None, 50 * GIB, True)]
     assert _reserved(scene) == diskroom.Reserved(work_mib=50 * GIB)
     # an equivalent local start on the same figures: 70 - 50 = 20 GiB < 50 GiB, it waits for the disk
-    assert client.post(PATH, json=sized(second, 2, 1)).json() == {"state": "waiting"}
+    assert waits(client.post(PATH, json=sized(second, 2, 1)).json()) == ("waiting", "disk")
     assert ticket(scene, second) == [(None, "disk", 15 * GIB, False)]
     # a fresh measurement holds the clone's 50 GiB as growth (and more free space came meanwhile): the grant is no
     # longer reserved on top, so 120 - 50 = 70 GiB fit the next clone - counted twice, only 20 would be left
@@ -782,7 +833,7 @@ def test_a_legacy_work_volume_is_charged_the_clone_base_too(scene: Moves) -> Non
     assert client.post(PATH, json=sized(first, 1, 1)).json() == {"state": "grant"}
     assert client.post(PATH, json=sized(first, 1, 1, action="close")).json() == {"state": "closed"}
     # the container has 150 GiB left, the work volume 20: the work volume binds
-    assert client.post(PATH, json=sized(second, 2, 1)).json() == {"state": "waiting"}
+    assert waits(client.post(PATH, json=sized(second, 2, 1)).json()) == ("waiting", "disk")
     assert ticket(scene, second)[0][1] == "disk"
 
 
@@ -793,14 +844,14 @@ def test_monitoring_counts_each_live_wait_once(scene: Moves) -> None:
     scene.desk.offline(scene.room)
     client = scene.fleet.client(scene.short)
     assert client.post(PATH, json=sized(lapsed, 9, 2)).json() == {"state": "grant"}
-    assert client.post(PATH, json=sized(lapsed, 9, 2, action="refuse")).json() == {"state": "waiting"}
+    assert waits(client.post(PATH, json=sized(lapsed, 9, 2, action="refuse")).json()) == ("waiting", "refused")
     scene.desk.hub.clock.advance(31)  # its runner stopped polling: the lease lapsed
     assert client.post(PATH, json=sized(granted, 1, 2)).json() == {"state": "grant"}
-    assert client.post(PATH, json=sized(waiting_a, 2, 2)).json() == {"state": "waiting"}
+    assert waits(client.post(PATH, json=sized(waiting_a, 2, 2)).json()) == ("waiting", "busy")
     scene.desk.hub.clock.advance(10)
-    assert client.post(PATH, json=sized(closed, 3, 2)).json() == {"state": "waiting"}
+    assert waits(client.post(PATH, json=sized(closed, 3, 2)).json()) == ("waiting", "busy")
     assert client.post(PATH, json=sized(closed, 3, 2, action="close")).json() == {"state": "closed"}
-    assert client.post(PATH, json=sized(waiting_b, 4, 2)).json() == {"state": "waiting"}
+    assert waits(client.post(PATH, json=sized(waiting_b, 4, 2)).json()) == ("waiting", "busy")
     now = scene.desk.hub.clock()
     with scene.desk.hub.pool.connection() as connection:
         found = starts.waiting(connection, [scene.short.id, scene.room.id], now)

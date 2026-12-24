@@ -2,11 +2,19 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/device-subscriptions-list.request.json",
   "title": "GET /v1/device/subscriptions request",
-  "description": "Query owner_id: a user the device is eligible for (03-api.md section 6.1, ADR-090).",
+  "description": "Query owner_id: a user or an organization the device is eligible for (03-api.md section 6.1, ADR-090, ADR-1892); kind: whose program's subscriptions are listed.",
   "type": "object",
   "properties": {
     "owner_id": {
       "$ref": "../common.json#/$defs/uuid"
+    },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "claude_subscription",
+        "openai_subscription"
+      ],
+      "description": "the kind of subscription (ADR-1882, amendment of 2026-12-24); absent: claude_subscription. A hub before it refuses the parameter (400 request_invalid)"
     }
   },
   "required": [

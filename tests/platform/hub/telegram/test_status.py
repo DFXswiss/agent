@@ -220,10 +220,16 @@ def test_only_the_device_of_the_hosted_orchestrator_reports(world: World, fleet:
     insert_session(bot.hub, bot.scene.draft, bot.user, moved, task=bot.scene.task)
     refused(bot.status(), 403, "device_not_assigned")
     assert bot.status(device=moved).status_code == 200
-    # a session without a device yet, and no hosted orchestrator at all, serve nobody
-    bot.hub.clock.advance(1)
-    insert_session(bot.hub, bot.scene.draft, bot.user, None, task=bot.scene.task, state="requested")
-    refused(bot.status(device=moved), 403, "device_not_assigned")
+    # newer sessions without a device - waiting for one, or failed before they got one - move nothing: the device of the
+    # one before keeps the bot
+    serving = bot.serving_session()
+    for state in ("failed", "requested"):
+        bot.hub.clock.advance(1)
+        insert_session(bot.hub, bot.scene.draft, bot.user, None, task=bot.scene.task, state=state)
+        assert bot.serving_session() == serving
+        assert bot.status(device=moved).status_code == 200
+        refused(bot.status(), 403, "device_not_assigned")
+    # no hosted orchestrator at all serves nobody
     bot.forget()
     refused(bot.status(device=moved), 403, "device_not_assigned")
     assert audits(bot) == [
@@ -595,7 +601,7 @@ def test_a_stale_report_of_any_state_never_overwrites_a_newer_record(bot: Bot) -
 
 
 def test_a_hosted_orchestrator_without_a_main_session_serves_nobody(bot: Bot) -> None:
-    """`hosted.newest_main` is None when the user's one hosted orchestrator row names a task that has no main session
+    """`hosted.channel` is None when the user's one hosted orchestrator row names a task that has no main session
     yet (ADR-763: the row replaces the former one here, which a user never has twice)."""
     bot.created()
     bot.hub.clock.advance(1)

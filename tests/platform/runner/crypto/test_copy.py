@@ -42,6 +42,8 @@ RUNNER_ONLY = {
     "src/agent_runner/crypto/handover/__init__.py",
     "src/agent_runner/crypto/handover/vectors.py",
     "src/agent_runner/crypto/directmessages/__init__.py",
+    # ADR-1821 section 7: the SSHSIG form alone is a copy, not the package of the hub's deployment mailbox
+    "src/agent_runner/crypto/deploysig/__init__.py",
 }
 RUNNER_ONLY_TESTS = {
     f"tests/platform/runner/crypto/{name}"

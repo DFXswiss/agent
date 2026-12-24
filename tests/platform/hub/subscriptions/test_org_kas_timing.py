@@ -169,8 +169,8 @@ def _session_refusals(session: Actor, studio: Studio, record_id: str, version: i
 
 def _other_kas_paths(studio: Studio) -> dict[str, float]:
     """The two paths of existing routes the KAS login adds: a user's `PUT /v1/me/credentials/kas` refused with
-    `org_owned` while `org_kas` is on, and a device's read of the organization's `kas` record, which no device reads
-    (the kind condition of `get_device_credential`: `404`)."""
+    `org_owned` while `org_kas` and `org_subscriptions` are on, and a device's read of the organization's `kas` record,
+    which no device reads (the kind condition of `get_device_credential`: `404`)."""
     writer, device = studio.scene.writer, studio.desk.client(studio.scene.device)
     record = studio.desk.record(writer, KAS, body=_body("-user"))
     return {

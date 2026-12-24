@@ -42,7 +42,9 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
 | Agent tool, MCP `set_task_mode` | the person's agent outside the platform, or the person's hosted orchestrator (ADR-1528) | the same routes | `tool` |
 | Sentence | a session, with a quote of the verified instruction of its turn | operation `task.mode` → `PUT /v1/device/tasks/{task}/modes/{mode}` | `sentence` |
 | Passing on | an agent paired inside a session of a task that has the mode (`passes_on`), for a task it created | the person routes | `inherited` |
+| Hub | the hub itself, only `coordinator` (`hub_leads_pulls`, below) | none (`agent_hub.coordinator.enrol`) | `hub` |
 
+- While the switch `hub_leads_pulls` is on, the hub switches `coordinator` on for the responsible task of every open pull request in a core repository, unless a person switched it off there ([ADR-1417](../adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md), addendum "The hub leads every pull request").
 - An agent whose pairing belongs to a session, other than the hosted orchestrator, gets `403 mode_needs_instruction`
   on the person routes for anything else.
   A mode whose `needs` are off is `409 mode_needs` with `detail.modes`; modes named together satisfy each other.
@@ -128,7 +130,7 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
 - Device state section `task_modes {api: 1, tasks: {task_id: [{mode, version, chosen_by, way, changed_at, driver}]}}`
   for the tasks with live sessions on the device; the runner keeps it (`runner.task_mode`, migration 0053).
   Since the ADR-1417 addendum of 2026-12-21 each entry also carries `turns`, the turn rules of a mode whose next turn the hub gives (`agent_hub.coordinator.turns`): `answer_turn_end`, `quiet_operations` and `wake_on_stopped_child`, null for every mode but `coordinator` and absent from an older hub.
-  It is null for `coordinator` too while the task keeps a hand-back and the machine drives no open pull request of it (ADR-1417, "The hand-back").
+  It is null for `coordinator` too while the task keeps a hand-back and the machine drives no open pull request of it (ADR-1417, "The hand-back"), and while every open pull request it drives has a head without a change (ADR-1417, "A draft without a change stands still for nobody") or is driven for another task (ADR-1417, "The hub leads every pull request").
   The runner keeps them in `runner.task_mode.turns` (runner migration `20261221181125_task_mode_turns`) and carries out `quiet_operations` and `wake_on_stopped_child` in `pings.wake` and `pings.note`.
   `answer_turn_end` is the hub's decision since ADR-1316 P9b (`agent_hub.movedtarget.store`, a case of such a task is `final` `unanswered`); the runner answers no turn end itself.
 - `agent_runner.modes.drivers`: a driver per mode (`DRIVERS`); `run_once` (reconcile step `mode_drivers`) works each

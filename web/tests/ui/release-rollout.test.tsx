@@ -65,11 +65,10 @@ async function setup(locale: 'en' | 'de' = 'en') {
       state: 'ordered',
       merge_request: null,
     });
-  const report = async (...records: object[]) => {
+  const report = async (...records: (object | string)[]) => {
     const head = ['dfx-deploy-status-v1', 'target agent-core/agent-hub', 'time 2026-12-19T09:30:00Z'];
-    const text = [...head, 'deployed none', 'request none', ...records.map((item) => JSON.stringify(item)), ''].join(
-      '\n',
-    );
+    const lines = records.map((item) => (typeof item === 'string' ? item : JSON.stringify(item)));
+    const text = [...head, 'deployed none', 'request none', ...lines, ''].join('\n');
     const body = { sig: await by.sign(text, NS_STATUS), text, v: 1 };
     const entry = await sealEntry(header('status', { deployed: '' }, target.id), body, {
       reader: target.readerKem,
@@ -100,7 +99,7 @@ describe('the rollout steps', () => {
     made.order();
     view.rerender(made.page('1'));
     await says('unreported');
-    expect(flow()).toHaveTextContent('has not reported a rollout of this release yet');
+    expect(flow()).toHaveTextContent('No report of the target has been read yet.');
     expect(screen.queryByTestId('release.rollout.reported')).toBeNull();
     await made.report(record(1, 'pause'), record(2, 'canary', { device: 'runner-1', state: 'running', ended: null }));
     view.rerender(made.page('2'));
@@ -147,16 +146,59 @@ describe('the rollout steps', () => {
   it('shows a record it cannot read as such and folds the earlier of more than ten steps', async () => {
     const made = await setup();
     made.order();
-    const many = Array.from({ length: 11 }, (_, index) =>
+    const many = Array.from({ length: 20 }, (_, index) =>
       record(index + 1, 'device', { device: `runner-${index + 1}` }),
     );
-    await made.report(...many, record(12, 'drain'), { v: 1 });
+    await made.report(...many, record(21, 'drain'), { v: 1 });
     render(made.page());
     await says('unclear');
     expect(screen.getAllByTestId('release.rollout.step')).toHaveLength(10);
-    expect(screen.getByTestId('release.rollout.earlier')).toHaveTextContent('Earlier steps: 2');
-    expect(flow()).toHaveTextContent('12. Record not readable');
+    // ten to a fold, so that no list of the page is longer
+    const folds = screen.getAllByTestId('release.rollout.earlier').map((fold) => fold.textContent);
+    expect(folds).toHaveLength(2);
+    expect(folds[0]).toContain('Earlier steps: 1–10');
+    expect(folds[1]).toMatch(/Earlier steps: 11$/);
+    expect(flow()).toHaveTextContent('21. Record not readable');
     expect(screen.getByTestId('release.rollout.lost')).toHaveAttribute('data-count', '1');
+  });
+
+  it('says what the target answered without a step, with its reason, and names no target of its own', async () => {
+    const made = await setup();
+    made.order();
+    made.hub.bound = null;
+    const view = render(made.page());
+    await says('unbound');
+    expect(flow()).toHaveTextContent('names no release target that an operator has bound');
+    made.hub.bound = undefined;
+    await made.report(`rejected ${ID} agent-core/agent-hub pull 1 head x: 1 of 2 keys`);
+    view.rerender(made.page('1'));
+    await says('rejected');
+    expect(screen.getByTestId('release.rollout.why')).toHaveTextContent('Reason given by the target: ');
+    expect(screen.getByTestId('release.rollout.why')).toHaveTextContent('1 of 2 keys');
+    expect(screen.getByTestId('release.rollout.reported')).toBeVisible();
+    await made.report(`rejected ${ID} agent-core/agent-hub pull 1 head x: nonce already used`);
+    view.rerender(made.page('2'));
+    await says('used');
+    expect(screen.queryByTestId('release.rollout.why')).toBeNull();
+  });
+
+  it('gives the known beginnings of a cause in the language of the page', async () => {
+    const made = await setup('de');
+    made.order();
+    await made.report(
+      record(1, 'pause', { state: 'failed', cause: 'State unknown: a' }),
+      record(2, 'hub', { state: 'not_permitted', cause: 'Not available: b' }),
+      record(3, 'backup', { state: 'not_permitted', cause: 'Incomplete: c' }),
+      record(4, 'done', { state: 'not_permitted', cause: 'Incomplete: d' }),
+    );
+    render(made.page());
+    await says('incomplete');
+    expect(screen.getAllByTestId('release.rollout.step.cause').map((item) => item.textContent)).toEqual([
+      'Zustand unbekannt: a',
+      'Nicht verfügbar: b',
+      'Incomplete: c',
+      'Unvollständig: d',
+    ]);
   });
 
   it('says a failed read and that newer entries may be missing', async () => {
@@ -181,16 +223,19 @@ describe('the rollout steps', () => {
     expect(screen.queryByTestId('release.rollout.failed')).toBeNull();
   });
 
-  it('reads again while the page is visible until the rollout has finished', async () => {
+  it.each([
+    ['finished', record(2, 'done')],
+    ['stopped', record(2, 'done', { state: 'failed', cause: 'x' })],
+  ])('reads again while the page is visible until the rollout has %s', async (kind, end) => {
     const made = await setup();
     made.order();
-    await made.report(record(1, 'pause'));
+    await made.report(record(1, 'hub'));
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     render(made.page());
     await says('between');
-    await made.report(record(1, 'pause'), record(2, 'done'));
+    await made.report(record(1, 'hub'), end);
     act(() => void vi.advanceTimersByTime(FRESH_MS));
-    await says('finished');
+    await says(kind);
     const reads = made.t.client.of(made.route).length;
     act(() => void vi.advanceTimersByTime(3 * FRESH_MS));
     expect(made.t.client.of(made.route)).toHaveLength(reads);
