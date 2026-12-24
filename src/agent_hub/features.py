@@ -417,10 +417,10 @@ those of before and every device reads as before."""
 PULL_RECORDS = "pull_records"
 """Records of a pull request in the Agent database (docs/platform/pull-request-records.md, "Records in addition"): the
 extended `review.verdict` stores a review record beside the comment and the page shows the reviews. On, check H3f of
-the registration takes `review_record` (`agent_hub.operations.review_records`), the reader compares each new review
-comment with the record of its head, `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` adds `counts` and
-`head_records`, and the routes of `agent_hub.records.routes` exist; off, the field is ignored, the routes answer as
-unknown ones and nothing reads or writes the records."""
+the registration takes `review_record` (`agent_hub.operations.review_records`), `GET
+/v1/orgs/{org}/pulls/{owner}/{name}/{number}` adds `counts` and `head_records`, and the routes of
+`agent_hub.records.routes` exist; nothing compares a review comment with a record. Off, the field is ignored, the routes
+answer as unknown ones and nothing reads or writes the records."""
 TASK_TODOS = "task_todos"
 """The to-do list of a task (docs/platform/pull-request-records.md, "The to-do list of a task"): the table
 `hub.task_todo_item`, the count of open to-dos `hub.task` keeps and their storage in `agent_hub.records.store`. Behind
@@ -434,8 +434,9 @@ FINDING_CLASSES = "finding_classes"
 classes of finding"; ADR-2294): the review prompts of the coordinator's jobs and the record the hub posts
 (`agent_hub.coordinator.texts.CLASSES_PROMPT`), the to-dos of a review record for the task responsible for the pull
 request (`agent_hub.records.review.store_review`), and the merge condition of the executor's assessment and of the
-stored decision (rule `merge_blockers`: the pull request's count of open merge blockers is zero); `REVIEW.md` states
-both states. Off, the merge condition, the prompts and the records are as before."""
+stored decision (rule `merge_blockers`: the merge blockers of the review records at exactly the assessed head sum to
+zero, `agent_hub.mergepolicy.engine.HEAD_BLOCKERS`, and are unknown while that head has no review record, which holds
+the merge); `REVIEW.md` states both states. Off, the merge condition, the prompts and the records are as before."""
 RECORDS_DECIDE = "records_decide"
 """The record decides (docs/platform/pull-request-records.md, "Order of the work"). One line for the hub, as every
 switch; it acts per repository, only on a repository whose Ready, CI and merge the hub decides: a listed coordinated
@@ -445,8 +446,8 @@ comments. On, the review facts of such a pull request (the rows of `hub.core_rev
 `hub.core_pull`) come from review records only: the reader parses no review comment into them
 (`agent_hub.pulls.store.Context.records_decide`), and the transaction that stores a review record writes them
 (`agent_hub.records.store.decide_review`) and, for a Review 1 without a merge blocker, records the dispatch of the
-head's light checks as an intent of the hub's flow (`agent_hub.prflow.jobs.on_record`, while `hub_pr_orchestration` is
-on). Every assessment by the kept facts takes Review 1 and Review 2 from the review columns, not from the comments the
+head's light checks as an intent of the hub's flow (`agent_hub.prflow.jobs.plan_record` and `record_planned`, called
+by `decide_review`, while `hub_pr_orchestration` is on). Every assessment by the kept facts takes Review 1 and Review 2 from the review columns, not from the comments the
 facts were built from (`agent_hub.automerge.review_columns`): the flow's passes (`prflow.facts`), the stored decision
 (`evaluation.decide`, recomputed by the job's next cycle, which assesses every open pull request of such a repository
 anyway), the merge executor's assessor (`mergepolicy.engine`) and auto-merge's decision of a task link
