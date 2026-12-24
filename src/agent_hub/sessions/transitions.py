@@ -378,12 +378,21 @@ def _after(connection: Connection, entry: Step, *, ending: bool, effects: Effect
         # a suspended VM holds no orchestrator keys either: the place is never held by a dead agent (ADR-082 §9.9);
         # the hosted orchestrator keeps its keys across a pause (ADR-320 section 4), and its main session that ended by
         # itself parks them for the next main session of its task (the owner's decision of 2026-12-22)
-        park = ending and hosted.parks(connection, session.id, entry.state, entry.task.state)
+        ends_hosted = ending and entry.task.state != CLOSED and hosted.is_hosted_session(connection, session.id)
+        park = ends_hosted and hosted.parks(connection, session.id, entry.state, entry.task.state)
         for user, agent in orchestrator.end_session(connection, session.id, received_at, park=park):
             effects.close_keys(user, [key_id_of(agent)])
             # the guest ends the orchestrator and deletes its keys (`orchestrators` step `revoked`); a session with an
             # orchestrator has run on its device
             effects.hint(cast(UUID, session.device_id), orchestrator.HINT, {"session_id": str(session.id)})
+        if ends_hosted and not park:
+            # a person stopped it: what an earlier session of the task parked, also on another device, ends as well
+            # (ADR-940 section 7); the close of a task drops it itself (`taskstate.close_tasks`)
+            gone = orchestrator.drop_parked_of_tasks_sent(connection, [entry.task.id], received_at)()
+            for user, agent in gone:
+                effects.close_keys(user, [key_id_of(agent)])
+            for device, parked in orchestrator.session_hints(connection, [agent for _user, agent in gone]):
+                effects.hint(device, orchestrator.HINT, {"session_id": str(parked)})
     if entry.state in orchestrator.RUNNING and session.state not in orchestrator.RUNNING:
         # back from a pause: the restore of a missing claim is ordered again and its bound starts anew (ADR-320 §4)
         orchestrator.resumed(connection, session.id, received_at)

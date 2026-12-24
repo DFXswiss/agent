@@ -765,6 +765,30 @@ def test_a_session_on_another_device_leaves_the_orchestrator_parked_for_its_own(
     assert [detail["step"] for _agent, detail in _takeovers(scene)] == ["parked", "taken"]
 
 
+@pytest.mark.parametrize("state", ["vm_ready", "working"])
+def test_a_person_s_stop_on_another_device_ends_the_parked_orchestrator(world: World, fleet: Fleet, state: str) -> None:
+    """Review 2 of #2583: the next session runs (or still starts) on another device and a person stops it. What the
+    session before parked ends with it, so a later session on the first device never takes it over; that device is told
+    to delete the state."""
+    scene = hosted_scene(world, fleet)
+    agent = orchestrator_of(scene)
+    transition(scene, "failed", "device_failed")
+    elsewhere = _next_main(scene, world.device("platform"))
+    if state == "working":
+        transition(elsewhere, "working")
+    _person_stopped(elsewhere)
+    transition(elsewhere, "stopped")
+    row = agent_row(scene.hub, agent.agent_id)
+    assert row is not None
+    assert (row["state"], row["revoked_reason"]) == ("revoked", "session_ended")
+    assert _withdrawn(scene) == [str(agent.agent_id)]
+    transition(_next_main(scene), "working")
+    row = agent_row(scene.hub, agent.agent_id)
+    assert row is not None
+    assert (row["state"], str(row["session_id"])) == ("revoked", scene.session)
+    assert [detail["step"] for _agent, detail in _takeovers(scene)] == ["parked", "dropped"]
+
+
 def test_new_keys_of_the_owner_on_another_device_end_the_parked_orchestrator(world: World, fleet: Fleet) -> None:
     """The owner connects the session on the other device on the page: the parked orchestrator is revoked (`replaced`)
     and its device is no preference any more, so a later session there never gets the old pairing back."""

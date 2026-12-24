@@ -440,6 +440,7 @@ run:
     - A next session on another device no longer revokes the parked orchestrator.
       It is not connected, and the owner may connect it on the page, which ends the parked one (`replaced`).
       If they do not, a later session on the device with the state takes it over.
+      A person's stop of that session ends the parked one as well: no session takes it over after a person's stop.
     - What each party can newly do:
       - The hub: nothing new.
         It orders the same restore of the same agent on the same device, for longer; the device still checks its own rows.
@@ -452,9 +453,10 @@ run:
         The device state lists the device's newest 200 withdrawn pairings (`WITHDRAWN_LISTED`, step `revoked`) without
         an end in time, so an offline device deletes the state when it comes back.
         One whose session is paused is listed once the session runs again or has ended.
-        The newest pairing of a running session is listed also behind 200 newer ones.
         No guest can be told before, and one that is never told keeps its claim and refuses new keys.
         The state stays on the device until then.
+        The newest pairing of a running session is listed also behind 200 newer ones; the state of an ended session
+        that 200 newer ones pushed out goes with the device's own sweep after 30 days.
         A device under an attacker's control may keep its copy, which the hub refuses since the revocation.
       - An attacker with the hub alone gets no key: the state never reaches the hub.
     - Not solved, and open for the owner: the device that keeps the state is gone for good or stays away.
