@@ -1767,7 +1767,7 @@ audit row.
   - Columns of a local CI record (migration `20261223200500_pull_record_local_ci`, [pull request records](../pull-request-records.md), "The local CI record"), each NULL without default, set exactly on a `local_ci` record (`pull_record_local_ci_facts`):
     `base_sha` text (a SHA), `ran_at` timestamptz, `runner_version` integer NULL also there (>= 0, the hub's `device.runner_version` of the registering device), `ci_private` boolean, `ci_omitted` text NULL also there (`markdown`, `readme`, `guard_docs`);
     `ci_jobs` text[] (job IDs, at most 32), `ci_outcomes` text[] (`pass`, `fail`, `error`, `timeout`, `not_applicable`), `ci_exits` integer[], `ci_durations_ms` integer[] (>= 0), `ci_timeouts_ms` integer[] (> 0) and `ci_digests` text[] (64 lower-case hex digits each, `pull_record_ci_digests`), one element per job in the report's order, the six of equal length, without NULL elements.
-    `ci_digests` holds per job the SHA-256 of its definition the run executed (its ID, name, command and time limit, `agent_cli.local_ci_gate.job_digest`), which the reader compares with the trusted policy's job.
+    `ci_digests` holds per job the SHA-256 of its definition the run executed (its ID, name, command and exact time limit in seconds, `agent_cli.local_ci_gate.job_digest`), which the reader compares with the trusted policy's job.
     Unique (`repo_id`, `number`, `head_sha`, `ran_at`, `session_id`) WHERE `kind` = `local_ci` (`pull_record_local_ci`): a session records each run at a head once, and the records of a head are read by it newest run first (`agent_hub.records.device_local_ci`).
     No command, job name, output or file is kept.
     Exported with its organization.

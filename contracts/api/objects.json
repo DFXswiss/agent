@@ -13263,7 +13263,8 @@
             },
             "todos_left": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "description": "the to-dos the review records of the pull request opened as new to-dos, each once, whatever their state now (open, done or dropped); a done to-do a finding opens again counts at the pull request that first left it, not here"
             }
           },
           "required": [
@@ -13359,7 +13360,8 @@
         },
         "todos_left": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "description": "the to-dos the review records of the pull request opened as new to-dos, each once, whatever their state now (open, done or dropped); a done to-do a finding opens again counts at the pull request that first left it, not here"
         },
         "contained_open_todos": {
           "type": "integer",

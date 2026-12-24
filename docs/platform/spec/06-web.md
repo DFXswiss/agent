@@ -2648,8 +2648,9 @@ The task list links here
   /v1/tasks/{task}/todos {todo_id}` with that ID.
   It marks an open one done with a pull request it names, whose head is read from the hub (`POST
   …/todos/{todo}/done {repo, number, head_sha}`), and drops an open one behind the confirmation of destructive changes
-  (`POST …/todos/{todo}/drop {}`); every write answers `{todo, open_todos}`; a reader sees the list without controls,
-  and the hub decides every right again.
+  (`POST …/todos/{todo}/drop {}`), and opens a done or dropped one again with "Reopen" after a confirmation (`POST
+  …/todos/{todo}/reopen {}`, #2411; the only action of such a row); every write answers `{todo, open_todos}`; a reader
+  sees the list without controls, and the hub decides every right again.
   A refusal names its reason in words (`409 conflict` with `todo_state` or `todo_exists`, `413 quota_exceeded` with
   `open_todos_limit`).
   Test IDs: `task.details.todos` (`.info`), `todos` (`data-task`, `data-status`), `todos.loading`, `todos.failed`, `todos.retry`,
@@ -2658,7 +2659,7 @@ The task list links here
   `todos.done_by`, `todos.at`, `todos.actions`,
   `todos.done`, `todos.drop`, `todos.overview` (`.show-all`, `.remainder`), `todos.add` (`.text`, `.submit`, `.error`),
   `todos.no_write`, `todos.done.dialog`, `todos.done.text`, `todos.done.pull`, `todos.done.note`, `todos.drop.dialog`,
-  `todos.drop.question`; on the sub-page `task.todos.page` (`.back`, `.title`, `.intro`, `.count`, `.sort`, `.rows`,
+  `todos.drop.question`, `todos.reopen`, `todos.reopen.dialog`, `todos.reopen.question`; on the sub-page `task.todos.page` (`.back`, `.title`, `.intro`, `.count`, `.sort`, `.rows`,
   `.none`, `.empty`, `.failed`, `.more-failed`, `.loading`, `.error`).
 - **People** (tab `people`, `ui/task-tabs/participants/`): the people of the task from what the page holds - who
   created it, its person and who started its sessions - one row each with Name and Role, without a count of sessions
