@@ -590,7 +590,7 @@ Size limits from `04-crypto.md` E8.
   - Columns: (`session_id`,`seq`) PK, `kind` CHECK in (`requested`,`answered`,`cut`,`closed`), `at` (hub time of the change), `requested_at`, `target` NULL, `cut`, `event_id` NULL (CHECK `cut` = (`event_id` NOT NULL)), `need_mib` ≥ 0, `outcome` CHECK in (`releasing`,`cutting`,`busy`) NULL, `closed_at` NULL; no foreign key, the writer may only add rows (hub migration `0103_task_move_marks`)
   - Notes: ADR-631, KONZEPT E-66: the release mark of a main session (`session.release_*`, below) after each change - a request, the device's answer, its cut with the turn's prompt, the clearing of the mark - kept for good, so the next request, which replaces the columns, loses nothing (`agent_hub.sessions.prompts.release_history`); exported with the org
 - Table: `task_mode`
-  - Columns: (`task_id` FK `task`,`mode`) PK, `version`, `state` CHECK in (`on`,`off`), `chosen_by`, `way` CHECK in (`web`,`tool`,`sentence`,`inherited`), `op_id` NULL (always set for `sentence`), `origin_task` NULL (set exactly for `inherited`), `changed_at`, `changed_by` NULL (the hub), `reason` CHECK in (`person`,`session`,`chooser_left`) NULL, `driver_state` jsonb NULL,
+  - Columns: (`task_id` FK `task`,`mode`) PK, `version`, `state` CHECK in (`on`,`off`), `chosen_by`, `way` CHECK in (`web`,`tool`,`sentence`,`inherited`,`hub`), `op_id` NULL (always set for `sentence`), `origin_task` NULL (set exactly for `inherited`), `changed_at`, `changed_by` NULL (the hub), `reason` CHECK in (`person`,`session`,`chooser_left`) NULL, `driver_state` jsonb NULL,
     `settings_sealed` jsonb NULL; index (`chosen_by`) WHERE `state` = `on` (hub migration 0057, KOR-75)
   - Notes: working modes of a task (ADR-098 §3, [18-working-modes.md](18-working-modes.md)); written only by `agent_hub.modes.store` through the ways of ADR-098 §3, never by a migration or by default; exported with the org
 - Table: `monitor`
@@ -1444,6 +1444,52 @@ and `automation_cursor`, `SELECT`, `INSERT` on `automation_run`; the history tri
 
 The migration creates four tables - three empty, the cursor with its one row - and reads no existing row beyond the newest
 audit row.
+
+#### 2.4.13 The projections of the reports (WM-12, ADR-906 §7)
+
+Migration `20261219174310_reports` (`-- requires: 20261216091619_sprints`).
+IDs, codes, numbers and times only, no foreign key: every row is derived from `audit` by the job `reports.project`
+(`agent_hub.reports.projection`), their only writer; `agent-hub reports-reset`, one run at a time, puts the cursor
+back to the first row and sets the marker `reset_at` in one short durable transaction, deletes the derived rows in
+steps of at most 5,000 rows, each a transaction of its own, and clears the marker in a last durable transaction; while
+the marker is set the job does not step, whatever the tables hold, and logs each pass that a reset has begun and not
+ended (a reset stopped before its end is ended by the next run of the command), then it computes the rows anew from
+`audit` in its steps.
+`agent-hub rebuild-projections` neither locks nor digests them (`agent_hub.backup.rebuild.NOT_PROJECTED`): computing
+them in its transaction, which locks every table it rebuilds, took 145 s per 2,000,000 audit rows.
+Class `projection` of §2.10 (`report_cursor`: `cursor`); the writer role has `SELECT`, `INSERT`, `UPDATE`, `DELETE`
+(`report_cursor`: no `DELETE`).
+Unlike the projections of point 3 of section 2, these are not written in the transaction of their source row: the
+audit row is appended last, under the global audit lock that every audited write waits for, and a projection written
+there would hold every writer of the hub; the job reads the chain by its key after the commits instead (its reasons:
+the docstring of `agent_hub.reports.projection`).
+The nil UUID as `wg_id` of `report_topic` and `report_sprint_series` is the sum over every workgroup of the scope.
+
+- Table: `report_cursor`
+  - Columns: `id` smallint PK CHECK 1, `seq` bigint NOT NULL CHECK >= 0 (the last audit row the job read), `stepped_at` timestamptz NOT NULL, `reached_at` timestamptz NULL (the last time the job stood at the head of the chain; null after a reset until it stands there again, and the answers' `projected_at`, the time of the last step `stepped_at`, is null while it is), `reset_at` timestamptz NULL
+  - Notes: `reset_at` is the time a run of `agent-hub reports-reset` began, while it has not ended; the job does not step while it is set
+- Table: `report_task`
+  - Columns: `task_id` uuid PK, `wg_id` uuid NOT NULL, `topic_id` uuid NULL, `category` text NULL CHECK in (`todo`,`inProgress`,`completed`), `status_id` uuid NULL, `sprint_id` uuid NULL, `points` integer NULL, `estimate_seconds` bigint NULL, `remaining_seconds` bigint NULL, `seq` bigint NOT NULL CHECK >= 1; index `report_task_sprint` (`sprint_id`) WHERE `sprint_id` IS NOT NULL
+  - Notes: what the audit said last of a task, the state its next row changes; no report reads it
+- Table: `report_topic`
+  - Columns: `topic_id` uuid, `wg_id` uuid, `bucket` timestamptz (the start of a quarter hour, UTC), `created` bigint NOT NULL, `resolved` bigint NOT NULL, `flow` jsonb NOT NULL CHECK an object; PK (`topic_id`, `wg_id`, `bucket`)
+  - Notes: the state at the end of the quarter hour: the tasks that entered the topic and those that reached `completed` in it, counted since the first row, and its tasks per status (`<category>` or `<category>/<status_id>`)
+- Table: `report_sprint_series`
+  - Columns: `sprint_id` uuid, `wg_id` uuid, `bucket` timestamptz, `tasks`, `points`, `seconds`, `done_tasks`, `done_points`, `done_seconds`, `logged_seconds` bigint NOT NULL; PK (`sprint_id`, `wg_id`, `bucket`)
+  - Notes: the sprint's tasks and done tasks in the three units of a board at the end of the quarter hour, and the seconds logged on its tasks
+- Table: `report_sprint`
+  - Columns: `sprint_id` uuid, `wg_id` uuid, `committed_tasks`, `committed_points`, `committed_seconds` bigint NOT NULL, `completed_tasks`, `completed_points`, `completed_seconds` bigint NULL; PK (`sprint_id`, `wg_id`)
+  - Notes: what the sprint held at its start and its done tasks at its completion
+- Table: `report_scope_wg`
+  - Columns: `scope_id` uuid, `wg_id` uuid; PK (`scope_id`, `wg_id`)
+  - Notes: the workgroups that have rows of a topic or a sprint
+- Table: `report_worklog`
+  - Columns: `worklog_id` uuid PK, `sprint_id` uuid NOT NULL, `wg_id` uuid NOT NULL
+  - Notes: per work log booked on a sprint, that sprint and the task's workgroup: a later void or edit of the log takes its seconds back from there; no report reads it
+
+The migration creates empty tables and touches no existing table or row; the job fills them from the audit rows that
+exist, in steps of at most 500 applied rows, each a short transaction of its own that takes no lock a request takes.
+The backup exports none of them: a restored hub projects its audit again.
 
 ### 2.5 Operations
 
@@ -2732,7 +2778,8 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
   - Tables ([ADR-2431](../adr/2431-multi-session-routes-place-after-the-answer.md)): `model_retry_due` (the open mark of a model credential write that left tasks, overwritten by every such write; the attempts are in `session`, their transitions and the audit chain)
 - Class: `projection`
   - Meaning: rebuilt from an append-only log
-  - Tables: `org` (also `platform_access_grant`), `org_member`, `org_member_span`, `org_device`, `wg`, `wg_access`, `wg_device`, `support_release` (from `membership_entry`); `support_person`, `platform_role`, `platform_policy` (from `platform_entry`); `whiteboard_entry` (from the events)
+  - Tables: `org` (also `platform_access_grant`), `org_member`, `org_member_span`, `org_device`, `wg`, `wg_access`, `wg_device`, `support_release` (from `membership_entry`); `support_person`, `platform_role`, `platform_policy` (from `platform_entry`); `whiteboard_entry` (from the events);
+    `report_task`, `report_topic`, `report_sprint_series`, `report_sprint`, `report_scope_wg`, `report_worklog` (from `audit`, by the job `reports.project`, §2.4.13)
   - Tables (ADR-2032 S3a): `gh_repo`, `gh_pull`, `gh_label`, `gh_comment`, `gh_a38_review` (from `github_delivery_raw`, each row naming its delivery in `seq`, rebuilt by the projector itself on an operator's request, `agent_hub.ghmirror.rebuild`, not by `rebuild-projections`; `20261222201947_github_mirror`)
   - Tables (ADR-2032 S4): `gh_check_run`, `gh_status`, `gh_workflow_run` (the same way, cleared and replayed by a rebuild only while the switch `github_mirror_checks_model` is on; `20261223164829_github_mirror_checks`)
 - Class: `seeded`
@@ -2747,6 +2794,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
     `gh_hook_health` (how far a webhook's list of deliveries was compared, replaced by each pass of the ledger job; the gaps stay in `gh_delivery_gap`, `20261222182000_github_delivery_ledger`),
     `gh_position` (the positions of the mirror's projector and comparison, ADR-2032 S3a; `20261222201947_github_mirror`)
   - Tables (ADR-1191): `audit_verify` (how far the job `audit.verify` verified the audit chain, `20261215151724_audit_verify`)
+  - Tables (ADR-906 §7): `report_cursor` (how far the job `reports.project` read the audit chain, `20261219174310_reports`)
   - Tables (ADR-1316 P8): `pr_link_outcome_compare_cycle` (the newest complete cycle of the job `contexts.pr_outcomes_compare`, `20261223040233_pr_outcome_compare`)
 - Class: `additive`
   - Meaning: an update only adds

@@ -361,6 +361,7 @@ The review does not change files.
   The same holds, without a recorded fallback, for a pull request one of whose tasks cannot start the preferred model at all: neither the task's organization nor its owner holds a record of the model's family.
   For such a task the hub names the base's `review2_model` itself, in `github.get_pull_request` and in the coordinator's `review_2` job.
   Without either, Review 2 must name the preferred model as above; lanes of two models mixed never count.
+  A session records a finished Review 2 on the fallback model as [REVIEW.md](REVIEW.md#how-a-review-is-given) says and never withholds it.
   An `n_a` Review 2 of a Markdown-only pull request names no model (its lanes carry none), so on such a base it does not count either: the merge is refused (the hub's reason `review2`, a device's `review_rule=review2_model`), and a Review 2 with pass lanes of that model is needed.
   A repository's override that leaves out a base the central policy lists keeps that base's reviews and model.
   `one_review_authors` of `.github/pr-guard.json` does not waive Review 2 for a merge: every merge needs Review 1 and a defect-free Review 2 of the merged head, whoever opened the pull request.

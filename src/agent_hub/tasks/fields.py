@@ -76,6 +76,10 @@ STATUS, TOPIC = "status", "topic_id"
 STATUS_ID, STATUS_AT = "status_id", "status_at"
 """The own status of a task in the workflow of its topic and the time of its last status change (ADR-906 section 1):
 `update` times a change of either the category or the own status with the hub's clock."""
+STATUS_KEPT = "status_kept"
+"""The key of a `task.fields` row whose `status_id` is the own status a move to another topic kept, unchanged (always
+`true`, else absent): the reports read the status after the move from that `status_id` (ADR-906 section 7), and the
+rules see no status change in it (`agent_hub.automation.engine`, ADR-906 section 8)."""
 TASK_FIELDS = ExtensionPoint("task_fields", "FIELDS")
 TASK_SETTLE = ExtensionPoint("task_fields", "settle")
 """An area's check of a whole request (`settle(connection, task, current, changes, on)`, beside its `FIELDS`): the
@@ -268,6 +272,20 @@ def _detail(changes: Mapping[str, Any]) -> dict[str, Any]:
     return {name: known[name].audit(value) for name, value in changes.items()}
 
 
+def _kept_status(changed: Mapping[str, Any], current: Mapping[str, Any], written: Mapping[str, Any]) -> dict[str, Any]:
+    """The own status after a move to another topic the request did not name a status for, for the audit row
+    `task.fields`, so the audit alone tells the status after the move (the reports' projection, ADR-906 section 7); a
+    move whose row names no `status_id` left the task in the default status of its category. When the move kept the
+    status it had before (`agent_hub.workflows.status.Place.keeps`), the row also names `STATUS_KEPT`, so a reader tells
+    a kept status from one the move changed - no rule sees a status change in it (ADR-906 section 8)."""
+    if TOPIC in changed and STATUS_ID not in changed and written.get(STATUS_ID) is not None:
+        found: dict[str, Any] = {STATUS_ID: registered()[STATUS_ID].audit(written[STATUS_ID])}
+        if written[STATUS_ID] == current[STATUS_ID]:
+            found[STATUS_KEPT] = True
+        return found
+    return {}
+
+
 def initial(urgency: str, assignee_id: UUID | None, topic_id: UUID | None) -> dict[str, Any]:
     """The initial ticket fields of a new task for the detail of its audit `task.create`, codes and IDs only (ADR-455
     section 1: the first entry of the task's history; the status of a new task follows from the row itself)."""
@@ -386,13 +404,13 @@ def update(
         connection.execute(
             "UPDATE hub.task SET last_activity_at = GREATEST(last_activity_at, %s) WHERE id = %s", (now, task.id)
         )
-    detail = _detail(changed)
+    written = _written(connection, task.id)
+    detail = {**_detail(changed), **_kept_status(changed, current, written[1])}
     for step in hooks("detail"):
         detail.update(step(connection, task, changed))
     # kept for the request's next append inside `put_fields` (`agent_hub.audit.chain.held`): a move appends it with its
     # spread row in one append, at its place in the chain
     hold(connection, audit_row(actor, "task.fields", task, now, detail=detail))
-    written = _written(connection, task.id)
     effects.org_frame(task.org_id, "task", written[0])
     previous = {name: current[name] for name in changed}
     for step in hooks("after"):

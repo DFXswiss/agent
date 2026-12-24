@@ -163,7 +163,7 @@
                 "$ref": "../common.json#/$defs/time"
               },
               "covered": {
-                "description": "only while the switch pr_outcomes_book is on (ADR-2032), always true and always together with covered_ended_at: the hub covers the outcome of this link and books it itself, so a device's outcome round reads nothing of it at GitHub - it takes a merge with its time, a close with its time and the open state only until served_until, and otherwise logs that nothing is current and asks the hub again next round; it keeps the link covered after the link leaves the assignment",
+                "description": "only while the switch pr_outcomes_book is on (ADR-2032), always true and always together with covered_ended_at: the hub covers the outcome of this link and books it itself, so a device's outcome round reads nothing of it at GitHub - it takes a merge with its time, a close with its time and the open state only until served_until, and otherwise logs that nothing is current and asks the hub again next round; it keeps the link covered while the newest assignment names it covered, and a merge also after the link leaves the assignment",
                 "const": true
               },
               "covered_ended_at": {

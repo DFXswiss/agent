@@ -16,7 +16,8 @@
   original is the request the hub matched, never another one it names.
 - `task_commits(...)` / `own_commits(...)`: the commits a task created on any device of its workgroup - this device's
   rows, and the results of the operations the hub registered for the task on another device (a session that moved
-  devices), opened from the same stored events (`github.push`, `github.rebase`).
+  devices), opened from the same stored events (`github.push`, `github.rebase`). `commit_result(...)`: the result of
+  the `github.commit` that created one of them, found the same way (where a merge commit was made, `github.push`).
 - `task_pulls(...)`: the pull requests a task opened or found with `github.create_pull_request`, the same way (the
   run a `github.rerun` names must belong to one of them, ADR-552).
 - `task_verdicts(...)`: the `review.verdict` results of the task that ran on any device of its workgroup, the same way,
@@ -373,3 +374,23 @@ async def own_commits(
     await fetch_named(context, pool, wg_id, {item.operation_id: item.result_event_id for item in attested})
     async with store_session(pool) as conn:
         return await task_commits(conn, task_id, wg_id=wg_id, storage_key=storage_key, attested=attested)
+
+
+async def commit_result(
+    context: Any, pool: Any, task_id: str, sha: str, *, wg_id: str, storage_key: bytes
+) -> dict[str, Any] | None:
+    """The result of the task's `github.commit` that created `sha`, on whichever device it ran: this device's row
+    first, else the attested signed result of another device, read as `own_commits` reads it (`_attested_results`).
+    None for a commit of another type (`github.rebase`) and when the hub does not answer."""
+    async with store_session(pool) as conn:
+        found = await records.commit_result(conn, task_id, sha)
+    if found is not None:
+        return found
+    types = ("github.commit",)
+    attested = await device_api.succeeded_operations(context, task_id, types)
+    await fetch_named(context, pool, wg_id, {item.operation_id: item.result_event_id for item in attested})
+    async with store_session(pool) as conn:
+        remote = await _attested_results(
+            conn, task_id, wg_id=wg_id, storage_key=storage_key, attested=attested, types=types
+        )
+    return next((result for _type, result in reversed(remote) if result["commit_sha"] == sha), None)

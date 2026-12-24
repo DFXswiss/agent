@@ -618,6 +618,16 @@ went stale. All twelve request paths that count the occupancy have their own tim
 `tests/platform/hub/images/occupancy_switch.py` lists with the jobs that count it and are no calls; the scenes run
 only in the heavy suite platform-runner, which the owner decided is not started, so they have not run and their values
 are not measured."""
+HUB_LEADS_PULLS = "hub_leads_pulls"
+"""The hub leads every open pull request of a task in the core repositories from publishing to merge (the owner's order
+of 2026-12-24; addendum "The hub leads every pull request" of ADR-1417, addendum of 2026-12-24 of ADR-098). On,
+`coordinator.sweep` switches the mode `coordinator` on for the responsible task of every such pull request
+(`agent_hub.coordinator.enrol`), and the machine asks for the quick checks before Review 1, orders a conflict at once
+and ahead of other work (auto-fix leaves it to the machine), orders Review 2 while the session's turn still runs, names
+a reason for every wait and an error after two minutes without one (`agent_hub.coordinator.machine`, "The hub leads");
+the flow starts a light run that only its time limit ended once more (`agent_hub.prflow.plan`). Off, a task is led only
+when a person chose the mode, and every decision is as before; the modes the hub switched on stay on until a person
+switches them off."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -701,6 +711,7 @@ FEATURES = (
     GUEST_HUB_LINK,
     PR_OUTCOMES_BOOK,
     CENTRAL_IMAGES,
+    HUB_LEADS_PULLS,
     ORG_KAS,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
