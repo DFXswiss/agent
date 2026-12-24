@@ -507,7 +507,9 @@ def test_a_broken_send_fails_a_long_wait_at_once(tmp_path: Path) -> None:
 
 def test_a_call_outside_the_list_never_reaches_the_vm(tmp_path: Path) -> None:
     """A call of another shape is refused by the source already and, sent anyway, by the target (`call_refused`);
-    the VM sees neither."""
+    the VM sees neither. Each forbidden call opens under its own ID: a stream opens a call once (`RemoteServer.serve`
+    ends it at a repeated ID), so two calls under one ID would test the stream's end instead of the refusal."""
+    forbidden = (["sudo", "-n", "/bin/sh", "-c", "id"], ["sudo", "-n", jobs.HELPER, "apply", "../etc"])
 
     async def scene() -> None:
         vm = SimVm(tmp_path / "vm")
@@ -515,15 +517,19 @@ def test_a_call_outside_the_list_never_reaches_the_vm(tmp_path: Path) -> None:
         refused = await shell(["bash", "-c", "id"], stdin=None, timeout=5.0, limit=100)
         assert refused == ShellResult(125, b"", False)
         keys = hub.server.seal
+        answered = []
         async with hub.opener() as link:
-            for argv in (["sudo", "-n", "/bin/sh", "-c", "id"], ["sudo", "-n", jobs.HELPER, "apply", "../etc"]):
-                call = "0" * 31 + str(len(argv) % 10)
+            for index, argv in enumerate(forbidden):
+                call = f"{index + 1:032x}"
                 header = {"call": call, "kind": "apply", "argv": argv, "timeout": 5.0, "limit": 10, "input": False}
                 await link.send(remote.sealed(keys, "source", 0, remote.OPEN, header))
                 message = await link.recv()
                 assert isinstance(message, bytes)
                 kind, answer, _, number = remote.opened(keys, "target", message)
-                assert (kind, answer["error"], number) == (remote.REFUSED, "call_refused", 0)
+                assert (kind, answer["call"], answer["error"], number) == (remote.REFUSED, call, "call_refused", 0)
+                assert vm.calls == []  # this call reached the VM neither
+                answered.append(call)
+        assert len(set(answered)) == len(forbidden)
         assert vm.calls == []
         await shell.close()
 

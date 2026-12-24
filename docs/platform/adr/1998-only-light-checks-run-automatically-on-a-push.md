@@ -125,6 +125,19 @@ The step logs show when a target ended, not how long it took (`--output-sync=tar
    The suites start by hand only, so the step costs no second of a push.
    The platform suite (`platform-runner`) runs every test of `tests/platform/launcher` on the release head as before, the guard of the built binary included.
 5. The limits and the budget sums stay as decision 6 names them.
+6. The cause of the red hook is repaired where it lies, in the setup of the UI tests, and no hook or test limit changes.
+   `web/src/ui/router.tsx` imports every `routes.tsx`, and each registers its lazy screens, 125 in all.
+   `web/tests/ui/setup.ts` loaded every registered screen before the tests of every UI test file, so a file that imports the router loaded the whole client in its own worker before its first test, also when it renders no route.
+   Measured on one idle core (test run `tr-4e827057fbb1`): that hook took 2479 ms in the first of the two files of the light check and 336 to 603 ms once the transforms were cached.
+   Beside the platform tests and the launcher check on the runner it ran over its 10 s.
+   A test file that renders no lazy screen now says so with `withoutLazyScreens()` of `web/tests/ui/lazy-screens.ts`, and the setup loads none for it.
+   Both UI test files of the light check (`tests/ui/open-pulls.test.tsx`, `tests/ui/release-keys.test.tsx`) do; every other file keeps the default.
+   No check is lost: a lazy screen such a file renders after all shows the frame `screen.loading`, so a test that expects the screen fails.
+7. The platform consistency tests of the push run are sped up where a measurement names the work, with every assertion kept.
+   Measured on one idle core (the same test run): the whole list is 180 s of processor time, and `test_hygiene.py::test_new_paths_are_clean` is 30.11 s of it, the longest test by a factor of five.
+   That scan now runs a pattern only on a text that holds a literal part of it, computes one name digest per candidate of a text instead of two per token, and remembers up to 400 000 candidates it showed to be no name.
+   It takes 15.8 s instead of 27.9 s, and its findings equal those of the scan without these steps on each of the 27 419 scanned files; `reference_findings` keeps that scan in the test, which compares the two.
+   `test_prerequisites.py` parses the hub and the runner once for its three tests instead of three times (3 to 4 s each).
 
 ### Consequences
 
@@ -133,6 +146,11 @@ The step logs show when a target ended, not how long it took (`--output-sync=tar
 - A feature run that changes nothing the launcher check reads spends a fetch and a comparison on it instead of the check.
 - A feature run that does change it runs the web part, the launcher check and the release build part one after the other beside the platform tests; whether that fits the 7 minutes of the job on GitHub's runner is not measured.
 - The release suites cost 68 to 87 s more in the job `e2e static`, whose limit is 9 minutes.
+- The push run on `develop` (run 51547106779, head `f73f4c87`) was cancelled at its 5 minutes with the platform tests at 87 %, after the launcher step.
+  Counted from that: the tests had 183 to 202 s for 87 %, which is 210 to 232 s for all of them in proportion, and 240 to 262 s for the job without the launcher step.
+  That fits the 300 s of `develop` and `main` with 38 to 60 s to spare, and it does not fit the 240 s of `staging` on a runner that slow.
+  The speed-up of decision 7 saves about 12 s in the hygiene scan and two parses of `test_prerequisites.py` of the 180 s of processor time of the list on one core; what it saves on GitHub's runner with four workers is not measured.
+  So the limit of `staging` is not shown to hold on a slow runner, and no limit is changed for it.
 - `tests/platform/test_ci_start_rule.py` and `tests/platform/test_light_consistency.py` pin that no push runs the launcher check and that a feature run requires its part.
   The first derives the compared paths from the check script, the Makefile and the launcher's Go files and runs the part in a real clone for every case: a change of each path, no such change, a fetch or a comparison that fails, the merge queue, and a dispatch on `develop`, `staging` and `main`.
   `tests/platform/test_develop_merge_gate.py` pins that a dispatch and a queue run still run it, `tests/platform/test_release_gate.py` pins the step of `e2e static`, and `tests/platform/test_ci_budget.py` pins the unchanged sums.
