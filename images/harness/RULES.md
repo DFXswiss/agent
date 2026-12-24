@@ -911,10 +911,12 @@ This section is the whole rule, and every other text points to it.
 A text, a job of the platform or a check that still asks for a whole suite does not change it.
 
 - **What is due.**
-  Every test and every response time the pull request affects, light or heavy.
-  A heavy test or a response time is also due when its last entry is older than 74 hours, missing or red.
-  Such an entry turns only the release pull request `staging` -> `main` red, never a pull request into `develop`, so a
-  feature pull request that does not affect it leaves it alone.
+  A pull request into `develop` covers all it affects: it runs every affected test, light or heavy, measures every
+  affected endpoint again, and renews their rows in the same pull request.
+  It is not finished while such a row is not renewed or such a test is red; what it does not affect is not its concern,
+  also when that is old, missing or red.
+  The release pull request `staging` -> `main` needs every row renewed within the last 72 hours and every test green;
+  0 means never measured, and the pull request starts nothing itself.
 - **How to find the affected tests.**
   In DFXswiss/agent with `python3 scripts/affected_tests.py <base commit>` in a clone of `github.bundle`, elsewhere with
   the repository's own selection, for example `npx jest --listTests --findRelatedTests <changed files>`.
@@ -923,7 +925,7 @@ A text, a job of the platform or a check that still asks for a whole suite does 
   your change affects in the pull request and run the tests of these areas.
 - **How to run them.**
   On the finished state of your change, with `test.run`, one at a time or in small groups, each named by file or test ID.
-  They wait for no review.
+  They wait for no review: run them, enter the rows and push before Review 1, so that no entry makes a new head after it.
   A whole test directory, `agent a38 run`, `agent a38 job`, the command of a job of the A38 manifest and a CI script that
   runs them, under any file name, are a whole suite.
 - **Where the result goes.**
