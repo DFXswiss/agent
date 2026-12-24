@@ -20,9 +20,14 @@ the viewport).
 Every picture's page passed the suite's checks first: no axe violation in both themes, no layout problem, no sideways
 scroll; the organization's page, the rule's page, the topic's view and both full lists also passed the calm-page check
 (C2, C3, C7, C8, C9, C12).
-Not yet taken again since #2241 dropped the switch of a rule (it follows with the version of a rule, #2277), bounded a
-long description to its preview and named the hub's total of the runs: pictures 03 and 08 still show "Switch off" beside
-the menu, which the page no longer offers; they are to be taken again by the spec above, not by hand.
+All 32 were taken again at head 349a4da5 of #2241, after the switch of a rule was dropped (it follows with the version
+of a rule, #2277), a long description was bounded to its preview, the hub's total of the runs was named, a full list
+that cannot be read consistently was said as such and a new rule's save after a lost answer was held; the 14 pictures
+whose screen changed were replaced (03, 04, 08 and 05 on the desktop), the other 18 came out byte for byte as before.
+The description of the spec's rule is one short line and its rule has one run, so the pictures show the description as
+it is and no link to the full list of the runs; the held "New rule" dialog and the list that could not be read
+consistently are states of a pictured dialog and of the shared read state, which the unit tests show, not screens of
+their own.
 The banner "The status of task #1 Ship the invoice changed" of pictures 03 and 04 is the platform's own notification of
 the story the rule moved, not a part of this package.
 
@@ -43,9 +48,10 @@ the story the rule moved, not a part of this package.
   the rule acts with the person's rights (section 8, "A rule acts with the rights of the person who last saved it").
 - `03-rule` - the page of the rule, scrolled to its runs: the facts in words below the name and description - what it
   applies to, its state, when, only if, then, who saved it last -, and the run on the story with its handle and title as
-  the link, its outcome "Done" and its time (section 8, "Every run is recorded"); on the desktop an admin's actions at
-  the head, "Switch off" beside the menu "More actions of the rule", which the phone's picture has scrolled past
-  (picture 08 shows the menu opened).
+  the link, its outcome "Done" and its time (section 8, "Every run is recorded"); the sentence that what a rule does and
+  whether it is switched on are changed with the agent tool for now; on the desktop an admin's actions at the head, the
+  menu "More actions of the rule" alone, with no switch beside it, which the phone's picture has scrolled past (picture
+  08 shows the menu opened).
 - `04-rule-name` - "Name and description of the rule" in the one dialog, with the new name typed and the description
   kept.
 - `05-runs-all` - the full list of the rule's runs on the tasks of the workgroup in the sub-page shell with its search,
@@ -54,7 +60,6 @@ the story the rule moved, not a part of this package.
   of the topic ("Topic views"): the rule of the whole organization, which acts on the topic's tasks too.
 - `07-automation-all` - the full list of the organization's rules after the rule was archived: the row says "Archived",
   in the sub-page shell with its search and "Back to the automation" ("Tokens, light and dark").
-- `08-rule-actions` - the rule's actions with their menu opened (calm pages C13, ADR-796): "Switch off" the one action
-  beside the menu, "Name and description" in it, and "Archive" alone below the divider, in red, as its destructive
-  group; on the phone the actions stand at the page's left edge and the menu opens from their start, inside the
-  viewport.
+- `08-rule-actions` - the rule's actions with their menu opened (calm pages C13, ADR-796): no action beside the menu,
+  "Name and description" in it, and "Archive" alone below the divider, in red, as its destructive group; on the phone
+  the menu opens from the end of the head's actions and stays inside the viewport.
