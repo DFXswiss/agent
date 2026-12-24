@@ -140,7 +140,8 @@ starting services and containers are allowed there without asking.
    A `workvm_exec` of a command that runs a test program (`pytest`, `npm test`, `go test`, `make test` and the like)
    may be refused with `params_invalid` naming `test.run`: request the run then, and never look for a way around it.
    The command must
-   install what it needs (`npm ci && npm test`, `pip install -e . && pytest`).
+   install what it needs (`npm ci && npx vitest run tests/example.test.ts`,
+   `pip install -e . && pytest tests/test_example.py`).
    The run tests your workspace as it is, uncommitted edits included.
    When you changed files inside the
    work VM, bring them into your workspace with `workvm_sync` direction `from_vm` first.
@@ -456,11 +457,11 @@ Operation types and parameter examples:
   `timed_out` with the reason `lifetime`.
   Its test VM has exactly 1 core unless you name `cpus` (1, 2, 4, 8, 12 or 16, with 2 GiB RAM or more per core) or the
   script's `agent-resources` line names them: the platform never chooses more on its own and never rounds, so name the
-  number a suite needs, and more only for a suite that uses them.
+  number the named tests need, and more only for tests that use them.
   Not every device class offers every one of these sizes: a number the class of the device does not offer is refused
   with `vm_size_invalid`, one above what the device physically has with `limit_exceeded` and the largest it gives, and
   one that is not free right now waits:
-  `{"type": "test.run", "params": {"kind": "unit", "command": "cd repos/example-org/example-repo && npm ci && npm test"}}`
+  `{"type": "test.run", "params": {"kind": "unit", "command": "cd repos/example-org/example-repo && npm ci && npx vitest run tests/example.test.ts"}}`
   Where the platform offers it, `files` (files or folders relative to `/workspace`) names result files the platform
   takes out of the test VM before it goes, also after a red run, and `files_from` (run IDs of the same task) puts those
   of earlier runs into `/workspace/.test-runs/<run_id>/<path>` of a later one: run the parts of a split suite apart and
