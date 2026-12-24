@@ -144,7 +144,11 @@ describe("the hub's boards of a topic", () => {
         { id: COLUMN_B, statuses: [STATUS, OTHER_STATUS], wipMax: null, archived: false },
       ],
     });
-    const list = boardsOf({ boards: [board(), board({ board_id: `default-${TOPIC}`, computed: true })], live: 1, archived: 0 })!;
+    const list = boardsOf({
+      boards: [board(), board({ board_id: `default-${TOPIC}`, computed: true })],
+      live: 1,
+      archived: 0,
+    })!;
     expect(list.boards.map((item) => item.id)).toEqual([BOARD, `default-${TOPIC}`]);
     expect(list.live).toBe(1);
   });
@@ -169,18 +173,29 @@ describe("the hub's boards of a topic", () => {
     expect(boardsOf({ boards: [board({ mode: 5 })], live: 1, archived: 0 })).toBeNull();
     expect(boardsOf({ boards: [board()], live: -1, archived: 0 })).toBeNull();
   });
+
+  it('are read from the hub, and another form is no answer', async () => {
+    const t = await taskWorld();
+    const path = `GET /v1/orgs/${t.org}/topics/${TOPIC}/boards`;
+    t.client.on(path, () => ({ boards: [board()], live: 1, archived: 2 }));
+    const found = await loadBoards(t.context, t.org, TOPIC);
+    expect(found.boards.map((item) => item.id)).toEqual([BOARD]);
+    expect(found.archived).toBe(2);
+    t.client.on(path, () => ({ boards: [] }));
+    await expect(loadBoards(t.context, t.org, TOPIC)).rejects.toMatchObject({ code: 'unavailable' });
+  });
 });
 
 describe('the board the hub computes', () => {
   it('is read in its form: the columns with their cards in order, counts and WIP marks, the summary and the lanes', async () => {
     const t = await taskWorld();
     const found = boardViewOf(view(t))!;
-    expect(found.columns.map((column) => [column.id, column.ids, column.count, column.wipCount, column.overLimit])).toEqual(
-      [
-        [COLUMN_A, [A, B], 2, 3, true],
-        [COLUMN_B, [C], 14, 14, false],
-      ],
-    );
+    expect(
+      found.columns.map((column) => [column.id, column.ids, column.count, column.wipCount, column.overLimit]),
+    ).toEqual([
+      [COLUMN_A, [A, B], 2, 3, true],
+      [COLUMN_B, [C], 14, 14, false],
+    ]);
     expect(found.columns[0]!.wipMax).toBe(2);
     expect(found.columns[1]!.statuses).toEqual([STATUS, OTHER_STATUS]);
     expect(found.summary).toEqual({ total: 16, estimate: 16, byCategory: { todo: 2, inProgress: 14, completed: 0 } });
@@ -192,7 +207,9 @@ describe('the board the hub computes', () => {
     expect(found.sprint).toBeNull();
     expect(found.rows.map((row) => row.task_id)).toEqual([A, B, C]);
     // a board without a swimlane answers no lanes
-    const plain = boardViewOf(view(t, { board: board({ swimlane: 'none' }), lanes: undefined, lanes_total: undefined }))!;
+    const plain = boardViewOf(
+      view(t, { board: board({ swimlane: 'none' }), lanes: undefined, lanes_total: undefined }),
+    )!;
     expect(plain.lanes).toBeNull();
     expect(plain.lanesTotal).toBeNull();
     // a Scrum board names the sprint it shows by its ID (its name and health are WM-21's)
@@ -345,7 +362,7 @@ describe('the sealed names and quick filters of a board', () => {
       sealed(t.org, 1, BOARD_KIND, BOARD, { name: 'Old' }),
       sealed(t.org, 2, BOARD_KIND, BOARD, profile),
       sealed(t.org, 3, BOARD_KIND, BOARD, { name: '' }),
-      sealed(t.org, 4, BOARD_KIND, 'other', { name: 'Unverified' }, 'failed'),
+      sealed(t.org, 4, BOARD_KIND, 'other', { name: 'Unverified' }, 'unverifiable'),
     ]);
     const found = selectBoardProfiles(t.org)(t.store.getState()).get(BOARD)!;
     expect(found.name).toBe('Delivery');
