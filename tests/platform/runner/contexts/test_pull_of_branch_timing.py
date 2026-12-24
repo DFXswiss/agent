@@ -3,18 +3,23 @@
 `runner.operation` (the bound of ADR-1191 for every statement).
 
 Volume: `ROWS` succeeded operations of other tasks and of the measured task over `REPOS` repositories (the measured one
-among them) and `NUMBERS` pull request numbers each - `github.update_issue`, `github.get_pull_request`,
-`github.get_issue` and `github.create_pull_request` that observe a state, and other operations beside them - then the
-measured task's branch, used for a pull request that was closed and again for a new one.
+among them) and `NUMBERS` pull request numbers each, every repository with every type - `github.update_issue`,
+`github.get_pull_request`, `github.get_issue` and `github.create_pull_request` that observe a state, and other
+operations beside them.
+Then the measured branch: the task opened #9001 on it, read it `READS` times (`github.get_pull_request` of its head,
+one in ten by another task, `github.update_issue` without `state` beside them; the oldest `STATED` reads with `state`,
+the newer ones without it, as rows written before the plain result kept it), closed it and opened #9002 on the branch.
+So the probe of the reads of #9001 walks every newer read without `state`, and #9001 is a candidate of hundreds of rows.
 
-Measured, `ROUNDS` times: the one statement of `pull_of_branch` that names the new pull request, each call at most
-`BOUND_MS`. The plan reads the newest observation of each candidate by the two indexes of runner migration
-`20261224090005_operation_pull_state`. Marked `timing`: CI runs it without coverage tracing."""
+Measured, `ROUNDS` times each: the statement of `pull_of_branch` with `open_only` that names the new pull request for
+the measured task, and the one with `others` that finds only the closed #9001 of the other task, each call at most
+`BOUND_MS`. The plan of both reads the newest observation of each candidate number by the two indexes of runner
+migration `20261224090005_operation_pull_state`. Marked `timing`: CI runs it without coverage tracing."""
 
 from __future__ import annotations
 
 import time
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 import pytest
@@ -30,6 +35,8 @@ from .test_involvement import CREATE, OTHER_TASK, REPO, op, pull
 ROWS = 100_000
 REPOS = 20
 NUMBERS = 2_000
+READS = 900
+STATED = 300
 ROUNDS = 20
 BOUND_MS = 100.0
 BRANCH = "measured/reused"
@@ -37,7 +44,7 @@ SEED = (
     "INSERT INTO runner.operation (id, session_id, task_id, wg_id, org_id, type, state, params, result, created_at)"
     " SELECT gen_random_uuid(), %(session)s::uuid, (CASE WHEN mod(i, 7) = 0 THEN %(task)s ELSE %(other)s END)::uuid,"
     " %(wg)s::uuid, %(org)s::uuid, (ARRAY['github.update_issue', 'github.get_pull_request', 'github.get_issue',"
-    " 'github.create_pull_request', 'github.push', 'github.comment'])[1 + mod(i, 6)], 'succeeded',"
+    " 'github.create_pull_request', 'github.push', 'github.comment'])[1 + mod(i / %(repos)s, 6)], 'succeeded',"
     " jsonb_build_object('repo', CASE WHEN mod(i, %(repos)s) = 0 THEN %(repo)s::text"
     " ELSE 'Owner/Seed' || mod(i, %(repos)s) END, 'number', mod(i, %(numbers)s),"
     " 'state', CASE WHEN mod(i, 3) = 0 THEN 'closed' ELSE 'open' END,"
@@ -46,7 +53,19 @@ SEED = (
     " 'pull_request', true, 'head', jsonb_build_object('ref', 'seed/' || mod(i, %(numbers)s))),"
     " %(start)s::timestamptz + make_interval(secs => i) FROM generate_series(1, %(rows)s) AS i"
 )
-"""The volume (module docstring), older than every measured operation."""
+"""The volume (module docstring), older than every measured operation: the type follows `i / REPOS`, so every
+repository (`mod(i, REPOS)`) gets every type."""
+MEASURED = (
+    "INSERT INTO runner.operation (id, session_id, task_id, wg_id, org_id, type, state, params, result, created_at)"
+    " SELECT gen_random_uuid(), %(session)s::uuid, (CASE WHEN mod(i, 10) = 0 THEN %(other)s ELSE %(task)s END)::uuid,"
+    " %(wg)s::uuid, %(org)s::uuid,"
+    " CASE WHEN mod(i, 3) = 0 THEN 'github.update_issue' ELSE 'github.get_pull_request' END, 'succeeded',"
+    " jsonb_build_object('repo', %(repo)s::text, 'number', %(number)s::int, 'title', 'measured'),"
+    " jsonb_strip_nulls(jsonb_build_object('number', %(number)s::int,"
+    " 'head', jsonb_build_object('ref', %(branch)s::text), 'state', CASE WHEN i <= %(stated)s THEN 'open' END)),"
+    " %(start)s::timestamptz + make_interval(secs => i) FROM generate_series(1, %(reads)s) AS i"
+)
+"""The reads of the closed candidate on the measured branch (module docstring), oldest with `state`, newest without."""
 INDEXES = ("operation_pull_state", "operation_pull_created")
 
 
@@ -63,40 +82,65 @@ class Explaining:
         return await self.conn.execute(query, params)
 
 
+async def seed(ck: Any, now: datetime) -> None:
+    """The volume, then the measured branch: #9001 opened, read `READS` times, closed, and #9002 opened."""
+    seeded = {"session": session_id(1), "task": TASK, "other": OTHER_TASK, "wg": WG, "org": ORG, "repo": REPO}
+    start = now - timedelta(seconds=ROWS + 7200)
+    async with ck.contexts.sessions.transaction() as conn:
+        await conn.execute(SEED, {**seeded, "repos": REPOS, "numbers": NUMBERS, "start": start, "rows": ROWS})
+    await op(ck, CREATE, {"repo": REPO, "head": BRANCH}, {"number": 9001}, age=timedelta(minutes=50))
+    measured = {"number": 9001, "branch": BRANCH, "stated": STATED, "reads": READS}
+    async with ck.contexts.sessions.transaction() as conn:
+        await conn.execute(MEASURED, {**seeded, **measured, "start": now - timedelta(minutes=45)})
+        await conn.execute("ANALYZE runner.operation")
+    await op(ck, "github.update_issue", pull(9001, state="closed"), age=timedelta(minutes=5))
+    await op(ck, CREATE, {"repo": REPO, "head": BRANCH}, {"number": 9002})
+
+
+async def measure(ck: Any, now: datetime, *, others: bool) -> tuple[int | None, list[float]]:
+    """`ROUNDS` calls of `pull_of_branch` with `open_only` (for the measured task, or with `others`), each in ms."""
+    took: list[float] = []
+    found: set[int | None] = set()
+    for _round in range(ROUNDS):
+        async with ck.contexts.sessions.transaction() as conn:
+            began = time.perf_counter()
+            found.add(
+                await store.pull_of_branch(
+                    conn, TASK, REPO, BRANCH, at=now, others=others, timed=not others, open_only=True
+                )
+            )
+            took.append((time.perf_counter() - began) * 1000)
+    (number,) = found
+    return number, took
+
+
+async def plans(ck: Any, now: datetime) -> list[str]:
+    """The plans of both measured calls."""
+    async with ck.contexts.sessions.transaction() as conn:
+        explaining: Any = Explaining(conn)
+        for others in (False, True):
+            await store.pull_of_branch(
+                explaining, TASK, REPO, BRANCH, at=now, others=others, timed=not others, open_only=True
+            )
+    return explaining.plans
+
+
 @pytest.mark.timing
 def test_the_pull_request_of_a_reused_branch_stays_within_the_statement_budget(rig: Rig) -> None:
     async def body(env: Any) -> None:
         ck = await ckit(env)
         now = ck.contexts.now()
-        seeded = {"session": session_id(1), "task": TASK, "other": OTHER_TASK, "wg": WG, "org": ORG, "repo": REPO}
-        start = now - timedelta(seconds=ROWS + 3600)
-        async with ck.contexts.sessions.transaction() as conn:
-            await conn.execute(SEED, {**seeded, "repos": REPOS, "numbers": NUMBERS, "start": start, "rows": ROWS})
-            await conn.execute("ANALYZE runner.operation")
-        await op(ck, CREATE, {"repo": REPO, "head": BRANCH}, {"number": 9001})
-        await op(ck, "github.update_issue", pull(9001, state="closed"))
-        await op(ck, CREATE, {"repo": REPO, "head": BRANCH}, {"number": 9002})
-        took: list[float] = []
-        for _round in range(ROUNDS):
-            async with ck.contexts.sessions.transaction() as conn:
-                began = time.perf_counter()
-                found = await store.pull_of_branch(
-                    conn, TASK, REPO, BRANCH, at=now, others=False, timed=True, open_only=True
-                )
-                took.append((time.perf_counter() - began) * 1000)
-            assert found == 9002
-        async with ck.contexts.sessions.transaction() as conn:
-            explaining: Any = Explaining(conn)
-            assert (
-                await store.pull_of_branch(
-                    explaining, TASK, REPO, BRANCH, at=now, others=False, timed=True, open_only=True
-                )
-                == 9002
-            )
-        (plan,) = explaining.plans
-        for index in INDEXES:
-            assert index in plan, (index, plan)
-        print(f"pull_of_branch open_only: {ROUNDS} calls at {ROWS} operations, slowest {max(took):.1f} ms")
-        assert max(took) <= BOUND_MS, took
+        await seed(ck, now)
+        own, own_took = await measure(ck, now, others=False)
+        assert own == 9002
+        other, other_took = await measure(ck, now, others=True)
+        assert other is None
+        for plan in await plans(ck, now):
+            for index in INDEXES:
+                assert index in plan, (index, plan)
+        print(f"pull_of_branch open_only: {ROUNDS} calls each, slowest {max(own_took):.1f} ms")
+        print(f"pull_of_branch others, open_only: slowest {max(other_took):.1f} ms")
+        assert max(own_took) <= BOUND_MS, own_took
+        assert max(other_took) <= BOUND_MS, other_took
 
     run(rig, body)
