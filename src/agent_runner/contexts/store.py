@@ -801,6 +801,28 @@ async def involvement_work(conn: AsyncConnection[Any], at: datetime, limit: int 
     return [Touch(**row) for row in await cursor.fetchall()]
 
 
+CLOSED_PULLS = (
+    "SELECT number FROM (SELECT DISTINCT ON (number) number, shut FROM ("
+    "SELECT (params->>'number')::bigint AS number, params->>'state' = 'closed' AS shut, created_at AS stated_at"
+    " FROM runner.operation WHERE type = 'github.update_issue' AND state = 'succeeded'"
+    " AND lower(params->>'repo') = lower(%(repo)s) AND params->>'state' IN ('open', 'closed')"
+    " AND jsonb_typeof(params->'number') = 'number'"
+    " UNION ALL SELECT (params->>'number')::bigint, result->>'state' = 'closed', created_at FROM runner.operation"
+    " WHERE type = 'github.get_pull_request' AND state = 'succeeded' AND lower(params->>'repo') = lower(%(repo)s)"
+    " AND result->>'state' IN ('open', 'closed') AND jsonb_typeof(params->'number') = 'number'"
+    " UNION ALL SELECT (o.result->>'number')::bigint, true, p.outcome_at FROM runner.operation o"
+    " JOIN runner.pr_outcome p ON p.operation_id = o.id WHERE o.type = 'github.create_pull_request'"
+    " AND o.state = 'succeeded' AND lower(o.params->>'repo') = lower(%(repo)s) AND p.outcome IN ('merged', 'closed')"
+    " AND p.outcome_at IS NOT NULL AND jsonb_typeof(o.result->'number') = 'number'"
+    ") stated WHERE stated_at <= %(at)s ORDER BY number, stated_at DESC) newest WHERE shut"
+)
+"""The pull requests of `repo` this device's store knows closed at `at` (`pull_of_branch` with `open_only`), from facts
+it keeps already, never a read of GitHub (KONZEPT E-93): per pull request the newest state stated at or before `at` -
+a `github.update_issue` that closed or reopened it, a `github.get_pull_request` that read it closed or open, and the
+outcome `merged` or `closed` of a pull request this device opened (`runner.pr_outcome`, `contexts.outcomes`) at its
+time - is `closed`."""
+
+
 async def pull_of_branch(
     conn: AsyncConnection[Any],
     task_id: str,
@@ -810,6 +832,7 @@ async def pull_of_branch(
     at: datetime,
     others: bool,
     timed: bool = False,
+    open_only: bool = False,
 ) -> int | None:
     """The pull request whose head is `branch` of `repo` as an operation of this device names it: the pull request
     it opened (`github.create_pull_request`), read (`github.get_pull_request`) or merged its base into
@@ -818,7 +841,9 @@ async def pull_of_branch(
     (the push or rebase) instead, so a delayed registration never names a pull request the task opened on the same
     branch later, and only without one the earliest after `at` (a first push before the pull request is opened). With
     `others` only those of other tasks, the one nearest in time to `at`, so a branch name reused later or earlier names
-    the pull request of its own time."""
+    the pull request of its own time. With `open_only` (the same rows as `timed`) a pull request the store knows closed
+    at or before `at` counts for none (`CLOSED_PULLS`), so a branch name reused after its pull request was closed never
+    gives the closed one the new head; the statement of every other call stays as it was."""
     named = (
         "SELECT ({number})::bigint AS number, task_id, created_at FROM runner.operation"
         " WHERE type = '{type}' AND state = 'succeeded' AND lower(params->>'repo') = lower(%(repo)s)"
@@ -833,16 +858,16 @@ async def pull_of_branch(
         )
     )
     if others:
-        choice = " WHERE task_id <> %(task)s ORDER BY abs(extract(epoch FROM created_at - %(at)s)) LIMIT 1"
+        where, order = "task_id <> %(task)s", "abs(extract(epoch FROM created_at - %(at)s))"
     elif timed:
-        choice = (
-            " WHERE task_id = %(task)s ORDER BY created_at > %(at)s,"
-            " CASE WHEN created_at <= %(at)s THEN created_at END DESC NULLS LAST, created_at LIMIT 1"
-        )
+        where = "task_id = %(task)s"
+        order = "created_at > %(at)s, CASE WHEN created_at <= %(at)s THEN created_at END DESC NULLS LAST, created_at"
     else:
-        choice = " WHERE task_id = %(task)s ORDER BY created_at DESC LIMIT 1"
+        where, order = "task_id = %(task)s", "created_at DESC"
+    if open_only:
+        where += f" AND number NOT IN ({CLOSED_PULLS})"
     cur = await conn.execute(
-        f"SELECT number FROM ({union}) found{choice}",
+        f"SELECT number FROM ({union}) found WHERE {where} ORDER BY {order} LIMIT 1",
         {"branch": branch, "repo": repo, "task": task_id, "at": at},
     )
     row = await cur.fetchone()
