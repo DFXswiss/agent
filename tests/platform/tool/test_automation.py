@@ -248,6 +248,36 @@ def test_show_archive_runs_offers_and_answers(monkeypatch: pytest.MonkeyPatch) -
     assert hub.calls[-1][1] == f"/v1/tasks/{TASK}/offers/{OFFER}/answer"
 
 
+def test_the_runs_print_the_hub_s_total_of_the_first_page_and_null_out_of_its_range() -> None:
+    """`automation runs` names the hub's `total` of its first page as given, every page read; a total outside 0 to
+    `RUNS_TOTAL_MAX` (the hub's bound + 1, the contract's `maximum`) or of another form, and none from a hub of before
+    it, is null - never the number of runs the tool read."""
+    pages = iter(
+        [
+            {"runs": [{"run_id": "a"}], "next_before": "a", "total": 345},
+            {"runs": [{"run_id": "b"}], "next_before": None, "total": 346},
+        ]
+    )
+    hub = Hub({"GET /v1/orgs/": lambda _body: next(pages)})
+    found = automation.rule_runs(hub, ORG, RULE, TOPIC)  # type: ignore[arg-type]
+    assert ([item["run_id"] for item in found["runs"]], found["total"]) == (["a", "b"], 345)
+    assert "before=a" in hub.calls[1][1]
+    for given, told in ((0, 0), (10_001, 10_001), (10_002, None), (-1, None), (1.5, None), ("9", None), (True, None),
+                        (None, None)):  # fmt: skip
+        hub = Hub({"GET /v1/orgs/": {"runs": [{"run_id": "a"}], "next_before": None, "total": given}})
+        assert automation.rule_runs(hub, ORG, RULE, TOPIC)["total"] == told, given  # type: ignore[arg-type]
+    hub = Hub({"GET /v1/orgs/": {"runs": [{"run_id": "a"}], "next_before": None}})
+    assert automation.rule_runs(hub, ORG, RULE, TOPIC)["total"] is None  # type: ignore[arg-type]
+
+
+def test_the_bound_of_the_runs_total_is_the_hub_s_and_the_contract_s() -> None:
+    from agent_hub.automation import store  # noqa: PLC0415
+
+    contract = Path(__file__).resolve().parents[3] / "contracts/api/org-rule-runs.response.json"
+    maximum = json.loads(contract.read_text(encoding="utf-8"))["properties"]["total"]["maximum"]
+    assert automation.RUNS_TOTAL_MAX == store.RUNS_TOTAL_MAX + 1 == maximum
+
+
 def test_an_answer_out_of_form_is_response_invalid(monkeypatch: pytest.MonkeyPatch) -> None:
     _events(monkeypatch, [])
     hub = Hub({"GET /v1/orgs/": {"rule": "no object"}})

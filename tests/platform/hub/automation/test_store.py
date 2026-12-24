@@ -156,7 +156,8 @@ def test_the_runs_of_a_rule_name_one_workgroup_of_the_organization(desk: Desk) -
     ((foreign,),) = desk.rows("SELECT id::text FROM hub.wg WHERE org_id = %s LIMIT 1", other.id)
     assert _refusal(scene.admin.browser.get(path, params={"workgroup": foreign}))[:2] == (404, "not_found")
     own = second_wg(desk, scene.writer)
-    assert ok(scene.writer.browser.get(path, params={"workgroup": own})) == {"runs": [], "next_before": None}
+    empty = {"runs": [], "next_before": None, "total": 0}
+    assert ok(scene.writer.browser.get(path, params={"workgroup": own})) == empty
 
 
 class _Sent:
@@ -217,6 +218,7 @@ def test_the_runs_of_a_workgroup_whose_runs_are_older_read_their_own_range(
     assert "Sort" not in plan, plan
     newest = [f"00000000-0000-7000-8000-{n:012x}" for n in range(3000, 2990, -1)]
     assert ([item["run_id"] for item in found["runs"]], found["next_before"]) == (newest, newest[-1])
+    assert found["total"] == 3000
 
 
 def test_the_refusals_of_an_answer(desk: Desk) -> None:
