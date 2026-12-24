@@ -33,7 +33,7 @@ PARTS = {"platform": "platform tests", "web": "web checks", "build": "release bu
 """The parts of platform-pr-check, each a job on a runner of its own, by ID and name; no name is a required check's or
 starts with `check`, `static` or a required name and ` / ` (ADR-2111 point 6, the hub's `check_matches`)."""
 FINAL = "check"
-"""The job after the parts: the required check, green only when every part that had to run is green."""
+"""The job after the parts: the required check, green only when every part is green."""
 MEASURED: dict[str, tuple[tuple[str, int, str], ...]] = {
     "platform": (("platform tests", 321, "51580358544"), ("platform tests", 286, "51592347768")),
     "web": (("web part", 334, "51592347768"), ("web part", 331, "51579094277")),
@@ -91,16 +91,19 @@ def test_the_parts_run_on_runners_of_their_own_and_the_last_job_decides(files: d
 
 
 def test_each_part_says_its_time_and_warns_over_seven_minutes(files: dict[str, Any]) -> None:
-    """Each part notes its start right after the checkout and says its time last; over `WARN_SECONDS` it warns."""
+    """Each part notes its start right after the checkout and says its time last; over `WARN_SECONDS` it warns. The
+    parts `web` and `build` run both steps only where the run needs their work (their deciding step `need`)."""
     for job_name, name in PARTS.items():
         steps = files[CHECK]["jobs"][job_name]["steps"]
         start = {"name": "The start of this part", "run": 'echo "PART_START=$(date -u +%s)" >> "$GITHUB_ENV"'}
-        assert start in steps, job_name
-        assert str(steps[steps.index(start) - 1].get("uses") or "").startswith("actions/checkout@"), job_name
+        decided = {"if": "steps.need.outputs.needed == 'yes'"} if job_name != "platform" else {}
+        assert {**start, **decided} in steps, job_name
+        before = steps[steps.index({**start, **decided}) - 1]
+        assert str(before.get("uses") or "").startswith("actions/checkout@"), job_name
         last = steps[-1]
         assert last["name"] == "The time of this part"
         assert last["env"] == {"PART": name}
-        assert "if" not in last
+        assert {key: value for key, value in last.items() if key == "if"} == decided
         assert f'if [ "$took" -gt {WARN_SECONDS} ]; then' in last["run"]
         assert "::warning title=${PART}::" in last["run"]
 

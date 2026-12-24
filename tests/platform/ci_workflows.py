@@ -351,7 +351,7 @@ WORKFLOWS: dict[str, dict[str, str]] = {
     "platform-guest-linux.yml": {**SUITE, "digest": "b6118241afadf437"},
     # the volume run of the hub (ADR-1191 section 7): by hand only, never called by the release suites
     "platform-hub-volume.yml": {**OFF, "digest": "ecba9412e5040103"},
-    "platform-pr-check.yml": {**_cells("push", "push", "push + PR after Review 1"), "digest": "6d64a006e5dc5dd1"},
+    "platform-pr-check.yml": {**_cells("push", "push", "push + PR after Review 1"), "digest": "7f5838d710c0df9d"},
     "platform-release-gate.yml": {
         **_cells("release PR + CI dispatch", NONE, "schedule + comment + CI run"),
         "digest": "ba0615a5522d7f25",

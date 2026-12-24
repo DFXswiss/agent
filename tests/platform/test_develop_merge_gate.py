@@ -23,8 +23,10 @@ develop requirement.
 from __future__ import annotations
 
 import ast
+import copy
 import fnmatch
 import json
+import re
 import subprocess
 import textwrap
 from pathlib import Path
@@ -247,15 +249,37 @@ def _run_steps(steps: list[dict[str, Any]], event: str, ref: str, work: Path) ->
         "RUNNER_TEMP": str(temp),
         "GITHUB_ENV": str(work.with_name(f"{work.name}-env")),
     }
+    outputs: dict[str, dict[str, str]] = {}
     for step in steps:
         # the commit status of a dispatched run (ADR-2111) checks nothing; its script has tests of its own
         # (tests/platform/test_dispatch_status.py)
         if "run" not in step or step["run"] in (dispatch_status.STATUS_RUN, dispatch_status.LIGHT_RUN):
             continue
-        env = {**runner, **_env(step, event, ref)}
+        if "if" in step and not step_runs(step["if"], outputs):
+            continue
+        output = work.with_name(f"{work.name}-output")
+        output.write_text("", encoding="utf-8")
+        env = {**runner, **_env(step, event, ref), "GITHUB_OUTPUT": str(output)}
         script = STUBS + str(step["run"])
         subprocess.run(["bash", "-eo", "pipefail", "-c", script], cwd=work, env=env, check=True)
+        if "id" in step:
+            pairs = (line.partition("=") for line in output.read_text(encoding="utf-8").splitlines() if "=" in line)
+            outputs[str(step["id"])] = {key: value for key, _sign, value in pairs}
     return {unit for line in log.read_text(encoding="utf-8").splitlines() if line for unit in _units(line)}
+
+
+STEP_OUTPUT = re.compile(r"steps\.(\w+)\.outputs\.(\w+) == '(\w+)'")
+"""The one form of step condition the model reads: an output an earlier step of the job wrote (the deciding step `need`
+of the parts `web` and `build`)."""
+
+
+def step_runs(condition: Any, outputs: dict[str, dict[str, str]]) -> bool:
+    """Whether a step with `condition` runs, after the steps that wrote `outputs` (by step ID); a condition of another
+    form fails the test, so the model never runs a step GitHub would skip."""
+    match = STEP_OUTPUT.fullmatch(str(condition))
+    assert match, f"a step condition outside the model's grammar: {condition!r}"
+    step, key, value = match.groups()
+    return outputs.get(step, {}).get(key) == value
 
 
 def job_runs(condition: Any, event: str, ref: str) -> bool:
@@ -303,10 +327,9 @@ def ran(workflow: str, event: str, ref: str, tmp_path: Path) -> set[str]:
 @pytest.mark.parametrize(
     ("event", "ref", "runs"),
     [
-        ("push", "refs/heads/develop", {"platform"}),
-        ("push", "refs/heads/staging", {"platform"}),
-        ("workflow_dispatch", "refs/heads/staging", {"platform"}),
-        ("workflow_dispatch", "refs/heads/Staging", {"platform"}),
+        ("push", "refs/heads/develop", {"platform", "web", "build"}),
+        ("push", "refs/heads/staging", {"platform", "web", "build"}),
+        ("workflow_dispatch", "refs/heads/staging", {"platform", "web", "build"}),
         ("workflow_dispatch", "refs/heads/main", {"platform", "web", "build"}),
         ("workflow_dispatch", "refs/heads/feature", {"platform", "web", "build"}),
         ("merge_group", "refs/heads/gh-readonly-queue/develop/pr-1-abc", {"platform", "web", "build"}),
@@ -315,10 +338,60 @@ def ran(workflow: str, event: str, ref: str, tmp_path: Path) -> set[str]:
     ],
 )
 def test_the_model_reads_the_conditions_of_the_parts(event: str, ref: str, runs: set[str]) -> None:
-    """The conditions as the model reads them: the parts `web` and `build` skip a push and a dispatch on staging (also
-    `Staging`: GitHub compares without case; the verdict of `check` then counts them as missing)."""
+    """The conditions as the model reads them: every part runs on every run the light gate admits; whether `web` and
+    `build` do their work they decide in a step (a push and a dispatch on staging end them green within seconds)."""
     jobs = _workflow("platform-pr-check.yml")["jobs"]
     assert {key for key, job in jobs.items() if "needs" not in job and job_runs(job.get("if"), event, ref)} == runs
+
+
+GATE_COUNTED = [
+    ("push", "refs/heads/develop"),
+    ("push", "refs/heads/staging"),
+    ("push", "refs/heads/main"),
+    ("workflow_dispatch", "refs/heads/staging"),
+]
+"""The runs of a light workflow the release gate reads (a push on a branch it judges, and the dispatch of the light
+checks on the release head, ADR-1065): it judges every job of the run's latest attempt, so a skipped job fails it."""
+
+
+def skipped_jobs(jobs: dict[str, Any], event: str, ref: str) -> set[str]:
+    """The jobs of a light workflow that stand skipped on `event` at `ref`: a job without `needs` whose condition
+    fails, or a job with `needs` whose condition holds no status function (GitHub skips it once a need is not green;
+    every light job after others runs with `always()`)."""
+    found: set[str] = set()
+    for key, job in jobs.items():
+        condition = job.get("if")
+        if "needs" in job:
+            if "always()" not in str(condition or ""):
+                found.add(key)
+            continue
+        if not job_runs(condition, event, ref):
+            found.add(key)
+    return found
+
+
+@pytest.mark.parametrize("name", sorted(dispatch_status.LIGHT_START_JOBS))
+@pytest.mark.parametrize(("event", "ref"), GATE_COUNTED)
+def test_no_job_of_a_light_workflow_stands_skipped_on_a_run_the_gate_counts(name: str, event: str, ref: str) -> None:
+    """The release gate judges every job of a light run (`suite_item` of platform-release-gate.yml): a job a condition
+    skips on a push or a dispatch it counts fails the release head, so no job of a light workflow may stand skipped
+    there (a part that has no work decides so in a step and ends green)."""
+    assert skipped_jobs(_workflow(name)["jobs"], event, ref) == set()
+
+
+def test_the_skip_test_catches_a_part_skipped_by_its_job_condition() -> None:
+    """The old job condition of the parts (skip a push and a dispatch on staging) is caught on both runs the gate
+    counts on staging, and a job after others without `always()` is caught too."""
+    jobs = copy.deepcopy(_workflow("platform-pr-check.yml")["jobs"])
+    jobs["web"]["if"] = (
+        "(github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/staging') || "
+        "(github.event_name == 'merge_group' && startsWith(github.ref, 'refs/heads/gh-readonly-queue/develop/'))"
+    )
+    assert skipped_jobs(jobs, "push", "refs/heads/staging") == {"web"}
+    assert skipped_jobs(jobs, "workflow_dispatch", "refs/heads/staging") == {"web"}
+    jobs = copy.deepcopy(_workflow("platform-pr-check.yml")["jobs"])
+    jobs["check"]["if"] = "success()"
+    assert skipped_jobs(jobs, "push", "refs/heads/develop") == {"check"}
 
 
 def _checks_of(event: str, ref: str, tmp_path: Path) -> set[str]:

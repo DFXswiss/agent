@@ -375,11 +375,10 @@ requests take its result, ADR-957); a dispatch whose head is still the branch's 
 
 
 def light_condition(where: str) -> str:
-    """The exact condition of the light job `<file>/<job>`: `LIGHT_GATE`, for the parts `web` and `build` of
-    platform-pr-check `PARTS_CONDITION` (a subset of it), and for its job `check` the light gate after `always()`, so
-    that the verdict also runs when a part failed, was cancelled or skipped."""
-    if where in {"platform-pr-check.yml/web", "platform-pr-check.yml/build"}:
-        return PARTS_CONDITION
+    """The exact condition of the light job `<file>/<job>`: `LIGHT_GATE` - also for the parts `web` and `build` of
+    platform-pr-check, which never stand skipped on a run the release gate counts and decide in a step whether the run
+    needs their work (`NEED_STEP`) - and for its job `check` the light gate after `always()`, so that the verdict also
+    runs when a part failed or was cancelled."""
     if where == "platform-pr-check.yml/check":
         return f"always() && ({LIGHT_GATE})"
     return LIGHT_GATE
@@ -7101,9 +7100,9 @@ def test_every_check_of_the_definition_names_its_kind() -> None:
 # requests that crossed the budget stayed green and every release build refused at `build-image`. The part `build` of
 # the required light check `platform-pr-check`, which the gate dispatches for every pull request, now runs
 # `make platform-web-check` when the change touches what that build reads, and every dispatch on develop or main and
-# every run of the merge queue of develop (ADR-1458) runs it. A push skips the part, and so does a dispatch on
+# every run of the merge queue of develop (ADR-1458) runs it. A push skips the part's steps, and so does a dispatch on
 # staging, which runs what the push run of staging runs (`ALONE_RULE`): the job `web` of platform-web.yml runs the
-# same commands on the release head.
+# same commands on the release head. The job itself never stands skipped (`NEED_CONDITION`).
 
 PARTS_JOBS = {"platform": "platform tests", "web": "web checks", "build": "release build"}
 """The parts of platform-pr-check, each a job on a runner of its own with 10 minutes on every event (ADR-1998,
@@ -7124,21 +7123,19 @@ ALONE_RULE = [
     "  alone=yes",
     "fi",
 ]
-"""The lines of the verdict of the job `check` that say which runs have the platform tests alone, without the web part
-and the part `build`: a push of develop, staging or main (ADR-1998), and a dispatch on exactly `refs/heads/staging`
-(amendment of 2026-12-24). A person starts that dispatch for a staging head whose push run did not end green, and
-the release gate counts it as the head's `check`; the gate requires the jobs of platform-web.yml, which run the
-commands of the parts left out, at the same head before main (tests/platform/test_release_gate.py). No gate
-requires them at a head of develop or main, so a dispatch there, like a feature run and the merge queue, runs every
-part. The jobs `web` and `build` skip such runs by their condition, which GitHub compares without case; the verdict
-compares with case, so a part skipped for a branch `Staging` counts as missing (tests/platform/test_light_consistency.py
-runs the verdict)."""
-PARTS_CONDITION = (
-    "(github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/staging') || "
-    "(github.event_name == 'merge_group' && startsWith(github.ref, 'refs/heads/gh-readonly-queue/develop/'))"
-)
-"""The condition of the jobs `web` and `build`: the condition of the light jobs without a push and without a dispatch
-on staging."""
+"""The lines of the deciding step of the parts `web` and `build` (`NEED_STEP`) that say which runs have the platform
+tests alone: a push of develop, staging or main (ADR-1998), and a dispatch on exactly `refs/heads/staging` (amendment of
+2026-12-24). A person starts that dispatch for a staging head whose push run did not end green, and the release gate
+counts it as the head's `check`; the gate requires the jobs of platform-web.yml, which run the commands of the parts
+left out, at the same head before main (tests/platform/test_release_gate.py). No gate requires them at a head of
+develop or main, so a dispatch there, like a feature run and the merge queue, runs every part. bash compares with
+case, so a dispatch on a branch `Staging` runs every part (tests/platform/test_light_consistency.py runs the step)."""
+NEED_STEP = "Whether this run needs this part"
+"""The second step of the parts `web` and `build` (id `need`): it writes `needed=yes` or `needed=no` (`ALONE_RULE`)."""
+NEED_CONDITION = "steps.need.outputs.needed == 'yes'"
+"""The condition of every step of the parts `web` and `build` after their deciding step: a run that does not need the
+part skips its steps, not the job, so the job ends `success`; the release gate judges every job of the run, and a
+skipped job is no `success`."""
 LAUNCHER_STEP_RUN = "make launcher-check"
 """The check of the launcher (ADR-2020, scripts/launcher/check.sh): the part `launcher` of the step of the job
 `build` in a feature run and in the merge queue. It was a step of its own (#2230), on every event, and added its
@@ -7260,8 +7257,8 @@ def _web_build_script(run: str) -> str:
 
 def test_the_required_light_check_runs_the_release_build_checks_of_the_web_client() -> None:
     """The step is in the part `build` of the check every pull request gets and auto-merge requires, after a pinned
-    setup-node, with no condition and no `continue-on-error` that could skip or soften it; the job has the condition of
-    the parts that a push and a dispatch on staging skip, and the job `check` requires it wherever it has to run."""
+    setup-node, with no `continue-on-error` that could soften it and only the condition of the deciding step
+    (`NEED_CONDITION`); the job has the light gate, and the job `check` requires it green."""
     guard = json.loads((ROOT / ".github" / "pr-guard.json").read_text(encoding="utf-8"))
     assert ".github/workflows/platform-pr-check.yml" in guard["lifecycle"]["required_workflows"]
     jobs = committed()["platform-pr-check.yml"]["jobs"]
@@ -7270,15 +7267,16 @@ def test_the_required_light_check_runs_the_release_build_checks_of_the_web_clien
         assert jobs[name]["name"] == title
         assert jobs[name]["timeout-minutes"] == 10
     for name in ("web", "build"):
-        assert " ".join(jobs[name]["if"].split()) == PARTS_CONDITION, name
+        assert normal(jobs[name]["if"]) == normal(LIGHT_GATE), name
         assert jobs[name]["permissions"] == {"contents": "read"}, name
     assert jobs["check"]["needs"] == list(PARTS_JOBS)
     steps = _pr_check_steps()
     step = _web_check_step()
     index = steps.index(step)
     [setup_node] = [other for other in steps[:index] if other.get("uses") == SETUP_NODE_ACTION]
-    assert setup_node == {"uses": SETUP_NODE_ACTION, "with": {"node-version-file": "web/.nvmrc"}}
-    assert set(step) == {"name", "env", "run"}
+    assert setup_node == {"uses": SETUP_NODE_ACTION, "if": NEED_CONDITION, "with": {"node-version-file": "web/.nvmrc"}}
+    assert set(step) == {"name", "if", "env", "run"}
+    assert step["if"] == NEED_CONDITION
     assert step["env"] == {"EVENT": "${{ github.event_name }}", "REF": "${{ github.ref }}"}
     build = _part(step["run"], "web_build")
     # the part has its runner to itself, so nothing steps back with `nice` any more
@@ -7405,7 +7403,7 @@ def test_the_required_light_check_runs_the_static_checks_of_the_web_client() -> 
     """The part runs on every run of the part `web` that every pull request gets, after `npm ci --prefix web` and the
     pinned Python install (ruff, mypy), on a runner of its own. A feature run whose branch changes nothing these checks
     read runs only the Python checks of the E2E harness (`WEB_STATIC_SKIP`,
-    `test_the_web_checks_run_for_their_paths_and_fail_closed` runs the part). A push run skips the job: only light
+    `test_the_web_checks_run_for_their_paths_and_fail_closed` runs the part). A push run skips its steps: only light
     checks run automatically (owner decision of 2026-12-22, ADR-1998), and the release head gets these checks in
     platform-web.yml of the release suites, which the release gate requires before main
     (tests/platform/test_release_gate.py). The push run of `static` runs Python lint and types alone, the same work as
@@ -7422,19 +7420,27 @@ def test_the_required_light_check_runs_the_static_checks_of_the_web_client() -> 
     assert step["run"].partition(PARTS_END)[2] == WEB_RUNNER
     assert step["env"] == {"EVENT": "${{ github.event_name }}", "REF": "${{ github.ref }}"}
     assert "nice" not in step["run"]
-    # the platform tests run in the part `platform`, with the launcher guard skipped, and the verdict of `check` holds
-    # the rule which runs have them alone (`ALONE_RULE`)
+    # the platform tests run in the part `platform`, with the launcher guard skipped; the deciding step of each other
+    # part holds the rule which runs have them alone (`ALONE_RULE`), and the verdict of `check` needs every part green
     platform = _pr_check_steps(job="platform")
     assert {
         "name": "The fast consistency tests of the platform",
         "env": {"LAUNCHER_CHECK": "skipped"},
         "run": "python3 -I scripts/light_consistency.py platform",
     } in platform
+    for part in ("web", "build"):
+        need = _pr_check_steps(job=part)[1]
+        assert need["name"] == NEED_STEP, part
+        assert need["id"] == "need", part
+        assert need["env"] == {"EVENT": "${{ github.event_name }}", "REF": "${{ github.ref }}"}, part
+        lines = need["run"].split("\n")
+        start = lines.index(ALONE_RULE[0])
+        assert lines[start : start + len(ALONE_RULE)] == ALONE_RULE, part
+        assert need["run"].count("alone=") == 3, part
+        assert all(step.get("if") == NEED_CONDITION for step in _pr_check_steps(job=part)[2:]), part
     verdict = _named_step(None, "check", "Every part that had to run passed")
-    lines = verdict["run"].split("\n")
-    start = lines.index(ALONE_RULE[0])
-    assert lines[start : start + len(ALONE_RULE)] == ALONE_RULE
-    assert verdict["run"].count("alone=") == 3
+    assert "alone" not in verdict["run"]
+    assert set(verdict["env"]) == {"PLATFORM", "WEB", "BUILD"}
     static = committed()["platform-static.yml"]["jobs"]["static"]["steps"]
     # the last step after the checks posts a dispatched run's result as its commit status (ADR-2111)
     assert static[-1] == dispatch_status.light_final("platform-static.yml", "static")
@@ -7447,7 +7453,8 @@ def test_the_required_light_check_runs_the_static_checks_of_the_web_client() -> 
     assert not any("npm" in run or "platform-static-web" in run or "light_consistency" in run for run in runs)
     index = steps.index(step)
     assert any(item.get("uses") == SETUP_NODE_ACTION for item in steps[:index])
-    assert {"run": 'python3 -m pip install -q -e ".[platform,platform-test]"'} in steps[:index]
+    install = {"if": NEED_CONDITION, "run": 'python3 -m pip install -q -e ".[platform,platform-test]"'}
+    assert install in steps[:index]
     makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
     assert _make_rule(makefile, "platform-static-web") == (" ".join(WEB_STATIC_RECIPES), ())
     for target, recipe in WEB_STATIC_RECIPES.items():
@@ -7523,7 +7530,8 @@ def test_no_push_runs_the_launcher_check_and_a_feature_run_runs_it_as_a_part() -
     assert found == [("build", BUILD_STEP)]
     # the launcher needs no setup step of its own: scripts/launcher/go.sh fetches its pinned Go
     assert not any("setup-go" in str(other.get("uses", "")) for job in jobs.values() for other in job["steps"])
-    assert " ".join(jobs["build"]["if"].split()) == PARTS_CONDITION
+    assert normal(jobs["build"]["if"]) == normal(LIGHT_GATE)
+    assert step["if"] == NEED_CONDITION
     assert step["run"].count(LAUNCHER_GUARD_RUN) == 1
     assert "LAUNCHER_" not in yaml.safe_dump(jobs["build"])
     recipe = (ROOT / "Makefile").read_text(encoding="utf-8").split("\nlauncher-check:\n")[1].split("\n")[0]

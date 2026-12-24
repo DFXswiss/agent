@@ -716,8 +716,8 @@ Required checks remain required even when run manually.
 The light jobs and their limits:
 
 - `platform-pr-check` runs its parts as jobs on runners of their own, each with 10 minutes: `platform tests` (the JSON and Markdown checks and the platform consistency tests, on every event), `web checks` (the web and E2E static checks and the web consistency and UI tests) and `release build` (the launcher check and the release build checks).
-  A push and a dispatch on `staging` run `platform tests` alone.
-- Its job `check` starts after the parts, has 10 minutes and is the required check: it is green only when every part that had to run is green.
+  A push and a dispatch on `staging` have the work of `platform tests` alone: `web checks` and `release build` still start, since the release gate judges every job of the run and a skipped job fails it, decide in their second step that the run does not need their work and end green within seconds, so a push costs two more jobs of a few seconds.
+- Its job `check` starts after the parts, has 10 minutes and is the required check: it is green only when every part is green.
 - `platform-static` has one job `static` with 10 minutes on every event.
 - A run of `platform-pr-check` holds at most three runners at once (the organization has 20 concurrent jobs).
 

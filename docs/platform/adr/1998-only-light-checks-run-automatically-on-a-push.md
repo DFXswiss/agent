@@ -300,11 +300,13 @@ The step logs show when a target ended, not how long it took (`--output-sync=tar
 ### Decision
 
 1. The parts of `platform-pr-check` are jobs of the same workflow, each on its own runner: `platform` (`platform tests`: the JSON and Markdown checks and the platform consistency tests), `web` (`web checks`: the web and E2E static checks and the web consistency and UI tests) and `build` (`release build`: the launcher check, then the release build checks).
-   Each keeps its decisions: the comparison with the merge base of [ADR-2546](2546-the-web-checks-run-when-a-pull-request-changes-what-they-read.md), which fails closed, and the rule that a push and a dispatch on exactly `refs/heads/staging` run the platform part alone.
-   The jobs `web` and `build` skip such runs by their condition, so they take no runner on a push.
-2. The job `check` starts after the three parts (`needs`, `if: always()`) and is the required check under its unchanged name: it is green only when every part that had to run is green, and red when such a part is missing, skipped, failed or cancelled.
-   GitHub compares the conditions of the parts without case, so a dispatch on a branch `Staging` skips them; `check` compares the ref with case and counts them as missing.
-   So `.github/pr-guard.json`, the rulesets of `staging` and `main`, the release gate, the hub and the gate `ci-after-review-1.yml` read the result as before; the names of the parts are no required check and start neither with `check` nor with `static` ([ADR-2111](2111-dispatched-runs-report-a-commit-status.md) decision 6).
+   Each keeps its decisions: the comparison with the merge base of [ADR-2546](2546-the-web-checks-run-when-a-pull-request-changes-what-they-read.md), which fails closed, and the rule that a push and a dispatch on exactly `refs/heads/staging` have the work of the platform part alone.
+   No part stands skipped: every part runs on every run the light gate admits, and `web` and `build` decide in their second step, right after the head check and with case in bash, whether the run needs their work.
+   On a push and a dispatch on exactly `refs/heads/staging` they say so in one line, skip every later step by its condition and end green within seconds.
+2. The job `check` starts after the three parts (`needs`, `if: always()`) and is the required check under its unchanged name: it is green only when every part is green, and red when a part is missing, skipped, failed or cancelled.
+   The release gate judges every job of a light run's latest attempt, not only the job `check`, and fails on the first job that did not succeed, so a skipped part would fail every release head; this is why no part stands skipped.
+   `.github/pr-guard.json`, the rulesets of `staging` and `main`, the hub and the gate `ci-after-review-1.yml` read the job `check` as before; the names of the parts are no required check and start neither with `check` nor with `static` ([ADR-2111](2111-dispatched-runs-report-a-commit-status.md) decision 6).
+   `tests/platform/test_develop_merge_gate.py` holds that no job of a light workflow stands skipped on a push to `develop`, `staging` or `main` or on a dispatch on `staging`.
 3. The commit status of a dispatched run stays one, `platform-pr-check / check (workflow_dispatch)`: the part `platform` posts `pending` in its second step, and the job `check` posts the result last (ADR-2111, amendment below).
 4. Every light job, the three parts, `check` and `static` of `platform-static.yml`, has 10 minutes on every event; the input `extended` stays accepted and has no effect.
 5. Each part says its time in its last step and warns when it took more than 7 minutes; `tests/platform/test_ci_budget.py` holds that no light job has a limit under 10 minutes and names the measured longest time of each part, each under 7 minutes.
@@ -314,6 +316,7 @@ The step logs show when a target ended, not how long it took (`--output-sync=tar
 
 - The longest part, the web part, took 334 s on a runner it shared; on its own runner it has 600 s, so a healthy head no longer ends at the limit.
 - A dispatched run costs up to four jobs instead of one: each part sets up Python, and `web` and `build` set up Node; the runner time per run grows, the wall time shrinks.
+- A push run costs two more jobs of a few seconds each: `web` and `build` start, decide that the run does not need their work and end without a checkout or a setup.
 - A part that fails no longer hides the others: each job shows its own result, and the status names the part that failed (`failed: web checks`).
 
 ### Alternatives

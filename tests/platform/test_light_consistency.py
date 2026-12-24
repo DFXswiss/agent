@@ -238,7 +238,13 @@ STEPS = {
 """The step of each part that runs its checks. tests/platform/test_ci_start_rule.py pins the scripts of the web and
 the build step."""
 VERDICT = "Every part that had to run passed"
-"""The step of the job `check` that reads the results of the parts and fails unless each needed part passed."""
+"""The step of the job `check` that reads the results of the parts and fails unless every part passed: every part runs
+on every run and decides itself whether the run needs its work (`NEED`)."""
+NEED = "Whether this run needs this part"
+"""The second step of the parts `web` and `build`, right after the head check: it writes `needed=yes` or `needed=no`
+to `GITHUB_OUTPUT`, and every later step of the part runs only on `yes` (`NEED_CONDITION`), so the job ends `success`
+where the run does not need its work and never stands skipped: the release gate judges every job of the run."""
+NEED_CONDITION = "steps.need.outputs.needed == 'yes'"
 TITLES = {
     "launcher": "The check of the launcher (ADR-2020)",
     "build": "The release build checks of the web client",
@@ -336,8 +342,10 @@ def test_the_light_jobs_run_every_listed_test() -> None:
         install = step_index(steps, run=install_run)
         own = step_index(steps, name=STEPS[name])
         assert 0 < python < install < own, name
+        decided = {} if name == "platform" else {"if": NEED_CONDITION}
         for index in (python, install):
-            assert set(steps[index]) <= {"name", "run", "uses", "with"}, steps[index]
+            assert set(steps[index]) <= {"name", "run", "uses", "with", *decided}, steps[index]
+            assert steps[index].get("if") == decided.get("if"), steps[index]
         nodes = [index for index, step in enumerate(steps) if step.get("uses") == node_action]
         if name == "platform":
             # the platform part runs on every event, a push as well, and needs no Node (ADR-1998)
@@ -345,7 +353,7 @@ def test_the_light_jobs_run_every_listed_test() -> None:
         else:
             (node,) = nodes
             assert install < node < own, name
-            assert steps[node] == {"uses": node_action, "with": {"node-version-file": "web/.nvmrc"}}
+            assert steps[node] == {"uses": node_action, **decided, "with": {"node-version-file": "web/.nvmrc"}}
     platform = pr_job("platform")["steps"]
     # the platform tests never read the launcher's build: the part `build` runs that guard itself, right after its
     # launcher check (`scripts/light_consistency.py launcher`, `run_launcher`)
@@ -569,7 +577,7 @@ def test_only_a_feature_dispatch_that_changes_nothing_it_reads_skips_the_web_and
 
 
 def run_verdict(
-    tmp_path: Path, *, event: str, ref: str, results: tuple[str, str, str], run: str | None = None
+    tmp_path: Path, results: tuple[str, str, str], run: str | None = None
 ) -> tuple[subprocess.CompletedProcess[str], str]:
     """Runs the step `VERDICT` of the job `check` with the results of the parts `platform`, `web` and `build` as its
     env gives them; the result and what it wrote to `GITHUB_ENV`."""
@@ -578,15 +586,7 @@ def run_verdict(
     github_env = tmp_path / "github_env"
     github_env.write_text("", encoding="utf-8")
     platform, web, build = results
-    env = {
-        **os.environ,
-        "EVENT": event,
-        "REF": ref,
-        "PLATFORM": platform,
-        "WEB": web,
-        "BUILD": build,
-        "GITHUB_ENV": str(github_env),
-    }
+    env = {**os.environ, "PLATFORM": platform, "WEB": web, "BUILD": build, "GITHUB_ENV": str(github_env)}
     done = subprocess.run(
         ["bash", "-e", str(script)], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=WAIT, check=False
     )
@@ -598,49 +598,34 @@ FEATURE = "refs/heads/feature"
 QUEUE = "refs/heads/gh-readonly-queue/develop/pr-7-abc"
 STAGING = "refs/heads/staging"
 GREEN = ("success", "success", "success")
-ALONE = ("success", "skipped", "skipped")
+SKIPPED = ("success", "skipped", "skipped")
 
 
 @pytest.mark.parametrize(
-    ("event", "ref", "results", "failed"),
+    ("results", "failed"),
     [
-        # every part that had to run passed
-        (DISPATCH, FEATURE, GREEN, ""),
-        (DISPATCH, "refs/heads/develop", GREEN, ""),
-        (DISPATCH, "refs/heads/main", GREEN, ""),
-        ("merge_group", QUEUE, GREEN, ""),
-        # a push and a dispatch on staging have the platform part alone (ADR-1998, amendment of 2026-12-24)
-        ("push", "refs/heads/develop", ALONE, ""),
-        ("push", STAGING, ALONE, ""),
-        ("push", "refs/heads/main", ALONE, ""),
-        (DISPATCH, STAGING, ALONE, ""),
-        # GitHub skipped the parts of a dispatch on `Staging` (its conditions compare without case): bash compares
-        # with case, so they had to run and count as missing
-        (DISPATCH, "refs/heads/Staging", ALONE, "web checks"),
-        (DISPATCH, "refs/heads/staging-fix", ALONE, "web checks"),
-        # a part that had to run and was skipped, has no result, failed or was cancelled
-        (DISPATCH, FEATURE, ("success", "skipped", "success"), "web checks"),
-        (DISPATCH, FEATURE, ("success", "success", ""), "release build"),
-        (DISPATCH, FEATURE, ("failure", "success", "success"), "platform tests"),
-        (DISPATCH, FEATURE, ("success", "cancelled", "failure"), "web checks"),
-        (DISPATCH, FEATURE, ("success", "success", "cancelled"), "release build"),
-        ("merge_group", QUEUE, ("success", "skipped", "success"), "web checks"),
-        ("merge_group", QUEUE, ALONE, "web checks"),
-        ("push", "refs/heads/develop", ("failure", "skipped", "skipped"), "platform tests"),
-        ("push", "refs/heads/develop", ("skipped", "skipped", "skipped"), "platform tests"),
-        ("push", "refs/heads/develop", ("cancelled", "skipped", "skipped"), "platform tests"),
-        # a part that ran red fails the run also where it did not have to run
-        (DISPATCH, STAGING, ("success", "failure", "skipped"), "web checks"),
+        # every part passed: on a push and a dispatch on staging the parts `web` and `build` end green at once
+        (GREEN, ""),
+        # a skipped part is missing: no part stands skipped, since the release gate judges every job of the run
+        (SKIPPED, "web checks"),
+        (("success", "success", "skipped"), "release build"),
+        (("skipped", "success", "success"), "platform tests"),
+        # a part that has no result, failed or was cancelled
+        (("success", "success", ""), "release build"),
+        (("failure", "success", "success"), "platform tests"),
+        (("success", "cancelled", "failure"), "web checks"),
+        (("success", "success", "cancelled"), "release build"),
+        (("cancelled", "skipped", "skipped"), "platform tests"),
         # a result that is no word of GitHub's is missing; it is never run as a command
-        (DISPATCH, FEATURE, ("success", "$(touch x)", "success"), "web checks"),
+        (("success", "$(touch x)", "success"), "web checks"),
     ],
 )
-def test_the_job_check_is_green_only_when_every_part_that_had_to_run_is_green(
-    tmp_path: Path, event: str, ref: str, results: tuple[str, str, str], failed: str
+def test_the_job_check_is_green_only_when_every_part_is_green(
+    tmp_path: Path, results: tuple[str, str, str], failed: str
 ) -> None:
-    """The required check: a part that had to run and is missing, skipped, failed or cancelled makes it red, and the
-    first such part goes to `GITHUB_ENV` for the description of the commit status (`failed: <part>`)."""
-    done, written = run_verdict(tmp_path, event=event, ref=ref, results=results)
+    """The required check: a part that is missing, skipped, failed or cancelled makes it red, and the first such part
+    goes to `GITHUB_ENV` for the description of the commit status (`failed: <part>`)."""
+    done, written = run_verdict(tmp_path, results)
     assert done.returncode == (1 if failed else 0), done.stdout + done.stderr
     assert written == (f"FAILED_PART={failed}\n" if failed else "")
     assert not (tmp_path / "x").exists()
@@ -648,34 +633,113 @@ def test_the_job_check_is_green_only_when_every_part_that_had_to_run_is_green(
     assert bool(errors) is bool(failed)
     if failed:
         assert errors[0].startswith(f"::error title={failed}::")
+    if results == SKIPPED:
+        assert "web checks: missing\n" in done.stdout
 
 
 @pytest.mark.parametrize(
-    ("old", "new", "run"),
+    ("old", "new", "results"),
     [
-        # the staging rule for every ref: the dispatch of a feature pull request passes without its web and build parts
-        ('[ "$REF" = refs/heads/staging ]', "true", (DISPATCH, FEATURE, ALONE)),
-        # the staging rule for every event: the merge queue passes without them
-        ('[ "$EVENT" = workflow_dispatch ] && ', "", ("merge_group", STAGING, ALONE)),
-        # a skipped part counts as passed everywhere
-        ('{ [ "$needed" = no ] && [ "$result" = skipped ]; }', '[ "$result" = skipped ]', (DISPATCH, FEATURE, ALONE)),
-        # the platform part is not needed
+        # a skipped (missing) part counts as passed
         (
-            'verdict "platform tests" "$PLATFORM" yes',
-            'verdict "platform tests" "$PLATFORM" no',
-            ("push", STAGING, ("skipped", "skipped", "skipped")),
+            'if [ "$result" = success ]; then',
+            'if [ "$result" != failure ] && [ "$result" != cancelled ]; then',
+            SKIPPED,
         ),
+        # a part is not judged
+        ('verdict "web checks" "$WEB"\n', "", ("success", "failure", "success")),
+        ('verdict "release build" "$BUILD"\n', "", ("success", "success", "cancelled")),
+        # a failed part does not fail the step
+        ("  exit 1\n", "  exit 0\n", SKIPPED),
     ],
 )
 def test_the_verdict_tests_catch_a_wider_rule(
-    tmp_path: Path, old: str, new: str, run: tuple[str, str, tuple[str, str, str]]
+    tmp_path: Path, old: str, new: str, results: tuple[str, str, str]
 ) -> None:
-    """Mutation: each change makes a run (event, ref and the results of the parts) pass that the test above refuses."""
-    event, ref, results = run
+    """Mutation: each change makes a run pass that the test above refuses."""
     script = verdict_run()
     assert script.count(old) == 1
-    done, _written = run_verdict(tmp_path, event=event, ref=ref, results=results, run=script.replace(old, new))
+    done, _written = run_verdict(tmp_path, results, run=script.replace(old, new))
     assert done.returncode == 0, done.stdout + done.stderr
+
+
+def need_step(name: str) -> dict[str, Any]:
+    """The deciding step `NEED` of the part `name`: the second step, right after the head check."""
+    step: dict[str, Any] = pr_job(name)["steps"][1]
+    assert step["name"] == NEED, name
+    return step
+
+
+def run_need(tmp_path: Path, *, event: str, ref: str, run: str | None = None) -> tuple[str, str]:
+    """Runs the step `NEED` for `event` on `ref`; what it printed and what it wrote to `GITHUB_OUTPUT`."""
+    script = tmp_path / "need.sh"
+    script.write_text(need_step("web")["run"] if run is None else run, encoding="utf-8")
+    output = tmp_path / "github_output"
+    output.write_text("", encoding="utf-8")
+    env = {**os.environ, "EVENT": event, "REF": ref, "GITHUB_OUTPUT": str(output)}
+    done = subprocess.run(
+        ["bash", "-e", str(script)], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=WAIT, check=True
+    )
+    return done.stdout, output.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("event", "ref", "needed"),
+    [
+        # a push and a dispatch on exactly staging have the platform tests alone (ADR-1998, amendment of 2026-12-24)
+        ("push", "refs/heads/develop", False),
+        ("push", STAGING, False),
+        ("push", "refs/heads/main", False),
+        (DISPATCH, STAGING, False),
+        # bash compares with case: a dispatch on `Staging` or on another branch needs every part
+        (DISPATCH, "refs/heads/Staging", True),
+        (DISPATCH, "refs/heads/staging-fix", True),
+        (DISPATCH, FEATURE, True),
+        (DISPATCH, "refs/heads/develop", True),
+        (DISPATCH, "refs/heads/main", True),
+        ("merge_group", QUEUE, True),
+    ],
+)
+def test_a_part_decides_whether_the_run_needs_its_work(tmp_path: Path, event: str, ref: str, needed: bool) -> None:
+    """Where the run does not need the part, it says so in one line and writes `needed=no`; every later step then
+    stands skipped by its condition, and the job ends green within seconds."""
+    printed, written = run_need(tmp_path, event=event, ref=ref)
+    assert written == f"needed={'yes' if needed else 'no'}\n"
+    alone = "This run has the platform tests alone; this part has nothing to do and ends green.\n"
+    assert printed == ("" if needed else alone)
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "event", "ref"),
+    [
+        ('[ "$REF" = refs/heads/staging ]', "true", DISPATCH, FEATURE),
+        ('[ "$EVENT" = workflow_dispatch ] && ', "", "merge_group", STAGING),
+        ('if [ "$EVENT" = push ]; then alone=yes; fi', "", "push", "refs/heads/develop"),
+    ],
+)
+def test_the_decision_tests_catch_a_changed_rule(tmp_path: Path, old: str, new: str, event: str, ref: str) -> None:
+    """Mutation: each change gives a run the other answer than the test above wants."""
+    run = need_step("web")["run"]
+    assert run.count(old) == 1
+    (tmp_path / "mutated").mkdir()
+    _printed, mutated = run_need(tmp_path / "mutated", event=event, ref=ref, run=run.replace(old, new))
+    _printed, kept = run_need(tmp_path, event=event, ref=ref)
+    assert mutated != kept
+
+
+def test_both_parts_decide_alike_and_every_later_step_follows_the_decision() -> None:
+    """The parts `web` and `build` have the same deciding step, with its values only through env, and every step after
+    it runs only on `needed=yes`; nothing of the part runs before it but the head check."""
+    assert need_step("web") == need_step("build")
+    step = need_step("web")
+    assert step["id"] == "need"
+    assert step["env"] == {"EVENT": "${{ github.event_name }}", "REF": "${{ github.ref }}"}
+    assert set(step) == {"name", "id", "env", "run"}
+    assert "${{" not in step["run"]
+    for name in ("web", "build"):
+        later = pr_job(name)["steps"][2:]
+        assert later, name
+        assert [item.get("if") for item in later] == [NEED_CONDITION] * len(later), name
 
 
 def test_the_job_check_reads_each_part_through_env_and_runs_after_all_of_them() -> None:
@@ -691,8 +755,6 @@ def test_the_job_check_reads_each_part_through_env_and_runs_after_all_of_them() 
         "Report the result of the dispatched run as a commit status",
     ]
     assert steps[1]["env"] == {
-        "EVENT": "${{ github.event_name }}",
-        "REF": "${{ github.ref }}",
         "PLATFORM": "${{ needs.platform.result }}",
         "WEB": "${{ needs.web.result }}",
         "BUILD": "${{ needs.build.result }}",
@@ -701,7 +763,7 @@ def test_the_job_check_reads_each_part_through_env_and_runs_after_all_of_them() 
     assert "${{" not in steps[1]["run"]
     for name, title in PARTS.items():
         assert pr_job(name)["name"] == title
-        assert f'verdict "{title}" "${name.upper()}" ' in steps[1]["run"]
+        assert f'verdict "{title}" "${name.upper()}"\n' in steps[1]["run"]
 
 
 # What the web part of the job reads outside `web/` and `e2e/platform` (ADR-2546). The part leaves the web checks out
