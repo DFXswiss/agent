@@ -850,10 +850,18 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
   A row is due while it is open or not read yet, or got a new head since its last read, and its last read is older than a minute.
   A row in a repository the installation does not reach, or one the organization lists, is not read: its state becomes `out_of_scope`, and it is due again only at a new head.
   Ready of a pull request of another organization than the installation's, or in a repository the installation does not reach, stays `not_coordinated`.
+  The read budget (#2549): each read names the time of the next one (`read_due_at`), a minute while the row is busy and half an hour otherwise.
+  A row is busy while a Ready or a start of its light checks waits, or while its head, its review records or the facts the hub read changed within the last half hour.
+  A change after the last read (a new head, a review record, a Ready or a start of the light checks marked on it) makes the row due a minute after that read, however long its quiet time is.
+  The hub reads at most 360 pull requests outside the core repositories in any hour (`outside_read.HOUR_MAX`), whatever their number, the oldest read first.
+  The read takes the reader's own client role and shares the reader's one rate guard of the installation, so a hold of either holds both and the reader's state names it (#2549).
   The read keeps on the row the state, the node ID, the head GitHub names, the draft state, the state of the checks of that head, whether GitHub can merge it, whether the trusted `.github/pr-guard.json` lets the A38 guard set Ready, and a person's draft hold (migration `20261224101011_pull_record_pull_hub`).
   The read keeps no title, text, comment or file content, and it reads nothing sealed.
 - Ready: check H3e decides `draft` false of such a pull request from its row, the Review 1 and Review 2 record of the row's head and the hub's read of that head, not older than three minutes (`agent_hub.records.outside_ready`), instead of `not_coordinated`.
-  The reasons, in their order: `not_own`, `guard_sets_ready`, `facts_unavailable`, `not_open`, `stale_head`, `draft_hold`, `review1_missing`, `review2_defects`, `review2_missing`, `merge_blockers`, `checks_not_green`, `conflict`, `mergeability_unknown`, then `hub_writer_unavailable`.
+  The check answers `not_coordinated` as before unless the row's organization is the one the hub's installation acts for and that installation reaches the repository, which the hub knows from memory without a statement (#2549); the writer drops such a Ready as `stale`.
+  The reasons, in their order: `not_own`, `guard_sets_ready`, `facts_unavailable`, `not_open`, `stale_head`, `draft_hold`, `review1_missing`, `review2_defects`, `review2_missing`, `merge_blockers`, `no_checks`, `checks_not_green`, `conflict`, `mergeability_unknown`, then `hub_writer_unavailable`.
+  `no_checks` (#2549): GitHub names no check run and no status at the head at all.
+  A missing check is never counted as green, so the hub neither marks such a pull request ready nor merges it; a person marks Ready and merges, as before, and the device's sentence says so.
   The Review 2 model is no condition there, since the hub reads no approval policy of such a repository.
   An accepted Ready marks the row once per operation and answers `{accepted: true}`; the job `records.outside_write` then marks it ready with the organization's writer, outside every request, and puts it back to draft at once when GitHub marked a newer head.
 - The writer: the hub's start registers a Ready-only writer for the organization of the installation (`agent_hub.prflow.ready_writer`), through the role `coordinator` and its operation `pull.lifecycle` of the one App of DFX Agent.
@@ -862,10 +870,18 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
   While the switch `hub_pr_live` is on, the start registers nothing, since `prflow.live` would then hand every other write of the organization to this writer, which refuses it.
   Which switches register it is a predicate of the caller (`register`, keyword `wanted`); the hub's start passes none today, which means `pull_records_outside_hub` as above, so nothing changes.
   A later pull request inside the core repositories (the hub's own merge, #2550, switch `hub_self_merge`) passes its own predicate; the other conditions hold for every predicate.
-- What an admin must grant before the switch is turned on: the App's installation on those repositories (selected repositories, or all of the account), with `pull_requests` and `contents` write for `pull.lifecycle` as `dfx_app.json` names them, and `AGENT_HUB_CORE_REPOS_ORG` with the one App configured for the hub.
+- The writer's outcomes (#2549): a Ready whose fresh read names the pull request out of draft already is `stale` at once, with no write, since someone else marked it ready.
+  A Ready GitHub answered without the head it marked is `unconfirmed`: the first read that started after it turns it into `compare`, and the writer decides it once from that read, as `prflow.ready` compares such an answer with the reader's head.
+  The decided head out of draft is `done`, a draft is `unwritten`, and a newer head out of draft is put back to draft at once only when the hub's own App took it out of draft last (`reverted`); one a person or another app took out of draft is `stale`, since the hub never undoes someone else's Ready.
+- The light checks (#2549): a Review 1 record without a merge blocker at the row's head marks the row in the record's transaction, once per head (`agent_hub.records.outside_light`, migration `20261224111500_pull_record_pull_light`).
+  The job `records.outside_light` then dispatches each workflow of `lifecycle.light_workflows` of the trusted `.github/pr-guard.json` on the head branch with the inputs `head` and `pr`, through the role `coordinator` and its operation `actions.dispatch`, at most once per head.
+  It waits for a read of that head not older than three minutes and for the provider of the row's organization; it records `stale`, `expired`, `no_branch` (a fork's branch), `no_light_workflows` or `platform_ci` without a dispatch, and GitHub's refusal as `refused:<code>`.
+  The read keeps for it the head branch of the repository itself and the paths of `lifecycle.light_workflows`, at most ten.
+  A repository whose trusted file names no light workflows keeps running its workflows on their own triggers.
+- What an admin must grant before the switch is turned on: the App's installation on those repositories (selected repositories, or all of the account), with `pull_requests` and `contents` write for `pull.lifecycle` and `actions` write for `actions.dispatch` as `dfx_app.json` names them, and `AGENT_HUB_CORE_REPOS_ORG` with the one App configured for the hub.
   The hub checks the switches, the configuration, the provider's tenant and that the installation reaches the repository; GitHub alone checks that the installation holds the write permissions.
-- Not built yet, each a later pull request behind the same switch: the start of the light checks on the Review 1 record of such a pull request, its merge by the hub's merge executor on the same conditions as a core pull request, and the installations of further organizations of the same account.
-  Until then such a pull request's workflows run on their own triggers and a person merges it.
+- Not built yet, each a later pull request behind the same switch: the merge of such a pull request by the hub's merge executor on the same conditions as a core pull request, and the installations of further organizations of the same account.
+  Until then a person merges it.
 
 ### The one activation
 

@@ -7114,7 +7114,9 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     behind the switch `pull_records_outside_hub` a pull request outside the core repositories with a row of
     `hub.pull_record_pull` is decided from that row, its review records and the hub's own read instead of
     `not_coordinated` (`agent_hub.records.outside_ready`, reasons also `guard_sets_ready`, `merge_blockers`,
-    `checks_not_green`, `conflict`, `mergeability_unknown`), and an accepted one marks the row, which the job
+    `no_checks` - a head without any check run or status, never green, so a person marks Ready and merges -,
+    `checks_not_green`, `conflict`, `mergeability_unknown`), only while the hub's installation acts for the row's
+    organization and reaches its repository (else `not_coordinated`), and an accepted one marks the row, which the job
     `records.outside_write` carries out;
     a registration without `ready_target` is refused `params_invalid` from a runner that announced `ready.hub`, and `runner_outdated` from any other runner below version 7 or of an unknown version (H3e, ADR-1932 amendment of 2026-12-22 point 3); towards a hub below `limits.api` 9 a runner of WP-29b refuses `false` on a draft with `ready_rule=hub_outdated` before any write;
     the registration of an older runner of version 7 or later passes as before and keeps its own Ready rule on the device: there `false` on a draft passes only the Ready rule (ADR-1298, pre-check `text_gate.ready_checked` and again in the executor right before the mutation): a valid Review 1 and a clean Review 2 comment of exactly the current head

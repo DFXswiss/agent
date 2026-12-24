@@ -812,8 +812,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # the pull requests outside the core repositories (docs/platform/pull-request-records.md, last step,
         # 20261223213000_pull_record_pull): overwritten by the next registration and by a stored review record, never
         # deleted; a change of `updated_at` alone keeps nothing, nor one of the time of the hub's own read
-        # (`read_at`, 20261224101011_pull_record_pull_hub)
-        "pull_record_pull": (Kept(ORG, ("id",), bumped=("updated_at", "read_at")),),
+        # (`read_at`, 20261224101011_pull_record_pull_hub) or of the time it names for the next one (`read_due_at`,
+        # 20261224111500_pull_record_pull_light)
+        "pull_record_pull": (Kept(ORG, ("id",), bumped=("updated_at", "read_at", "read_due_at")),),
         # the facts of auto-merge the hub built (ADR-1316 P5, 20261215213012_core_pull_facts): a build that changes
         # nothing but its times keeps nothing
         "core_pull_facts": (Kept(ORG, ("repo_id", "number"), bumped=("built_at", "source_read_at")),),
