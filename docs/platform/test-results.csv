@@ -43,7 +43,7 @@ hub/contexts: merge obligations,0,0,,
 hub/contexts: pull request links and people,2026-12-24T13:41:48Z,393.597,4,fail
 hub/contexts: pull request watch,2026-12-24T13:40:12Z,291.630,4,fail
 hub/coordinator,2026-12-24T14:05:52Z,706.602,4,fail
-hub/core,2026-12-24T13:45:57Z,676.211,4,fail
+hub/core,2026-12-24T22:04:06Z,221.139,2,pass
 hub/credentials,2026-12-24T14:21:46Z,182.981,4,fail
 hub/credentials: device login occupancy,2026-12-24T20:47:36Z,180.399,4,pass
 hub/credentials: own login occupancy,2026-12-24T20:52:10Z,181.125,4,pass
