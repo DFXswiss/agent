@@ -508,11 +508,13 @@ def test_a_live_dispatch_counts_from_its_run_not_from_its_record(
 
 
 TARGETS = ("platform-web", "platform-pr-check", "platform-runner", "test", "platform-web-e2e", "platform-static")
-CHAIN = "cancel older runs / test / platform-runner / platform-web / platform-web-e2e / platform-static / platform-pr-check"
+CHAIN = (
+    "cancel older runs / test / platform-runner / platform-web / platform-web-e2e / platform-static / platform-pr-check"
+)
 CANCELLER = (*(f"cancel older runs ({target}) / nothing to run" for target in TARGETS), f"{CHAIN} / nothing to run")
 """The canceller's skipped runs on every head of DFXswiss/agent (ADR-957), as the reader keeps them: workflow
-`ci cancel`, conclusion `skipped` - the six check runs of #2474 at e539dff8a, on which the record's start never happened,
-and the one row of its chain (ADR-957, addendum "One canceller row"), seen on #2526 at 1bc6fda0."""
+`ci cancel`, conclusion `skipped` - the six check runs of #2474 at e539dff8a, on which the record's start never
+happened, and the one row of its chain (ADR-957, addendum "One canceller row"), seen on #2526 at 1bc6fda0."""
 
 
 def _check(
