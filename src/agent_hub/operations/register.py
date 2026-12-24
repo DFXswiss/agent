@@ -310,7 +310,7 @@ from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import TaskRow, lock_task, lock_tasks
 from agent_hub.tasks import requests
 
-log = logging.getLogger(__name__)
+LOG = logging.getLogger("agent_hub.operations.register")
 Connection = psycopg.Connection[Any]
 OperationType = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z_]*(\.[a-z][a-z_]*)+$", max_length=64)]
 Epoch = Annotated[int, Field(ge=1, le=2**31 - 1)]
@@ -1617,7 +1617,7 @@ def _child_placement(
         if isinstance(device, placement.Waits) and device.full is not None:
             # a subagent limit of the hub's settings (ADR-088 section 2): the runners know the one code, the hub's log
             # names the setting reached
-            log.info("subagent.request %s denied limit_exceeded: %s reached", request.operation_id, device.full)
+            LOG.info("subagent.limit_reached operation=%s setting=%s", request.operation_id, device.full)
             by_task = device.full == placement.TASK_LIVE
             return "denied", TASK_LIVE_REFUSAL if by_task else DEVICE_WAITING_REFUSAL, None
         # rule E-92: no full or ineligible device is named for want of one, and this parent cannot wait elsewhere

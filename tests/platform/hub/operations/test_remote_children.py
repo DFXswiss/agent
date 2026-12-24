@@ -1835,6 +1835,9 @@ def test_placement_requests_while_the_signal_worker_is_blocked_keep_one_entry_pe
     assert load.child_anywhere()
     task, _parent = ops.session()
     scheduler_signals.wait()
+    # the scene's hub context, bound here and restored after the test: the signals queue nothing without one, and the
+    # test hub runs no job that would bind it (Review 1 pass 28 at 38f5a9b2, finding 1)
+    monkeypatch.setitem(scheduler_signals._context, "hub", ops.hub.app.state.hub)
     wg, other = UUID(ops.desk.wg), UUID(new_id())
     started, release = threading.Event(), threading.Event()
     passes: list[tuple[str, tuple[Any, ...]]] = []
@@ -2210,7 +2213,8 @@ def test_with_the_switch_on_a_signal_pass_ends_an_overdue_first_child_instead_of
     `end_leftovers` before it) with room on the other device ends the first child that has waited `child_retry.OVERDUE`
     with `child_retry.REASON` under its rows (`reschedule._waiting`, `Waiting.overdue`) and places the younger one."""
     [old], young = _overdue_and_young(ops, monkeypatch, 1)
-    scheduler_signals.bind(ops.hub.app.state.hub)
+    # bound for this test alone and restored after it: no later test inherits the context (Review 1 pass 28, finding 1)
+    monkeypatch.setitem(scheduler_signals._context, "hub", ops.hub.app.state.hub)
     scheduler_signals.run(scheduler_reschedule.BY_DEVICE, (ops.scene.other_device.id,))
     assert _end_of(ops, old) == OVERDUE_END
     assert _device_of(ops, young) == ops.scene.other_device.id

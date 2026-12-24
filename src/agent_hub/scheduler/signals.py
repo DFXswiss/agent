@@ -92,7 +92,7 @@ def _drained() -> None:
         try:
             work(where, params)
         except Exception:
-            LOG.error("a queued re-scheduling failed", exc_info=True)
+            LOG.error("scheduler.signal_failed work=%s", getattr(work, "__name__", work), exc_info=True)
 
 
 def on_device(_name: str, ids: Mapping[str, Any]) -> None:
