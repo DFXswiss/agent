@@ -40,7 +40,8 @@ No body, code or field of an existing answer changes while the switch is off.
 
 ## Roll-out
 
-Update the hub; no runner release is needed.
+Update the hub; the hub's own work needs no runner release, while the session rules of it need the guest image and the runner of OUTSIDE-HUB-RULES (last point).
 The tool and the web that name the origin `records_outside` are released before the switch is turned on, so a person's list of merge requests never shows an origin it does not know (#2558).
 The merge takes the role `writer` and its operation `merge` (`contents` and `pull_requests` write) of the shared provider, which the grant for `pull.lifecycle` already holds, so the admin grants nothing more for it.
 The switch stays off until an admin granted the App's installation on the repositories outside the core list with `pull_requests` and `contents` write for `pull.lifecycle` and `actions` write for `actions.dispatch`, and the session rules state the Ready of such a pull request by the switch.
+The session rules and the coordinator's hand-back state it by the switch since [OUTSIDE-HUB-RULES](OUTSIDE-HUB-RULES.md) (#2665): the guest image and the runner with that change are released before the switch is turned on, so every session reads the hub's own light checks, Ready and merge outside the core list once the hub acts there.

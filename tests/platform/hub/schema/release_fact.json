@@ -10,11 +10,16 @@
     ["tree", "text"],
     ["read_at", "timestamp with time zone"],
     ["read_error", "text"],
-    ["error_at", "timestamp with time zone"]
+    ["error_at", "timestamp with time zone"],
+    ["approved_by", "ARRAY"],
+    ["approved_no_access", "ARRAY"]
   ],
   "primary_key": ["org_id", "number"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
+    "columns": [
+      "`approved_by` and `approved_no_access` of migration 20261224102037_release_review (ADR-1821 section 7)"
+    ],
     "primary_key": [
       "the facts of one release pull request of an organization (ADR-1821, migration 20261219170459_release_approvals)"
     ],

@@ -28,10 +28,6 @@
           {
             "context": "release source branch",
             "integration_id": 15368
-          },
-          {
-            "context": "heavy results check",
-            "integration_id": 15368
           }
         ]
       }

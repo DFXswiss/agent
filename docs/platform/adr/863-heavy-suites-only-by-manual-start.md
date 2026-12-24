@@ -115,7 +115,7 @@ guard runs per real pull request event.
 ## Consequences
 
 - A session never sets the label `CI` or any other label to start a heavy suite, and never starts one itself
-  (`images/harness/RULES.md`, "The full test suite runs only after Review 1", as ADR-478 lets them change by pull
+  (`images/harness/RULES.md`, "No CI before Review 1", as ADR-478 lets them change by pull
   request).
   A person who wants a heavy suite starts it by hand, or asks a session to.
 - That a heavy suite did not run on a pull request is no failure and no defect of the change; the guard marks a pull
@@ -131,5 +131,5 @@ The owner's words of 2026-12-16 on the release gate showing the four heavy suite
 And on where they run: "das muss wo immer möglich immer auf github laufen, Minuten auf 0 gilt nur für privat repos".
 So, overriding this ADR for the newest staging head only, the release gate (`.github/workflows/platform-release-gate.yml`) dispatches each heavy suite that has no run at that head, once per head, on GitHub Actions ([ADR-1065](1065-a38-test-and-review-protocol.md) section 8).
 Since [ADR-1065](1065-a38-test-and-review-protocol.md) section 11 (the default CI budget) neither a push nor the release gate starts a heavy suite.
-Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): no release needs a heavy run on its head; a person orders the heavy suites on a commit of `develop`, and both releases need results that are at most 72 hours old.
+Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): no release needs a heavy run on its head; the one into `main` needs fresh results of the heavy tests.
 Every other branch keeps the manual start.

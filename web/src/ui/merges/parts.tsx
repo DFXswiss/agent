@@ -2,7 +2,7 @@
 // line of a failed change with the words of the reason the hub named.
 import { useId, useMemo } from 'react';
 import { mergeErrorReason } from '../../core/merges/api';
-import { reasonKey } from '../../core/merges/model';
+import { reasonKey, reasonValues } from '../../core/merges/model';
 import { requestErrorCode } from '../../core/requests/client';
 import { NameWithId } from '../calm/NameWithId';
 import { useI18n } from '../i18n';
@@ -17,11 +17,16 @@ import '../../core/i18n/lazy/merge';
 export interface ChangeFailure {
   readonly code: string;
   readonly text: string;
+  readonly values: Record<string, string>;
 }
 
 export const changeFailure = (caught: unknown): ChangeFailure => {
   const reason = mergeErrorReason(caught);
-  return { code: requestErrorCode(caught), text: reason === null ? 'merge.failed' : reasonKey(reason) };
+  return {
+    code: requestErrorCode(caught),
+    text: reason === null ? 'merge.failed' : reasonKey(reason),
+    values: reasonValues(reason ?? ''),
+  };
 };
 
 /** The line of a failed change (`role=alert`), with its code for support. */
@@ -29,7 +34,7 @@ export function ChangeFailed({ failure, testId }: { readonly failure: ChangeFail
   const { t } = useI18n();
   return (
     <p role="alert" className="text-sm text-red-800" data-testid={testId} data-code={failure.code}>
-      {t(failure.text)}
+      {t(failure.text, failure.values)}
     </p>
   );
 }

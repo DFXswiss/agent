@@ -396,7 +396,8 @@ run:
       serves it.
       This never happens for a session a person stopped, nor when its task is closed.
       The device keeps the row and the state it sealed under the owner's credential key `CK_epoch` while the session
-      ran, for at most 24 hours (`TAKEOVER_SECONDS`), bound by its AAD to the ended session.
+      ran, for at most 24 hours (`TAKEOVER_SECONDS`; 30 days since 2026-12-24, below), bound by its AAD to the ended
+      session.
     - At its first `working` or `idle`, the next main session of the same task and owner takes the parked orchestrator
       over (`take_over`), if it runs on the device that keeps the state and has no pairing of its own.
       The monitor sweep prefers that device (never as the only candidate, rule E-78 point 6).
@@ -414,12 +415,61 @@ run:
       reopen never takes it over.
     - Never taken over: an orchestrator of another task or owner, one the owner revoked, one replaced, or one whose
       task the owner paired anew (`drop_parked` at the registration of new keys: `replaced`).
-      One on another device is revoked (`dropped`), and so is one nobody takes over within 24 hours
-      (`TAKEOVER_BOUND_SECONDS`).
+      One on another device is revoked (`dropped`; it stays parked since 2026-12-24, below), and so is one nobody
+      takes over within the bound (`TAKEOVER_BOUND_SECONDS`).
       Then the page "Orchestrator" connects the next session as before.
     - Every step is audited `agent.takeover` (`parked`, `taken` with the ended session, `dropped`).
     This lifts the "stopped and failed still revoke" of ADR-320 §4 for the hosted orchestrator's main session that
     ended by itself; a person's stop, a closed task, a revocation and an unfit session end it as before.
+    **Amendment (2026-12-24, task 01a2a81f: the owner's Telegram said "not connected" after the platform replaced the
+    session):** the takeover holds in more of the cases the platform itself causes.
+    It stays inside the decision above: the same orchestrator task and owner, on the device that keeps the state, never
+    a revoked or replaced pairing.
+    The time bound and the use of only one start path were choices of the build, not limits the owner named.
+    - What happened: the main session ended on 2026-12-22 at 10:30 UTC with `device_failed`, the starts after it failed
+      with `model_access_unavailable`, and the first one that worked came about 40 hours later.
+      The bound of 24 hours ended the connection before that.
+      Read in the code; the production rows of the pairing were not read.
+    - The bound is 30 days (`TAKEOVER_BOUND_SECONDS`, `TAKEOVER_SECONDS`).
+      The hosted orchestrator never ends because time passed ([ADR-320](320-hosted-orchestrator.md) §4, the owner's
+      decision of 2026-12-19), and a paused one keeps its keys on the device's disk without any bound.
+    - Every placement of the task's next main session prefers the device that keeps the state
+      (`agent_hub.scheduler.load.preference`), not only the monitor sweep: a follow-up, a retry, the successor after a
+      device failure and a start that waited.
+      An operator's choice comes first, and the device is never the only candidate (rule E-78 point 6).
+    - A next session on another device no longer revokes the parked orchestrator.
+      It is not connected, and the owner may connect it on the page, which ends the parked one (`replaced`).
+      If they do not, a later session on the device with the state takes it over.
+      A person's stop of that session, also when it waits for a device or has already ended, ends the parked one with the order
+      (`tasks.service.control`): no session takes it over after a person's stop.
+    - What each party can newly do:
+      - The hub: nothing new.
+        It orders the same restore of the same agent on the same device, for longer; the device still checks its own rows.
+      - The device: nothing new while the orchestrator runs, because its VM holds the keys then.
+        After the end it keeps the state it sealed itself for up to 30 days instead of one, and it can open it.
+      - An attacker with the device's disk and its keys gets the agent's keys for that longer time.
+        The remedy: the owner revokes it on the page.
+        The hub then refuses the agent at once, and the device deletes the kept state at its next reconcile.
+        The same holds after a person's stop, the close of the task and a new pairing.
+        The device state lists the device's newest 200 withdrawn pairings (`WITHDRAWN_LISTED`, step `revoked`) without
+        an end in time, so an offline device deletes the state when it comes back.
+        One whose session is paused is listed once the session runs again or has ended.
+        No guest can be told before, and one that is never told keeps its claim and refuses new keys.
+        The state stays on the device until then.
+        The newest pairing of a running session is listed also behind 200 newer ones; the state of an ended session
+        that 200 newer ones pushed out goes with the device's own sweep after 30 days.
+        A device under an attacker's control may keep its copy, which the hub refuses since the revocation.
+      - An attacker with the hub alone gets no key: the state never reaches the hub.
+    - Not solved, and open for the owner: the device that keeps the state is gone for good or stays away.
+      The state then has to reach another device.
+      Option B carries it through the hub, sealed under the owner's credential key `CK_epoch`.
+      The hub could not read it, but every device that holds `CK_epoch` could, together with a hub that hands it out;
+      today only the device that ran the orchestrator can.
+      ADR-320 §4 excludes that ("it never goes to the hub"), so it is not built without the owner's decision.
+      Option C seals it to the central executor ([ADR-538](538-a-runner-is-only-hardware.md) §6, package P4), where no
+      runner device can open it; it is decided, not built, and waits for the central executor.
+      Option D lets the hub approve a new agent alone.
+      It is rejected: whoever holds the hub could then read everything the owner can.
     The mirror of ADR-706 §5 sends every assistant text of the
     orchestrator to the linked Telegram chats, so the ❗ of a monitor reaches the user's Telegram exactly as the
     orchestrator writes it.

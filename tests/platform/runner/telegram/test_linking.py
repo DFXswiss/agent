@@ -142,7 +142,7 @@ def test_a_code_behind_a_kept_message_links_and_the_new_chat_is_kept_too(
         assert await states(rig) == {1: store.HELD, 2: store.ANSWERED}
         for _ in range(2):
             assert await poll(rig) == bridge.IDLE_S
-        assert rig.bot.sent[2:] == [(NEW_USER, texts.KEPT)]
+        assert rig.bot.sent[2:] == [(NEW_USER, page(texts.NOT_RUNNING))]  # its first word of the reason
         assert await states(rig) == {1: store.HELD, 2: store.ANSWERED, 3: store.HELD}
         await rig.state(MAIN, "idle")
         assert await poll(rig) == 0.0

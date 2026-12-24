@@ -78,7 +78,8 @@ NONE = "—"
 # runs are manual starts, not the runs inside its callers, so the mean is no limit and no estimate of one run.
 # A sample shows the work and the limits of its day. The two of platform-static.yml above 120 s (127 s and 129 s) were
 # measured before ADR-1998 (2026-12-22) and before its limit was 2 minutes on every event (the amendment of 2026-12-24),
-# so they are no evidence about that limit.
+# so they are no evidence about that limit. Those of platform-release-gate.yml (mean 00:27) are older than its checkout
+# and its heavy results check (ADR-2559): to be measured again after its first runs with them.
 CUTOFF = "2026-12-17T22:14:17Z"
 SAMPLES: dict[str, tuple[tuple[int, str, int], ...]] = {
     "auto-release-pr.yaml": (
@@ -346,7 +347,7 @@ WORKFLOWS: dict[str, dict[str, str]] = {
     "ci-cancel-test.yml": {**OFF, "digest": "95cb2e89e49a3c80"},
     "ci-cancel.yml": {**OFF, "digest": "80147968f4a4355d"},
     # every heavy suite on one commit of develop, by hand only
-    "heavy-results.yml": {**OFF, "digest": "c1e7b9ac5a7266b5"},
+    "heavy-results.yml": {**OFF, "digest": "b8ca6e803e720cff"},
     "platform-guest-linux.yml": {**SUITE, "digest": "b6118241afadf437"},
     # the heavy results check of the release pull request develop -> staging: by hand only (ADR-2559)
     "platform-heavy-results-check.yml": {**OFF, "digest": "ebae5afee27fc93c"},

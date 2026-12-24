@@ -283,8 +283,10 @@ def test_one_hand_back_per_pull_request_the_machine_gives_no_job_for(
     _sweep(ops, now + LATER)
     [job] = _hand_backs(ops)
     assert f"({reason}: {texts.HAND_BACK_REASON[reason]})" in job["text"]
-    # every switch on, so the hub keeps pull requests outside the core: step 2 of that state (#2434)
-    assert texts.HAND_BACK_STEP_OUTSIDE in job["text"]
+    # every switch on, so the hub keeps pull requests outside the core and acts there itself
+    # (`pull_records_outside_hub`): steps 2 and 2a of that state (#2434)
+    assert texts.HAND_BACK_STEP_OUTSIDE_HUB in job["text"]
+    assert texts.HAND_BACK_OUTSIDE_HUB in job["text"]
     kept = _driver(ops, task)[store.OTHERS][KEY]
     assert (kept["step"], kept["order"]["kind"], kept["order"]["reason"]) == ("handed_back", "hand_back", reason)
     assert role in [entry[1] for entry in kept["order"]["involved"]]
@@ -980,3 +982,92 @@ def test_the_hand_back_asks_for_the_records_only_while_the_hub_keeps_pull_reques
     assert "step 2a holds instead, without a review comment, Ready or merge of yours" in lines[2]
     for said in ("review_record not_core", "at most twice in all", "github.merge is refused there"):
         assert said in lines[3], said
+
+
+HAND_BACK_STEP_OUTSIDE_BEFORE = (
+    "2. Run its process yourself, as without the working mode coordinator: the repository's rules (CONTRIBUTING.md and"
+    " the documents it names), Review 1 until it finds no defect, the light checks and Review 2; where its repository"
+    " is a listed one, also the comment of Review 1, Ready and the merge only where your task's instructions ask"
+    " for it; where the organization does not list its repository at all, step 2a holds instead, without a review"
+    " comment, Ready or merge of yours."
+)
+HAND_BACK_OUTSIDE_BEFORE = (
+    "2a. Where its repository is one the organization does not list at all, its reviews are records only: give Review 1"
+    " and Review 2 as review.verdict with record at exactly the head and post no review comment; the repository's"
+    " workflows run on their own triggers, a person marks it ready (ask with human.question and the reason"
+    " reserved_approval once both records of the head exist without a merge blocker) and a person merges it"
+    " (github.merge is refused there, so request none)."
+    " Where the platform answers review_record not_core - it keeps no row of the pull request, or your task is not the"
+    " task of its row -, the review stays a comment."
+    " Where it refuses review_record=stale_head, wait a few minutes and give the verdict once more, at most twice in"
+    " all; after the second refusal, as for a head pushed outside the platform, the review stays a comment."
+)
+"""Steps 2 and 2a of a hand-back outside the core repositories before the switch `pull_records_outside_hub`, copied
+from develop: with that switch off the hand-back stays exactly these."""
+
+
+@pytest.mark.parametrize(
+    ("outside", "acting"),
+    [(False, False), (False, True), (True, False), (True, True)],
+    ids=["off", "hub-alone", "outside", "outside-and-hub"],
+)
+def test_the_hand_back_names_the_hub_s_own_ready_and_merge_only_while_it_acts_outside(
+    outside: bool, acting: bool
+) -> None:
+    """Switch `pull_records_outside_hub` (`agent_hub.records.outside_read.acting`): while the hub also acts outside the
+    core repositories, steps 2 and 2a name its own light checks, Ready and merge there and ask no person for them,
+    except after `not_coordinated` or `no_checks` (`texts.HAND_BACK_OUTSIDE_HUB`); with it off the text is that of
+    before, byte for byte, and without the records outside the core it changes nothing."""
+    order = machine.Order(
+        id=UUID(int=9),
+        kind=machine.HAND_BACK,
+        head="",
+        at=datetime(2026, 12, 24, 12, 0, tzinfo=UTC),
+        reason="not_core",
+        involved=(("0193002d-0000-7000-8000-000000000043", "created"),),
+    )
+    # `acting`, not `hub`: a parameter of that name would replace the module's fixture `hub`
+    lines = texts.text(order, None, None, outside=outside, hub=acting).splitlines()
+    before = texts.text(order, None, None, outside=outside).splitlines()
+    if not (outside and acting):
+        assert lines == before
+        if outside:
+            assert before[2:4] == [HAND_BACK_STEP_OUTSIDE_BEFORE, HAND_BACK_OUTSIDE_BEFORE]
+        return
+    assert lines[:2] == before[:2]
+    assert lines[2:4] == [texts.HAND_BACK_STEP_OUTSIDE_HUB, texts.HAND_BACK_OUTSIDE_HUB]
+    assert lines[4:] == before[4:]
+    assert "step 2a holds instead, without a review comment or merge of yours." in lines[2]
+    for said in (
+        "the light workflows the repository's trusted .github/pr-guard.json names",
+        "it dispatches nothing for a head branch in a fork, without such workflows or where the platform runs the light"
+        " checks itself",
+        "request github.update_pull_request with draft false and the hub marks it ready itself",
+        "after guard_sets_ready ask no more, the repository's A38 guard sets Ready itself",
+        "after hub_writer_unavailable ask with human.question and the reason missing_access",
+        "Request no github.merge there: the hub may ask its merge executor for the merge itself, but only while that"
+        " executor runs",
+        "develop where it lists none or the repository has no such file",
+        "never into a release base - a base main, master or staging always stays with a person -",
+        "only for a head the auto-merge rules let it merge without a person",
+        "a repository with a trusted .github/pr-guard.json waits for its guard's status",
+        "In a repository without that file the review records stand in for the guard, so the hub merges there into"
+        " develop",
+        "a file that exists but cannot be read or judged holds the head for a person",
+        "Unless the hub merges by itself (hub_self_merge) it holds every head in no class for a person",
+        "a head is in a class without a person only where a tests or markdown class of the default branch's"
+        " .github/auto-merge.json takes every changed path",
+        "a declared class (bugfix, feature_off) is never confirmed outside the core repositories",
+        "Ready does not wait for any of this, also not in a release base.",
+        "No answer tells a session that the hub holds a merge, so name the merge as an open point for a person when"
+        " the base is not such a base",
+        "still reads the pull request open an hour after it is ready with green checks",
+        "the hub builds the facts of at most 30 such pull requests an hour",
+        "Only where Ready is refused with ready_rule=not_coordinated, ready_rule=no_checks or ready_rule=draft_hold",
+        "after not_coordinated or no_checks that person merges it as well",
+        "review_record not_core",
+        "at most twice in all",
+    ):
+        assert said in lines[3], said
+    assert "github.merge is refused there" not in lines[3]
+    assert "a person marks it ready (ask" not in lines[3]

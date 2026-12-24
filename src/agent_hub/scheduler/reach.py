@@ -48,9 +48,9 @@ incident on main 1d4513e: `combination_unavailable`, detail `credential`). Now, 
 `admin_private_accesses` of the configuration the hub bound is on (`agent_hub.scheduler.settings.access`, as the
 decision reads it) and the workgroup's organization is private (`agent_hub.scheduler.load`, read with the workgroup's
 organization in one statement), the placement asks the same one
-rule for every candidate at once (`shared.admin_orgs_by_device`, `ON_DEVICE` in one statement; the volume bound over
-each device's set, `shared.withheld_sets`, fail closed: a withheld set leaves the device with the private organization's
-own accesses). Each device then opens what the decision there may take:
+rule for every candidate at once (`shared.admin_orgs_by_device`, `ON_DEVICE` in one statement; the volume bound counted
+once over the union of the devices' sets, `shared.withheld_sets`, fail closed: a union above it leaves every device with
+the private organization's own accesses). Each device then opens what the decision there may take:
 
 - for a walk of the first program, the further subscriptions the rule releases for the private organization and for
   the organizations served on that device (one `released_in` with `private` over all of them, which holds the volume
@@ -58,17 +58,21 @@ own accesses). Each device then opens what the decision there may take:
 - for a task pinned to the second program's subscription (`Walk.further`) - which the placement does not judge for any
   other organization -, the private organization's own record of the pinned kind, the record of each organization
   served on that device (`shared.admin_records`, bound and fail closed) and the owner's own record
-  (`agent_hub.models.access._program_order`), without the operator's token files.
+  (`agent_hub.models.access._program_order`), without the operator's token files; on a device whose runner opens
+  further records (`model.program_records`, ADR-1882) also the further records of the private organization and of each
+  organization served there (`shared.org_further`, `shared.admin_further`), as the decision walks them there.
 
 Whether the device opens one is judged by the same rule (`lacking`). When the rule serves no organization on any
-candidate - an owner who is no admin, a lost admin role, no candidate that acts in an admin organization, every set
-withheld - the session is judged as one of any organization (the first program as above, the second program not at
-all). Only while the switch is off are the statements the ones before (`load.ORG_OF`). While it is on, every session of
-any organization reads its workgroup's organization with whether it is private (`load.PRIVATE_ORG_OF`, a join with
-`hub.org`) instead of `ORG_OF`; a session pinned to the second program's subscription in an organization that is not
-private makes one statement more than before (`PRIVATE_ORG_OF`, where before `preference` stopped after `_PREFERENCE`);
+candidate - an owner who is no admin, a lost admin role, no candidate that acts in an admin organization - the session
+is judged as one of any organization (the first program as above, the second program not at all); with the union of the
+sets withheld it is judged with the private organization's own accesses on every device. Only while the switch is off
+are the statements the ones before (`load.ORG_OF`). While it is on, a session of any organization with an owner and two
+or more candidates whose walk reaches a subscription reads its workgroup's organization with whether it is private
+(`load.PRIVATE_ORG_OF`, a join with `hub.org`) instead of `ORG_OF` (V6); a session pinned to the second program's
+subscription in an organization that is not private makes one statement more than before (`PRIVATE_ORG_OF`, where
+before `preference` stopped after `_PREFERENCE`);
 and a session of a private organization on whose candidates the rule serves no organization also reads
-`ADMIN_ORGS_BY_DEVICE` (and `shared.withheld_sets` when it finds a set) before it is judged as before.
+`ADMIN_ORGS_BY_DEVICE` (and the one count of `shared.withheld_sets` when it finds a set) before it is judged as before.
 
 The served records are read once over the private organization and the union of the organizations served on any
 candidate (`released_in` with `private`, `shared.admin_records`), which hold the volume bound over that union: when each
@@ -307,6 +311,17 @@ _PRIMARY = (
 """The primary records of one kind of the private organization and of the session's owner (`_further_admin`): two
 probes of the unique index `credential_owner_primary`, at most one record each - the organization's own record of the
 second program (`agent_hub.models.access.ORG_RECORD`) and the owner's own one (`agent_hub.models.access.has_record`)."""
+_TAKES_FURTHER = "SELECT id::text FROM hub.device WHERE id = ANY(%s::uuid[]) AND %s = ANY(features)"
+"""The devices among the candidates whose runner announced that it opens further records of the second program
+(`agent_hub.device.features.PROGRAM_RECORDS`): the condition of the decision's `Facts.takes_further`
+(`agent_hub.models.access.SESSION`), read by the primary key of `hub.device` (`_further_admin`)."""
+
+
+def _taking_further(connection: Connection, devices: Sequence[str]) -> set[str]:
+    """The devices of `devices` that open further records of the second program (`_TAKES_FURTHER`)."""
+    from agent_hub.device.features import PROGRAM_RECORDS  # noqa: PLC0415 - kept beside the other lazy imports
+
+    return {str(row[0]) for row in connection.execute(_TAKES_FURTHER, (list(devices), PROGRAM_RECORDS)).fetchall()}
 
 
 def admin_subscriptions(
@@ -315,11 +330,13 @@ def admin_subscriptions(
     """What a session of `owner` in the admin's private organization `org` may run on, by device (module docstring,
     "An admin's private organization"), for a walk of the first program (`Walk.first`) or of the second program's
     subscription (`Walk.further`); None when the one rule serves no organization on any of `devices`
-    (`agent_hub.subscriptions.shared.admin_orgs_by_device`: an owner who is no admin, a lost admin role, no candidate
-    that acts in an admin organization, or every candidate's set withheld by the volume bound) - the session is then
-    judged as one of any organization. The caller asks it only while the switch `admin_private_accesses` of the
-    configuration the hub bound is on (`agent_hub.scheduler.settings.access`, as the decision reads it), never by the
-    configuration of the route or job that places, and only for a private organization."""
+    (`agent_hub.subscriptions.shared.admin_orgs_by_device`: an owner who is no admin, a lost admin role, or no
+    candidate that acts in an admin organization) - the session is then judged as one of any organization; with the
+    union of the devices' sets withheld by the volume bound every device serves no organization, so the session is
+    judged with the private organization's own accesses. The caller asks it only while the switch
+    `admin_private_accesses` of the configuration the hub bound is on (`agent_hub.scheduler.settings.access`, as the
+    decision reads it), never by the configuration of the route or job that places, and only for a private
+    organization."""
     from agent_hub.subscriptions import shared  # noqa: PLC0415 - its imports reach the scheduler
 
     private = str(org)
@@ -329,7 +346,7 @@ def admin_subscriptions(
     union = sorted({admin for orgs in served.values() for admin in orgs})
     program = walk.further()
     if program is not None:
-        return _further_admin(connection, private, owner, served, union=union, program=program)
+        return _further_admin(connection, private, owner, served, devices=devices, union=union, program=program)
     releases = shared.released_in(connection, [private, *union], None, private=private)
     # each release's organizations once, and each distinct set of the devices once: the candidates share few sets
     released_for = [(str(release.id), frozenset(release.orgs())) for release in releases]
@@ -355,6 +372,7 @@ def _further_admin(
     owner: UUID | str,
     served: Mapping[str, tuple[str, ...]],
     *,
+    devices: Sequence[str],
     union: Sequence[str],
     program: Combination,
 ) -> Subscriptions:
@@ -363,18 +381,39 @@ def _further_admin(
     device, the record of each organization served on a device there (`shared.admin_records`, which holds the volume
     bound again in its own statement and fails closed), and the owner's own record - each released by the rule of
     `lacking` (the device holds its owner's key: an organization's credential key, the owner's `CK`). The operator's
-    token files serve no such session (`Subscriptions.files`)."""
+    token files serve no such session (`Subscriptions.files`).
+
+    On a device whose runner opens further records of the second program (`model.program_records`, ADR-1882; the
+    decision's `Facts.takes_further`), the decision also walks the further records of the private organization and of
+    each organization served there (`access._further_steps`: `shared.org_further`, `shared.admin_further`, bound and
+    fail closed like the primary ones), so they count on such a device as well, and an organization that holds only
+    further records is judged there too (Review 2 of #2397 at 008f614). The devices that open them are read only when
+    there is a further record (`_TAKES_FURTHER`)."""
     from agent_hub.subscriptions import shared  # noqa: PLC0415 - its imports reach the scheduler
 
     kind = program.credential_kind
     records = {admin: str(record) for admin, record in shared.admin_records(connection, private, union, kind).items()}
     mine = {str(holder): str(record) for record, holder in connection.execute(_PRIMARY, ([private, str(owner)], kind))}
+    own_further = [str(record) for record in shared.org_further(connection, private, kind)]
+    further = {
+        admin: [str(record) for record in held]
+        for admin, held in (shared.admin_further(connection, private, union, kind) if union else {}).items()
+    }
     alone = frozenset([mine[private]] if private in mine else [])
     released = [(mine[private], private)] if private in mine else []
+    released += [(record, private) for record in own_further]
     released += [(records[admin], admin) for admin in sorted(records)]
-    by_device = {
-        device: alone | {records[admin] for admin in orgs if admin in records} for device, orgs in served.items()
-    }
+    released += [(record, admin) for admin in sorted(further) for record in further[admin]]
+    wanted = sorted({str(device) for device in devices})
+    taking = _taking_further(connection, wanted) if own_further or further else set()
+
+    def opens(device: str, orgs: Sequence[str]) -> frozenset[str]:
+        found = alone | {records[admin] for admin in orgs if admin in records}
+        if device in taking:
+            found |= {*own_further, *(record for admin in orgs for record in further.get(admin, ()))}
+        return found
+
+    by_device = {device: opens(device, served.get(device, ())) for device in {*wanted, *served}}
     return Subscriptions(
         tuple(released),
         str(owner) if str(owner) in mine else None,
