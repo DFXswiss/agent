@@ -122,7 +122,8 @@ The step logs show when a target ended, not how long it took (`--output-sync=tar
 - The push run of `check` is again what decision 5 describes: the JSON and Markdown checks and the platform consistency tests, without the 68 to 87 s of the launcher step.
 - A launcher that is not formatted, fails `go vet` or a Go test, or does not build shows on `develop` no earlier than in the release suites on `staging`, where the release gate holds the merge into `main`; each pull request still gets the check before its merge.
 - The release suites cost 68 to 87 s more in the job `e2e static`, whose limit is 9 minutes.
-- `tests/platform/test_ci_start_rule.py` and `tests/platform/test_light_consistency.py` pin that no push runs the launcher check and that a feature run requires it, `tests/platform/test_develop_merge_gate.py` that a dispatch and a queue run still run it, `tests/platform/test_release_gate.py` the step of `e2e static`, and `tests/platform/test_ci_budget.py` the unchanged sums.
+- `tests/platform/test_ci_start_rule.py` and `tests/platform/test_light_consistency.py` pin that no push runs the launcher check and that a feature run requires it.
+  `tests/platform/test_develop_merge_gate.py` pins that a dispatch and a queue run still run it, `tests/platform/test_release_gate.py` pins the step of `e2e static`, and `tests/platform/test_ci_budget.py` pins the unchanged sums.
 
 ### Alternatives
 
