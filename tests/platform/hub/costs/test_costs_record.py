@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from uuid import UUID
 
 import pytest
 
@@ -200,10 +201,17 @@ def test_a_zero_interval_runtime_goes_to_its_hour(bill: Bill) -> None:
     _task, session = costs.session()
     at = costs.now() - timedelta(minutes=1)
     whole = _hour(at) - timedelta(hours=1)
+    assert record.hour_parts(5, at, at) == [(_hour(at), 5)]
+    assert record.hour_parts(0, at, at + timedelta(hours=1)) == []
+    [scope] = costs.rows("SELECT org_id, wg_id, task_id FROM hub.session WHERE id = %s", session)
+    rows = {
+        record.Reserved(hour, UUID(session), scope, source, 0): part
+        for source, quantity, moment in (("held", 5, at), ("vcpu", 7, whole))
+        for hour, part in record.hour_parts(quantity, moment, moment)
+    }
     with costs.hub.pool.connection() as connection, connection.transaction():
-        record.reserved(connection, session, "held", price_id=0, quantity=5, start=at, end=at)
-        record.reserved(connection, session, "held", price_id=0, quantity=0, start=at, end=at + timedelta(hours=1))
-        record.reserved(connection, session, "vcpu", price_id=0, quantity=7, start=whole, end=whole)
+        record.add_reserved(connection, rows)
+        record.add_reserved(connection, {})
     assert costs.cost_rows(session) == [
         (whole, "vcpu", "", 0, 7, 0, False),
         (_hour(at), "held", "", 0, 5, 0, False),

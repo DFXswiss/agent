@@ -18,8 +18,8 @@
 # platform-pr-check runs any more: `web` runs `npm ci` and `npm run build:check` (the commands of `make
 # platform-web-check`), ESLint and Prettier (`npm run lint`) and tsc (`npm run typecheck`), `vitest` every Vitest file
 # of both projects, and the third job `e2e static` the static checks of the E2E harness. That job also runs the check
-# of the launcher (`make launcher-check`, ADR-2020), which no push run of platform-pr-check runs any more (ADR-1998,
-# amendment of 2026-12-24).
+# of the launcher (`make launcher-check`, ADR-2020) and the guard of its build, which no automatic job runs (ADR-1998,
+# amendment on runners of their own).
 name: platform-web
 
 on:
@@ -299,11 +299,14 @@ jobs:
       - run: npm ci --prefix web
       - run: make -j2 --output-sync=target PYTHON=python3 platform-static-e2e-js platform-static-e2e-py
       # The check of the launcher (ADR-2020; scripts/launcher/check.sh: format, vet, its Go tests and its darwin
-      # build with the pinned Go of scripts/launcher/go.sh, so no Go setup step). No push runs it (ADR-1998, amendment
-      # of 2026-12-24): a feature pull request gets it in the job `check` of platform-pr-check.yml, develop here,
-      # in an ordered run of the heavy suites, and the release into main requires its fresh pass (ADR-2559). It
-      # took 68 to 87 s as a step of `check`.
+      # build with the pinned Go of scripts/launcher/go.sh, so no Go setup step). No automatic job runs it (ADR-1998,
+      # amendment on runners of their own), so a broken launcher is not seen on a pull request: this job runs it when a
+      # person starts the suite or a run of all heavy suites, and its row `web/static checks of the end-to-end tests` of
+      # docs/platform/test-results.csv documents the result (ADR-2663). It took 68 to 120 s.
       - run: make launcher-check
+      # the one guard of tests/platform/launcher that reads the build the check just wrote (LAUNCHER_GUARD of
+      # scripts/light_consistency.py); the light platform tests skip it, since no light job builds the launcher
+      - run: python3 -I scripts/light_consistency.py launcher
       # the suite's result as its commit status (ADR-2111); a failed post fails the job
       - name: Report the result of the dispatched run as a commit status
         if: always() && github.event_name == 'workflow_dispatch'

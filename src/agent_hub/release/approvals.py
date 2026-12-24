@@ -17,14 +17,18 @@ passkeys over exactly that text, wrapped as an SSHSIG. The hub checks, in this o
    (`proposal_unknown`) whose `meta.request` is the text's SHA-256 and whose `meta.not_after` is the text's, and
    `proposal_sig` is the device's Ed25519 SSHSIG over the text in the namespace `dfx-deploy-proposal`
    (`proposal_mismatch`) - read through `targets`;
-5. the text has not expired (`expired`) and the organization's merges are not frozen (`frozen`);
+5. the text has not expired (`expired`) and the organization's merges are not frozen (`frozen`); after step 6, nothing
+   the release page locks holds the head (`overview.admit`, section 12): the overview read, no conflict, the checks
+   green - or an exception of an admin of the organization that names every check that did not pass, none of them one
+   GitHub requires (`exception.admit`), stored with the approval; the missing approving review at GitHub holds nothing
+   here, since the approval gives it (below);
 6. the hub's own facts of the pull request (`facts.check`): open from `staging` into `main` (`not_open`), the text's
    head (`stale_head`), facts read within `facts.MAX_AGE` (`facts_missing`), `main` at the text's base (`stale_base`),
    GitHub's merge with exactly the text's parents and tree (`stale_tree`); and for a stored request what the reader
    recorded since its creation (`facts.moved_since`): a closure or merge (`not_open`) or another head (`stale_head`),
    also when it is reverted now;
-7. the request is still open, not ordered (`request_ordered`), or its merge request was refused for want of the GitHub
-   approval (`review.RENEWABLE`): then the same text may be approved again;
+7. the request is still open, not ordered (`request_ordered`), or its merge request was refused for a reason after
+   which the same text may be approved again (`review.RENEWABLE`);
 8. `credential_id` is an active approval passkey of the caller (`400 credential_invalid`), and `signature` verifies
    over exactly the text with its point, the platform's RP ID and exact origin, UP, UV, no AT/ED, no crossOrigin
    (`401 signature_invalid`, `gate.verify_approval`);
@@ -56,11 +60,12 @@ transaction, to the central executor: the approving person's GitHub approval of 
 account (ADR-1821 section 7, `review`).
 An approval that does not order the merge releases nothing, and a `review` the hub refuses refuses the whole approval.
 
-When that GitHub approval could not be given, the merge request ends refused, and the person approves the same request
-again after fixing the cause, with a new gesture and while the text is valid and nothing moved: every check above runs
-again, the stored approvals still count, a key that approved already adds none - its new gesture is kept in the
-append-only `hub.release_approval_again`, which nothing counts -, and a new merge request is ordered in the place of
-the refused one (`review`, "Again after a failure"), so nobody waits for another proposal of the device.
+When that GitHub approval could not be given, or the head did not pass the merge assessment (`review.RENEWABLE`), the
+merge request ends refused, and the person approves the same request again after fixing the cause, with a new gesture
+and while the text is valid and nothing moved: every check above runs again, the stored approvals still count, a key
+that approved already adds none - its new gesture is kept in the append-only `hub.release_approval_again`, which
+nothing counts, with the exception given with it -, and a new merge request is ordered in the place of the refused one
+(`review`, "Again after a failure"), so nobody waits for another proposal of the device.
 
 Every write is one `pr.release_approval` audit row with no text, signature or key.
 
@@ -72,6 +77,7 @@ tables only (ADR-1191).
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, cast
@@ -89,7 +95,7 @@ from agent_hub.deploy import sshsig
 from agent_hub.errors import HubError
 from agent_hub.merging import freeze, grants, requests
 from agent_hub.orgs import rights
-from agent_hub.release import facts, gate, review, targets
+from agent_hub.release import exception, facts, gate, overview, review, targets
 from agent_hub.release.text import BRANCH, REPO, Release, parse
 from agent_hub.requests.store import RequestRow
 
@@ -143,6 +149,9 @@ class Approval:
     proposal_sig: str
     credential_id: str
     signature: str
+    exception: Mapping[str, str] | None = None
+    """The checks that did not pass and that the person excepts, each with the state the page showed
+    (`exception.admit`); None without an exception."""
     review: dict[str, Any] | None = None
     """The sealed `github.release_review` of the approving person (`review.release`), None without one."""
 
@@ -340,7 +349,7 @@ def _given(
     signature (`key_used`; a repetition was answered before every other check), a request no longer open
     (`request_ordered`) and an approval whose sealed signature entry the approving person `user` did not store in the
     device's mailbox (`signature_undelivered`, device first; an entry another member stored never counts). The first two
-    refuse nothing when the approval `renews` a request whose merge was refused for want of its review."""
+    refuse nothing when the approval `renews` a request whose merge was refused (`review.renews`)."""
     given = [] if row is None else connection.execute(_APPROVALS, ([row[0]],)).fetchall()
     if not renews and any(item[1] == fingerprint for item in given):
         raise HubError("conflict", detail={"reason": "key_used"})
@@ -493,6 +502,7 @@ def approve(
         return Approved(refusal=HubError("conflict", detail={"reason": moved}))
     if freeze.frozen(connection, org):
         raise HubError("conflict", detail={"reason": "frozen"})
+    excepted = overview.admit(connection, org, wg, release, body.exception, user=user, now=now)
     point = _point(connection, user, body.credential_id)
     fingerprint = gate.verify_approval(body.signature, release.text, point, rp)
     if not gate.allowlisted(fingerprint):  # a registered key counts only once the device allowlists it
@@ -501,6 +511,8 @@ def approve(
     given = _given(connection, row, body, release, fingerprint, user=user, renews=renews)
     if row is None:
         row = _insert_request(connection, org=org, wg=wg, body=body, release=release, user=user, now=now)
+    # a renewal starts the approvals anew, so its exception is compared with none given before
+    exception.same(connection, row[0], 0 if renews else len(given), excepted)
     count = len({item[1] for item in given if _counts(item[1], item[5])} | {fingerprint})
     orders = count >= gate.REQUIRED  # else the request stays open: another allowlisted key may still approve
     # the device request before the first audit row, as every other path locks them (`review`, module docstring)
@@ -521,6 +533,18 @@ def approve(
         now,
     )
     _keep(connection, gesture)
+    exception.store(
+        connection,
+        approval=gesture[0],
+        release=row[0],
+        org=org,
+        wg=wg,
+        person=user,
+        number=release.pull,
+        head=release.head,
+        found=excepted,
+        now=now,
+    )
     _audit(connection, row, "approved", user=user, now=now, count=count)
     if orders:
         row = _order(connection, row, release, grant=grant, user=user, now=now)
