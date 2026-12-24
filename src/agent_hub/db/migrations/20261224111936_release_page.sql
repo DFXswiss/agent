@@ -8,7 +8,8 @@
 -- value goes on with it (`switches`). It holds no code and no title: titles come from `hub.core_pull`. A failed read
 -- keeps its code (`read_error`). `required` are the names of the checks GitHub itself requires on `main` (its rulesets and
 -- its classic branch protection) and `approvals_required` how many approving reviews its rulesets ask for, with the time
--- they were read (`rules_read_at`), whatever the pair; a failed read of them keeps its code (`rules_error`). Overwritten by the job `release.overview`; the four times are bump columns.
+-- they were read (`rules_read_at`), whatever the pair; a failed read of them keeps its code (`rules_error`).
+-- Overwritten by the job `release.overview`; the four times are bump columns.
 --
 -- `release_exception` is an admin's deliberate exception for the checks of exactly one head that did not pass, given with
 -- exactly one verified passkey approval and written in its transaction: the approval, the release request, the person,

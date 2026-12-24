@@ -173,9 +173,7 @@ export interface Exception {
 
 /** The checks an exception must name now, each with its state. */
 export const openChecks = (overview: ReleaseOverview): ExceptedCheck[] =>
-  overview.checks
-    .filter((check) => overview.open.includes(check.name))
-    .map(({ name, state }) => ({ name, state }));
+  overview.checks.filter((check) => overview.open.includes(check.name)).map(({ name, state }) => ({ name, state }));
 
 /** `now` is the check the person saw, in the same state or a better one (the order of `CHECK_STATES`). */
 const stillSeen = (now: ExceptedCheck, seen: readonly ExceptedCheck[]): boolean =>

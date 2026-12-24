@@ -474,16 +474,17 @@ class KeptCriteria:
         return _facts_refusal(facts, request, bool(row[3]), int(row[4]), self.now())
 
 
-def hold_but_checks(connection: Connection, request: Pinned, now: datetime) -> str | None:
-    """`KeptCriteria` without its checks: None when every other kept constraint of the workgroup holds for exactly the
-    pinned head, else the reason. Only for the logged exception of a release (ADR-1821 section 12,
-    `agent_hub.release.exception.excepted`), which judges the checks itself."""
+def hold_but_checks(connection: Connection, request: Pinned, now: datetime, *, green: bool) -> str | None:
+    """`KeptCriteria` for a release (ADR-1821 section 12, `agent_hub.release.exception.excepted`): None when the kept
+    constraints of the workgroup hold for exactly the pinned head, else the reason. Its checks are asked only with
+    `green`, for a release that excepts none; the logged exception judges the open ones itself."""
     row = connection.execute(KEPT, (request.id,)).fetchone()
     refused = _kept_refusal(row)
-    if refused is not None or row is None or int(row[4]) == 0:
+    asked = green and row is not None and bool(row[3])
+    if refused is not None or row is None or (not asked and int(row[4]) == 0):
         return refused
     facts = connection.execute(FACTS, (request.id,)).fetchone()
-    return _facts_refusal(facts, request, False, int(row[4]), now)
+    return _facts_refusal(facts, request, asked, int(row[4]), now)
 
 
 def kept_states(row: Sequence[Any] | None) -> tuple[State, ...]:

@@ -13,6 +13,7 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.mergepolicy.inputs import RULE_PAGES
 from agent_hub.pulls.github_app import GitHubAppError
 from agent_hub.release import exception, facts, rules
 from tests.platform.hub.contexts.support import Checkpoints
@@ -61,7 +62,7 @@ class GitHub:
         return found
 
     async def items(self, path: str, *, max_pages: int) -> Any:
-        assert max_pages == rules.RULE_PAGES  # every page, never the first alone
+        assert max_pages == RULE_PAGES  # every page, never the first alone
         return await self._answer(path)
 
     async def get(self, path: str) -> Any:

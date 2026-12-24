@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from agent_hub.automerge import hubfacts
+from agent_hub.automerge import hubfacts, review_columns
 from agent_hub.release import exception, merge_word
 from tests.platform.hub.automerge import test_hubfacts_build as builds
 from tests.platform.hub.contexts.support import Checkpoints
@@ -23,7 +23,7 @@ from tests.platform.hub.release.test_release_exception import Release, _green
 
 READ = ("mergeable", hubfacts.GITHUB_MERGE, "approvals", "changes_requested")
 """The facts of GitHub's merge answer and of its reviews, as the build makes them."""
-REQUIRED = {"required": ("unit",)}
+REQUIRED: dict[str, Any] = {"required": ("unit",)}
 REVIEW = {"approvals": 1}
 
 
@@ -50,7 +50,10 @@ def github(monkeypatch: pytest.MonkeyPatch) -> Any:
         head = {"sha": HEAD, "ref": "staging", "repo": {"full_name": "DFXswiss/agent"}}
         main = {"ref": "main", "repo": {"default_branch": "develop"}}
         read.pulls = [builds.pull(mergeable=mergeable, mergeable_state=word, head=head, base=main)]
-        built = asyncio.run(hubfacts.build(read, "dfxswiss/agent", NUMBER, protected=(), now=builds.NOW)).facts
+        with monkeypatch.context() as patch:
+            # the stand-in of the guard reads review comments alone; which reviews decide does not touch `READ`
+            patch.setattr(review_columns, "_BOUND", [False])
+            built = asyncio.run(hubfacts.build(read, "dfxswiss/agent", NUMBER, protected=(), now=builds.NOW)).facts
         release.checkpoints.outbox.desk.execute(
             "UPDATE hub.core_pull_facts SET facts = facts || %s::jsonb WHERE number = %s",
             json.dumps({name: built[name] for name in READ}),

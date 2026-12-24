@@ -57,9 +57,7 @@ _FAILED = (
     " %(code)s, %(now)s) ON CONFLICT (org_id, number) DO UPDATE SET rules_error = EXCLUDED.rules_error,"
     " rules_error_at = EXCLUDED.rules_error_at"
 )
-KEPT = (
-    "SELECT required, approvals_required, rules_read_at FROM hub.release_overview WHERE org_id = %s AND number = %s"
-)
+KEPT = "SELECT required, approvals_required, rules_read_at FROM hub.release_overview WHERE org_id = %s AND number = %s"
 """What is kept of one release pull request, by the primary key."""
 
 

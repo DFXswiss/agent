@@ -528,6 +528,7 @@ def test_a_missing_check_that_runs_since_stays_excepted(release: Release, owner:
     _missing_gate(release, owner)
     release.order({"platform / unit": "failed", "release gate": "missing", "platform / e2e": "running"})
     check(release.checkpoints, "release gate", None, status="in_progress", id=10)
+    pull_facts(release.checkpoints, gate="pending", checks="failure", red_checks=True)  # the reader keeps both at once
     keep(release.checkpoints)
     assert [row[0] for row in release.run()[1]] == ["merged"]
 
@@ -603,6 +604,21 @@ def test_the_executor_merges_with_missing_and_running_checks_excepted(
     writer, rows = release.run()
     assert [(head, method) for _id, head, method in writer.calls] == [(HEAD, "merge")]
     assert [row[0] for row in rows] == ["merged"]
+
+
+def test_a_release_without_an_exception_meets_the_workgroups_own_criterion_on_the_checks(release: Release) -> None:
+    """The workgroup asks for green checks and counts a failed run that a newer one of its name replaced; the hub names
+    no open check, so nothing is excepted. Red without the change: GitHub's `unstable` lifted that criterion as well."""
+    checkpoints = release.checkpoints
+    _green(checkpoints)
+    pull_facts(checkpoints, github=(True, "unstable"))
+    release.order(None)
+    check(checkpoints, "unit", "failure", workflow="", id=1)
+    assert (release.page()["open"], release.page()["lock"]) == ([], None)
+    keep(checkpoints, merge_criteria={"checks_green": True})
+    writer, [(state, _reason, blockers)] = release.run()
+    assert (writer.calls, state) == ([], "refused")
+    assert constraints.NOT_GREEN in blockers
 
 
 def _pinned(release: Release, **changes: Any) -> Pinned:

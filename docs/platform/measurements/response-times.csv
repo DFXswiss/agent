@@ -690,8 +690,9 @@ GET /v1/workgroups/{wg}/pr-links/{epoch}/{tag},0,0
 PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee,0,0
 PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge,0,0
 GET /v1/workgroups/{wg}/pulls/{owner}/{name}/{number}/merge-conditions,0,0
-GET /v1/workgroups/{wg}/release-approvals,0,0
-POST /v1/workgroups/{wg}/release-approvals,0,0
+GET /v1/workgroups/{wg}/release-approvals,1.5,2026-12-24T17:40:59.270Z
+POST /v1/workgroups/{wg}/release-approvals,9.7,2026-12-24T17:41:06.441Z
+GET /v1/workgroups/{wg}/release-overview,5.3,2026-12-24T17:41:05.183Z
 GET /v1/workgroups/{wg}/tasks,56.4,2026-12-24T08:57:10.732Z
 POST /v1/workgroups/{wg}/vms/{vm}/switch,0,0
 GET /v1/wraps,48.7,2026-12-24T08:58:08.009Z

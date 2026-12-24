@@ -152,7 +152,8 @@ def test_no_computed_merge_locks_the_page_and_is_a_conflict_only_when_github_say
     facts(checkpoints, parents=None)
     pull_facts(checkpoints, github=github)
     assert found(checkpoints)["lock"] == lock
-    assert refused(checkpoints) == lock
+    # the route compares the text's tree with the hub's facts first (`facts.check`), and there is none to compare
+    assert refused(checkpoints) == "stale_tree"
 
 
 def test_a_closed_release_keeps_its_answer_and_is_locked(checkpoints: Checkpoints) -> None:

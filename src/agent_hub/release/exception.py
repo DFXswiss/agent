@@ -31,10 +31,10 @@ checks as long as GitHub itself does not require them.
   (`release.merge_word`: `unstable` only says that a check GitHub does not require did not pass). Checks that did not
   all pass need the exception of every stored approval for exactly its head, only while every approver is still an admin
   and GitHub's rules, read freshly, require none of the open checks, and only while every open check is an excepted one
-  in no worse state: any other one or a new head voids it. The workgroup's other criteria are asked again without the
-  checks (`constraints.hold_but_checks`), and the executor's own checks (`gate.check_merge`, the lease, the freeze)
-  follow as for every request. No rule of GitHub is bypassed. A refusal names GitHub's true reason instead of
-  `not_mergeable`.
+  in no worse state: any other one or a new head voids it. The workgroup's criteria are asked again, without the
+  checks only where checks are excepted (`constraints.hold_but_checks`), and the executor's own checks
+  (`gate.check_merge`, the lease, the freeze) follow as for every request. No rule of GitHub is bypassed. A refusal
+  names GitHub's true reason instead of `not_mergeable`.
 """
 
 from __future__ import annotations
@@ -551,10 +551,12 @@ def excepted(connection: Connection, request: Pinned, assessment: Assessment, no
         return replace(assessment, reasons=(FACTS_PENDING,), blockers=()) if excepting else assessment
     named = _named(failed, found)
     refused = replace(assessment, reasons=_named(assessment.reasons, found), blockers=named)
-    if not excepting or found.method is None or constraints.hold_but_checks(connection, request, now) is not None:
+    green = found.state == GREEN
+    liftable = excepting and found.method is not None
+    if not liftable or constraints.hold_but_checks(connection, request, now, green=green) is not None:
         return refused
     void = None
-    if found.state != GREEN:
+    if not green:
         given = _given(connection, request)
         if not given:
             return refused

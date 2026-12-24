@@ -48,9 +48,7 @@ def _blocked(facts: Mapping[str, Any], others: Collection[str], checks: bool, ru
     return () if checks or {CHANGES, DRAFT} & set(others) else (BLOCKED,)
 
 
-def reasons(
-    facts: Mapping[str, Any], *, others: Collection[str], checks: bool, rules: Rules | None
-) -> tuple[str, ...]:
+def reasons(facts: Mapping[str, Any], *, others: Collection[str], checks: bool, rules: Rules | None) -> tuple[str, ...]:
     """Why GitHub does not merge the head (module docstring), empty when it does or when another reason says it already:
     `others` are the failing rules of the assessment, `checks` that a check GitHub requires did not pass."""
     kept = facts.get(GITHUB_MERGE)
