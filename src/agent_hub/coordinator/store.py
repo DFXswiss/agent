@@ -57,7 +57,9 @@
   (`handed_back`).
 - A head without change (ADR-1417 addendum of 2026-12-22): the reader's count of the files of the pull request's diff
   against the merge base (`hub.core_pull.changed_files`) is 0 for exactly the current head (`changed_files_head`), so
-  the machine orders no job of it (`Facts.unchanged`).
+  the machine orders no job of it (`Facts.unchanged`). Such a pull request is not taken over (`enrol`), and for a task
+  in the mode the turn rules, ADR-1517's guard and the supervision are those of a task without the mode
+  (`normal_turns`, `left_to_task`; addendum of 2026-12-24).
 
 A person's `on` clears the driver state (`agent_hub.modes.store.switch_on`), so the machine starts over; `off` keeps it
 and the machine no longer runs.
@@ -152,26 +154,50 @@ _TASK_LINK = (
 in a listed, coordinated repository `r` (`_PULLS`, `drives_open`)."""
 
 
-def drives_open(task: str) -> str:
+def _unchanged(pull: str) -> str:
+    """The SQL condition that the head of the row `pull` (an alias of `hub.core_pull`) adds nothing to its base."""
+    return f"coalesce({pull}.changed_files = 0 AND {pull}.changed_files_head = {pull}.head_sha, false)"
+
+
+UNCHANGED = _unchanged("p")
+"""The head of the pull request `p` adds nothing to its base (`machine.Facts.unchanged`): the machine gives it no job
+until the session's own next push."""
+
+
+def left_to_task(*, task: str, repo: str, repo_id: str, number: str) -> str:
+    """The SQL condition that the hub gives the open core pull request `(repo_id, number)` of the task `task` in the
+    mode no job, so ADR-1517's guard (its rule 2 and the listing of its notices) and the supervision count the task as
+    a normal one for it: the task handed it back (`handed_back`), or its head adds nothing to its base (`UNCHANGED`;
+    ADR-1417 addendum "A draft without a change stands still for nobody"). The row's alias `lp` is no alias of an
+    outer query, whose `p` the arguments may name. Not a format string."""
+    return (
+        f"({handed_back(task=task, repo=repo, repo_id=repo_id, number=number)} OR EXISTS (SELECT 1"
+        f" FROM hub.core_pull lp WHERE lp.repo_id = {repo_id} AND lp.number = {number} AND {_unchanged('lp')}))"
+    )
+
+
+def drives_open(task: str, *, changed: bool = False) -> str:
     """The SQL condition that the machine drives an open pull request of the task `task` (an SQL expression of the outer
     query): a link of `_TASK_LINK` to an open pull request the hub keeps that the task did not hand back - the rows
-    `_OPEN` reads. Not a format string."""
+    `_OPEN` reads; with `changed` only one whose head is not known to add nothing to its base (`UNCHANGED`). Not a
+    format string."""
     return (
         "EXISTS (SELECT 1 FROM hub.core_pull_task ct JOIN hub.core_pull p ON p.repo_id = ct.repo_id"
         f" AND p.number = ct.number JOIN hub.core_repo r ON r.id = p.repo_id WHERE ct.task_id = {task} AND {_TASK_LINK}"
-        f"{UNHANDED} AND p.state = 'open')"
+        f"{UNHANDED} AND p.state = 'open'{f' AND NOT {UNCHANGED}' if changed else ''})"
     )
 
 
 def normal_turns(task: str, state: str) -> str:
     """The SQL condition that the hub gives the task `task` in the mode (its driver state `state`) the turn rules of a
     task without the mode (`turns.of`, the addendum "The hand-back"): it keeps a hand-back (a key of `hand_key` in
-    `others`) and the machine drives no open pull request of it (`drives_open`), so no job of the hub continues the
-    task and an early turn end must be answered as for every task. While the machine drives one, its next job
-    continues the task and the mode's rules stay. Not a format string."""
+    `others`) or has an open pull request the machine drives, and none of those has a change (`drives_open`), so no job
+    of the hub continues the task and an early turn end must be answered as for every task. While the machine drives
+    one with a change, its next job continues the task and the mode's rules stay. Not a format string."""
     return (
-        f"(EXISTS (SELECT 1 FROM jsonb_each(coalesce({state} -> '{OTHERS}', '{{}}'::jsonb)) ho"
-        f" WHERE left(ho.key, {len(HANDED)}) = '{HANDED}') AND NOT {drives_open(task)})"
+        f"((EXISTS (SELECT 1 FROM jsonb_each(coalesce({state} -> '{OTHERS}', '{{}}'::jsonb)) ho"
+        f" WHERE left(ho.key, {len(HANDED)}) = '{HANDED}') OR {drives_open(task)})"
+        f" AND NOT {drives_open(task, changed=True)})"
     )
 
 
@@ -394,18 +420,30 @@ def leads(switches: Switches | None) -> bool:
 
 
 _LEADING = (
-    "SELECT EXISTS (SELECT 1 FROM hub.task_mode tm JOIN hub.core_pull_task ct ON ct.task_id = tm.task_id"
+    "SELECT tm.driver_state, r.full_name, p.number, p.head_sha FROM hub.task_mode tm"
+    " JOIN hub.core_pull_task ct ON ct.task_id = tm.task_id"
     " JOIN hub.core_pull p ON p.repo_id = ct.repo_id AND p.number = ct.number JOIN hub.core_repo r ON r.id = p.repo_id"
-    f" WHERE tm.task_id = %s AND tm.mode = '{MODE}' AND tm.state = 'on' AND p.id = %s AND {_TASK_LINK}{UNHANDED})"
+    f" WHERE tm.task_id = %s AND tm.mode = '{MODE}' AND tm.state = 'on' AND p.id = %s AND {_TASK_LINK}{UNHANDED}"
+    f" AND NOT {UNCHANGED} AND NOT EXISTS (SELECT 1 FROM unnest(p.labels) l WHERE lower(l) LIKE 'waits-for:%%'"
+    " AND btrim(substr(l, 11)) <> '') LIMIT 1"
 )
-"""The task is in the mode and the machine drives exactly this pull request for it (`leading`)."""
+"""The task is in the mode and the machine drives exactly this pull request for it, whose head has a change and which
+waits for no person by its label: the machine gives neither of those a conflict job (`leading`)."""
 
 
 def leading(connection: Connection, task_id: UUID, pull_id: UUID) -> bool:
-    """Whether the machine drives the pull request (`hub.core_pull.id`) for the task (`_LEADING`): auto-fix then leaves
-    its conflict to the machine while the hub leads (`agent_hub.autofix.store`)."""
+    """Whether the machine orders the conflict of the pull request (`hub.core_pull.id`) for the task (`_LEADING`):
+    auto-fix then leaves it to the machine while the hub leads (`agent_hub.autofix.store`). A head on which the machine
+    asked the person for a reason a conflict does not end (`machine.asks_on`) gets no job, so auto-fix keeps it."""
     row = connection.execute(_LEADING, (task_id, pull_id)).fetchone()
-    return bool(row is not None and row[0])
+    if row is None:
+        return False
+    stored, repo, number, head = row
+    states = [stored or {}, ((stored or {}).get(OTHERS) or {}).get(key_of(repo, number)) or {}]
+    return not any(
+        (state.get("repo"), state.get("number"), state.get("head")) == (repo, number, head) and machine.asks_on(state)
+        for state in states
+    )
 
 
 _OPERATED = "SELECT max(finished_at) FROM hub.operation WHERE task_id = %s"

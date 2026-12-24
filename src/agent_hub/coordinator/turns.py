@@ -21,7 +21,8 @@ other mode gets null: the device does as before.
 Amended by the ADR-1417 addendum "The hand-back": while a task in the mode keeps a hand-back and the machine drives no
 open pull request of it (`store.normal_turns`), no job of the hub continues the task, so it gets null as well - the turn
 rules of a task without the mode; while the machine also drives one, its next job continues the task and the rules
-above stay.
+above stay. The same holds while every open pull request the machine drives has a head that adds nothing to its base
+(addendum of 2026-12-24, "A draft without a change stands still for nobody"): the machine gives it no job.
 """
 
 from __future__ import annotations
@@ -42,8 +43,8 @@ TURNS: Mapping[str, Any] = MappingProxyType(
 
 def of(mode: str, *, normal: bool = False) -> dict[str, Any] | None:
     """The turn rules the device carries out for a task with `mode` on (module docstring); None: none. `normal`: the
-    task in the mode keeps a hand-back and the machine drives no open pull request of it (`store.normal_turns`), so it
-    gets the turn rules of a task without the mode."""
+    machine has no open pull request of the task in the mode to give a job for (`store.normal_turns`), so it gets the
+    turn rules of a task without the mode."""
     if mode != MODE or normal:
         return None
     return {**TURNS, "quiet_operations": list(TURNS["quiet_operations"])}

@@ -49,6 +49,7 @@ Exception for DFXswiss/agent (default CI budget in CONTRIBUTING.md).
 The first automatic checks can use the full ten runner-minutes.
 The coordinator keeps the triage and sends a failed head directly to `fix_checks`, even if triage lists runs eligible for a retry.
 It leaves a retry on the same head to a person and never asks the session to re-run the workflow.
+Amended on 2026-12-24: while the switch `hub_leads_pulls` is on, the hub's flow of [ADR-1661](1661-the-hub-orchestrates-pull-request-events-and-the-employee-write-path.md) starts a light run that only its time limit ended once more by itself; sessions still never retry.
 The rules below for automatic retries still apply to other repositories.
 
 - `rerun` names the GitHub Actions runs of the head as `[run id, attempt]`, only when every red check left after the `stale` ones is a `plain` check run of the head whose workflow run (by its check suite) has finished below its third attempt.
