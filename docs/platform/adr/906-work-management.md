@@ -3368,6 +3368,55 @@ of work management").
 - *Reused and added:* section 13, "Reused and added by WM-19b".
 - *Exceptions to the invariants:* none.
 
+**Built by WM-19d: the boards of a topic in its settings** (pull request #2551; the specification is 06-web.md §12.1f).
+
+- *What it is.*
+  The third part of WM-19: the section "Boards" of a topic's view "Settings" of WM-19b, with no address of its own.
+  It lists the topic's live boards - the computed default board while the topic has none of its own - and lets an admin add a board, change its name, mode, swimlanes and the unit it counts in, its columns with their names, WIP limits and statuses, and its quick filters (section 3, section 4 for the unit).
+  The parts are `web/src/ui/screens/topic-settings/BoardsSection.tsx` and `web/src/core/work/boards.ts`; the form of a board and of its sealed `board.profile` there is the one read of a board for every part of the web client, the status board of WM-20 included.
+  No hub route, table, migration, event kind or command is added and no hub call changes; the browser newly calls `GET /v1/orgs/{org}/topics/{topic}/boards` and `PUT /v1/orgs/{org}/boards/{board}` of WM-05 and WM-07, and writes the sealed `board.profile` through `POST /v1/events` (agent-parity.md, row `boards`).
+- *What WM-19 still holds* (from the same package row, behind the switch):
+  WM-19c, the workflow editor, which waits for the repair of `V-PR2182` (pull request #2190, not merged);
+  and the two writes of a topic's settings WM-19b leaves out (its point 1).
+- *Settled here because the design left it open.*
+  1. **A new board is named before its row; every other write is the hub's row first, then the name.**
+     The agent tool's `board save` and the pages of WM-19a write the row first; for a new board that would leave a stored board without a readable name for every other reader whenever the name's write fails or the tab is closed in between, without bound (invariant 16: the hub cannot name it).
+     So the section seals the new board's `board.profile` first and stores its row after it: until the row is stored no reader is shown the board, and from then on its name is there; a name whose row never comes names no board anyone is shown, and the hub deletes nothing.
+     A new board takes an ID the client chose once, so a save repeated after a lost answer is the same board: the hub's `409 version_conflict` for its version 0 then means the first `PUT` arrived (no other writer knows the ID), and the name is not sealed twice.
+     When a repeat names other settings than an unanswered `PUT` sent, the hub may hold the board with the earlier ones, which version 0 cannot change: the dialog says that the board is stored and may not hold the settings chosen now, with "Reload", never that it is added.
+     A change of a stored board writes its row first and then its name, as the agent tool does; the board keeps its earlier name in between.
+     When the row is stored and the name or the column names fail, the dialog says that the settings or the columns are saved and the names are not, and closes; the section is read again, so no later save sends the version read before or drops a change, and the names follow with the next save.
+  2. **A change sends the version the section read.**
+     The hub's `PUT` takes `expected_version` and refuses a board that changed since with `409 version_conflict` - a board archived since as well, because its archive raises its version -; a write at an archived board's own version is refused with `409 conflict` (`archived`), which the dialog says in words of its own.
+     Either way the dialog says that nothing was saved and reads the section again on "Reload", and nothing is overwritten.
+     The body names every stored column (the hub refuses one that leaves a stored column out, `400` at `/columns`), and the hub raises the version with every change of a board's row, its columns, their limits and its map, so a column or a limit another writer added since the read refuses the change instead of being lost.
+     A change repeated after its first `PUT` got no answer is refused for its version as well; the dialog cannot tell its own first change from another writer's, so it says that the earlier save may have arrived, never that nothing was saved.
+     The sealed profile is written over its newest event read first (`changeOrgEvent`), and one this browser cannot open is never replaced.
+  3. **The statuses come from the hub's answers.**
+     A new board starts with one column per status the topic's boards show - the computed default board's columns, or a live stored board's columns and its unmapped statuses -, the first ten; the section reads no workflow for them and orders nothing of its own.
+  4. **No write over 100 ms is offered.**
+     The change of a Scrum board to Kanban settles its planned sprints inside the request and is the one case of the route measured over 100 ms (hub-call inventory [V40](../hub-call-inventory/V40.md), 136.8 ms in 1 of 1,000 requests of runs 4 and 5); the archive of a board settles them too ([V31](../hub-call-inventory/V31.md)).
+     The section offers neither and says that they stay the agent tool's (`board save --mode`, `board archive`, `board unarchive`); the change of a Kanban board to Scrum, measured at 21.9 ms at most in run 8 of V31, is offered.
+  5. **Column names and quick filters belong to the board's name.**
+     The contract of `board.profile` requires a name, so a board without a profile is named first, and a board whose profile cannot be opened here keeps its name, its column names and its filters unchanged.
+     A quick filter is checked with the client's query parser (WM-11) and refused with an order, which the board's view does not take.
+  6. **A section with a read of its own**: a failure of the boards' read is said in the section with "Reload", and the workflow, the key and the types of the view stay.
+- *The switch* (invariants 10 and 11).
+  The section is part of the view of WM-19b: with `work_management` off (`src/agent_hub/features.json`) and on a hub from before it nothing of it is offered or read; a reader without the organization's scope reads nothing (invariant 16).
+- *Calm pages* (invariant 13).
+  No entry of the calm guard's allow-list; at most ten live boards are listed (`OverviewList`), and the dialogs' lists are bounded by the hub (ten live columns, 30 live statuses, ten quick filters), entered into the list-markup check with their bounds.
+- *ADR-1191.*
+  `GET /v1/orgs/{org}/topics/{topic}/boards` is not measured as a request (its store function 0.4 ms at most in-process, hub-call inventory `M-PR2332`).
+  `PUT /v1/orgs/{org}/boards/{board}` is the violation `V40`, whose cases of columns, swimlane and unit are not measured.
+  `GET /v1/scopes/{scope_id}/events` (the profiles read to the start, and the newest profile before a write) and `POST /v1/events` are open (section 5, `M-PR2241`).
+  This part records no measurement of its own and raises no limit; the gaps stay named in the inventory.
+- *Design acceptance* (rule 8 of the package list): `docs/platform/design-acceptance/WM-19d/`, nine screens, each light and dark on the desktop and the phone, taken by `web/e2e/topic-settings.spec.ts` against the hub test server.
+  They are the section with the computed default board and with two boards, a new board, a board's name and mode, a change refused for a board changed meanwhile, the columns, the quick filters, a refused filter and the quick filters of a board without a name.
+  Its README names the decision of section 10 each shows.
+  A board whose name this browser cannot open is not pictured: the suite cannot make one (the hub signs its answers and takes an event only in the current epoch), so that state is shown and tested by the web client's tests; the README says so.
+- *Reused and added:* section 13, "Reused and added by WM-19d".
+- *Exceptions to the invariants:* none.
+
 **Built by WM-15a: the automation rules in the web client** (pull request #2241; the specification is 06-web.md
 §12.1g).
 
@@ -4123,6 +4172,33 @@ reused element of the web client a file of the package imports it and uses it be
 - Added: `KeyDialog`, `AddDialog`, `TopicSettingsScreen`, `TopicTypesAllScreen` (`web/src/ui/screens/topic-settings/TopicSettingsScreen.tsx:273`, `:391`, `:446`, `:574`)
 - Added: `topicViews` (`web/src/ui/screens/topic-settings/topic-views.ts:7`), `routes` (`web/src/ui/screens/topic-settings/routes.tsx:13`), the texts of the area topicconfig, from `title` on (`web/src/core/i18n/lazy/topicconfig.en.json:2`, `web/src/core/i18n/lazy/topicconfig.de.json:2`)
 - Added: `view.settings` of the area worknav (`web/src/core/i18n/lazy/worknav.en.json:5`, `web/src/core/i18n/lazy/worknav.de.json:5`)
+
+**Reused and added by WM-19d** (pull request #2551; places as on its branch).
+
+- Reused: WM-19a's page parts `useConfigPage`, `readView` (`web/src/ui/screens/work-config/hooks.ts:41`, `:84`), `NoticeLine`, `writeCode`, `NAME_LOCKED`, `INPUT`, `SECTION`, `SECTION_TITLE`, `Notice` (`web/src/ui/screens/work-config/parts.tsx:47`, `:13`, `:18`, `:21`, `:24`, `:25`, `:34`) and `checkedName` (`web/src/core/work/config.ts:179`), unchanged
+  - For: the section's read with the names to the start at every visit and after every write, the line that says what a save did, a refused and a locked name in words
+- Reused: the sealed events `changeOrgEvent`, `refEntries`, `refLocked` (`web/src/core/tasks/org-events.ts:308`, `:379`, `:273`), `SendError` (`web/src/core/tasks/send.ts:80`), `selectWorkNames` (`web/src/core/work/names.ts:95`), `isCategory` (`web/src/core/work/codes.ts:64`), `uuid7` (`web/src/core/encoding/ids.ts:14`)
+  - For: the profile written over its newest event, the names of the statuses, the ID of a new board, column and quick filter
+- Reused: the query parser `parse`, `QueryError` (`web/src/core/query/parse.ts:460`, `:101`) of WM-11, unchanged
+  - For: a quick filter checked as the board's view takes it, without an order
+- Reused: `Overview`, `OverviewList` (`web/src/ui/calm/Overview.tsx:58`, `:158`), `ReadState` (`web/src/ui/calm/ReadState.tsx:37`), `RowMenu` with `flipUp` (`web/src/ui/calm/RowMenu.tsx:25`), `Sheet`, `DialogActions` (`web/src/ui/responsive/Sheet.tsx:40`, `:83`)
+- Reused: `useReason` (`web/src/ui/settings/sections/github/reason.ts:10`), `HubError` (`web/src/core/net/signedFetch.ts:59`), `isRecord` (`web/src/core/registry.ts:50`)
+- Reused: the end-to-end suite's `setUp`, `picture`, `checks` and `calmCheck` of WM-19b (`web/e2e/topic-settings.spec.ts`, `web/e2e/volume/calm.ts`) and `writeOrgEvent` (`web/e2e/helpers/work.ts:43`)
+  - For: the flow of the section against the hub test server and the pictures of its design acceptance
+- Added: `BOARD_KIND` (`web/src/core/work/names.ts:26`), the one name of the kind `board.profile` beside the lists of all kinds
+- Added: `MODES`, `SWIMLANES`, `UNITS`, `LIVE_BOARDS`, `LIVE_COLUMNS`, `STORED_COLUMNS`, `WIP_MAX`, `QUICK_FILTERS_MAX`, `QUERY_MAX` (`web/src/core/work/boards.ts:35`, `:36`, `:37`, `:44`, `:45`, `:46`, `:47`, `:49`, `:50`)
+- Added: `BoardColumn`, `Board`, `boardOf`, `TopicBoards`, `boardsOf`, `readTopicBoards`, `BoardBody`, `putBoard` (`web/src/core/work/boards.ts:66`, `:73`, `:97`, `:123`, `:129`, `:145`, `:163`, `:174`)
+  - For: one form of a board's answer for the settings and the status board of WM-20
+- Added: `liveKeys`, `templateKeys`, `BoardSettings`, `newBoardBody`, `settingsBody` (`web/src/core/work/boards.ts:187`, `:192`, `:198`, `:206`, `:228`)
+- Added: `ColumnsDraft`, `columnsDraft`, `withColumnMoved`, `withPlacement`, `withColumnAdded`, `withColumnArchived`, `checkedWip`, `columnsBody` (`web/src/core/work/boards.ts:250`, `:257`, `:275`, `:285`, `:292`, `:300`, `:312`, `:325`)
+  - For: the columns of a board edited and sent whole, every stored column named, an archived one never restored
+- Added: `QuickFilter`, `BoardProfile`, `parseBoardProfile`, `HeldProfile`, `boardProfile`, `profileBody`, `writeBoardProfile`, `checkedFilter` (`web/src/core/work/boards.ts:360`, `:367`, `:385`, `:407`, `:412`, `:424`, `:438`, `:453`)
+  - For: one reader of a board's sealed profile - the newest body in form, one that cannot be opened locked - for the settings and the status board
+- Added: `BoardsSection`, `SettingsDialog`, `ColumnsDialog`, `FiltersDialog`, `Failure` (`web/src/ui/screens/topic-settings/BoardsSection.tsx:178`, `:402`, `:622`, `:852`, `:319`), the texts of the area topicconfig from `boards.title` on (`web/src/core/i18n/lazy/topicconfig.en.json:58`, `web/src/core/i18n/lazy/topicconfig.de.json:58`)
+- Added: `UNSURE`, `ADDED_UNSURE`, `sameSettings`, `saveCode`, `MEANWHILE`, `mayHaveArrived`, `putChange` (`web/src/ui/screens/topic-settings/BoardsSection.tsx:83`, `:87`, `:89`, `:93`, `:101`, `:109`, `:114`)
+  - For: a board changed or archived meanwhile said with "Reload", a change repeated after a lost answer said as maybe saved, and a new board saved again with settings its unanswered `PUT`s did not send said as maybe not holding them
+- Added: `HubBoard`, `hubBoards` and the test "the boards of a topic" (`web/e2e/topic-settings.spec.ts:215`, `:225`, `:231`), the design acceptance `docs/platform/design-acceptance/WM-19d/`
+  - For: the hub's stored board read back after each write of the flow, and another writer's change of a board
 
 **Reused and added by WM-15a** (pull request #2241; places as on its branch).
 

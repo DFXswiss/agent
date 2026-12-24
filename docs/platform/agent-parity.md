@@ -1328,8 +1328,11 @@ The change that builds each adds its rows, its route mappings and its guide exam
   - Screen: screens/board (the status board of a topic, WM-20: `/o/:org/topics/:topic/board` with `?board=`, `?lane=` and `?qf=`, the full list of a column `/o/:org/topics/:topic/board/columns/:column` and the full list of the lanes `/o/:org/topics/:topic/board/lanes`;
     the board the hub computes with its columns, counts, WIP marks, cards by rank and lanes (`GET /v1/orgs/{org}/topics/{topic}/boards`, `GET /v1/orgs/{org}/boards/{board}/view`, `…/columns/{column}/cards`, `…/lanes`,
     the sealed names through `GET /v1/scopes/{scope}/events`, an epic of a lane not in the store through `GET /v1/tasks/{task}`), its quick filters applied as the hub part of a query (a key they name resolved through `GET /v1/orgs/{org}/topics/{topic}/keys/{number}`),
-    a card moved by drag and drop, the keyboard or its menu with `GET /v1/tasks/{task}/transitions` and `PUT /v1/tasks/{task}/fields` (status and rank) or `POST /v1/tasks/rank`;
-    the configuration of a board with its columns, status map, WIP limits, swimlane and quick filters stays agent only until the configuration page of WM-19; sealed `board.profile`; behind the feature `work_management`; ADR-906 §3, 06-web.md §12.1h)
+    a card moved by drag and drop, the keyboard or its menu with `GET /v1/tasks/{task}/transitions` and `PUT /v1/tasks/{task}/fields` (status and rank) or `POST /v1/tasks/rank`; 06-web.md §12.1h)
+    and screens/topic-settings for the configuration of a topic's boards (WM-19d: the section Boards of the topic's view Settings with the computed default board and the live boards,
+    a board added, named, given its mode, swimlane and unit, its columns with their names, WIP limits and status map, and its quick filters, by an admin through `GET /v1/orgs/{org}/topics/{topic}/boards`, `PUT /v1/orgs/{org}/boards/{board}` with the version read and the sealed `board.profile`;
+    the archive and restore of a board and the change of a Scrum board to Kanban stay the agent tool's `board archive`, `board unarchive` and `board save --mode`, hub-call inventory V31, V40; 06-web.md §12.1f);
+    sealed `board.profile`; behind the feature `work_management`; ADR-906 §3
   - Command: `board list --org --topic --archived`, `board show --org --board`, `board save --org --board --topic --name --columns --mode --swimlane --quick-filters --unit`, `board archive --org --board`, `board unarchive --org --board`, `board view --org --board --lane --column --lanes --sprint`
   - State: done
 - Action: sprints
@@ -1765,6 +1768,8 @@ The change that builds each adds its rows, its route mappings and its guide exam
 - Route: `POST /v1/tasks/{task}/worklogs/{worklog}/void`
   - Actions: task-time
 - Route: `GET /v1/orgs/{org}/topics/{topic}/boards`
+  - Actions: boards
+- Route: `PUT /v1/orgs/{org}/boards/{board}`
   - Actions: boards
 - Route: `GET /v1/orgs/{org}/boards/{board}/view`
   - Actions: boards
