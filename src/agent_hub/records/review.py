@@ -169,7 +169,7 @@ def todo_facts(connection: Any, findings: Sequence[store.Finding], *, org: UUID,
     if not again:
         return TodoFacts(responsible, count)
     done = connection.execute(DONE, {"ids": again, "task": responsible, "org": org}).fetchone()
-    return TodoFacts(responsible, count, int(done[0]))
+    return TodoFacts(responsible, count, 0 if done is None else int(done[0]))
 
 
 def responsible(connection: Any, new: store.NewRecord) -> UUID | None:

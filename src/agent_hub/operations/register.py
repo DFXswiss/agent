@@ -1949,6 +1949,20 @@ def _audit_decision(
     return person, worked
 
 
+def _held_tasks(
+    connection: Connection, request: RegistrationRequest, session: _Session, *, switches: Switches
+) -> tuple[TaskRow, UUID | None]:
+    """The session's task held for the registration, and with it, in one statement in the order of their IDs, the task
+    responsible for a reviewed pull request whose findings open to-dos there (H3f, ADR-2294 point 6;
+    `review_records.responsible`, `review.held_tasks`), with that task's ID (None when none is held beside it)."""
+    responsible = review_records.responsible(
+        connection, request.type, request.review_record, switches=switches, org=session.org_id
+    )
+    own = UUID(str(session.task_id))
+    tasks = lock_tasks(connection, review.held_tasks(own, responsible))
+    return cast(TaskRow, tasks.get(own)), responsible
+
+
 def register(
     connection: Connection,
     device: UUID,
@@ -2008,13 +2022,7 @@ def register(
     if inserted is None:
         return _replay(connection, request, stored.id, session, now, switches=switches, origin=origin)
     add_transition(connection, operation, "received", None, at=requested_at, by_id=device)
-    # H3f (ADR-2294 point 6): the task responsible for a reviewed pull request whose findings open to-dos there is held
-    # here with the session's task, both rows in one statement in the order of their IDs (`review.held_tasks`)
-    responsible = review_records.responsible(
-        connection, request.type, request.review_record, switches=switches, org=session.org_id
-    )
-    tasks = lock_tasks(connection, review.held_tasks(UUID(str(session.task_id)), responsible))
-    task = cast(TaskRow, tasks.get(UUID(str(session.task_id))))
+    task, responsible = _held_tasks(connection, request, session, switches=switches)
     # ADR-631: the mark is read again under AUDIT_LOCK and the task lock, so no operation slips past a release request
     marks.refuse_operation(connection, task.id)
     state_row = cast(

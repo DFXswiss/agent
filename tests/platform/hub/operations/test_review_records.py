@@ -648,7 +648,7 @@ def left(ops: Ops, head: str = HEAD) -> int:
 
 def mark_done(ops: Ops, session: str, todo: str, head: str = HEAD) -> None:
     """The session marks the to-do done by #7 at `head` (`task.todo_done`)."""
-    fields = {"todo_id": todo, "repo": REPO, "number": 7, "head_sha": head}
+    fields: dict[str, Any] = {"todo_id": todo, "repo": REPO, "number": 7, "head_sha": head}
     answer = ops.register({**ops.request(session, "task.todo_done"), "task_todo": fields}).json()
     assert answer["state"] == "accepted", answer
 
@@ -726,7 +726,8 @@ def test_a_finding_opens_a_done_todo_of_the_responsible_task_again(ops: Ops) -> 
     assert sorted(str(row[3]) for row in findings(ops)) == [str(todo), str(todo)]
     # a to-do of another task is no to-do of the responsible task, whatever its state
     _other, other_session = ops.session()
-    added = ops.register({**ops.request(other_session, "task.todo_add"), "task_todo": {}}).json()
+    no_fields: dict[str, Any] = {}
+    added = ops.register({**ops.request(other_session, "task.todo_add"), "task_todo": no_fields}).json()
     assert added["state"] == "accepted", added
     named = [{"class": "task_todo", "reopens": str(added["todo"]["todo"]["id"])}]
     ops.desk.execute("UPDATE hub.core_pull SET head_sha = %s WHERE repo_id = %s", NEW, repo)

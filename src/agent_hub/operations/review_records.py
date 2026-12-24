@@ -502,7 +502,18 @@ def _facts_refused(facts: RecordFacts, new: store.NewRecord) -> str | None:
     return None
 
 
-def _decide(  # noqa: PLR0911 - one check, its answers in their order
+def _pull_refused(head: str | None, given: str, *, reviewer: bool) -> str | None:
+    """The reason the pull request's row refuses a review record, in the order of the reasons (module docstring): no
+    row (`head` None) is `not_kept`, another head than the `given` one `stale_head`, a session whose task does not
+    review it `not_reviewer`; None when the row takes it."""
+    if head is None:
+        return "not_kept"
+    if head != given:
+        return "stale_head"
+    return None if reviewer else "not_reviewer"
+
+
+def _decide(
     connection: Connection,
     facts: RecordFacts,
     *,
@@ -523,26 +534,21 @@ def _decide(  # noqa: PLR0911 - one check, its answers in their order
     refused = _facts_refused(facts, new)
     if refused is not None:
         return Decision(reason=refused)
-    found = review.NO_TASK
-    if todos:
-        found = review.todo_facts(connection, new.findings, org=org, responsible=held)
+    found = review.todo_facts(connection, new.findings, org=org, responsible=held) if todos else review.NO_TASK
     params = {"org": org, "repo": repo, "number": facts.number, "task": task}
     pull = connection.execute(PULL_HELD, params).fetchone()
-    if pull is None:
-        return Decision(reason="not_kept")
-    if pull[0] != facts.head_sha:
-        return Decision(reason="stale_head")
-    if not pull[1]:
-        return Decision(reason="not_reviewer")
-    if store.review_recorded(connection, repo, facts.number, facts.head_sha, facts.run) is not None:
-        return Decision(reason="review_recorded")
-    refused = review.todo_refusal(new.findings, found)
+    head: str | None = None if pull is None else str(pull[0])
+    refused = _pull_refused(head, facts.head_sha, reviewer=pull is not None and bool(pull[1]))
+    if refused is None and store.review_recorded(connection, repo, facts.number, facts.head_sha, facts.run) is not None:
+        refused = "review_recorded"
+    if refused is None:
+        refused = review.todo_refusal(new.findings, found)
     if refused is not None:
         return Decision(reason=refused)
     return Decision(record=new, todo_task=review.todo_task_of(new.findings, found))
 
 
-def _decide_outside(  # noqa: PLR0911 - one check, its answers in their order
+def _decide_outside(
     connection: Connection,
     facts: RecordFacts,
     *,
@@ -568,13 +574,11 @@ def _decide_outside(  # noqa: PLR0911 - one check, its answers in their order
     pull = outside.held(connection, org, facts.repo, facts.number)
     if pull is None:
         return Decision(reason="not_kept")
-    if pull[1] != facts.head_sha:
-        return Decision(reason="stale_head")
-    if pull[2] != task:
-        return Decision(reason="not_reviewer")
-    if store.review_recorded_outside(connection, pull[0], facts.head_sha, facts.run) is not None:
-        return Decision(reason="review_recorded")
-    refused = review.todo_refusal(placeholder.findings, review.NO_TASK)
+    refused = _pull_refused(pull[1], facts.head_sha, reviewer=pull[2] == task)
+    if refused is None and store.review_recorded_outside(connection, pull[0], facts.head_sha, facts.run) is not None:
+        refused = "review_recorded"
+    if refused is None:
+        refused = review.todo_refusal(placeholder.findings, review.NO_TASK)
     if refused is not None:
         return Decision(reason=refused)
     new = facts.new_record(org=org, wg=wg, repo=pull[0], session=session, task=task, at=now, todos=todos)
