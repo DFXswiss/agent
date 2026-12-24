@@ -37,7 +37,7 @@
 --
 -- The zeroing of a new generation (Review 1 of #2239, C1): `hub.task_count_wg.zero_cursor` is the place of the steps
 -- that set the kept rows of a workgroup to zero, at most `ZERO_PAGE` rows each, before its backfill counts - one
--- statement over the 43,463 + 68,570 rows of 100,000 tasks took about 440 ms.
+-- step that set the 43,463 + 68,570 rows per dimension of 100,000 tasks to zero at once took about 440 ms.
 --
 -- Rollout. Additive: three nullable columns of `hub.task_count_key`, four of `hub.task_count_wg` and one column with a
 -- constant default of `hub.task_count_job` (no rewrite), two new tables, the mark function replaced, one trigger
