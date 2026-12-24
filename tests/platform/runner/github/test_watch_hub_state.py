@@ -1,9 +1,10 @@
 """U-RUN-github ADR-1316 work package P3: the watch's state comes from the hub (`agent_runner.github.watch`, step 2) -
 a link whose core pull request the hub serves takes the hub's state of it as it is and reads none of it at GitHub; the
-device reads GitHub only where the hub asks for it (the title and text while `text_due`; a conflict is told with no
-read since ADR-1316 P9a); the report names the pull request of a core link in the clear, with the hub's mark of a
-judgement it asked for; a link the hub does not cover (another organization) is read at GitHub as before, a covered
-one without the hub's state (also one whose name the hub's records do not tie to the task) nowhere.
+device reads GitHub only where the hub asks for it (the title and text while `text_due`, from the round's GraphQL batch
+where it holds what the judgement reads, ADR-2032; a conflict is told with no read since ADR-1316 P9a); the report
+names the pull request of a core link in the clear, with the hub's mark of a judgement it asked for; a link the hub
+does not cover (another organization) is read at GitHub as before, a covered one without the hub's state (also one
+whose name the hub's records do not tie to the task) nowhere.
 
 Red on the old state: every round read every linked pull request at GitHub (`GET /pulls/{n}` and the base tip) with
 the task's identity, the device decided the state of a covered link from the hub's row itself, and it decided itself
@@ -25,7 +26,7 @@ from typing import Any
 import pytest
 
 from agent_runner.crypto import prnotice
-from agent_runner.github import merge_base, ops, pulls, stand_in, text_rules, watch
+from agent_runner.github import merge_base, ops, pullbatch, pulls, stand_in, text_rules, watch
 from agent_runner.sessions import records
 from agent_runner.sync.http import HubTransportError
 
@@ -155,19 +156,30 @@ def test_the_hubs_state_is_reported_and_github_is_read_only_when_the_hub_asks(
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
-def test_the_text_the_hub_asks_for_is_read_from_the_rounds_query(
+def test_a_due_text_is_read_from_the_rounds_query_once_github_settled_the_pull_request(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """ADR-809 section 3 for the read of step 10: the pull request whose title and text the hub asks for
-    (`text_due`) and its base tip come from the round's one GraphQL query, not from `GET /pulls/{n}` and
-    `GET /git/ref/heads/{b}` on the `core` quota; a round the hub asks for nothing sends no query.
+    """ADR-809 section 3 for the read of step 10: a link with the hub's state whose title and text are due names
+    itself to the round's GraphQL batch only once its identity is picked (`pullbatch.want`), never by repository in
+    `run_once`. In the first round GitHub has not settled its merge state, so the query's answer is not taken for the
+    text (`pullbatch.pull` with `text`) and the pull request is read with REST; once GitHub settled it, the next round
+    takes the pull request and the base tip from its one query. The judgement goes back with the hub's mark both
+    times, and a round the hub asks for nothing sends no query.
 
-    Red on the old state: the round named only the links it reads the state of to its batch, so every text the
-    hub asked for was read with REST."""
+    Red on the old state: `run_once` named every due covered link by repository, so every key's query asked for it,
+    and the text was judged from an answer GitHub had not settled."""
     github = start_github(world=world())
     hub = CoreHub()
     with_hub(monkeypatch, hub)
     files = guest(tmp_path)
+    by_repository: list[tuple[str, int]] = []
+    real_want = pullbatch.Batch.want
+
+    def want(batch: pullbatch.Batch, repo: str, number: int) -> None:
+        by_repository.append((repo, number))
+        real_want(batch, repo, number)
+
+    monkeypatch.setattr(pullbatch.Batch, "want", want)
 
     async def body(r: R10) -> None:
         sid, deliverer = await checked_out(r)
@@ -175,11 +187,19 @@ def test_the_text_the_hub_asks_for_is_read_from_the_rounds_query(
         core(hub, hub_pull(github))
         before = len(r.journal())
         await watch.run_once(deliverer)
-        sent = r.journal()[before:]
-        assert hub.reports[-1]["pull"]["text_mark"] == MARK  # judged, as the hub asked
-        assert "POST /graphql" in sent
-        assert f"GET /repos/{REPO}/pulls/1" not in sent
-        assert [path for path in sent if "/git/ref/heads/" in path] == []
+        first = r.journal()[before:]
+        assert first[0] == "POST /graphql"
+        assert f"GET /repos/{REPO}/pulls/1" in first  # not settled yet: REST
+        assert hub.reports[-1]["pull"]["text_mark"] == MARK
+        core(hub, hub_pull(github, text_mark=NEWER))
+        before = len(r.journal())
+        await watch.run_once(deliverer)
+        second = r.journal()[before:]
+        assert second[0] == "POST /graphql"
+        assert f"GET /repos/{REPO}/pulls/1" not in second
+        assert [path for path in second if "/git/ref/heads/" in path] == []
+        assert hub.reports[-1]["pull"]["text_mark"] == NEWER
+        assert by_repository == []
         core(hub, hub_pull(github, text_mark=NEWER, text_due=False))
         before = len(r.journal())
         await watch.run_once(deliverer)
@@ -519,6 +539,37 @@ def hubbed(state: str = "clean", *, due: bool = False) -> watch.HubPull:
 
 async def round_of(deliverer: Any, hub: watch.HubPull, **changes: Any) -> watch.Found:
     return await watch._hub_round(deliverer, link(core=True, hub=hub, **changes), hub)
+
+
+@synced
+async def test_a_due_text_names_its_pull_request_only_for_the_key_of_the_picked_identity(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """ADR-809 section 3 for the read of step 10: a link with the hub's state names its pull request to the round's
+    batch only once `_scope` picked its identity and its client exists, for that client's key alone (`pullbatch.want`);
+    a link whose identity is ruled out, one with a low quota and one whose text is not due name nothing, and nothing is
+    named by repository alone (`Batch.wanted`)."""
+    fakes = Fakes()
+    deliverer = faked(monkeypatch, fakes)
+    keys = iter(["key-a", "key-b"])
+
+    @asynccontextmanager
+    async def keyed(*_args: Any) -> AsyncIterator[Any]:
+        yield SimpleNamespace(low=lambda: fakes.low, cache_key=next(keys))
+
+    monkeypatch.setattr(ops, "identity_client", keyed)
+    batch = pullbatch.Batch()
+    with pullbatch.running(batch):
+        await round_of(deliverer, hubbed(due=True))
+        await round_of(deliverer, hubbed(due=True), number=2)
+        await round_of(deliverer, hubbed(), number=3)  # the hub asks for no text: no client, nothing named
+        fakes.scope = stand_in.Skip("owner_gone")
+        await round_of(deliverer, hubbed(due=True), number=4)
+        fakes.scope, fakes.low, keys = "ok", True, iter(["key-c"])
+        await round_of(deliverer, hubbed(due=True), number=5)
+    assert batch.wanted == {}
+    assert batch.keyed == {("key-a", "octo-org/hello"): {1}, ("key-b", "octo-org/hello"): {2}}
+    assert fakes.calls == ["read", "text", "read", "text"]
 
 
 @pytest.mark.parametrize("ended", [watch.MERGED, watch.CLOSED])

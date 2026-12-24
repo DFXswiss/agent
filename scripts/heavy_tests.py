@@ -1,14 +1,22 @@
-"""Which tests are heavy, and which tests the source holds: read from `tests/platform/heavy-suites.json`.
+"""Which heavy test runs there are, and which tests the source holds: read from `tests/platform/heavy-suites.json`.
 
-`tests/platform/heavy-suites.json` is the one definition of the heavy suites. `scripts/last_test_results.py` and
+`tests/platform/heavy-suites.json` is the one definition of the heavy test runs. `scripts/last_test_results.py` and
 `scripts/heavy_results_check.py` load this module; every other list of the suites is held to the definition by
 `tests/platform/test_heavy_results_check.py`.
 
-A row of `docs/platform/test-results.csv` belongs to the light tests (`light`: path prefixes, and the tests of
-`tests/platform/light-consistency.json`) or to the heavy suite with the longest path of `rows` that fits. A path that
-ends with `/` is a directory, any other one is exactly that file. The tests below the paths of `outside` are in no
-suite, because no heavy suite runs them (`make platform-e2e` runs those of the harness of `e2e/platform`): a person may
-enter their results, and no fresh pass of them is needed.
+    python3 scripts/heavy_tests.py            the names of the runs
+    python3 scripts/heavy_tests.py <run>      the commands that start the run, from the repository
+
+A run (`runs`) has a fixed name, the paths of its tests and a kind (`kinds`), which holds the start commands and the
+suite (`suites`) whose workflow sets up what the tests need. A heavy test belongs to the run with the longest path that
+fits, so to exactly one. A path that ends with `/` is a directory, one that ends with `*` the start of a name, any other
+one is exactly that file or that test (`<file>::<test>`). A kind with a `job` has no tests but a check without a report
+(the build and the lint, a coverage gate): the result of its run is the one of that job of the workflow, by the name
+GitHub shows.
+
+The light tests (`light`: path prefixes, and the tests of `tests/platform/light-consistency.json`) belong to no run. The
+tests below the paths of `outside` neither, because no heavy suite runs them (`make platform-e2e` runs those of the
+harness of `e2e/platform`).
 
 `tests_of` finds the tests in the source without running or importing anything, so it needs no dependency:
 
@@ -16,9 +24,6 @@ enter their results, and no fresh pass of them is needed.
   `TestCase`, with those they inherit from a class of the same file.
 - Vitest and Playwright: the calls of `describe`, `it` and `test` with the titles they spell (`scan`). Vitest names a
   title with a placeholder by its spelling, as `vitest list` does; Playwright only knows the finished title.
-
-A check of a heavy suite that is no test (the build, the lint, a coverage gate) has a row as well, one per job the
-definition names under `jobs` of its suite: `job::<suite>/<job>`, the job with the name GitHub shows.
 
 A title the source does not spell out (`it(check.name, ...)`, a Playwright title with `${...}`) is a pattern: at least
 one row must fit it, and every row that fits is judged. So a value that is new in the data of such a title is not
@@ -37,20 +42,23 @@ A file with a form of a test this module knows of and does not follow is named a
 
 from __future__ import annotations
 
+import argparse
 import ast
-import fnmatch
 import json
 import re
+import shlex
+import sys
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple
 
+ROOT = Path(__file__).resolve().parents[1]
 DEFINITION = Path("tests/platform/heavy-suites.json")
-SCHEMA = "heavy-suites/v1"
+SCHEMA = "heavy-suites/v2"
 JOB = "job::"
-"""What the row of a job starts with."""
+"""What the name of a job starts with, where it stands for the test of its run."""
 LIGHT = "light"
-"""What `Definition.suite_of` answers for a light test."""
+"""What `Definition.run_of` answers for a light test."""
 OUTSIDE = "outside"
 """What it answers for a test below a path of `outside`."""
 
@@ -71,11 +79,24 @@ class Suite(NamedTuple):
     """The suite whose workflow runs this one as well."""
     check: str | None
     """The heavy check of `.agent/ci.json` for the same tests."""
-    discovery: str
-    """The kind of `Definition.discovery` that finds its tests."""
-    rows: tuple[str, ...]
-    jobs: tuple[str, ...]
-    """The jobs of the workflow whose result no test row holds, by the names GitHub shows."""
+
+
+class Kind(NamedTuple):
+    name: str
+    suite: str
+    discovery: str | None
+    """The kind of `Definition.discovery` that finds its tests, None for a job."""
+    job: str | None
+    """The job of the workflow that is the run, None for a run of tests."""
+    directory: str
+    """Where the commands start, below the repository."""
+    commands: tuple[str, ...]
+
+
+class Run(NamedTuple):
+    name: str
+    kind: str
+    paths: tuple[str, ...]
 
 
 class Discovery(NamedTuple):
@@ -85,8 +106,11 @@ class Discovery(NamedTuple):
 
 class Definition(NamedTuple):
     max_age_hours: int
-    margin_minutes: int
     suites: tuple[Suite, ...]
+    kinds: Mapping[str, Kind]
+    runs: tuple[Run, ...]
+    owners: Mapping[str, str]
+    """The run of every path."""
     discovery: Mapping[str, Discovery]
     light_rows: tuple[str, ...]
     light_list: str
@@ -98,21 +122,25 @@ class Definition(NamedTuple):
     skipped: Mapping[str, str]
     """Tests no suite can run, each with its reason."""
 
-    def suite_of(self, row: str) -> str | None:
-        """The heavy suite of a row, `LIGHT` or `OUTSIDE` for one in no suite, None for a row nothing claims."""
-        if row.startswith(JOB):
-            name = row.removeprefix(JOB).partition("/")[0]
-            return name if name in {suite.name for suite in self.suites} else None
-        file = file_of(row)
-        if fitting(file, self.light_rows) or any(name in self.light_tests for name in names_of(row)):
+    def run_of(self, test: str) -> str | None:
+        """The run of a test, `LIGHT` or `OUTSIDE` for one in no run, None for a test nothing claims."""
+        if test.startswith(JOB):
+            return self.job_rows().get(test)
+        file, names = file_of(test), list(names_of(test))
+        if fitting(file, self.light_rows) or any(name in self.light_tests for name in names):
             return LIGHT
-        claims = [(length, suite.name) for suite in self.suites if (length := fitting(file, suite.rows))]
-        if claims:
-            return max(claims)[1]
+        full = names[-1]
+        for end in range(len(full), 0, -1):  # the longest path first
+            path = full[:end]
+            whole = path[-1] == "/" or path in names
+            if claimed := self.owners.get(f"{path}*") or (self.owners.get(path) if whole else None):
+                return claimed
         return OUTSIDE if fitting(file, self.outside) else None
 
-    def job_rows(self) -> list[str]:
-        return [f"{JOB}{suite.name}/{job}" for suite in self.suites for job in suite.jobs]
+    def job_rows(self) -> dict[str, str]:
+        """The run of each job that is one, by `job::<suite>/<job>`."""
+        kinds = {run.name: self.kinds[run.kind] for run in self.runs}
+        return {f"{JOB}{kind.suite}/{kind.job}": name for name, kind in kinds.items() if kind.job}
 
 
 def file_of(row: str) -> str:
@@ -126,9 +154,9 @@ def names_of(row: str) -> Iterator[str]:
         yield "::".join(parts[:count])
 
 
-def fitting(file: str, paths: Iterable[str]) -> int:
-    """The length of the longest of `paths` that covers `file`, 0 for none."""
-    return max((len(path) for path in paths if path == file or (path[-1] == "/" and file.startswith(path))), default=0)
+def fitting(file: str, paths: Iterable[str]) -> bool:
+    """Whether one of `paths`, a file or a directory with `/` at its end, covers `file`."""
+    return any(path == file or (path[-1] == "/" and file.startswith(path)) for path in paths)
 
 
 def texts(value: Any, what: str) -> tuple[str, ...]:
@@ -155,14 +183,17 @@ KEYS = {
     "the definition": {
         "schema",
         "max_age_hours",
-        "margin_minutes",
         "suites",
+        "kinds",
+        "runs",
         "discovery",
         "light",
         "outside",
         "skipped",
     },
-    "a suite": {"name", "workflow", "called_by", "check", "discovery", "rows", "jobs"},
+    "a suite": {"name", "workflow", "called_by", "check"},
+    "a kind": {"name", "suite", "discovery", "job", "directory", "commands"},
+    "a run": {"name", "kind", "paths"},
     "a discovery": {"root", "files"},
     "light": {"rows", "list"},
     "outside": {"rows", "reason"},
@@ -175,7 +206,7 @@ MAX_AGE_HOURS = 24 * 366
 def known_keys(data: Any) -> None:
     """A key nobody reads is a wish that has no effect, for example a misspelled one."""
     parts = [("the definition", data), ("light", data["light"])]
-    parts += [("a suite", suite) for suite in data["suites"]]
+    parts += [(f"a {part}", entry) for part in ("suite", "kind", "run") for entry in data[f"{part}s"]]
     parts += [("a discovery", place) for place in data["discovery"].values()]
     parts += [(name, entry) for name in ("outside", "skipped") for entry in data[name]]
     for what, part in parts:
@@ -210,19 +241,29 @@ def load(root: Path) -> Definition:
         light = json.loads((root / data["light"]["list"]).read_text(encoding="utf-8"), object_pairs_hook=once)
         definition = Definition(
             max_age_hours=whole(data, "max_age_hours"),
-            margin_minutes=whole(data, "margin_minutes"),
             suites=tuple(
-                Suite(
-                    name=suite["name"],
-                    workflow=suite["workflow"],
-                    called_by=suite["called_by"],
-                    check=suite["check"],
-                    discovery=suite["discovery"],
-                    rows=texts(suite["rows"], f"rows of {suite['name']}"),
-                    jobs=() if suite["jobs"] == [] else texts(suite["jobs"], f"jobs of {suite['name']}"),
-                )
-                for suite in data["suites"]
+                Suite(suite["name"], suite["workflow"], suite["called_by"], suite["check"]) for suite in data["suites"]
             ),
+            kinds={
+                kind["name"]: Kind(
+                    name=kind["name"],
+                    suite=kind["suite"],
+                    discovery=kind["discovery"],
+                    job=kind["job"],
+                    directory=kind["directory"],
+                    commands=texts(kind["commands"], f"commands of {kind['name']}"),
+                )
+                for kind in data["kinds"]
+            },
+            runs=tuple(
+                Run(
+                    run["name"],
+                    run["kind"],
+                    () if run["paths"] == [] else texts(run["paths"], f"paths of {run['name']}"),
+                )
+                for run in data["runs"]
+            ),
+            owners={path: run["name"] for run in data["runs"] for path in run["paths"]},
             discovery={
                 kind: Discovery(entry["root"], texts(entry["files"], f"files of {kind}"))
                 for kind, entry in data["discovery"].items()
@@ -237,21 +278,40 @@ def load(root: Path) -> Definition:
         )
     except (KeyError, TypeError, AttributeError, RecursionError) as error:
         raise DefinitionError(f"{DEFINITION}: {type(error).__name__}: {error}") from error
-    if definition.max_age_hours > MAX_AGE_HOURS:
-        raise DefinitionError(f"{DEFINITION}: max_age_hours is more than {MAX_AGE_HOURS}")
-    if not 0 <= definition.margin_minutes < definition.max_age_hours * 60:
-        raise DefinitionError(f"{DEFINITION}: margin_minutes does not lie within max_age_hours")
+    if not 1 <= definition.max_age_hours <= MAX_AGE_HOURS:
+        raise DefinitionError(f"{DEFINITION}: max_age_hours is more than {MAX_AGE_HOURS} or less than 1")
     if jobs := [name for name in definition.skipped if name.startswith(JOB)]:
         raise DefinitionError(f"{DEFINITION}: {jobs[0]} is a job, and no job is a listed skip")
-    names = {suite.name for suite in definition.suites}
-    if not names or len(names) != len(definition.suites) or names & {LIGHT, OUTSIDE}:
-        raise DefinitionError(f"{DEFINITION}: the suites have no names of their own")
-    for suite in definition.suites:
-        if suite.discovery not in FINDERS.keys() & definition.discovery.keys():
-            raise DefinitionError(f"{DEFINITION}: {suite.name}: no discovery {suite.discovery!r}")
-        if len(set(suite.jobs)) != len(suite.jobs):
-            raise DefinitionError(f"{DEFINITION}: {suite.name}: a job is named twice")
+    if len(definition.kinds) != len(data["kinds"]):
+        raise DefinitionError(f"{DEFINITION}: two kinds have one name")
+    agrees(definition)
     return definition
+
+
+def agrees(definition: Definition) -> None:
+    """Refuses a definition whose parts do not fit each other, or that gives a test to two runs."""
+    suites = {suite.name for suite in definition.suites}
+    if len(suites) != len(definition.suites):
+        raise DefinitionError(f"{DEFINITION}: two suites have one name")
+    for kind in definition.kinds.values():
+        if kind.suite not in suites:
+            raise DefinitionError(f"{DEFINITION}: {kind.name}: no suite {kind.suite!r}")
+        if kind.job is None and kind.discovery not in FINDERS.keys() & definition.discovery.keys():
+            raise DefinitionError(f"{DEFINITION}: {kind.name}: no discovery {kind.discovery!r}")
+    names = [run.name for run in definition.runs]
+    if not names or len(set(names)) != len(names) or {LIGHT, OUTSIDE, ""} & set(names):
+        raise DefinitionError(f"{DEFINITION}: the runs have no names of their own")
+    for run in definition.runs:
+        if run.kind not in definition.kinds:
+            raise DefinitionError(f"{DEFINITION}: {run.name}: no kind {run.kind!r}")
+        if bool(run.paths) == bool(definition.kinds[run.kind].job):
+            raise DefinitionError(f"{DEFINITION}: {run.name}: a run has either paths or a job")
+    paths = [path for run in definition.runs for path in run.paths]
+    if twice := sorted({path for path in paths if paths.count(path) > 1}):
+        raise DefinitionError(f"{DEFINITION}: {twice[0]} is the path of two runs")
+    jobs = [(kind.suite, kind.job) for run in definition.runs if (kind := definition.kinds[run.kind]).job]
+    if len(set(jobs)) != len(jobs):
+        raise DefinitionError(f"{DEFINITION}: a job is two runs")
 
 
 class Found(NamedTuple):
@@ -282,8 +342,8 @@ def sources(root: Path, definition: Definition) -> Iterator[tuple[str, Path]]:
 
 
 def tests_of(root: Path, definition: Definition) -> Inventory:
-    """Every test of the source and every job with a row, and why a file is not readable. An `OSError` is no fact about
-    a file and goes to the caller; so does a source this module cannot follow to its end."""
+    """Every test of the source and every job that is a run, and why a file is not readable. An `OSError` is no fact
+    about a file and goes to the caller; so does a source this module cannot follow to its end."""
     tests = [Found(row) for row in definition.job_rows()]
     unreadable: dict[str, str] = {}
     for kind, path in sources(root, definition):
@@ -298,28 +358,18 @@ def tests_of(root: Path, definition: Definition) -> Inventory:
     return Inventory(root, tests, unreadable)
 
 
-def standing(root: Path, definition: Definition, rows: Iterable[str]) -> set[str]:
-    """Those of `rows`, all below `outside`, whose test the source still holds. A file that is not readable for certain,
-    or of a kind no finder reads, keeps all of its rows."""
-    by_file: dict[str, list[str]] = {}
-    for row in rows:
-        by_file.setdefault(file_of(row), []).append(row)
-    kept: set[str] = set()
-    for file, own in by_file.items():
-        if not (root / file).is_file():
-            continue
-        name = file.rpartition("/")[2]
-        kinds = [
-            kind
-            for kind, place in definition.discovery.items()
-            if any(fnmatch.fnmatchcase(name, form) for form in place.files)
-        ]
-        try:
-            tests = list(FINDERS[kinds[0]]((root / file).read_text(encoding="utf-8"), file)) if kinds else None
-        except (SourceError, SyntaxError, UnicodeDecodeError, RecursionError):
-            tests = None
-        kept.update(row for row in own if tests is None or any(test.fits(row) for test in tests))
-    return kept
+def commands(definition: Definition, inventory: Inventory, name: str) -> list[str]:
+    """The commands that start the run `name`, from the repository. They name its test files, and of a file it shares
+    with another run the tests its paths name."""
+    [run] = [run for run in definition.runs if run.name == name]
+    kind = definition.kinds[run.kind]
+    files = {file_of(test.name) for test in inventory.tests if definition.run_of(test.name) == name}
+    tests = [path for path in run.paths if "::" in path]
+    files -= {file_of(test) for test in tests}
+    start = f"{kind.directory}/" if kind.directory else ""
+    named = shlex.join(sorted(path.removeprefix(start) for path in (*files, *tests)))
+    into = f"cd {kind.directory} && " if kind.directory else ""
+    return [into + command.replace("{paths}", named) for command in kind.commands]
 
 
 def functions(nodes: Iterable[ast.AST]) -> Iterator[str]:
@@ -787,3 +837,23 @@ def found_of(file: str, titles: Sequence[Title], pattern: bool) -> Found:
 
 
 FINDERS = {"pytest": pytest_tests, "vitest": vitest_tests, "playwright": playwright_tests}
+
+
+def main(argv: Sequence[str] | None = None, root: Path = ROOT) -> int:
+    parser = argparse.ArgumentParser(description="Name the heavy test runs, or the commands that start one.")
+    parser.add_argument("run", nargs="?", help="the name of a run")
+    args = parser.parse_args(argv)
+    try:
+        definition = load(root)
+        names = [run.name for run in definition.runs]
+        if args.run is not None and args.run not in names:
+            raise DefinitionError(f"no run {args.run!r} in {DEFINITION}")
+        print(*(names if args.run is None else commands(definition, tests_of(root, definition), args.run)), sep="\n")
+    except (OSError, ValueError) as error:
+        print(error, file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

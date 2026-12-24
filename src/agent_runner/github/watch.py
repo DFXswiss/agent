@@ -34,7 +34,12 @@ every watching session in every live state itself, and computes nothing of a con
    opened from its identity's fork (`Memory.own_forks`, this device's journal) and then moved into the repository
    (`moved`) is told nothing. Only the title and text (step 10, P7) are read at GitHub, with the task's identity
    (below), while the hub says they are due (`text_due`), and their judgement is reported with the hub's mark
-   (`text_mark`); a skip of that identity, a low quota or no connection ends only that read. A
+   (`text_mark`); a skip of that identity, a low quota or no connection ends only that read. That read is named to
+   the round's GraphQL batch for the identity's key alone once the identity is picked and its client exists
+   (`pullbatch.want`, ADR-809 section 3) and taken from that key's query when the query holds it and what
+   `GET /pulls/{n}` gives the judgement - `mergeable` settled, the title, text and changed file count, an author who
+   is a user or a bot (`pullbatch.pull` with `text`) -, else read with REST as before; the base tip comes from the
+   batch when the query holds it. A
    `pull` that names another pull request than the link opens to, or is out of form, is ignored. A link the reader
    may cover (`_covered`: a link of the core organization of a repository the assignment's `core_repos` lists) whose
    item carries no `pull` - the round before its first report named it, a reader that does not keep the repository
@@ -1228,10 +1233,13 @@ async def _hub_retell(deliverer: Any, session: LocalSession, link: Link, found: 
 
 async def _hub_text(deliverer: Any, session: LocalSession, link: Link, hub: HubPull, found: Found) -> None:
     """Step 10 for a link with the hub's state while the hub asks for it (`HubPull.text_due`): the pull request read at
-    GitHub with the task's identity (`_scope`), from the round's query (`run_once` names the link to the batch, ADR-809
-    section 3) and with REST only as its fallback, its title and text judged and reported with the hub's mark
-    (`Found.text_mark`). A skip of the identity, a low quota, no connection or a failed read ends only this step: the
-    state of the link stays the hub's, and the hub asks again."""
+    GitHub with the task's identity (`_scope`), from the round's query (ADR-809 section 3) and with REST only as its
+    fallback, its title and text judged and reported with the hub's mark (`Found.text_mark`). A skip of the identity, a
+    low quota, no connection or a failed read ends only this step: the state of the link stays the hub's, and the hub
+    asks again. Once the identity is picked and its client exists, the link names its pull request to the round's
+    query of that client's key alone (`pullbatch.want`; a skipped identity names nothing), so the pull request comes
+    from that query when it holds it and what `GET /pulls/{n}` gives the judgement (`pullbatch.pull` with `text`), else
+    with REST as before."""
     env: SessionEnv = deliverer.env
     kept = memory(env.context)
     try:
@@ -1244,7 +1252,8 @@ async def _hub_text(deliverer: Any, session: LocalSession, link: Link, hub: HubP
         async with ops.identity_client(env.context, scoped, data) as client:
             if client.low():  # steps a person waits for keep the account's quota (HOT-52)
                 return
-            read = await pulls.read_pull(client, link.repo, link.number, settled=False)
+            pullbatch.want(client, link.repo, link.number)  # for this identity's key alone, now that it may read
+            read = await pulls.read_pull(client, link.repo, link.number, settled=False, text=True)
             own = await _text_round(deliverer, client, session, link, pull=read, found=found)
             if own is not None:  # judged: the hub keeps the mark it asked under and asks again on a change
                 kept.text_own[link.candidate_key] = own
@@ -2018,8 +2027,9 @@ async def run_once(deliverer: Any) -> int:
     batch = pullbatch.Batch()  # one GraphQL query per repository and key for the round's reads (ADR-809 section 3)
     for link in links:
         # the hub decides the state of a covered link: the round reads none of it (step 2), only its title and text
-        # while the hub asks for them (`_hub_text`, step 10), from the same query
-        if _reads_github(link, kept.core_repos) or (link.hub is not None and link.hub.text_due):
+        # while the hub asks for them (step 10), named to the same query once its identity is picked (`_hub_text`,
+        # `pullbatch.want`)
+        if _reads_github(link, kept.core_repos):
             batch.want(link.repo, link.number)
     kept.rules_asked = set()
     with pullbatch.running(batch):

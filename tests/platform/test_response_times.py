@@ -27,6 +27,17 @@ def load() -> ModuleType:
 times = load()
 
 HEADER = "endpoint,duration_ms,measured_at\n"
+REPOSITORY = times.endpoints
+ROUTES = {
+    *("GET /v1/config", "GET /v1/me", "GET /v1/a", "GET /v1/health", "POST /v1/tasks", "GET /v1/tasks/{task}"),
+    *("GET /v1/device/pr-watch", "POST /v1/device/pr-watch"),
+}
+
+
+@pytest.fixture(autouse=True)
+def _routes(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The routes of the hub in these tests; `REPOSITORY` reads the real ones."""
+    monkeypatch.setattr(times, "endpoints", lambda: ROUTES)
 
 
 def line(at: str, method: str, route: str, ms: str, *, budget: str = "ok") -> str:
@@ -95,12 +106,10 @@ def test_new_endpoints_are_added_sorted_by_path_then_method(tmp_path: Path) -> N
     lines = (
         line("2026-12-24T10:00:00Z", "POST", "/v1/device/pr-watch", "482.6"),
         line("2026-12-24T10:00:00Z", "GET", "/v1/device/pr-watch", "266.6"),
-        line("2026-12-24T10:00:00Z", "POST", "(unmatched)", "0.8"),
     )
     code, text, _ = run(tmp_path, held, *lines)
     assert code == 0
     assert text.splitlines()[1:] == [
-        "POST (unmatched),0.8,2026-12-24T10:00:00.000Z",
         "GET /v1/device/pr-watch,266.6,2026-12-24T10:00:00.000Z",
         "POST /v1/device/pr-watch,482.6,2026-12-24T10:00:00.000Z",
         "GET /v1/tasks/{task},285.4,2026-12-24T08:58:09.290Z",
@@ -160,6 +169,86 @@ def test_a_file_of_another_shape_is_never_written(tmp_path: Path, capsys: pytest
         assert code == 2
         assert text == held
         assert "nothing was written" in capsys.readouterr().err
+
+
+def test_a_measurement_fills_a_row_without_one_and_the_others_stay(tmp_path: Path) -> None:
+    held = HEADER + "GET /v1/config,0,0\nGET /v1/me,0,0\n"
+    code, text, _ = run(tmp_path, held, line("2026-12-24T10:00:00Z", "GET", "/v1/config", "7.5"))
+    assert code == 0
+    assert text == HEADER + "GET /v1/config,7.5,2026-12-24T10:00:00.000Z\nGET /v1/me,0,0\n"
+
+
+def test_what_is_no_route_gets_no_row_and_is_named(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    lines = (
+        line("2026-12-24T10:00:00Z", "POST", "(unmatched)", "0.8"),
+        line("2026-12-24T10:00:00Z", "GET", "/v1/me", "2.0"),
+    )
+    code, text, _ = run(tmp_path, None, *lines)
+    assert code == 0
+    assert text == HEADER + "GET /v1/me,2.0,2026-12-24T10:00:00.000Z\n"
+    assert "left out, no route of the hub: POST (unmatched)" in capsys.readouterr().err
+
+
+def test_an_empty_file_takes_measurements(tmp_path: Path) -> None:
+    _, text, _ = run(tmp_path, "", line("2026-12-24T10:00:00Z", "GET", "/v1/me", "2.0"))
+    assert text == HEADER + "GET /v1/me,2.0,2026-12-24T10:00:00.000Z\n"
+
+
+def test_a_zero_in_only_one_value_and_empty_values_are_no_row(tmp_path: Path) -> None:
+    for fields in ("7.5,0", "0,2026-12-24T10:00:00.000Z", ","):
+        held = HEADER + f"GET /v1/me,{fields}\n"
+        code, text, _ = run(tmp_path, held, line("2026-12-24T11:00:00Z", "GET", "/v1/me", "1.0"))
+        assert (code, text) == (2, held)
+
+
+def test_routes_gives_every_route_its_row_and_removes_the_rows_of_no_route(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "response-times.csv"
+    measured = "GET /v1/me,60.9,2026-12-24T08:58:08.685Z\n"
+    path.write_text(
+        HEADER
+        + "POST (unmatched),0.8,2026-12-24T08:58:05.531Z\n"
+        + measured
+        + "GET /v1/old,1.0,2026-12-24T08:58:08.685Z\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(times, "endpoints", lambda: {"GET /v1/me", "PUT /v1/new", "GET /v1/new"})
+    assert times.main(["--file", str(path), "--routes"], stdin=io.StringIO("never read")) == 0
+    done = path.read_text(encoding="utf-8")
+    assert done == HEADER + measured + "GET /v1/new,0,0\nPUT /v1/new,0,0\n"
+    err = capsys.readouterr().err
+    assert "2 rows without a measurement added, 2 rows removed" in err
+    assert "removed, no route of the hub: GET /v1/old" in err
+    assert times.main(["--file", str(path), "--routes"]) == 0
+    assert path.read_text(encoding="utf-8") == done
+
+
+def test_the_routes_are_those_of_the_inventory_as_the_hub_names_them(tmp_path: Path) -> None:
+    """The hub writes a WebSocket as `GET` (`agent_hub.http.timing.method_of`)."""
+    directory = tmp_path / times.ROUTES
+    directory.mkdir(parents=True)
+    with pytest.raises(ValueError, match="no route file"):
+        REPOSITORY(tmp_path)
+    head = "| Method | Path | Auth | Kind | State |\n|---|---|---|---|---|\n"
+    (directory / "GET_a.md").write_text(head + "| GET | `/a` | anon | plain | not measured |\n", encoding="utf-8")
+    (directory / "WEBSOCKET_ws_id.md").write_text(
+        head + "| WEBSOCKET | `/ws/{id}` | device | websocket | open, section 5 |\n", encoding="utf-8"
+    )
+    assert REPOSITORY(tmp_path) == {"GET /a", "GET /ws/{id}"}
+    (directory / "GET_b.md").write_text("no table\n", encoding="utf-8")
+    with pytest.raises(ValueError, match=r"routes/GET_b\.md"):
+        REPOSITORY(tmp_path)
+
+
+def test_every_route_of_the_hub_has_exactly_one_row_and_no_row_is_left_over() -> None:
+    """The structure alone: a row `0,0` or an old measurement never fails here. `python3 scripts/response_times.py
+    --routes` repairs it. `read` refuses an endpoint that stands twice."""
+    routes = REPOSITORY()
+    assert len(routes) == len(list((ROOT / times.ROUTES).iterdir())), "two routes share a row"
+    rows = times.read(times.FILE.read_text(encoding="utf-8"))
+    assert sorted(routes - rows.keys()) == [], "routes without a row"
+    assert sorted(rows.keys() - routes) == [], "rows without a route"
 
 
 def test_the_file_of_the_repository_reads_back_unchanged_when_it_exists() -> None:
