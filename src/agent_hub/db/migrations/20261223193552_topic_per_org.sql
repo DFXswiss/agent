@@ -30,7 +30,8 @@
 -- The previous hub release upserts a topic's row `ON CONFLICT (topic_id)` and reads a topic's rows by the ref alone;
 -- this cut does not keep those writes valid during the rollout and after a rollback (the exception to invariant 6 that
 -- ADR-906 section 1 records for these four tables and this one transition). The routes that run them are behind the
--- feature switch `work_management`, which is off in staging and production.
+-- feature switch `work_management` (src/agent_hub/features.json): where it is off when this release arrives, nobody
+-- reaches them during the rollout or after a rollback.
 
 DO $$
 DECLARE

@@ -370,7 +370,7 @@ Its reads and writes of these tables by the ref alone may reach another organiza
 Why: to keep those writes valid, `hub.topic_workflow` would have to keep its key by `topic_id` alone, so a ref would have one row there.
 Then the hub would have to refuse one organization's topic its workflow because another organization's topic holds the ref, which tells it that the other uses that ref (invariant 2).
 Guards of the database could repair only part of the release before's writes, since a row does not tell which organization such a write came from.
-What bounds it: the routes of the release before that write or read these tables are those of the feature `work_management`, whose switch is off in staging and production, so nobody reaches them there during the rollout or after a rollback.
+What bounds it: the routes of the release before that write or read these tables are those of the feature `work_management` (its switch in `src/agent_hub/features.json`), so where that switch is off when this release arrives, nobody reaches them during the rollout or after a rollback.
 The trigger functions the migration replaces serve every writer of `hub.task`, the release before included, so a task takes a status and a key of its own organization only.
 
 ### 2. Issue types, hierarchy and keys
