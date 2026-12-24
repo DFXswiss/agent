@@ -113,7 +113,9 @@ export function usePlanner(org: string): boolean {
 export function unitFigure(t: Translate, locale: Locale, unit: Unit, value: number): string {
   if (unit === 'time') return formatDuration(value);
   if (unit === 'points') {
-    return value === 1 ? t('backlog.unit.points.one') : t('backlog.unit.points', { count: formatNumber(value, locale) });
+    return value === 1
+      ? t('backlog.unit.points.one')
+      : t('backlog.unit.points', { count: formatNumber(value, locale) });
   }
   return value === 1 ? t('backlog.unit.tasks.one') : t('backlog.unit.tasks', { count: formatNumber(value, locale) });
 }

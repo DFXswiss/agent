@@ -291,14 +291,7 @@ export function CaptureWork({
         )}
       </div>
       <CaptureDates values={values} onChange={onChange} disabled={disabled} />
-      <CapturePlan
-        org={org}
-        topic={topic}
-        level={level}
-        values={values}
-        onChange={onChange}
-        disabled={disabled}
-      />
+      <CapturePlan org={org} topic={topic} level={level} values={values} onChange={onChange} disabled={disabled} />
     </div>
   );
 }

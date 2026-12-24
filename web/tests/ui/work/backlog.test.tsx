@@ -96,14 +96,18 @@ function backlogAnswer(w: BacklogWorld): Record<string, unknown> {
             sprint: sprintBody(item.id, item.number, item.state),
             count: part(item.id).count ?? part(item.id).ids.length,
             estimate: part(item.id).ids.length * 3,
-            tasks: part(item.id).ids.slice(0, 5).map((id) => rowOf(w, id)),
+            tasks: part(item.id)
+              .ids.slice(0, 5)
+              .map((id) => rowOf(w, id)),
           }))
         : [],
     backlog: {
       count: part('backlog').count ?? part('backlog').ids.length,
       estimate: part('backlog').ids.length * 3,
       more: false,
-      tasks: part('backlog').ids.slice(0, 10).map((id) => rowOf(w, id)),
+      tasks: part('backlog')
+        .ids.slice(0, 10)
+        .map((id) => rowOf(w, id)),
     },
     sprints_planned: w.sprints.filter((item) => item.state === 'planned').length,
     readers: [],
@@ -228,11 +232,20 @@ describe('the backlog of a topic', () => {
     expect(all).toHaveTextContent('Show all 7');
     expect(all).toHaveAttribute('href', `/o/${w.t.org}/topics/${TOPIC}/backlog/sprints/${S1}`);
     const path = `GET /v1/orgs/${w.t.org}/boards/${BOARD}/backlog/tasks`;
-    w.t.client.on(path, () => ({ tasks: [w.rows[A]], readers: [], next_cursor: null, total: 7, estimate: 21, more: false }));
+    w.t.client.on(path, () => ({
+      tasks: [w.rows[A]],
+      readers: [],
+      next_cursor: null,
+      total: 7,
+      estimate: 21,
+      more: false,
+    }));
     w.t.client.on(`GET /v1/orgs/${w.t.org}/sprints/${S1}`, () => ({ sprint: sprintBody(S1, 1, 'active') }));
     fireEvent.click(all);
     await screen.findByTestId('backlog.page');
-    await waitFor(() => expect(screen.getAllByTestId('backlog.page.item').map((entry) => entry.dataset.task)).toEqual([A]));
+    await waitFor(() =>
+      expect(screen.getAllByTestId('backlog.page.item').map((entry) => entry.dataset.task)).toEqual([A]),
+    );
     expect(new URLSearchParams(w.t.client.of(path)[0]!.target.split('?')[1]).get('sprint')).toBe(S1);
     expect(screen.getByTestId('backlog.page.back')).toHaveAttribute('href', `/o/${w.t.org}/topics/${TOPIC}/backlog`);
   });
@@ -295,7 +308,9 @@ describe('the acts on a sprint', () => {
     fireEvent.click(screen.getByTestId('backlog.create'));
     const dialog = await screen.findByTestId('backlog.create.dialog');
     // the ID the dialog chose once (its fields are named after it)
-    const id = within(dialog).getByTestId('backlog.create.name').id.replace(/-name$/, '');
+    const id = within(dialog)
+      .getByTestId('backlog.create.name')
+      .id.replace(/-name$/, '');
     expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7/);
     w.t.client.on(`PUT /v1/orgs/${w.t.org}/sprints/${id}`, () => {
       w.sprints = [...w.sprints, { id, number: 3, state: 'planned' }];
@@ -451,9 +466,7 @@ describe('the sprint on the board', () => {
     expect(within(health).getByTestId('board.sprint.health.todo')).toHaveTextContent('1 task, 5 story points');
     const choice = await screen.findByTestId('board.sprint.choice');
     fireEvent.change(choice, { target: { value: S2 } });
-    await waitFor(() =>
-      expect(w.t.client.of(view).some((call) => call.target.includes(`sprint=${S2}`))).toBe(true),
-    );
+    await waitFor(() => expect(w.t.client.of(view).some((call) => call.target.includes(`sprint=${S2}`))).toBe(true));
     expect(screen.getByTestId('backlog.address')).toHaveTextContent(`sprint=${S2}`);
     await waitFor(() => expect(screen.getByTestId('board.sprint.health.days')).toHaveTextContent('No days set'));
     expect(screen.getByTestId('board.backlog')).toHaveAttribute('href', `/o/${w.t.org}/topics/${TOPIC}/backlog`);

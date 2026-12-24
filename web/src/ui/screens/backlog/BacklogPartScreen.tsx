@@ -132,8 +132,7 @@ function PartList({ sprint }: { readonly sprint: string | null }) {
     if (boardsFailed !== null || boardId === null) return;
     let live = true;
     loadBacklogTasks(app.tasks, org, boardId, { sprint, cursor: cursor.at, limit: BACKLOG_PAGE }).then(
-      (page) =>
-        live && setRead((was) => ({ status: 'ready', ids: [...was.ids, ...page.ids], next: page.next })),
+      (page) => live && setRead((was) => ({ status: 'ready', ids: [...was.ids, ...page.ids], next: page.next })),
       // the cursor stays the one that failed: "Load more" (or "Try again" before the first page) reads it again
       (failure: unknown) =>
         live && setRead((was) => ({ ...was, status: 'error', code: sendErrorCode(failure), next: cursor.at })),
@@ -191,7 +190,12 @@ function PartList({ sprint }: { readonly sprint: string | null }) {
       {...(shown.status === 'error' &&
         !failedFirst && {
           intro: (
-            <p className="text-sm text-theme-danger-text" role="alert" data-testid="backlog.page.failed" data-code={shown.code}>
+            <p
+              className="text-sm text-theme-danger-text"
+              role="alert"
+              data-testid="backlog.page.failed"
+              data-code={shown.code}
+            >
               {t('backlog.failed', { reason: error(shown.code).title })}
             </p>
           ),

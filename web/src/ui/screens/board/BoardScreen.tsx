@@ -239,8 +239,7 @@ function BoardBody({
     else next.set('sprint', id);
     setParams(next);
   };
-  const shownSprint =
-    view?.sprint == null ? null : (open.sprints?.find((item) => item.id === view.sprint) ?? null);
+  const shownSprint = view?.sprint == null ? null : (open.sprints?.find((item) => item.id === view.sprint) ?? null);
   return (
     <div
       className="flex min-w-0 flex-col gap-4"
@@ -275,11 +274,7 @@ function BoardBody({
               // the sprint's health, its one place (ADR-906 section 4): named by its profile once the sprint is known
               <SprintHealthPanel
                 health={view.health}
-                name={
-                  shownSprint === null
-                    ? t('backlog.sprint.shown')
-                    : names.name(shownSprint)
-                }
+                name={shownSprint === null ? t('backlog.sprint.shown') : names.name(shownSprint)}
                 goal={names.goal({ id: view.health.sprint })}
               />
             ) : (

@@ -127,8 +127,7 @@ export function SprintSection({ row, writer }: DetailSectionProps) {
     };
     close();
     if (Object.keys(fields).length === 0) return;
-    const known =
-      choices.status === 'ready' ? (choices.sprints.find((item) => item.id === nextSprint) ?? null) : null;
+    const known = choices.status === 'ready' ? (choices.sprints.find((item) => item.id === nextSprint) ?? null) : null;
     const pointsWords = t('backlog.field.points-value', {
       points: nextPoints === null ? t('backlog.field.points.none') : unitFigure(t, locale, 'points', nextPoints),
     });

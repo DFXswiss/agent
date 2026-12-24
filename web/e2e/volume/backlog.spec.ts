@@ -22,7 +22,8 @@ test('route:/o/:org/topics/:topic/backlog', async ({ volume }, info) => {
   await openView(volume, info, {
     id: 'route:/o/:org/topics/:topic/backlog',
     path: orgPath(volume.data, `/topics/${volume.data.topic}/backlog`),
-    ready: (page) => page.locator('[data-testid="backlog.body"][data-read="true"] [data-testid="backlog.part"]').first(),
+    ready: (page) =>
+      page.locator('[data-testid="backlog.body"][data-read="true"] [data-testid="backlog.part"]').first(),
     primary: (page) => page.getByTestId('backlog.part').first(),
   });
 });

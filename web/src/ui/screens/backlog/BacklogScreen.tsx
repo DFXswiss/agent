@@ -102,7 +102,10 @@ type BacklogRead =
   | { readonly status: 'error'; readonly code: string; readonly backlog: Backlog | null };
 
 /** The backlog of a board, read at every visit and again after each write. */
-function useBacklogRead(org: string, board: string): { readonly read: BacklogRead; readonly reload: () => Promise<void> } {
+function useBacklogRead(
+  org: string,
+  board: string,
+): { readonly read: BacklogRead; readonly reload: () => Promise<void> } {
   const { app } = useAppEnv();
   const [read, setRead] = useState<BacklogRead>({ status: 'loading', backlog: null });
   // the ticket of the newest read: an older read answered after a newer one writes nothing
@@ -185,8 +188,7 @@ function TopicBacklog() {
 
 /** A dialog of the planning (module comment). */
 type Dialog =
-  | { readonly kind: 'create' }
-  | { readonly kind: 'start' | 'complete' | 'archive'; readonly sprint: Sprint };
+  { readonly kind: 'create' } | { readonly kind: 'start' | 'complete' | 'archive'; readonly sprint: Sprint };
 
 function BacklogBody({ board, boards }: { readonly board: Board; readonly boards: readonly Board[] }) {
   const { org, topic } = useTopicView();
@@ -427,7 +429,12 @@ function Planning({
         heading={
           <span className="flex min-w-0 flex-wrap items-baseline gap-x-3">
             <span>{t(scrum ? 'backlog.part.backlog' : 'backlog.part.todo')}</span>
-            <PartFigures board={board} count={backlog.backlog.count} estimate={backlog.backlog.estimate} more={backlog.backlog.more} />
+            <PartFigures
+              board={board}
+              count={backlog.backlog.count}
+              estimate={backlog.backlog.estimate}
+              more={backlog.backlog.more}
+            />
           </span>
         }
       />
@@ -540,7 +547,10 @@ function SprintPart({
             <PartFigures board={board} count={item.count} estimate={item.estimate} more={false} />
           </span>
           {goal !== null && (
-            <span className="text-sm font-normal text-theme-text-muted [overflow-wrap:anywhere]" data-testid="backlog.sprint.goal">
+            <span
+              className="text-sm font-normal text-theme-text-muted [overflow-wrap:anywhere]"
+              data-testid="backlog.sprint.goal"
+            >
               {t('backlog.health.goal', { goal })}
             </span>
           )}
@@ -614,7 +624,7 @@ function Part({
           >
             {lifted && drag.options.targets.includes(part)
               ? t('work.dnd.target', { target: drag.options.targetName(part) })
-              :t(sprint === null ? 'backlog.part.backlog.empty' : 'backlog.part.sprint.empty')}
+              : t(sprint === null ? 'backlog.part.backlog.empty' : 'backlog.part.sprint.empty')}
           </p>
         ) : (
           <ol className="flex min-w-0 flex-col gap-1.5" data-testid="backlog.tasks">
@@ -649,7 +659,12 @@ function Part({
 /** The face of a task's "Move to …" menu: three dots, as on the board. */
 const MOVE_FACE = (
   <span className="flex w-7 justify-center md:w-4">
-    <svg viewBox="0 0 16 16" className="h-4 w-4 fill-current text-theme-text-muted" aria-hidden="true" focusable="false">
+    <svg
+      viewBox="0 0 16 16"
+      className="h-4 w-4 fill-current text-theme-text-muted"
+      aria-hidden="true"
+      focusable="false"
+    >
       <circle cx="3" cy="8" r="1.5" />
       <circle cx="8" cy="8" r="1.5" />
       <circle cx="13" cy="8" r="1.5" />
@@ -898,7 +913,11 @@ function CreateDialog({ board, onClose }: { readonly board: Board; readonly onCl
         setStored(sprint);
       }
       if (typed !== '') await writeSprintProfile(app.tasks, org, id, typed, aim);
-      onClose(t('backlog.done.created', { sprint: typed === '' ? t('backlog.sprint.numbered', { number: String(sprint.number) }) : typed }));
+      onClose(
+        t('backlog.done.created', {
+          sprint: typed === '' ? t('backlog.sprint.numbered', { number: String(sprint.number) }) : typed,
+        }),
+      );
     } catch (error) {
       // the sprint stands once the hub stored it: a failed name says so, and "Create" writes only the name again
       setFailure(sprint === null ? failureOf(error) : t('backlog.create.name-failed'));

@@ -175,7 +175,9 @@ describe('the backlog', () => {
       backlog: { count: 1200, more: true, ids: [] },
       sprintsPlanned: 1,
     });
-    expect(backlogOf({ ...empty, sprints: [{ sprint: sprint(SPRINT_2, 0, 'planned'), count: 0, estimate: 0, tasks: [] }] })).toBeNull();
+    expect(
+      backlogOf({ ...empty, sprints: [{ sprint: sprint(SPRINT_2, 0, 'planned'), count: 0, estimate: 0, tasks: [] }] }),
+    ).toBeNull();
     expect(backlogOf({ ...empty, board: null })).toBeNull();
   });
 
@@ -250,10 +252,12 @@ describe('the open sprints of a board', () => {
     );
     const found = await loadOpenSprints(t.context, t.org, BOARD);
     expect(found.map((item) => item.id)).toEqual([SPRINT_1, SPRINT_2, SPRINT_3]);
-    expect(t.client.of(path).map((call) => call.target.split('?')[1]).sort()).toEqual([
-      'state=active&limit=1',
-      'state=planned&limit=20',
-    ]);
+    expect(
+      t.client
+        .of(path)
+        .map((call) => call.target.split('?')[1])
+        .sort(),
+    ).toEqual(['state=active&limit=1', 'state=planned&limit=20']);
   });
 });
 

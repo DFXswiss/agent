@@ -371,10 +371,7 @@ export type SprintProfile =
 
 const codePoints = (text: string): number => [...text].length;
 const isSprintName = (value: unknown): value is string =>
-  typeof value === 'string' &&
-  value.length > 0 &&
-  codePoints(value) <= SPRINT_NAME_MAX &&
-  !/[\r\n]/.test(value);
+  typeof value === 'string' && value.length > 0 && codePoints(value) <= SPRINT_NAME_MAX && !/[\r\n]/.test(value);
 const isGoal = (value: unknown): value is string =>
   typeof value === 'string' && value.length > 0 && codePoints(value) <= SPRINT_GOAL_MAX;
 
