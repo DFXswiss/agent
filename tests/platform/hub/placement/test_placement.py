@@ -152,7 +152,13 @@ def test_a_start_of_a_task_prefers_the_device_that_keeps_its_parked_orchestrator
         asked.clear()
         assert isinstance(load.decide(connection, desk.wg, now, 60, owner=owner), Placement)
         assert asked == []
-        desk.execute("UPDATE hub.device SET placement_paused_at = now() WHERE id = %s", devices[1].id)
+    desk.execute(
+        "UPDATE hub.device SET placement_paused_at = now(), placement_paused_by = %s,"
+        " placement_pause_reason = 'maintenance' WHERE id = %s",
+        owner,
+        devices[1].id,
+    )
+    with desk.hub.pool.connection() as connection, connection.transaction():
         decision = load.decide(connection, desk.wg, now, 60, owner=owner, task=task)
         assert isinstance(decision, Placement)
         assert decision.device_id == devices[0].id  # the device with the state takes nothing: the other one
