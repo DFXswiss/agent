@@ -370,10 +370,11 @@ def test_a_repository_named_as_github_writes_it_is_found(ops: Ops, facts: Any) -
     repo = seed(ops, task, session)
     ops.desk.execute("UPDATE hub.core_repo SET full_name = 'dfxswiss/agent' WHERE id = %s", repo)
     named = {**target(), "repo": "DFXswiss/agent"}
-    assert readying.ReadyFacts.model_validate(named).repo == "dfxswiss/agent"
     answer = ops.register(ops.request(session, TYPE, ready_target=named)).json()
     assert answer == {"state": "accepted", "ready_target": {"accepted": True}}
     assert intents(ops) == [("ready", "hub", HEAD, "session")]
+    # where the name enters the hub, it is lowered once: every statement compares the stored form by its index
+    assert readying.ReadyFacts.model_validate(named).repo == "dfxswiss/agent"
 
 
 def test_a_key_rotation_refuses_no_pull_request_linked_before(ops: Ops, facts: Any) -> None:
