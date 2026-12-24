@@ -3317,6 +3317,10 @@ of work management").
      that ID first and sends the `PUT` only when the organization holds no rule of it (`404`), so a save repeated after a
      lost answer never replaces the rule its first save stored, which another admin may have changed since
      (`createRule`); nobody else knows that ID before the hub stored it.
+     After a creation without an answer the dialog holds the submission (nothing of it can be changed, only "Try again"
+     or close), and the repeat goes on only when the stored rule is exactly that submission (`holdsSpec`): one another
+     admin changed or archived since gets no name and no announcement, the dialog says so and links it (the
+     coordinator's decision of 2026-12-24, Review 2 of #2241 at 208dcff7).
   2. **A new rule is one of the ready rules.**
      The dialog offers the catalog's templates (section 8: all sub-tasks done moves the parent to done, a merged pull
      request moves its task to done, a task in progress without an agent gets the offer), for the whole organization on
@@ -3996,16 +4000,16 @@ reused element of the web client a file of the package imports it and uses it be
 - Reused: `ActionGroup` (`web/src/ui/calm/ActionGroup.tsx:113`), with an opt-in added for it: `flipStart`, `opensStart` (`web/src/ui/calm/ActionGroup.tsx:41`, `:100`)
   - For: a rule's actions, the name in its menu and the archive in its destructive group (C13), the menu inside a phone's viewport
 - Added: `Trigger`, `Condition`, `Action`, `RuleSpec`, `Rule`, `Run`, `Template`, `Paged`, `RuleFigures`, `FullReason`, `FULL_REASONS`, `RunsPage`, `RulesPage`, `parseRule`, `parseRun`, `parseRules`, `parseRuns`, `parseTemplates` (`web/src/core/work/automation.ts:90`, `:97`, `:103`, `:113`, `:122`, `:138`, `:150`, `:156`, `:164`, `:173`, `:174`, `:179`, `:186`, `:260`, `:289`, `:320`, `:350`, `:358`)
-- Added: `RulesQuery`, `readRulesPage`, `readRule`, `readTemplates`, `readRuns`, `createRule`, `archiveRule` (`web/src/core/work/automation.ts:387`, `:394`, `:408`, `:415`, `:421`, `:443`, `:460`)
+- Added: `RulesQuery`, `readRulesPage`, `readRule`, `readTemplates`, `readRuns`, `Creation`, `holdsSpec`, `createRule`, `archiveRule` (`web/src/core/work/automation.ts:387`, `:394`, `:408`, `:415`, `:421`, `:439`, `:454`, `:472`, `:490`)
   - For: the rules, the catalog's ready rules and the runs with the hub's total read and checked against their contracts, a new rule stored under the client's ID only when none is stored under it, archived; no stored rule written whole
-- Added: `RuleProfile`, `ruleProfile`, `ruleProfiles`, `checkedRuleName`, `checkedDescription`, `readRuleNames`, `writeRuleProfile`, `oneRowPerRule`, `RULES_INCONSISTENT`, `figuresDiffer`, `shownOrder` (`web/src/core/work/automation.ts:468`, `:481`, `:492`, `:500`, `:506`, `:512`, `:518`, `:531`, `:542`, `:546`, `:553`)
+- Added: `RuleProfile`, `ruleProfile`, `ruleProfiles`, `checkedRuleName`, `checkedDescription`, `readRuleNames`, `writeRuleProfile`, `oneRowPerRule`, `RULES_INCONSISTENT`, `figuresDiffer`, `shownOrder` (`web/src/core/work/automation.ts:498`, `:511`, `:522`, `:530`, `:536`, `:542`, `:548`, `:561`, `:572`, `:576`, `:583`)
   - For: the name and description of a rule as the reader sees them, counted in code points as the contract counts them
 - Added: `ValueName`, `conditionText` (`web/src/core/work/rule-text.ts:29`, `:75`)
   - For: a rule's condition shown as text of the query language, an ID by its name or in words
 - Added: `RulesRead`, `useRulesRead`, `useRuleProfiles`, `useLaterPages`, `useMoreRules`, `useReadableWorkgroups`, `RunsRead`, `useRuns`, `useActionNames` (`web/src/ui/screens/automation/hooks.ts:39`, `:54`, `:72`, `:93`, `:118`, `:125`, `:131`, `:141`, `:180`)
   - For: every read guarded per request, the later pages of a full list belonging to the first page they follow
 - Added: `fieldWord`, `ruleLabel`, `stateWord`, `outcomeWord`, `RuleWords`, `useRuleWords` (`web/src/ui/screens/automation/words.ts:53`, `:58`, `:64`, `:67`, `:87`, `:100`)
-- Added: `automationPath`, `automationAllPath`, `rulePath`, `runsPath`, `RuleItem`, `ruleItems`, `ruleKey`, `RuleRow`, `templateWords`, `NewRuleDialog`, `ProfileDialog` (`web/src/ui/screens/automation/parts.tsx:30`, `:31`, `:32`, `:33`, `:37`, `:46`, `:59`, `:62`, `:154`, `:171`, `:339`)
+- Added: `automationPath`, `automationAllPath`, `rulePath`, `runsPath`, `RuleItem`, `ruleItems`, `ruleKey`, `RuleRow`, `templateWords`, `NewRuleDialog`, `ProfileDialog` (`web/src/ui/screens/automation/parts.tsx:32`, `:33`, `:34`, `:35`, `:39`, `:48`, `:61`, `:64`, `:156`, `:183`, `:386`)
 - Added: `topicAllPath`, `AutomationScreen`, `AutomationAllScreen`, `TopicAutomationScreen`, `TopicAutomationAllScreen` (`web/src/ui/screens/automation/RulesScreen.tsx:46`, `:345`, `:361`, `:376`, `:392`), `DESCRIPTION_PREVIEW_CHARS`, `descriptionPreview`, `RuleScreen`, `RuleRunsScreen` (`web/src/ui/screens/automation/RuleScreen.tsx:57`, `:64`, `:501`, `:599`)
 - Added: `nav` (`web/src/ui/screens/automation/nav.ts:9`), `routes` (`web/src/ui/screens/automation/routes.tsx:17`), `topicViews` (`web/src/ui/screens/automation/topic-views.ts:7`), the texts of the area automation, from `title` on (`web/src/core/i18n/lazy/automation.en.json:2`, `web/src/core/i18n/lazy/automation.de.json:2`)
 - Added: `page.automation` (`web/src/core/i18n/catalog/shell.en.json:59`) and `view.automation` of the area worknav (`web/src/core/i18n/lazy/worknav.en.json:5`)

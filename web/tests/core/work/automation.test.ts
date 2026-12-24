@@ -386,7 +386,10 @@ describe('the writes of the rules', () => {
     } as const;
     // no rule of that ID yet (`404`): the rule is stored whole
     t.client.on(route, () => ({ rule: rule(A, { state: 'disabled' }) }));
-    expect(await createRule(t.context, t.org, A, spec)).toMatchObject({ outcome: 'stored', rule: { state: 'disabled' } });
+    expect(await createRule(t.context, t.org, A, spec)).toMatchObject({
+      outcome: 'stored',
+      rule: { state: 'disabled' },
+    });
     expect(t.client.of(route)[0]!.body).toEqual(spec);
     t.client.on(route, () => ({ rule: rule(B) }));
     await expect(createRule(t.context, t.org, A, spec)).rejects.toBeInstanceOf(HubError);

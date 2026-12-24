@@ -5,6 +5,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { uuid7 } from '../../../core/encoding/ids';
+import { HubError } from '../../../core/net/signedFetch';
 import {
   checkedDescription,
   checkedRuleName,
@@ -13,6 +14,7 @@ import {
   RULE_DESCRIPTION_MAX,
   RULE_NAME_MAX,
   type RuleProfile,
+  type RuleSpec,
   type Template,
   writeRuleProfile,
 } from '../../../core/work/automation';
@@ -163,10 +165,20 @@ export function templateWords(t: (key: string) => string, words: RuleWords, temp
   return { name: t('automation.template.other'), what };
 }
 
+/** A new rule as submitted: the rule, its name and its description. */
+interface Submission {
+  readonly spec: RuleSpec;
+  readonly name: string;
+  readonly description: string;
+}
+
 /**
  * The dialog that saves a ready rule (module comment) for the whole organization (`topic` null) or for one topic: the
  * person picks a ready rule, names it, may describe it and chooses whether it runs at once. The rule's ID is chosen once,
- * so a save repeated after a lost answer is the same rule.
+ * so a save repeated after a lost answer is the same rule. After a creation without an answer the submission is held:
+ * nothing of it can be changed, "Try again" recovers exactly it, and only when the stored rule is exactly it is it named
+ * and announced; a stored rule another admin changed or archived since is told with a link to it, and nothing more is
+ * written.
  */
 export function NewRuleDialog({
   org,
@@ -198,16 +210,27 @@ export function NewRuleDialog({
   const [busy, setBusy] = useState(false);
   const [invalid, setInvalid] = useState<'name' | 'description' | null>(null);
   const [failure, setFailure] = useState<{ readonly code: string; readonly stored: boolean } | null>(null);
+  // a submission whose creation has no answer (it may be stored): held as submitted, tried again only as it is
+  const [held, setHeld] = useState<Submission | null>(null);
+  // the rule a held submission stored, which another admin changed or archived since: nothing more is written
+  const [changed, setChanged] = useState<Rule | null>(null);
+  const locked = held !== null || changed !== null;
+  // closed after it may have stored the rule: the page reads again
+  const wrote = stored || locked;
   const choose = (index: number) => {
     setChosen(index);
     // the name follows the choice until the person typed one of their own
     if (!named) setName(templateWords(t, words, templates[index]!).name);
   };
   const save = async () => {
-    const found = checked(name, description);
-    if ('invalid' in found) {
-      setInvalid(found.invalid);
-      return;
+    let submitted = held;
+    if (submitted === null) {
+      const found = checked(name, description);
+      if ('invalid' in found) {
+        setInvalid(found.invalid);
+        return;
+      }
+      submitted = { spec: { ...templates[chosen]!.rule, topic_id: topic, enabled }, ...found };
     }
     setInvalid(null);
     setBusy(true);
@@ -215,15 +238,24 @@ export function NewRuleDialog({
     let rowStored = stored;
     try {
       if (!rowStored) {
-        const template = templates[chosen]!;
-        // a save repeated after a lost answer finds the rule its first save stored and keeps it as it is (`createRule`)
-        await createRule(app.tasks, org, id, { ...template.rule, topic_id: topic, enabled });
+        // a save repeated after a lost answer finds the rule its first save stored, never replaces it, and goes on only
+        // when it is exactly the rule submitted (`createRule`)
+        const created = await createRule(app.tasks, org, id, submitted.spec);
+        if (created.outcome === 'changed') {
+          setChanged(created.rule);
+          setBusy(false);
+          return;
+        }
+        setHeld(null);
         setStored(true);
         rowStored = true;
       }
-      await writeRuleProfile(app.tasks, org, id, found.name, found.description);
-      onSaved(found.name);
+      await writeRuleProfile(app.tasks, org, id, submitted.name, submitted.description);
+      onSaved(submitted.name);
     } catch (error) {
+      // a refusal of the hub stored nothing; any other failure of the creation may have stored it, so the submission is
+      // held as it is (a refused name keeps the stored rule's fields as before)
+      if (!rowStored && !(error instanceof HubError && error.status >= 400 && error.status < 500)) setHeld(submitted);
       setFailure({ code: writeCode(error), stored: rowStored });
       setBusy(false);
     }
@@ -233,17 +265,17 @@ export function NewRuleDialog({
       title={t(topic === null ? 'automation.new.title-org' : 'automation.new.title-topic')}
       testId="automation.new"
       busy={busy}
-      onClose={() => onClose(stored)}
+      onClose={() => onClose(wrote)}
     >
       <form
         className="flex min-w-0 flex-col gap-6"
         onSubmit={(event) => {
           event.preventDefault();
-          if (!busy) void save();
+          if (!busy && changed === null) void save();
         }}
         data-testid="automation.new.form"
       >
-        <fieldset className="flex min-w-0 flex-col gap-2" disabled={busy || stored}>
+        <fieldset className="flex min-w-0 flex-col gap-2" disabled={busy || stored || locked}>
           <legend className="mb-1 text-sm font-medium text-theme-text">{t('automation.new.template')}</legend>
           {templates.map((template, index) => {
             const shown = templateWords(t, words, template);
@@ -278,7 +310,7 @@ export function NewRuleDialog({
           id={id}
           name={name}
           description={description}
-          busy={busy}
+          busy={busy || locked}
           invalid={invalid}
           onName={(text) => {
             setNamed(true);
@@ -291,7 +323,7 @@ export function NewRuleDialog({
             type="checkbox"
             className="h-4 w-4"
             checked={enabled}
-            disabled={busy || stored}
+            disabled={busy || stored || locked}
             onChange={(event) => setEnabled(event.target.checked)}
             data-testid="automation.new.enabled"
           />
@@ -316,19 +348,34 @@ export function NewRuleDialog({
             })}
           </p>
         )}
+        {held !== null && changed === null && (
+          <p className="text-sm text-theme-text-body" data-testid="automation.new.held">
+            {t('automation.new.held')}
+          </p>
+        )}
+        {changed !== null && (
+          <p className="text-sm text-theme-text-body" role="status" data-testid="automation.new.changed">
+            {t('automation.new.changed')}{' '}
+            <Link to={rulePath(org, changed.id)} className="text-blue-800 underline">
+              {t('automation.new.changed-link')}
+            </Link>
+          </p>
+        )}
         <DialogActions>
           <button
             type="button"
             className={DIALOG_BUTTON}
             disabled={busy}
-            onClick={() => onClose(stored)}
+            onClick={() => onClose(wrote)}
             data-testid="automation.new.cancel"
           >
-            {t('automation.dialog.cancel')}
+            {t(changed !== null ? 'automation.dialog.close' : 'automation.dialog.cancel')}
           </button>
-          <button type="submit" className={PRIMARY} aria-disabled={busy} data-testid="automation.new.save">
-            {t('automation.new.save')}
-          </button>
+          {changed === null && (
+            <button type="submit" className={PRIMARY} aria-disabled={busy} data-testid="automation.new.save">
+              {t(held !== null ? 'automation.retry' : 'automation.new.save')}
+            </button>
+          )}
         </DialogActions>
       </form>
     </Sheet>

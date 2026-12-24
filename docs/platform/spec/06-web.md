@@ -5736,6 +5736,12 @@ a condition `web/src/core/work/rule-text.ts`.
   (`PUT /v1/orgs/{org}/rules/{rule}`) only when the organization holds none of it, so a save repeated after a lost answer
   never replaces the rule its first save stored; a rule stored whose name failed stays stored, the dialog says so and
   "Save rule" sends the name again, and closing it reads the page again.
+  A creation without an answer (anything but a refusal of the hub) holds the submission: the ready rule, the switch, the
+  name and the description are locked, the dialog says that it is not known whether the rule was stored, and offers
+  "Try again" and "Cancel" only. "Try again" recovers exactly that submission: the rule found under the ID is named and
+  announced only when it is exactly the rule submitted (scope, trigger, condition, actions and switched as submitted);
+  one another admin changed or archived since is said as such with "Open the rule", nothing more is written (no name),
+  and "Close" reads the page again.
   A name has 1 to 100 code points on one line and a description at most 2,000, as the contract counts them.
   On the rule's page the actions are the shared action group (C13): its menu "More actions of the rule" with "Name and
   description", and "Archive" in its destructive group; no action stands beside the menu.

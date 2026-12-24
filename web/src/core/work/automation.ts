@@ -433,27 +433,57 @@ export async function readRuns(
   return page.items.every((run) => run.rule === rule) ? page : out();
 }
 
+/** The answer of `createRule`: `stored` - the rule `id` holds exactly the submitted rule; `changed` - a rule of that ID is
+ *  stored and differs from it or is archived (another admin changed it since the first save stored it), so the caller
+ *  writes nothing more for it. */
+export interface Creation {
+  readonly outcome: 'stored' | 'changed';
+  readonly rule: Rule;
+}
+
+/** A value as text with the keys of every object sorted, so two values compare by content alone. */
+const canonical = (value: unknown): string =>
+  JSON.stringify(value, (_key, item: unknown) =>
+    item !== null && typeof item === 'object' && !Array.isArray(item)
+      ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+      : item,
+  );
+
+/** Whether the stored `rule` is exactly `spec`: its scope, trigger, condition and actions, and switched as submitted
+ *  (an archived rule never is). */
+export function holdsSpec(rule: Rule, spec: RuleSpec): boolean {
+  return (
+    rule.state === (spec.enabled ? 'enabled' : 'disabled') &&
+    rule.topic === spec.topic_id &&
+    canonical(rule.trigger) === canonical(spec.trigger) &&
+    canonical(rule.condition) === canonical(spec.condition) &&
+    canonical(rule.actions) === canonical(spec.actions)
+  );
+}
+
 /**
  * Creates the rule `id` under the ID the client chose once (module comment) and answers the stored rule. The rule is read
- * first: a save repeated after a lost answer finds the rule its first save stored and leaves it as it is - another admin
- * may have changed it since -, so a `PUT` is sent only for an ID the organization holds no rule of (`404`). Nobody else
- * knows that ID before the hub stored it, so the `PUT` replaces nothing. A stored rule is never sent whole: the switch
- * follows with the version of a rule (#2277).
+ * first: a save repeated after a lost answer finds the rule its first save stored and leaves it as it is, so a `PUT` is
+ * sent only for an ID the organization holds no rule of (`404`). Nobody else knows that ID before the hub stored it, so
+ * the `PUT` replaces nothing. The rule found is `stored` only when it is exactly `spec` (`holdsSpec`); one another admin
+ * changed or archived since is `changed`. A stored rule is never sent whole: the switch follows with the version of a
+ * rule (#2277).
  */
 export async function createRule(
   context: Pick<TasksContext, 'client'>,
   org: string,
   id: string,
   spec: RuleSpec,
-): Promise<Rule> {
+): Promise<Creation> {
   try {
-    return await readRule(context, org, id);
+    const found = await readRule(context, org, id);
+    return { outcome: holdsSpec(found, spec) ? 'stored' : 'changed', rule: found };
   } catch (error) {
     if (!(error instanceof HubError) || error.code !== 'not_found') throw error;
   }
   const body = await context.client.request('PUT', `/v1/orgs/${seg(org)}/rules/${seg(id)}`, { body: spec });
   const rule = isRecord(body) ? parseRule(body.rule) : null;
-  return rule !== null && rule.id === id ? rule : out();
+  return rule !== null && rule.id === id ? { outcome: 'stored', rule } : out();
 }
 
 /** Archives the rule `id`: it runs no more; a repetition changes nothing. */
