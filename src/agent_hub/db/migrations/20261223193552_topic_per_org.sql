@@ -1,53 +1,48 @@
--- 20261223193552_topic_per_org: a topic's workflow, types and keys are keyed by its organization and topic, since a topic ref is unique only within its organization
+-- 20261223193552_topic_per_org: a topic's workflow, types and keys are keyed by its organization and topic, since a topic ref is unique only within its organization (first stage)
 -- requires: 20261214072649_boards
 --
 -- A topic ref is the `ref` of a sealed org-scope `topic.profile` event; the browser creates it, and a member of another
 -- organization may write a topic with the same ref in their own organization (ADR-906 section 1, "A topic's
--- identity"). The hub never refuses a ref another organization uses: that would tell one organization that another
--- uses it. So everything the hub holds about a topic is keyed by its organization and its ref:
--- - `hub.topic_workflow` by `(org_id, topic_id)` (it was keyed by `topic_id` alone: a second organization's `PUT` of
---   its topic's workflow overwrote the row of the first, and its reads answered from it);
+-- identity"). So everything the hub holds about a topic is keyed and read by its organization and its ref:
+-- - `hub.topic_workflow` gets the unique index `topic_workflow_org_topic (org_id, topic_id)`, which every read and the
+--   upsert of the new code use; its key by `topic_id` alone stays for this stage (below);
 -- - `hub.topic_type` once per `(org_id, topic_id, type)` (the index `topic_type_one` named no organization);
 -- - `hub.topic_key_counter` by `(org_id, topic_id)` and `hub.task_key` by `(org_id, topic_id, number)`, and the trigger
 --   `task_key_assign` numbers a task from the counter of its own organization's topic only;
 -- - the trigger `task_workflow_status` keeps a task's `status_id` only for a status of the workflow its own
---   organization's topic uses, and `hub.board_status_key` reads the topic's row of the status's organization.
--- The new unique index `topic_type_one` serves the reads of a topic's types, the new index `board_org_topic` the reads
--- of a topic's boards, both by organization and topic; the indexes by topic alone stay for the previous hub code.
+--   organization's topic uses, and `hub.board_status_key` reads the topic's row of the status's organization;
+-- - the index `board_org_topic` serves the reads of a topic's boards by organization and topic.
 --
--- Rows an earlier request wrote across organizations are repaired, never deleted (rule E-66); every overwritten value
--- is kept in `hub.row_history` by the tables' history triggers:
+-- Two stages (ADR-906 section 12, invariant 6: the previous hub release writes into this schema during a rollout and
+-- after a rollback, and its writes stay valid). The previous release upserts a topic's row of `hub.topic_workflow`
+-- `ON CONFLICT (topic_id)`, which needs a unique key by `topic_id` alone; so this stage keeps the primary key
+-- `topic_workflow_pkey (topic_id)`, and a ref keeps one row of that table: the new code answers a change of the
+-- workflow of a topic whose ref another organization's row holds `409 conflict` with `detail.reason` `in_use`, the one
+-- refusal of this stage. A later migration, in a release after the first release that ships this one, makes
+-- `(org_id, topic_id)` the key and drops the key by `topic_id`; then the refusal goes. Every other statement of the
+-- previous release fits the new keys as they are (none of them names a conflict target).
+--
+-- The previous release's writes are never refused; what such a write would leave invalid is repaired by the guards
+-- of this schema, for every writer:
+-- - `topic_workflow_own`: a topic's row names a workflow of its own organization only - a new row naming another
+--   one's holds the default workflow with an empty mapping, and the previous release's upsert through another
+--   organization's topic with the same ref leaves the row it lands on as it was;
+-- - `board_column_status_own`: a board's map row naming a status of another organization ends at once;
+-- - the triggers `task_workflow_status` and `task_key_assign` above.
+--
+-- Rows an earlier request wrote across organizations are repaired, never deleted (rule E-66), by `hub.topic_org_repair()`;
+-- every overwritten value is kept in `hub.row_history` by the tables' history triggers:
 -- - a topic whose row names a workflow of another organization goes back to the built-in default workflow with an
 --   empty mapping (the row of the first organization that a second one overwrote; the first organization gives its
 --   topic its workflow again);
 -- - a task that holds a status of another organization's workflow holds the default status of its category;
 -- - a live row of a board's map that names a status of another organization's workflow ends;
 -- - an open key of a task numbered from another organization's counter ends (its topic has no counter in the task's
---   organization); it keeps resolving as an ended key in the task's organization only.
+--   organization); it keeps resolving as an ended key in the task's organization only, and a later start of the
+--   topic's keys there numbers after it (`agent_hub.workitems.store.start_keys`).
+-- This migration runs the repair (`hub.topic_org_repair()`). The keys and indexes are built last, so their locks
+-- are held only until the commit.
 -- No row can break the new keys: each of them holds the old one, which was unique already.
---
--- The previous hub code during a rollout and after a rollback writes a topic's workflow with `ON CONFLICT (topic_id)`,
--- which this schema no longer has a constraint for: its `PUT /v1/orgs/{org}/topics/{topic}/workflow` fails until the
--- new code runs (work management is behind its feature switch); every other write of the previous code fits.
-
-UPDATE hub.topic_workflow w SET workflow_id = NULL, mapping = '{{}}'
-  FROM hub.workflow f WHERE f.id = w.workflow_id AND f.org_id <> w.org_id;
-UPDATE hub.task t SET status_id = NULL
-  FROM hub.workflow_status s WHERE s.id = t.status_id AND s.org_id <> t.org_id;
-UPDATE hub.board_column_status c SET ended_at = date_trunc('milliseconds', now())
-  FROM hub.workflow_status s WHERE s.id = c.status_id AND s.org_id <> c.org_id AND c.ended_at IS NULL;
-UPDATE hub.task_key k SET ended_at = date_trunc('milliseconds', now())
-  WHERE k.ended_at IS NULL AND NOT EXISTS (
-    SELECT 1 FROM hub.topic_key_counter c WHERE c.org_id = k.org_id AND c.topic_id = k.topic_id
-  );
-
-ALTER TABLE hub.topic_workflow DROP CONSTRAINT topic_workflow_pkey, ADD PRIMARY KEY (org_id, topic_id);
-ALTER TABLE hub.topic_key_counter DROP CONSTRAINT topic_key_counter_pkey, ADD PRIMARY KEY (org_id, topic_id);
-ALTER TABLE hub.task_key DROP CONSTRAINT task_key_pkey, ADD PRIMARY KEY (org_id, topic_id, number);
-DROP INDEX hub.topic_type_one;
-CREATE UNIQUE INDEX topic_type_one ON hub.topic_type
-  (org_id, topic_id, issue_type, COALESCE(type_id, '00000000-0000-0000-0000-000000000000'::uuid));
-CREATE INDEX board_org_topic ON hub.board (org_id, topic_id, position, id);
 
 CREATE OR REPLACE FUNCTION hub.task_workflow_status() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
@@ -138,3 +133,73 @@ CREATE OR REPLACE FUNCTION hub.board_status_key(topic uuid, status uuid, categor
         WHERE s.id = status)
   ), category)
 $$;
+
+CREATE FUNCTION hub.topic_workflow_own() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  -- a topic's row names a workflow of its own organization only (a topic ref is unique only within it)
+  IF NEW.workflow_id IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM hub.workflow f WHERE f.id = NEW.workflow_id AND f.org_id = NEW.org_id
+  ) THEN
+    IF TG_OP = 'UPDATE' THEN
+      -- the previous hub code's upsert by the ref alone, through another organization's topic with the same ref,
+      -- landed on this row: the row stays as it was
+      RETURN OLD;
+    END IF;
+    NEW.workflow_id := NULL;
+    NEW.mapping := '{{}}';
+  END IF;
+  RETURN NEW;
+END
+$$;
+
+CREATE FUNCTION hub.board_column_status_own() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  -- a board's map shows statuses of its own organization only: a row naming another one's ends at once
+  IF NEW.status_id IS NOT NULL AND NEW.ended_at IS NULL AND NOT EXISTS (
+    SELECT 1 FROM hub.workflow_status s WHERE s.id = NEW.status_id AND s.org_id = NEW.org_id
+  ) THEN
+    NEW.ended_at := NEW.added_at;
+  END IF;
+  RETURN NEW;
+END
+$$;
+
+CREATE FUNCTION hub.topic_org_repair() RETURNS bigint LANGUAGE plpgsql AS $$
+DECLARE
+  changed bigint;
+  total bigint := 0;
+BEGIN
+  UPDATE hub.topic_workflow w SET workflow_id = NULL, mapping = '{{}}'
+    FROM hub.workflow f WHERE f.id = w.workflow_id AND f.org_id <> w.org_id;
+  GET DIAGNOSTICS changed = ROW_COUNT;
+  total := total + changed;
+  UPDATE hub.task t SET status_id = NULL
+    FROM hub.workflow_status s WHERE s.id = t.status_id AND s.org_id <> t.org_id;
+  GET DIAGNOSTICS changed = ROW_COUNT;
+  total := total + changed;
+  UPDATE hub.board_column_status c SET ended_at = date_trunc('milliseconds', now())
+    FROM hub.workflow_status s WHERE s.id = c.status_id AND s.org_id <> c.org_id AND c.ended_at IS NULL;
+  GET DIAGNOSTICS changed = ROW_COUNT;
+  total := total + changed;
+  UPDATE hub.task_key k SET ended_at = date_trunc('milliseconds', now())
+    WHERE k.ended_at IS NULL AND NOT EXISTS (
+      SELECT 1 FROM hub.topic_key_counter c WHERE c.org_id = k.org_id AND c.topic_id = k.topic_id
+    );
+  GET DIAGNOSTICS changed = ROW_COUNT;
+  RETURN total + changed;
+END
+$$;
+
+SELECT hub.topic_org_repair();
+
+ALTER TABLE hub.topic_key_counter DROP CONSTRAINT topic_key_counter_pkey, ADD PRIMARY KEY (org_id, topic_id);
+ALTER TABLE hub.task_key DROP CONSTRAINT task_key_pkey, ADD PRIMARY KEY (org_id, topic_id, number);
+CREATE UNIQUE INDEX topic_workflow_org_topic ON hub.topic_workflow (org_id, topic_id);
+DROP INDEX hub.topic_type_one;
+CREATE UNIQUE INDEX topic_type_one ON hub.topic_type
+  (org_id, topic_id, issue_type, COALESCE(type_id, '00000000-0000-0000-0000-000000000000'::uuid));
+CREATE INDEX board_org_topic ON hub.board (org_id, topic_id, position, id);
+CREATE TRIGGER topic_workflow_own BEFORE INSERT OR UPDATE ON hub.topic_workflow
+  FOR EACH ROW EXECUTE FUNCTION hub.topic_workflow_own();
+CREATE TRIGGER board_column_status_own BEFORE INSERT ON hub.board_column_status
+  FOR EACH ROW EXECUTE FUNCTION hub.board_column_status_own();
