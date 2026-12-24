@@ -294,6 +294,17 @@
     "early_stop_rule": {
       "description": "pull request #2194 (contracts/changes/EARLY-STOP.md): the hub's early-stop text rule (agent_hub.earlystop.rule.RULE, served by GET /v1/device/early-stop-rule while the switch work_through is on), which the guest applies to the final text of each turn of a main session and to the last instruction of a person, and names only by its version and the kind of the early stop in the session.state idle record (early_stop); absent: no check",
       "$ref": "objects.json#/$defs/early_stop_rule"
+    },
+    "pull_repos": {
+      "description": "contracts/changes/PULL-REPOS.md (guest change PULL-REPOS): the repositories, owner/name in lower case, in which the session's task has an open pull request the hub knows (pull_repos of the device state), sent only for a main session the hub names them for; the guest adds them to the task's known pull requests (agent_guest.draftpr), so the session's first change of such a repository is no change without a pull request; absent: the guest knows only what this VM learned",
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9-]{0,38}/[a-z0-9._-]{1,100}$"
+      },
+      "minItems": 1,
+      "maxItems": 100,
+      "uniqueItems": true
     }
   },
   "required": [

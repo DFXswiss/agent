@@ -701,6 +701,17 @@
                 "const": true,
                 "description": "the hub's order for a main session whose unit has a lifetime (task 01a29fc0): when RuntimeMaxSec ends its unit while it rests between turns, the session ends suspended, as after the idle suspend, not failed; the runner passes it to the guest as limits.rest_at_limit; absent means it fails as before"
               },
+              "pull_repos": {
+                "type": "array",
+                "description": "main sessions only (contracts/changes/PULL-REPOS.md): the repositories, owner/name in lower case (hub.core_repo.full_name), in which the session's task has an open pull request the hub knows (the open core pull requests whose responsible task it is, agent_hub.sessions.pull_repos), sorted; the runner passes them to a guest with the change PULL-REPOS as pull_repos of the start, so the guest does not tell the session to open a pull request its task has. Absent: none, or an older hub",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9-]{0,38}/[a-z0-9._-]{1,100}$"
+                },
+                "minItems": 1,
+                "maxItems": 100,
+                "uniqueItems": true
+              },
               "agent_program": {
                 "type": "string",
                 "enum": [

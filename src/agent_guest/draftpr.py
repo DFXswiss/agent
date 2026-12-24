@@ -35,15 +35,24 @@ first change is journaled as before (still once per task and repository), so the
 unchanged; it does not settle the repository for the task, so a main session of the task on this VM is still told on its
 own first change.
 
-A pull request is **known** for a repository after a ``github.create_pull_request`` of the task that ``succeeded`` or
-was a ``duplicate`` (``event`` ``kind`` ``opened``, from ``request_operation``); repository names compare
-case-insensitively and the branch does not matter (a commit to another branch of a repository with a pull request is no
-first change). A pull request linked to another task is not this task's and the hub keeps the mark. This local record
-is no copy of the hub's pull-request links (``agent_runner.contexts.prlinks``,
-``hub.pr_link``): those are opaque tags the runner registers later and the guest cannot read inside a hook. The hub's
-links stay the only source of the "no PR" mark, so a pull request this guest does not know - opened on another VM,
-finished after a ``pending`` answer, linked by a person - never marks a task; ``INSTRUCTION`` says how the session
-teaches the guest such a pull request (``github.create_pull_request`` again answers ``duplicate``, ``github.pulls``).
+A pull request is **known** for a repository
+
+* from the session's start: the repositories in which the hub knows an open pull request of the task (``pull_repos``
+  of ``POST /v1/sessions``, guest change ``PULL-REPOS``; the hub's open core pull requests whose responsible task it
+  is, ``agent_hub.sessions.pull_repos``), added by ``seed`` in the transaction that accepts the start - a new start, a
+  start again, a resume and a restored start alike. A task that moves to a new VM therefore is not told again of a
+  pull request it opened on another VM (task 01a2a250 on 2026-12-23: seven moves, four ``session.pr_missing`` and four
+  ``duplicate`` answers of a ``github.create_pull_request`` sent only to teach the guest);
+* after a ``github.create_pull_request`` of the task that ``succeeded`` or was a ``duplicate`` (``event`` ``kind``
+  ``opened``, from ``request_operation``), for a pull request the start did not name yet.
+
+Repository names compare case-insensitively and the branch does not matter (a commit to another branch of a repository
+with a pull request is no first change). A pull request linked to another task is not this task's and the hub keeps the
+mark. The hub's links (``agent_runner.contexts.prlinks``, ``hub.pr_link``) stay the only source of the "no PR" mark;
+the guest reads none of them inside a hook, only what the start named. A pull request neither names - opened on
+another VM after this start, finished after a ``pending`` answer, linked by a person, in a repository outside the hub's
+core list - never marks a task either; ``INSTRUCTION`` says how the session teaches the guest such a pull request
+(``github.create_pull_request`` again answers ``duplicate``, ``github.pulls``).
 
 The state is kept per task in ``guest_meta`` (key ``draft_pr:<task_id>``: ``{repos: [...], prs: [...], journaled:
 [...], notices: {session: text}}``; ``repos`` the repositories a main session was told of, ``journaled`` those with a
@@ -80,9 +89,10 @@ STEPS = (
 INSTRUCTION = (
     harness.NOTICE_PREFIX + "You changed the repository {repo} and this session knows no pull request of this task"
     " for it. Open the draft pull request now, before you write more code: " + STEPS + ". Then go on with the code on"
-    " that branch. If the task already has a pull request for this repository, request github.create_pull_request"
-    " with its head and base once more: it answers duplicate with that pull request, and this session is not told"
-    " again. "
+    " that branch. The pull requests the platform knew for this task when this session started are already known"
+    " here; if the task has a pull request for this repository that was opened after that, request"
+    " github.create_pull_request with its head and base once more: it answers duplicate with that pull request, and"
+    " this session is not told again. "
     + str(FLAG_MINUTES)
     + ' minutes after this first change the task is marked "no PR" in the task list while it has no linked open or'
     " merged pull request of its own; a pull request of another task does not clear the mark. A task that only reads"
@@ -190,6 +200,24 @@ def subagent(context: ControlContext, session_id: str) -> bool:
     (module docstring)."""
     depth = sessions.manager(context).depth(session_id)
     return depth is not None and depth > 0
+
+
+def seed(db: sqlite3.Connection, task_id: str, repos: list[str]) -> None:
+    """Add the repositories a session's start names (``pull_repos``, module docstring) to the task's known pull
+    requests, in the caller's journal transaction; the state is written only when it changes. The caller settles them
+    with ``known`` once the transaction committed."""
+    state = _load(db, task_id)
+    before = _copy(state)
+    for repo in repos:
+        key = repo.lower()
+        if key not in state["prs"]:
+            state["prs"].append(key)
+    _save(db, task_id, state, before)
+
+
+def known(context: ControlContext, task_id: str, repos: list[str]) -> None:
+    """Remember committed ``seed`` repositories in ``settled``: a later write of them needs no transaction."""
+    settled(context).update((task_id, repo.lower()) for repo in repos)
 
 
 def observe(context: ControlContext, session_id: str, path: str | None) -> str | None:
