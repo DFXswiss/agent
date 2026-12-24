@@ -92,7 +92,7 @@ jobs:
     permissions:
       contents: read
       statuses: write
-    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.extended && 8 || github.event_name == 'push' && github.ref == 'refs/heads/staging' && 4 || github.event_name == 'push' && 5 || 7 }}
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.extended && 8 || github.event_name == 'push' && github.ref == 'refs/heads/staging' && 5 || github.event_name == 'push' && 6 || 7 }}
     steps:
       - name: The event, branch and head are the ones this job may run for
         if: github.event_name == 'workflow_dispatch' || github.event_name == 'push' || github.event_name == 'merge_group'

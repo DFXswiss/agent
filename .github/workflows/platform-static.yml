@@ -83,9 +83,9 @@ jobs:
       contents: read
       statuses: write
     # Within the default CI budget of CONTRIBUTING.md, 10 runner-minutes per push (tests/platform/test_ci_budget.py):
-    # 3 on develop, staging and main, 2 on a feature dispatch and in the merge queue, 9 only for a manual `extended`
-    # dispatch. Every run does the same work, about 1.5 minutes (ADR-1998).
-    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.extended && 9 || (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/staging' || github.ref == 'refs/heads/main') && 3 || 2 }}
+    # 2 on every event, 9 only for a manual `extended` dispatch. Every run does the same work, about 1.5 minutes; the
+    # third minute of a push went to `check` (ADR-1998, amendment of 2026-12-24).
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.extended && 9 || 2 }}
     steps:
       - name: The event, branch and head are the ones this job may run for
         if: github.event_name == 'workflow_dispatch' || github.event_name == 'push' || github.event_name == 'merge_group'
