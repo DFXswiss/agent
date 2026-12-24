@@ -79,7 +79,20 @@ KEPT_COUNTS = frozenset(
 )
 """The kept counts of the task counters (ADR-108 section 1b, `agent_hub.tasks.kept`)."""
 NOT_PROJECTED = frozenset(
-    {"audit_read_wait", "gh_delivery_gap", "session_open_count", "session_open_delta", *KEPT_COUNTS}
+    {
+        "audit_read_wait",
+        "gh_delivery_gap",
+        "session_open_count",
+        "session_open_delta",
+        *KEPT_COUNTS,
+        "report_cursor",
+        "report_task",
+        "report_topic",
+        "report_sprint_series",
+        "report_sprint",
+        "report_scope_wg",
+        "report_worklog",
+    }
 )
 """Tables the hub changes that no rebuilder reads or writes and that requests write while the hub runs, so the rebuild
 neither locks nor digests them: `audit_read_wait`, where a read stores its first audit row while a writer holds the
@@ -96,7 +109,10 @@ rebuild reads, writes or compares. And the kept counts of the task counters `KEP
 `tasks.counts` writes (ADR-108 section 1b, part 2 of #2239): no rebuilder reads or writes them, and a lock of them
 would stop the job's steps for the time of a rebuild, and with them the kept counts of every workgroup whose marked
 tasks pass `READ_PENDING_MAX` meanwhile, whose requests would then read every task, or answer `counting` above
-`PRESENT_MAX` tasks."""
+`PRESENT_MAX` tasks. And the projections of the reports (`agent_hub.reports.projection`, ADR-906 section 7), which the
+job `reports.project` writes while the hub runs and `agent-hub reports-reset` rebuilds in the job's own short steps:
+computing them inside this transaction took 145 s per 2,000,000 audit rows, so every writer would wait that long for
+the locks of this command."""
 
 
 def mutable_tables(connection: Connection) -> list[str]:

@@ -34,7 +34,7 @@ from starlette.routing import BaseRoute
 
 from agent_hub import __version__, signals, static_routes
 from agent_hub.auth.keys import KeyResolver, check_resolvers
-from agent_hub.automerge import review_columns
+from agent_hub.automerge import review_columns, selfmerge
 from agent_hub.clock import Clock, system_clock
 from agent_hub.config import HubConfig
 from agent_hub.db.pool import open_served_pool
@@ -134,6 +134,8 @@ def _configure_registries(config: HubConfig) -> None:
     # auto-merge's decision takes the reviews of the review columns only while `records_decide` is on (its report path
     # has no switches at hand)
     review_columns.bind(config.features)
+    # the hub merges every finished pull request by itself only while `hub_self_merge` is on (KONZEPT E-60)
+    selfmerge.bind(config.features)
     # an open to-do keeps a task open only while the switch `task_todos` is on (pull-request-records.md)
     completion.bind(config.features)
     # the live builds of the images of the VMs count in the occupancy only while the switch is on (ML-05)
@@ -202,7 +204,7 @@ def _merging_started(context: Any, config: HubConfig, *, run_jobs: bool) -> bool
     )
     # the Ready-only writer of the installation's organization, while the hub acts outside the core repositories
     # (switch `pull_records_outside_hub`); off, no writer is registered, as before
-    ready_writer.register(config)
+    ready_writer.register(config, wanted=ready_writer.wanted)
     return run_jobs and merge_engine.install(context)
 
 

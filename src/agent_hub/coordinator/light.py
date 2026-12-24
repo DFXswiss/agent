@@ -43,6 +43,19 @@ def manual_retry(repo: str) -> bool:
     return repo.lower() == "dfxswiss/agent"
 
 
+QUICK_TESTS: Mapping[str, tuple[str, ...]] = MappingProxyType(
+    {"dfxswiss/agent": ("tests/platform/test_ci_plan.py",)},
+)
+"""The tests that belong to the quick checks before Review 1 besides lint, format and types, per repository (lower case;
+the owner's order of 2026-12-24): fast ones that fail on what a changed tree mostly misses, for DFXswiss/agent a test
+file without its place in the CI plan."""
+
+
+def quick_tests(repo: str) -> tuple[str, ...]:
+    """The test files of `QUICK_TESTS` of `repo`, its name in any case."""
+    return QUICK_TESTS.get(repo.lower(), ())
+
+
 PLATFORM: frozenset[str] = frozenset({"dfxswiss/backend"})
 """The repositories whose light checks the platform runs itself (lower case): the light checks of `.agent/ci.json` on
 the base (for DFXswiss/backend `agent/format`, `agent/checks` and their aggregate `agent/ci`), which the CI controller

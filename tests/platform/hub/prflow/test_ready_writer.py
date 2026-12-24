@@ -195,6 +195,16 @@ def test_a_callers_predicate_registers_it_without_the_switch_and_keeps_the_other
 
 
 @pytest.mark.usefixtures("empty")
+def test_the_hubs_start_registers_it_for_its_own_merge_as_well() -> None:
+    itself = features.Switches("dev", frozenset({features.HUB_SELF_MERGE}))
+    assert ready_writer.wanted(itself)
+    assert ready_writer.wanted(ACTING)
+    assert not ready_writer.wanted(features.Switches("dev"))
+    assert ready_writer.register(config(itself), wanted=ready_writer.wanted)
+    ready_writer.unregister()
+
+
+@pytest.mark.usefixtures("empty")
 def test_a_writer_that_can_write_stays_and_the_stop_leaves_it() -> None:
     other = live.OrgWriters({ORG: live.GitHubWriter(lambda *_: (200, {}), {})})
     live.WRITER[0] = other

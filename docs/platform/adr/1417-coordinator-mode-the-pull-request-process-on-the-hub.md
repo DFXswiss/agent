@@ -490,6 +490,40 @@ Test (a) of task #2633 on DFXswiss/agent#2204 and test (c) (2026-12-23) showed t
 - **`fix_checks` for a check that is red on the base too**: the job text compares with the base branch's checks first, waits once for a red base, and merges a green base before it fixes what remains.
 - No new refusal or gate; the switch `coordinator_default` is unchanged.
 
+## Addendum 2026-12-24: The hub leads every pull request
+
+The owner's order of 2026-12-24: the hub itself leads every pull request from publishing to merge, and no person and no orchestrator asks for a step.
+The example of the fault is DFXswiss/agent#2488: after a clean Review 1 its session repaired to-dos instead of ordering Review 2, nobody started the checks, and the pull request stood still for hours.
+The machine of this ADR is extended; there is no second one.
+Everything below holds only while the switch `hub_leads_pulls` (`src/agent_hub/features.json`) is on; off, every decision is the one of the sections above.
+
+- **Every open pull request of a task.**
+  Before each pass, `coordinator.sweep` switches the mode on for the responsible task of every open pull request in a listed, coordinated core repository (`agent_hub.coordinator.enrol`; `hub.core_pull.responsible_task`, [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) section 6).
+  The record names the way `hub` and the task's owner as its chooser, and the audit row `task.mode_on` has the hub as its actor.
+  A task whose mode a person switched off stays off, and so does a task with the mode `monitor` or a pull request that waits for a person by its label `waits-for:<login>`.
+  A device reads the way `inherited` for it, because an older device does not know the value `hub`.
+- **Quick checks before Review 1.**
+  The first job of a head is `quick_checks`: lint, format and types with `test.run` on exactly the head, in DFXswiss/agent also `tests/platform/test_ci_plan.py` (`light.QUICK_TESTS`).
+  The results of these runs are sealed for the hub, so it does not judge them: a red one brings a new head, and Review 1 is ordered once the runs of the job ended and the session's turn on them is over, at most `FIX_WAIT` later.
+- **To-dos and hints never hold a step.**
+  Every review and closing job says that nothing is pushed to a head with a clean Review 1 and that to-dos and hints go into a later pull request (`texts.LEADS`).
+  Review 2 of such a head is ordered also while the session's turn runs; the session reads the job when the turn ends.
+- **A conflict is ordered at once**, without the wait for auto-fix or for the list of files, also while the turn runs, and ahead of the task's other new jobs (`store._one_job`).
+  Auto-fix (ADR-1088) leaves a pull request the machine leads to it.
+- **A light run that only its time limit ended is started once more** by the flow of [ADR-1661](1661-the-hub-orchestrates-pull-request-events-and-the-employee-write-path.md); the machine waits `RERUN_WAIT` for it before it orders a fix.
+- **Every wait has a named reason**, also the wait for a running turn, for a person, for Ready and for the merge (`machine.NAMED`).
+  A wait without one for `SILENT_AFTER` (2 minutes) is an error: the reason `silent`, one line in the hub's log and one audit row.
+
+Limits:
+
+- The enrolment follows the task's link: a pull request without a responsible task, or one of a closed task, is not led.
+- One prompt reaches a session at the end of its turn, so an urgent job is ordered at once and read then.
+- A driven task keeps at most one undelivered job; the reason `other_job` names the wait of its other pull requests.
+- The IDs of the runs a time limit ended come from the kept fact `check_details` (#2505); while a build names none, such a run is an ordinary red check.
+- Review 2 holds the closing step as the machine did before; the merge itself is decided by the merge policy, not here.
+
+Switched off again, the hub switches no further mode on; the modes it switched on stay on until a person switches them off.
+
 ## Later
 
 One line each, for separate tasks after the comparison with established systems:

@@ -164,11 +164,16 @@ class Reader:
                 self.scope.refresh(connection)
             repos = store.listed(connection)
             changed = {repo.org_id for repo in repos if self._set_state(connection, repo, now)}
+        from agent_hub.automerge import hubfacts  # noqa: PLC0415 - auto-merge imports the pulls area
+
         if self.app is None or self.app.guard.paused_until(now.timestamp()) is not None:
             self.was_held = self.app is not None
+            if self.app is not None:
+                # what waits for its facts while the guard holds the builds: the gauges stay current and a wait the
+                # hold causes is logged as late too (`hubfacts.watch`, Review 2 of #2576)
+                hubfacts.watch(context, [repo.id for repo in repos if self._permitted(repo)])
             return changed
         readable = [repo for repo in repos if self._permitted(repo)]
-        from agent_hub.automerge import hubfacts  # noqa: PLC0415 - auto-merge imports the pulls area
 
         try:
             # the facts of a pull request that may be finished first, before the reconciliation and the queued reads,

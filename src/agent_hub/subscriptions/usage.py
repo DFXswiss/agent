@@ -66,13 +66,14 @@ of another owner the caller's sessions may use (`agent_hub.subscriptions.shared.
 (ADR-754: the owner's ID when `via` names an organization - the caller and the owner are both active members of it -,
 null when only the operator's pool makes it usable; `Shared.owner_shown`), its newest
 reading without the measuring device, the hub's `state` and `fable_state` by the rule of a further subscription
-(`agent_hub.models.quotas.further_usage`), `mine`: per running window (`five_hour`, `week`, as above) the
-caller's requests, tokens, sessions, `token_share` and `estimated_percent` (the caller's row; zero without use,
-`estimated_percent` null without a measured window), and `tasks`: the caller's tasks with their sessions on it in the
-running week, the newest use first (at most `MAX_SESSIONS` sessions, `tasks_truncated` when that bound left some
-out; only tasks whose workgroup the caller reads, as `readable` of `by_session`; `last_used_at` the end of the newest
-slot, as `last_at` of `by_session`), and `address`: the subscription's address sealed for the members of one of the
-caller's organizations through which the caller sees it, or why there is none (`agent_hub.subscriptions.addresses`,
+(`agent_hub.models.quotas.further_usage`; not usable while no device runs sessions on it, `unopened`), `mine`: per
+running window (`five_hour`, `week`, as above) the caller's requests, tokens, sessions, `token_share` and
+`estimated_percent` (the caller's row; zero without use, `estimated_percent` null without a measured window),
+and `tasks`: the caller's tasks with their sessions on it in the running week, the newest use first
+(at most `MAX_SESSIONS` sessions, `tasks_truncated` when that bound left some out;
+only tasks whose workgroup the caller reads, as `readable` of `by_session`; `last_used_at` the end of the newest slot,
+as `last_at` of `by_session`), and `address`: the subscription's address sealed for the members of one of the caller's
+organizations through which the caller sees it, or why there is none (`agent_hub.subscriptions.addresses`,
 ADR-1892 section 6c). Nothing else about the owner (no name - the caller's client reads it in the organization's member
 list -, no plain address, no device, no owner ID of a pool-only one) and nothing of other people but the measured
 percentage of the whole subscription. Every such subscription is listed, with no bound: what a session
@@ -97,6 +98,7 @@ from agent_hub.events.routes import parse_uuid
 from agent_hub.log.platform import PlatformState
 from agent_hub.models import limits
 from agent_hub.models.quotas import further_state as state_of
+from agent_hub.models.quotas import unopened
 from agent_hub.orgs import rights
 from agent_hub.subscriptions import addresses
 from agent_hub.subscriptions.outbox import SLOT, slot_of
@@ -618,14 +620,17 @@ def shared_rows(
         reading = readings.get(shared.id)
         limit = held.get(str(shared.id))
         windows = None if reading is None else reading["windows"]
+        state, fable_state = (state_of(windows, now, limit, fable=fable) for fable in (False, True))
+        if not shared.opened:  # a further login no device of the organization runs sessions on (ADR-1882)
+            state, fable_state = unopened(state), unopened(fable_state)
         found.append(
             {
                 "id": str(shared.id),
                 "via": shared.via(),
                 "owner_id": shared.owner_shown(),
                 "reading": without_device(reading),
-                "state": state_of(windows, now, limit),
-                "fable_state": state_of(windows, now, limit, fable=True),
+                "state": state,
+                "fable_state": fable_state,
                 "address": address,
             }
         )

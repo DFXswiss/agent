@@ -12,6 +12,6 @@ export const nav: NavEntry[] = [
     labelKey: 'home.nav',
     Badge: AttentionBadge,
     // the sub-pages with every task of one situation and with every person of "By person" (ADR-796)
-    also: ['/o/:org/situation', '/o/:org/people'],
+    also: ['/o/:org/situation', '/o/:org/people', '/o/:org/deploys'],
   },
 ];

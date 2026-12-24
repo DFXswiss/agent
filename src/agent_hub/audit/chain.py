@@ -416,6 +416,10 @@ def try_append_audits(connection: psycopg.Connection[Any], rows: Sequence[AuditR
     return _append(connection, [_prepared(row) for row in rows], wait=False)
 
 
+WAIT_AUDIT_LOCK = "SELECT pg_catalog.pg_advisory_xact_lock(%s)"
+"""The global audit lock for the transaction, waited for: taken by a writer right before it locks a task's row
+(`agent_hub.sessions.taskstate.lock_tasks_sent`, the one lock order of that module's docstring); a transaction that
+holds it already gets it again at once."""
 TRY_AUDIT_LOCK = "SELECT pg_catalog.pg_try_advisory_xact_lock(%s)"
 """The global audit lock without waiting (`try_audit_lock`): answers at once, also while another holds it."""
 
