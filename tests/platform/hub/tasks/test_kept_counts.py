@@ -691,6 +691,163 @@ def test_a_new_generation_sets_its_counts_to_zero_in_bounded_steps(
     _same(scene, monkeypatch, used, kept_used=True)
 
 
+@pytest.mark.parametrize("handoff", ["counted", "catching_up"])
+def test_the_previous_release_takes_over_a_catch_up_and_counts_no_task_twice(
+    scene: Desk, monkeypatch: pytest.MonkeyPatch, used: list[bool], handoff: str
+) -> None:
+    """Review 2 of #2239 at 609154f, finding 1: the previous release's job takes a backfill over right after its last
+    counting step (`counted`) or in the middle of its catch-up (`catching_up`), with writes between the steps - a
+    rollback during the catch-up. It knows no catch-up, so it must neither count the workgroup's tasks a second time
+    nor miss a write: its counts of part 1 equal a fresh full count before this release's job repairs anything, and the
+    counts per person and topic are not read. Then this release's job counts it again, and every answer is exact."""
+    monkeypatch.setattr(kept, "BUILD_STEP", 50)
+    monkeypatch.setattr(kept, "FOLD_BATCH", 7)
+    context = _context(scene)
+    with transaction(context.pool) as connection:
+        kept.register(connection, context.clock())
+    phase = "SELECT state, catch_xmin IS NOT NULL, catch_cursor IS NOT NULL FROM hub.task_count_wg WHERE wg_id = %s"
+    wanted = ("building", True, handoff == "catching_up")
+    statements = _writes(scene)
+    steps = 0
+    while scene.rows(phase, scene.wg)[0] != wanted:
+        assert scene.rows(phase, scene.wg)[0][0] == "building", steps
+        with transaction(context.pool) as connection:
+            assert kept.build_step(connection, context.clock())
+        steps += 1
+        assert steps < 1000
+        if steps % 2 == 0:  # writes between the steps of the backfill and of its catch-up
+            scene.execute(statements[(steps // 2) % len(statements)])
+    for statement in statements[:3]:
+        scene.execute(statement)
+    # the previous job's drift check would find a wrong count and count the workgroup again, but only once a day
+    # (`CHECK_INTERVAL`): the counts it serves until then are compared here
+    monkeypatch.setattr(previous, "check", lambda _context: None)
+    _settle_previous(scene)
+    with transaction(context.pool) as connection:
+        connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        assert previous.check_one(connection, UUID(scene.wg)) == 0
+    _same_split(scene, monkeypatch, used, main=True, by=False)
+    _settle(scene)
+    _exact(scene)
+    _same(scene, monkeypatch, used, kept_used=True)
+
+
+def test_a_workgroup_whose_writes_outpace_its_catch_up_holds_no_other_up(
+    scene: Desk, monkeypatch: pytest.MonkeyPatch, used: list[bool]
+) -> None:
+    """Review 2 of #2239 at 609154f, finding 2: the scene's workgroup counts again while its tasks are written between
+    every step, more of them per round than one step of its catch-up takes, so its catch-up does not end; a workgroup
+    with a higher ID and no writes is building as well. The busy one gives the other its turn after each of its rounds:
+    the other becomes `ready` within a bounded number of steps, the busy one stays `building` with its rounds counted
+    (the state route), and it becomes `ready` and exact once the writes stop."""
+    _settle(scene)
+    monkeypatch.setattr(kept, "BUILD_STEP", 50)
+    monkeypatch.setattr(kept, "FOLD_BATCH", 25)
+    context = _context(scene)
+    idle = new_id()
+    assert UUID(idle) > UUID(scene.wg)
+    scene.execute("INSERT INTO hub.wg (id, org_id, is_default, created_seq) VALUES (%s, %s, false, 0)", idle, scene.org)
+    with transaction(context.pool) as connection:
+        # a new generation of the busy workgroup, written as this release's job writes it (a drift)
+        connection.execute(kept.WRITER_SQL)
+        connection.execute(
+            f"UPDATE hub.task_count_wg SET {kept._NEW_GENERATION} WHERE wg_id = %s",
+            (kept.BUILDING, context.clock(), scene.wg),
+        )
+        kept.register(connection, context.clock())
+    state = "SELECT state FROM hub.task_count_wg WHERE wg_id = %s"
+    busy = (
+        "UPDATE hub.task SET urgency = (ARRAY['low', 'normal', 'high', 'urgent'])[1 + (number + %s) %% 4]"
+        " WHERE wg_id = %s AND number %% 7 = %s"
+    )
+    steps = 0
+    while scene.rows(state, idle) != [("ready",)]:
+        with transaction(context.pool) as connection:
+            assert kept.build_step(connection, context.clock())
+        steps += 1
+        assert steps < 300, "the busy workgroup held the next one up"
+        scene.execute(busy, steps, scene.wg, steps % 7)  # about 140 tasks marked after every step
+    assert scene.rows(state, scene.wg) == [("building",)]
+    with context.pool.connection() as connection:
+        rounds = {row["wg_id"]: row["catch_rounds"] for row in kept.status(connection, [UUID(scene.wg)])["workgroups"]}
+    assert rounds[scene.wg] > 0
+    _same(scene, monkeypatch, used, kept_used=False)
+    _settle(scene)
+    _exact(scene)
+    _same(scene, monkeypatch, used, kept_used=True)
+
+
+def test_a_step_of_the_job_folds_or_counts_never_both(
+    scene: Desk, monkeypatch: pytest.MonkeyPatch, used: list[bool]
+) -> None:
+    """Review 2 of #2239 at 609154f, finding 3: one step of the job (`kept.step`, one transaction) is a fold step or a
+    backfill step, never both - also the fold step that ends its round with a batch of tasks - so it stays within the
+    bound of one of them. Tasks of a ready workgroup are written before every step while another workgroup is counted:
+    no step does both kinds of work, and the backfill still ends within a bounded number of passes."""
+    _settle(scene)
+    monkeypatch.setattr(kept, "BUILD_STEP", 50)
+    monkeypatch.setattr(kept, "FOLD_BATCH", 7)
+    context = _context(scene)
+    other = new_id()
+    scene.execute(
+        "INSERT INTO hub.wg (id, org_id, is_default, created_seq) VALUES (%s, %s, false, 0)", other, scene.org
+    )
+    scene.execute(
+        "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at, number,"
+        " status, urgency, assignee_id, topic_id, closed_at, model_consent) SELECT gen_random_uuid(), t.org_id, %s,"
+        " t.owner_id, t.state, t.created_at, t.state_at, t.last_activity_at, t.number + 900000, t.status, t.urgency,"
+        " t.assignee_id, t.topic_id, t.closed_at, t.model_consent FROM hub.task t WHERE t.wg_id = %s"
+        " AND t.number %% 3 = 0",
+        other,
+        scene.wg,
+    )
+    write = (
+        "UPDATE hub.task SET urgency = (ARRAY['low', 'normal', 'high', 'urgent'])[1 + (number + %s) %% 4]"
+        " WHERE wg_id = %s AND number %% 331 = %s"
+    )
+    kinds: list[str] = []
+    made: list[set[str]] = []
+    writing = [True]
+    apply_original, build_original, step_original = kept._apply, kept.build_step, kept.step
+
+    def apply(connection: psycopg.Connection[Any], tasks: Any, building: Any = None) -> int:
+        if building is None and tasks:
+            kinds.append("fold")
+        return apply_original(connection, tasks, building)
+
+    def build(connection: psycopg.Connection[Any], now: Any) -> bool:
+        done = build_original(connection, now)
+        if done:
+            kinds.append("backfill")
+        return bool(done)
+
+    def step(connection: psycopg.Connection[Any], now: Any, **options: Any) -> Any:
+        if writing[0]:  # about 3 tasks of the ready workgroup, before every step: each fold step ends its round
+            scene.execute(write, len(made), scene.wg, len(made) % 331)
+        kinds.clear()
+        try:
+            return step_original(connection, now, **options)
+        finally:
+            made.append(set(kinds))
+
+    monkeypatch.setattr(kept, "_apply", apply)
+    monkeypatch.setattr(kept, "build_step", build)
+    monkeypatch.setattr(kept, "step", step)
+    state = "SELECT state FROM hub.task_count_wg WHERE wg_id = %s"
+    for _ in range(40):
+        kept.run(context)
+        if scene.rows(state, other) == [("ready",)]:
+            break
+    assert scene.rows(state, other) == [("ready",)], "the writes before every step held the backfill up"
+    assert [kind for kind in made if kind >= {"fold", "backfill"}] == []
+    assert any("fold" in kind for kind in made)
+    assert any("backfill" in kind for kind in made)
+    writing[0] = False
+    _settle(scene)
+    _exact(scene)
+    _same(scene, monkeypatch, used, kept_used=True)
+
+
 def test_a_failed_step_is_rolled_back_counted_and_resumed(
     scene: Desk, monkeypatch: pytest.MonkeyPatch, used: list[bool]
 ) -> None:
