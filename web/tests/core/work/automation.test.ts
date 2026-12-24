@@ -1,17 +1,18 @@
 // U-WEB-automation (ADR-906 section 8; WM-15a): the reads and writes of the automation rules - the answers of the
-// rules, the runs and the catalog checked against their contracts, a switch that reads the rule right before its write,
+// rules, the runs and the catalog checked against their contracts, a new rule that never replaces one stored under its
+// ID, no write of a stored rule whole (the switch follows with the version of #2277),
 // the sealed name and description as the reader sees them, and the condition of a rule as text of the query language.
 import { describe, expect, it } from 'vitest';
 import { HubError } from '../../../src/core/net/signedFetch';
 import {
   archiveRule,
   checkedDescription,
+  createRule,
   checkedRuleName,
   parseRule,
   parseRules,
   parseRuns,
   parseTemplates,
-  putRule,
   readRule,
   readRuleNames,
   readRulesPage,
@@ -24,8 +25,6 @@ import {
   ruleProfile,
   ruleProfiles,
   shownOrder,
-  specOf,
-  switchRule,
   writeRuleProfile,
 } from '../../../src/core/work/automation';
 import { conditionText } from '../../../src/core/work/rule-text';
@@ -375,23 +374,46 @@ describe('the reads of the rules', () => {
 });
 
 describe('the writes of the rules', () => {
-  it('stores a rule whole and takes only its own answer', async () => {
+  it('creates a rule under its new ID and takes only its own answer', async () => {
     const t = await taskWorld();
     const route = `PUT /v1/orgs/${t.org}/rules/${A}`;
-    const spec = specOf(parseRule(rule(A))!, false);
-    t.client.on(route, () => ({ rule: rule(A, { state: 'disabled' }) }));
-    expect((await putRule(t.context, t.org, A, spec)).state).toBe('disabled');
-    expect(t.client.of(route)[0]!.body).toEqual({
+    const spec = {
       topic_id: null,
       trigger: { kind: 'children_done' },
       condition: {},
       actions: [{ kind: 'status', status: 'completed' }],
       enabled: false,
-    });
+    } as const;
+    // no rule of that ID yet (`404`): the rule is stored whole
+    t.client.on(route, () => ({ rule: rule(A, { state: 'disabled' }) }));
+    expect((await createRule(t.context, t.org, A, spec)).state).toBe('disabled');
+    expect(t.client.of(route)[0]!.body).toEqual(spec);
     t.client.on(route, () => ({ rule: rule(B) }));
-    await expect(putRule(t.context, t.org, A, spec)).rejects.toBeInstanceOf(HubError);
+    await expect(createRule(t.context, t.org, A, spec)).rejects.toBeInstanceOf(HubError);
     t.client.on(route, () => null);
-    await expect(putRule(t.context, t.org, A, spec)).rejects.toBeInstanceOf(HubError);
+    await expect(createRule(t.context, t.org, A, spec)).rejects.toBeInstanceOf(HubError);
+  });
+
+  it('never replaces a rule stored under the new ID: a save repeated after a lost answer keeps it as it is', async () => {
+    const t = await taskWorld();
+    const route = `PUT /v1/orgs/${t.org}/rules/${A}`;
+    const spec = {
+      topic_id: null,
+      trigger: { kind: 'children_done' },
+      condition: {},
+      actions: [{ kind: 'status', status: 'completed' }],
+      enabled: true,
+    } as const;
+    // the first save stored the rule and its answer was lost; another admin changed it since (version 2)
+    t.client.on(`GET /v1/orgs/${t.org}/rules/${A}`, () => ({ rule: rule(A, { version: 2, state: 'disabled' }) }));
+    expect(await createRule(t.context, t.org, A, spec)).toMatchObject({ version: 2, state: 'disabled' });
+    expect(t.client.of(route)).toHaveLength(0);
+    // a read that fails tells nothing: nothing is written
+    t.client.on(`GET /v1/orgs/${t.org}/rules/${A}`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    await expect(createRule(t.context, t.org, A, spec)).rejects.toBeInstanceOf(HubError);
+    expect(t.client.of(route)).toHaveLength(0);
   });
 
   it('archives a rule and takes only its archived answer', async () => {
@@ -406,43 +428,10 @@ describe('the writes of the rules', () => {
     await expect(archiveRule(t.context, t.org, A)).rejects.toBeInstanceOf(HubError);
   });
 
-  it('switches a rule on the state read right before the write, with its stored parts', async () => {
-    const t = await taskWorld();
-    const read = `GET /v1/orgs/${t.org}/rules/${A}`;
-    const put = `PUT /v1/orgs/${t.org}/rules/${A}`;
-    // another admin changed the actions meanwhile: the switch keeps them
-    const changed = { actions: [{ kind: 'offer' }] };
-    t.client.on(read, () => ({ rule: rule(A, changed) }));
-    t.client.on(put, () => ({ rule: rule(A, { ...changed, state: 'disabled' }) }));
-    const done = await switchRule(t.context, t.org, A, false);
-    expect(done).toMatchObject({ state: 'disabled' });
-    expect(t.client.of(put)[0]!.body).toMatchObject({ actions: [{ kind: 'offer' }], enabled: false });
-    t.client.on(read, () => ({ rule: rule(A, { state: 'disabled' }) }));
-    expect(await switchRule(t.context, t.org, A, false)).toBe('already');
-    t.client.on(read, () => ({ rule: rule(A, { state: 'archived', archived_at: AT }) }));
-    expect(await switchRule(t.context, t.org, A, true)).toBe('archived');
-    expect(t.client.of(put)).toHaveLength(1);
-  });
-
-  it('says a switch the hub refuses because the rule names a person who is no longer a member', async () => {
-    const t = await taskWorld();
-    const put = `PUT /v1/orgs/${t.org}/rules/${A}`;
-    t.client.on(`GET /v1/orgs/${t.org}/rules/${A}`, () => ({
-      rule: rule(A, { actions: [{ kind: 'notify', to: USER }] }),
-    }));
-    // every save re-checks the people a rule names as active members (`_check_names`), the switch's too
-    for (const pointer of ['/actions/0/to', '/actions/3/who', '/condition/actor']) {
-      t.client.on(put, () => {
-        throw new HubError('request_invalid', 400, { pointers: [pointer] });
-      });
-      expect(await switchRule(t.context, t.org, A, false)).toBe('former-member');
-    }
-    // another refusal of the save stays the hub's
-    for (const detail of [{ pointers: ['/topic_id'] }, { pointers: 'no' }, null]) {
-      t.client.on(put, () => {
-        throw new HubError('request_invalid', 400, detail);
-      });
-      await expect(switchRule(t.context, t.org, A, false)).rejects.toBeInstanceOf(HubError);
+  it('writes no stored rule whole: the page only creates rules and archives them (the versioned switch follows #2277)', async () => {
+    const module = await import('../../../src/core/work/automation');
+    for (const name of ['putRule', 'switchRule', 'specOf', 'namesFormerMember']) {
+      expect(module).not.toHaveProperty(name);
     }
   });
 

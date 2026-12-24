@@ -2,7 +2,7 @@
 // routes, navigation entry and topic view; the organization's page and a topic's view with their figures, first ten
 // rules and full lists (the archived rules page by page); a ready rule saved with its sealed name (a refused and a
 // half-done save, a name or description out of the contract); the page of a rule with its facts in words, its name
-// and description changed, switched off and on on the state read right before the write, archived; its runs per
+// and description changed, archived, never switched here (the versioned switch follows #2277); its runs per
 // workgroup with their full list; a member's page without actions, a failed read, an unknown rule and a reader
 // without the organization's scope.
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
@@ -619,6 +619,34 @@ describe('a new rule', () => {
     const reads = t.client.of(`GET /v1/orgs/${t.org}/rules`).length;
     fireEvent.click(within(dialog).getByTestId('automation.new.cancel'));
     await waitFor(() => expect(t.client.of(`GET /v1/orgs/${t.org}/rules`).length).toBe(reads + 1));
+  });
+
+  it('never replaces a rule its lost first save stored: the save again reads it and only names it', async () => {
+    const t = await world();
+    hub(t);
+    let stored: unknown = null;
+    const original = t.client.request.bind(t.client);
+    vi.spyOn(t.client, 'request').mockImplementation(async (method, target, init) => {
+      const own = target.startsWith(`/v1/orgs/${t.org}/rules/`) && !target.includes('?');
+      if (method === 'PUT' && own) {
+        // the hub stored the rule, and its answer was lost; another admin then changed it (version 2)
+        stored = rule(t, target.split('/').at(-1)!, { version: 2, state: 'disabled' });
+        throw new HubError('unavailable', 503);
+      }
+      if (method === 'GET' && own && stored !== null) return { rule: stored };
+      return original(method, target, init);
+    });
+    mount(t, org(t));
+    await ready('automation.org');
+    fireEvent.click(screen.getByTestId('automation.new.open'));
+    const dialog = await screen.findByTestId('automation.new');
+    fireEvent.click(within(dialog).getByTestId('automation.new.save'));
+    expect(await within(dialog).findByTestId('automation.new.failed')).toHaveTextContent('could not be saved');
+    fireEvent.click(within(dialog).getByTestId('automation.new.save'));
+    await waitFor(() => expect(screen.queryByTestId('automation.new')).toBeNull());
+    const puts = vi.mocked(t.client.request).mock.calls.filter(([method]) => method === 'PUT');
+    expect(puts).toHaveLength(1);
+    expect(t.client.of('POST /v1/events')).toHaveLength(1);
   });
 
   it('says a catalog that could not be read, asks once while the read is on its way, and drops a late answer', async () => {
@@ -1242,93 +1270,23 @@ describe('the page of a rule', () => {
     expect(screen.getByTestId('automation.rule.actions')).toHaveTextContent('a status whose name is not known here');
   });
 
-  it('switches a rule off and on on the state read right before the write, and says what it found', async () => {
-    const t = await world();
-    const state = hub(t);
-    t.client.on(`PUT /v1/orgs/${t.org}/rules/${RULE}`, (body) => {
-      state.one = rule(t, RULE, { state: (body as { enabled: boolean }).enabled ? 'enabled' : 'disabled' });
-      return { rule: state.one };
-    });
-    mount(t, rulePage(t));
-    await ready('automation.rule.page');
-    fireEvent.click(screen.getByTestId('automation.rule.switch'));
-    // held until the re-read answered
-    fireEvent.click(screen.getByTestId('automation.rule.switch'));
-    await waitFor(() => expect(screen.getByTestId('automation.rule.notice')).toHaveTextContent('is switched off'));
-    await ready('automation.rule.page');
-    expect(screen.getByTestId('automation.rule.state')).toHaveAttribute('data-state', 'disabled');
-    expect(t.client.of(`PUT /v1/orgs/${t.org}/rules/${RULE}`)).toHaveLength(1);
-    fireEvent.click(screen.getByTestId('automation.rule.switch'));
-    await waitFor(() => expect(screen.getByTestId('automation.rule.notice')).toHaveTextContent('is switched on'));
-    await ready('automation.rule.page');
-    // another admin switched it meanwhile: nothing is written, the page says so
-    t.client.on(`GET /v1/orgs/${t.org}/rules/${RULE}`, () => ({ rule: rule(t, RULE, { state: 'disabled' }) }));
-    fireEvent.click(screen.getByTestId('automation.rule.switch'));
-    await waitFor(() => expect(screen.getByTestId('automation.rule.notice')).toHaveTextContent('already switched off'));
-    await ready('automation.rule.page');
-    t.client.on(`GET /v1/orgs/${t.org}/rules/${RULE}`, () => ({ rule: rule(t, RULE, { state: 'enabled' }) }));
-    await act(async () => {
-      fireEvent.click(screen.getByTestId('automation.rule.switch'));
-    });
-    await ready('automation.rule.page');
-    t.client.on(`GET /v1/orgs/${t.org}/rules/${RULE}`, () => ({ rule: rule(t, RULE, { state: 'disabled' }) }));
-    // the page shows "switch off" for an enabled rule; the hub holds it off now: "already switched off" in the other way
-    fireEvent.click(screen.getByTestId('automation.rule.switch'));
-    await waitFor(() =>
-      expect(screen.getByTestId('automation.rule.notice')).toHaveTextContent(/already switched (on|off)/),
-    );
-    await ready('automation.rule.page');
-    t.client.on(`GET /v1/orgs/${t.org}/rules/${RULE}`, () => ({ rule: rule(t, RULE, { state: 'disabled' }) }));
-    await ready('automation.rule.page');
-    t.client.on(`GET /v1/orgs/${t.org}/rules/${RULE}`, () => ({ rule: rule(t, RULE, { state: 'enabled' }) }));
-    fireEvent.click(screen.getByTestId('automation.rule.switch'));
-    await waitFor(() => expect(screen.getByTestId('automation.rule.notice')).toHaveTextContent(/already switched on/));
-  });
-
-  it('says a switch of a rule archived meanwhile and a refused switch', async () => {
-    const t = await world();
-    hub(t);
-    mount(t, rulePage(t), 'de');
-    await ready('automation.rule.page');
-    t.client.on(`GET /v1/orgs/${t.org}/rules/${RULE}`, () => ({
-      rule: rule(t, RULE, { state: 'archived', archived_at: AT }),
-    }));
-    fireEvent.click(screen.getByTestId('automation.rule.switch'));
-    await waitFor(() =>
-      expect(screen.getByTestId('automation.rule.notice')).toHaveTextContent('inzwischen archiviert'),
-    );
-    await ready('automation.rule.page');
-    expect(screen.getByTestId('automation.rule.archived')).toBeInTheDocument();
-    expect(screen.queryByTestId('automation.rule.tools')).toBeNull();
-    cleanup();
-    const u = await world();
-    hub(u);
-    u.client.on(`PUT /v1/orgs/${u.org}/rules/${RULE}`, () => {
-      throw new HubError('forbidden', 403);
-    });
-    mount(u, rulePage(u));
-    await ready('automation.rule.page');
-    fireEvent.click(screen.getByTestId('automation.rule.switch'));
-    await waitFor(() =>
-      expect(screen.getByTestId('automation.rule.notice')).toHaveTextContent('could not be switched'),
-    );
-  });
-
-  it('says in words that a rule naming a person who left cannot be switched here, and what an admin can do', async () => {
-    for (const [locale, words] of [
-      ['en', /names a person who is no longer a member.*Archive the rule/],
-      ['de', /nennt eine Person, die nicht mehr Mitglied.*Archiviere die Regel/],
-    ] as const) {
+  it('offers no switch: an admin renames and archives a rule, and the page writes no stored rule whole', async () => {
+    for (const state of ['enabled', 'disabled'] as const) {
       const t = await world();
-      hub(t, { one: rule(t, RULE, { actions: [{ kind: 'notify', to: UNKNOWN }] }) });
-      t.client.on(`PUT /v1/orgs/${t.org}/rules/${RULE}`, () => {
-        throw new HubError('request_invalid', 400, { pointers: ['/actions/0/to'] });
-      });
-      mount(t, rulePage(t), locale);
+      hub(t, { one: rule(t, RULE, { state }) });
+      mount(t, rulePage(t));
       await ready('automation.rule.page');
-      fireEvent.click(screen.getByTestId('automation.rule.switch'));
-      await waitFor(() => expect(screen.getByTestId('automation.rule.notice')).toHaveTextContent(words));
-      expect(screen.getByTestId('automation.rule.notice')).not.toHaveTextContent('request_invalid');
+      const tools = screen.getByTestId('automation.rule.tools');
+      // the versioned switch (`POST …/switch` with the version, #2277) comes with its own pull request: until then the
+      // page offers none, so no write can replace another admin's save
+      expect(within(tools).queryByTestId('automation.rule.switch')).toBeNull();
+      expect(screen.queryByText(/^Switch (on|off)$/)).toBeNull();
+      fireEvent.click(within(tools).getByTestId('automation.rule.tools.more'));
+      const menu = screen.getByTestId('automation.rule.tools.menu');
+      expect(within(menu).getByTestId('automation.rule.rename')).toBeInTheDocument();
+      expect(within(menu).getByTestId('automation.rule.archive')).toBeInTheDocument();
+      expect(screen.getByTestId('automation.rule.state')).toHaveAttribute('data-state', state);
+      expect(t.client.calls.filter((call) => call.method === 'PUT')).toHaveLength(0);
       cleanup();
     }
   });
@@ -1341,8 +1299,8 @@ describe('the page of a rule', () => {
     const tools = screen.getByTestId('automation.rule.tools');
     // the head's group stands at the page's left edge on a phone: its menu opens from the group's start there
     expect(tools).toHaveAttribute('data-flips-start', 'true');
-    // the switch is the one action beside the menu; neither the archive nor the name stands beside it
-    expect(within(tools).getByTestId('automation.rule.switch')).toHaveAttribute('data-action', 'switch');
+    // no action stands beside the menu: neither the archive nor the name, and no switch
+    expect(within(tools).queryByTestId('automation.rule.switch')).toBeNull();
     expect(within(tools).queryByTestId('automation.rule.archive')).toBeNull();
     expect(within(tools).queryByTestId('automation.rule.rename')).toBeNull();
     fireEvent.click(within(tools).getByTestId('automation.rule.tools.more'));
@@ -1392,7 +1350,7 @@ describe('the page of a rule', () => {
     );
   });
 
-  it('holds the switch and the archive while the page reads again', async () => {
+  it('holds the name and the archive while the page reads again', async () => {
     const t = await world();
     hub(t);
     let release = () => {};
@@ -1411,8 +1369,9 @@ describe('the page of a rule', () => {
     fireEvent.change(within(dialog).getByTestId('automation.dialog.name'), { target: { value: 'Named' } });
     fireEvent.submit(within(dialog).getByTestId('automation.profile.form'));
     await waitFor(() => expect(screen.queryByTestId('automation.profile')).toBeNull());
-    expect(screen.getByTestId('automation.rule.switch')).toBeDisabled();
-    fireEvent.click(screen.getByTestId('automation.rule.switch'));
+    tool('automation.rule.rename');
+    expect(screen.getByTestId('automation.rule.rename')).toBeDisabled();
+    expect(screen.queryByTestId('automation.profile')).toBeNull();
     tool('automation.rule.archive');
     expect(screen.queryByTestId('automation.archive')).toBeNull();
     await act(async () => release());
@@ -1447,7 +1406,7 @@ describe('the page of a rule', () => {
     });
     tool('automation.rule.archive');
     fireEvent.click(within(await screen.findByTestId('automation.archive')).getByTestId('automation.archive.confirm'));
-    // the archive is on its way: the name is held like the switch and the archive
+    // the archive is on its way: the name is held like the archive
     await waitFor(() => expect(t.client.of(`POST /v1/orgs/${t.org}/rules/${RULE}/archive`)).toHaveLength(1));
     if (screen.queryByTestId('automation.rule.rename') === null) {
       fireEvent.click(screen.getByTestId('automation.rule.tools.more'));
@@ -1474,13 +1433,17 @@ describe('the page of a rule', () => {
     t.client.on('POST /v1/events', () => ({ results: [{ scope_id: t.org, scope_seq: 9001 }] }));
     mount(t, rulePage(t));
     await ready('automation.rule.page');
-    // a failed switch reads again, and that read fails: the rule shown is the last one read, and editable
+    // a refused archive reads again, and that read fails: the rule shown is the last one read, and editable
     let fail = true;
     t.client.on(`GET /v1/orgs/${t.org}/rules/${RULE}`, () => {
       if (fail) throw new HubError('unavailable', 503);
       return { rule: state.one };
     });
-    fireEvent.click(screen.getByTestId('automation.rule.switch'));
+    t.client.on(`POST /v1/orgs/${t.org}/rules/${RULE}/archive`, () => {
+      throw new HubError('forbidden', 403);
+    });
+    tool('automation.rule.archive');
+    fireEvent.click(within(await screen.findByTestId('automation.archive')).getByTestId('automation.archive.confirm'));
     await waitFor(() => expect(screen.getByTestId('automation.rule.stale.failed')).toBeInTheDocument());
     tool('automation.rule.rename');
     const dialog = await screen.findByTestId('automation.profile');
@@ -1526,25 +1489,6 @@ describe('the page of a rule', () => {
     await waitFor(() => expect(screen.getByTestId('automation.rule.stale.failed')).toBeInTheDocument());
     expect(screen.queryByTestId('automation.rule.tools')).toBeNull();
     expect(t.client.of('POST /v1/events')).toHaveLength(0);
-  });
-
-  it('keeps a rule the switch found archived when the re-read fails: no action is offered', async () => {
-    const t = await world();
-    hub(t);
-    mount(t, rulePage(t));
-    await ready('automation.rule.page');
-    // the switch's own read finds the rule archived by another admin; the page's read after it fails
-    let reads = 0;
-    t.client.on(`GET /v1/orgs/${t.org}/rules/${RULE}`, () => {
-      reads += 1;
-      if (reads === 1) return { rule: rule(t, RULE, { state: 'archived', archived_at: AT }) };
-      throw new HubError('unavailable', 503);
-    });
-    fireEvent.click(screen.getByTestId('automation.rule.switch'));
-    await waitFor(() => expect(screen.getByTestId('automation.rule.stale.failed')).toBeInTheDocument());
-    expect(screen.getByTestId('automation.rule.notice')).toHaveTextContent('archived meanwhile');
-    expect(screen.queryByTestId('automation.rule.tools')).toBeNull();
-    expect(t.client.of(`PUT /v1/orgs/${t.org}/rules/${RULE}`)).toHaveLength(0);
   });
 });
 

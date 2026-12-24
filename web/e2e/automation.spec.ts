@@ -4,8 +4,8 @@
 // - the organization's page: an admin saves the ready rule "Sub-tasks done, parent done" with its sealed name and
 //   description; the rule's page says it in words; a sub-task completed makes the hub's job run the rule, which moves
 //   the parent to done, and the run is listed with its task and outcome, also on the full list of the runs;
-// - the name changed, the rule switched off and on again, the full list of the rules, a topic's view with its rule,
-//   and the rule archived from the destructive group of its action menu;
+// - the name changed, no switch offered (it follows the hub's version of a rule, #2277), the full list of the rules, a
+//   topic's view with its rule, and the rule archived from the destructive group of its action menu;
 // - every page calm (C2, C3, C7, C8, C9, C12), without an axe violation in both themes and without sideways scroll.
 //
 // With `DESIGN_ACCEPTANCE=<dir>` the tests also take the pictures of the design acceptance (rule 8 of
@@ -107,7 +107,7 @@ test('with the switch off the automation pages are the not-found page and nothin
   expect(reads).toEqual([]);
 });
 
-test('a ready rule saved, run by the hub on a completed sub-task, renamed, switched, listed and archived', async ({
+test('a ready rule saved, run by the hub on a completed sub-task, renamed, listed and archived', async ({
   page,
   baseURL,
 }, info) => {
@@ -211,18 +211,9 @@ test('a ready rule saved, run by the hub on a completed sub-task, renamed, switc
   await expect(profile).toHaveCount(0);
   await expect(page.getByTestId('automation.rule.head')).toContainText('Close finished stories');
 
-  // switched off and on again, each on the state the hub holds
+  // no switch: the versioned switch follows the hub's version of a rule (#2277), so the page writes no stored rule whole
   await readPage(page, 'automation.rule.page');
-  await page.getByTestId('automation.rule.switch').click();
-  await expect(page.getByTestId('automation.rule.notice')).toHaveText(
-    'The rule "Close finished stories" is switched off.',
-  );
-  await readPage(page, 'automation.rule.page');
-  await expect(page.getByTestId('automation.rule.state')).toHaveAttribute('data-state', 'disabled');
-  await page.getByTestId('automation.rule.switch').click();
-  await expect(page.getByTestId('automation.rule.notice')).toHaveText(
-    'The rule "Close finished stories" is switched on.',
-  );
+  await expect(page.getByTestId('automation.rule.switch')).toHaveCount(0);
 
   // the full list of its runs
   await readPage(page, 'automation.rule.page');
