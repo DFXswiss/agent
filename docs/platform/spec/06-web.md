@@ -5717,17 +5717,19 @@ Its part is `web/src/ui/screens/topic-settings/BoardsSection.tsx` and its reads 
   A removed column is archived and stays named in the body, as the hub requires; it is never restored.
   "Quick filters" edits at most ten filters, each a name, a query of the query language and "Pinned"; a query the client's parser cannot read is said with its place, and one with an order is refused, because the board takes none.
   Column names and quick filters are kept with the board's name, so a board without a profile is named first, and a board whose profile cannot be opened here keeps its name, column names and filters unchanged.
-  Not offered, and said in the section: the archive and restore of a board and the change of a Scrum board to Kanban, which settles its planned sprints inside the request (hub-call inventory `V31`, `V40`); they stay the agent tool's (`agent-platform boards`).
+  Not offered, and said in the section: the archive and restore of a board and the change of a Scrum board to Kanban, which settles its planned sprints inside the request (hub-call inventory `V31`, `V40`); they stay the agent tool's (`board archive`, `board unarchive`, `board save --mode`).
   The change of a Kanban board to Scrum is offered.
 - **The writes.**
   A new board is named first: its sealed `board.profile` (`{name, columns, quick_filters}`) goes before its row (`PUT /v1/orgs/{org}/boards/{board}` with `expected_version` 0), so no reader ever sees the stored board without its name; a reader sees nothing of the board until its row is stored, and a name whose row never comes names no board anyone is shown.
   A repeat after a lost answer sends the same board under the same ID; the hub's `409 version_conflict` then means the first `PUT` arrived (no other writer knows the ID), and the name is not sealed twice.
+  When the settings of that repeat differ from those of an unanswered `PUT`, the hub may hold the board with the earlier ones, which version 0 cannot change: the dialog says that the board is stored and may not hold the settings chosen now, with "Reload", never that it is added.
   Every other write is the hub's row first (the whole configuration with every stored column), then the sealed profile over the newest profile read first, as the agent tool's `board save` writes them.
   A change sends the version the section read (`expected_version`); the hub raises a board's version with every change of its row, its columns, their limits and its map (also by another writer, by a status that goes and by the board's archive).
   The hub refuses a stale version with `409 version_conflict`, and a write at an archived board's own version with `409 conflict` (`archived`), said in words of its own.
   The dialog says calmly that nothing was saved, with "Reload", which closes it and reads the section again; nothing is overwritten.
   A change repeated after its first `PUT` got no answer is refused for its version as well; the dialog then says that the earlier save may have arrived or the board was changed meanwhile, with "Reload", never that nothing was saved.
-  When the row is stored and the names fail, the line says that the columns are saved and their names are not.
+  When the row is stored and the names fail, the line says that the columns (or the board's settings) are saved and their names (or its name) are not, and the dialog closes, so no later save of it sends the version it read before.
+  While a save of "Name and mode" runs, its name, mode, swimlanes and unit take no change.
 - **The reads.**
   The topic's boards (`GET /v1/orgs/{org}/topics/{topic}/boards`, one request) and every `board.profile` of the organization read to the start, at every visit once the view's own read answered and after every write, with a read of their own: a failed read is said in the section with "Reload" and the rest of the view stays; nothing is read after the view is left.
 - **The switch** (invariants 10 and 11).

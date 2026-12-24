@@ -3383,7 +3383,9 @@ of work management").
      The agent tool's `board save` and the pages of WM-19a write the row first; for a new board that would leave a stored board without a readable name for every other reader whenever the name's write fails or the tab is closed in between, without bound (invariant 16: the hub cannot name it).
      So the section seals the new board's `board.profile` first and stores its row after it: until the row is stored no reader is shown the board, and from then on its name is there; a name whose row never comes names no board anyone is shown, and the hub deletes nothing.
      A new board takes an ID the client chose once, so a save repeated after a lost answer is the same board: the hub's `409 version_conflict` for its version 0 then means the first `PUT` arrived (no other writer knows the ID), and the name is not sealed twice.
-     A change of a stored board writes its row first and then its name, as the agent tool does; the board keeps its earlier name in between, and when the row is stored and the names fail the section says so; the names follow with the next save.
+     When a repeat names other settings than an unanswered `PUT` sent, the hub may hold the board with the earlier ones, which version 0 cannot change: the dialog says that the board is stored and may not hold the settings chosen now, with "Reload", never that it is added.
+     A change of a stored board writes its row first and then its name, as the agent tool does; the board keeps its earlier name in between.
+     When the row is stored and the name or the column names fail, the dialog says that the settings or the columns are saved and the names are not, and closes; the section is read again, so no later save sends the version read before or drops a change, and the names follow with the next save.
   2. **A change sends the version the section read.**
      The hub's `PUT` takes `expected_version` and refuses a board that changed since with `409 version_conflict` - a board archived since as well, because its archive raises its version -; a write at an archived board's own version is refused with `409 conflict` (`archived`), which the dialog says in words of its own.
      Either way the dialog says that nothing was saved and reads the section again on "Reload", and nothing is overwritten.
@@ -4192,9 +4194,9 @@ reused element of the web client a file of the package imports it and uses it be
   - For: the columns of a board edited and sent whole, every stored column named, an archived one never restored
 - Added: `QuickFilter`, `BoardProfile`, `parseBoardProfile`, `HeldProfile`, `boardProfile`, `profileBody`, `writeBoardProfile`, `checkedFilter` (`web/src/core/work/boards.ts:360`, `:367`, `:385`, `:407`, `:412`, `:424`, `:438`, `:453`)
   - For: one reader of a board's sealed profile - the newest body in form, one that cannot be opened locked - for the settings and the status board
-- Added: `BoardsSection`, `SettingsDialog`, `ColumnsDialog`, `FiltersDialog`, `Failure` (`web/src/ui/screens/topic-settings/BoardsSection.tsx:167`, `:387`, `:596`, `:826`, `:308`), the texts of the area topicconfig from `boards.title` on (`web/src/core/i18n/lazy/topicconfig.en.json:58`, `web/src/core/i18n/lazy/topicconfig.de.json:58`)
-- Added: `UNSURE`, `saveCode`, `MEANWHILE`, `putChange` (`web/src/ui/screens/topic-settings/BoardsSection.tsx:80`, `:83`, `:91`, `:103`)
-  - For: a board changed or archived meanwhile said with "Reload", and a change repeated after a lost answer said as maybe saved
+- Added: `BoardsSection`, `SettingsDialog`, `ColumnsDialog`, `FiltersDialog`, `Failure` (`web/src/ui/screens/topic-settings/BoardsSection.tsx:178`, `:402`, `:622`, `:852`, `:319`), the texts of the area topicconfig from `boards.title` on (`web/src/core/i18n/lazy/topicconfig.en.json:58`, `web/src/core/i18n/lazy/topicconfig.de.json:58`)
+- Added: `UNSURE`, `ADDED_UNSURE`, `sameSettings`, `saveCode`, `MEANWHILE`, `mayHaveArrived`, `putChange` (`web/src/ui/screens/topic-settings/BoardsSection.tsx:83`, `:87`, `:89`, `:93`, `:101`, `:109`, `:114`)
+  - For: a board changed or archived meanwhile said with "Reload", a change repeated after a lost answer said as maybe saved, and a new board saved again with settings its unanswered `PUT`s did not send said as maybe not holding them
 - Added: `HubBoard`, `hubBoards` and the test "the boards of a topic" (`web/e2e/topic-settings.spec.ts:215`, `:225`, `:231`), the design acceptance `docs/platform/design-acceptance/WM-19d/`
   - For: the hub's stored board read back after each write of the flow, and another writer's change of a board
 

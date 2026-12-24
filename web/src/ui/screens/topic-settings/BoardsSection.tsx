@@ -12,10 +12,13 @@
 // (`version_conflict`, `conflict` `archived`): the dialog says so, saves nothing and reads the board again on request.
 // A change repeated after its first `PUT` got no answer names the version read before as well; the hub's refusal then
 // cannot tell the dialog's own first change from another writer's, so the dialog says that the earlier save may have
-// arrived (`UNSURE`), never that nothing was saved.
+// arrived (`UNSURE`), never that nothing was saved. When the settings of a stored board are saved and its name is not,
+// the dialog says so and closes, as the columns' dialog does; a new board saved again after a lost answer with other
+// settings than the hub may hold is said as such (`ADDED_UNSURE`), never as added.
 //
 // Not offered here, and said where it matters: the archive and restore of a board and the change of a Scrum board to
-// Kanban (hub-call inventory `V31`, `V40`), which stay with the agent tool (`agent-platform boards`).
+// Kanban (hub-call inventory `V31`, `V40`), which stay with the agent tool (`board archive`, `board unarchive`,
+// `board save --mode`).
 import { useMemo, useRef, useState } from 'react';
 import { uuid7 } from '../../../core/encoding/ids';
 import { HubError } from '../../../core/net/signedFetch';
@@ -79,6 +82,13 @@ const ARCHIVED = 'board_archived';
  *  its version: the earlier one may have arrived, or another writer changed the board; the dialog cannot tell which. */
 const UNSURE = 'version_conflict_unsure';
 
+/** A new board saved again after a lost answer with other settings than the unanswered `PUT`s sent: the hub holds the
+ *  board with the settings of one of them, which version 0 can no longer change, so the dialog says so. */
+const ADDED_UNSURE = 'board_added_unsure';
+
+const sameSettings = (a: BoardSettings, b: BoardSettings): boolean =>
+  a.mode === b.mode && a.swimlane === b.swimlane && a.unit === b.unit;
+
 /** The code of a failed save: a board archived meanwhile by its own code, else as WM-19a's pages say it. */
 function saveCode(error: unknown): string {
   if (error instanceof HubError && error.code === 'conflict' && isRecord(error.detail)) {
@@ -92,10 +102,11 @@ const MEANWHILE: ReadonlyMap<string, string> = new Map([
   [CONFLICT, 'topicconfig.boards.conflict'],
   [UNSURE, 'topicconfig.boards.conflict-unsure'],
   [ARCHIVED, 'topicconfig.boards.archived-meanwhile'],
+  [ADDED_UNSURE, 'topicconfig.boards.added-unsure'],
 ]);
 
 /** Whether a failed request may have arrived: no refusal of the hub (a 4xx) came back for it. */
-const unanswered = (error: unknown): boolean =>
+const mayHaveArrived = (error: unknown): boolean =>
   !(error instanceof HubError && error.status >= 400 && error.status < 500);
 
 /** Sends the `PUT` of a stored board's change for a dialog; `sent` remembers an earlier one of the dialog without an
@@ -105,7 +116,7 @@ async function putChange(sent: { current: boolean }, put: () => Promise<unknown>
   try {
     await put();
   } catch (error) {
-    if (unanswered(error)) sent.current = true;
+    if (mayHaveArrived(error)) sent.current = true;
     if (repeat && writeCode(error) === CONFLICT) throw new SendError(UNSURE);
     throw error;
   }
@@ -349,6 +360,7 @@ function Choice<T extends string>({
   value,
   words,
   disabled,
+  locked,
   onChange,
   testId,
 }: {
@@ -358,6 +370,8 @@ function Choice<T extends string>({
   readonly value: T;
   readonly words: (value: T) => string;
   readonly disabled: (value: T) => boolean;
+  /** No change while a save runs. */
+  readonly locked: boolean;
   readonly onChange: (value: T) => void;
   readonly testId: string;
 }) {
@@ -370,6 +384,7 @@ function Choice<T extends string>({
         id={id}
         className={INPUT}
         value={value}
+        disabled={locked}
         onChange={(event) => onChange(event.target.value as T)}
         data-testid={testId}
       >
@@ -395,17 +410,19 @@ function SettingsDialog({
 }: DialogProps & { readonly topic: string; readonly board: Board | null; readonly keys: readonly string[] }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
+  const reason = useReason();
   const scope = useStore((state) => state.events[org], app.store);
   const held = board === null ? ({ kind: 'none' } as const) : boardProfile(scope, board.id);
   const [name, setName] = useState(held.kind === 'set' ? held.profile.name : '');
   const [mode, setMode] = useState(board?.mode ?? 'kanban');
   const [swimlane, setSwimlane] = useState(board?.swimlane ?? 'none');
   const [unit, setUnit] = useState(board?.estimateUnit ?? 'tasks');
-  // a new board takes its ID once, so a repeated save after a lost answer is the same board; each step that succeeded
-  // in this dialog is not sent again by a repeat (`done`): the hub's row would be refused at the version read before,
-  // and the name would be sealed twice
+  // a new board takes its ID once, so a repeated save after a lost answer is the same board; its name, once sealed in
+  // this dialog, is not sealed again by a repeat (`named`)
   const [id] = useState(() => board?.id ?? uuid7());
-  const done = useRef({ name: '', row: false, sent: false });
+  const named = useRef('');
+  // the settings of each `PUT` of a new board that got no answer: the hub may hold any of them
+  const unanswered = useRef<BoardSettings[]>([]);
   // a change of a stored board whose `PUT` got no answer (`putChange`)
   const lost = useRef(false);
   const [problem, setProblem] = useState(false);
@@ -425,43 +442,49 @@ function SettingsDialog({
     const settings: BoardSettings = { mode, swimlane, unit };
     const before = held.kind === 'set' ? held.profile.name : null;
     const writeName = async () => {
-      if (typed === null || typed === before || typed === done.current.name || held.kind === 'locked') return;
+      if (typed === null || typed === before || typed === named.current || held.kind === 'locked') return;
       await writeBoardProfile(app.tasks, org, id, (newest) => ({
         name: typed,
         columns: newest?.columns ?? new Map(),
         quickFilters: newest?.quickFilters ?? [],
       }));
-      done.current.name = typed;
+      named.current = typed;
+    };
+    // a board without a readable name (none yet, or locked) is named by no stand-in text in the notice
+    const label = typed ?? before;
+    const done = (added: boolean) => {
+      if (label === null) onSaved('done', t('topicconfig.boards.saved-plain'));
+      else onSaved('done', t(added ? 'topicconfig.boards.added' : 'topicconfig.boards.saved', { name: label }));
     };
     try {
       if (board === null) {
         // the name first: the hub's row of a new board is never there without its sealed name (06-web.md §12.1f)
         await writeName();
-        if (!done.current.row) {
-          const repeat = done.current.sent;
-          try {
-            await putBoard(app.tasks, org, id, newBoardBody(topic, settings, keys));
-          } catch (error) {
-            done.current.sent = true;
-            // a repeat after a lost answer: the hub holds this dialog's board under its own ID already (version 0 no
-            // longer fits it; no other writer knows the ID)
-            if (!(repeat && writeCode(error) === CONFLICT)) throw error;
-          }
-          done.current.row = true;
+        try {
+          await putBoard(app.tasks, org, id, newBoardBody(topic, settings, keys));
+        } catch (error) {
+          const earlier = unanswered.current;
+          if (mayHaveArrived(error)) unanswered.current = [...earlier, settings];
+          // a repeat after a lost answer: the hub holds this dialog's board under its own ID already (version 0 no
+          // longer fits it; no other writer knows the ID), with the settings of one of the unanswered `PUT`s
+          if (earlier.length === 0 || writeCode(error) !== CONFLICT) throw error;
+          if (!earlier.every((item) => sameSettings(item, settings))) throw new SendError(ADDED_UNSURE);
         }
-      } else {
-        const changed = board.mode !== mode || board.swimlane !== swimlane || board.estimateUnit !== unit;
-        if (changed && !done.current.row) {
-          await putChange(lost, () => putBoard(app.tasks, org, id, settingsBody(board, settings)));
-          done.current.row = true;
-        }
-        await writeName();
+        done(true);
+        return;
       }
-      // a board without a readable name (none yet, or locked) is named by no stand-in text in the notice
-      const label = typed ?? before;
-      if (label === null) onSaved('done', t('topicconfig.boards.saved-plain'));
-      else
-        onSaved('done', t(board === null ? 'topicconfig.boards.added' : 'topicconfig.boards.saved', { name: label }));
+      const changed = board.mode !== mode || board.swimlane !== swimlane || board.estimateUnit !== unit;
+      if (changed) await putChange(lost, () => putBoard(app.tasks, org, id, settingsBody(board, settings)));
+      try {
+        await writeName();
+      } catch (error) {
+        if (!changed) throw error;
+        // the settings are stored: the failure of the name says so, as the columns' dialog does, and the section is
+        // read again, so no later save of this dialog sends the version it read before
+        onSaved('failed', t('topicconfig.boards.name-failed', { reason: reason(writeCode(error)) }));
+        return;
+      }
+      done(false);
     } catch (error) {
       setFailure(saveCode(error));
       setBusy(false);
@@ -513,6 +536,7 @@ function SettingsDialog({
           words={(item) => t(`topicconfig.boards.mode.${item}`)}
           // a Scrum board becomes Kanban only through the agent tool: the change settles its sprints (`V40`)
           disabled={(item) => board?.mode === 'scrum' && item === 'kanban'}
+          locked={busy}
           onChange={setMode}
           testId="topicconfig.board.mode"
         />
@@ -528,6 +552,7 @@ function SettingsDialog({
           value={swimlane}
           words={(item) => t(`topicconfig.boards.swimlane.${item}`)}
           disabled={() => false}
+          locked={busy}
           onChange={setSwimlane}
           testId="topicconfig.board.swimlane"
         />
@@ -538,6 +563,7 @@ function SettingsDialog({
           value={unit}
           words={(item) => t(`topicconfig.boards.unit.${item}`)}
           disabled={() => false}
+          locked={busy}
           onChange={setUnit}
           testId="topicconfig.board.unit"
         />
