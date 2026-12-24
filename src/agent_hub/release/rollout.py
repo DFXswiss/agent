@@ -12,15 +12,21 @@ row locked, then done, and writes nothing.
 **Two release requests.** A newer request takes the pause of an older one over (the time stays, the request and the
 reason become its own), never that of a person. From then on the older one's `reopen` leaves the device closed and the
 newer one's opens it, so a rollout that ended early leaves no device closed behind the next one. Which request is newer
-is the time its text was issued (`hub.release_request.issued`), where the hub holds both; else the one that calls
-`pause` last. So a late repeat of the older request does not take the pause back.
+is the time its text was issued (`hub.release_request.issued`). Where that proves no order - the hub does not hold both
+requests, or both were issued at the same time - `pause` refuses and the device stays closed for the request it names:
+the order of the calls proves nothing, a late repeat of the older request would take the pause back and its `reopen`
+would open the device in the middle of the newer rollout. An operator then opens the device, or the request that holds
+it does.
 
 **Audit.** Each change writes `device.pause` or `device.resume` with the actor `hub` (the platform, never a person) and
 the release request and commit in its detail.
 
 **The release a device runs.** The runner names the commit of its release directory on every connection
 (`agent_hub.device.runner_version`); `runs` proves it only for a device that is online now, whose stored commit is
-therefore that of the runner connected now.
+therefore that of the runner connected now. Online is a heartbeat within the online window, so a runner that vanished
+without closing its connection counts until the window ends, and at an unchanged commit a runner that has not restarted
+yet looks like one that has. `runs` and `devices` therefore name the time the newest connection began
+(`hub.device_presence.connected_at`): a caller that restarted the runner compares it with the time of the restart.
 
 **The platform's own runner devices only.** A device of the kind `org` belongs to an organization and installs its
 releases by itself: `pause`, `reopen` and `runs` refuse it (`FOREIGN`) and `devices` leaves it out, so a rollout of the
@@ -48,7 +54,7 @@ Connection = psycopg.Connection[Any]
 
 @dataclass(frozen=True)
 class Outcome:
-    """What a command found or did: `done` (exit 0), and one sentence without an ID, address or host name."""
+    """What a command found or did: `done` (exit 0), and one line without an ID, address or host name."""
 
     done: bool
     text: str
@@ -56,6 +62,11 @@ class Outcome:
 
 UNKNOWN = Outcome(False, "The hub knows no such runner device.")
 FOREIGN = Outcome(False, "The device belongs to an organization, so no rollout of the platform touches it.")
+UNPROVEN = Outcome(
+    False,
+    "Another release request closed the device and the hub cannot prove which of the two is newer, so it stays closed"
+    " for that one.",
+)
 PLATFORM = "platform"
 """The kind of the platform's own devices, the only ones a rollout touches (module docstring)."""
 
@@ -97,20 +108,23 @@ def _locked(connection: Connection, device: UUID) -> tuple[datetime | None, str 
     return row[0], row[1]
 
 
-def _older(connection: Connection, request: str, holder: str) -> bool:
-    """The hub holds both release requests and `request` was issued before `holder` (module docstring, "Two release
-    requests"). A release request is one row per release, so the table is small."""
+def _newer(connection: Connection, request: str, holder: str) -> bool | None:
+    """Whether `request` was issued after `holder`; None when the hub cannot prove the order (module docstring, "Two
+    release requests"). A release request is one row per release, so the table is small."""
     rows = connection.execute(
         "SELECT request_id, max(issued) FROM hub.release_request WHERE request_id = ANY(%s) GROUP BY request_id",
         ([request, holder],),
     ).fetchall()
     issued = {str(row[0]): row[1] for row in rows}
-    return request in issued and holder in issued and bool(issued[request] < issued[holder])
+    if request not in issued or holder not in issued or issued[request] == issued[holder]:
+        return None
+    return bool(issued[request] > issued[holder])
 
 
 def pause(connection: Connection, device: UUID, commit: str, request: str, now: datetime) -> Outcome:
-    """Close the device for `request` (module docstring). Done whenever the device is closed afterwards; the pause of an
-    older request is taken over, one of a person or of a newer request is left as it is."""
+    """Close the device for `request` (module docstring). The pause of an older request is taken over; one of a person
+    or of a newer request is left as it is, which is done as well; one of a request whose order to this one the hub
+    cannot prove is left as it is and refused (`UNPROVEN`)."""
     found = _locked(connection, device)
     if isinstance(found, Outcome):
         return found
@@ -118,7 +132,10 @@ def pause(connection: Connection, device: UUID, commit: str, request: str, now: 
     if since is not None:
         if release == request:
             return Outcome(True, "The device is closed for this release already.")
-        if release is None or _older(connection, request, release):
+        newer = None if release is None else _newer(connection, request, release)
+        if release is not None and newer is None:
+            return UNPROVEN
+        if not newer:
             by = "a platform operator" if release is None else "a newer release request"
             return Outcome(True, f"The device was closed by {by} before and stays so after this release.")
     connection.execute(
@@ -156,32 +173,33 @@ ONLINE = "coalesce(p.disconnected_at IS NULL AND p.last_heartbeat_at > %s, false
 
 
 def runs(connection: Connection, device: UUID, commit: str, now: datetime, online_seconds: int) -> Outcome:
-    """Whether the runner connected now runs exactly `commit` (module docstring)."""
+    """Whether the runner connected now runs exactly `commit`, and since when it is connected (module docstring)."""
     row = connection.execute(
-        f"SELECT {ONLINE}, d.runner_commit, d.kind FROM hub.device d"
+        f"SELECT {ONLINE}, d.runner_commit, d.kind, p.connected_at FROM hub.device d"
         " LEFT JOIN hub.device_presence p ON p.device_id = d.id WHERE d.id = %s AND d.state <> 'removed'",
         (online_after(now, online_seconds), device),
     ).fetchone()
     refused = _refused(connection, device, None if row is None else row[2])
     if refused is not None or row is None:
         return refused or UNKNOWN
-    online, running, _kind = row
+    online, running, _kind, connected = row
     if not online:
         return Outcome(False, "The device is not connected to the hub.")
+    since = f"Connected since {format_time(connected)}."
     if running is None:
-        return Outcome(False, "The runner of the device names no release commit.")
+        return Outcome(False, f"The runner of the device names no release commit. {since}")
     if running != commit:
-        return Outcome(False, f"The device runs the release {running[:12]}.")
-    return Outcome(True, "The device is connected and runs this release.")
+        return Outcome(False, f"The device runs the release {running[:12]}. {since}")
+    return Outcome(True, f"The device is connected and runs this release. {since}")
 
 
 def devices(connection: Connection, now: datetime, online_seconds: int) -> list[dict[str, Any]]:
     """Every runner device of the platform (never an organization's) that is not removed, newest enrolment first (at
-    most `DEVICES_MAX`): its ID, kind and state,
-    whether it is online, the release commit its runner named (null: none) and its `pause` as the platform overview
-    shows it."""
+    most `DEVICES_MAX`): its ID, kind and state, whether it is online, when its newest connection began, ended or not
+    (null: it never connected), the release commit its runner named (null: none) and its `pause` as the platform
+    overview shows it."""
     rows = connection.execute(
-        f"SELECT d.id::text, d.kind, d.state, {ONLINE}, d.runner_commit, d.placement_paused_at,"
+        f"SELECT d.id::text, d.kind, d.state, {ONLINE}, p.connected_at, d.runner_commit, d.placement_paused_at,"
         " d.placement_paused_by, d.placement_pause_reason, d.placement_paused_release"
         " FROM hub.device d LEFT JOIN hub.device_presence p ON p.device_id = d.id"
         " WHERE d.state <> 'removed' AND d.kind = %s AND NOT (d.id = ANY(%s::uuid[]))"
@@ -194,8 +212,9 @@ def devices(connection: Connection, now: datetime, online_seconds: int) -> list[
             "kind": row[1],
             "state": row[2],
             "online": row[3],
-            "runner_commit": row[4],
-            "pause": pause_json(*row[5:]),
+            "connected_at": None if row[4] is None else format_time(row[4]),
+            "runner_commit": row[5],
+            "pause": pause_json(*row[6:]),
         }
         for row in rows
     ]
