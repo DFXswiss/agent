@@ -2782,12 +2782,12 @@ def test_delete_kas_removes_only_the_record_it_read_and_never_one_a_takeover_hol
 
     def then_written(account: Any, org: str, record: object) -> Any:
         held = read(account, org, record)
-        if meanwhile and meanwhile[0] == "stored":
-            store(carol, "KASCANARY-other")  # the next version of the same record
-        if meanwhile and meanwhile[0] == "anew":
-            hub.org_record = None
-            store(carol, "KASCANARY-other")  # a new record, version 1
-        meanwhile.clear()
+        # taken first: the store below reads the reservation through this double as well (`_kept`)
+        case = meanwhile.pop() if meanwhile else None
+        if case == "anew":
+            hub.org_record = None  # then a new record, version 1
+        if case is not None:
+            store(carol, "KASCANARY-other")  # the next version of the same record, or the new one
         return held
 
     monkeypatch.setattr(orgkas, "_held_by_run", then_written)
