@@ -138,7 +138,25 @@ def comparison(files: Sequence[str], root: Path = REPO_ROOT) -> dict[str, str]:
     }
 
 
-def unmeasured(cover: str, measured: Iterable[str]) -> list[str]:
+def plan_comparison(given: str, root: Path = REPO_ROOT) -> int:
+    """Print the outputs of the storage comparison `given` names; 1 for blanks alone or a name that is no test file."""
+    files = list(dict.fromkeys(given.split()))
+    if not files:
+        sys.stderr.write("the storage comparison names no test file, only blanks; leave it empty for the whole suite\n")
+        return 1
+    tests = affected_tests.TESTS
+    known = {f"{tests}/{name}" for name in affected_tests._test_files(root, [tests])}
+    unknown = [name for name in files if name not in known]
+    for name in unknown:
+        sys.stderr.write(f"{name!r}: no test file of {tests}\n")
+    if unknown:
+        return 1
+    for name, value in comparison(files, root).items():
+        print(f"{name}={value}")
+    return 0
+
+
+def unmeasured(cover: str,measured: Iterable[str]) -> list[str]:
     """The changed modules of `cover` (the `--include` patterns `outputs` writes, `*/<path>`) that no file of the
     coverage data `measured` is (module docstring); none for the whole gate (`""`) or nothing to gate (`none`)."""
     if cover in ("", "none"):
@@ -168,22 +186,8 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
     if args != ["platform"]:
         sys.stderr.write("usage: ci_plan.py platform|measured\n")
         return 2
-    given = env.get("STORAGE_COMPARISON", "")
-    compared = list(dict.fromkeys(given.split()))
-    if given and not compared:
-        sys.stderr.write("the storage comparison names no test file, only blanks; leave it empty for the whole suite\n")
-        return 1
-    if compared:
-        tests = affected_tests.TESTS
-        known = {f"{tests}/{name}" for name in affected_tests._test_files(root, [tests])}
-        unknown = [name for name in compared if name not in known]
-        for name in unknown:
-            sys.stderr.write(f"{name!r}: no test file of {tests}\n")
-        if unknown:
-            return 1
-        for name, value in comparison(compared, root).items():
-            print(f"{name}={value}")
-        return 0
+    if env.get("STORAGE_COMPARISON"):
+        return plan_comparison(env["STORAGE_COMPARISON"], root)
     paths = changed_paths(env, root)
     plan = affected_tests.plan(paths, root)
     # no file is dealt out on a guessed figure: a file without measured seconds fails the plan, naming its table

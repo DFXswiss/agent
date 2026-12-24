@@ -676,7 +676,7 @@ The runbook `docs/platform/runbooks/ci-controller.md` describes it.
     Of a file with a test marked `timing` only the tests with that mark run; its other tests run in no part.
     An input of blanks alone fails in the job `plan`.
     Each part prints the server's own time beside every slow statement of the hub (`scripts/slow_statements.py`).
-    There `under 50ms` says that the server logged no such statement.
+    There `under 50ms` says that no single entry of the server's log for it (parse, bind or execute, each logged alone) reached 50 ms; together they may have taken more, so it does not clear the server.
     `n/a` says that the two cannot be compared (a savepoint, a wait of a pipeline, a whole `executemany`), so it says nothing about the server.
     Such a run always ends red (`combine`), posts no commit status, and the release gate does not count it.
     Its red check runs stay on the commit it ran on, and auto-merge counts every check run of a head, so start it on a commit of its own that is no pull request's head.

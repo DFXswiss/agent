@@ -10,7 +10,8 @@ names every statement of 50 ms or more (`scripts/ci_postgres_observe.sql`).
 
 One line per `hub.statement` line: the hub's milliseconds, the server's for the same statement (the same text without
 its values, ended while the hub timed it), the pressure, the collector's time, the end, the owner and the text. The
-server's figure is `under 50` when its log has no such statement. It is `n/a` when the two cannot be compared:
+server's figure is `under 50` when its log has no such statement: no single entry (parse, bind or execute, each logged
+alone) took 50 ms, though together they may have taken more. It is `n/a` when the two cannot be compared:
 
 - the line names no end or no text (a hub in a process of its own, a text the hub shows only as a hash);
 - the hub counts it under a fixed name that is not the server's text (`NOT_SERVER_TEXT`: a wait of a pipeline, a
