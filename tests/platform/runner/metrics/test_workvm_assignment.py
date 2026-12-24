@@ -1,0 +1,126 @@
+"""The assignment of a work VM in its samples (contracts/changes/FLEET-ASSIGNMENT.md): its role (the scope the runner's
+own code set), its work image, whether a job runs in it now and the CI check of a CI VM - named only while the hub takes
+it (`report_vm_assignment`), so an older hub never gets the field; the check leaves with the check or the VM."""
+
+from __future__ import annotations
+
+from datetime import timedelta
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from agent_guest.schema import SchemaSet
+from agent_runner.ci.area import Check, Owner, Spec, assignment_of
+from agent_runner.metrics import outbox
+from agent_runner.metrics import vm as metrics_vm
+from agent_runner.metrics import workvm as metrics_workvm
+from agent_runner.metrics.workvm import GIB, WorkvmEntry, entries
+from agent_runner.store.migrate import migrate
+from agent_runner.workvm import work_cap
+from agent_runner.workvm.manager import CI_SCOPE, RUN_SCOPE, WorkVms
+from agent_runner.workvm.service import install
+
+from ..workvm.kit import SESSION, START, World, session
+from .test_sinks import DEVICE_ID, snapshot
+
+REPO = Path(__file__).parents[4]
+SHA = "e" * 40
+
+
+@pytest.fixture
+def world(runner_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
+    assert migrate(runner_dsn).status == "applied"
+
+    async def host_values(_tools: Any, _instances: Any) -> dict[str, Any]:
+        return {}
+
+    monkeypatch.setattr(metrics_vm, "host_values", host_values)
+    return World(dsn=runner_dsn, tmp=tmp_path)
+
+
+def test_each_work_vm_names_its_assignment_while_the_hub_takes_it(world: World) -> None:
+    async def body(vms: WorkVms) -> tuple[Any, ...]:
+        context = SimpleNamespace()
+        install(context, vms)
+        work = (await vms.request(session(), {"cpus": 1}))["workvm_id"]
+        test = (await vms.obtain(session(), scope=RUN_SCOPE, cpus=2)).id
+        check = (await vms.obtain(session(), scope=CI_SCOPE, cpus=2)).id
+        quiet = await entries(context, None, START, print)  # type: ignore[arg-type]
+        vms.deps.reports_assignment = lambda: True
+        vms.ci_checks[check] = {"check_id": "ck-0123456789ab", "check": "light", "sha": SHA}
+        named = await entries(context, None, START + timedelta(minutes=1), print)  # type: ignore[arg-type]
+        vms.ci_checks.pop(check)
+        ended = await entries(context, None, START + timedelta(minutes=2), print)  # type: ignore[arg-type]
+        return work, test, check, quiet, named, ended
+
+    work, test, check, quiet, named, ended = world.run(body)
+    assert {entry.assignment for entry in quiet} == {None}  # an older hub never gets the field
+    found = {entry.workvm_id: entry.assignment for entry in named}
+    assert {vm: (given or {}).get("role") for vm, given in found.items()} == {work: "task", test: "run", check: "ci"}
+    assert found[check] is not None
+    assert (found[check]["executing"], found[check]["ci"]) == (
+        True,
+        {"check_id": "ck-0123456789ab", "check": "light", "sha": SHA},
+    )
+    assert found[work] is not None
+    assert "ci" not in found[work]
+    assert found[work]["executing"] is False
+    after = {entry.workvm_id: entry.assignment for entry in ended}
+    assert after[check] is not None
+    assert "ci" not in after[check]
+    assert after[check]["executing"] is False
+
+
+def test_a_role_outside_the_contract_names_no_assignment() -> None:
+    row = SimpleNamespace(id="wvm-0a1b2c3d", scope="other", image="work-1")
+    vms = SimpleNamespace(executing=lambda _vm: True, ci_checks={})
+    assert metrics_workvm.assignment_of(vms, row) is None  # type: ignore[arg-type]
+    bad_image = SimpleNamespace(id="wvm-0a1b2c3d", scope="task", image="-bad image")
+    assert metrics_workvm.assignment_of(vms, bad_image) == {"role": "task", "executing": True}  # type: ignore[arg-type]
+
+
+def test_a_check_names_its_id_name_and_head_only() -> None:
+    """No repository, number, command or output leaves the device with the assignment."""
+    owner = Owner(*(["01a297b9-6b0c-7b36-b403-a67728f1f0e7"] * 4))
+    spec = Spec("light", "make secret-command", ".", 2, 600)
+    head = (
+        ("AGENT_CI_REPOSITORY", "DFXswiss/agent"),
+        ("AGENT_CI_PULL_REQUEST", "1888"),
+        ("AGENT_CI_HEAD_SHA", SHA),
+        ("AGENT_CI_BASE_REF", "develop"),
+    )
+    found = Check("ck-0123456789ab", "key", owner, spec, Path("/nowhere"), head)
+    assert assignment_of(found) == {"check_id": "ck-0123456789ab", "check": "light", "sha": SHA}
+    older = Check("ck-0123456789ac", "key", owner, spec, Path("/nowhere"))
+    assert assignment_of(older) == {"check_id": "ck-0123456789ac", "check": "light"}
+
+
+def test_the_hub_names_the_assignment_in_its_device_state() -> None:
+    assert work_cap.reports_assignment({"report_vm_assignment": True})
+    assert not work_cap.reports_assignment({"report_vm_assignment": "true"})
+    assert not work_cap.reports_assignment({})
+    assert not work_cap.reports_assignment(None)
+
+
+def test_the_assignment_matches_the_outbox_contract() -> None:
+    def entry(vm: str, given: dict[str, Any] | None) -> WorkvmEntry:
+        return WorkvmEntry(
+            vm, SESSION, "running", None, None, 2 * GIB, None, 15 * GIB, 60, None, None, assignment=given
+        )
+
+    ci = {
+        "role": "ci",
+        "executing": True,
+        "image": "work-2026.12.20",
+        "ci": {"check_id": "ck-0123456789ab", "check": "light", "sha": SHA},
+    }
+    task = {"role": "task", "executing": False}
+    samples = outbox.samples_of(
+        snapshot(workvms=(entry("wvm-0a1b2c3d", ci), entry("wvm-0a1b2c3e", task), entry("wvm-0a1b2c3f", None))),
+        DEVICE_ID,
+        [],
+    )
+    assert SchemaSet(str(REPO / "contracts")).errors("outbox/metrics.json", {"samples": samples}) == []
+    assert [sample.get("assignment") for sample in samples[-3:]] == [ci, task, None]

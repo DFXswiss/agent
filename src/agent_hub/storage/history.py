@@ -247,6 +247,16 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         ),
         "operator_sample": (Kept(DEVICE, ("device_id", "label", "bucket")),),
         "device_vm_queue": (Kept(DEVICE, ("device_id",), watched=("counts", "entries")),),
+        # FLEET-ASSIGNMENT: what a work VM carries, kept when it changes (a newer `ts` alone keeps nothing)
+        "workvm_assignment": (
+            Kept(
+                DEVICE,
+                ("vm_id", "session_id"),
+                watched=("role", "image", "executing", "check_id", "check_name", "head_sha"),
+                events="UPDATE",
+                changed=True,
+            ),
+        ),
         # the former device settings the hub decides (ADR-820, 20261221211500_device_decision): every value kept
         # updates only: the writer deletes no row, and the restore's replacement of the seeded defaults keeps nothing
         "device_decision": (Kept(DEVICE, ("id",), watched=("value",), events="UPDATE"),),

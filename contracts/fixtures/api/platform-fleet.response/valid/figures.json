@@ -259,6 +259,7 @@
     "cpus_devices": 1,
     "memory_total_mib": null,
     "memory_devices": 0,
+    "pool_ready": 0,
     "disk_total_bytes": 8000,
     "disk_free_bytes": 6000,
     "disk_devices": 1
