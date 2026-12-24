@@ -33,7 +33,6 @@ import { Overview, OVERVIEW_LIMIT, OverviewList } from '../../calm/Overview';
 import { Page, PageHead } from '../../calm/Page';
 import { ReadState, StaleFailure } from '../../calm/ReadState';
 import { useI18n } from '../../i18n';
-import { useReason } from '../../settings/sections/github/reason';
 import { useAppEnv } from '../../shell/context';
 import { topicPath } from '../../work/topicViews';
 import { PRIMARY } from '../task/look';
@@ -50,6 +49,7 @@ import {
   ruleItems,
   ruleKey,
   RuleRow,
+  useHandOnFocus,
 } from './parts';
 import { useRuleWords } from './words';
 import '../../../core/i18n/lazy/automation';
@@ -61,7 +61,6 @@ export const topicAllPath = (org: string, topic: string) => `${topicPath(org, to
 function useRuleList(org: string, topic: string | undefined, full: boolean) {
   const { app } = useAppEnv();
   const { t } = useI18n();
-  const reason = useReason();
   const page = useRulesRead(org, topic, full);
   const readable = page.scope === 'readable';
   // the writes of the list: each reads the rules and the names of their topics again (06-web.md section 12.2a)
@@ -83,8 +82,8 @@ function useRuleList(org: string, topic: string | undefined, full: boolean) {
   const profiles = useRuleProfiles(org, rules);
   const items = useMemo(() => ruleItems(org, rules, profiles, words, t), [org, rules, profiles, words, t]);
   const [notice, setNotice] = useState<Notice | null>(null);
-  const say = (tone: Notice['tone'], text: string) =>
-    setNotice((before) => ({ tone, text, seq: (before?.seq ?? 0) + 1 }));
+  const say = (tone: Notice['tone'], text: string, focus = false) =>
+    setNotice((before) => ({ tone, text, focus, seq: (before?.seq ?? 0) + 1 }));
   const live = page.read.value?.live ?? [];
   // the hub's state of the organization's bounds (`full`, `full_reason`), never a count of the rows or the figures this
   // page holds: a topic's list and figures are its own, the bounds the organization's, and a hub that names none
@@ -102,9 +101,14 @@ function useRuleList(org: string, topic: string | undefined, full: boolean) {
     permittedNow.current = permitted;
   });
   // the ready rules are read when the person asks for a new rule; an answer after the dialog was given up, after the
-  // page went away, or once a new rule is no longer permitted (the organization is full, the right was lost) is dropped
+  // page went away, or once a new rule is no longer permitted (the organization is full, the right was lost) is dropped.
+  // What the read found when it opened no dialog - it failed, or the catalog holds no ready rule - is the catalog's own
+  // state, said by the calm read state with "Reload" (a failure) and gone with the next read, never a notice that stays
   const [opening, setOpening] = useState(false);
   const [templates, setTemplates] = useState<readonly Template[] | null>(null);
+  const [catalog, setCatalog] = useState<null | { readonly kind: 'empty' } | { readonly kind: 'failed'; code: string }>(
+    null,
+  );
   const asked = useRef(0);
   useEffect(
     () => () => {
@@ -117,22 +121,36 @@ function useRuleList(org: string, topic: string | undefined, full: boolean) {
     asked.current += 1;
     const mine = asked.current;
     setOpening(true);
+    setCatalog(null);
     readTemplates(app.tasks, org).then(
       (found) => {
         if (asked.current !== mine) return;
         setOpening(false);
         if (!permittedNow.current) return;
-        if (found.length === 0) say('failed', t('automation.new.no-templates'));
+        if (found.length === 0) setCatalog({ kind: 'empty' });
         else setTemplates(found);
       },
       (error: unknown) => {
         if (asked.current !== mine) return;
         setOpening(false);
         if (!permittedNow.current) return;
-        say('failed', t('automation.new.catalog-failed', { reason: reason(requestErrorCode(error)) }));
+        setCatalog({ kind: 'failed', code: requestErrorCode(error) });
       },
     );
   };
+  // the catalog's state is said only while a new rule is permitted: it reports nothing once the button is gone
+  const catalogLine = !permitted ? null : catalog?.kind === 'failed' ? (
+    <ReadState
+      read={{ answer: true, error: catalog.code, reload: openNew }}
+      failed="automation.new.catalog-failed"
+      loading="automation.new.opening"
+      testId="automation.new.catalog"
+    />
+  ) : catalog?.kind === 'empty' ? (
+    <p role="status" className="text-sm text-theme-text-body" data-testid="automation.new.catalog.empty">
+      {t('automation.new.no-templates')}
+    </p>
+  ) : null;
   const dialog =
     templates === null ? null : (
       <NewRuleDialog
@@ -141,31 +159,64 @@ function useRuleList(org: string, topic: string | undefined, full: boolean) {
         templates={templates}
         words={words}
         permitted={permitted}
+        access={page.admin && readable}
         onClose={(wrote) => {
           setTemplates(null);
           if (wrote) readAgain();
         }}
         onSaved={(label) => {
           setTemplates(null);
-          say('done', t('automation.new.saved', { name: label }));
+          // the focus goes back to "New rule", which the read after the save removes when the organization is full
+          // then: the notice takes the focus where it fell to the page's body (`NoticeLine`)
+          say('done', t('automation.new.saved', { name: label }), true);
           readAgain();
         }}
       />
     );
-  const newButton = permitted ? (
+  const newButton = permitted ? <NewRuleButton opening={opening} held={held} onOpen={openNew} /> : undefined;
+  // the list counts as read once the rules and the names of their topics answered (the names may have failed: then said)
+  const read = page.read.status === 'ready' && (names.read.status === 'ready' || names.read.status === 'error');
+  return {
+    page,
+    names,
+    read,
+    readable,
+    items,
+    more,
+    notice,
+    catalogLine,
+    dialog,
+    newButton,
+    live,
+    full: full_,
+    fullReason,
+  };
+}
+
+/** "New rule": it waits while the list is read again, and hands the focus on when it goes (`useHandOnFocus`). */
+function NewRuleButton({
+  opening,
+  held,
+  onOpen,
+}: {
+  readonly opening: boolean;
+  readonly held: boolean;
+  readonly onOpen: () => void;
+}) {
+  const { t } = useI18n();
+  const ref = useHandOnFocus<HTMLButtonElement>();
+  return (
     <button
+      ref={ref}
       type="button"
       className={PRIMARY}
-      onClick={openNew}
+      onClick={onOpen}
       aria-disabled={opening || held}
       data-testid="automation.new.open"
     >
       {t(opening ? 'automation.new.opening' : 'automation.new.open')}
     </button>
-  ) : undefined;
-  // the list counts as read once the rules and the names of their topics answered (the names may have failed: then said)
-  const read = page.read.status === 'ready' && (names.read.status === 'ready' || names.read.status === 'error');
-  return { page, names, read, readable, items, more, notice, dialog, newButton, live, full: full_, fullReason };
+  );
 }
 
 /** The sentence of a full organization, one true one per bound the hub names (`full_reason`): archiving a rule frees a
@@ -191,7 +242,11 @@ function Landing({
   readonly testId: string;
 }) {
   const { t, locale } = useI18n();
-  const { page, names, read, items, notice, dialog, newButton, full, fullReason } = useRuleList(org, topic, false);
+  const { page, names, read, items, notice, catalogLine, dialog, newButton, full, fullReason } = useRuleList(
+    org,
+    topic,
+    false,
+  );
   const value = page.read.value;
   // the figures are the hub's of the list's scope (ADR-906 invariant 7), shown as given; a hub that names none shows none
   const figures = value?.figures ?? null;
@@ -226,6 +281,7 @@ function Landing({
           />
           <NamesFailure read={names.read} reload={names.reload} />
           <NoticeLine notice={notice} testId={`${testId}.notice`} settled={page.read.status !== 'loading'} />
+          {catalogLine}
           <section className={SECTION} aria-labelledby={`${testId}-rules`} data-testid={`${testId}.rules`}>
             <h2 id={`${testId}-rules`} className={SECTION_TITLE}>
               {t('automation.rules.title')}

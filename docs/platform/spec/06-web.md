@@ -5714,6 +5714,9 @@ a condition `web/src/core/work/rule-text.ts`.
   room for the rule just saved); a catalog that answers once a new rule is no longer permitted - the organization is
   full, the reader lost the right - opens nothing, and a dialog not submitted yet closes then, while a submitted one
   stays, so a creation that may be stored is recovered as below.
+  A catalog that could not be read is said by the calm read state with its reason and "Reload", which reads it again,
+  and a catalog without a ready rule in one line; both go with the next read of the catalog, so no failure stays once a
+  read opened the dialog.
   A row is the rule's sealed name (`rule.profile`), "Rule without a name" or "Name not readable here", as the link to the
   rule's page, with what it applies to and its state.
   The way to the full list, which also lists the archived rules, page by page ("Load more"), with a search over the
@@ -5809,11 +5812,17 @@ a condition `web/src/core/work/rule-text.ts`.
   As on the pages of §12.1c: what an action did is said in a line above the facts, which takes the focus only where the
   focus fell to the page's body until the read after the action answered; every action of the rule, its name too, waits
   from a write until that read, and an open dialog closes when the rule is held or no longer editable.
+  The notice of a new rule takes the focus the same way, since the read after the save removes "New rule" when the
+  organization is full then; a control that goes while it has the focus - "New rule", the rule's actions, the choice
+  of the workgroup - hands it on to the page's heading, after a notice that takes it for its action.
 - **The switch** (invariants 10 and 11).
   Off, and on a hub from before it, no page or view is offered, their addresses are the not-found page and nothing of
   them is read; a reader whose verified log gives no right on the organization's scope is told that the configuration
   is open to members only, and nothing is read - also not the runs of a workgroup such a reader reads through a support
   release, and no workgroup is offered.
+  A reader who loses the scope after a read is told the same and keeps nothing of it: no row, no further page, no run
+  and no sealed name in a heading; a submitted "New rule" dialog stays as it was submitted and sends nothing - no
+  creation, no read of the stored rule, no name - while the reader lacks the scope or the admin right.
 
 ### 12.2 Performance budget
 

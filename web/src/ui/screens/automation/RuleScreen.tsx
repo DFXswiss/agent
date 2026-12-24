@@ -49,7 +49,7 @@ import { useOrgView } from '../tasks/hooks';
 import { type ConfigPage, readView, useConfigPage } from '../work-config/hooks';
 import { INPUT, type Notice, NoticeLine, NotOpen, SECTION, SECTION_TITLE } from '../work-config/parts';
 import { usePageNames, useReadableWorkgroups, useRuleProfiles, useRuns } from './hooks';
-import { automationPath, NamesFailure, ProfileDialog, rulePath, runsPath } from './parts';
+import { automationPath, HandsOnFocus, NamesFailure, ProfileDialog, rulePath, runsPath, useHandOnFocus } from './parts';
 import { outcomeWord, ruleLabel, stateWord, useRuleWords } from './words';
 import '../../../core/i18n/lazy/automation';
 
@@ -163,14 +163,32 @@ function WorkgroupChoice({
   readonly onChoose: (wg: string) => void;
   readonly testId: string;
 }) {
+  if (wgs.length < 2) return null;
+  return <WorkgroupSelect org={org} wg={wg} wgs={wgs} onChoose={onChoose} testId={testId} />;
+}
+
+/** The choice itself: it hands the focus on when it goes - the reader reads one workgroup or none any more. */
+function WorkgroupSelect({
+  org,
+  wg,
+  wgs,
+  onChoose,
+  testId,
+}: {
+  readonly org: string;
+  readonly wg: string;
+  readonly wgs: readonly string[];
+  readonly onChoose: (wg: string) => void;
+  readonly testId: string;
+}) {
   const { t } = useI18n();
   const { state } = useOrgView(org);
   const words = useRuleWords(org);
-  if (wgs.length < 2) return null;
+  const ref = useHandOnFocus<HTMLLabelElement>();
   // a reader of workgroups has the organization's verified log: its state names them as the start page's composer does
   const name = (wg: string) => workgroupLabel(t, words.directory, state!, wg);
   return (
-    <label className="flex min-w-0 flex-col gap-1 text-sm text-theme-text md:max-w-sm">
+    <label ref={ref} className="flex min-w-0 flex-col gap-1 text-sm text-theme-text md:max-w-sm">
       {t('automation.runs.workgroup')}
       <select className={INPUT} value={wg} onChange={(event) => onChoose(event.target.value)} data-testid={testId}>
         {wgs.map((id) => (
@@ -437,30 +455,33 @@ function RuleBody({ org, rule }: { readonly org: string; readonly rule: string }
   // whole, which without the version of a rule could undo another admin's save, so it follows with that version (#2277)
   const tools =
     editable && value !== null ? (
-      <ActionGroup
-        more={[
-          {
-            id: 'rename',
-            label: t('automation.rule.rename'),
-            disabled: held,
-            onSelect: () => setDialog('profile'),
-            testId: 'automation.rule.rename',
-          },
-        ]}
-        destructive={[
-          {
-            id: 'archive',
-            label: t('automation.rule.archive'),
-            disabled: held,
-            onSelect: () => setDialog('archive'),
-            testId: 'automation.rule.archive',
-          },
-        ]}
-        label={t('automation.rule.more')}
-        testId="automation.rule.tools"
-        // on a phone the head's actions stand at the page's left edge: the menu opens from their start there
-        flipStart
-      />
+      // the actions go once the rule is archived or no longer editable: a focus in them is handed on (`HandsOnFocus`)
+      <HandsOnFocus>
+        <ActionGroup
+          more={[
+            {
+              id: 'rename',
+              label: t('automation.rule.rename'),
+              disabled: held,
+              onSelect: () => setDialog('profile'),
+              testId: 'automation.rule.rename',
+            },
+          ]}
+          destructive={[
+            {
+              id: 'archive',
+              label: t('automation.rule.archive'),
+              disabled: held,
+              onSelect: () => setDialog('archive'),
+              testId: 'automation.rule.archive',
+            },
+          ]}
+          label={t('automation.rule.more')}
+          testId="automation.rule.tools"
+          // on a phone the head's actions stand at the page's left edge: the menu opens from their start there
+          flipStart
+        />
+      </HandsOnFocus>
     ) : undefined;
   return (
     <Page

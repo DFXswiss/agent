@@ -3421,13 +3421,26 @@ of work management").
       A catalog that answers once a new rule is no longer permitted (the organization is full, the reader lost the
       right) opens nothing, and a dialog not submitted yet closes then; a submitted one stays, so a creation that may be
       stored is recovered as before.
+      A catalog that could not be read is the calm read state with "Reload", and one without a ready rule a line of its
+      own; both go with the next read of the catalog, never a notice that stays after a read opened the dialog.
+  16. **A lost scope leaves nothing behind** (invariant 16, 06-web.md §12.1g "The switch"): a reader who loses the
+      organization's scope after a read is told that the configuration is not open, and no row, further page, run or
+      sealed name in a heading stays; a submitted "New rule" dialog stays as submitted and sends nothing while the reader
+      lacks the scope or the admin right.
+  17. **No focus falls to the body** (06-web.md §12.1g "Focus and announcements"): the notice of a new rule takes the
+      focus where "New rule" went with it, as the archive's does; a control that goes while it has the focus - "New
+      rule", the rule's actions, the choice of the workgroup - hands it on to the page's heading (`useHandOnFocus`).
 - *The switch* (invariants 10 and 11).
   Off, and on a hub from before it, the entry and the view are not offered, every address is the not-found page and
   nothing is read; a reader without the organization's scope is told that the configuration is open to members only and
   reads nothing (invariant 16).
-  It reuses WM-19a's parts unchanged (`useConfigPage`, the notice line, the hold until the re-read); the one shared
-  component that changes is the action group, by an opt-in of its own (`flipStart`: the menu opens from the group's
-  start where from its end it would leave the viewport, as the rule's head on a phone), which no other page takes.
+  It reuses WM-19a's parts (the notice line, the hold until the re-read) and changes one of them on purpose:
+  `useConfigPage` no longer gives the answer of a read while the reader's verified log denies the organization's scope,
+  so a scope lost after the read leaves no row on any page that uses it - the issue types, the resolutions and the
+  topic's settings as well, all behind the switch, so nothing changes with it off.
+  The other shared component that changes is the action group, by an opt-in of its own (`flipStart`: the menu opens
+  from the group's start where from its end it would leave the viewport, as the rule's head on a phone), which no other
+  page takes.
 - *Calm pages* (invariant 13).
   No entry of the calm guard's allow-list; the three full lists use the sub-page shell, are entered into the one-place
   check and measured by the volume gate (`e2e/volume/automation.spec.ts`; the volume data hold 2,000 rules, 200 of them
@@ -4026,8 +4039,12 @@ reused element of the web client a file of the package imports it and uses it be
 
 **Reused and added by WM-15a** (pull request #2241; places as on its branch).
 
-- Reused: WM-19a's page parts `useConfigPage`, `readView`, `ConfigPage` (`web/src/ui/screens/work-config/hooks.ts:41`, `:83`, `:27`), `NoticeLine`, `NotOpen`, `writeCode`, `NAME_LOCKED`, `INPUT`, `SECTION`, `SECTION_TITLE`, `Notice` (`web/src/ui/screens/work-config/parts.tsx:47`, `:90`, `:13`, `:18`, `:21`, `:24`, `:25`, `:34`)
-  - For: the read of the rules with their names to the start at every visit, kept while a re-read runs; the line that says what an action did; the reader without the organization's scope; a refused and a locked name in words
+- Reused: WM-19a's page parts `readView`, `ConfigPage` (`web/src/ui/screens/work-config/hooks.ts:84`, `:27`), `NoticeLine`, `NotOpen`, `writeCode`, `NAME_LOCKED`, `INPUT`, `SECTION`, `SECTION_TITLE`, `Notice` (`web/src/ui/screens/work-config/parts.tsx:47`, `:90`, `:13`, `:18`, `:21`, `:24`, `:25`, `:34`)
+  - For: the line that says what an action did, the notice of a new rule taking the focus too; the reader without the organization's scope; a refused and a locked name in words
+- Changed: `useConfigPage` (`web/src/ui/screens/work-config/hooks.ts:41`), which gives no answer while the reader's verified log denies the organization's scope, also after a read
+  - For: the read of the rules with their names to the start at every visit, kept while a re-read runs, and nothing of it kept once the scope is lost (point 16), on every page of work management that uses it
+- Reused: `focusHeadingAfter` (`web/src/ui/a11y/focusHeading.ts:13`), unchanged
+  - For: a control that goes while it has the focus hands it on to the page's heading, as the calm read state's "Reload" does
 - Reused: the sealed events `changeOrgEvent`, `readKindToStart`, `refLocked`, `newestByRef` (`web/src/core/tasks/org-events.ts:308`, `:219`, `:273`, `:408`)
   - For: the name and description of a rule written as the agent tool writes them, read to the start, a newest event this browser cannot open refused
 - Reused: the names `selectWorkNames`, `selectMoveNames` (`web/src/core/work/names.ts:92`, `:182`), `readTopics`, `selectTopics` (`web/src/core/tasks/tickets.ts:520`, `:506`), `useOrgView` (`web/src/ui/screens/tasks/hooks.ts:28`), `personName` (`web/src/ui/names/names.tsx:16`)
@@ -4061,9 +4078,10 @@ reused element of the web client a file of the package imports it and uses it be
 - Added: `VisitRead`, `useVisitRead`, `visitView`, `RunsRead`, `useRuns`, `PageNames`, `usePageNames` (`web/src/ui/screens/automation/hooks.ts:141`, `:153`, `:197`, `:207`, `:220`, `:258`, `:281`)
   - For: every read guarded per request and started at once, read again at every visit and after every write, the answer read before kept above a failed re-read (never across a workgroup), the later pages of a full list belonging to the first page they follow
 - Added: `fieldWord`, `ruleLabel`, `stateWord`, `outcomeWord`, `RuleWords`, `useRuleWords` (`web/src/ui/screens/automation/words.ts:52`, `:57`, `:63`, `:66`, `:86`, `:101`)
-- Added: `automationPath`, `automationAllPath`, `rulePath`, `runsPath`, `RuleItem`, `ruleItems`, `ruleKey`, `NamesFailure`, `RuleRow`, `templateWords`, `NewRuleDialog`, `ProfileDialog` (`web/src/ui/screens/automation/parts.tsx:35`, `:36`, `:37`, `:38`, `:42`, `:51`, `:64`, `:68`, `:82`, `:174`, `:201`, `:419`)
-- Added: `topicAllPath`, `AutomationScreen`, `AutomationAllScreen`, `TopicAutomationScreen`, `TopicAutomationAllScreen` (`web/src/ui/screens/automation/RulesScreen.tsx:58`, `:382`, `:398`, `:413`, `:429`)
-- Added: `DESCRIPTION_PREVIEW_CHARS`, `descriptionPreview`, `CONDITION_PREVIEW_CHARS`, `conditionPreview`, `RuleScreen`, `RuleRunsScreen` (`web/src/ui/screens/automation/RuleScreen.tsx:60`, `:67`, `:96`, `:100`, `:549`, `:664`)
+- Added: `useHandOnFocus`, `HandsOnFocus` (`web/src/ui/screens/automation/parts.tsx:73`, `:85`)
+- Added: `automationPath`, `automationAllPath`, `rulePath`, `runsPath`, `RuleItem`, `ruleItems`, `ruleKey`, `NamesFailure`, `RuleRow`, `templateWords`, `NewRuleDialog`, `ProfileDialog` (`web/src/ui/screens/automation/parts.tsx:36`, `:37`, `:38`, `:39`, `:43`, `:52`, `:65`, `:96`, `:110`, `:202`, `:229`, `:457`)
+- Added: `topicAllPath`, `AutomationScreen`, `AutomationAllScreen`, `TopicAutomationScreen`, `TopicAutomationAllScreen` (`web/src/ui/screens/automation/RulesScreen.tsx:58`, `:438`, `:454`, `:469`, `:485`)
+- Added: `DESCRIPTION_PREVIEW_CHARS`, `descriptionPreview`, `CONDITION_PREVIEW_CHARS`, `conditionPreview`, `RuleScreen`, `RuleRunsScreen` (`web/src/ui/screens/automation/RuleScreen.tsx:60`, `:67`, `:96`, `:100`, `:570`, `:685`)
 - Added: `nav` (`web/src/ui/screens/automation/nav.ts:9`), `routes` (`web/src/ui/screens/automation/routes.tsx:17`), `topicViews` (`web/src/ui/screens/automation/topic-views.ts:7`), the texts of the area automation, from `title` on (`web/src/core/i18n/lazy/automation.en.json:2`, `web/src/core/i18n/lazy/automation.de.json:2`)
 - Added: `page.automation` (`web/src/core/i18n/catalog/shell.en.json:59`) and `view.automation` of the area worknav (`web/src/core/i18n/lazy/worknav.en.json:5`)
 - Added: the list IDs `work.rules`, `work.rule-runs` (`web/src/core/lists/ids.ts:67`, `:68`)

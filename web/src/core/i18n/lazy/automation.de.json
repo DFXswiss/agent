@@ -158,6 +158,7 @@
   "new.failed": "Die Regel konnte nicht gespeichert werden: {reason}",
   "new.name-failed": "Die Regel ist gespeichert, aber ihr Name konnte nicht gespeichert werden: {reason}. \"Regel speichern\" versucht den Namen erneut.",
   "new.held": "Es ist nicht bekannt, ob diese Regel gespeichert wurde. \"Erneut versuchen\" stellt genau diese Regel fertig; bis dahin kann nichts an ihr geändert werden.",
+  "new.no-access": "Du darfst hier keine Regeln mehr hinzufügen, darum wird nichts gesendet; die Regel bleibt, wie sie eingereicht wurde.",
   "new.changed": "Die Regel existiert und wurde seit dem Speichern von einem anderen Admin geändert oder archiviert, darum wurde nichts weiter gespeichert.",
   "new.changed-link": "Regel öffnen",
   "template.children_done_parent_done.name": "Unter-Tasks erledigt, übergeordneter Task erledigt",

@@ -2,7 +2,7 @@
 // of the ready rules as a rule of the organization or of a topic, and the dialog of a rule's name and description. Both
 // dialogs write the hub's row first and the sealed name after it (`core/work/automation.ts`); one closed after it wrote
 // anything lets its page read again, so the page never shows less than the hub holds.
-import { useEffect, useState } from 'react';
+import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { uuid7 } from '../../../core/encoding/ids';
 import { HubError } from '../../../core/net/signedFetch';
@@ -19,6 +19,7 @@ import {
   type Template,
   writeRuleProfile,
 } from '../../../core/work/automation';
+import { focusHeadingAfter } from '../../a11y/focusHeading';
 import { ReadState } from '../../calm/ReadState';
 import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
@@ -62,6 +63,33 @@ export function ruleItems(
 }
 
 export const ruleKey = (item: RuleItem): string => item.rule.id;
+
+/**
+ * A control that can go while it has the focus - "New rule" once the organization is full or the right is lost, the
+ * rule's actions once it is archived or no longer editable, the choice of the workgroup once one is no longer read -
+ * hands the focus on to the page's heading when it goes (`focusHeadingAfter`, as the calm read state's "Reload" does),
+ * never to the body; a notice that takes the focus for its action (`NoticeLine`) is served first.
+ */
+export function useHandOnFocus<T extends HTMLElement>(): RefObject<T> {
+  const ref = useRef<T>(null);
+  useLayoutEffect(() => {
+    const node = ref.current;
+    return () => {
+      if (node !== null && node.contains(document.activeElement)) focusHeadingAfter();
+    };
+  }, []);
+  return ref;
+}
+
+/** Controls that can go while one of them has the focus, wrapped without a box of their own (`useHandOnFocus`). */
+export function HandsOnFocus({ children }: { readonly children: ReactNode }) {
+  const ref = useHandOnFocus<HTMLDivElement>();
+  return (
+    <div ref={ref} className="contents">
+      {children}
+    </div>
+  );
+}
 
 /** A failed read of the names a page shows (`usePageNames`): its reason and "Reload" above the page, which keeps what it
  *  shows with the words for a name not known here (06-web.md section 12.1g); nothing while no read failed. */
@@ -204,6 +232,7 @@ export function NewRuleDialog({
   templates,
   words,
   permitted,
+  access,
   onClose,
   onSaved,
 }: {
@@ -214,6 +243,9 @@ export function NewRuleDialog({
   /** Whether a new rule is still permitted (the organization not full, the reader an admin of its scope): once not, a
    *  dialog not submitted yet closes; a submitted one stays, so its creation can be recovered. */
   readonly permitted: boolean;
+  /** Whether the reader still has the organization's scope and is its admin: without it a submitted dialog stays as it
+   *  is and sends nothing - no creation, no read of the stored rule, no name - until the access is back (invariant 16). */
+  readonly access: boolean;
   /** Closed without a finished save; `wrote`: the rule was stored and its name failed, so the page reads again. */
   readonly onClose: (wrote: boolean) => void;
   readonly onSaved: (label: string) => void;
@@ -253,6 +285,7 @@ export function NewRuleDialog({
     if (!named) setName(templateWords(t, words, templates[index]!).name);
   };
   const save = async () => {
+    if (!access) return;
     let submitted = held;
     if (submitted === null) {
       const found = checked(name, description);
@@ -386,6 +419,11 @@ export function NewRuleDialog({
             {t('automation.new.held')}
           </p>
         )}
+        {!access && changed === null && (
+          <p className="text-sm text-theme-text-body" role="status" data-testid="automation.new.no-access">
+            {t('automation.new.no-access')}
+          </p>
+        )}
         {changed !== null && (
           <p className="text-sm text-theme-text-body" role="status" data-testid="automation.new.changed">
             {t('automation.new.changed')}{' '}
@@ -405,7 +443,7 @@ export function NewRuleDialog({
             {t(changed !== null ? 'automation.dialog.close' : 'automation.dialog.cancel')}
           </button>
           {changed === null && (
-            <button type="submit" className={PRIMARY} aria-disabled={busy} data-testid="automation.new.save">
+            <button type="submit" className={PRIMARY} aria-disabled={busy || !access} data-testid="automation.new.save">
               {t(held !== null ? 'automation.retry' : 'automation.new.save')}
             </button>
           )}
