@@ -2751,6 +2751,7 @@
    "MAX_FINDINGS": "answer",
    "MAX_LANES": "answer",
    "MAX_OPEN_TODOS": "open",
+   "MAX_ORDER_TODOS": "answer",
    "MAX_PASSES": "integer"
   },
   "src/agent_hub/crypto/subaddress.py": {
@@ -4014,10 +4015,12 @@
   },
   "contracts/api/tasks-create.request.json": {
    "/properties/events/maxItems": "answer",
-   "/properties/modes/maxItems": "answer"
+   "/properties/modes/maxItems": "answer",
+   "/properties/todos/maxItems": "answer"
   },
   "contracts/api/tasks-create.response.json": {
-   "/properties/events/maxItems": "answer"
+   "/properties/events/maxItems": "answer",
+   "/properties/todos/maxItems": "answer"
   },
   "contracts/api/telemetry-ui.request.json": {
    "/$defs/view_counts/properties/blocked_ms/maximum": "integer",
@@ -5546,6 +5549,9 @@
   },
   "contracts/audit/task.todo_add.json": {
    "/properties/position/maximum": "integer"
+  },
+  "contracts/audit/task.create.json": {
+   "/properties/todos/maximum": "answer"
   },
   "contracts/audit/task.todo_done.json": {
    "/properties/number/maximum": "integer",
