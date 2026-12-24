@@ -10,9 +10,18 @@
 A run (`runs`) has a fixed name, the paths of its tests and a kind (`kinds`), which holds the start commands and the
 suite (`suites`) whose workflow sets up what the tests need. A heavy test belongs to the run with the longest path that
 fits, so to exactly one. A path that ends with `/` is a directory, one that ends with `*` the start of a name, any other
-one is exactly that file or that test (`<file>::<test>`). A kind with a `job` has no tests but a check without a report
-(the build and the lint, a coverage gate): the result of its run is the one of that job of the workflow, by the name
-GitHub shows.
+one is exactly that file or that test (`<file>::<test>`).
+
+A change touches a run (`touched`) with one of its test files, or with code of its topic. `code` names for a directory
+of the source the directories its tests lie in: a source file belongs to the run that would hold a test of the same path
+and name there (`src/agent_hub/tasks/query.py` to the one of `tests/platform/hub/tasks/test_query.py`). What only the
+directory itself would hold, or no entry of `code` names, is a central file and touches no run.
+
+The commands write their reports to `{out}`. `needs` of a kind is what its runs cannot start without: a variable of the
+environment (upper case), a path of the checkout (with a `/`) or a program. `alone` says what a run would share with the
+others of the same text, so that they never run at once on one machine (`due_tests.py` beside this file). A kind with a
+`job` has no tests but a check without a report (the build and the lint, a coverage gate): the result of its run is the
+one of that job of the workflow, by the name GitHub shows.
 
 The light tests (`light`: path prefixes, and the tests of `tests/platform/light-consistency.json`) belong to no run. The
 tests below the paths of `outside` neither, because no heavy suite runs them (`make platform-e2e` runs those of the
@@ -49,6 +58,7 @@ import re
 import shlex
 import sys
 from collections.abc import Iterable, Iterator, Mapping, Sequence
+from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -91,6 +101,8 @@ class Kind(NamedTuple):
     directory: str
     """Where the commands start, below the repository."""
     commands: tuple[str, ...]
+    needs: tuple[str, ...]
+    alone: str | None
 
 
 class Run(NamedTuple):
@@ -121,6 +133,8 @@ class Definition(NamedTuple):
     """Directories with tests that no heavy suite runs, each with its reason."""
     skipped: Mapping[str, str]
     """Tests no suite can run, each with its reason."""
+    code: Mapping[str, tuple[str, ...]]
+    """The directories of the tests of each directory of the source."""
 
     def run_of(self, test: str) -> str | None:
         """The run of a test, `LIGHT` or `OUTSIDE` for one in no run, None for a test nothing claims."""
@@ -129,13 +143,19 @@ class Definition(NamedTuple):
         file, names = file_of(test), list(names_of(test))
         if fitting(file, self.light_rows) or any(name in self.light_tests for name in names):
             return LIGHT
+        if claimed := self.claim(names):
+            return claimed[1]
+        return OUTSIDE if fitting(file, self.outside) else None
+
+    def claim(self, names: Sequence[str]) -> tuple[str, str] | None:
+        """The longest path of a run that fits the last of `names` (`names_of`), without its `*`, and that run."""
         full = names[-1]
-        for end in range(len(full), 0, -1):  # the longest path first
+        for end in range(len(full), 0, -1):
             path = full[:end]
             whole = path[-1] == "/" or path in names
             if claimed := self.owners.get(f"{path}*") or (self.owners.get(path) if whole else None):
-                return claimed
-        return OUTSIDE if fitting(file, self.outside) else None
+                return path, claimed
+        return None
 
     def job_rows(self) -> dict[str, str]:
         """The run of each job that is one, by `job::<suite>/<job>`."""
@@ -190,9 +210,10 @@ KEYS = {
         "light",
         "outside",
         "skipped",
+        "code",
     },
     "a suite": {"name", "workflow", "called_by", "check"},
-    "a kind": {"name", "suite", "discovery", "job", "directory", "commands"},
+    "a kind": {"name", "suite", "discovery", "job", "directory", "commands", "needs", "alone"},
     "a run": {"name", "kind", "paths"},
     "a discovery": {"root", "files"},
     "light": {"rows", "list"},
@@ -252,6 +273,8 @@ def load(root: Path) -> Definition:
                     job=kind["job"],
                     directory=kind["directory"],
                     commands=texts(kind["commands"], f"commands of {kind['name']}"),
+                    needs=texts(kind["needs"], f"needs of {kind['name']}") if kind.get("needs") else (),
+                    alone=kind.get("alone"),
                 )
                 for kind in data["kinds"]
             },
@@ -275,6 +298,7 @@ def load(root: Path) -> Definition:
             ),
             outside=reasons(data["outside"], "rows"),
             skipped=reasons(data["skipped"], "tests"),
+            code={source: texts(tests, f"code of {source}") for source, tests in data.get("code", {}).items()},
         )
     except (KeyError, TypeError, AttributeError, RecursionError) as error:
         raise DefinitionError(f"{DEFINITION}: {type(error).__name__}: {error}") from error
@@ -358,9 +382,50 @@ def tests_of(root: Path, definition: Definition) -> Inventory:
     return Inventory(root, tests, unreadable)
 
 
-def commands(definition: Definition, inventory: Inventory, name: str) -> list[str]:
-    """The commands that start the run `name`, from the repository. They name its test files, and of a file it shares
-    with another run the tests its paths name."""
+class Touched(NamedTuple):
+    runs: dict[str, list[str]]
+    """The files that touch each run."""
+    central: list[str]
+    """The files that belong to no topic; texts are none of them."""
+
+
+def mirrored(path: str) -> str:
+    """The test file of a source file of the same path: `a/b_c.py` has `a/test_b_c.py`, `a/BoardRow.tsx` has
+    `a/board-row.test.ts`."""
+    directory, slash, name = path.rpartition("/")
+    stem = name.partition(".")[0]
+    if name.endswith(".py"):
+        return f"{directory}{slash}test_{stem}.py"
+    return f"{directory}{slash}{re.sub(r'(?<=[a-z0-9])(?=[A-Z])', '-', stem).lower()}.test.ts"
+
+
+def touched(definition: Definition, files: Iterable[str]) -> Touched:
+    """The runs a change of these files touches, by the files alone: an import across topics does not count."""
+    runs: dict[str, list[str]] = {}
+    central = []
+    for file in files:
+        if file.endswith(".md") or file.startswith("docs/"):
+            continue
+        places = [place for place in definition.discovery.values() if file.startswith(place.root)]
+        if any(fnmatchcase(file.rpartition("/")[2], pattern) for place in places for pattern in place.files):
+            parts = {run.name for run in definition.runs for path in run.paths if path.startswith(f"{file}::")}
+            owner = definition.run_of(file)
+            found = parts | ({owner} if owner and owner not in (LIGHT, OUTSIDE) else set())
+        else:
+            top = max((source for source in definition.code if file.startswith(source)), key=len, default="")
+            paths = [(root, root + mirrored(file.removeprefix(top))) for root in definition.code.get(top, ())]
+            claims = [(root, definition.claim([path])) for root, path in paths]
+            found = {claim[1] for root, claim in claims if claim and len(claim[0]) > len(root)}
+            if not found:
+                central.append(file)
+        for name in found:
+            runs.setdefault(name, []).append(file)
+    return Touched(runs, central)
+
+
+def commands(definition: Definition, inventory: Inventory, name: str, out: str = ".") -> list[str]:
+    """The commands that start the run `name`, from the repository, with their reports in the directory `out`. They name
+    its test files, and of a file it shares with another run the tests its paths name."""
     [run] = [run for run in definition.runs if run.name == name]
     kind = definition.kinds[run.kind]
     files = {file_of(test.name) for test in inventory.tests if definition.run_of(test.name) == name}
@@ -369,7 +434,7 @@ def commands(definition: Definition, inventory: Inventory, name: str) -> list[st
     start = f"{kind.directory}/" if kind.directory else ""
     named = shlex.join(sorted(path.removeprefix(start) for path in (*files, *tests)))
     into = f"cd {kind.directory} && " if kind.directory else ""
-    return [into + command.replace("{paths}", named) for command in kind.commands]
+    return [into + command.replace("{out}", shlex.quote(out)).replace("{paths}", named) for command in kind.commands]
 
 
 def functions(nodes: Iterable[ast.AST]) -> Iterator[str]:
