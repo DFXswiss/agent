@@ -71,7 +71,8 @@ Routes (`ROUTES`, the REST subset the runner uses, 05-runner.md §11.4 and §12.
   ``signature`` makes the bot author and committer (``<bot id>+<slug>[bot]@users.noreply.github.com``) and is
   verified ``valid`` (signed by GitHub; the double stores the commit object without GitHub's ``gpgsig`` and names its
   signature only in ``verification``); with a custom author or committer it stays ``unsigned``. A ref update (or a
-  new ref) with it to a commit that changes ``.github/workflows/``, and a merge of a pull request whose changes reach
+  new ref) with it to a commit that changes ``.github/workflows/`` or holds a file there that differs from the default
+  branch's (`_default_branch_gate`), and a merge of a pull request whose changes reach
   there, need ``workflows: write`` (``403`` otherwise), and so does ``POST …/git/trees`` with an entry below
   ``.github/workflows/`` (``403 Resource not accessible by integration`` otherwise, as GitHub answers it). On a
   repository it reaches, its reads need their permission as GitHub enforces it on a private repository
@@ -1589,7 +1590,8 @@ class _Handler(DoubleHandler):
         if sha is None:
             raise not_found()
         path = call.params["path"].strip("/")
-        files = repo.objects.files(repo.tree_of(sha))
+        tree = repo.tree_of(sha)
+        files = repo.objects.files(tree)
         if path in files:
             data = repo.objects.blob(files[path].sha)
             name = path.rpartition("/")[2]
@@ -1602,7 +1604,11 @@ class _Handler(DoubleHandler):
                 entries[first] = "dir" if rest else "file"
         if not entries:
             raise not_found()
-        listing = [{"type": kind, "name": name, "path": f"{path}/{name}"} for name, kind in sorted(entries.items())]
+        ids = {found: entry.sha for found, entry in repo.objects.walk(tree)}
+        listing = [
+            {"type": kind, "name": name, "path": f"{path}/{name}", "sha": ids[f"{path}/{name}"]}
+            for name, kind in sorted(entries.items())
+        ]
         return 200, listing, []
 
     def _r_codeload(self, call: Call) -> None:
@@ -1697,6 +1703,7 @@ class _Handler(DoubleHandler):
         if name in repo.refs:
             raise unprocessable("Reference already exists")
         self._workflow_gate(call, repo.branch(repo.default_branch), sha)
+        self._default_branch_gate(call, sha)
         repo.refs[name] = sha
         repo.pushed = int(self.double.clock())
         payload = render.ref(self.double.urls, repo, name, sha)
@@ -1716,6 +1723,7 @@ class _Handler(DoubleHandler):
         if not forced and repo.refs[name] not in repo.ancestors(sha):
             raise unprocessable("Update is not a fast forward")
         self._workflow_gate(call, repo.refs[name], sha)
+        self._default_branch_gate(call, sha)
         repo.refs[name] = sha
         repo.pushed = int(self.double.clock())
         return 200, render.ref(self.double.urls, repo, name, sha), []
@@ -1737,6 +1745,22 @@ class _Handler(DoubleHandler):
         path = next((name for name in names if name.startswith(".github/workflows/")), None)
         if path is not None:
             raise Reply(403, render.error_body(403, WORKFLOW_REFUSED.format(path=path)))
+
+    def _default_branch_gate(self, call: Call, new: str) -> None:
+        """An installation token without ``workflows: write`` may not set a ref to a commit that holds a file below
+        ``.github/workflows/`` the default branch does not hold with the same content, also when the move itself changes
+        none (a branch behind a workflow change of the default branch): ``403 Resource not accessible by integration``,
+        as GitHub answered the push of such a branch on 2026-12-24 (ADR-681)."""
+        token = call.the_token
+        if token.kind != "installation" or token.grants("workflows"):
+            return
+        repo = call.the_repo
+        objects = repo.objects
+        tip = repo.branch(repo.default_branch)
+        theirs = {} if tip is None else objects.files(objects.commit(tip).tree)
+        for path, entry in objects.files(objects.commit(new).tree).items():
+            if path.startswith(WORKFLOWS_DIR) and (path not in theirs or theirs[path].sha != entry.sha):
+                raise Reply(403, render.error_body(403, NOT_BY_INTEGRATION))
 
     # --- git data -------------------------------------------------------------------------------------
 
