@@ -22,6 +22,12 @@
   "src/agent_hub/tasks/hub_outcomes.py": {
    "MAX_PAGES": "page"
   },
+  "src/agent_hub/sessions/pull_repos.py": {
+   "MAX_REPOS": "answer"
+  },
+  "src/agent_runner/sessions/pull_repos.py": {
+   "MAX_REPOS": "answer"
+  },
   "src/agent_guest/moved_target.py": {
    "SENTENCE_MAX": "size",
    "TEXT_MAX": "size"
@@ -2764,8 +2770,12 @@
    "URL_MAX": "size"
   },
   "src/agent_hub/tasks/kept.py": {
+   "MINE_PROBES_MAX": "answer",
+   "PRESENT_MAX": "answer",
    "READ_PENDING_MAX": "answer",
-   "WORKGROUPS_MAX": "answer"
+   "WORKGROUPS_MAX": "answer",
+   "catch_xmax": "integer",
+   "round_xmax": "integer"
   },
   "src/agent_hub/records/device_local_ci.py": {
    "MAX_RUNS": "answer"
@@ -3383,6 +3393,7 @@
    "/oneOf/1/properties/session_vm_order/maxProperties": "answer",
    "/oneOf/1/properties/sessions/items/properties/child_prompts/maxItems": "answer",
    "/oneOf/1/properties/sessions/items/properties/overflowed_sessions/maxItems": "answer",
+   "/oneOf/1/properties/sessions/items/properties/pull_repos/maxItems": "answer",
    "/oneOf/1/properties/sessions/items/properties/program/properties/disabled_tools/maxItems": "answer",
    "/oneOf/1/properties/sessions/items/properties/program/properties/models_allowed/maxItems": "answer",
    "/oneOf/1/properties/sessions/items/properties/program/properties/permitted_kinds/maxItems": "answer",
@@ -3648,6 +3659,7 @@
   },
   "contracts/api/objects.json": {
    "/$defs/pull_finding/properties/position/maximum": "integer",
+   "/$defs/task_counts/oneOf/1/maxProperties": "integer",
    "/$defs/pull_record/properties/codes/anyOf/0/maxItems": "answer",
    "/$defs/pull_record/properties/number/maximum": "integer",
    "/$defs/pull_record/properties/review/anyOf/0/properties/models/maxItems": "answer",
@@ -4509,6 +4521,7 @@
    "/properties/limits/properties/runtime_max_sec/maximum": "integer",
    "/properties/limits/properties/tasks_max/maximum": "integer",
    "/properties/harness/properties/skills/maxItems": "answer",
+   "/properties/pull_repos/maxItems": "answer",
    "/properties/tools/properties/disabled_tools/maxItems": "answer",
    "/properties/tools/properties/permitted_kinds/maxItems": "answer"
   },
