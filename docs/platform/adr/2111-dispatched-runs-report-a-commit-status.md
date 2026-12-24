@@ -152,3 +152,22 @@ The light jobs keep the commit status, and the trial steps were removed before r
 4. For these reads each light job holds `actions: read` and `checks: read` besides `contents: read` and `statuses: write`.
    It reads no time limit itself, so a change of `timeout-minutes` needs no change of the step.
 5. `tests/platform/dispatch_status.py` pins the light script (`LIGHT_RUN`) and the permissions (`LIGHT_PERMISSIONS`), and `tests/platform/test_dispatch_status.py` runs it with a fake `gh` for every description.
+
+## Amendment (2026-12-24): one status for the parts of platform-pr-check
+
+[ADR-1998](1998-only-light-checks-run-automatically-on-a-push.md) (amendment on runners of their own) splits `platform-pr-check` into the parts `platform` and `web` (`web checks and release build`), each a job on its own runner, and the job `check` after them.
+This amendment changes decision 1 and the amendment of 2026-12-24 above for that workflow only; `platform-static` keeps its one job.
+
+1. The context stays one, `platform-pr-check / check (workflow_dispatch)`, so the hub, the branch rules, the guard and the gate read it unchanged.
+2. The part `platform`, which runs on every event, posts `pending` in its second step, right after its head check and before its checkout.
+   The job `check` posts the result in its last step, after the head check and its verdict over the parts.
+   The part `web` posts nothing and holds only `contents: read`; the two jobs that post keep `actions: read`, `checks: read`, `contents: read` and `statuses: write`.
+   Every job of the workflow starts with the head check of ADR-902.
+3. The result of the last step is `cancelled` when a part was cancelled, by a newer commit or by its time limit, and else the job's own result.
+   The check run of the job `check` cannot say the same: a step ends `success` or `failure`, never `cancelled`, and the job `check` must not be green without its parts, so its verdict fails and the check run concludes `failure`.
+   Its annotation names the part as cancelled by a newer commit or its time limit and says that the commit status reads `cancelled`, so the two never contradict each other in words.
+   Cancelling the run from inside instead would need `actions: write` for every dispatched run and would end the other parts as well, so the difference stays.
+4. The script of both light workflows (`LIGHT_RUN`) reads its times from the earliest start of the attempt's jobs that ran, since the job `check` starts after the parts; without a start read, `running` and `passed` stand alone, never with a time.
+5. `failed: <part>` names the part the job `check` found red (`FAILED_PART`, the fixed name of the part's job, written to `GITHUB_ENV`), else the first failed step of the job that posts.
+   The script knows that job by its own ID, GitHub's `job.check_run_id` in the step's `env` (`OWN_JOB`), which is the ID the jobs API lists for it; it matches no runner name and no job name.
+6. `cancelled by the time limit` reads the annotations of every job of the attempt, so the limit of a part counts as well as the limit of the job that posts.

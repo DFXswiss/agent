@@ -57,10 +57,14 @@ url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
 api="repos/$GITHUB_REPOSITORY"
 jobs="$api/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs"
 now=$(date -u +%s)
-read -r start job < <(gh api "$jobs" \
-  --jq '[.jobs[] | select(.runner_name == $ENV.RUNNER_NAME) | "\(.started_at | fromdate) \(.id)"][0] // empty' \
+# the earliest start of the attempt's jobs that ran and the IDs of all its jobs; this job's ID is `OWN_JOB`
+# (`job.check_run_id`, the ID the jobs API lists for this job)
+read -r start ids < <(gh api "$jobs" \
+  --jq '([.jobs[] | select(.conclusion != "skipped") | .started_at // empty | fromdate] | min // "none") as $s
+    | "\($s) \([.jobs[].id | tostring] | join(" "))"' \
   2> /dev/null || true) || true
-if ! [[ "$start" =~ ^[0-9]+$ ]]; then start=""; fi
+if ! [[ "$start" =~ ^[0-9]+$ ]] || [ "$start" -gt "$now" ]; then start=""; fi
+job="${OWN_JOB:-}"
 if ! [[ "$job" =~ ^[0-9]+$ ]]; then job=""; fi
 case "$RESULT" in
   pending)
@@ -81,8 +85,8 @@ case "$RESULT" in
     ;;
   failure)
     state=failure description=failed
-    part=""
-    if [ -n "$job" ]; then
+    part="${FAILED_PART:-}"
+    if [ -z "$part" ] && [ -n "$job" ]; then
       part=$(JOB_ID="$job" gh api "$jobs" --jq '[.jobs[] | select((.id | tostring) == $ENV.JOB_ID) | .steps[]?
         | select(.conclusion == "failure") | .name][0] // empty' 2> /dev/null || true)
     fi
@@ -92,13 +96,18 @@ case "$RESULT" in
     state=error description=cancelled
     tip=$(gh api "$api/git/ref/heads/$BRANCH" --jq .object.sha 2> /dev/null || true)
     limit=""
-    if [ -n "$job" ]; then
-      limit=$(gh api "$api/check-runs/$job/annotations" \
-        --jq '[.[] | select(.message | contains("exceeded the maximum execution time"))] | length' 2> /dev/null || true)
-    fi
+    read -ra list <<< "${ids:-}" || true
+    for one in "${list[@]}"; do
+      if [[ "$one" =~ ^[0-9]+$ ]] && [ -z "$limit" ]; then
+        count=$(gh api "$api/check-runs/$one/annotations" \
+          --jq '[.[] | select(.message | contains("exceeded the maximum execution time"))] | length' \
+          2> /dev/null || true)
+        if [[ "$count" =~ ^[1-9][0-9]*$ ]]; then limit=yes; fi
+      fi
+    done
     if [[ "$tip" =~ ^[0-9a-f]{40}$ ]] && [ "$tip" != "$sha" ]; then
       description="cancelled by a newer commit"
-    elif [[ "$limit" =~ ^[1-9][0-9]*$ ]]; then
+    elif [ -n "$limit" ]; then
       description="cancelled by the time limit"
     fi
     ;;
@@ -119,21 +128,32 @@ fi
 echo "::error::the commit status ${CONTEXT} (${state}) was not posted; the head may keep a pending status"
 exit 1
 """
-"""The script of the two status steps of each light job (#2526): the description says what is happening. `pending` reads
-`running since HH:MM UTC` from the start of this job (the attempt's job whose runner is this one) and adds `usually
-about N min`, the median of the last ten successful dispatched runs of the workflow, rounded, at least 1 (the workflow's
-file from `GITHUB_WORKFLOW_REF` up to its first `@`, so a branch name with `@` keeps it); `success` reads
-`passed in M:SS`; without a read start both say only `running` or `passed`, never a time they could not read; `failure`
-names the first failed step of this job (`failed: <step>`), never a step of another job; `cancelled` reads
+"""The script of the two status steps of each light workflow (#2526): the description says what is happening. The times
+start at the earliest start of the attempt's jobs that ran, since the result of platform-pr-check is posted by its last
+job `check`, which starts after the parts (ADR-1998, amendment on runners of their own). `pending` reads
+`running since HH:MM UTC` and adds `usually about N min`, the median of the last ten successful dispatched runs of the
+workflow, rounded, at least 1 (the workflow's file from `GITHUB_WORKFLOW_REF` up to its first `@`, so a branch name with
+`@` keeps it); `success` reads `passed in M:SS`; without a read start both say only `running` or `passed`, never a time
+they could not read. `failure` names the part `FAILED_PART` the job `check` wrote, fixed words (`failed: <part>`),
+else the first failed step of this job (`failed: <step>`, the attempt's job whose ID is `OWN_JOB`, GitHub's
+`job.check_run_id` of this job, not a match by runner or name), never a step of another job; `cancelled` reads
 `cancelled by a newer commit` when the tip of the branch (`BRANCH`, the run's `github.ref_name`) is no longer the head,
-`cancelled by the time limit` when GitHub's annotation of this job says it exceeded its maximum execution time, else
-`cancelled`; it reads no limit of its own, so a change of `timeout-minutes` needs no change here. Every read is
-`|| true`: a read that fails leaves the shorter text, never a failed step. The description is cut to the 140 characters
-GitHub keeps; the post, its three tries and the end are those of `STATUS_RUN`. The context names stay."""
+`cancelled by the time limit` when GitHub's annotation of any job of the attempt says it exceeded its maximum execution
+time, else `cancelled`; it reads no limit of its own, so a change of `timeout-minutes` needs no change here. Every read
+is `|| true`: a read that fails leaves the shorter text, never a failed step. The description is cut to the 140
+characters GitHub keeps; the post, its three tries and the end are those of `STATUS_RUN`. The context names stay."""
 
 LIGHT_PERMISSIONS = {"actions": "read", "checks": "read", "contents": "read", "statuses": "write"}
-"""The job permissions of a light job: `actions: read` for the reads of its own run's jobs and of the workflow's last
-runs, `checks: read` for the annotations of its job, which `LIGHT_RUN` makes."""
+"""The job permissions of a light job that posts a status: `actions: read` for the reads of its own run's jobs and of
+the workflow's last runs, `checks: read` for the annotations of the run's jobs, which `LIGHT_RUN` makes. A part of
+platform-pr-check that posts no status has `PART_PERMISSIONS`."""
+
+PART_PERMISSIONS = {"contents": "read"}
+"""The job permissions of the part `web` of platform-pr-check: it reads the checkout and posts nothing."""
+
+LIGHT_START_JOBS = {"platform-pr-check.yml": "platform", "platform-static.yml": "static"}
+"""The job of each light workflow that posts `pending` in its second step: in platform-pr-check the part `platform`,
+which runs on every event, and the job `check` after the parts posts the result (`LIGHT_CONTEXTS`)."""
 
 DISPATCH = "github.event_name == 'workflow_dispatch'"
 STEPS = {
@@ -312,20 +332,31 @@ def needs_workdir(job: dict[str, Any]) -> bool:
     return bool(((job.get("defaults") or {}).get("run") or {}).get("working-directory"))
 
 
+PARTS_RESULT = "${{ contains(needs.*.result, 'cancelled') && 'cancelled' || job.status }}"
+"""The `RESULT` of the last step of the job `check` of platform-pr-check: `cancelled` when a part was cancelled (a newer
+commit or its time limit), so the description says why, else the job's own result."""
+
+
 def _light(kind: str, name: str, job_name: str) -> dict[str, Any]:
     step = status_step(kind, LIGHT_CONTEXTS[(name, job_name)], head_input=True)
     step["env"]["BRANCH"] = "${{ github.ref_name }}"
+    step["env"]["OWN_JOB"] = "${{ job.check_run_id }}"
     step["run"] = LIGHT_RUN
     return step
 
 
 def light_final(name: str, job_name: str) -> dict[str, Any]:
-    """The last step of a light job: its result as the commit status of a dispatched run."""
-    return _light("final", name, job_name)
+    """The last step of a light job: its result as the commit status of a dispatched run; in the job `check` of
+    platform-pr-check `cancelled` when a part was cancelled (`PARTS_RESULT`)."""
+    step = _light("final", name, job_name)
+    if name == "platform-pr-check.yml":
+        step["env"]["RESULT"] = PARTS_RESULT
+    return step
 
 
 def light_start(name: str, job_name: str) -> dict[str, Any]:
-    """The second step of a light job, right after the fail-closed head check: `pending` for a dispatched run."""
+    """The second step of a light workflow's first job, right after the fail-closed head check: `pending` for a
+    dispatched run (`job_name` is the job of `LIGHT_CONTEXTS`; the step is in the job `LIGHT_START_JOBS` names)."""
     return _light("start", name, job_name)
 
 
