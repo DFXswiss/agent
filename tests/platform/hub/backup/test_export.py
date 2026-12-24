@@ -104,6 +104,13 @@ VALUES = [
     # the exits, durations and time limits of a local CI record's jobs; the pull request numbers of a mirrored run
     ("int4[]", [0, -1, 2**31 - 1, -(2**31)], [0, -1, 2**31 - 1, -(2**31)]),
     ("int4[]", [], []),
+    # the moments the devices of a central image build refused it (20261223114500_vm_images)
+    (
+        "timestamptz[]",
+        [datetime(2026, 12, 23, 11, 45, 0, 123456, tzinfo=UTC), datetime(2026, 12, 23, 11, 46, tzinfo=UTC)],
+        ["2026-12-23T11:45:00.123456Z", "2026-12-23T11:46:00.000000Z"],
+    ),
+    ("timestamptz[]", [], []),
 ]
 
 
@@ -142,6 +149,8 @@ def test_values_are_written_by_column_type_and_read_back(kind: str, stored: obje
         ("ARRAY", ["usb"]),
         ("int4[]", [True]),
         ("int4[]", "not-a-list"),
+        ("timestamptz[]", ["2026-12-23T11:45:00.000000Z"]),
+        ("timestamptz[]", "not-a-list"),
         ("int2[]", [1]),
         ("money", 1),
     ],
@@ -190,6 +199,9 @@ def test_a_value_outside_its_form_is_unwritable(kind: str, stored: object) -> No
         ("int4[]", [True]),
         ("int4[]", [2**31]),
         ("int4[]", [-(2**31) - 1]),
+        ("timestamptz[]", "2026-12-23T11:45:00.000000Z"),
+        ("timestamptz[]", ["2026-12-23T11:45:00.123Z"]),
+        ("timestamptz[]", [1]),
     ],
 )
 def test_a_written_value_outside_its_form_is_invalid(kind: str, written: object) -> None:

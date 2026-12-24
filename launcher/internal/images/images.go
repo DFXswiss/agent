@@ -1,9 +1,8 @@
 // Package images is the launcher's store of images (ADR-2020 section 3 point 1, D-2020-8): one file per SHA-256 in the
 // launcher's images directory. The store fetches an image it does not hold from the address its caller names, and
 // checks every image by its size and SHA-256 before use, also one it holds already; the fetch has a deadline and a
-// bound of its size (L4). No start order of this revision's contract names an address (#2231, ML-05 part 2, adds it
-// to the contract and the launcher together), so the launcher names none and a start of an image it does not hold
-// fails `image_fetch`; the fetch is the store's part #2231 connects.
+// bound of its size (L4). The address comes from the hub's signed start order (`orders.Image.Address`, passed by the
+// agent's start); a start whose order names none and whose image the store does not hold fails `image_fetch`.
 //
 // One fetch or delete per digest at a time: two starts of one image wait for each other only while the image is
 // checked (the wait ends with their deadline), each fetch writes a temporary file of its own, synced to the disk, and
