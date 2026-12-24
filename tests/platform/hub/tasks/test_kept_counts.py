@@ -577,6 +577,29 @@ def test_more_marked_tasks_than_the_bound_take_the_present_read(
     assert "tasks.counts_pending" in caplog.text
 
 
+def test_people_with_more_marked_tasks_than_the_bound_take_the_present_read(
+    scene: Desk, monkeypatch: pytest.MonkeyPatch, used: list[bool], caplog: pytest.LogCaptureFixture
+) -> None:
+    """`people=1` with more marked tasks than `READ_PENDING_MAX` (Review 2 of #2239, finding 3): `counted_people`
+    reads at most one task over the bound, says so in the log and answers None, so the request reads every task; the
+    answer equals the present read and, once the job folded the marks, the kept counts again."""
+    _settle(scene)
+    caplog.set_level(logging.INFO, logger=kept.LOG.name)
+    monkeypatch.setattr(kept, "READ_PENDING_MAX", 5)
+    scene.execute(f"UPDATE hub.task SET assignee_id = '{PERSON}' WHERE number %% 9 = 1 AND state <> 'closed'")
+    scene.execute("UPDATE hub.task SET urgency = 'urgent' WHERE number %% 7 = 2")
+    for route in ("org", "me"):
+        for query in ("people=1", "people=1&status=todo"):
+            caplog.clear()
+            used.clear()
+            assert _counts(scene, query, route) == _present(scene, monkeypatch, query, route), (route, query)
+            assert used == [False, False], (route, query)
+            assert caplog.text.count("tasks.counts_pending") == 2, (route, query)
+    _settle(scene)
+    _exact(scene)
+    _same(scene, monkeypatch, used, kept_used=True)
+
+
 FAR = 100_000_000
 """Transaction numbers far above every transaction of the test's cluster: those of another cluster."""
 
