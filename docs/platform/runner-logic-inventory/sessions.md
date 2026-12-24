@@ -101,7 +101,7 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - `src/agent_runner/reconcile/__init__.py` | none - empty
 - `src/agent_runner/reconcile/connect.py` | none - connect hook wiring; lets the inbox ask for the wraps again
 - `src/agent_runner/reconcile/engine.py` | SE-63
-- `src/agent_runner/reconcile/hints.py` | none - wakes the engine and lets the inbox ask for the wraps again
+- `src/agent_runner/reconcile/hints.py` | none - wakes the engine and the inbox's pull and lets the inbox ask for the wraps again
 - `src/agent_runner/reconcile/logs.py` | SE-62
 - `src/agent_runner/reconcile/reconcile.py` | none - step wiring only
 - `src/agent_runner/reconcile/state.py` | none - fetches desired state
