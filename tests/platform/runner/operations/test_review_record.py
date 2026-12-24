@@ -136,12 +136,39 @@ def test_a_review_2_that_names_blocks_merge_is_told_to_name_merge_blockers(
         assert OUTDATED not in message
 
 
+def test_a_review_2_whose_defects_did_not_block_is_told_merge_blockers_0(classes: Callable[[bool], None]) -> None:
+    """Review 1 of #2483 at 951c23e8: `blocks_merge` false with defects named defects that do not block the merge;
+    under ADR-2294 such a block counts no merge blocker, so the sentence names 0, never its old `defects`, which would
+    post a blocking Review 2."""
+    classes(True)
+    for defects in (2, None):
+        message = refused_comment({**SECOND, "defects": defects, "blocks_merge": False})
+        assert 'write "merge_blockers": 0 with "defects": 0 and the sentence "No defects."' in message
+        assert "a defect that does not block the merge is a to-do of the review" in message
+        assert '"merge_blockers": 2' not in message
+
+
 def test_a_review_2_whose_defects_are_unknown_is_told_merge_blockers_equal_to_defects(
     classes: Callable[[bool], None],
 ) -> None:
     classes(True)
-    message = refused_comment({**SECOND, "defects": None, "blocks_merge": False})
+    message = refused_comment({**SECOND, "defects": None, "blocks_merge": True})
     assert 'write "merge_blockers" equal to "defects" in place of "blocks_merge"' in message
+
+
+@pytest.mark.parametrize("defects", [0, 1])
+def test_a_review_2_of_schema_v1_is_told_schema_v2_with_merge_blockers(
+    classes: Callable[[bool], None], defects: int
+) -> None:
+    """Review 1 of #2483 at 951c23e8: a Review 2 of schema `a38-review/v1` names neither signal, so the runner
+    registers `blocks_merge` null, and the hub refuses it while the switch is on; schema v1 takes no `merge_blockers`,
+    so the sentence names schema v2, never only the field."""
+    classes(True)
+    message = refused_comment({**SECOND, "defects": defects, "blocks_merge": None})
+    assert "its Review 2 block names no merge_blockers (a block of schema a38-review/v1 takes none)" in message
+    assert f'write a block of "schema": "a38-review/v2" with "merge_blockers": {defects}' in message
+    assert "names blocks_merge" not in message
+    assert OUTDATED not in message
 
 
 def test_a_review_2_whose_merge_blockers_differ_from_its_defects_names_both(classes: Callable[[bool], None]) -> None:

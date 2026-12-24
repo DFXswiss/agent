@@ -142,14 +142,49 @@ def _count(value: object) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
 
 
+def _counted(defects: int | None) -> str:
+    """The count a Review 2 block of the switch `finding_classes` names: its `defects`, where they are known."""
+    return f'"merge_blockers": {defects}' if defects is not None else '"merge_blockers" equal to "defects"'
+
+
+def _flag_reason(head: str, flag: object, defects: int | None) -> str:
+    """The reason of a Review 2 whose facts name `blocks_merge` and no `merge_blockers`, which the hub refuses only
+    while its switch `finding_classes` is on (`review_shape_reason`). Its flag tells the count to write: a blocking
+    block (`true`) counts its `defects` as merge blockers; a block that does not block (`false`) counts none, so its
+    defects, which did not block the merge, are to-dos of the review and no defects of the comment (ADR-2294). A flag
+    null is a block of schema `a38-review/v1`, which names neither and takes no `merge_blockers`: it becomes schema
+    `a38-review/v2`."""
+    rule = (
+        "while the hub's switch finding_classes is on a Review 2 block names merge_blockers in place of blocks_merge,"
+        f" equal to defects ({SHAPE_RULE})"
+    )
+    if flag is None:
+        return (
+            f"{head} its Review 2 block names no merge_blockers (a block of schema a38-review/v1 takes none), but"
+            f' {rule}; write a block of "schema": "a38-review/v2" with {_counted(defects)} and post the comment again;'
+            " nothing was done."
+        )
+    if flag is True or defects == 0:
+        value = _counted(defects)
+    else:
+        value = (
+            '"merge_blockers": 0 with "defects": 0 and the sentence "No defects." (a defect that does not block the'
+            " merge is a to-do of the review, no defect of the comment)"
+        )
+    return (
+        f"{head} its Review 2 block names blocks_merge, but {rule}; write {value} in place of"
+        ' "blocks_merge" and post the comment again; nothing was done.'
+    )
+
+
 def review_shape_reason(op_type: str, facts: object, classes: bool) -> str | None:
     """The reason of the hub's `params_invalid` for a review comment whose registration named its facts (`facts`, the
     `review_once` this runner sent; None for anything that is no mapping): the hub refused the merge signal of the
     block in the shape of its switch `finding_classes` (`agent_hub.operations.reviews.shaped`, ADR-2294), so the
     sentence names the field to change, never an outdated runner. `classes` is the switch of the hub's device state,
-    which tells a `merge_blockers` apart: a `blocks_merge` of a Review 2 is refused only while the switch is on, so
-    it needs no switch; a `merge_blockers` is refused while the switch is off, and while it is on only unequal to the
-    `defects` of a Review 2. Facts of a shape the hub takes
+    which tells a `merge_blockers` apart: a `blocks_merge` of a Review 2 (also one null, schema `a38-review/v1`) is
+    refused only while the switch is on, so it needs no switch (`_flag_reason`); a `merge_blockers` is refused while
+    the switch is off, and while it is on only unequal to the `defects` of a Review 2. Facts of a shape the hub takes
     in either state (a Review 1 names `blocks_merge` null) get a sentence that names no outdated runner and no
     `review.verdict` either: the code alone does not tell the hub's end of the comment (`reviews.ended`) to a device
     the hub does not flag it to. Without facts None: the registration named none, and the code's own reason holds
@@ -157,21 +192,16 @@ def review_shape_reason(op_type: str, facts: object, classes: bool) -> str | Non
     if not isinstance(facts, Mapping):
         return None
     second, defects = facts.get("run") == "second", _count(facts.get("defects"))
-    value = f'"merge_blockers": {defects}' if defects is not None else '"merge_blockers" equal to "defects"'
     blockers = _count(facts.get("merge_blockers"))
     head = f"The hub refused this {op_type}:"
     if second and "blocks_merge" in facts and "merge_blockers" not in facts:
-        return (
-            f"{head} its Review 2 block names blocks_merge, but while the hub's switch finding_classes is on a Review 2"
-            f" block names merge_blockers in place of blocks_merge, equal to defects ({SHAPE_RULE}); write {value} in"
-            ' place of "blocks_merge" and post the comment again; nothing was done.'
-        )
+        return _flag_reason(head, facts.get("blocks_merge"), defects)
     unequal = blockers is not None and defects is not None and blockers != defects
     if second and unequal and classes:
         return (
             f"{head} its Review 2 block names merge_blockers {blockers} but defects {defects}, and a Review 2 block"
-            f" names merge_blockers equal to defects ({SHAPE_RULE}); write {value}, the number of merge blockers it"
-            " counts as defects, and post the comment again; nothing was done."
+            f" names merge_blockers equal to defects ({SHAPE_RULE}); write {_counted(defects)}, the number of merge"
+            " blockers it counts as defects, and post the comment again; nothing was done."
         )
     if "merge_blockers" in facts and not classes:
         return (
