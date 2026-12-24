@@ -2361,6 +2361,7 @@ names its own in `combination_detail` (below).
   organization's credential key like its first-program subscriptions (ADR-1892): the order is `shared` with the
   record's ID, released by the one rule of the organization's first-program subscriptions (ADR-1882 as amended on
   2026-12-23, `access.released_owners`): the session's device holds that key, and its runner opens the record.
+  An organization that holds further `openai_subscription` records (ADR-1882 as amended on 2026-12-24) has its sessions on a device that announced `model.program_records` placed on the usable one with the highest selection figure; every other device gets the primary record alone.
   A session of an admin's private organization, while the switch `admin_private_accesses` is on, then takes the record of each organization its owner is an active admin of in which its device acts (`access.admin_served`), the first free one, judged and released exactly as for a session of that organization (ADR-1907).
   Its fallback - and the access of the API key kind - is the owner's own record of the pinned kind,
   `openai_api_key` or `openai_subscription`, an owner record under `CK` exactly like `anthropic_api_key` and

@@ -55,7 +55,7 @@ owner's own record of it, opened like that of any session of the program (`agent
 from __future__ import annotations
 
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -65,6 +65,7 @@ import psycopg
 from agent_hub.agents import combinations, review2_fallback
 from agent_hub.agents.combinations import Combination
 from agent_hub.agents.review2_fallback import Fallback
+from agent_hub.device.features import PROGRAM_RECORDS
 from agent_hub.features import ADMIN_PRIVATE_ACCESSES, MULTI_AGENT, Switches
 
 Connection = psycopg.Connection[Any]
@@ -158,6 +159,7 @@ def decide(
     `review2_fallback.start_window` (`now`; None reads no failed reviewer). The placement adds `no_device`
     (`agent_hub.operations.register`). Production logs the task read are no reason (module docstring)."""
     from agent_hub.automerge.rules import policy  # noqa: PLC0415 - the policy module reads the GitHub app's errors
+    from agent_hub.subscriptions import shared  # noqa: PLC0415 - its imports reach this package
 
     found_preferred = None if model is None else preferred_of(model)
     if profile != PROFILE or model is None or found_preferred is None or not features.enabled(MULTI_AGENT):
@@ -168,7 +170,16 @@ def decide(
     if held is not None and held.program != combinations.CLAUDE_CODE:
         return None
     admin_on = features.enabled(ADMIN_PRIVATE_ACCESSES)
-    found, reason = _access(connection, program, owner=owner, org=org, model=model, now=now, admin_on=admin_on)
+    found, reason = _access(
+        connection,
+        program,
+        owner=owner,
+        org=org,
+        model=model,
+        now=now,
+        admin_on=admin_on,
+        further=org is not None and shared.takes_further(connection, org),
+    )
     if reason is None and now is not None and review2_fallback.start_failed(connection, task_id, program, now):
         reason = review2_fallback.START_FAILED
     if reason is not None or found is None:
@@ -199,6 +210,7 @@ def _access(
     model: str,
     now: datetime | None,
     admin_on: bool = False,
+    further: bool = False,
 ) -> tuple[Combination | None, str | None]:
     """The combination the reviewer runs on and, when there is none it could use now, why (`decide`): in the order of
     the access walk of a session pinned to the family (`agent_hub.models.access._program_order`) - the organization's
@@ -215,7 +227,14 @@ def _access(
     `shared.admin_records`, which judges the volume bound again with the records and fails closed) - each by the same
     rule of a used-up subscription; they are read only when the
     organization's own record is missing or used up, and only while `admin_on` - the switch `admin_private_accesses`
-    of the request's configuration - is on; nothing more is read while it is off."""
+    of the request's configuration - is on; nothing more is read while it is off.
+
+    `further`: a device of the organization can run a session on a further record (`shared.takes_further`, ADR-1882).
+    Then every record of an organization that holds further ones is judged at once (`review2_fallback.judged`): one that
+    is used up or needs a login is passed over for another. The combination names the device feature (`needs`) when the
+    primary record is not usable, so the reviewer goes only to a device that opens the further one. The reason is
+    `quota` when a subscription is used up and `credential` when every one there is needs a login. Without it, and for
+    an organization without a further record, only the primary one is judged, exactly as before."""
     from agent_hub.models import access, limits  # noqa: PLC0415 - the access module imports this package
     from agent_hub.subscriptions import shared  # noqa: PLC0415 - its imports reach this package
 
@@ -230,26 +249,40 @@ def _access(
     own = subscription is not None and access.has_record(connection, owner, subscription.credential_kind)
     key = api_key is not None and access.has_record(connection, owner, api_key.credential_kind)
 
-    def candidates() -> Iterator[tuple[UUID, list[str]]]:
-        """The subscriptions of the family in the walk's order, lazily: the organization's record, then - for an admin's
-        private organization, while `admin_on` - the record of each organization it is served for by ID, read only
-        when the organization's own is missing or used up, then the owner's own."""
-        if record is not None and org is not None:
-            yield org, [str(record), limits.own_key(org, family)]
+    def candidates() -> Iterator[tuple[UUID, UUID | None, tuple[UUID, ...]]]:
+        """The holders of the family's subscriptions in the walk's order, lazily, each with its primary record and its
+        further ones (`further`): the organization, then - for an admin's private organization, while `admin_on` -
+        each organization it is served for by ID, read only when the organization's own are missing or not usable,
+        then the owner's own (no record named)."""
+        if subscription is not None and org is not None:
+            more = shared.org_further(connection, org, subscription.credential_kind) if further else ()
+            if record is not None or more:
+                yield org, record, more
         if subscription is not None and org is not None:
             admin = shared.admin_orgs(connection, org, owner, on=admin_on)  # no statement while it is off
             if admin:
                 # the records and the volume bound from one statement, failing closed (ADR-1907 section 7a)
                 held = shared.admin_records(connection, org, admin, subscription.credential_kind)
+                others = shared.admin_further(connection, org, admin, subscription.credential_kind) if further else {}
                 for served in admin:  # in the walk's order (`admin_program_steps`)
-                    if served in held:
-                        yield UUID(served), [str(held[served]), limits.own_key(UUID(served), family)]
+                    if served in held or served in others:
+                        yield UUID(served), held.get(served), others.get(served, ())
         if own:
-            yield owner, [limits.own_key(owner, family)]
+            yield owner, None, ()
 
     usable = False
-    for holder, keys in candidates():
+    for holder, primary, more in candidates():
+        family_key = limits.own_key(holder, family)
+        if more and now is not None:
+            records = [*(() if primary is None else (primary,)), *more]
+            free, used_up = review2_fallback.judged(connection, records, primary, family_key, model=model, now=now)
+            if free:
+                assert subscription is not None  # `candidates` names records of its kind only
+                return subscription if primary in free else replace(subscription, needs=PROGRAM_RECORDS), None
+            usable = usable or used_up
+            continue
         usable = True
+        keys = [family_key] if primary is None else [str(primary), family_key]
         if now is None or not review2_fallback.quota_used_up(
             connection, owner_ref=holder, keys=keys, family=family, model=model, now=now
         ):

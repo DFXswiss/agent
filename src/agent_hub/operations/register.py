@@ -1644,6 +1644,7 @@ def _place(
         now,
         requested_model=_requested(connection, task, parent, request)["requested_model"],
         runtime=None if reviewer is None else reviewer.runtime_feature,
+        needs=None if reviewer is None else reviewer.needs,
     )
 
 
