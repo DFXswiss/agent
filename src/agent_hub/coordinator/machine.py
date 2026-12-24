@@ -218,10 +218,11 @@ ReadFacts = tuple[tuple[str, str | int], ...]
 @dataclass(frozen=True)
 class Review:
     """The newest A38 review comment of one run that names the head (`hub.core_review`), or the comment of an older
-    head the hub carried over to the head (`carried_from`: that older head; ADR-1468)."""
+    head the hub carried over to the head (`carried_from`: that older head; ADR-1468). `comment_id` is None for a row a
+    review record wrote (switch `records_decide`): it names no comment."""
 
     result: str
-    comment_id: int
+    comment_id: int | None
     at: datetime
     carried_from: str | None = None
 
@@ -381,6 +382,10 @@ class Facts:
     """The switch `records_decide` is on (docs/platform/pull-request-records.md, "When the comments end"): a review job
     asks for the review record of `review.verdict` and for no review comment, and names no label `ci`, which starts
     nothing then (the light checks start on the Review 1 record); off, the jobs are as before."""
+    records_decide: bool = False
+    """The switches `pull_records`, `pull_records_closing` and `records_decide` are on
+    (docs/platform/pull-request-records.md, decision of 2026-12-23): the hub's `closing` record alone counts, so no
+    closing comment is posted, by the hub or the session."""
     review2_unread: bool = False
     """The head has no Review 2 of the policy's model, but a valid Review 2 row whose model the reader has not read yet
     (`store.review2_unread`): the machine holds the decision of Review 2 until the reader read it."""
@@ -418,7 +423,9 @@ class Order:
     run: int | None = None
     comment_id: int | None = None
     reason: str | None = None
-    comments: tuple[int, ...] = ()
+    comments: tuple[int | None, ...] = ()
+    """The review comments the job names (Review 2: Review 1's; closing: both), None for a review row of a review
+    record, which names no comment (`Review.comment_id`)."""
     labels: tuple[str, ...] | None = None
     report: bool = False
     delivered_at: datetime | None = None
@@ -443,6 +450,9 @@ class Order:
     findings: bool = False
     """A `fix_checks` job while the record decides also names the findings of the head's Review 1 record (ADR-1478):
     its review row names no comment, so `comment_id` cannot tell it."""
+    recorded: bool = False
+    """A `closing` job whose closing the hub's `closing` record alone keeps (`Facts.records_decide`): nobody posts the
+    closing comment."""
     outcome: str | None = None
     """The outcome of the hub's write a `write_back` job gives back (its kind is `reason`)."""
     write: Write | None = None
@@ -467,6 +477,7 @@ class Order:
             **({"hub": True} if self.hub else {}),
             **({"records": True} if self.records else {}),
             **({"findings": True} if self.findings else {}),
+            **({"recorded": True} if self.recorded else {}),
             **({"involved": [list(item) for item in self.involved]} if self.involved else {}),
             **({"outcome": self.outcome} if self.outcome is not None else {}),
             **({"write": self.write.json()} if self.write is not None else {}),
@@ -508,6 +519,7 @@ class Order:
             hub=value.get("hub") is True,  # nor before the hub's own writes
             records=value.get("records") is True,  # nor before the end of the comments
             findings=value.get("findings") is True,
+            recorded=value.get("recorded") is True,  # nor before the closing record (2026-12-23)
             outcome=value.get("outcome"),
             write=None if value.get("write") is None else Write.of(value["write"]),
             involved=tuple((str(item[0]), str(item[1])) for item in value.get("involved") or ()),  # `hand_back` only
@@ -558,7 +570,8 @@ class Write:
     kind: str
     head: str
     at: datetime
-    comments: tuple[int, ...] = ()
+    comments: tuple[int | None, ...] = ()
+    """As `Order.comments`: None for a review row of a review record."""
     carried: tuple[str | None, str | None] = (None, None)
     run: int | None = None
     session_id: UUID | None = None
@@ -1167,6 +1180,9 @@ def _checks(facts: Facts, state: State, now: datetime, make_id: MakeId, reviews:
         review1, review2 = cast(Review, reviews[1]), cast(Review, reviews[2])
         comments = (review1.comment_id, review2.comment_id)
         carried = (review1.carried_from, review2.carried_from)
+        if facts.records_decide:  # the hub's closing record alone counts: no comment (`Facts.records_decide`)
+            closing = _order(state, now, make_id, CLOSING, comments=comments, carried=carried, recorded=True)
+            return replace(closing, closed_head=True)
         hub = facts.hub_writes  # the hub posts the closing comment itself (module docstring, "The hub's own writes")
         closing = _order(state, now, make_id, CLOSING, comments=comments, carried=carried, hub=hub)
         if hub:

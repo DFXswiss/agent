@@ -19,7 +19,8 @@
     "(repo_id, number) WHERE (verdict <> 'ended'::text)"
   ],
   "plaintext_allowed": [
-    "repo_id"
+    "repo_id",
+    "repo_revision"
   ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
@@ -33,7 +34,8 @@
     ],
     "plaintext_allowed": [
       "the stored decision of a pull request (E-93, ADR-1869 part 1, migration 20261222132748_e93_pull_decision): the",
-      "repository's row ID, never a name"
+      "repository's row ID, never a name; `repo_revision` is a bigint revision number of the repository's columns the",
+      "decision read (#2383, migration 20261223230115_core_repo_decision_revision), no name and no content"
     ],
     "indexes": [
       "E-93, ADR-1869 part 1, migration 20261222132748_e93_pull_decision: the decisions whose pull request may end"

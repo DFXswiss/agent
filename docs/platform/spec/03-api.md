@@ -885,6 +885,12 @@ The platform never writes an allowed-signers list: a retired key's line is remov
     `github_identity` (KOR-47, ADR-078 §3, ADR-113): an own record of the caller, or a company record of the task's own organization that is enabled for the task's workgroup (`github_enablement`) while the caller is an active member of that organization and the organization is not private, else `403 identity_forbidden`;
     `409 peer_outdated` while an active device of the organization has not announced `github.identities`; `analysis {scope:"org"|"wg",since?,until?}` (KOR-53, ADR-097 §1): a task of the kind analysis – `until` default now (at most one minute ahead), `since` default 7 days before, at most 92 days (`400 request_invalid` with the pointer), stored as `task.analysis`;
     the task gets the snapshot of the built-in profile `analysis` (reach `all` for scope `org`, `workgroup` for `wg`) in the creating transaction; `409 peer_outdated` while a device of the organization has not announced `agent.profiles` and `platform.analysis`; a repetition must name the same scope and explicit times (`409 id_conflict`); audit `task.create` with `analysis`
+    `todos?` (while the feature `task_todos` is on, pull-request-records.md "How the to-do list is built", contracts/changes/TASK-TODOS.md): 1 to 20 sealed `task.todo` events of the new task, each with its to-do's ID as `ref` (a UUIDv7, once in the list), stored as the task's first to-dos with the origin `order` in the creating transaction, positions 1 to n.
+    Each has as `created_by` the signing author of the creation (the person, or the person's agent with its own identity; the person owns the task) and as `text_event_id` the ID of its text's event.
+    The answer carries their results as `todos` after `events`, and the audit `task.create` their number as `todos`; the hub reads only the clear headers, never a text or the prompt.
+    While the feature is on, the header `id` of every event and every text is a UUIDv7, checked before any lookup (`400 request_invalid` at `/events/<i>/header/id` or `/todos/<i>/header/id`); a repetition names the same to-dos with the same event IDs in the same order, the events the creation stored, else `409 id_conflict`.
+    A list out of form is `400 request_invalid` with its pointer, a to-do ID that exists already `409 conflict` (`todo_exists`) with nothing written, and a repetition names the same list (`409 id_conflict`).
+    While the feature is off the field is refused like every unknown field (`400 request_invalid` at the body), as before.
 - Endpoint: `GET /v1/workgroups/{wg}/tasks`
   - Right: wg:read
   - Request → Response: `?state=&before=&order=` → tasks newest first (`order=created`, default) or by latest activity (`order=activity`, KOR-32) `{task_id,owner_id,state,created_at,last_activity_at,main_session_id,title_event_id,number,name_event_id}` (`number`: the task's number in its organization, the handle `#<number>` of its main agent;
@@ -1076,8 +1082,10 @@ The platform never writes an allowed-signers list: a retired key's line is remov
     Audit `task.worklog_void`
 - Endpoint: `GET /v1/tasks/{task}/todos?after` **(new, pull-request-records.md "The to-do list of a task"; feature `task_todos`)**
   - Right: task:read, and a member of the task's organization (support under a workgroup release gets `404 not_found`)
-  - Request → Response: → `{todos:[task_todo],next_after,open_todos}`: 50 to-dos of the task by position after `after` (the `next_after` of the page before; null at the end), one range of `task_todo_item_position`, and the count of open to-dos the task keeps;
-    `task_todo` `{id,task_id,position,origin,record_id,finding_position,pull,session_id,created_by,created_at,state,state_at,done,dropped_by}` with `pull {repo,number}` and `done {repo,number,head_sha,session_id,by}` (repositories as `owner/name`);
+  - Request → Response: → `{todos:[task_todo],next_after,open_todos,review_runs}`: 50 to-dos of the task by position after `after` (the `next_after` of the page before; null at the end), one range of `task_todo_item_position`, and the count of open to-dos the task keeps;
+    `review_runs` (#2413) the run, 1 or 2, of each review record the page's to-dos came from, by the record's ID, read in the same statement by the record's primary key;
+    `task_todo` `{id,task_id,position,origin,record_id,finding_position,pull,session_id,created_by,created_at,state,state_at,done,dropped_by,text_event_id}` with `pull {repo,number}` and `done {repo,number,head_sha,session_id,by}` (repositories as `owner/name`);
+    `text_event_id` is the event `task.todo` the creation stored as the text of a to-do of origin `order`, null for every other origin, a column of the row every to-do answer reads (no further statement); a reader takes the text of such a to-do only from that event, and an older hub without it gives no text (PR-2412);
     the texts stay sealed (`task.todo`, or the `operation.params` of a session's `task.todo_add`, `ref` = the to-do); read log `read.task.todos`; `404 not_found` for a task the caller cannot read
 - Endpoint: `POST /v1/tasks/{task}/todos` **(new, pull-request-records.md; feature `task_todos`)**
   - Right: task:write, and a member of the task's organization (`404 not_found` otherwise)
@@ -1091,6 +1099,11 @@ The platform never writes an allowed-signers list: a retired key's line is remov
     while `pull_records_all_repositories` is on as well, a pull request of a repository the organization does not list at all does a to-do through its row of `hub.pull_record_pull` (one row by key);
     the row's task is the to-do's task (otherwise `404 not_found` `pull`, also without a row) and the named head is the row's head (otherwise `409 conflict` `head`);
     the to-do names the row (`done_pull_id`) and `done.repo` its `owner/name`; the session's `task.todo_done` decides alike
+- Endpoint: `POST /v1/tasks/{task}/todos/{todo}/reopen` **(new, #2411, pull-request-records.md; feature `task_todos`)**
+  - Right: task:write, and a member of the task's organization (`404 not_found` otherwise), as done and drop
+  - Request → Response: `{}` → `{todo,open_todos}`: a done or dropped to-do of the task open again (state `open`, `done` and `dropped_by` null; the row stays), only by a person (no operation type of a session);
+    the audit lock, then the task's row (its count, within 200 open to-dos: `413 quota_exceeded` `open_todos_limit`), then the to-do; an open to-do `409 conflict` `todo_state` (on a task at its limit the count refuses first, `413`), one of another task or none `404 not_found`; audit `task.todo_reopen` naming the person;
+    while `task_todos` is off the route does not exist (`404 not_found`, as an unknown path)
 - Endpoint: `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/todos?before` **(new, pull-request-records.md; feature `task_todos`)**
   - Right: org:member
   - Request → Response: → `{todos:[task_todo],next_before}`: the to-dos the pull request left, newest first, 50 a page (`before` the ID of the last to-do of the page before), one range of `task_todo_item_pull`; members only, also for a public repository; read log `read.org.pull_todos`;
@@ -2955,7 +2968,10 @@ The contracts are `contracts/changes/WM-14.md`.
   - Body / response: → `{catalog}`: the triggers, the fields of `field_changed`, the actions, the fields of an action `field`, the recipients of `notify`, the values of the condition `actor`, the most actions of a rule and the three rules the order names, ready to save (`templates`)
 - Endpoint: `GET /v1/orgs/{org}/rules`
   - Right: org:member
-  - Body / response: `?topic=&archived=true&before=&limit=` → `{rules:[automation_rule], next_before}`: the rules of the organization, newest ID first; with `topic` those of that topic and of the whole organization, with `archived` only the archived ones; `before` a rule ID, `limit` 1 to 200 (default 50)
+  - Body / response: `?topic=&archived=true&before=&limit=` → `{rules:[automation_rule], next_before, figures {enabled, disabled, archived, live}, full, full_reason}`: the rules of the organization, newest ID first; with `topic` those of that topic and of the whole organization, with `archived` only the archived ones; `before` a rule ID, `limit` 1 to 200 (default 50).
+    `figures {enabled, disabled, archived, live}` counts the rules of the scope (the organization, or the topic with the organization) by state, and `live` those of the scope not archived, the total of the list of live rules, on every page of the scope alike, in the same statement as the rows (ADR-906 invariant 7); a reader never adds `enabled` and `disabled` up.
+    `full_reason` names the bound: `live` (200 not archived; archiving one frees a place), `stored` (2000 in all, archived ones included; archiving frees none, also when both are reached), null while `full` is false.
+    `full` is true while the organization holds 200 rules not archived or 2000 in all, counted over the whole organization also with `topic`: a new rule is then refused `413 quota_exceeded`
 - Endpoint: `GET /v1/orgs/{org}/rules/{rule}`
   - Right: org:member
   - Body / response: → `{rule}`: `automation_rule {rule_id, org_id, topic_id, trigger, condition, actions, state, version, saved_by, saved_at, created_by, created_at, archived_by, archived_at}`
@@ -2964,14 +2980,15 @@ The contracts are `contracts/changes/WM-14.md`.
   - Body / response: `{topic_id, trigger, condition, actions, enabled}` → `{rule}`: created under a client-chosen UUIDv7 or replaced whole; the caller becomes `saved_by`, whose rights the rule acts with, and `version` counts the saves.
     The catalog of ADR-906 §8 decides what a rule takes (`400 request_invalid` with the pointer of the place otherwise): no function of a reader and nothing that names a task in the condition.
     The topic is one of the organization and every person the rule names an active member (`400`); a status is judged at run time.
-    At most 200 rules not archived and 2000 in all per organization (`413 quota_exceeded`, scope `object`); an archived rule is `409 conflict` `state`; an ID another organization holds is `409 id_conflict`; the same body again changes nothing
+    At most 200 rules not archived and 2000 in all per organization (`413 quota_exceeded`, scope `object`, with the limit and usage of the bound the list names as `full_reason`: the stored bound when both are reached); an archived rule is `409 conflict` `state`; an ID another organization holds is `409 id_conflict`; the same body again changes nothing
 - Endpoint: `POST /v1/orgs/{org}/rules/{rule}/archive`
   - Right: org:admin (write)
   - Body / response: `{}` → `{rule}`: the rule runs no more; a repetition changes nothing
 - Endpoint: `GET /v1/orgs/{org}/rules/{rule}/runs`
   - Right: org:member
-  - Body / response: `?workgroup=&before=&limit=` → `{runs:[automation_run], next_before}`: the runs of the rule on the tasks of one workgroup of the organization the caller reads as a member (`workgroup` required; another one `404` like an unknown one), newest first.
-    `automation_run {run_id, rule_id, rule_version, task_id, trigger, outcome, depth, at}`; `before` a run ID - a position, never a run the hub looks up -, `limit` 1 to 200 (default 50)
+  - Body / response: `?workgroup=&before=&limit=` → `{runs:[automation_run], next_before, total}`: the runs of the rule on the tasks of one workgroup of the organization the caller reads as a member (`workgroup` required; another one `404` like an unknown one), newest first.
+    `automation_run {run_id, rule_id, rule_version, task_id, trigger, outcome, depth, at}`; `before` a run ID - a position, never a run the hub looks up -, `limit` 1 to 200 (default 50).
+    `total` is the number of those runs, the same on every page and counted in the same statement as the rows, at most 10001: the count reads at most 10001 runs, so 10001 means more than 10000; a reader names it and never counts the runs it holds
 - Endpoint: `GET /v1/tasks/{task}/rule-runs`
   - Right: task:read
   - Body / response: `?before=&limit=` → `{runs, next_before}`: the runs of every rule on the task, newest first
@@ -3181,16 +3198,23 @@ Read log `read.subscription.limits` |
 the primary record is `403 forbidden` (it is written through `PUT /v1/me/credentials/claude_subscription`); at most 200 records per user, the primary one included (`size_exceeded`; 40 until 2026-12-04).
 While the switch `org_subscriptions` is on (ADR-1892) an active admin writes a subscription of the organization the same way, sealed under the organization's current credential epoch, and creates one with `org_id` |
 | `DELETE /v1/subscriptions/{id}` | user | → `{}`: deletes the live rows of an own subscription record (also the primary one) and its reading; their metadata and readings stay in `row_history`, never `ct` (E-66) |
-| `PUT /v1/subscriptions/{id}/addresses` **(ADR-1892 §6c)** | user | `{addresses:[{org_id,epoch,sealed}]}` (1-50) → `{written}`: the e-mail address of a subscription record sealed for the members of each named organization (04-crypto.md §4.4d), appended to `hub.subscription_address` in one statement.
+| `PUT /v1/subscriptions/{id}/addresses` **(ADR-1892 §6c)** | user | `{version,sig,addresses:[{org_id,epoch,sealed}]}` (1-50) → `{written}`: the e-mail address of a subscription record sealed for the members of each named organization (04-crypto.md §4.4d), appended to `hub.subscription_address` in one statement.
 The record is a `claude_subscription` or a login of the second program; the newest row of a record and organization is its current address.
 The owner writes a person's own record for organizations the owner is an active member of; an active admin writes a record its organization owns for that organization; every other caller, an unknown or a malformed ID `404 not_found`.
 An organization that is no target, named twice, an epoch other than the organization's current one or a sealed text of another length `400 request_invalid` naming the item (`/addresses/<n>/...`).
 A login with a new account (`PUT /v1/device/subscriptions/{id}` with `request_id`) clears the stored addresses of the record in its transaction; renewals and re-seals keep them; every row keeps its author and time (`author_id`, `written_at`), and the table is append-only.
-A login stored through `PUT /v1/device/credentials/{owner}/{kind}` of a subscription kind with `request_id` clears them the same way |
+A login stored through `PUT /v1/device/credentials/{owner}/{kind}` of a subscription kind with `request_id` clears them the same way.
+`version` is the version in the signed header of the record the writer opened, never `version` of its entry in `own_addresses` or `addresses` (the version the hub observed, for information only; read in another statement, it may be newer); `sig` is that record's signature.
+A `version` or `sig` other than the stored record's - also the same version of a record deleted and created again under its ID - is `409 version_conflict` with `detail.expected`, and the writer loads again; deleting a record (`DELETE /v1/subscriptions/{id}`, `DELETE /v1/me/credentials/{kind}`) ends its stored addresses.
+Creating a record under an ID that has stored addresses ends them in the transaction of the creation.
+The hub takes the write under share locks of the named organizations' rows and of the record's row, so it never interleaves with a login, an upload or a change of an organization's members or epochs.
+`sealed` null ends the stored address of an organization (a cleared row, as a login stores): the writer's verified record names no address.
+The owner's upload of the primary record (`PUT /v1/me/credentials/claude_subscription`) clears them the same way when it names another account than the stored version, or none.
+The owner's upload of a new version of the second program's primary record (`PUT /v1/me/credentials/openai_subscription`), which names no account, clears them every time; a repeat of the stored bytes keeps them |
 | `GET /v1/orgs/{org}/subscriptions` **(ADR-1892, switch `org_subscriptions`)** | org:admin | → `{subscriptions:[subscription_row],program_records:[{kind,record}],rotation_due,owner_requests}`: its subscriptions as the own list has them, for every admin; `rotation_due`: a holder of the current epoch reads no more;
 `owner_requests {count,subscriptions}`: the ones waiting for an admin (the tile's rule).
 `program_records` (ADR-1882 as amended on 2026-12-21): the organization's primary `openai_subscription` record, at most one, sealed as stored, which an admin's client lists and seals again with every rotation of the organization's key.
-`?records=sealed` (ADR-1892 §6c) adds `records:[{id,record}]`, every subscription record of the organization sealed as stored (one statement, at most 200), and `addresses:[{id,kind,sealed:[sealed_subscription_address],due:[org]}]` (three statements).
+`?records=sealed` (ADR-1892 §6c) adds `records:[{id,record}]`, every subscription record of the organization sealed as stored (one statement, at most 200), and `addresses:[{id,kind,version,sealed:[sealed_subscription_address],due:[org]}]` (three statements).
 `addresses` names the addresses of its records and of its login of the second program sealed for its members, with the organization when one is due, so an admin's client opens them with one request to seal their addresses for the members; another value `400 request_invalid` (`/records`).
 Anybody else, an unknown or a malformed organization `404 not_found`; read log `read.org.subscriptions` |
 | `POST /v1/orgs/{org}/subscription-transfers` **(ADR-1892)** | org:admin | `{id,direction,filter,subscriptions}` → `{transfer,items}`: records a job that moves the caller's own further subscriptions to the organization (`to_org`) or, as the rollback, the organization's subscriptions the caller moved there back to the caller (`to_user`); it moves nothing itself.
@@ -3202,7 +3226,7 @@ A start releases a reservation that cannot finish any more - the item older than
 | `PUT /v1/orgs/{org}/subscription-transfers/{id}/items/{subscription}` **(ADR-1892)** | org:admin, the job's starter | `{record,expected_version}` or `{failed}` → `{state,version?}`: stores the record sealed for the new owner under its current epoch (same ID, the next version, author the caller or its own-identity agent).
 The record moves with its mirrors to the new owner; `{failed}` ends a pending item `failed` instead and answers the state of one that is no longer pending (`done` or `failed`), which stays; an item the job does not have is `404 not_found` (also for a record).
 A done item answers its version again; a record that changed owner since, one that is gone and an item a start released `409 conflict` with reason `transfer_item_moved`.
-For the primary `openai_subscription` record a former owner with an active `program.login` without a binding is `409 conflict` with reason `in_use` (its write may have committed through the previous hub code).
+For the primary `openai_subscription` record a former owner with an active `program.login`, bound or not, is `409 conflict` with reason `in_use` (the previous hub code may still serve its write).
 For that record an organization that logged one in since is `409 conflict` with reason `exists`, and a renewal stored since `409 version_conflict` (the client seals the renewed version); audit `subscription.transfer_item` |
 | `POST /v1/orgs/{org}/credentials/rotate` **(ADR-1892)** | org:admin | `{epoch,wraps,records}` → `{epoch,records}`: the next epoch of the organization's credential key with a wrap for every reader (assigned devices, active admins, their agents) and every record of the organization sealed again under it.
 All or nothing: a missing, extra or stale record is `409 version_conflict`; audit `credential.rotate` with `owner_kind` `org` |
@@ -4688,7 +4712,7 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
   - While the switch `pull_records` is on (docs/platform/pull-request-records.md, "The Agent API") the answer adds
     `counts:{open_blockers, todos_left, contained_open_todos}` and `head_records`: the
     review record of each run and the newest record of every other kind at the head (`pull_record`,
-    `contracts/api/objects.json`); three rows by key and one statement of at most seven rows; `open_blockers` counts
+    `contracts/api/objects.json`); three rows by key and one statement of at most eight rows; `open_blockers` counts
     the merge blockers of those review records, the sum of each record's own count: a finding has no identity across
     records, so a blocker both runs name counts once in each, and the merge condition reads only whether it is above 0.
     The records are those of the `head_sha` of the same answer, the head the route's own read returned: a push that
@@ -4701,7 +4725,7 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
   - An unknown pull request, or one of another organization, is `404 not_found`.
   - While `pull_records_all_repositories` is on as well, a pull request of a repository the organization does not list at all is read through its row of `hub.pull_record_pull` (`pull_record_pull_key`, one row by key, then one range of `pull_record_outside_by_pull`); a repository listed for the overview only, also one whose row from before is kept, and one without a row stay `404 not_found`.
     The first page of such a pull request adds `pull` (`api/objects.json#/$defs/pull_record_pull`): `owner/name` in lower case, number, `head_sha`, `task_id`, `counts` (`open_blockers`, `todos_left`) and its times.
-    It adds `head_records` as well: the review record of each run and the newest record of every other kind at that head, at most 7, whatever page of the history holds them (one bounded range of `pull_record_outside_head` each).
+    It adds `head_records` as well: the review record of each run and the newest record of every other kind at that head, at most 8, whatever page of the history holds them (one bounded range of `pull_record_outside_head` each).
     A later page and a core repository's answer carry neither `pull` nor `head_records`.
     With that switch off such a pull request is `404 not_found`, as before.
   - With the switch off it answers as an unknown route.
@@ -5113,6 +5137,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
 - Endpoint: `PUT /v1/device/credentials/{owner}/{kind}`
   - Right: same, only while answering a device request of `owner` (`request_id`), or for the renewal of the second agent program's subscription login (`renewal: true`) only the device the hub elects to measure the owner (`quota_poll_owners`, with the central executors that take the measurement; `agent_hub.credentials.renewal.measures_owner`)
   - Request → Response: `{record,expected_version,request_id,bot_id?}` or `{record,expected_version,renewal:true}` → `{version}`; `bot_id` (ADR-706) required for `telegram_bot` (a `telegram.link`: the stored `bot_id` of `hub.telegram_bot_use`, unchanged), refused for every other kind (`400 request_invalid`, `/bot_id`)
+  - A write answering a `program.login` binds the request to its record (`requests.store.bind_record`, `hub.request_binding`) without a lock on the request's row: a repeat that names another record is `400 request_invalid` with the pointer `/record/header/id`, and nothing is stored.
   - Renewal (the owner decision of 2026-12-14, `subscriptions.api` 7): exactly one of `request_id` and `renewal`, else `400 request_invalid` with the pointer `/renewal`;
     `renewal: true` only for `openai_subscription` and only from the elected measuring device, any other kind or device `403 forbidden`; the measuring device without a stored record `404 not_found` (a new login comes with its request `program.login`).
     The rules 1 and 4 of the first program's further subscriptions (`PUT /v1/device/subscriptions/{id}` below: a re-seal under an older epoch, the author of the stored version) do not hold here: the owner's rotation of `CK` re-seals a user's record,
@@ -5732,6 +5757,15 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     The device adds `pull` to `POST /v1/device/pr-involvement` only for a row of an operation of that organization and one of these repositories (the hub decides, E-76); a row of another organization stays opaque.
     While the switches `pull_records` and `pull_records_all_repositories` are on the answer adds `all_repositories: true` for every device: the device then names `pull` with `head_sha` for a creation, push or rebase of a pull request outside the list as well; off, and from an older hub, the field is absent.
     Read audit `read.device.core_repos`
+- Endpoint: `GET /v1/device/core-local-ci/{owner}/{name}/{number}?head=<sha>` **(pull request records, the local CI record)**
+  - Right: device:wg
+  - Request → Response: `head` (the head the device judges) → `{records:false,reason}` or `{records:true,head_sha,pull:{number,head_sha}|null,local_ci:[{ran_at,base_sha,private,omitted,jobs:[{id,result,exit_code,duration_ms,timeout_ms,digest}]}]}`.
+    `reason` `switch` while `pull_records`, `pull_records_local_ci` or `records_decide` is off (nothing is read), `not_core` for a device of no workgroup of the core organization or a repository that is no listed coordinated core repository; the comments decide then.
+    Otherwise the local CI records of the head, newest run first, at most 20, by the partial index `pull_record_local_ci` (`agent_hub.records.device_local_ci`); `pull` null when the hub keeps no such pull request.
+    `digest` is the SHA-256 in lower-case hex of the job's definition the run executed (`agent_cli.local_ci_gate.job_digest`); the answer names no job name and no command.
+    The approval gate reads it only while the device state names `limits.local_ci_decides` true (`agent_runner.github.a38_local_ci`) and judges the records instead of the author's report comment (docs/platform/pull-request-records.md, "The local CI record").
+    A malformed owner, name or number is `404 not_found`, a missing or malformed `head` `400 request_invalid`.
+    Read audit `read.device.core_local_ci`
 - Endpoint: `GET /v1/device/core-pulls/{owner}/{name}/{number}?session=<id>` **(ADR-1417 addendum of 2026-12-21)**
   - Right: device:wg
   - Request → Response: `session` (the device's session whose operation reads) → `{kept:true,pull:{number,title,state,draft,head:{ref,sha},base:{ref,sha},mergeable,ci,as_of}}` or `{kept:false,reason}`.
@@ -6053,7 +6087,7 @@ JSON bodies except tar streams.
     `fs_key` (ADR-776 section 4; guests with the change `GUEST-FSCRYPT`): the session folder's fscrypt key, 64 bytes as 86 base64url characters, derived by the runner from the task key and sent with every start and resume; the guest encrypts the new session directory with it and adds it to the file system again on a resume (a refusal of the kernel is `sandbox_failed`).
     `profile` (KOR-51, ADR-094 §3; guest 0.4.0 and later): the session's effective rights profile - the guest does not offer the work VM and browser tools whose type it does not allow and records an operation of another type as locally rejected (`rights_denied`).
     `harness.personal_rules` (ADR-344; guest 0.17.0 and later): the task owner's personal rules verbatim, rendered as the last block of the harness file; an older guest gets them quoted at the end of `context_markdown` instead.
-    `harness.rule_switches` (`docs/platform/pull-request-records.md`; guests with the change `RECORDS-RULES`): the hub's switches of the review records that are on (`pull_records`, `finding_classes`, `task_todos`, `records_decide`, each once).
+    `harness.rule_switches` (`docs/platform/pull-request-records.md`; guests with the change `RECORDS-RULES`): the hub's switches of the review records that are on (`pull_records`, `finding_classes`, `task_todos`, `records_decide`, each once; `pull_records_all_repositories` only to guests with the change `RECORDS-ALL-RULES`).
     The guest renders the rules file with the blocks of these switches (`agent_guest.harness.switched`); absent, every switch is off, so the session reads the rules as before the records.
     `harness.skills` (ADR-433 §4; guests with the change `ADR-433-skills`): the organization's skill set of this start, `[{name, files: [{path, content_b64u}]}]`, installed root-owned and read-only at `$CLAUDE_CONFIG_DIR/skills/<name>/` (files and directories;
     `.claude` itself belongs to the session user, so the model reads the skills from the harness block, not the directory), replacing any earlier set; absent: no skills directory.
@@ -6380,8 +6414,9 @@ all others → `{}`.
 ### 8.3 Operation registration (runner → hub)
 
 `POST /v1/device/operations`:
-`{operation_id,session_id,task_id,wg_id,type,requested_at,local_check:"passed"|"rejected",error_code?,dedupe:{epoch,tag}|null,params_event,github_identity?,triggered_by?,label_ci?:{requested,present,review1},review_once?:{review,run,head,defects,blocks_merge,model?,posted:[{comment_id,defects,blocks_merge,model?}],pull},merge_release?:{base_release,head_release},dispatch_pull?:{epoch,tags,workflow?},ready_target?:{wanted,repo?,number?,head_sha?,pull?:{epoch,tag}},review_record?:{repo,number,head_sha,run,passes,models,findings},pull_page?:{repo}}`
-→ `{state:"accepted"|"duplicate"|"denied"|"rejected",error_code?,duplicate_of?,original:{state,result_event_id?}?,child_session_id?,child_elsewhere?,executor_id?,dispatch_pull?:{tag}|{refused},ready_target?:{accepted}|{refused},review_record?:{accepted}|{refused},pull_page?:{prefix}}` (the ADR-631 fields and `executor_id` below).
+`{operation_id,session_id,task_id,wg_id,type,requested_at,local_check:"passed"|"rejected",error_code?,dedupe:{epoch,tag}|null,params_event,github_identity?,triggered_by?,label_ci?:{requested,present,review1},review_once?:{review,run,head,defects,blocks_merge,model?,posted:[{comment_id,defects,blocks_merge,model?}],pull},merge_release?:{base_release,head_release},dispatch_pull?:{epoch,tags,workflow?},ready_target?:{wanted,repo?,number?,head_sha?,pull?:{epoch,tag}},review_record?:{repo,number,head_sha,run,passes,models,findings},visual_record?:{repo,number,head_sha,base_sha,result,defects,files,digest},visual_comment?:{repo,number},local_ci_record?:{repo,number,head_sha,base_sha,ran_at,private,omitted?,jobs}|{repo,number,unreadable},release_record?:{repo,number,head_sha,type,outcome,findings},notice_record?:{repo,number,closes,waits_for},pull_page?:{repo}}`
+→`{state:"accepted"|"duplicate"|"denied"|"rejected",error_code?,duplicate_of?,original:{state,result_event_id?}?,child_session_id?,child_elsewhere?,executor_id?,dispatch_pull?:{tag}|{refused},ready_target?:{accepted}|{refused},review_record?:{accepted,decides?}|{refused},local_ci_record?:{accepted,post?}|{refused},release_record?:{accepted,post}|{refused},notice_record?:{accepted}|{refused},pull_page?:{prefix}}`
+(the ADR-631 fields and `executor_id` below).
 Hub checks in this order: H1 session belongs to device and is not stopped; H2 actor (task owner) has `wg:write`
 now; H3 type known and enabled; H3a the label `ci` (ADR-983): a type that can set labels (`github.create_issue`,
 `github.update_issue`, `github.update_pull_request`, `web.request`) is `rejected` with `runner_outdated` when its registration names no
@@ -6466,13 +6501,50 @@ The audit row of the decision keeps what H3f decided (detail `review_record`: `a
 decided nothing, also when an earlier check refused with the same code), and a repetition answers exactly that, read
 with the audit row the repetition reads anyway.
 The verdict's result names it for the session (`review_record:{accepted:true}` or `{refused,message}`).
+H3g, the local CI record of a `github.comment` that posts a local CI report (docs/platform/pull-request-records.md, "The local CI record"; `agent_hub.operations.local_ci_records`), is decided only while the switches `pull_records` and `pull_records_local_ci` are on, else the field is ignored and the registration is decided and answered as before.
+A runner names `local_ci_record:{repo,number,head_sha,base_sha,ran_at,private,omitted?,jobs:[{id,result,exit_code,duration_ms,timeout_ms,digest}]}` for a report of schema `dfx-local-ci/v2`, `digest` the SHA-256 in lower-case hex of the job's definition (`agent_cli.local_ci_gate.job_digest`); on any other type or a registration that did not pass the local checks it is `400 request_invalid`.
+It is sent only to a hub with `limits.api` 13 (the device state's `limits.api` is 13 since this change) whose device state publishes `limits.local_ci_record` true.
+For a report it cannot carry the runner names `local_ci_record:{repo,number,unreadable:true}`, so the hub knows that the comment is a report.
+The hub checks, before anything is written, in indexed statements of one pull request: a listed, coordinated core repository (else `not_core`), a readable report within the closed lists and limits of `agent_hub.records.lists` (else `ci_facts`) and a row of the pull request (else `not_kept`).
+It then checks exactly its kept head (else `stale_head`), a link of the session's task to it in `hub.core_pull_task` (else `not_linked`) and no local CI record of the same session and `ran_at` at the head (else `local_ci_recorded`).
+While only `pull_records` is on, no reason refuses the comment: it is decided as without the field and, accepted, answers `local_ci_record:{refused}`, storing nothing.
+While `records_decide` is on, the record alone counts: every reason but `not_core` rejects the registration after the dedupe slot (`params_invalid`, answering `local_ci_record:{refused}`), and nothing is stored or posted.
+An accepted one with a record stores it with the runner version the hub keeps for the device (`device.runner_version`, read with the device's features anyway) in the accepting transaction and answers `local_ci_record:{accepted:true}`, with `post:false` while `records_decide` is on: the runner then posts no comment.
+The audit row of the decision keeps what H3g decided (detail `local_ci_record`, `recorded` for a record that alone counts), a repetition answers exactly that, and the comment's result names it for the session (`local_ci_record:{accepted:true}`, `{accepted:true,posted:false}` without a comment, or `{refused,message}`).
+H3f (release), the release record of a `github.comment` (docs/platform/pull-request-records.md, kind `release`; `agent_hub.operations.release_records`), is decided only while the switches `pull_records` and `pull_records_release` are on, else the field is ignored and the registration is decided and answered as before.
+A runner names `release_record:{repo,number,head_sha,type,outcome,findings}` for a comment whose parameters name a release record, sent only to a hub whose device state publishes `limits.release_record` true; on any other type or a registration that did not pass the local checks it is `400 request_invalid`.
+The hub checks, before anything is written, in indexed statements of one pull request: a listed, coordinated core repository (else `not_core`), the closed lists and limits of `agent_hub.records.lists` with a `pass` without findings (else `release_facts`) and a row of the pull request (else `not_kept`, held to the end).
+It then checks that the pull request is a release pull request (else `not_release`), exactly its kept head (else `stale_head`), a link of the session's task to it in `hub.core_pull_task` (else `not_preparer`) and no release record of the same type at the head (else `release_recorded`).
+While `records_decide` is on as well, the record alone counts, so a missing row of the pull request is `not_synced` instead of `not_kept`: the registration is rejected, nothing is stored or posted, and the session repeats the comment once the hub has read the pull request.
+`not_core` and `not_kept` refuse nothing: the comment is decided as without the field and posted and, accepted, answers `release_record:{refused}`, storing nothing; every other reason rejects the registration after the dedupe slot (`params_invalid`, answering `release_record:{refused}`), and nothing is stored or posted.
+An accepted one with a record stores it with the base branch the hub keeps for the pull request in the accepting transaction and answers `release_record:{accepted:true,post:true}`, with `post:false` while `records_decide` is on as well: the record alone counts and the runner posts no comment.
+The audit row of the decision keeps what it decided (detail `release_record`), a repetition answers exactly that, and the comment's result names it for the session.
+H3f (visual), the visual review record of a `review.verdict` (docs/platform/pull-request-records.md, "The visual review as a record"; `agent_hub.operations.review_records`), is decided only while the switches `pull_records` and `pull_records_visual_review` are on, else the field is ignored and the registration is decided and answered as before.
+A runner names `visual_record:{repo,number,head_sha,base_sha,result,defects,files,digest}` for a verdict whose parameters name `visual`, never beside `review_record`, sent only to a hub with `limits.api` 13; on any other type or a registration that did not pass the local checks it is `400 request_invalid`.
+The hub checks it as a review record, in this order: `not_core`, `visual_facts` (the reviewed head another full SHA than the head, an approval exactly without a defect, the limits of `agent_hub.records.lists`), `not_kept`, `stale_head` and `not_reviewer`; there is no `review_recorded`, and the newest visual record of a reviewed head decides (ADR-1525).
+`not_core` and `not_kept` refuse nothing and answer `review_record:{refused}`; every other reason rejects the registration after the dedupe slot (`params_invalid`, answering `review_record:{refused}`), and nothing is stored.
+An accepted one stores the record in the accepting transaction and answers `review_record:{accepted:true}`, or `{accepted:true,decides:true}` while `records_decide` is on as well: the record alone counts, and the session posts no visual review comment.
+A `github.comment` whose text is a visual review comment names `visual_comment:{repo,number}` (only to a hub with `limits.api` 13).
+While the visual record decides, on a listed coordinated core repository such a comment is `rejected` with `params_invalid` and answers `review_record:{refused:"visual_recorded"}`, so no visual review comment is posted; otherwise it is decided as without the field and answers none.
+H3h, the notice record of a `github.update_issue` that closes a pull request or a `github.update_pull_request` that sets `waits-for:<login>` (docs/platform/pull-request-records.md, "Closing and notice records"; `agent_hub.operations.notice_records`), is decided only while the switches `pull_records` and `pull_records_notice` are on.
+Else the field is ignored and the registration is decided and answered as before.
+A runner names `notice_record:{repo,number,closes,waits_for}` (`waits_for` the login of the label, null without one) for an update whose parameters name `notice`, sent only to a hub with `limits.api` 13; on any other type or a registration that did not pass the local checks it is `400 request_invalid`.
+The hub checks, before anything is written, with the statements of H3f: a listed, coordinated core repository (else `not_core`), facts that name exactly what the update carries out (else `notice_facts`), a row of the pull request (else `not_kept`) and a link of the session's task to it in `hub.core_pull_task` (else `not_worker`).
+The facts of a `github.update_issue` name a close and no login, since on a pull request it changes only the state, and those of a `github.update_pull_request` a login and no close.
+`not_core` and `not_kept` refuse nothing: the update goes on and answers `notice_record:{refused}`; `notice_facts` and `not_worker` reject the registration after the dedupe slot (`params_invalid`, answering `notice_record:{refused}`), and nothing is stored.
+An accepted one stores the session's notice record of the head the hub keeps, with the codes `closed` and/or `waits_for` and the login, in the accepting transaction (`agent_hub.records.hub_records`) and answers `notice_record:{accepted:true}`.
+The audit row of the decision keeps what H3h decided (detail `notice_record`), and a repetition answers exactly that.
 The runner carries out only a dispatch whose answer names one of its tags and fails it `upstream_error` (`decision_missing`) otherwise.
 The page address of a pull request (pull request #2279, `agent_hub.operations.pullpage`): a `github.create_pull_request`, and a `github.update_pull_request` that changes `body`, that passed names `pull_page:{repo}` in plaintext, sent only to a hub with `limits.api` 11 (the device state's `limits.api` is 11 since this change) whose device state publishes `limits.pull_page_link` true.
 With the switch off, absent or of any other value the registration is the one it was before the change.
 An accepted one is answered `pull_page:{prefix}` - the hub's public address, `/github/`, the repository as the hub keeps it and `/pull/` - while the switch `pull_page_link` is on and the repository is a listed, coordinated repository of the task's organization (one probe of `hub.core_repo`), also on a repetition; otherwise, and to a registration without the fact, the answer names nothing of it.
 The runner puts that address with the number first in the text it writes; no registration is refused for the fact.
 The switch of the finding classes (ADR-2294): the device state names it as `limits.finding_classes`, true while the switch `finding_classes` is on, read from the hub's switches without a statement; the device's copy of the guard reads the review comments with it, and absent (an older hub) it is off.
-The switches of the session rules (`docs/platform/pull-request-records.md`): the device state names `limits.pull_records`, `limits.task_todos` and `limits.records_decide` in the same way, and with `limits.finding_classes` the runner names those that are exactly true in `harness.rule_switches` of every session start (`agent_runner.rules.switches`); absent (an older hub) each is off.
+The switches of the session rules (`docs/platform/pull-request-records.md`): the device state names `limits.pull_records`, `limits.task_todos`, `limits.records_decide` and `limits.pull_records_all_repositories` in the same way.
+With `limits.finding_classes` the runner names those that are exactly true in `harness.rule_switches` of every session start (`agent_runner.rules.switches`); absent (an older hub) each is off.
+The flags of a kind of record (docs/platform/pull-request-records.md, `agent_hub.records.kinds`): the device state names `limits.local_ci_record`, true exactly while `pull_records` and `pull_records_local_ci` are on, and `limits.local_ci_decides`, true exactly while `records_decide` is on as well, read from the hub's switches without a statement.
+It names `limits.release_record` the same way, true exactly while `pull_records` and `pull_records_release` are on (`agent_hub.operations.device_state`).
+The runner names `local_ci_record` only while the first is true, and its approval gate reads `GET /v1/device/core-local-ci` only while the second is true (`agent_runner.operations.record_kinds`); absent (an older hub) both are off and the runner works as before.
 GitHub identities (KOR-47, ADR-078 §6): `triggered_by` is the human whose instruction the operation follows and
 `github_identity` the identity a `github.*` operation acts with (for `subagent.request`: the child session's
 identity).
@@ -6758,7 +6830,7 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     the identity's own account is its author and GitHub's `created_at` lies in the span of an operation of the session that may have sent its `POST` without getting the answer, then without `existing` (05-runner.md section 12.1); CI counts only a result without `existing` (16-ci-runners.md section 17.3)
   - Result: `{number,url,id,draft}`
 - Type: `github.comment`
-  - Params: `{repo,number,body,a38_review?}`
+  - Params: `{repo,number,body,a38_review?,release_record?:{head_sha,type,outcome,findings}}`; `release_record` names the facts of a release review or security review of a release pull request (pull request records, kind `release`, H3f in section 8.3)
   - Formal checks (runner): allow-list (when set); body 1–65536; the name rule first (ADR-657, as for `github.create_pull_request`, also for an A38 review comment and a local CI report); the comment gate (ADR-382): the visible rule, or the format check of the comment's kind (A38 review comment, local CI report);
     `params_invalid` pointer `/params/body`, message `comment_rules=<codes>: …`, registered as a local rejection
   - Dedupe fields: repo, number, sha256(body)
@@ -6769,6 +6841,8 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     a repository without `.github/a38.json` is refused with the guard's `not_configured` sentence, adopter of A38 or not (KONZEPT E-80, `agent_runner.github.a38_report`); a marker counts in the raw text, also inside code, as the guard reads it;
     every pass lane of an A38 review comment names the model its review session ran with - `provider`, `model` (the catalog label) and `model_number` (the model ID) of a subagent session of the task as the hub records it -, else `params_invalid` (`a38_models: …`), and an unreadable hub is `upstream_error` (KONZEPT E-80, `agent_runner.github.a38_models`);
     those three checked texts, only in the record's title, lane and machine-block lines, are the one exception of the name rule
+    `local_ci_record?` (a local CI report, H3g) and `release_record?` (H3f) name what the hub decided of the comment's record: `{accepted:true,posted?}` or `{refused,message}`.
+    With `posted:false` the record alone counts (`records_decide`): nothing was posted, and the result names no `comment_id` and no `url`.
 - Type: `github.rebase`
   - Params: `{repo,branch,onto,upstream?,expected_sha?}`
   - Formal checks (runner): allow-list (when set) for `repo` and the upstream, given or the fork's parent (`repo_not_allowed`); branch not protected; `repo` a fork with the right to push, `upstream` its parent (`merge_unsupported`); the branch head created by this task (`not_found`) and equal to `expected_sha` (`non_fast_forward`);
@@ -6803,14 +6877,14 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
   - Window: 24 h
   - Result: `{number,url,id}`
 - Type: `github.update_issue`
-  - Params: `{repo,number,state?,state_reason?,title?,body?,labels?}`
+  - Params: `{repo,number,state?,state_reason?,title?,body?,labels?,notice?:{text}}`; `notice` only with `state` `closed` and no other field: the session's notice why it closes a pull request (pull request records, kind `notice`, H3h in section 8.3)
   - Formal checks (runner): allow-list (when set); number ≥ 1; at least one of `state`, `title`, `body`, `labels` (`params_invalid`); `state` `open`/`closed`; `state_reason` only together with a fitting `state` (`reopened` with `open`, `completed`/`not_planned` with `closed`); title 1–256; body ≤ 65536; title, body and labels by the name rule (ADR-657, pre-check `text_gate.issue_checked`);
     `labels` replaces every label of the issue (`[]` removes all); on a pull request's number only `state` (it closes or reopens the pull request), any other field `not_found` with nothing changed (a pull request's title, text, labels and draft state are `github.update_pull_request`'s)
   - Dedupe fields: – (setting values is idempotent)
   - Window: –
-  - Result: `{number,url,state,state_reason,title,labels}`
+  - Result: `{number,url,state,state_reason,title,labels,notice_record?}`; `notice_record` `{refused,message}` when the update is done but the hub kept no notice record (`not_core`, `not_kept`)
 - Type: `github.update_pull_request`
-  - Params: `{repo,number,title?,body?,draft?,labels?}`
+  - Params: `{repo,number,title?,body?,draft?,labels?,notice?:{text}}`; `notice` only with `labels` that name `waits-for:<login>`: the session's notice what the pull request waits for (kind `notice`, H3h in section 8.3)
   - Formal checks (runner): allow-list (when set); number ≥ 1; at least one of `title`, `body`, `draft`, `labels` (`params_invalid`); title 1–256; title, body and labels by the name rule (ADR-657);
     body ≤ 65536 and the comment gate's visible rule (ADR-382, as for `github.create_pull_request`, also the rule of KONZEPT E-80 for the text and a given `title`: no A38 marker, no review record title, no review result, `text_rules.pull_shape`, pointer `/params/title` for the title);
     the required parts of the repository's rule (CONTRIBUTING.md "Pull request text" at the pull request's base branch, ADR-702 amendment of 2026-12-14) judge only the parts the operation sets:
@@ -6839,7 +6913,7 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     `labels` as for `github.update_issue` (replaces every label); no field closes, merges or approves – every other key is `params_invalid` (HOT-30)
   - Dedupe fields: – (setting values is idempotent)
   - Window: –
-  - Result: `{number,url,title,state,draft,labels}`: the pull request after the change
+  - Result: `{number,url,title,state,draft,labels,notice_record?}`: the pull request after the change; `notice_record` as for `github.update_issue`
 - Type: `github.list_pull_requests`
   - Params: `{repo,state?,base?,sort?,direction?,per_page?,page?}`
   - Formal checks (runner): allow-list (when set); `state` `open`(default)/`closed`/`all`; `base` branch syntax; `sort` `created`(default)/`updated`; `direction`, `per_page`, `page` as for `github.list_issues`
@@ -6963,7 +7037,8 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     a commit without checks yet is waited for), `timed_out` or `restart`): `failure` when a finished run (conclusion other than `success`, `neutral`, `skipped`) or a status (`failure`, `error`) failed, else `pending` while one is not finished, `none` without any; every page of the check runs is read (up to 1000;
     a commit with more is refused as an invalid GitHub answer instead of judged on a part, ADR-692)
 - Type: `review.verdict`
-  - Params: `{repo,number,head_sha,outcome:"passed"|"rejected",summary,evidence?:[{kind:"operation"|"test_run"|"security_report"|"url"|"note",ref}],record?:{run,passes,models,findings:[{class,harm?,reopens?}]}}`
+  - Params: `{repo,number,head_sha,outcome:"passed"|"rejected",summary,evidence?:[{kind:"operation"|"test_run"|"security_report"|"url"|"note",ref}],record?:{run,passes,models,findings:[{class,harm?,reopens?}]},visual?:{base_sha,defects,files:[{status,path,sha,previous?}]}}`
+    `visual`, never beside `record`, is the visual review of the head's changed screenshot baselines as a record (pull request records, H3f (visual) in section 8.3).
   - Formal checks (runner): summary 1–4000, evidence ≤ 50 (ref 1–1000); with `separate_duties` a session that made, pushed or rebased `head_sha` is `rights_denied` (KOR-51, ADR-094 §§4, 6); no GitHub request; target of ADR-538 §4a, rule E-62, last steps of P7: the guest seals `summary` and `evidence` under the session key and the party open decision D-538-3 names checks and writes them
   - Formal checks of `record` (runner, `contracts/ops/objects.json#/$defs/review_record`, pull request records):
     - `run` 1 or 2, `passes` 1–5, `models` 1–8 model IDs (one per lane, in lane order), `findings` at most 100.
@@ -6974,7 +7049,8 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     - A harm or `reopens` on another class, or the same `reopens` twice, is `finding`; further reasons are `not_core`, `not_kept`, `stale_head`, `not_reviewer` and `review_recorded`.
   - Dedupe fields: repo, number, head_sha, session
   - Window: 30 days
-  - Result: `{verdict_id,repo,number,head_sha,outcome,profile,review_record?}`: `profile` = the name of the session's effective rights profile at the verdict (null without); `review_record` only for a verdict with `record` toward a hub that decided it: `{accepted:true}` (the record is stored) or `{refused,message}` (`not_core`, `not_kept`: no record)
+  - Result: `{verdict_id,repo,number,head_sha,outcome,profile,review_record?}`: `profile` = the name of the session's effective rights profile at the verdict (null without)
+    `review_record` only for a verdict with `record` or `visual` toward a hub that decided it: `{accepted:true}` (the record is stored; `decides:true` beside it for a visual record that alone counts) or `{refused,message}` (`not_core`, `not_kept`: no record)
 - Type: `security.report`
   - Params: `{repo,ref,tool,passed,findings:{critical,high,medium,low,info},run_id?,summary?}`
   - Formal checks (runner): `tool` `^[A-Za-z0-9._+-]{1,64}$`; `run_id` a `test.run` of this task (`not_found`) (KOR-51); target of ADR-538 §4a, rule E-62, last steps of P7: the guest seals the report's text and findings under the session key and the party open decision D-538-3 names checks and writes them

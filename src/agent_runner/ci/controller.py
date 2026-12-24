@@ -111,7 +111,11 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
    intent and asks the same end again, also after a restart, and the hub answers the repeat of its own end with the
    same state. The hub's end is conditional, so a start applies at most once, also across restarts and between two
    controllers. The hub alone decides the head and the open pull request: it no longer lists a start whose head was
-   pushed over or whose pull request closed, and refuses its end. The comment command works unchanged beside it.
+   pushed over or whose pull request closed, and refuses its end. The comment command works unchanged beside it
+   until the hub offers the action (the runner's `starts` answers `action` true, the hub's switch `ci_start_action`,
+   turned on in the one activation): from then on a new command is handled and starts nothing (`comments_end`,
+   `ci.order_dropped reason=start_action`), and the action alone starts checks; while that read fails a new command
+   waits unseen for the next poll.
 3. **Definition**: `.agent/ci.json` on the base branch of the pull request (`definition.parse`): the checks and their
    commands are those the base defines, so a change of the file in a pull request takes effect after its merge.
    Without the file nothing runs. A file that does not fit gets the status `error` on the context `agent/ci` with the
@@ -1352,6 +1356,11 @@ class Controller:
     the ledger."""
     starts_on: bool = True
     """The runner reads the hub's starts (`_read_starts`); False once it answers `unknown_op` (an older runner)."""
+    comments_end: bool | None = False
+    """Whether the comment command ended (module docstring, step 2b), set by each poll's `_read_starts`: True while the
+    hub offers the start of checks as an action - a new command is then handled and starts nothing; None while that
+    read failed - a new command then waits unseen for the next poll, so it never starts while the action may be on;
+    False while the hub does not offer it, the runner relays no `action` or is older - the command works as before."""
     start_intents: dict[str, StartIntent] = field(default_factory=dict)
     """Start ID -> a hub's start whose end the hub has not confirmed yet (`_starts`, at most `ORDERS_SEEN_MAX`, oldest
     out first); kept in the ledger (`starts`), so a restart asks its end again instead of taking it anew."""
@@ -2277,12 +2286,17 @@ class Controller:
                         del self.dropped[next(iter(self.dropped))]
                     self.log(f"ci.order_dropped number={order.number} reason=not_the_head")
                 continue
+            if self.comments_end is None:
+                continue  # not marked seen: the next poll reads the hub's starts again (`_read_starts`)
             self.seen[order.comment_id] = None
             while len(self.seen) > ORDERS_SEEN_MAX:
                 del self.seen[next(iter(self.seen))]
             self.handled[order.comment_id] = (repository.key, order.number, order.sha, order.names)
             while len(self.handled) > ORDERS_SEEN_MAX:
                 del self.handled[next(iter(self.handled))]
+            if self.comments_end:
+                self.log(f"ci.order_dropped number={order.number} reason=start_action")
+                continue
             self._add_pending((repository.key, order.number), order.sha, order.names)
             self.log(f"ci.order number={order.number} checks={len(order.names) or 'heavy'}")
 
@@ -2342,7 +2356,11 @@ class Controller:
         """The open starts of the hub (step 2b of the module docstring), once per poll through the runner (`starts`):
         those of the workgroups the device is assigned to whose head is still the head of the open pull request. None
         while the runner cannot read them (`unknown_op`: an older runner, logged once) or the read failed (asked again
-        on the next poll)."""
+        on the next poll).
+
+        The read also sets `comments_end`: True while the runner relays that the hub offers the start as an action (the
+        answer's `action`, the hub's switch `ci_start_action`), None while the read failed, else False."""
+        self.comments_end = False
         if not self.starts_on:
             return None
         try:
@@ -2351,9 +2369,13 @@ class Controller:
             if refused.code == "unknown_op":
                 self.starts_on = False
                 self.log("ci.starts_off reason=unknown_op")
+            else:
+                self.comments_end = None
             return None
         except LinkDown:
+            self.comments_end = None
             return None
+        self.comments_end = answer.get("action") is True
         found = answer.get("starts")
         return [start for start in found if isinstance(start, Mapping)] if isinstance(found, list) else None
 

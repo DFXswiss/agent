@@ -782,7 +782,7 @@ def test_no_compared_condition_runs_a_subquery_per_row_and_file() -> None:
             assert "SELECT" not in SUBSET_TEST.sub("", condition), rule.table
             assert all(int(n) < index for n in re.findall(r"restore_subset_([0-9]+)", condition)), rule.table
         subsets[rule.table] = [table for table, _condition in selected.subsets]
-    assert subsets["device_response"] == ["device_request"]
+    assert subsets["device_response"] == subsets["request_binding"] == ["device_request"]
     # the kept rows of the org's owned devices, tasks and sessions (rule E-66, `HISTORY_ROWS`)
     assert subsets["row_history"] == ["device", "task", "session"]
     # a ceremony before its user by its invitation (R2) or its pairing's user or session (M2, C1)
@@ -792,6 +792,7 @@ def test_no_compared_condition_runs_a_subquery_per_row_and_file() -> None:
     assert {name for name, tables in subsets.items() if tables} == {
         "ceremony",
         "device_response",
+        "request_binding",
         "request_nonce",
         "request_nonce_removed",
         "row_history",
