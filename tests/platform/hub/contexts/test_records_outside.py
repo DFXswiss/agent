@@ -21,6 +21,7 @@ from collections.abc import Iterator
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 
 from agent_hub import features
@@ -204,12 +205,37 @@ def todo_record() -> review_records.RecordFacts:
     return review_records.RecordFacts.model_validate({**given, "findings": [{"class": "task_todo"}]})
 
 
-def test_the_task_of_the_row_is_read_by_keys(ops: Ops) -> None:
-    """`review.RESPONSIBLE_LISTED` and `review.RESPONSIBLE_OUTSIDE` (ADR-1191, #2434): with scans off the listing is
-    read by `core_repo_listed_name`, the row by `pull_record_pull_key` and its task by its primary key - no sequential
-    scan, no sort; a repository the organization lists for the overview only reads no task of a row."""
+V7 = "overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid"
+
+
+def further(owner: psycopg.Connection[Any], task: str) -> None:
+    """400 further tasks of the organization of `task` and 400 further pull requests of `REPO`, with their statistics:
+    on nearly empty tables every index costs the planner the same, so its choice there says nothing."""
+    owner.execute(
+        "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at, number)"
+        f" SELECT {V7}, t.org_id, t.wg_id, t.owner_id, 'idle', t.created_at, t.created_at, t.created_at,"
+        " (SELECT coalesce(max(number), 0) FROM hub.task WHERE org_id = t.org_id) + n"
+        " FROM hub.task t CROSS JOIN generate_series(1, 400) AS n WHERE t.id = %s",
+        (task,),
+    )
+    owner.execute(
+        "INSERT INTO hub.pull_record_pull (id, org_id, wg_id, repo, number, head_sha, task_id, head_at, created_at,"
+        " updated_at) SELECT gen_random_uuid(), p.org_id, p.wg_id, p.repo, 1000 + n, p.head_sha, p.task_id, p.head_at,"
+        " p.created_at, p.updated_at FROM hub.pull_record_pull p CROSS JOIN generate_series(1, 400) AS n"
+        " WHERE p.task_id = %s",
+        (task,),
+    )
+    owner.execute("ANALYZE hub.task, hub.pull_record_pull")
+
+
+def test_the_task_of_the_row_is_read_by_keys(ops: Ops, owner: psycopg.Connection[Any]) -> None:
+    """`review.RESPONSIBLE_LISTED` and `review.RESPONSIBLE_OUTSIDE` (ADR-1191, #2434): with scans off and further tasks
+    and pull requests stored, the listing is read by `core_repo_listed_name`, the row by `pull_record_pull_key` and its
+    task by its primary key - no sequential scan, no sort; a repository the organization lists for the overview only
+    reads no task of a row."""
     task, session = ops.session()
     assert noted(ops, session, "github.create_pull_request", "created") == (200, {"replayed": False})
+    further(owner, task)
     named: dict[str, Any] = {"switches": OUTSIDE_TODOS, "org": ops.desk.org}
     with ops.hub.pool.connection() as connection, connection.transaction():
         for setting in ("enable_seqscan", "enable_bitmapscan"):
@@ -263,8 +289,8 @@ def test_a_todo_is_done_by_a_pull_request_outside_of_its_task_at_its_head(ops: O
     # no row yet: the pull request is unknown
     assert marked(ops, session, todo) == {"error": "not_found", "reason": "pull"}
     assert noted(ops, session, "github.create_pull_request", "created") == (200, {"replayed": False})
-    # another head than the row's
-    assert marked(ops, session, todo, head=NEWER) == {"error": "conflict", "reason": "head"}
+    # another head than the row's: the operation's code for the route's `conflict` (contracts/changes/TASK-TODOS.md)
+    assert marked(ops, session, todo, head=NEWER) == {"error": "params_invalid", "reason": "head"}
     # a to-do of another task: the row's task is not its task
     _other, stranger = ops.session()
     assert marked(ops, stranger, added(ops, stranger)) == {"error": "not_found", "reason": "pull"}
