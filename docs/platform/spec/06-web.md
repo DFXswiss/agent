@@ -1466,7 +1466,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   - "In other organizations" above the list of the sub-page `/o/:org/situation?show=<tile>`: every other organization with tasks of that situation, with the hub's number of it, as a link to the same sub-page there;
   - "New task" with the suggestions on each workgroup page (§5.1), and "Optimize processes" of the organization on "Tasks" (§4.0b);
   - the subscriptions that wait for a login on "My subscriptions", and the milestones on their navigation entry "Milestones".
-  The badge of `needs_decision_mine` stands on the navigation entry "Tasks" (§12.1).
+    The badge of `needs_decision_mine` stands on the navigation entry "Tasks" (§12.1).
 
 ### 4.0a Main agents, their people and their names (KOR-52, [ADR-095](../adr/095-main-agents-with-names.md))
 
