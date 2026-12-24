@@ -2600,7 +2600,9 @@ wipe never changes the identity (legacy rule).
     Wiped with the task like every table with a `session_id`; holds no content of the session.
   - Statements: `_BY_ID` reads one row by the primary key; `_BY_RULE` and `_NEWEST` read the newest row of one session with `LIMIT 1` along the index; `_SETTLED` deletes one session's rows up to one row, along the index.
 - Column: `platform_prompt.refused_at` timestamptz NULL (#2335, runner migration `20261223213040_platform_prompt_refused`)
-  - Notes: when the runner applied the guest's `prompt_refused` (any reason) of a prompt it wrote that the guest had not accepted (`agent_runner.credentials.acting.prompt_refused`), only when the refusal names the attempt bound with it (`notice_attempt`) or none; a new hand-over of the same prompt that is bound to no notice clears it, a registration again of a bound one keeps it (`acting.continuation`).
+  - Notes: when the runner applied the guest's `prompt_refused` (any reason) of a prompt it wrote that the guest had not accepted (`agent_runner.credentials.acting.prompt_refused`).
+    Only a refusal that names the attempt bound with the prompt (`notice_attempt`) or none sets it.
+    A new hand-over of the same prompt that is bound to no notice clears it, a registration again of a bound one keeps it (`acting.continuation`).
     The hand-over of an early stop's continuation is settled `held` by it (`agent_runner.notices.delivery.settled`); the row goes with the task's wipe as before.
 - Columns: `platform_prompt.notice_id` uuid NULL, `notice_covers` uuid[] NULL, `notice_turn` integer NULL, `notice_not_before` timestamptz NULL, `notice_registered_vm` text NULL, `notice_attempt` uuid NULL (#2335, runner migration `20261223213040_platform_prompt_refused`)
   - Index `platform_prompt_notice` (`created_at`, `prompt_id`) WHERE `notice_id` IS NOT NULL: holds only the bound continuations.

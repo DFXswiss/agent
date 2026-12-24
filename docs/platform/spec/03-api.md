@@ -6113,7 +6113,10 @@ JSON bodies except tar streams.
 ### 7.2 Journal record bodies (`kind` → `body`)
 
 - Kind: `session.state`
-  - Body: `{state,reason?,claude_session_id?,at}` incl. `prompt_accepted {prompt_id,attempt?}`, `prompt_refused {prompt_id,reason,attempt?}` (`attempt`: the runner's attempt of the newest registration with `turn` the row took; #2335, guest change `WORK-THROUGH-HANDOVER`), `sandbox_ready {question_rule?}` of a main session (the question rule of the start it accepts, null for none; #2310, guest change `WORK-THROUGH-ACCEPTED`) and `question_attempt` (the runner's attempt of that start; #2335, guest change `WORK-THROUGH-HANDOVER`)
+  - Body: `{state,reason?,claude_session_id?,at}` incl. `prompt_accepted {prompt_id,attempt?}`, `prompt_refused {prompt_id,reason,attempt?}` and `sandbox_ready {question_rule?,question_attempt?}`.
+    `attempt` of `prompt_accepted` and `prompt_refused`: the runner's attempt of the newest registration with `turn` the row took (#2335, guest change `WORK-THROUGH-HANDOVER`).
+    `question_rule` of a main session's `sandbox_ready`: the question rule of the start it accepts, null for none (#2310, guest change `WORK-THROUGH-ACCEPTED`).
+    `question_attempt` of a main session's `sandbox_ready`: the runner's attempt of that start (#2335, guest change `WORK-THROUGH-HANDOVER`).
 - Kind: `session.output`
   - Body: `{message_id,role:"assistant",text,turn,stop_reason?}` (from the transcript)
 - Kind: `session.tool`

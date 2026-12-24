@@ -490,11 +490,11 @@ async def _waits(context: Any, notice: Notice, seconds: float) -> None:
 async def settled(context: Any, notice: Notice) -> str | None:
     """The outcome of a continuation registered with its turn (`REGISTERED`): `delivered` once the guest accepted it
     (`credentials.acting.prompt_accepted` marks its platform prompt, whatever attempt it took); `held` once the guest
-    refused it for any reason (`credentials.acting.prompt_refused`: `delivery_failed`, or `unregistered` when it withdrew
-    it; Review 1 of #2335, finding 4) in a refusal that names the attempt bound with it or none (Review 2 of #2335 at
-    25f020d, finding 3), or once a newer turn began without it - the guest accepts it only at its turn, so it withdrew it or
-    will (`agent_guest.prompts`); None while none of these. One statement reads all three (`_DECIDED`). None without a
-    deliverer."""
+    refused it for any reason (`credentials.acting.prompt_refused`: `delivery_failed`, or `unregistered` when it
+    withdrew it; Review 1 of #2335, finding 4) in a refusal that names the attempt bound with it or none (Review 2 of
+    #2335 at 25f020d, finding 3), or once a newer turn began without it - the guest accepts it only at its turn, so it
+    withdrew it or will (`agent_guest.prompts`); None while none of these. One statement reads all three (`_DECIDED`).
+    None without a deliverer."""
     deliverer = deliverer_for(context)
     if deliverer is None or notice.turn is None:
         return None
