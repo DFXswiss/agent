@@ -669,7 +669,11 @@ export function CaptureForm({
           org={org}
           wgs={[wg]}
           values={shown}
-          onChange={setValues}
+          onChange={(next) => {
+            // a sprint is one of the topic's boards (WM-21): another topic clears it, the hub would refuse it
+            if (next.topic !== values.topic && (work.sprint ?? '') !== '') setWork({ ...work, sprint: '' });
+            setValues(next);
+          }}
           disabled={fixed}
           prefix="tickets.capture"
           {...(lockTopic && { lockTopic: t('worknav.capture.topic-locked') })}
