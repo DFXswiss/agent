@@ -39,6 +39,7 @@ from __future__ import annotations
 import functools
 import time
 from collections.abc import Callable
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
@@ -53,7 +54,6 @@ from agent_hub.tasks import completion
 from tests.platform.hub.autofix.test_autofix_timing import Timer
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints
-from tests.platform.hub.contexts.test_pr_watch_outcomes import context_of
 from tests.platform.hub.quiet import quiet
 
 BOUND_MS = 100.0
@@ -611,8 +611,10 @@ def completing(tasks: set[str]) -> dict[str, dict[str, str]]:
 
 
 def closed_by_the_job(checkpoints: Checkpoints, tasks: set[str]) -> None:
-    """Every task the pages left `completing` is closed by the job `contexts.pulls_done`, outside the measurement."""
-    context = context_of(checkpoints)
+    """Every task the pages left `completing` is closed by the job `contexts.pulls_done`, outside the measurement, with
+    the switches of the test hub (the job binds `task_todos` from them, as the app does for the route)."""
+    hub = checkpoints.outbox.hub
+    context = SimpleNamespace(pool=hub.pool, clock=hub.clock, config=hub.config)
     while jobs.pulls_done(context):
         pass
     rows = checkpoints.outbox.desk.rows("SELECT id, state FROM hub.task WHERE id = ANY(%s::uuid[])", sorted(tasks))

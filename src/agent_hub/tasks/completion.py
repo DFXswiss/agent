@@ -376,6 +376,47 @@ def _outcomes_sent(
     return read
 
 
+_CLOSED = "SELECT id FROM hub.task WHERE id = ANY(%b::uuid[]) AND state = 'closed'"
+
+
+def _quiet(
+    connection: Connection,
+    task_ids: Sequence[UUID],
+    found: Sequence[tuple[Item, tuple[UUID, UUID, UUID]]],
+    *,
+    booking: bool,
+) -> set[UUID]:
+    """The tasks of a report that it answers without a lock (`_report`): closed, and every item of them changes nothing
+    - its link keeps the same outcome at the same time (`_record`), it carries no review facts and no instruction, it
+    names no core pull request of a merge (`_oblige`), and the hub does not count it for the day (`booked`, a write).
+    Such a task is `closed` in the answer (`ALREADY_CLOSED`), as `complete_all` answers it, and nothing of it is
+    written, so it takes neither its row nor the global audit lock (Review 1 of #2562, ADR-1191). Read without a lock
+    in two statements that go out together; a task closed or reopened meanwhile is decided by the device's next report,
+    as if this one had come a moment earlier. An open task is never quiet: the report refreshes and may close it."""
+    if not task_ids:
+        return set()
+    closing = connection.execute(_CLOSED, (list(task_ids),))
+    outcomes = _outcomes_sent(connection, found, booking=booking)
+    closed = {cast(UUID, row[0]) for row in closing.fetchall()}
+    stored, booked = outcomes()
+    loud: set[UUID] = set()
+    for item, scope in found:
+        key = (scope[1], item.epoch, item.tag)
+        kept = stored.get(key)
+        final = item.outcome in FINAL_OUTCOMES
+        if (
+            kept is None
+            or key in booked
+            or item.reviews is not None
+            or item.instructed is not None
+            or (item.outcome == "merged" and item.pull is not None)
+            or kept[0] != (item.outcome if final else None)
+            or (final and kept[1] != item.at)
+        ):
+            loud.add(scope[2])
+    return closed - loud
+
+
 def _agrees(item: Item, kept: tuple[str | None, datetime | None, datetime | None]) -> bool:
     """The device's item has the outcome the hub booked (`kept`), a final one at the same second of GitHub's time."""
     outcome = item.outcome if item.outcome in FINAL_OUTCOMES else None
@@ -829,14 +870,18 @@ def _report(
 ) -> dict[str, Any]:
     executor = root_key is not None and central.is_executor(connection, device, root_key)
     scopes = _links(connection, view, device, items, executor=executor)
-    tasks = sorted({scope[2] for scope in scopes if scope is not None})
+    every = sorted({scope[2] for scope in scopes if scope is not None})
     repos: dict[tuple[UUID, str], UUID | None] = {}
     found = [(item, scope) for item, scope in zip(items, scopes, strict=True) if scope is not None]
+    # read first, without a lock: a closed task whose items change nothing is answered as before without its row and
+    # without the global audit lock (`_quiet`, Review 1 of #2562, ADR-1191); only the other tasks are locked
+    quiet = _quiet(connection, every, found, booking=booking)
+    tasks = [task_id for task_id in every if task_id not in quiet]
     ordered = [(item, scope) for task_id in tasks for item, scope in found if scope[2] == task_id]
     # one lock order for every request: by task ID. What is known of the links of every found item and their kept
     # outcomes are read once for all of them under their tasks' locks (ADR-1191: set queries, not one per item) and
     # kept current by the writes below; the lock and these reads go out together, and the server runs the reads after
-    # the lock is held, so they cost one wait
+    # the lock is held, so they cost one wait. No task to lock: no lock at all (`lock_tasks_sent`)
     locking = lock_tasks_sent(connection, tasks)
     knowing = obligations.known_sent(connection, [(scope[1], item.epoch, item.tag) for item, scope in found])
     outcomes = _outcomes_sent(connection, ordered, booking=booking)
@@ -851,11 +896,12 @@ def _report(
     obligations.save_reviews(connection, kept)  # the facts of every item in one statement, before `holds_all` reads
     append_audits(connection, changed)  # in the order of the changes, with one lock and one read of the chain's head
     # a fix pull request that merged closes what it fixed
-    settled = obligations.settle_all(connection, tasks, now)
+    settled = obligations.settle_all(connection, tasks, now) if tasks else {}
     current = {obligation.id: obligation for each in settled.values() for obligation in each}
     kept.obligations.update({key: current.get(owed.id, owed) for key, owed in kept.obligations.items()})
     held = obligations.holds_all(connection, settled)
     verdicts = complete_all(connection, tasks, now, effects, held=held, locked=locked, close_at_most=CLOSE_IN_REQUEST)
+    verdicts.update({task_id: Verdict(ALREADY_CLOSED) for task_id in quiet})
     # new link counts and maybe the "no PR" mark (PR-LINKS), the rows read once; a completed task was framed
     mark_frames(connection, effects, [task_id for task_id in sorted(moved) if verdicts[task_id].state != COMPLETED])
     if not any(verdict.state == COMPLETED for verdict in verdicts.values()):
@@ -863,7 +909,7 @@ def _report(
     # the core repositories of every organization of the device, whatever organizations this page's items are of: every
     # answer names the whole list, so the device may take the newest one; read in one wait with the main sessions
     orgs = {UUID(org.org_id) for org in view.orgs} | {scope[0] for scope in scopes if scope is not None}
-    sessions_read = obligations.main_sessions_sent(connection, tasks, device)
+    sessions_read = obligations.main_sessions_sent(connection, every, device)
     core_read = obligations.core_repos_sent(connection, orgs)
     sessions = sessions_read()
     core = core_read()

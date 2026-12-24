@@ -10,9 +10,10 @@ task is never woken. An order of a pull request no longer in effect (the setting
 `store.in_effect`) is not woken: it ends `outdated` (section 7), also when a device reports a handed one `lost` after
 `off`. The task's prompt lock and its row are only tried (`_prompt_lock`, `contexts.watch._task_free`),
 never waited for; when another writer holds one of them, the next pass wakes it. The sweep (`detect.sweep_pass`) is the
-only caller: a device's `lost` re-opens the order and the next pass wakes the task (ADR-1191 section 4). The global
-audit lock is tried only after the new session's placement is decided, right before the session is created and
-audited (`watch._start`'s `placed`), so the sweep holds it from there to its commit.
+only caller: a device's `lost` re-opens the order and the next pass wakes the task (ADR-1191 section 4). The sweep
+decides the new session's placement before it takes the task's row (`watch.placement`, Review 1 of #2562), so it holds
+no row while the placement reads; the global audit lock is tried only after that, right before the session is created
+and audited (`watch._start`'s `placed`), so the sweep holds it from there to its commit.
 """
 
 from __future__ import annotations
@@ -22,7 +23,7 @@ from typing import cast
 from agent_hub.audit import chain
 from agent_hub.sessions.derive import ENDING, STOPPING
 from agent_hub.sessions.prompts import CONFLICT_FIX_REASON
-from agent_hub.sessions.taskstate import TaskRow, lock_task
+from agent_hub.sessions.taskstate import TaskRow, lock_task, read_task
 
 from . import store
 
@@ -57,7 +58,15 @@ def wake(decision: store.Decision, order: store.Order, *, online_seconds: int) -
         decision.audit(blocked, store.BLOCKED)
         store.notify(decision, blocked)
         return
-    if not decision.try_lock:
+    decided, before = None, None
+    if decision.try_lock:
+        # the sweep decides the placement before it takes the task's row, so it holds no row while the placement reads
+        # (Review 1 of #2562); the row is taken right after and the decision kept only for the same workgroup and owner
+        before = read_task(connection, order.task)
+        if before is None or before.state == "closed":
+            return
+        decided = watch.placement(connection, before, decision.now, online_seconds)
+    else:
         # a step that waits for the audit lock takes it before the task's row (`sessions.taskstate`, module docstring)
         connection.execute(chain.WAIT_AUDIT_LOCK, (chain.AUDIT_LOCK,))
     if not _prompt_lock(connection, order.task) or not watch._task_free(
@@ -66,7 +75,9 @@ def wake(decision: store.Decision, order: store.Order, *, online_seconds: int) -
         return  # a person's prompt or another writer holds the task: the next pass wakes it
     # the sweep only tries the audit lock (`placed`, below): a try never waits, so the row it holds closes no cycle
     task = cast(TaskRow, lock_task(connection, order.task, audit_tried=decision.try_lock))
-    if task.state == "closed":
+    # closed meanwhile, or moved or handed over since the placement was decided: the next pass decides it again
+    moved = before is not None and (task.wg_id, task.owner_id) != (before.wg_id, before.owner_id)
+    if task.state == "closed" or moved:
         return
     watch._start(
         connection,
@@ -78,6 +89,7 @@ def wake(decision: store.Decision, order: store.Order, *, online_seconds: int) -
         # the session's own audit rows are appended as it is created: the sweep tries the audit lock only there, after
         # the placement's reads, and gives the step up when another transaction holds it (`audit.chain.AuditHeld`)
         placed=(lambda: chain.try_audit_lock(connection)) if decision.try_lock else None,
+        decided=decided,
     )
     session = cast(tuple[object, str, object], store.newest_session(connection, order.task))
     decision.audit(store.set_row(connection, order, started_session_id=session[0]), "started")

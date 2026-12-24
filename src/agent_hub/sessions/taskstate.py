@@ -135,6 +135,13 @@ def lock_task(
     return lock_tasks(connection, [task], key=key, audit_tried=audit_tried).get(task)
 
 
+def read_task(connection: Connection, task_id: UUID | str) -> TaskRow | None:
+    """The task as it is now, read without a lock (None for an unknown task): for the reads a writer does before it
+    takes the row (`agent_hub.autofix.wake`), never to write from."""
+    row = connection.execute(f"SELECT {_COLUMNS} FROM hub.task WHERE id = %s", (UUID(str(task_id)),)).fetchone()
+    return None if row is None else _task(row)
+
+
 def try_lock_task(connection: Connection, task_id: UUID | str) -> TaskRow | None:
     """`lock_task` without waiting, for a job that waits for no lock another transaction holds (ADR-1191): the global
     audit lock only tried first (`agent_hub.audit.chain.try_audit_lock`: `AuditHeld` while another transaction holds
@@ -175,7 +182,12 @@ def lock_tasks_sent(
 
     `audit_tried`: the caller's transaction never waits for the audit lock - it only tries it, after the rows
     (`agent_hub.audit.chain.try_audit_lock`, the sweep of `agent_hub.autofix.wake`) - so the rows are locked without it:
-    a try never waits, so it closes no cycle, and the job keeps its short hold of the audit lock (ADR-1191)."""
+    a try never waits, so it closes no cycle, and the job keeps its short hold of the audit lock (ADR-1191).
+
+    No task: nothing is locked and nothing is sent - an empty list never takes the global audit lock (Review 1 of
+    #2562), so a caller whose request changes no task never holds it for nothing."""
+    if not task_ids:
+        return lambda: {}
     if not audit_tried:
         connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
     sent = connection.execute(

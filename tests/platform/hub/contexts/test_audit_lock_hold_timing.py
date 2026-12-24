@@ -9,8 +9,8 @@ pr-watch report with a conflict, a registration, an unchanged `POST /v1/device/p
 and an operation's result - and every job of the hub that takes the lock meanwhile.
 
 The measure is taken with the hub's own code, on every connection: a statement that takes the audit lock
-(`WAIT_AUDIT_LOCK`, or `TRY_AUDIT_LOCK` that got it) starts a hold and its time is the wait; the end of the outermost
-transaction (commit or rollback) ends it. Each grant is named by the outermost frame of the hub's code that asked for it
+(`WAIT_AUDIT_LOCK`, `append_audit`'s own, or a try that got it) starts a hold and its time is the wait; the end of the
+outermost transaction (commit or rollback) ends it. Each grant is named by the outermost frame of the hub's code that asked for it
 (the route's module and function). In a pipeline the wait is not seen and the hold counts from the statement's send (a
 bound from above). The figures are printed (`audit-lock`, `flow`); every hold and every wait must stay below `BOUND_MS`
 - no average or percentile excuses one."""
@@ -33,7 +33,7 @@ import psycopg
 import pytest
 from psycopg.pq import TransactionStatus
 
-from agent_hub.audit.chain import TRY_AUDIT_LOCK, WAIT_AUDIT_LOCK
+from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.db.pool import transaction
 from agent_hub.sessions.effects import Effects
 from agent_hub.supervision import store as supervision
@@ -99,7 +99,9 @@ def holds(monkeypatch: pytest.MonkeyPatch) -> Holds:
     )
 
     def timed_execute(self: Any, query: Any, *args: Any, **kwargs: Any) -> Any:
-        if query not in (WAIT_AUDIT_LOCK, TRY_AUDIT_LOCK) or id(self) in found.open:
+        params = tuple(args[0] or ()) if args else ()
+        audit = isinstance(query, str) and "advisory_xact_lock(" in query and params == (AUDIT_LOCK,)
+        if not audit or id(self) in found.open:
             return execute(self, query, *args, **kwargs)
         name = _asker()
         started = time.perf_counter()
@@ -107,10 +109,10 @@ def holds(monkeypatch: pytest.MonkeyPatch) -> Holds:
         ended = time.perf_counter()
         pipelined = getattr(self, "_pipeline", None) is not None
         taken = True
-        if query == TRY_AUDIT_LOCK and not pipelined:
+        if "try_advisory" in query and not pipelined:
             row = cursor.fetchone()
             cursor.scroll(-1)  # the caller reads the answer as if nothing had read it
-            taken = bool(row and row[0])
+            taken = bool(row and row[-1])  # the try's answer is the last column (`audit.chain._LOCK_TRYING`)
         if taken:
             found.granted(self, name, ended, None if pipelined else ended - started)
         return cursor

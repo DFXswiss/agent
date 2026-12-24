@@ -140,4 +140,6 @@ def apply_report(connection: Connection, body: VmStateBody) -> None:
         # `agent_hub.placement.service.set_default` takes it before the workgroup default as well
         connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
         connection.execute("UPDATE hub.wg_placement SET vm_id = %s WHERE vm_id = %s", (new, old))
+        # the tasks that chose the old VM by the index `task_placement_vm` (hub migration
+        # `20261224164543_task_placement_vm_index`): one probe under the audit lock, never a read of every task
         connection.execute("UPDATE hub.task SET placement_vm_id = %s WHERE placement_vm_id = %s", (new, old))

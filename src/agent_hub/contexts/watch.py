@@ -1344,6 +1344,43 @@ def _may_restart(connection: Connection, task: TaskRow, session: UUID) -> bool:
     return row is not None and _restarts(connection, task, session, (row[0], row[1], row[2], bool(row[3])))
 
 
+def _start_at(connection: Connection, task_id: UUID, now: datetime) -> datetime:
+    """The time of a new main session of the task: at least one tick after its newest main session (`_start`)."""
+    from agent_hub.tasks.service import TICK  # noqa: PLC0415 - the tasks area imports this one
+
+    newest = connection.execute(
+        "SELECT max(created_at) FROM hub.session WHERE task_id = %s AND depth = 0", (task_id,)
+    ).fetchone()
+    return now if newest is None or newest[0] is None else max(now, cast(datetime, newest[0]) + TICK)
+
+
+def _placement(
+    connection: Connection, task_id: UUID, *, wg_id: UUID, owner_id: UUID, at: datetime, online_seconds: int
+) -> Decision:
+    """The placement of a new main session of the task (`load.decide` with the task's pin and model)."""
+    return load.decide(
+        connection,
+        wg_id,
+        at,
+        online_seconds,
+        pin=load.task_pin(connection, task_id),
+        owner=owner_id,
+        task=task_id,
+        model=load.task_model(connection, task_id),
+    )
+
+
+def placement(connection: Connection, task: TaskRow, now: datetime, online_seconds: int) -> Decision:
+    """The placement `_start` would decide for the task now, read without the task's row (`decided` of `_start`): the
+    sweep of auto-fix decides it before it tries the row, so the placement's reads never run under a held task row
+    (Review 1 of #2562). The caller locks the row next and passes it on only while the task's workgroup and owner are
+    the ones read here."""
+    at = _start_at(connection, task.id, now)
+    return _placement(
+        connection, task.id, wg_id=task.wg_id, owner_id=task.owner_id, at=at, online_seconds=online_seconds
+    )
+
+
 def _start(
     connection: Connection,
     task: TaskRow,
@@ -1354,6 +1391,7 @@ def _start(
     reason: str = WAKE_REASON,
     placed: Callable[[], None] | None = None,
     later: bool = False,
+    decided: Decision | None = None,
 ) -> str:
     """A new main session of the task for the notice (or, `reason` `platform_conflict_fix`, for an order of auto-fix,
     ADR-1088 section 6a), created at least one tick after the task's newest main session
@@ -1363,27 +1401,18 @@ def _start(
     raise to give the start up. `later` (a report, `_wake`): the session is created waiting and placed by the
     scheduler's worker right after the answer (`scheduler.core.after_answer`, ADR-2431), since one report may start a
     session for each of its `ITEMS_MAX` items (100 placements took about 1.4 s inside the request, #2397 on `develop`,
-    V17)."""
-    from agent_hub.tasks.service import TICK  # noqa: PLC0415 - the tasks area imports this one
-
-    newest = connection.execute(
-        "SELECT max(created_at) FROM hub.session WHERE task_id = %s AND depth = 0", (task.id,)
-    ).fetchone()
-    at = now if newest is None or newest[0] is None else max(now, cast(datetime, newest[0]) + TICK)
+    V17). `decided`: the placement the caller decided before it took the task's row (`placement`; the sweep of
+    auto-fix, so it holds no row while the placement reads)."""
+    at = _start_at(connection, task.id, now)
     decision: Decision
-    if later:
+    if decided is not None:
+        decision = decided
+    elif later:
         decision = AFTER_ANSWER
         after_answer(effects, task.wg_id)
     else:
-        decision = load.decide(
-            connection,
-            task.wg_id,
-            at,
-            online_seconds,
-            pin=load.task_pin(connection, task.id),
-            owner=task.owner_id,
-            task=task.id,
-            model=load.task_model(connection, task.id),
+        decision = _placement(
+            connection, task.id, wg_id=task.wg_id, owner_id=task.owner_id, at=at, online_seconds=online_seconds
         )
     if placed is not None:
         placed()

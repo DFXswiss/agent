@@ -20,8 +20,10 @@ from __future__ import annotations
 import ast
 import re
 import time
+import traceback
 from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -401,30 +403,74 @@ def test_a_writer_of_a_session_leaves_a_foreign_keys_share_free(ops: Ops) -> Non
 
 _AUDIT_LOCKS = (
     "SELECT count(*) FILTER (WHERE granted), count(*) FILTER (WHERE NOT granted) FROM pg_catalog.pg_locks"
-    " WHERE locktype = 'advisory' AND classid = 0 AND objid = %s AND objsubid = 1"
+    " WHERE locktype = 'advisory' AND classid = 0 AND objid = %s AND objsubid = 1 AND pid = ANY(%s)"
     " AND database = (SELECT oid FROM pg_catalog.pg_database WHERE datname = current_database())"
 )
-"""The holders and the waiters of the global audit lock in the test's own database (a single `bigint` key: `classid`
-0, `objid` the key, `objsubid` 1)."""
+"""The holders and the waiters of the global audit lock among the given backends in the test's own database (a single
+`bigint` key: `classid` 0, `objid` the key, `objsubid` 1)."""
+_HELD = (
+    "SELECT pid, granted, objid FROM pg_catalog.pg_locks WHERE locktype = 'advisory'"
+    " AND database = (SELECT oid FROM pg_catalog.pg_database WHERE datname = current_database())"
+)
+"""Every advisory lock of the test's database, for the message of a failed step."""
+_STEPS = ("operations/", "contexts/", "sessions/transitions.py")
+"""The modules whose requests are the steps of the cycle test (the registration, the pr-watch report, the transition),
+by the outermost frame of the hub's code that asked for the audit lock (`_asker`)."""
 
 
-def _audit_locks(ops: Ops) -> tuple[int, int]:
-    """The holders and the waiters of the global audit lock now (`_AUDIT_LOCKS`)."""
-    [(holders, waiters)] = ops.desk.rows(_AUDIT_LOCKS, AUDIT_LOCK)
-    return int(holders), int(waiters)
+def _asker() -> str:
+    """The outermost frame of the hub's code on the stack (as `test_audit_lock_hold_timing._asker`)."""
+    for frame in traceback.extract_stack():
+        if "/agent_hub/" in frame.filename:
+            return frame.filename.split("/agent_hub/", 1)[1]
+    return "test"
 
 
-def _until(ops: Ops, done: Any) -> None:
+@dataclass
+class Steps:
+    """The backends that asked for the audit lock for a step of the cycle test (`_STEPS`): only they are counted, so a
+    job of the hub that takes the audit lock meanwhile (the scheduler's worker after an answer) changes no count."""
+
+    pids: set[int] = field(default_factory=set)
+    seen: list[tuple[int, str]] = field(default_factory=list)
+    """Every backend that asked for the audit lock meanwhile, with its asker (the message of a failed step)."""
+
+    def locks(self, ops: Ops) -> tuple[int, int]:
+        """The holders and the waiters of the global audit lock among the steps now (`_AUDIT_LOCKS`)."""
+        [(holders, waiters)] = ops.desk.rows(_AUDIT_LOCKS, AUDIT_LOCK, sorted(self.pids))
+        return int(holders), int(waiters)
+
+
+@pytest.fixture
+def steps(monkeypatch: pytest.MonkeyPatch) -> Steps:
+    found = Steps()
+    execute = psycopg.Connection.execute
+
+    def noted(self: Any, query: Any, *args: Any, **kwargs: Any) -> Any:
+        # every statement that takes the audit lock: `WAIT_AUDIT_LOCK`, `TRY_AUDIT_LOCK` and `append_audit`'s own
+        params = tuple(args[0] or ()) if args else ()
+        if isinstance(query, str) and "advisory_xact_lock(" in query and params == (AUDIT_LOCK,):
+            asker = _asker()
+            found.seen.append((self.info.backend_pid, asker))
+            if asker.startswith(_STEPS):
+                found.pids.add(self.info.backend_pid)
+        return execute(self, query, *args, **kwargs)
+
+    monkeypatch.setattr(psycopg.Connection, "execute", noted)
+    return found
+
+
+def _until(ops: Ops, steps: Steps, done: Any) -> None:
     """Poll `done` (a read of `pg_locks`) every 20 ms for at most 10 s - no fixed sleep: each step goes on once the
     database shows the state it waits for."""
     deadline = time.monotonic() + 10
     while not done() and time.monotonic() < deadline:
         time.sleep(0.02)
-    assert done(), _audit_locks(ops)
+    assert done(), (steps.locks(ops), steps.seen, ops.desk.rows(_HELD))
 
 
 def test_no_writer_waits_for_the_audit_lock_while_it_holds_a_task_row(
-    checkpoints: Checkpoints, ops: Ops, monkeypatch: pytest.MonkeyPatch
+    checkpoints: Checkpoints, ops: Ops, steps: Steps, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The production cycle of 2026-12-22 to 2026-12-24 (`deadlock detected` up to 58 times an hour; `503` on
     `POST /v1/device/pr-watch` and `POST /v1/device/work-start`), step by step with the hub's own code: a registration
@@ -455,7 +501,7 @@ def test_no_writer_waits_for_the_audit_lock_while_it_holds_a_task_row(
         checked(*args)
         if not gate["open"]:
             gate["open"] = True
-            _until(ops, lambda: _audit_locks(ops)[1] >= 2)
+            _until(ops, steps, lambda: steps.locks(ops)[1] >= 2)
 
     def transition() -> None:
         """C: `transitions.apply` of the session's report `idle` - its task, its session and its audit rows."""
@@ -468,9 +514,9 @@ def test_no_writer_waits_for_the_audit_lock_while_it_holds_a_task_row(
     monkeypatch.setattr(registration, "_check_header", held_open)
     with ThreadPoolExecutor(max_workers=3) as worker:
         registering = worker.submit(ops.register, body)
-        _until(ops, lambda: _audit_locks(ops) == (1, 0))  # B holds the audit lock
+        _until(ops, steps, lambda: steps.locks(ops) == (1, 0))  # B holds the audit lock
         reporting = worker.submit(report, checkpoints, item())
-        _until(ops, lambda: _audit_locks(ops) == (1, 1))  # A waits for it
+        _until(ops, steps, lambda: steps.locks(ops) == (1, 1))  # A waits for it
         transitioning = worker.submit(transition)  # C: queues behind A, then B goes on to the task's row
         try:
             transitioning.result(timeout=30)
@@ -490,18 +536,21 @@ def test_a_task_writer_waits_for_the_audit_lock_holding_no_row(ops: Ops) -> None
     alone."""
     task, _session = ops.session()
     row = f"SELECT 1 FROM hub.task WHERE id = %s {taskstate.ROW_LOCK}"
+    mine = Steps()  # the holder's and the writer's backends: a job of the hub changes no count
     with ThreadPoolExecutor(max_workers=1) as worker:
         with ops.hub.pool.connection() as holder, holder.transaction():
+            mine.pids.add(holder.info.backend_pid)
             holder.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
 
             def writer() -> bool:
                 with ops.hub.pool.connection() as connection, connection.transaction():
+                    mine.pids.add(connection.info.backend_pid)
                     connection.execute("SET LOCAL lock_timeout = '20s'")
                     assert taskstate.lock_task(connection, task) is not None
-                    return _audit_locks(ops) == (1, 0)  # it holds the audit lock now, nobody waits
+                    return mine.locks(ops) == (1, 0)  # it holds the audit lock now, nobody waits
 
             writing = worker.submit(writer)
-            _until(ops, lambda: _audit_locks(ops) == (1, 1))  # the writer waits for the audit lock
+            _until(ops, mine, lambda: mine.locks(ops) == (1, 1))  # the writer waits for the audit lock
             assert _probe(ops, row, task)  # and holds no lock of the task's row meanwhile
         assert writing.result(timeout=30)
     with ops.hub.pool.connection() as holder, holder.transaction():
@@ -525,7 +574,7 @@ def test_a_tried_task_lock_tries_the_audit_lock_first(ops: Ops) -> None:
         assert _probe(ops, f"SELECT 1 FROM hub.task WHERE id = %s {taskstate.ROW_LOCK}", task)
     with ops.hub.pool.connection() as job, job.transaction():
         assert taskstate.try_lock_task(job, task) is not None
-        assert _audit_locks(ops) == (1, 0)
+        assert Steps({job.info.backend_pid}).locks(ops) == (1, 0)
 
 
 def test_a_key_writer_never_waits_for_a_row_under_the_audit_lock(ops: Ops) -> None:
