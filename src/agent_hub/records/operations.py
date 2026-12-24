@@ -143,9 +143,20 @@ def listed(connection: Connection, task: TaskRow, after: int) -> dict[str, Any]:
 
 
 def perform(
-    connection: Connection, kind: str, session: Session, field: TaskTodo, *, operation: UUID, now: datetime
+    connection: Connection,
+    kind: str,
+    session: Session,
+    field: TaskTodo,
+    *,
+    operation: UUID,
+    now: datetime,
+    beyond: bool = False,
+    count_contained: bool = False,
 ) -> dict[str, Any]:
-    """The work of an accepted to-do operation (module docstring; `refusal` passed before): the answer."""
+    """The work of an accepted to-do operation (module docstring; `refusal` passed before): the answer. `beyond`
+    (switch `pull_records_all_repositories` on): a `task.todo_done` may name a pull request outside the core
+    repositories (`todos.done_pull`). `count_contained` (switch `task_todos` on): the write queues the count of the
+    release pull requests last (`agent_hub.records.store`)."""
     task = session.task
     try:
         with connection.transaction():  # a savepoint: a refused work writes nothing
@@ -161,20 +172,24 @@ def perform(
                     now=now,
                     session=session.session_id,
                     todo_id=operation,
+                    count_contained=count_contained,
                 )
                 action = todos.ADD
             else:
                 number, head = int(str(field.number)), str(field.head_sha)
+                repo, pull = todos.done_pull(connection, task, str(field.repo), number, head, beyond=beyond)
                 todo = store.finish_todo(
                     connection,
                     task.org_id,
                     task.id,
                     UUID(str(field.todo_id)),
-                    repo=todos.done_pull(connection, task, str(field.repo), number, head),
+                    repo=repo,
+                    pull=pull,
                     number=number,
                     head=head,
                     now=now,
                     session=session.session_id,
+                    count_contained=count_contained,
                 )
                 action = todos.DONE
             todos.record(
@@ -240,6 +255,7 @@ def replayed(
     operation: UUID,
     session: UUID,
     first_refused: bool | None = None,
+    beyond: bool = False,
 ) -> dict[str, Any] | None:
     """The answer of a repeated registration of an accepted type (module docstring), writing nothing; the caller
     checked the switch, the field's form (`replay_refusal`) and that the field is the one the first registration
@@ -253,7 +269,7 @@ def replayed(
     changed since (a push read, the pull request linked, the repository listed): `params_invalid` with the reason
     `first_refused` (the work stays undone; a new operation does it), never a conflict for an unchanged request. On a
     row written before, the to-do itself tells whether this session did it so (`_bound`); otherwise such a to-do is
-    `409 id_conflict`, because the first outcome cannot be told."""
+    `409 id_conflict`, because the first outcome cannot be told. `beyond` as of `perform`."""
     if kind == LIST:
         return listed(connection, task, field.after or 0)
     if kind == COMPLETE:
@@ -264,7 +280,7 @@ def replayed(
         return _replayed_add(connection, task, todo, first_refused=first_refused)
     if todo is None or todo.task != task.id:
         return {"error": "not_found"}
-    return _replayed_done(connection, task, todo, field, session=session, first_refused=first_refused)
+    return _replayed_done(connection, task, todo, field, session=session, first_refused=first_refused, beyond=beyond)
 
 
 def _replayed_add(
@@ -293,6 +309,7 @@ def _replayed_done(
     *,
     session: UUID,
     first_refused: bool | None,
+    beyond: bool = False,
 ) -> dict[str, Any]:
     """The answer of a repeated `task.todo_done` whose to-do is one of the task (`replayed`, which documents it)."""
     if first_refused is False:
@@ -300,7 +317,8 @@ def _replayed_done(
     if first_refused is None and _bound(connection, todo, field, session):
         return _one(connection, task, todo)
     try:
-        todos.done_pull(connection, task, str(field.repo), int(str(field.number)), str(field.head_sha))
+        number, head = int(str(field.number)), str(field.head_sha)
+        todos.done_pull(connection, task, str(field.repo), number, head, beyond=beyond)
     except HubError as error:
         return _error(error)
     if todo.state != "open":

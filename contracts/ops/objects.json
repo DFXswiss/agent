@@ -3357,6 +3357,17 @@
               "type": "null"
             }
           ]
+        },
+        "text_event_id": {
+          "description": "The ID of the event task.todo the task's creation stored as the text of a to-do of origin order (a column of the to-do's row), null for every other origin; absent from a hub before it, whose readers then show no text of such a to-do",
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -3406,7 +3417,7 @@
     },
     "params_task_todo_done": {
       "type": "object",
-      "description": "task.todo_done: an open to-do of the session's own task done by a pull request of a listed and coordinated core repository of the organization at its head",
+      "description": "task.todo_done: an open to-do of the session's own task done by a pull request of a listed and coordinated core repository of the organization at its head, or, while the switch pull_records_all_repositories is on, of a repository the organization does not list at all whose row of hub.pull_record_pull names the session's task and that head",
       "properties": {
         "todo_id": {
           "$ref": "../common.json#/$defs/uuid"

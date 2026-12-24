@@ -15,15 +15,20 @@
     ["models", "ARRAY"],
     ["blockers", "smallint"],
     ["todos", "smallint"],
-    ["hints", "smallint"]
+    ["hints", "smallint"],
+    ["pull_id", "uuid"]
   ],
   "unique": [
-    "repo_id, number, head_sha, run"
+    "repo_id, number, head_sha, run",
+    "pull_id, head_sha, run"
   ],
   "indexes": [
     "(repo_id, number, head_sha, run) WHERE (kind = 'review'::text)",
     "(repo_id, number, head_sha, kind, at, id)",
-    "(repo_id, number, at, id)"
+    "(repo_id, number, at, id)",
+    "(pull_id, head_sha, run) WHERE (kind = 'review'::text)",
+    "(pull_id, head_sha, kind, at, id) WHERE (pull_id IS NOT NULL)",
+    "(pull_id, at, id) WHERE (pull_id IS NOT NULL)"
   ],
   "closed": [
     ["kind", ["review", "local_ci", "visual_review", "release", "closing", "notice"]]
@@ -49,14 +54,16 @@
     "models": null,
     "blockers": null,
     "todos": null,
-    "hints": null
+    "hints": null,
+    "pull_id": null
   },
   "notes": {
     "columns": [
       "one record of the platform about a core pull request at one head, its clear half: the facts of a review (run,",
       "complete passes, the model number of each lane, the counts per class) only on a review record; the sealed half is",
       "an event of the workgroup whose reference is the row's ID (docs/platform/pull-request-records.md, migration",
-      "20261223134000_pull_records)"
+      "20261223134000_pull_records); a record of a pull request outside the core repositories names its row of",
+      "`hub.pull_record_pull` (`pull_id`) instead of a repository (migration 20261223213000_pull_record_pull)"
     ],
     "plaintext_allowed": [
       "the row ID of a listed core repository (`hub.core_repo`), as every table of ADR-1137"

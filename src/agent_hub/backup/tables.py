@@ -327,7 +327,9 @@ RULES: tuple[TableRule, ...] = (
     TableRule("core_branch", ORG_ROWS),
     TableRule("core_pull", ORG_ROWS),
     # the records of a pull request, the to-dos of a task they opened and their findings (docs/platform/
-    # pull-request-records.md): after the repository and the task rows, before the review rows that name a record
+    # pull-request-records.md): after the repository and the task rows, before the review rows that name a record; a
+    # pull request outside the core repositories (its last step) before the records and to-dos that name its row
+    TableRule("pull_record_pull", ORG_ROWS),
     TableRule("pull_record", ORG_ROWS, append_only=True),
     TableRule("task_todo_item", ORG_ROWS),
     TableRule("pull_finding", ORG_ROWS, append_only=True),
@@ -342,6 +344,9 @@ RULES: tuple[TableRule, ...] = (
     # the stages of a merged core pull request and its revert (TASK-GLANCE), after the repository (foreign key)
     TableRule("core_pull_stage", ORG_ROWS),
     TableRule("core_pull_revert", ORG_ROWS, append_only=True),
+    # the open requests of the count of a repository's release pull requests (task_todos, migration
+    # 20261224090000_release_todos_due), after the repository (foreign key): a restored request is counted again
+    TableRule("release_todos_due", ORG_ROWS),
     # who watches the org's tasks, open and ended watches, and whom a text of a task mentions (ADR-906 section 9)
     TableRule("task_watcher", ORG_ROWS),
     TableRule("task_mention", ORG_ROWS, append_only=True),
@@ -743,7 +748,7 @@ EXCLUDED: Mapping[str, str] = {
     ),
     "subscription_address_head": (
         "the current row of subscription_address per record and organization (migration"
-        " 20261223202432_subscription_address_head), derived: the insert trigger of subscription_address fills it"
+        " 20261224090001_subscription_address_head), derived: the insert trigger of subscription_address fills it"
         " again from the restored rows"
     ),
     "github_delivery_count": (

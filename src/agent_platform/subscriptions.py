@@ -146,6 +146,7 @@ import base64
 import json
 import re
 import time
+from collections.abc import Callable
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
@@ -175,7 +176,7 @@ from agent_platform.reader import excluded
 from agent_platform.resign import Resigner, left
 from agent_platform.sessions import metas
 from agent_runner.crypto.credential import new_header, open_credential, seal_credential, verify_credential
-from agent_runner.crypto.encoding import b64u_decode, body_json, format_time, parse_json
+from agent_runner.crypto.encoding import b64u_decode, body_json, format_time, parse_json, parse_time
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log.wraps import cred_readers
@@ -283,6 +284,96 @@ def valid_body(body: object) -> bool:
         and all(name not in body or label(body[name], most) for name, most in LIMITS.items())
         and ("use" not in body or valid_use(body["use"]))
         and ("mailbox" not in body or (isinstance(body["mailbox"], dict) and valid_mailbox(body["mailbox"])))
+    )
+
+
+MAX_SCOPES = 32
+UUID7_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
+HOST_RE = re.compile(r"^[A-Za-z0-9.-]{1,253}$")
+IMAP_USER_RE = re.compile(r"^[ -~]{1,256}$")
+MAILBOX_KEYS = frozenset({"imap_host", "imap_port", "imap_user", "imap_password", "email"})
+
+
+def _text(value: object, pattern: re.Pattern[str]) -> bool:
+    return isinstance(value, str) and pattern.fullmatch(value) is not None
+
+
+def _address(value: object) -> bool:
+    return _text(value, EMAIL_RE) and len(str(value)) <= 254
+
+
+def _contract_time(value: object) -> bool:
+    try:
+        parse_time(value)
+    except CryptoError:
+        return False
+    return True
+
+
+def _contract_use(value: object) -> bool:
+    """`use` of the contract: exactly `pool` (a boolean) and `orgs` (at most `MAX_ORGS` UUIDv7, each at most once:
+    `uniqueItems`)."""
+    if not isinstance(value, dict) or set(value) != {"pool", "orgs"} or not isinstance(value["pool"], bool):
+        return False
+    orgs = value["orgs"]
+    return (
+        isinstance(orgs, list)
+        and len(orgs) <= MAX_ORGS
+        and all(_text(org, UUID7_RE) for org in orgs)
+        and len(set(orgs)) == len(orgs)
+    )
+
+
+def _contract_mailbox(value: object) -> bool:
+    if not isinstance(value, dict) or set(value) != MAILBOX_KEYS:
+        return False
+    port, password = value["imap_port"], value["imap_password"]
+    return (
+        _text(value["imap_host"], HOST_RE)
+        and type(port) is int
+        and 1 <= port <= 65535
+        and _text(value["imap_user"], IMAP_USER_RE)
+        and isinstance(password, str)
+        and 1 <= len(password) <= 1024
+        and _address(value["email"])
+    )
+
+
+def _scopes(value: object) -> bool:
+    return isinstance(value, list) and len(value) <= MAX_SCOPES and all(_text(item, SCOPE_RE) for item in value)
+
+
+CONTRACT: dict[str, Callable[[object], bool]] = {
+    "token": lambda value: _text(value, TOKEN_RE),
+    "email": lambda value: value is None or _address(value),
+    "kind": lambda value: isinstance(value, str) and value in KINDS,
+    "expires_at": _contract_time,
+    "refresh_token": lambda value: _text(value, TOKEN_RE),
+    "scopes": _scopes,
+    "subscription_type": lambda value: _text(value, LABEL_RE),
+    "rate_limit_tier": lambda value: _text(value, LABEL_RE),
+    "relogin": lambda value: isinstance(value, str) and value == RELOGIN,
+    "name": lambda value: label(value, LIMITS["name"]),
+    "note": lambda value: label(value, LIMITS["note"]),
+    "use": _contract_use,
+    "mailbox": _contract_mailbox,
+}
+"""The check of each field of `contracts/credentials/claude_subscription.json`: its type, pattern, lengths, enum,
+bounds and, for `use` and `mailbox`, their own fields (`additionalProperties` false, every required one)."""
+REQUIRED = ("email", "kind")
+
+
+def contract_body(body: object) -> bool:
+    """Exactly what `contracts/credentials/claude_subscription.json` allows, every constraint of it: an object, its
+    required fields (`REQUIRED`), no field it does not name and each field as `CONTRACT` checks it (`expires_at` in the
+    time form of a signed header, at most `MAX_SCOPES` scopes, `use.orgs` at most `MAX_ORGS` UUIDv7, each at
+    most once). The address writers (`agent_platform.subaddresses`, ADR-1892) admit only such a body;
+    every other operation keeps the lenient `valid_body`, which keeps the fields of a later version."""
+    return (
+        isinstance(body, dict)
+        and all(name in body for name in REQUIRED)
+        and set(body) <= set(CONTRACT)
+        and all(CONTRACT[name](value) for name, value in body.items())
     )
 
 
@@ -450,18 +541,29 @@ def _plan(body: dict[str, Any]) -> dict[str, Any] | None:
     return {"type": body.get("subscription_type"), "tier": body.get("rate_limit_tier")}
 
 
-def _entry(account: Account, meta: dict[str, Any], keys: dict[int, bytes], resigner: Resigner) -> dict[str, Any] | None:
+def _entry(
+    account: Account,
+    meta: dict[str, Any],
+    keys: dict[int, bytes],
+    resigner: Resigner,
+    versions: dict[str, tuple[int, str]] | None = None,
+) -> dict[str, Any] | None:
+    """One own record of `list`; `versions` receives the version of its verified header and its signature (`sig`)
+    when it opened and its body passes `contract_body`."""
     answer = fetch(account, meta["id"])
     if answer is None:
         return None
     entry: dict[str, Any] = {"id": meta["id"], "primary": meta["primary"], **_reading(meta)}
     try:
-        _header, body = open_own(account, meta["id"], answer, keys)
+        header, body = open_own(account, meta["id"], answer, keys)
     except Unverifiable as error:
         # never usable, never offered to a session (ADR-082 section 9.14): no name, no use; the rotation of `CK` as
         # `next` only when it re-signs this record (a replaced agent of the user wrote it)
         hint = resigner.hint(answer.get("record")) if error.code == "author_not_writer" else {}
         return {**entry, "status": "unverifiable", "code": error.code, **hint}
+    if versions is not None and contract_body(body):
+        # only a body the contract allows exactly is admitted to the address writers (ADR-1892)
+        versions[str(meta["id"])] = (int(str(header["version"])), str(answer["record"]["sig"]))
     reading, need = meta.get("reading"), meta.get("need")
     unreadable = isinstance(reading, dict) and reading.get("unreadable") is True
     if isinstance(need, dict):
@@ -584,16 +686,22 @@ def _shared_groups(
     return groups
 
 
-def overview(account: Account, named: bool = True, addresses: dict[str, object] | None = None) -> dict[str, Any]:
+def overview(
+    account: Account,
+    named: bool = True,
+    addresses: dict[str, object] | None = None,
+    versions: dict[str, tuple[int, str]] | None = None,
+) -> dict[str, Any]:
     """`subscriptions list` (module docstring), most room first (unknown last); the subscriptions of other owners the
     user's sessions may use apart, every one, under `shared` grouped by organization (`_shared_groups`, ADR-754).
     Without `named` the organizations and owners of `shared` are not read (the callers that need the own entries only:
     `subsummary` for `summary` and `history`, `OwnNames`, `kas_mailbox`); `addresses` receives the hub's `address` of
-    each shared row (`_shared_groups`)."""
+    each shared row (`_shared_groups`); `versions` the version of the verified header and the signature of every
+    own record that opened with a body `contract_body` admits (`subaddresses.store` names both in each write)."""
     found, shared = listing(account)
     keys = account.cred_keys() if found else {}
     resigner = Resigner(account)  # reads the logs only for a record a former author wrote
-    entries = [entry for meta in found if (entry := _entry(account, meta, keys, resigner)) is not None]
+    entries = [entry for meta in found if (entry := _entry(account, meta, keys, resigner, versions)) is not None]
     for entry in entries:
         # the one name of a subscription (owner order of 2026-12-23): its address, else why there is none
         entry.update(subaddresses.own_title(entry))

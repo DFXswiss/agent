@@ -766,6 +766,7 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                     "state",
                     "state_at",
                     "done_repo_id",
+                    "done_pull_id",
                     "done_number",
                     "done_head_sha",
                     "done_session_id",
@@ -774,6 +775,10 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 ),
             ),
         ),
+        # the pull requests outside the core repositories (docs/platform/pull-request-records.md, last step,
+        # 20261223213000_pull_record_pull): overwritten by the next registration and by a stored review record, never
+        # deleted; a change of `updated_at` alone keeps nothing
+        "pull_record_pull": (Kept(ORG, ("id",), bumped=("updated_at",)),),
         # the facts of auto-merge the hub built (ADR-1316 P5, 20261215213012_core_pull_facts): a build that changes
         # nothing but its times keeps nothing
         "core_pull_facts": (Kept(ORG, ("repo_id", "number"), bumped=("built_at", "source_read_at")),),
@@ -933,7 +938,7 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "3c",
             "the current row of subscription_address per record and organization, replaced only by the insert trigger"
             " of that append-only table, which keeps every row it replaces (ADR-1892 section 6c, migration"
-            " 20261223202432_subscription_address_head)",
+            " 20261224090001_subscription_address_head)",
         ),
         "schema_version": ("3c", "written by `agent-hub migrate` only"),
         "dedupe_slot": ("3c", "the operation keeps dedupe_epoch and dedupe_tag, its course is in operation_transition"),
@@ -962,6 +967,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "3c",
             "the state of each workgroup's kept counts, written only by the job tasks.counts "
             "(20261223094944_task_counts_kept)",
+        ),
+        "release_todos_due": (
+            "3c",
+            "the open request of the count of a repository's release pull requests, overwritten by every new request"
+            " and marked by the job records.contained; the count is a kept column of the release pull request's row"
+            " of core_pull, whose changes core_pull keeps (20261224090000_release_todos_due)",
         ),
         "task_count_job": (
             "3c",

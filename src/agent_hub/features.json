@@ -529,6 +529,14 @@
         "local": false
       }
     },
+    "pull_records_all_repositories": {
+      "environments": {
+        "dev": false,
+        "stg": false,
+        "prd": false,
+        "local": false
+      }
+    },
     "work_through": {
       "environments": {
         "dev": true,

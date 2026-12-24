@@ -560,14 +560,14 @@ def test_a_listing_whose_sha_names_another_tree_writes_nothing(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, allow_empty: bool
 ) -> None:
     """Review 2 of #2313: a listing whose `sha` names another existing tree of the same format than its files make
-    passes `merge_base.commit_tree`. `commit._parent_files` requires the tree the listed entries make
-    (`gitobj.listing_root`), so the answer is `upstream_error` and nothing is posted - no empty commit on the other
+    passes `merge_base.commit_listing`. `commit._parent_files` requires the tree the listed entries make
+    (`merge_base.listing_tree`), so the answer is `upstream_error` and nothing is posted - no empty commit on the other
     tree (`allow_empty`) and no `no_changes` decided on a tree the listing does not describe."""
     github = start_github(world=world())
     other = repo(github).objects.commit(repo(github).refs["refs/heads/topic"]).tree
-    real = merge_base.commit_tree
+    real = merge_base.commit_listing
 
-    async def commit_tree(*args: Any) -> tuple[str, dict[str, Any]]:
+    async def commit_listing(*args: Any) -> tuple[str, dict[str, Any]]:
         _tree, listing = await real(*args)
         return other, listing  # the parent's files with the root tree of another commit
 
@@ -575,7 +575,7 @@ def test_a_listing_whose_sha_names_another_tree_writes_nothing(
         sid = await r.session()
         await checked_out(r, sid)
         assert other != repo(github).objects.commit(repo(github).refs["refs/heads/main"]).tree
-        monkeypatch.setattr(merge_base, "commit_tree", commit_tree)
+        monkeypatch.setattr(merge_base, "commit_listing", commit_listing)
         start = len(r.journal())
         params = {"repo": REPO, "branch": "work", "message": "M.", **({"allow_empty": True} if allow_empty else {})}
         assert refused(await r.run(sid, "github.commit", params)) == "upstream_error"
@@ -684,7 +684,7 @@ def entry_listing(**entry: object) -> dict[str, Any]:
     "listing",
     [
         {"sha": "b" * 40, "truncated": False, "tree": BAD_ENTRY},  # an entry outside the git format
-        {"sha": PARENT, "truncated": False, "tree": []},  # the commit's own ID: no tree (`merge_base.commit_tree`)
+        {"sha": PARENT, "truncated": False, "tree": BAD_ENTRY},  # the commit named (as GitHub does), the same entry
         {"sha": "b" * 64, "truncated": False, "tree": []},  # a tree of another object format than the parent
         {"truncated": False, "tree": []},  # no tree named at all
         {"sha": "b" * 40, "truncated": False},  # a tree named, its entries not listed (`merge_base.listed_entries`)
@@ -723,6 +723,11 @@ def test_parent_answers_outside_the_git_format(store_dsn: str, tmp_path: Path, l
         op = await r.run(sid, "github.commit", {"repo": REPO, "branch": "work", "message": "M."})
         assert refused(op) == "upstream_error"
         assert "POST" not in methods  # refused before anything is written
+        # the log names why: the refusal itself says only that the repository could not be checked
+        said = [line for line in r.ok.lines if "precheck_refused operation_id=" in line]
+        assert said
+        assert all("type=github.commit code=upstream_error" in line for line in said)
+        assert any("kind=invalid_response at=" in line for line in said)
 
     run10(store_dsn, MockDouble(), tmp_path, body)
 

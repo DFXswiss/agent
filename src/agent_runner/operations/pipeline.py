@@ -688,6 +688,8 @@ class Pipeline:
             checked = await self._check(op, session)
         except CheckFailed as failed:
             error, step = failed.error(), failed.next_step
+            if isinstance(failed.__context__, GitHubError):  # what GitHub answered; the refusal names only its code
+                self.line(ops.precheck_refused(op.id, op.type, str(error.get("code")), failed.__context__))
             if note.seconds is not None:
                 resume = self.env.wall() + note.seconds + QUOTA_MARGIN_S
                 self._quota_until[op.id] = (QUOTA_REASON, resume, op.session_id)

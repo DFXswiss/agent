@@ -19,6 +19,10 @@
 //
 // The page reads only the Agent API (`core/records/api.ts`) and shows what the hub's answers hold; a part the answer
 // does not carry is not shown, and nothing is said that the answer does not say. The texts are opened in the browser.
+// A pull request outside the core repositories, of which the hub keeps no core row, is read while the hub has
+// `pull_records_all_repositories` on as well (`readOutside`): the hub's row of it names its head and counts, the
+// reviews and other records of that head and the earlier heads read the same; it has no stored decision. Off, such a
+// pull request reads "not kept" as before.
 // It is calm: while the page is visible it reads the head's records again every `FRESH_MS`; a change (a new record, a
 // new head or a new stored decision) does not move the page but shows one line that offers to show it. With only
 // `task_todos` on, the section is named for the to-dos of the linked tasks alone.
@@ -34,11 +38,18 @@ import { Link } from 'react-router-dom';
 import { formatNumber } from '../../core/i18n';
 import type { PullRef } from '../../core/pulls/address';
 import { type DeepLinkHit, deepLinkPath } from '../../core/pulls/deeplink';
-import { type PullView, readFindings, readPull, readRecords, type RecordRow } from '../../core/records/api';
+import {
+  type PullView,
+  readFindings,
+  readOutside,
+  readPull,
+  readRecords,
+  type RecordRow,
+} from '../../core/records/api';
 import { blockersFirst, type Decision, type Finding, FINDING_CLASSES } from '../../core/records/model';
 import { HubError } from '../../core/net/signedFetch';
 import { requestErrorCode } from '../../core/requests/client';
-import { pullRecordsOn, taskTodosOn } from '../../core/work/features';
+import { pullRecordsAllOn, pullRecordsOn, taskTodosOn } from '../../core/work/features';
 import { CARD_SECTION, CARD_TITLE } from '../calm/Card';
 import { Disclosure } from '../calm/Disclosure';
 import { Info, InfoRow } from '../calm/Info';
@@ -132,20 +143,26 @@ const signature = (view: PullView): string =>
 function usePullRead(org: string, pull: PullRef, wgOf: (task: string | null) => string | null, on: boolean) {
   const { app } = useAppEnv();
   const visible = useVisible();
+  // a pull request the hub keeps no core row of is read as one outside the core repositories while the hub serves them
+  const all = useStore(pullRecordsAllOn, app.store);
   const [load, setLoad] = useState<Load>({ kind: 'loading' });
   const [attempt, setAttempt] = useState(0);
   const [fresh, setFresh] = useState<PullView | null>(null);
-  const read = useCallback(
-    () =>
-      readPull(app.tasks, org, pull, wgOf).then(
-        (view): Load => ({ kind: 'ready', view }),
+  const read = useCallback(() => {
+    const notFound = (caught: unknown): boolean => caught instanceof HubError && caught.code === 'not_found';
+    const settled = (view: Promise<PullView>): Promise<Load> =>
+      view.then(
+        (value): Load => ({ kind: 'ready', view: value }),
         (caught: unknown): Load =>
-          caught instanceof HubError && caught.code === 'not_found'
-            ? { kind: 'not_kept' }
-            : { kind: 'failed', code: requestErrorCode(caught) },
-      ),
-    [app, org, pull, wgOf],
-  );
+          notFound(caught) ? { kind: 'not_kept' } : { kind: 'failed', code: requestErrorCode(caught) },
+      );
+    return settled(
+      readPull(app.tasks, org, pull, wgOf).catch((caught: unknown) => {
+        if (all && notFound(caught)) return readOutside(app.tasks, org, pull, wgOf);
+        throw caught;
+      }),
+    );
+  }, [app, org, pull, wgOf, all]);
   useEffect(() => {
     if (!on) return undefined;
     let live = true;
@@ -360,7 +377,12 @@ function HeadReviews({ org, view }: { readonly org: string; readonly view: PullV
   const first = reviews.find((row) => row.record.review?.run === 1) ?? null;
   const second = reviews.find((row) => row.record.review?.run === 2) ?? null;
   return (
-    <div className="flex min-w-0 flex-col gap-3" data-testid="records.reviews" data-head={view.headSha}>
+    <div
+      className="flex min-w-0 flex-col gap-3"
+      data-testid="records.reviews"
+      data-head={view.headSha}
+      data-outside={view.outside ? 'true' : undefined}
+    >
       <h3 className="m-0 text-sm font-semibold text-gray-900">
         {t('records.reviews.title', { head: view.headSha.slice(0, SHORT) })}
       </h3>

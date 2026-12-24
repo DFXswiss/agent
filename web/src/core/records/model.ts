@@ -124,6 +124,18 @@ export interface PullCounts {
   readonly todos_left: number;
 }
 
+/** The hub's row of a pull request outside the core repositories (`pull` of the first page of its records,
+ *  `hub.pull_record_pull`): its head and task as the device named them at its creation or push, and its counts. */
+export interface PullRecordPull {
+  readonly repo: string;
+  readonly number: number;
+  readonly head_sha: string;
+  readonly task_id: string;
+  readonly counts: PullCounts;
+  readonly created_at: string;
+  readonly updated_at: string;
+}
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$/;
@@ -211,6 +223,17 @@ export function isDecision(value: unknown): value is Decision {
 
 export const isPullCounts = (value: unknown): value is PullCounts =>
   isRecord(value) && isCount(value.open_blockers) && isCount(value.todos_left);
+
+export const isPullRecordPull = (value: unknown): value is PullRecordPull =>
+  isRecord(value) &&
+  typeof value.repo === 'string' &&
+  REPO.test(value.repo) &&
+  isNumber(value.number) &&
+  isSha(value.head_sha) &&
+  isUuid(value.task_id) &&
+  isPullCounts(value.counts) &&
+  isTime(value.created_at) &&
+  isTime(value.updated_at);
 
 /** The findings in the page's order: merge blockers first, then the to-dos, then the hints; each class by position. */
 export function blockersFirst(findings: readonly Finding[]): Finding[] {

@@ -49,8 +49,8 @@ ORG_PUT_RESPONSE = "api/org-task-handling-put.response.json"
 VALUES = ("todo", "session", "orchestrator")
 DEFAULTS: Json = {
     "orchestrator_model": "claude-fable-5-2",
-    "executor_model": "claude-opus-5-5",
-    "session_model": "claude-opus-5-5",
+    "executor_model": "claude-opus-5-6",
+    "session_model": "claude-opus-5-6",
     "default_handling": "session",
 }
 

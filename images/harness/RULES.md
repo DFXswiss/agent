@@ -760,6 +760,7 @@ Operation types and parameter examples:
 - `milestone.link_task` – add your own task to a milestone; unlinking, ticking items, editing and cancelling are acts
   of people:
   `{"type": "milestone.link_task", "params": {"milestone_id": "0193002d-0000-7000-8000-0000000000d1"}}`
+<!-- switch: task_todos -->
 - `task.todo_list` – the to-do list of your own task, 50 by position (`after` the `next_after` of the page before),
   with each to-do's state and the count of open ones; an open to-do keeps your task from being finished
   (`task.complete` is refused while one is open):
@@ -772,6 +773,7 @@ Operation types and parameter examples:
   name the to-do in your last answer as one line `Open for a person: drop the to-do <todo_id> | only a person drops a
   to-do | agent-platform todo drop --task <task_id> --todo <todo_id>`:
   `{"type": "task.todo_drop", "params": {"todo_id": "0193002d-0000-7000-8000-0000000000e1"}}`
+<!-- switch end -->
 
 If the task needs GitHub, request the operation – even when GitHub is not connected; the platform asks the user to
 connect and continues your operation afterwards.

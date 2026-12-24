@@ -6,9 +6,9 @@ Pre-check (before the dedupe tag, so the snapshot decides the dedupe fields):
 1. `GET /repos/{r}` (access); the parent = the head of `branch` at GitHub now (`GET /repos/{r}/git/ref/heads/{b}`),
    or - when the branch does not exist - the commit of the session's latest checkout of the repository
    (`checkout.base_sha`; none -> `not_found`); `GET /repos/{r}/git/trees/{parent}?recursive=1` -> its tree (the
-   answer's `sha`: GitHub resolves a commit to its root tree) and the parent's files (a truncated listing is
-   `size_exceeded`; a `sha` that is not the tree the listed entries make, every subtree as listed, is `upstream_error`,
-   `gitobj.listing_root`); the
+   one the listed entries make, every subtree as listed, `gitobj.listing_root`; GitHub names the commit in the answer's
+   `sha`, and one that is neither the commit nor that tree is `upstream_error`) and the parent's files (a truncated
+   listing is `size_exceeded`); the
    length of the parent's object ID is the repository's object format (`gitobj.object_format`: SHA-1 or SHA-256), the
    format every blob and tree SHA of the commit is computed in;
 2. **one** export snapshot of `repos/<owner>/<name>` (the commit's `paths` below it) into `tmp/op-<id>`
@@ -351,27 +351,24 @@ async def _parent(github: GitHubClient, request: PrecheckRequest, source: str, b
 async def _parent_files(
     github: GitHubClient, repo: str, parent: str, fmt: str | None = None
 ) -> tuple[str, dict[str, tuple[str, str]]]:
-    """The parent's tree and its leaf entries, from one listing of the commit's tree (`merge_base.commit_tree`). `fmt`
-    is the repository's object format (the branch head's); a commit, tree or entry ID of another format is an invalid
-    answer (`upstream_error`). The tree the answer names must be the one its entries make, every subtree as listed
-    (`gitobj.listing_root`, in the `bulkio` pool): a commit without a changed file keeps that tree, so another one is an
-    invalid answer as well, and so is a listing without a boolean `truncated` (`merge_base.listed_entries`)."""
+    """The parent's tree and its leaf entries, from one listing of the commit's tree (`merge_base.commit_listing`).
+    `fmt` is the repository's object format (the branch head's); a commit, tree or entry ID of another format is an
+    invalid answer (`upstream_error`). The tree is the one the listed entries make, every subtree as listed
+    (`merge_base.listing_tree`): a commit without a changed file keeps that tree, so an answer that names another one is
+    invalid as well, and so is a listing without a boolean `truncated` (`merge_base.listed_entries`)."""
     if fmt is None:
         fmt = gitobj.object_format(parent)
     elif gitobj.object_format(parent) != fmt:
         raise ops.invalid()
-    tree, listing = await merge_base.commit_tree(github, repo, parent, fmt)
+    named, listing = await merge_base.commit_listing(github, repo, parent, fmt)
     items = merge_base.listed_entries(listing)
     if items is None:
         raise CheckFailed("size_exceeded", message="The parent tree is too large to compare.")
     try:
         files = gitobj.flatten(items, fmt)
-        root = await bulkio.run(gitobj.listing_root, items, fmt)
     except ValueError:
         raise ops.invalid() from None
-    if root != tree:
-        raise ops.invalid()
-    return tree, files
+    return await merge_base.listing_tree(named, items, parent, fmt), files
 
 
 async def _modes_kept(request: PrecheckRequest, repo: str) -> bool:

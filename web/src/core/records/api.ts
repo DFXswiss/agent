@@ -13,6 +13,11 @@
 //   request (outside the core repositories).
 // - `readRecords`: `GET …/records?before=` - the records newest first, 50 a page, `before` the `next` of the page
 //   before (`{records, next}`).
+// - `readOutside`: while the hub's switches `pull_records` and `pull_records_all_repositories` are on, a pull request
+//   outside the core repositories (`404` of `readPull`) through the first page of `GET …/records`, which then names the
+//   hub's row of it (`pull`: its head, task and counts) and the records of that head (`head_records`, at most
+//   `HEAD_RECORDS`, also when they lie beyond the first page); it has no state and no stored decision. Without the row
+//   the page rejects as `not_found`.
 // - `readFindings`: `GET /v1/orgs/{org}/records/{record}/findings` - the record and its findings, at most 50, by
 //   position (`{record, findings}`).
 //
@@ -41,6 +46,7 @@ import {
   isFinding,
   isPullCounts,
   isPullRecord,
+  isPullRecordPull,
   isSha,
   isTodo,
   MAX_FINDINGS,
@@ -101,7 +107,10 @@ const plainRows = (records: readonly PullRecord[]): RecordRow[] => records.map((
 /** The pull request as the records show it. */
 export interface PullView {
   readonly headSha: string;
-  readonly state: 'open' | 'merged' | 'closed';
+  /** The state the hub keeps; null for a pull request outside the core repositories, whose row keeps none. */
+  readonly state: 'open' | 'merged' | 'closed' | null;
+  /** Whether the view is of a pull request outside the core repositories (`readOutside`). */
+  readonly outside: boolean;
   /** Whether the hub's answer carries the records at all (an older hub, or the records not served yet: false). */
   readonly served: boolean;
   /** The review record of each run and the newest record of every other kind at the head, in the hub's order. */
@@ -145,6 +154,7 @@ export async function readPull(
   return {
     headSha: answer.head_sha,
     state: answer.state,
+    outside: false,
     served,
     head: await recordRows(context, org, ref.repo, head, wgOf),
     counts: counts as PullCounts | null,
@@ -153,6 +163,37 @@ export async function readPull(
       decision !== null && (decision as Decision).on_head && (decision as Decision).head_sha === answer.head_sha
         ? (decision as Decision)
         : null,
+  };
+}
+
+/** A pull request outside the core repositories (module comment, `readOutside`): the first page of its records names
+ *  the hub's row of it (`pull`) and the records of the row's head (`head_records`, whatever page of the history holds
+ *  them); a page without the row rejects as `not_found`, as the hub answers an unknown one. */
+export async function readOutside(
+  context: Client,
+  org: string,
+  ref: PullRef,
+  wgOf: (task: string | null) => string | null = () => null,
+): Promise<PullView> {
+  const answer = await context.client.request('GET', `${pullPath(org, ref)}/records`);
+  if (!isRecord(answer) || !Array.isArray(answer.records) || answer.records.length > PAGE) return invalid();
+  if (!answer.records.every(isPullRecord) || answer.records.some((record) => record.number !== ref.number))
+    return invalid();
+  const pull = answer.pull;
+  if (pull === undefined) throw new HubError('not_found', 404);
+  if (!isPullRecordPull(pull) || pull.repo !== ref.repo.toLowerCase() || pull.number !== ref.number) return invalid();
+  const records = answer.head_records;
+  if (!Array.isArray(records) || records.length > HEAD_RECORDS || !records.every(isPullRecord)) return invalid();
+  // a record of another head or of another pull request is no record of this head: the answer is not used
+  if (records.some((record) => record.head_sha !== pull.head_sha || record.number !== ref.number)) return invalid();
+  return {
+    headSha: pull.head_sha,
+    state: null,
+    outside: true,
+    served: true,
+    head: await recordRows(context, org, ref.repo, records, wgOf),
+    counts: pull.counts,
+    decision: null,
   };
 }
 

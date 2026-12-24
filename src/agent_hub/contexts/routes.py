@@ -17,6 +17,7 @@
 | `POST /v1/device/pr-involvement` (ADR-650, `agent_hub.contexts.involvement`) | `device:session` |
 | `GET /v1/device/core-repos` (ADR-1137 section 6, `agent_hub.pulls.tasks.device_list`) | `device:wg` |
 | `GET /v1/device/core-pulls/{owner}/{name}/{number}` (ADR-1417 addendum, `agent_hub.pulls.device_pull`) | `device:wg` |
+| `GET /v1/device/core-reviews/{owner}/{name}/{head}` (records, `agent_hub.pulls.device_reviews`) | `device:wg` |
 | `GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}` (ADR-650) | `wg:read` |
 | `POST /v1/workgroups/{wg}/pr-involvement` (ADR-650) | `wg:write` |
 | `GET /v1/me/pr-involvement` (ADR-930, `agent_hub.contexts.who`) | `user` (and `wg:read` per named workgroup) |
@@ -61,8 +62,9 @@ from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
 from agent_hub.orgs import rights
 from agent_hub.pulls import age as pull_age
-from agent_hub.pulls import core_repos, device_pull, tasks
+from agent_hub.pulls import core_repos, device_pull, device_reviews, tasks
 from agent_hub.pulls import routes as pull_routes
+from agent_hub.records import contained, outside
 from agent_hub.sessions.effects import Effects
 from agent_hub.tasks import obligations
 from agent_hub.workgroups.routes import path_id
@@ -231,6 +233,10 @@ class PullRef(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     repo: Annotated[str, StringConstraints(pattern=f"^{core_repos.REPO_RE.pattern}$")]
     number: int = Field(ge=1, le=MAX_EPOCH)
+    head_sha: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{40}([0-9a-f]{24})?$")] | None = None
+    """The head of a pull request outside the core repositories, for `created`, `adopted`, `pushed` and `rebased` only
+    (another role is refused at `/pull/head_sha`), while the hub publishes `all_repositories`
+    (`agent_hub.records.outside`; with the switch off again the route drops such a `pull`)."""
 
 
 class InvolvementRequest(BaseModel):
@@ -764,6 +770,13 @@ async def put_pr_link_assignee(
 async def post_pr_involvement(context: Context, principal: ActiveDevice, body: InvolvementRequest) -> dict[str, Any]:
     now, effects, core_org = context.clock(), Effects(), context.config.core_repos_org
     aliases = _tags(body.aliases, "/aliases", epoch=body.epoch)
+    pull = None if body.pull is None else (body.pull.repo, body.pull.number)
+    head = None if body.pull is None else body.pull.head_sha
+    if head is not None and body.role not in outside.NOTED:
+        raise HubError("request_invalid", detail={"pointers": ["/pull/head_sha"]})
+    if head is not None and not outside.on(context.config.features):
+        pull = head = None  # switched off since the device read `all_repositories`: the row stays opaque, as before
+    counted = contained.on(context.config.features)
     replayed = await _device_work(
         context,
         principal,
@@ -779,9 +792,11 @@ async def post_pr_involvement(context: Context, principal: ActiveDevice, body: I
             sealed=body.sealed,
             now=now,
             effects=effects,
-            pull=None if body.pull is None else (body.pull.repo, body.pull.number),
+            pull=pull,
             core_org=core_org,
             aliases=aliases,
+            head=head,
+            count_contained=counted,
         ),
     )
     effects.flush()  # the frames of a link the row made (`store.new_link`)
@@ -791,11 +806,11 @@ async def post_pr_involvement(context: Context, principal: ActiveDevice, body: I
 @router.get("/v1/device/core-repos", auth="device", right="device:wg", read_resource="device.core_repos")
 async def get_core_repos(context: Context, principal: ActiveDevice) -> dict[str, Any]:
     """The core repositories whose involvement rows carry `pull` (ADR-1137 section 6, `pulls.tasks.device_list`)."""
-    core_org = context.config.core_repos_org
+    core_org, every = context.config.core_repos_org, outside.on(context.config.features)
     return await _device_work(
         context,
         principal,
-        lambda connection, view, _device: tasks.device_list(connection, view, core_org),
+        lambda connection, view, _device: tasks.device_list(connection, view, core_org, all_repositories=every),
         read=True,
     )
 
@@ -838,6 +853,39 @@ async def get_core_pull(
         principal,
         lambda connection, view, device: device_pull.device_pull(
             connection, view, device, core_org, pull, now=now, operation=asking
+        ),
+        read=True,
+    )
+
+
+@router.get(
+    "/v1/device/core-reviews/{owner}/{name}/{head}",
+    auth="device",
+    right="device:wg",
+    read_resource="device.core_reviews",
+)
+async def get_core_reviews(
+    context: Context, principal: ActiveDevice, owner: str, name: str, head: str, *, number: str | None = None
+) -> dict[str, Any]:
+    """The review facts of the head `head` of a pull request of a core repository as the hub counts them, the one read
+    of every place of a device that waits for Review 1 or Review 2 (`pulls.device_reviews`, switch `records_decide`):
+    a malformed owner, name or head names nothing (`404 not_found`), as for the device's pull route; a malformed
+    `number` is `400 request_invalid`; without `number` the pull request whose current head is `head`."""
+    if not (pull_routes.OWNER_RE.fullmatch(owner) and pull_routes.NAME_RE.fullmatch(name)):
+        raise HubError("not_found")
+    if device_reviews.SHA_RE.fullmatch(head) is None:
+        raise HubError("not_found")
+    asked: int | None = None
+    if number is not None:
+        if not pull_routes.NUMBER_RE.fullmatch(number) or int(number) > pull_routes.NUMBER_MAX:
+            raise HubError("request_invalid", detail={"pointers": ["/number"]})
+        asked = int(number)
+    core_org, switches = context.config.core_repos_org, context.config.features
+    return await _device_work(
+        context,
+        principal,
+        lambda connection, view, _device: device_reviews.device_reviews(
+            connection, view, core_org, (f"{owner}/{name}", head, asked), switches=switches
         ),
         read=True,
     )

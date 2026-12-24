@@ -93,15 +93,10 @@ def test_only_an_address_of_the_record_form_is_sealed(email: object) -> None:
 
 
 def test_the_length_of_the_text_is_checked() -> None:
-    """The hub stores the text without opening it (the route's field takes exactly `SEALED_CHARS` characters of b64u);
-    a reader refuses every other length or form before it decrypts."""
     sealed = _seal()
-    assert len(sealed) == subaddress.SEALED_CHARS
+    assert subaddress.check_sealed(sealed) == sealed
     for wrong in (sealed[:-1], sealed + "A", "=" * subaddress.SEALED_CHARS, 5):
-        found = _code(
-            lambda wrong=wrong: subaddress.open_address(KEY, org_id=ORG, epoch=2, record_id=RECORD, sealed=wrong)
-        )
-        assert found == "header_invalid"
+        assert _code(lambda wrong=wrong: subaddress.check_sealed(wrong)) == "header_invalid"
 
 
 def test_a_plaintext_not_in_the_sealed_form_is_refused() -> None:

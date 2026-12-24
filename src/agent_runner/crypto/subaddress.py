@@ -80,6 +80,12 @@ def seal_address(
     return b64u_encode(aead.seal_blob(address_key(org_key), padded, aad, nonce))
 
 
+def check_sealed(sealed: object) -> str:
+    """The b64u text of exactly `SEALED_BYTES` bytes (what the hub checks; `header_invalid` otherwise)."""
+    b64u_decode(sealed, SEALED_BYTES)
+    return str(sealed)
+
+
 def open_address(org_key: bytes, *, org_id: str, epoch: int, record_id: str, sealed: object) -> str:
     """The address of a sealed address bound to `org_id`, `epoch` and `record_id`; every refusal as in the module
     docstring."""

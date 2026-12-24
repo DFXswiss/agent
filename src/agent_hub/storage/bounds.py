@@ -352,7 +352,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "subscription_address_head": (
             "latest",
             "the current row of subscription_address per record and organization, kept by its insert trigger"
-            " (ADR-1892 section 6c, 20261223202432_subscription_address_head)",
+            " (ADR-1892 section 6c, 20261224090001_subscription_address_head)",
         ),
         "hosted_orchestrator": (
             "latest",
@@ -509,10 +509,19 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "pull_finding": ("record", "at most 50 per record of a core pull request, append-only"),
         "task_todo_item": ("entity", "one per to-do of a task, never deleted (E-66); at most 200 open per task"),
+        "pull_record_pull": (
+            "entity",
+            "one per pull request outside the core repositories a task created, pushed to or rebased, per organization",
+        ),
         "core_pull_ignore": ("entity", "one per core pull request a person ignores, an ended one kept (E-66)"),
         "core_pull_overview": ("entity", "at most one per org: its repositories of the open pull request overview"),
         "core_pull_stage": ("entity", "one per merged core pull request and later branch of its flow (TASK-GLANCE)"),
         "core_pull_revert": ("record", "one per core pull request and the pull request that reverted it, append-only"),
+        "release_todos_due": (
+            "latest",
+            "one per core repository: the newest request of the count of its release pull requests (task_todos,"
+            " 20261224090000_release_todos_due)",
+        ),
         "task_watcher": (
             "entity",
             "one per watch of a task by a person, an ended watch kept (E-66); at most 200 open per task (ADR-906)",

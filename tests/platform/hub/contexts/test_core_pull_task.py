@@ -139,7 +139,10 @@ def clone(ops: Ops, task: str, prefix: str) -> str:
 
 def test_the_hub_names_its_core_repositories_to_the_devices_of_the_organization(ops: Ops, core_org: CoreOrg) -> None:
     client = ops.fleet.client(ops.device)
-    nothing: dict[str, Any] = {"org_id": None, "repositories": []}
+    # the test hub has every switch on: `all_repositories` of `pull_records_all_repositories` names itself to every
+    # device (with the switch off the field is absent: tests/platform/hub/contexts/test_records_outside.py)
+    every = {"all_repositories": True}
+    nothing: dict[str, Any] = {"org_id": None, "repositories": [], **every}
     assert error(client.get("/v1/device/core-repos")) == (200, nothing)  # no organization configured
     repo(ops, "example-org/zeta")
     repo(ops, REPO.lower())
@@ -147,7 +150,7 @@ def test_the_hub_names_its_core_repositories_to_the_devices_of_the_organization(
     repo(ops, None)  # an alias without its mapping names nothing to compare
     repo(ops, "example-org/foreign", org=new_id())
     core_org(ops.scene.org)
-    listed = {"org_id": ops.scene.org, "repositories": [REPO.lower(), "example-org/zeta"]}
+    listed = {"org_id": ops.scene.org, "repositories": [REPO.lower(), "example-org/zeta"], **every}
     assert error(client.get("/v1/device/core-repos")) == (200, listed)
     # a repository the hub reads only for the overview of ADR-1516 is no core repository for the devices
     ops.desk.execute("UPDATE hub.core_repo SET coordinated = false WHERE full_name = 'example-org/zeta'")

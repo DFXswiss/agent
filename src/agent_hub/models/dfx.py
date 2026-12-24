@@ -50,6 +50,7 @@ from agent_hub.billing import credit, prices
 from agent_hub.billing.outbox import book
 from agent_hub.crypto.encoding import b64u_encode, parse_time
 from agent_hub.crypto.ids import uuid7
+from agent_hub.device import row as device_row
 from agent_hub.device import runner_version
 from agent_hub.errors import HubError
 from agent_hub.outbox.base import ItemContext
@@ -210,8 +211,10 @@ def held(connection: Connection, device: UUID) -> list[dict[str, str]]:
 
 
 def platform_device(connection: Connection, device: UUID) -> bool:
-    row = connection.execute("SELECT kind FROM hub.device WHERE id = %s", (device,)).fetchone()
-    return row is not None and row[0] == PLATFORM
+    """The device is a platform device; from the row the device state keeps (`agent_hub.device.row`), else by its
+    own read."""
+    row = device_row.of(connection, device)
+    return row is not None and row.kind == PLATFORM
 
 
 def require_platform(item: ItemContext) -> None:

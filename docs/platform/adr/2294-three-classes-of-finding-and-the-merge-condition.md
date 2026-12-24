@@ -51,17 +51,20 @@ It amends [ADR-1658](1658-one-merge-assessment-of-the-hub-compared-in-shadow.md)
    The reduced start text of a `merge` or `markdown` head then ends with the to-do list first, the to-dos the difference claims as done, the classes and harms and the doubt rule.
    It ends with the record of the class of each finding and the harm of each merge blocker (`agent_cli.a38_head_class.CLASSES_REDUCED`); its scope stays the difference.
    Off, the job and the start text are unchanged.
-5. Merge: while the switch is on, the feature stage of the assessment has the rule `merge_blockers` right after `review2`: it passes when `hub.core_pull.open_blockers` is 0, fails above, and is `unknown` when the hub did not read it.
+5. Merge: while the switch is on, the feature stage of the assessment has the rule `merge_blockers` right after `review2`: it passes when the merge blockers of the review records at the assessed head are 0, fails above, and is `unknown`, which holds the merge and never counts as met, when that head has no review record.
+   The count is not the column `hub.core_pull.open_blockers`, which keeps the count of an older head after a push: the statement sums `hub.pull_record.blockers` of the records of kind `review` at exactly the head it reads (`engine.HEAD_BLOCKERS`, a read of the unique index `pull_record_review` by the pull request's key and head), and no record is NULL, the unknown count.
    The executor's read (`engine`) and the stored decision's read (`evaluation.decide`) each have one statement by the pull request's key per state of this switch and `records_decide` (`row_statement`).
    With both off it is word for word the one from before both (`_ROW`), and with `records_decide` alone the one of that switch (`_ROW_RECORDED`).
-   With this switch on, `_ROW_BLOCKERS` and `_ROW_RECORDED_BLOCKERS` add the column, before the review columns.
+   With this switch on, `_ROW_BLOCKERS` and `_ROW_RECORDED_BLOCKERS` add that count, before the review columns, in the executor's statement and in the stored decision's alike.
    `records_decide` decides the source of Review 1 and Review 2, and this switch what blocks a merge.
-   `evaluation.decide.decide_switched` is the one function that reads the switches for the stored decision: the job's pass and every other caller decide through it, and none builds the gates and the switches itself.
+   `evaluation.decide.decided` (`src/agent_hub/evaluation/decide.py`) is the one function that reads the switches for the stored decision: the job's pass calls it through `decide_switched`, the merge executor's assessor calls it directly (`mergepolicy.engine.HubAssessor`, ADR-2363), and none builds the gates and the switches itself.
    The release stages are unchanged: open to-dos never hold a release, and a release has its own rules.
    The count of to-dos is no condition.
    `engine.ENGINE` stays `"2"`: off nothing changes, and on the rule only adds a condition, so a request pinned before the switch is refused rather than let through.
-   After a push the column keeps the count of the older head until a review record of the new head arrives; the rule then fails closed until the new head's records count.
-6. To-dos: `agent_hub.records.review.store_review` is the one function the registration of a review record calls.
+   After a push the column `open_blockers` keeps the count of the older head until a review record of the new head arrives, so an earlier version of this point, which read the column, held a new head behind the older head's blockers and let a new head pass on the older head's 0 until its own record came; that version did not fail closed.
+   The count at the assessed head corrects it: a new head without a record is unknown and holds, and only its own records decide.
+6. To-dos: the registration of a review record (`operations.review_records.record`, `src/agent_hub/operations/review_records.py:285-289`) calls `records.store.insert_record` and then `records.store.decide_review`, which writes the review columns while `records_decide` is on; neither calls the stored decision, which the job's next pass takes.
+   `agent_hub.records.review.store_review` is the function that registration is to call for the to-dos, and no caller calls it yet.
    While the switch is on, it reads the task responsible for the pull request (`hub.core_pull.responsible_task`, which the database keeps from `hub.core_pull_task` by the rule of ADR-1137 section 6) by the pull request's key and gives it to `store.insert_record` as the task of the to-dos; a finding that names a done to-do of that task opens it again (`Finding.reopens`).
    A pull request without a responsible task opens no to-do.
    While it is off, no task is given and nothing is read first.
@@ -75,8 +78,8 @@ It amends [ADR-1658](1658-one-merge-assessment-of-the-hub-compared-in-shadow.md)
   Two readers still read with the default off: the review gate of the approval of a fork's held runs (`agent_cli.workflow_approval`, its direct call of `evaluate_review_gate`), whose file the legacy rule keeps unchanged here, and the legacy coordinator of `agent_cli`.
   With the switch on, the first holds a fork's runs as not reviewed (fail closed); passing it the switch is a follow-up before the switch goes on.
 - The switch is also turned on only together with or after the switch `task_todos`: the prompts ask the reviewer to read the task's to-do list first (`task.todo_list`), which exists only while `task_todos` is on.
-- The switch is also turned on only once the registration of review records is merged (DFXswiss/agent#2293): `CLASSES_PROMPT` asks for a review record, and until that registration calls `records.review.store_review` and `evaluation.decide.decide_switched`, nothing stores the record or opens its to-dos.
-  Until then the count of open merge blockers keeps its default 0, so the rule `merge_blockers` passes for every pull request.
+- The switch is also turned on only once the registration of review records is merged (DFXswiss/agent#2293): `CLASSES_PROMPT` asks for a review record; the registration stores it (`store.insert_record`, `store.decide_review`, `src/agent_hub/operations/review_records.py:285-289`), and until it also calls `records.review.store_review`, no finding opens a to-do.
+  Independently of the to-dos, a head without a review record has an unknown merge-blocker count, and the rule `merge_blockers` holds its merge.
 - The Ready rule (ADR-1298, `prflow.facts`, `operations.readying`) is not the merge assessment and keeps reading the comments' `defects`; since `defects` counts only merge blockers while the switch is on, its refusal `review2_defects` already counts merge blockers for such a comment, and moving it onto the records is a follow-up.
 - The legacy coordinator of `agent_cli` (`coordinator_a38.py`) knows no hub switch and writes `blocks_merge`; every finding it reports stays a defect, which is stricter, and its comments are valid only while the switch is off.
 - The statements of the Agent API are unchanged; the one new statement (`records.review.RESPONSIBLE`, a point read by the key `core_pull_repo_id_number_key`) runs in the registration of a review record, which brings its own row of `docs/platform/hub-call-inventory.md`.

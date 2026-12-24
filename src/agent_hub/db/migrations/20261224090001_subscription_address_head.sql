@@ -1,7 +1,7 @@
--- 20261223202432_subscription_address_head: the current address of each subscription record and organization in a bounded projection, bound to the record version it was sealed for
+-- 20261224090001_subscription_address_head: the current address per record and organization, with its version
 -- requires: 20261223200000_subscription_address
 --
--- ADR-1892 section 6c, the second review of #2312 (findings 1, 3 and 9). The previous hub code runs on this schema
+-- ADR-1892 section 6c, the second review of #2312 (findings 5 and 9). The previous hub code runs on this schema
 -- unchanged: it names none of the new columns, its inserts go through the trigger like every other writer's, and it
 -- never writes the new reason.
 --

@@ -28,7 +28,6 @@ TODO_ORIGINS: Final = ("order", "review", "person", "session")
 """`hub.task_todo_item.origin`. `review` is written only by the hub from a finding of a review record."""
 
 TodoState = Literal["open", "done", "dropped"]
-TODO_STATES: Final = ("open", "done", "dropped")
 """`hub.task_todo_item.state`: `done` names the pull request and head that did it, `dropped` the person who dropped
 it."""
 
@@ -44,3 +43,7 @@ MAX_OPEN_TODOS: Final = 200
 """Open to-dos of one task at most (the count `hub.task` keeps, changed only by `agent_hub.records.store`)."""
 PAGE: Final = 50
 """Rows of one page of records or to-dos."""
+MAX_ORDER_TODOS: Final = 20
+"""To-dos of origin `order` one `POST /v1/tasks` carries at most (`agent_hub.records.store.add_order_todos`): each is a
+sealed event the request stores beside the task's own, so the bound keeps the creation within 100 ms by construction
+(ADR-1191); a task gets more to-dos afterwards through `POST /v1/tasks/{task}/todos`, within `MAX_OPEN_TODOS`."""

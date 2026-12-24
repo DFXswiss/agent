@@ -68,6 +68,7 @@ from agent_hub.agents.notify import account_change
 from agent_hub.credentials import notices, records, renewal
 from agent_hub.credentials.eligibility import holds, is_org, writes_for
 from agent_hub.credentials.routes import user_author
+from agent_hub.crypto.encoding import b64u_decode
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
 from agent_hub.features import MULTI_AGENT, ORG_SUBSCRIPTIONS, URGENCY_QUOTA_PAUSE, WORKSPACE_USAGE
@@ -399,6 +400,8 @@ async def delete_subscription(context: Context, principal: CurrentPrincipal, id:
         change = records.delete_identity(
             connection, identity, actor=actor, now=now, root_key=context.config.platform_root_key
         )
+        # ADR-1892 section 6c: the addresses end with the record, so one created again under its ID shows none of them
+        addresses.clear_for_login(connection, record_id, now)
         account = account_change(connection, user, "credential_changed", now, target=KIND)
         _decide_again(connection, effects, identity.owner.id, record_id, now)
         return change, account, identity.owner.id
@@ -420,11 +423,12 @@ class AddressBody(BaseModel):
 
 
 class AddressesBody(BaseModel):
-    """Body of `PUT /v1/subscriptions/{id}/addresses` (ADR-1892 section 6c): the version of the record the writer
-    opened and at most `addresses.MAX_WRITE` addresses."""
+    """Body of `PUT /v1/subscriptions/{id}/addresses` (ADR-1892 section 6c): the version of the signed header and the
+    signature (`sig`) of the record the writer opened, and its addresses."""
 
     model_config = ConfigDict(extra="forbid")
     version: Annotated[int, Field(strict=True, ge=1, le=2**31 - 1)]
+    sig: Annotated[str, Field(pattern="^[A-Za-z0-9_-]{85}[AQgw]$")]
     addresses: list[AddressBody] = Field(min_length=1, max_length=addresses.MAX_WRITE)
 
 
@@ -434,13 +438,13 @@ async def put_subscription_addresses(
 ) -> dict[str, Any]:
     """The addresses of a subscription record sealed for the members of its organizations (`addresses.write`, ADR-1892
     section 6c): the owner's client for a person's own record, an active admin's client for a record of the
-    organization; every other caller `404 not_found`; a version other than the stored one `409 version_conflict`.
-    Appends one row per changed address in one statement."""
+    organization; every other caller `404 not_found`; a stored record other than the opened one (another version, or
+    the same version of a record created again) `409 version_conflict`. Appends one row per changed address in one
+    statement."""
     user, record_id, now = user_id(principal), _path(id), context.clock()
     items = [(item.org_id, item.epoch, item.sealed) for item in body.addresses]
-    written = await _in_transaction(
-        context, lambda c: addresses.write(c, record_id, user, body.version, items, now=now)
-    )
+    opened = addresses.Opened(body.version, b64u_decode(body.sig))
+    written = await _in_transaction(context, lambda c: addresses.write(c, record_id, user, opened, items, now=now))
     return written.body()
 
 
