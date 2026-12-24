@@ -110,8 +110,9 @@ Changed by the [amendment of 2026-12-24](#amendment-of-2026-12-24-the-working-ru
 
 ### What has no heavy results check
 
-21. No check of a pull request into `develop` reads the results yet, and no ruleset of `develop` requires one.
-    The light checks test the logic of the check on small repositories of their own, and of the real result file only its form.
+21. The heavy results check judges no pull request into `develop`, and no ruleset of `develop` requires it.
+    The light checks test its logic on small repositories of their own, and of the real result file only its form.
+    Which rows the light check of a pull request reads says the end of the [amendment of 2026-12-24](#amendment-of-2026-12-24-the-working-rule-stands-in-one-place).
     What such a pull request owes says the rule the [amendment of 2026-12-24](#amendment-of-2026-12-24-the-working-rule-stands-in-one-place) names.
 22. This decision covers `DFXswiss/agent` only; the other core repositories keep [ADR-1065](1065-a38-test-and-review-protocol.md) as it is.
 23. For `DFXswiss/agent` the CI controller starts no heavy check, on no pull request and on no release.
@@ -174,7 +175,11 @@ This decision keeps what was decided for this repository and why:
 Not built yet, each in a pull request of its own:
 
 - The release gate does not judge the response times.
-- No light check compares the rows of the heavy test runs with what a pull request touches, so until then the author and both reviews see to it.
-  For the endpoints `scripts/response_times_touched.py` does so in `platform-pr-check`.
-- No command starts what is due: `scripts/heavy_results_check.py` names it, `scripts/heavy_tests.py` prints the commands of one run, and `heavy-results.yml` runs all suites at once.
 - The rows of the three runs that are a job of `platform-web` come only from the list of jobs of a run of `heavy-results`.
+
+Built since this amendment:
+
+- The light check `platform-pr-check` compares both lists with what a pull request touches and starts nothing: `scripts/response_times_touched.py` for the endpoints, `scripts/due_tests.py check` for the heavy test runs (#2695).
+  The second fails while a touched run is not renewed or did not pass.
+  It does not see whether the branch changed its files again after the run, so the author and both reviews still see to that.
+- `scripts/due_tests.py` is the command for what is due (#2664): `list` names it, `run "<run>"` starts one run by itself and enters its row, and `enter` takes the row of a run from another machine.
