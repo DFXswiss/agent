@@ -470,6 +470,12 @@ the contract changes `contracts/changes/WM-03.md`).
   An own type's level is set once.
   A topic's offer is
   `hub.topic_type`, a full list written whole; a type is hidden, never removed.
+  Its version (`hub.topic_type_list`, counted by a trigger once per transaction that changed the list) is named by a
+  write that read it (`expected_version`), and another stored one is `409 version_conflict` (hub follow-up of WM-03).
+  The version is kept per organization and topic (key `org_id`, `topic_id`), as a ref is unique only within its
+  organization: a write in one organization never counts or compares another organization's version of the same ref.
+  The version ends at 2147483647 (the table's check): a write that would change a list there is `409 conflict`
+  `version_exhausted`, nothing audited or written, and the trigger keeps a write of the previous hub code at it.
   A type a task does not hold yet must be
   offered by its topic; a type it holds stays.
   A list whose every offered entry is an own type archived since offers
@@ -2204,6 +2210,16 @@ What it settled beyond the decision above:
   The three rules the order names are the templates of `GET /v1/orgs/{org}/rule-catalog`.
 - **Who** (D-906-2 and D-906-7 by their recommendations): an admin of the organization saves and archives a rule
   (`PUT /v1/orgs/{org}/rules/{rule}`, `POST …/archive`) and becomes its `saved_by`; every member reads the rules.
+  A save names the rule's `version` it read (`expected_version`, 0 for a new rule, as the workflows and boards do), and
+  another stored version is `409 version_conflict` with the stored one and writes nothing, checked before the topic and
+  the people the save names, so a stale copy is told first; a save without it is taken
+  as before, for the clients of before the version (amendment of the hub follow-up of WM-14a, `contracts/changes/work-put-versions.md`).
+  `POST /v1/orgs/{org}/rules/{rule}/switch` switches a rule alone under its version (required there): it keeps the
+  saver and checks no person of the rule again, so a rule naming a person who left can be switched off; switched on,
+  such a rule runs as the job runs it (a notice to that person reaches nobody, an assignment to that person skips the
+  run, a condition whose actor is that person matches nothing).
+  A rule's version ends at 1000000 (the table's check): a save or switch that would change a rule there is
+  `409 conflict` `version_exhausted`, nothing audited or written.
   At every run the hub asks the saver's rights as they are then: an admin of the organization, read access to the
   task's workgroup as a member (else `no_access`, the condition not judged), write access for an action (an archived
   workgroup is read only).
@@ -3286,6 +3302,9 @@ of work management").
      wait until the page's read after the write answered.
      A write that lands between that read and the page's write is still lost; only a version on the hub route
      `PUT /v1/orgs/{org}/topics/{topic}/types` closes that window, a hub follow-up outside this package.
+     That follow-up gave the route the list's `version` and `expected_version` (`hub.topic_type_list`, migration
+     `20261223132236_topic_type_list_version`; `contracts/changes/work-put-versions.md`); the window stays open for
+     this page until it sends the version it read, in a web follow-up.
   4. **The prefix as the agent tool writes it**: typed in any case and stored in capitals, the old prefix kept as the
      newest former one (at most ten), refused in words when another topic holds or held it, and a key this browser
      cannot open is refused instead of replaced (`locked`).
