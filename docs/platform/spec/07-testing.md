@@ -1037,7 +1037,8 @@ The order changes no test selection, including the individual node IDs in the li
 A manual run of `platform-runner` tests everything: its job `plan` (`scripts/ci_plan.py` over `plan` of
 `scripts/affected_tests.py`, #621) selects the whole suite, the guest tests and the whole gate for an event that is no
 pull request.
-The one exception is a storage comparison, a manual run with the input `storage_comparison`: `plan` then selects only the test files it names, each twice on the same commit, in a part `disk` (the test database on `/mnt`, as in every run before #2117) and a part `tmpfs` (the test database in the runner's memory); each mounts its directory in the place of the container's tmpfs that every other run uses since #2117.
+The one exception is a storage comparison, a manual run with the input `storage_comparison`: `plan` then selects only the test files it names, each twice on the same commit, in a part `disk` (the test database on `/mnt`, as in every run before #2117) and a part `tmpfs` (the test database in the runner's memory).
+Each part mounts its directory in the place of the container's tmpfs that every other run uses since #2117.
 Of a file with a test marked `timing` only the tests with that mark run, in the job `timing`; its other tests run in no part of the comparison.
 Every other file runs in the job `realhub`, which runs the command of a shard with as many workers.
 An input of blanks alone fails in `plan`.
