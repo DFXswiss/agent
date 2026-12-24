@@ -43,7 +43,7 @@ import { DIALOG_BUTTON, DialogActions, Sheet } from '../../responsive/Sheet';
 import { useReason } from '../../settings/sections/github/reason';
 import { useAppEnv } from '../../shell/context';
 import { TaskKey } from '../../work/TaskName';
-import { BUTTON, FACT_LABEL, FACT_VALUE, FACTS, PRIMARY } from '../task/look';
+import { FACT_LABEL, FACT_VALUE, FACTS, PRIMARY } from '../task/look';
 import { workgroupLabel } from '../tasks/FirstTask';
 import { useOrgView } from '../tasks/hooks';
 import { type ConfigPage, readView, useConfigPage } from '../work-config/hooks';
@@ -309,7 +309,6 @@ function RunsSection({
   readonly runs: ReturnType<typeof useRuns>;
 }) {
   const { t, locale } = useI18n();
-  const reason = useReason();
   const items = useMemo(() => runs.runs.map((run) => ({ ...run, org })), [runs.runs, org]);
   // the way to the full list (C3): "Show all {n}" with the hub's total of the runs, "more than" its bound when the hub
   // counted past it, and the link without a number from a hub of before the total (#2407) - never a count of the page's
@@ -341,20 +340,12 @@ function RunsSection({
         <>
           <WorkgroupChoice org={org} wg={wg} wgs={wgs} onChoose={choose} testId="automation.runs.workgroup" />
           {runs.read.page === null ? (
-            runs.read.status === 'error' ? (
-              <div className="flex min-w-0 flex-col gap-2" role="alert" data-testid="automation.runs.failed">
-                <p className="text-sm text-theme-danger-text">
-                  {t('automation.runs.failed', { reason: reason(runs.read.code) })}
-                </p>
-                <button type="button" className={BUTTON} onClick={runs.reload} data-testid="automation.runs.retry">
-                  {t('automation.retry')}
-                </button>
-              </div>
-            ) : (
-              <p role="status" className="text-sm text-theme-text-body" data-testid="automation.runs.loading">
-                {t('automation.runs.loading')}
-              </p>
-            )
+            <ReadState
+              read={runs.view}
+              failed="automation.runs.failed"
+              loading="automation.runs.loading"
+              testId="automation.runs"
+            />
           ) : (
             <>
               <StaleFailure
@@ -563,9 +554,9 @@ export function RuleScreen() {
 /** The full list of a rule's runs on the tasks of one workgroup, page by page. */
 function RunsBody({ org, rule }: { readonly org: string; readonly rule: string }) {
   const { t } = useI18n();
-  const reason = useReason();
   // every read of the page starts at once, side by side (06-web.md section 12.2a): the rule with its name, the names of
-  // the workgroups, and the runs of the chosen workgroup; each says its own failure with "Reload"
+  // the members and the workgroups and the key prefixes, and the runs of the chosen workgroup; each says its own failure
+  // with "Reload" (the calm read state)
   const page: ConfigPage<Rule> = useConfigPage(org, RULE_KIND, (session) => readRule(session.tasks, org, rule));
   const readable = page.scope === 'readable';
   const names = usePageNames(org, readable, 0, 'runs');
@@ -633,38 +624,32 @@ function RunsBody({ org, rule }: { readonly org: string; readonly rule: string }
           {wg !== null && (
             <WorkgroupChoice org={org} wg={wg} wgs={wgs} onChoose={choose} testId="automation.runs.page.workgroup" />
           )}
-          {runs.moreFailed !== null && (
-            <p className="text-sm text-theme-danger-text" role="alert" data-testid="automation.runs.more-failed">
-              {t('automation.runs.more-failed', { reason: reason(runs.moreFailed) })}
-            </p>
-          )}
+          {/* a failed further page: said above the runs read before, with "Reload" reading it again */}
+          <StaleFailure
+            read={{ answer: runsPage, error: runs.moreFailed, reload: runs.loadMore }}
+            failed="automation.runs.more-failed"
+            loading="automation.runs.loading"
+            testId="automation.runs.more"
+          />
         </>
       }
       rowAttributes={(item) => ({ 'data-testid': 'automation.runs.item', 'data-run': item.id })}
       empty={
         page.scope === 'none' ? (
           <NotOpen testId="automation.runs.not-open" />
-        ) : page.scope === 'unknown' ? (
-          <p role="status" className="text-sm text-theme-text-body" data-testid="automation.runs.loading">
-            {t('automation.runs.loading')}
-          </p>
-        ) : wg === null ? (
+        ) : page.scope !== 'unknown' && wg === null ? (
           <p className="text-sm text-theme-text-body" data-testid="automation.runs.no-workgroup">
             {t('automation.runs.no-workgroup')}
           </p>
-        ) : runsPage === null && runs.read.status === 'error' ? (
-          <div className="flex min-w-0 flex-col gap-2" role="alert" data-testid="automation.runs.failed">
-            <p className="text-sm text-theme-danger-text">
-              {t('automation.runs.failed', { reason: reason(runs.read.code) })}
-            </p>
-            <button type="button" className={BUTTON} onClick={runs.reload} data-testid="automation.runs.retry">
-              {t('automation.retry')}
-            </button>
-          </div>
         ) : runsPage === null ? (
-          <p role="status" className="text-sm text-theme-text-body" data-testid="automation.runs.loading">
-            {t('automation.runs.loading')}
-          </p>
+          // the first page is not read: "Loading" (also while the reader's scope is not known), or its failure with
+          // "Reload", which hands the focus on to the heading when it goes
+          <ReadState
+            read={runs.view}
+            failed="automation.runs.failed"
+            loading="automation.runs.loading"
+            testId="automation.runs"
+          />
         ) : (
           <p className="text-sm text-theme-text-body" data-testid="automation.runs.empty">
             {t('automation.runs.empty')}

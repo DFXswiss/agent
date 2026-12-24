@@ -3,7 +3,7 @@
 // read to the start, side by side; the rows of an earlier read stay while a new one runs). Beside it, each started at
 // once and read again at every visit and after every write (`useVisitRead`, 06-web.md sections 12.1g and 12.2a):
 //
-// - the names the page shows - topics, statuses, resolutions, members, workgroups (`usePageNames`),
+// - the names the page shows - topics, key prefixes, statuses, resolutions, members, workgroups (`usePageNames`),
 // - the runs of a rule on the tasks of one workgroup (`useRuns`), whose workgroup the page lets the reader choose, and
 // - on request, the archived rules of a full list after its first page (`useMoreRules`).
 //
@@ -34,7 +34,7 @@ import {
 import { PROFILE_KINDS } from '../../../core/tasks/directory';
 import { pullEvents } from '../../../core/tasks/pull';
 import { readTopics } from '../../../core/tasks/tickets';
-import { readResolutionNames, readWorkNames } from '../../../core/work/names';
+import { readResolutionNames, readTopicKeys, readWorkNames } from '../../../core/work/names';
 import type { HubReadView } from '../../calm/ReadState';
 import { useStore } from '../../hooks/useStore';
 import { useAppEnv } from '../../shell/context';
@@ -252,8 +252,9 @@ export function useRuns(org: string, rule: string, wg: string | null, limit: num
 }
 
 /** The names each page of the rules shows beside its own read: the list the topics' (a row says its scope); the rule's
- *  page the topics', the workflows' statuses' and own types', the resolutions' and the members' and workgroups' (who saved
- *  it, the values of its condition and actions, the choice of the workgroup); the full list of runs the workgroups'. */
+ *  page the topics', the key prefixes, the workflows' statuses' and own types', the resolutions' and the members' and
+ *  workgroups' (who saved it, the values of its condition and actions, the keys of its runs' tasks, the choice of the
+ *  workgroup); the full list of runs the members' and workgroups' and the key prefixes (the keys of its runs' tasks). */
 export type PageNames = 'list' | 'rule' | 'runs';
 
 /** The members' and workgroups' names of `org` (`PROFILE_KINDS`), read again: never once per sign-in (`pullOnce`). */
@@ -268,7 +269,7 @@ const NAME_READS: Record<PageNames, (app: AppSession, org: string) => Promise<un
       readResolutionNames(app.tasks, org),
       readProfiles(app, org),
     ]),
-  runs: (app, org) => readProfiles(app, org),
+  runs: (app, org) => Promise.all([readProfiles(app, org), readTopicKeys(app.tasks, org)]),
 };
 
 /**

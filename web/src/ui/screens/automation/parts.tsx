@@ -2,7 +2,7 @@
 // of the ready rules as a rule of the organization or of a topic, and the dialog of a rule's name and description. Both
 // dialogs write the hub's row first and the sealed name after it (`core/work/automation.ts`); one closed after it wrote
 // anything lets its page read again, so the page never shows less than the hub holds.
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { uuid7 } from '../../../core/encoding/ids';
 import { HubError } from '../../../core/net/signedFetch';
@@ -203,6 +203,7 @@ export function NewRuleDialog({
   topic,
   templates,
   words,
+  permitted,
   onClose,
   onSaved,
 }: {
@@ -210,6 +211,9 @@ export function NewRuleDialog({
   readonly topic: string | null;
   readonly templates: readonly Template[];
   readonly words: RuleWords;
+  /** Whether a new rule is still permitted (the organization not full, the reader an admin of its scope): once not, a
+   *  dialog not submitted yet closes; a submitted one stays, so its creation can be recovered. */
+  readonly permitted: boolean;
   /** Closed without a finished save; `wrote`: the rule was stored and its name failed, so the page reads again. */
   readonly onClose: (wrote: boolean) => void;
   readonly onSaved: (label: string) => void;
@@ -237,6 +241,12 @@ export function NewRuleDialog({
   const locked = held !== null || changed !== null;
   // closed after it may have stored the rule: the page reads again
   const wrote = stored || locked;
+  // whether the person submitted the dialog once: only a dialog never submitted closes when a new rule is no longer
+  // permitted, so a creation that may be stored is never given up unseen
+  const [submitted, setSubmitted] = useState(false);
+  useEffect(() => {
+    if (!permitted && !submitted) onClose(false);
+  }, [permitted, submitted, onClose]);
   const choose = (index: number) => {
     setChosen(index);
     // the name follows the choice until the person typed one of their own
@@ -254,6 +264,7 @@ export function NewRuleDialog({
       submitted = { spec: storedSpec ?? { ...templates[chosen]!.rule, topic_id: topic, enabled }, ...found };
     }
     setInvalid(null);
+    setSubmitted(true);
     setBusy(true);
     setFailure(null);
     let rowStored = stored;

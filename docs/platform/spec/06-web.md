@@ -5710,6 +5710,10 @@ a condition `web/src/core/work/rule-text.ts`.
   that are not archived, to archive one to add another; at the bound of all stored rules, the archived ones included,
   that no new rule can be added; from a hub of before the reason, that no new rule can be added now; an empty list then
   names no "New rule".
+  "New rule" waits while the list is read again (after a save the list shown is the one before it, which may have had
+  room for the rule just saved); a catalog that answers once a new rule is no longer permitted - the organization is
+  full, the reader lost the right - opens nothing, and a dialog not submitted yet closes then, while a submitted one
+  stays, so a creation that may be stored is recovered as below.
   A row is the rule's sealed name (`rule.profile`), "Rule without a name" or "Name not readable here", as the link to the
   rule's page, with what it applies to and its state.
   The way to the full list, which also lists the archived rules, page by page ("Load more"), with a search over the
@@ -5779,15 +5783,17 @@ a condition `web/src/core/work/rule-text.ts`.
   list), one rule (`GET /v1/orgs/{org}/rules/{rule}`), the catalog when "New rule" is chosen
   (`GET /v1/orgs/{org}/rule-catalog`) and the runs (`GET …/rules/{rule}/runs?workgroup=`), with the names of the rules
   read to the start, at every visit and after every write; a failed read is said by the calm read state with "Reload",
-  a failed re-read above what the earlier read showed.
+  a failed re-read and a failed further page above what the earlier read showed (`ReadState`, `StaleFailure`), and the
+  focus goes to the page's heading when "Reload" makes a failure go.
   Every read of a page starts at once, side by side (§12.2a): the rule's page starts the rule, the names it shows and the
   runs of the chosen workgroup together, never the runs after the rule.
   A rename and an archive are writes of the rule's page: the rule, its names and the runs of the chosen workgroup are read
   again; the runs read before stay shown meanwhile and above a failed re-read, never for another workgroup.
   Every name a page shows is read beside the page's read, at every visit and after every write (§12.2a): the topics' on
-  the lists (`readTopics`); on the rule's page the topics', the workflows' statuses and own types', the resolutions'
-  (`readWorkNames`, `readResolutionNames`) and the members' and workgroups' (`PROFILE_KINDS`); the workgroups' on the
-  full list of runs; never once per sign-in, and only for a reader of the organization's scope.
+  the lists (`readTopics`); on the rule's page the topics', the key prefixes, the workflows' statuses and own types', the
+  resolutions' (`readWorkNames`, `readResolutionNames`) and the members' and workgroups' (`PROFILE_KINDS`); the members'
+  and workgroups' and the key prefixes of the runs' tasks on the full list of runs (`readTopicKeys`); never once per
+  sign-in, and only for a reader of the organization's scope.
   A failed name read is said above the page with "Reload", which keeps what it shows with the words for a name not known
   here; the full list of runs says a failed read of the rule the same way, keeping the runs it read on their own.
   Every read is checked against the request it answers: a later page of rules or runs that answers after the list was

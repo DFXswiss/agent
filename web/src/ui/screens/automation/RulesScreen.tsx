@@ -7,12 +7,14 @@
 // never a count of the rows here (ADR-906 invariant 7); the full list adds the archived ones,
 // page by page. A topic shows its own rules and those of the whole organization, which act on its tasks as well. Each
 // row leads to the rule's page (`RuleScreen.tsx`), the one place of a rule. An admin of the organization saves one of the
-// ready rules of the catalog ("New rule"); a member reads. Nothing is deleted.
+// ready rules of the catalog ("New rule"); a member reads. Nothing is deleted. "New rule" waits while the list is read
+// again, and once a new rule is no longer permitted - the organization is full, the reader lost the right - a catalog
+// that answers late opens nothing and a dialog not submitted yet closes; a submitted one stays, so it can be recovered.
 //
 // The rows are the hub's (`GET /v1/orgs/{org}/rules`, at most 200 not archived, so one page is the whole list), the names
 // the sealed `rule.profile`, and beside them the names of the topics the rows name (`usePageNames`); all are read again
 // at every visit and after every write, and a failed read is said with "Reload".
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { formatNumber } from '../../../core/i18n';
 import { requestErrorCode } from '../../../core/requests/client';
@@ -83,7 +85,24 @@ function useRuleList(org: string, topic: string | undefined, full: boolean) {
   const [notice, setNotice] = useState<Notice | null>(null);
   const say = (tone: Notice['tone'], text: string) =>
     setNotice((before) => ({ tone, text, seq: (before?.seq ?? 0) + 1 }));
-  // the ready rules are read when the person asks for a new rule; an answer after the dialog was given up is dropped
+  const live = page.read.value?.live ?? [];
+  // the hub's state of the organization's bounds (`full`, `full_reason`), never a count of the rows or the figures this
+  // page holds: a topic's list and figures are its own, the bounds the organization's, and a hub that names none
+  // leaves the save to say it
+  const full_ = page.read.value?.full === true;
+  const fullReason = page.read.value?.fullReason ?? null;
+  // a new rule is offered to an admin of a list that is read and whose organization is not full (06-web.md 12.1g); it
+  // waits while the list is read again - after a save the answer shown is the one before it, which may have had room
+  // for one more rule (ADR-906 WM-15a point 8, as the actions of a rule's page wait for its read)
+  const permitted = page.admin && readable && page.read.value !== null && !full_;
+  const held = page.read.status === 'loading';
+  // the state the answer of the catalog is checked against when it comes (set after each render)
+  const permittedNow = useRef(permitted);
+  useLayoutEffect(() => {
+    permittedNow.current = permitted;
+  });
+  // the ready rules are read when the person asks for a new rule; an answer after the dialog was given up, after the
+  // page went away, or once a new rule is no longer permitted (the organization is full, the right was lost) is dropped
   const [opening, setOpening] = useState(false);
   const [templates, setTemplates] = useState<readonly Template[] | null>(null);
   const asked = useRef(0);
@@ -94,7 +113,7 @@ function useRuleList(org: string, topic: string | undefined, full: boolean) {
     [],
   );
   const openNew = () => {
-    if (opening) return;
+    if (opening || held || !permitted) return;
     asked.current += 1;
     const mine = asked.current;
     setOpening(true);
@@ -102,12 +121,14 @@ function useRuleList(org: string, topic: string | undefined, full: boolean) {
       (found) => {
         if (asked.current !== mine) return;
         setOpening(false);
+        if (!permittedNow.current) return;
         if (found.length === 0) say('failed', t('automation.new.no-templates'));
         else setTemplates(found);
       },
       (error: unknown) => {
         if (asked.current !== mine) return;
         setOpening(false);
+        if (!permittedNow.current) return;
         say('failed', t('automation.new.catalog-failed', { reason: reason(requestErrorCode(error)) }));
       },
     );
@@ -119,6 +140,7 @@ function useRuleList(org: string, topic: string | undefined, full: boolean) {
         topic={topic ?? null}
         templates={templates}
         words={words}
+        permitted={permitted}
         onClose={(wrote) => {
           setTemplates(null);
           if (wrote) readAgain();
@@ -130,24 +152,17 @@ function useRuleList(org: string, topic: string | undefined, full: boolean) {
         }}
       />
     );
-  const live = page.read.value?.live ?? [];
-  // the hub's state of the organization's bounds (`full`, `full_reason`), never a count of the rows or the figures this
-  // page holds: a topic's list and figures are its own, the bounds the organization's, and a hub that names none
-  // leaves the save to say it
-  const full_ = page.read.value?.full === true;
-  const fullReason = page.read.value?.fullReason ?? null;
-  const newButton =
-    page.admin && readable && page.read.value !== null && !full_ ? (
-      <button
-        type="button"
-        className={PRIMARY}
-        onClick={openNew}
-        aria-disabled={opening}
-        data-testid="automation.new.open"
-      >
-        {t(opening ? 'automation.new.opening' : 'automation.new.open')}
-      </button>
-    ) : undefined;
+  const newButton = permitted ? (
+    <button
+      type="button"
+      className={PRIMARY}
+      onClick={openNew}
+      aria-disabled={opening || held}
+      data-testid="automation.new.open"
+    >
+      {t(opening ? 'automation.new.opening' : 'automation.new.open')}
+    </button>
+  ) : undefined;
   // the list counts as read once the rules and the names of their topics answered (the names may have failed: then said)
   const read = page.read.status === 'ready' && (names.read.status === 'ready' || names.read.status === 'error');
   return { page, names, read, readable, items, more, notice, dialog, newButton, live, full: full_, fullReason };
@@ -295,7 +310,6 @@ function AllRules({
   readonly testId: string;
 }) {
   const { t } = useI18n();
-  const reason = useReason();
   // a full list only reads: a rule is added on the landing page and changed on its own page
   const { page, names, read, items, more } = useRuleList(org, topic, true);
   // reads that still differ after their one re-read are no complete list (`useRulesRead`): said as such, with "Reload"
@@ -334,11 +348,13 @@ function AllRules({
             />
           )}
           {page.read.value !== null && <NamesFailure read={names.read} reload={names.reload} />}
-          {more.failed !== null && (
-            <p className="text-sm text-theme-danger-text" role="alert" data-testid={`${testId}.more-failed`}>
-              {t('automation.all.more-failed', { reason: reason(more.failed) })}
-            </p>
-          )}
+          {/* a failed further page: said above the rules read before, with "Reload" reading it again */}
+          <StaleFailure
+            read={{ answer: page.read.value, error: more.failed, reload: more.loadMore }}
+            failed="automation.all.more-failed"
+            loading="automation.rules.loading"
+            testId={`${testId}.more`}
+          />
         </>
       }
       rowAttributes={(item) => ({ 'data-testid': `${testId}.item`, 'data-rule': item.rule.id })}
