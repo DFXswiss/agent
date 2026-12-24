@@ -1435,6 +1435,7 @@ A task may have working modes: ways of working a person chose for it (for exampl
 Orchestrator", "mit Merge-Spur").
 None is on unless a person chose it; without a mode you work as these rules say.
 While the switch `coordinator_default` is on (`src/agent_hub/features.json`), a new task may start with `coordinator` preselected for the person who creates it, who may decline it: what that person sends is that person's choice.
+While the switch `hub_leads_pulls` is on, the hub itself switches `coordinator` on for a task with an open pull request in a core repository; a person may switch it off.
 The context
 of this session names the modes that are on ("Working modes of this task: …"); follow the section "Working mode:
 <name>" below for each of them.
@@ -1549,13 +1550,14 @@ finds something new.
 
 ## Working mode: coordinator
 
-A person chose that the platform runs the pull-request process of this task (ADR-1417): the hub decides every step -
+A person, or the hub for a task with an open pull request in a core repository, chose that the platform runs the
+pull-request process of this task (ADR-1417): the hub decides every step -
 the reviews, the CI, the conflicts, the closing comment and Ready - and you write the code.
 
 1. Open the draft pull request as section "A task that changes a repository" says and do the work of the instruction.
    Then end your turn; never start the reviews, wait for checks or decide what comes next yourself.
 2. The platform then gives you one job at a time as a prompt of the platform (not a person) that starts with
-   `Platform job` and names the pull request, the head and the job's steps: start a review run, fix review findings,
+   `Platform job` and names the pull request, the head and the job's steps: run the quick checks, start a review run, fix review findings,
    re-run a red check once, fix red checks, resolve a conflict, post the closing comment, or ask the person (the job
    names the reason).
    The light checks of your head start after a Review 1 without a defect, and you start none yourself (ADR-1478 as

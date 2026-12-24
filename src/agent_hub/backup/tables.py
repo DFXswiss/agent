@@ -902,6 +902,20 @@ EXCLUDED: Mapping[str, str] = {
         " hub.audit: no org's data; the job's first step writes its row (no row: nothing verified yet), so a restored"
         " hub verifies its restored chain again from the start"
     ),
+    **dict.fromkeys(
+        (
+            "report_task",
+            "report_topic",
+            "report_sprint_series",
+            "report_sprint",
+            "report_scope_wg",
+            "report_worklog",
+            "report_cursor",
+        ),
+        "the projections of the reports and their cursor (migration 20261219174310_reports, WM-12), derived from"
+        " hub.audit: a restored hub has no row (the job has not projected), and its job projects the restored audit"
+        " again from the first row",
+    ),
     "topic_move_scan": (
         "the place of the round of the job workflows.moves over every topic (migration 20261223205700_topic_move), a"
         " position of the hub's job: no org's data; no row starts the round at the first topic, so a restored hub"

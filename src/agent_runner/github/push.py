@@ -25,22 +25,24 @@ enough to read for any pull request, so a session checks the verification of its
 
 An identity that may only read the repository pushes to its fork (HOT-33, the pre-check's `fork`; the fork is created
 at execution when there is none yet, `fork.ensure`): the same steps run against the fork, `url` is the fork's and the
-result names it (`fork`).
+result names it (`fork`). A merge commit made in the repository itself never goes to a fork (`_merge_here`, #2596): the
+pre-check runs once more with the identity that writes the repository, else it is `repo_read_only`.
 """
 
 from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, cast
 from urllib.parse import quote
 
 from agent_runner.contexts import gittree
-from agent_runner.github import access, app, fork, merge_prep, ops
+from agent_runner.github import access, app, fork, identity, merge_prep, ops
 from agent_runner.github.client import GitHubClient, GitHubError, refused_here
 from agent_runner.operations import results
 from agent_runner.operations.extensions import OperationContext, OperationFailed, PrecheckRequest, PrecheckResult
 from agent_runner.orgs.db import session as store_session
+from agent_runner.sync.runtime import SyncRuntime, runtime
 
 NOT_FAST_FORWARD = "The branch is not an ancestor of the commit."
 MAX_BROUGHT = 100
@@ -56,11 +58,36 @@ RENAMED = ("filename", "previous_filename")
 async def check(request: PrecheckRequest) -> PrecheckResult:
     repo = str(request.params["repo"])
     async with access.client(request) as github:
-        info, routed = await access.writable(github, repo)
+        info, routed = await access.writable(
+            github, repo, first=lambda found: _merge_here(request, github, repo, found)
+        )
         url = ops.text(info.get("html_url"), ops.URL_RE)
         workflows = github.company_app is not None and await _workflows(github, repo, request.params, info)
     data: dict[str, Any] = {"html_url": url} if routed is None else {"html_url": url, "fork": routed}
     return PrecheckResult(data={**data, "workflows": True} if workflows else data)
+
+
+async def _merge_here(request: PrecheckRequest, github: GitHubClient, repo: str, info: Mapping[str, Any]) -> None:
+    """A push of an identity that may only read the repository, before its way through a fork is looked for: a merge
+    commit the task made in the repository itself (its `github.commit` result has a `merge_parent` and no `fork`)
+    belongs on the pull request's branch there, so it needs an identity that writes the repository
+    (`identity.WriterNeeded`). Decided from the commit's result, not from the session's preparation: also after the
+    session moved to another device or checked out again, and for a merge commit of another session of the task."""
+    if fork.app_writes_itself(github) or fork.may_push(info):
+        return
+    session, sha = request.session, str(request.params["commit_sha"])
+    made = await results.commit_result(
+        request.context,
+        request.context.pool,
+        session.task_id,
+        sha,
+        wg_id=session.wg_id,
+        storage_key=cast(SyncRuntime, runtime(request.context)).storage_key,
+    )
+    if made is None or made.get("merge_parent") is None or made.get("fork") is not None:
+        return
+    values = {"login": await fork.login(github), "rights": fork.rights(info), "commit": sha}
+    raise identity.WriterNeeded(fork.read_only(github, repo, "merge_here", **values))
 
 
 async def _workflows(github: GitHubClient, repo: str, params: Mapping[str, Any], info: Mapping[str, Any]) -> bool:
