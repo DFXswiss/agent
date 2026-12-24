@@ -791,7 +791,10 @@ def _rotate_org(
 def rotation_due(connection: Connection, org: UUID, root_key: bytes) -> bool:
     """The organization's credential key has a holder that is no reader any more (a removed or demoted admin, a
     removed agent): some wrap of its current epoch names a recipient outside today's readers. The client of an admin
-    then runs `rotate_org`; the hub cannot rotate (it holds no key)."""
+    then runs `rotate_org`; the hub cannot rotate (it holds no key). Read in the `REPEATABLE READ` snapshot of
+    `GET /v1/orgs/{org}/subscriptions`, which writes nothing: the readers come without a lock of the organization's row
+    (`share=False`), since a `FOR SHARE` there fails with a serialization error once a membership append updated the
+    row after the snapshot began."""
     epoch = cred_epoch(connection, str(org))
     if epoch is None:
         return False
@@ -802,4 +805,4 @@ def rotation_due(connection: Connection, org: UUID, root_key: bytes) -> bool:
             (org, epoch),
         )
     }
-    return not holders <= org_cred_readers(connection, org, root_key, admins=True)
+    return not holders <= org_cred_readers(connection, org, root_key, admins=True, share=False)

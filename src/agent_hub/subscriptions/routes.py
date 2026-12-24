@@ -587,7 +587,9 @@ async def get_org_subscriptions(
 
     def work(connection: Any) -> dict[str, Any]:
         # one snapshot for the admin right and every record, the KAS login among `program_records` included: a record
-        # stored after the caller's demotion committed is never served on a right read before it (ADR-418 as amended)
+        # stored after the caller's demotion committed is never served on a right read before it (ADR-418 as amended);
+        # no statement of it takes a row lock (`rotation_due` reads its readers with `share=False`), so an append to
+        # the organization's log after the snapshot began never fails it with a serialization error
         connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         rights.require(connection, user, rights.ORG_ADMIN, org_id=found)
         rows = store.rows_for(connection, found, now, orgowned.org_records(connection, found))

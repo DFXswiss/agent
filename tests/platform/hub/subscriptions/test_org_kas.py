@@ -719,13 +719,33 @@ def test_a_write_that_waited_for_the_demotion_of_its_admin_is_refused(desk: Any,
     assert studio.audit("credential.reveal") == []
 
 
+def _log_head(studio: Studio) -> int:
+    [(seq,)] = studio.rows("SELECT log_head_seq FROM hub.org WHERE id = %s", studio.org)
+    return int(seq)
+
+
 def _demoted_and_replaced(studio: Studio, person: Actor, record_id: str) -> Callable[[], None]:
-    """After the read checked `person`'s right: a transaction demotes `person` and commits (`_demotion`), then another
-    replaces the KAS login with version 2 and commits - the replacement is committed after the demotion."""
+    """After the read checked `person`'s right: the scene's admin demotes `person` through the organization's log
+    (`demote`, the real append, which updates the organization's row - its head - and the member's role) in a request
+    of its own that commits, then another transaction replaces the KAS login with version 2 and commits - the
+    replacement is committed after the demotion."""
 
     def change() -> None:
-        with studio.hub.pool.connection() as other, other.transaction():
-            _demotion(studio, person)(other)
+        head = _log_head(studio)
+        failures: list[BaseException] = []
+
+        def append() -> None:
+            try:
+                demote(studio, person)
+            except BaseException as error:  # reported to the test's thread below
+                failures.append(error)
+
+        worker = threading.Thread(target=append)
+        worker.start()
+        worker.join(30)
+        assert not worker.is_alive()
+        assert failures == []
+        assert _log_head(studio) > head  # the organization's row was updated after the read's snapshot began
         replacement = _org_record(studio, record_id, 2, studio.scene.admin)
         with studio.hub.pool.connection() as other, other.transaction():
             other.execute(
@@ -747,8 +767,10 @@ def test_a_read_never_serves_a_kas_login_stored_after_its_callers_demotion(
 ) -> None:
     """Both reads of the KAS login - `GET /v1/orgs/{org}/kas` and the `kas` item of `GET /v1/orgs/{org}/subscriptions`
     - check the admin right and read the record in one snapshot (`REPEATABLE READ`): when, right after the right was
-    read, the caller is demoted and the login replaced (both committed, the replacement last), the read serves the
-    record of its snapshot (version 1), never the replacement; the next read is the `404` of the rule."""
+    read, the caller is demoted through the organization's log (the real append, which updates the organization's row)
+    and the login replaced (both committed, the replacement last), the read serves the record of its snapshot (version
+    1), never the replacement, and fails with no serialization error, since no statement of it locks a row; the next
+    read is the `404` of the rule."""
     studio = Studio(desk)
     second = studio.promote(studio.scene.writer)
     _first_key(studio, second)
