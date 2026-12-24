@@ -113,7 +113,8 @@ def test_a_finished_draft_merged_at_the_same_head(owner: Connection, writer: Con
     (line,) = found.pulls
     assert (line["repo"], line["number"], line["state"]) == ("example-org/one", 7, "merged")
     (head,) = line["heads"]
-    assert head["head_sha"] == A and head["draft"] is True  # finished as a draft first, once
+    assert head["head_sha"] == A
+    assert head["draft"] is True  # finished as a draft first, once
     assert (head["outcome"], head["review_records"], head["open_blockers"]) == ("merged_same_head", 2, 0)
     assert "merged_unfinished" not in line
 
@@ -190,7 +191,8 @@ def test_the_command_prints_the_lines_and_fails_on_an_open_blocker(
     _record(owner, repo, 7, 2, blockers=1)
     assert args.handler(args) == cli.EXIT_BLOCKER
     lines = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
-    assert lines[0]["heads"][0]["open_blockers"] == 1 and lines[1]["counts"]["open_blockers"] == 1
+    assert lines[0]["heads"][0]["open_blockers"] == 1
+    assert lines[1]["counts"]["open_blockers"] == 1
 
     def unreachable(*_: Any, **__: Any) -> Any:
         raise PoolTimeout("no connection")
