@@ -25,7 +25,12 @@ import { useLaterPages, useReadableWorkgroups, useRuns } from '../../../src/ui/s
 import { nav } from '../../../src/ui/screens/automation/nav';
 import { templateWords } from '../../../src/ui/screens/automation/parts';
 import { routes } from '../../../src/ui/screens/automation/routes';
-import { DESCRIPTION_PREVIEW_CHARS, RuleRunsScreen, RuleScreen } from '../../../src/ui/screens/automation/RuleScreen';
+import {
+  CONDITION_PREVIEW_CHARS,
+  DESCRIPTION_PREVIEW_CHARS,
+  RuleRunsScreen,
+  RuleScreen,
+} from '../../../src/ui/screens/automation/RuleScreen';
 import {
   AutomationAllScreen,
   AutomationScreen,
@@ -1680,6 +1685,178 @@ describe('the page of a rule', () => {
     await waitFor(() => expect(screen.getByTestId('automation.rule.stale.failed')).toBeInTheDocument());
     expect(screen.queryByTestId('automation.rule.tools')).toBeNull();
     expect(t.client.of('POST /v1/events')).toHaveLength(0);
+  });
+
+  it('shows a long condition as a bounded preview and the whole expression only on request (C2)', async () => {
+    const t = await world({ member: true });
+    // the longest list one clause takes (`MAX_VALUES` of the hub's query language), each a topic with a long name
+    const topics = Array.from(
+      { length: 100 },
+      (_, index) => `0190f000-0000-7000-8000-0000000c${String(index + 100).padStart(4, '0')}`,
+    );
+    hub(t, {
+      one: rule(t, RULE, { condition: { actor: 'person', where: { field: 'topic', op: 'in', values: topics } } }),
+    });
+    names(
+      t,
+      topics.map(
+        (ref, index) => [TOPIC_KIND, ref, { name: `${'Topic with a long name '.repeat(4)}${index}` }] as const,
+      ),
+    );
+    mount(t, rulePage(t));
+    await ready('automation.rule.page');
+    const condition = screen.getByTestId('automation.rule.condition');
+    const lines = within(condition).getAllByTestId('automation.rule.condition.line');
+    // the actor's sentence as it is, the query as one line of at most the preview's characters, ended by "…"
+    expect(lines[0]).toHaveTextContent(/^Only when a person caused the change\.$/);
+    expect([...lines[1]!.textContent!].length).toBeLessThanOrEqual(CONDITION_PREVIEW_CHARS + 1);
+    expect(lines[1]!.textContent).toMatch(/^Only when the task matches the query: topic IN \(.*…$/);
+    // the whole expression - about 10,000 characters - is not on the page while it is closed
+    expect([...condition.textContent!].length).toBeLessThan(400);
+    const toggle = within(condition).getByTestId('automation.rule.condition.more.toggle');
+    expect(toggle).toHaveTextContent('Show the whole condition');
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(within(condition).getByTestId('automation.rule.condition.more.panel')).toBeEmptyDOMElement();
+    fireEvent.click(toggle);
+    const panel = within(condition).getByTestId('automation.rule.condition.more.panel');
+    expect(panel).toHaveTextContent('Only when a person caused the change.');
+    expect(panel.textContent).toContain(`topic IN (${'Topic with a long name '.repeat(4)}0, `);
+    expect(panel.textContent).toContain(`${'Topic with a long name '.repeat(4)}99)`);
+    expect([...panel.textContent!].length).toBeGreaterThan(9000);
+  });
+
+  it('says a long condition in German with its way to the whole expression', async () => {
+    const t = await world({ member: true });
+    // topics whose names are not known here: each is "(hier nicht bekannt)"
+    const values = Array.from(
+      { length: 100 },
+      (_, index) => `0190f000-0000-7000-8000-0000000c${String(index + 300).padStart(4, '0')}`,
+    );
+    hub(t, { one: rule(t, RULE, { condition: { where: { field: 'topic', op: 'in', values } } }) });
+    mount(t, rulePage(t), 'de');
+    await ready('automation.rule.page');
+    expect(screen.getByTestId('automation.rule.condition.more.toggle')).toHaveTextContent('Ganze Bedingung zeigen');
+  });
+
+  it('shows a short condition as it is, without a way to more', async () => {
+    const t = await world({ member: true });
+    hub(t, { one: rule(t, RULE, { condition: { where: { field: 'status', op: '=', value: 'inProgress' } } }) });
+    mount(t, rulePage(t));
+    await ready('automation.rule.page');
+    expect(screen.getByTestId('automation.rule.condition')).toHaveTextContent(
+      /^Only when the task matches the query: status = inProgress$/,
+    );
+    expect(screen.queryByTestId('automation.rule.condition.more')).toBeNull();
+  });
+});
+
+describe('the reads of a rule after a write and at a revisit (06-web.md 12.1g, 12.2a)', () => {
+  for (const write of ['rename', 'archive'] as const) {
+    it(`reads the runs again after the ${write} of the rule`, async () => {
+      const t = await world();
+      const runs = [run(0)];
+      const state = hub(t, { runs });
+      t.client.on(`POST /v1/orgs/${t.org}/rules/${RULE}/archive`, () => {
+        state.one = rule(t, RULE, { state: 'archived', archived_at: AT });
+        return { rule: state.one };
+      });
+      names(t, [[RULE_KIND, RULE, { name: 'Old' }]]);
+      mount(t, rulePage(t));
+      await ready('automation.rule.page');
+      expect(await screen.findAllByTestId('automation.runs.list.item')).toHaveLength(1);
+      const asked = t.client.of(`GET /v1/orgs/${t.org}/rules/${RULE}/runs`).length;
+      // the rule ran meanwhile: the hub holds a newer run, which the read after the write shows
+      runs.unshift(run(1));
+      if (write === 'rename') {
+        tool('automation.rule.rename');
+        const dialog = await screen.findByTestId('automation.profile');
+        fireEvent.change(within(dialog).getByTestId('automation.dialog.name'), { target: { value: 'New' } });
+        fireEvent.submit(within(dialog).getByTestId('automation.profile.form'));
+        await waitFor(() => expect(screen.queryByTestId('automation.profile')).toBeNull());
+      } else {
+        tool('automation.rule.archive');
+        fireEvent.click(
+          within(await screen.findByTestId('automation.archive')).getByTestId('automation.archive.confirm'),
+        );
+        await waitFor(() => expect(screen.getByTestId('automation.rule.notice')).toHaveTextContent('is archived'));
+      }
+      await ready('automation.rule.page');
+      await waitFor(() => expect(screen.getAllByTestId('automation.runs.list.item')).toHaveLength(2));
+      expect(screen.getAllByTestId('automation.runs.list.item')[0]).toHaveAttribute('data-run', runId(1));
+      expect(t.client.of(`GET /v1/orgs/${t.org}/rules/${RULE}/runs`)).toHaveLength(asked + 1);
+    });
+  }
+
+  /** A hub whose events answer the names of `current` as they are now: the stand-in puts what it answers into the
+   *  store, as the reader does with the events it opens. */
+  function currentNames(t: World, current: { topic: string; status: string; resolution: string }) {
+    let seq = 200;
+    t.client.on(`GET /v1/scopes/${t.org}/events`, (_body, target) => {
+      if (target.includes(TOPIC_KIND)) names(t, [[TOPIC_KIND, TOPIC, { name: current.topic }]], (seq += 1));
+      if (target.includes(WORKFLOW_KIND)) {
+        names(
+          t,
+          [[WORKFLOW_KIND, FLOW, { name: 'Flow', statuses: { [STATUS]: current.status }, transitions: {} }]],
+          (seq += 1),
+        );
+      }
+      if (target.includes(RESOLUTION_KIND)) {
+        names(t, [[RESOLUTION_KIND, RESOLUTION, { name: current.resolution }]], (seq += 1));
+      }
+      return { events: [], next_before: null };
+    });
+  }
+
+  it('reads the names a rule shows again at every visit, so a name changed between visits is the new one', async () => {
+    const t = await world({ member: true });
+    hub(t, {
+      one: rule(t, RULE, {
+        topic_id: TOPIC,
+        actions: [
+          { kind: 'status', status_id: STATUS },
+          { kind: 'field', field: 'resolution_id', value: RESOLUTION },
+        ],
+      }),
+    });
+    const current = { topic: 'Payments', status: 'Review', resolution: 'Fixed' };
+    currentNames(t, current);
+    const router = mount(t, rulePage(t));
+    await ready('automation.rule.page');
+    await waitFor(() => expect(screen.getByTestId('automation.rule.scope')).toHaveTextContent('The topic Payments'));
+    expect(screen.getByTestId('automation.rule.actions')).toHaveTextContent('Move the task to "Review".');
+    expect(screen.getByTestId('automation.rule.actions')).toHaveTextContent('Set the field "Resolution" to "Fixed".');
+    await act(async () => router.navigate('/elsewhere'));
+    // another member renames the topic, the status and the resolution before the next visit
+    Object.assign(current, { topic: 'Billing', status: 'Checked', resolution: 'Solved' });
+    await act(async () => router.navigate(rulePage(t)));
+    await ready('automation.rule.page');
+    await waitFor(() => expect(screen.getByTestId('automation.rule.scope')).toHaveTextContent('The topic Billing'));
+    expect(screen.getByTestId('automation.rule.actions')).toHaveTextContent('Move the task to "Checked".');
+    expect(screen.getByTestId('automation.rule.actions')).toHaveTextContent('Set the field "Resolution" to "Solved".');
+  });
+
+  it('reads the names of the topics again at every visit of the list of rules', async () => {
+    const t = await world({ member: true });
+    hub(t, { live: [rule(t, RULE, { topic_id: TOPIC })] });
+    const current = { topic: 'Payments', status: 'Review', resolution: 'Fixed' };
+    currentNames(t, current);
+    const router = mount(t, org(t));
+    await ready('automation.org');
+    await waitFor(() => expect(screen.getByTestId('automation.rule.facts')).toHaveTextContent('The topic Payments'));
+    await act(async () => router.navigate('/elsewhere'));
+    current.topic = 'Billing';
+    await act(async () => router.navigate(org(t)));
+    await ready('automation.org');
+    await waitFor(() => expect(screen.getByTestId('automation.rule.facts')).toHaveTextContent('The topic Billing'));
+  });
+
+  it('reads no name for a reader without the organization scope at a visit', async () => {
+    const t = await world();
+    hub(t);
+    stranger(t);
+    mount(t, rulePage(t));
+    expect(await screen.findByTestId('automation.rule.not-open')).toBeInTheDocument();
+    expect(t.client.of(`GET /v1/scopes/${t.org}/events`)).toHaveLength(0);
   });
 });
 
