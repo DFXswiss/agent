@@ -13,8 +13,9 @@ another idle main session is judged in full and waits with the reason `busy` - i
 Measured at the hub (`HubTime`, from the request handed to the application to the last byte of its answer), each call
 on its own against `BOUND`, no average. Asserted besides: the bookings of the caller are read with `room.booked_many`,
 whose statements do not grow with the moves (one for the moves, one batch of their tasks' needs, one for the open
-grants, one for the unstarted children), and never task by task (`room.need_mib` is not called): before #2651 the path
-read `room.booked_mib`, one round of `need_mib` statements per booking move.
+grants, one for the unstarted children), and never task by task (`room.need_mib` at most once per judgement, the plan
+of a move reading the judged task's own need): before #2651 the path read `room.booked_mib`, one round of `need_mib`
+statements per booking move.
 """
 
 from __future__ import annotations
@@ -112,6 +113,8 @@ def test_a_start_beside_an_open_grant_waits_busy_within_100_ms_however_many_move
         f" {[round(value * 1000, 1) for value in seconds]}"
     )
     assert counted["booked_many"] >= TRIES, counted  # the caller's bookings, once per try
-    assert counted["need_mib"] == 0, counted  # never one moving task at a time
+    # never one booking move at a time (that was at least `MOVES` per try): at most the plan of a move reads the need of
+    # the judged task itself, once per judgement (`room.plan`)
+    assert counted["need_mib"] <= TRIES, counted
     assert all(value < BOUND for value in seconds), seconds
     central_images.check()

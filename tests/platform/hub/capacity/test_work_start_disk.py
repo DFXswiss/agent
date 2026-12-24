@@ -149,6 +149,50 @@ def test_a_start_short_of_disk_moves_to_a_device_with_disk(scene: Moves) -> None
     assert ticket(scene, session)[0][:2] == (None, "moving")
 
 
+MARKS = 12
+"""Open release marks booking the target of a move: each books its task's need (a work VM of 4 GiB), together more
+than the target's free RAM (`ROOM`: 40,000 MiB)."""
+
+
+def test_a_target_booked_by_many_moves_is_weighed_in_one_batch(scene: Moves, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#2651: the move weighed each target with `room.booked_mib`, which read the need of every task moving there on its
+    own - one round of statements per booked move on the request path (ADR-1191). Now the targets are read together
+    (`room.booked_many`): one batch, the needs of all `MARKS` moving tasks in it, and the answer of before - the target
+    booked beyond its RAM takes no move, the start waits for the disk of its own device and the record of room
+    elsewhere reads that target's bookings from the move."""
+    booking = [scene.task(state="idle")[1] for _ in range(MARKS)]
+    _, session = scene.task(state="working")
+    scene.desk.execute(
+        "UPDATE hub.session SET release_target = %s, release_requested_at = %s, release_closed_at = NULL,"
+        " release_cut = false WHERE id = ANY(%s::uuid[])",
+        scene.room.id,
+        scene.now() - timedelta(hours=1),
+        booking,
+    )
+    scene.desk.online(scene.short, MINI_FULL, load=(5, 10))
+    scene.desk.online(scene.room, ROOMY, load=(55, 30))
+    batches: list[list[str]] = []
+    needs: list[str] = []
+    booked_many, need_mib = room.booked_many, room.need_mib
+
+    def many(*args: Any, **options: Any) -> dict[str, int]:
+        batches.append([str(device) for device in args[1]])
+        return booked_many(*args, **options)
+
+    def one(*args: Any, **options: Any) -> int:
+        needs.append(str(args[1]))
+        return need_mib(*args, **options)
+
+    monkeypatch.setattr(room, "booked_many", many)
+    monkeypatch.setattr(room, "need_mib", one)
+    client = scene.fleet.client(scene.short)
+    assert waits(client.post(PATH, json=sized(session, 1, 1)).json()) == ("waiting", "disk")
+    assert scene.mark(session).requested_at is None
+    assert batches == [[scene.room.id]]  # the move's one batch; the record reads it from there
+    assert len(needs) <= 1, needs  # at most the plan's own need of the judged task, never one per booked move
+    assert ticket(scene, session)[0][:2] == (None, "disk")
+
+
 def test_a_target_without_disk_is_never_chosen(scene: Moves) -> None:
     """A target of a move must hold the disk now: a device with RAM but no disk is no target."""
     _, session = scene.task(state="working")
@@ -520,16 +564,17 @@ def test_targets_booked_full_are_weighed_up_to_the_bound(scene: Moves, monkeypat
     for device in targets:
         scene.desk.online(device, ROOMY, load=(1, 2))
     scene.desk.offline(scene.room)
-    reads: list[str] = []
+    reads: list[list[str]] = []
 
-    def full(_db: Any, device_id: str, _now: Any, **_kw: Any) -> int:
-        reads.append(device_id)
-        return 10_000_000  # every target is booked full
+    def full(_db: Any, device_ids: Any, _now: Any, **_kw: Any) -> dict[str, int]:
+        reads.append([str(device) for device in device_ids])
+        return dict.fromkeys(reads[-1], 10_000_000)  # every target is booked full
 
-    monkeypatch.setattr(room, "booked_mib", full)
+    monkeypatch.setattr(room, "booked_many", full)
     client = scene.fleet.client(scene.short)
     assert client.post(PATH, json=sized(session, 1, 1)).json() == {"state": "grant"}
-    assert len(reads) == starts.WEIGHED
+    # the bookings of exactly the bound of targets, in one batch (ADR-1191: a fixed number of statements)
+    assert [len(batch) for batch in reads] == [starts.WEIGHED]
     assert scene.mark(session).requested_at is None
 
 
