@@ -27153,16 +27153,16 @@ tests/platform/runner/workvm/test_records.py::test_memory_in_use_counts_only_vms
 tests/platform/runner/workvm/test_records.py::test_one_live_vm_per_task_scope_and_slot,,,,
 tests/platform/runner/workvm/test_records.py::test_pool_entries_hold_slots_and_ram_and_turn_into_rows,,,,
 tests/platform/runner/workvm/test_records.py::test_two_concurrent_assignments_never_take_the_same_entry,,,,
-tests/platform/runner/workvm/test_remote_shell.py::test_a_break_while_the_source_sends_runs_no_command_twice,,,,
-tests/platform/runner/workvm/test_remote_shell.py::test_a_broken_send_fails_a_long_wait_at_once,,,,
-tests/platform/runner/workvm/test_remote_shell.py::test_a_call_id_whose_answer_was_given_up_is_never_run_again,,,,
-tests/platform/runner/workvm/test_remote_shell.py::test_a_call_outside_the_list_never_reaches_the_vm,,,,
-tests/platform/runner/workvm/test_remote_shell.py::test_a_dropped_or_replayed_record_counts_the_stream_as_broken,,,,
-tests/platform/runner/workvm/test_remote_shell.py::test_a_lost_answer_runs_no_command_twice,,,,
-tests/platform/runner/workvm/test_remote_shell.py::test_a_record_under_another_number_or_call_does_not_open,,,,
-tests/platform/runner/workvm/test_remote_shell.py::test_calls_run_side_by_side_over_one_stream,,,,
-tests/platform/runner/workvm/test_remote_shell.py::test_the_hub_sees_ciphertext_only,,,,
-tests/platform/runner/workvm/test_remote_shell.py::test_the_work_goes_on_alike_on_one_device_and_on_two,,,,
+tests/platform/runner/workvm/test_remote_shell.py::test_a_break_while_the_source_sends_runs_no_command_twice,2026-12-24T09:48:05Z,0.219,1,pass
+tests/platform/runner/workvm/test_remote_shell.py::test_a_broken_send_fails_a_long_wait_at_once,2026-12-24T09:48:05Z,2.010,1,pass
+tests/platform/runner/workvm/test_remote_shell.py::test_a_call_id_whose_answer_was_given_up_is_never_run_again,2026-12-24T09:48:05Z,0.003,1,pass
+tests/platform/runner/workvm/test_remote_shell.py::test_a_call_outside_the_list_never_reaches_the_vm,2026-12-24T09:48:05Z,0.008,1,fail
+tests/platform/runner/workvm/test_remote_shell.py::test_a_dropped_or_replayed_record_counts_the_stream_as_broken,2026-12-24T09:48:05Z,0.013,1,pass
+tests/platform/runner/workvm/test_remote_shell.py::test_a_lost_answer_runs_no_command_twice,2026-12-24T09:48:05Z,0.322,1,pass
+tests/platform/runner/workvm/test_remote_shell.py::test_a_record_under_another_number_or_call_does_not_open,2026-12-24T09:48:05Z,0.001,1,pass
+tests/platform/runner/workvm/test_remote_shell.py::test_calls_run_side_by_side_over_one_stream,2026-12-24T09:48:05Z,2.010,1,pass
+tests/platform/runner/workvm/test_remote_shell.py::test_the_hub_sees_ciphertext_only,2026-12-24T09:48:05Z,0.016,1,pass
+tests/platform/runner/workvm/test_remote_shell.py::test_the_work_goes_on_alike_on_one_device_and_on_two,2026-12-24T09:48:05Z,0.043,1,pass
 tests/platform/runner/workvm/test_remote_shell_edges.py::test_a_call_that_raises_in_the_target_fails_at_once,,,,
 tests/platform/runner/workvm/test_remote_shell_edges.py::test_a_call_without_an_answer_times_out_after_its_attempts,,,,
 tests/platform/runner/workvm/test_remote_shell_edges.py::test_a_refusal_of_the_target_reaches_the_caller_as_the_refused_code,,,,
@@ -42563,59 +42563,59 @@ web/tests/scripts/list-markup.test.ts > list markup > allows list markup only in
 "web/tests/scripts/list-markup.test.ts > list markup > finds every keyed element made by map, not only list markup",,,,
 web/tests/scripts/list-markup.test.ts > list markup > finds lists made by map,,,,
 web/tests/scripts/list-markup.test.ts > list markup > scans the shared component as the place of every other list,,,,
-web/tests/scripts/local-badge.test.ts > LOCAL BUILD badge > is part of no client source: index.html and src/ never name it,,,,
-web/tests/scripts/local-badge.test.ts > LOCAL BUILD badge > shows the marker and reloads the page after a rebuild,,,,
-"web/tests/scripts/local-build.test.ts > root key of the local build > refuses a configuration of another origin, none at all and a key that is no Ed25519 key",,,,
-"web/tests/scripts/local-build.test.ts > root key of the local build > takes the hub's platform root key, or VITE_PLATFORM_ROOT_KEY when set",,,,
-"web/tests/scripts/local-build.test.ts > watch build > builds the working copy with Vite until closed, with the given root key and without the LOCAL BUILD marker",,,,
-web/tests/scripts/local-build.test.ts > watch build > builds with the production configuration into the given directory and reports each build,,,,
-web/tests/scripts/local-cert.test.ts > local certificate > calls the named openssl with the configuration it wrote,,,,
-web/tests/scripts/local-cert.test.ts > local certificate > computes the SPKI hash of the public key (the value of Chrome --ignore-certificate-errors-spki-list),,,,
-web/tests/scripts/local-cert.test.ts > local certificate > creates a certificate for the hub host once and reuses it,,,,
-"web/tests/scripts/local-cert.test.ts > local certificate > judges validity, host and the renewal window",,,,
-web/tests/scripts/local-cert.test.ts > local certificate > refuses when openssl leaves no usable certificate,,,,
-web/tests/scripts/local-cert.test.ts > local certificate > replaces a broken certificate and one whose key does not match,,,,
-web/tests/scripts/local-cert.test.ts > local certificate > runs a program and throws when it fails,,,,
-web/tests/scripts/local-cert.test.ts > local certificate > writes a leaf server certificate configuration,,,,
-web/tests/scripts/local-chrome.test.ts > local Chrome > builds the arguments of a separate instance,,,,
-web/tests/scripts/local-chrome.test.ts > local Chrome > starts the binary detached from the terminal output,,,,
-"web/tests/scripts/local-chrome.test.ts > local Chrome > takes CHROME_PATH, else the first installed candidate of the platform",,,,
-web/tests/scripts/local-proxy.test.ts > HTTP/2 headers > turns a rawHeaders list into lower-case names with repeated headers as lists,,,,
-"web/tests/scripts/local-proxy.test.ts > address lookup of the hub > asks the system resolver when the public one has no address, and only it after the public one failed",,,,
-"web/tests/scripts/local-proxy.test.ts > address lookup of the hub > refuses an answer of the system resolver that is this machine, so a hosts entry cannot loop",,,,
-"web/tests/scripts/local-proxy.test.ts > address lookup of the hub > takes the first public IPv4 address, for one or all addresses, and keeps it for its time to live",,,,
-"web/tests/scripts/local-proxy.test.ts > badge and routing > adds the badge tags to the head, or in front of a page without one",,,,
-web/tests/scripts/local-proxy.test.ts > badge and routing > reads files only inside the directory,,,,
-"web/tests/scripts/local-proxy.test.ts > badge and routing > serves the local build, the badge and the events, and sends everything else to the hub",,,,
-"web/tests/scripts/local-proxy.test.ts > header forwarding > drops hop-by-hop headers, those Connection names and the given ones",,,,
-"web/tests/scripts/local-proxy.test.ts > header forwarding > keeps every end-to-end header with its case, order and repetitions",,,,
-web/tests/scripts/local-proxy.test.ts > local server > answers a page of the hub with the local index.html under the hub status and headers,,,,
-web/tests/scripts/local-proxy.test.ts > local server > answers the hub's unavailable when the hub cannot be reached and drops a client when it breaks off,,,,
-web/tests/scripts/local-proxy.test.ts > local server > ends the answer when the hub fails while the page still sends its body,,,,
-web/tests/scripts/local-proxy.test.ts > local server > ends the upgrade request at the hub when the page connection breaks before the hub answered,,,,
-"web/tests/scripts/local-proxy.test.ts > local server > forwards API requests with Host, SNI, cookies and headers unchanged, and the answer back unchanged",,,,
-"web/tests/scripts/local-proxy.test.ts > local server > forwards a WebSocket upgrade with its headers and joins both connections, early bytes included",,,,
-web/tests/scripts/local-proxy.test.ts > local server > forwards an upgrade without early bytes and ends the client when the hub closes,,,,
-"web/tests/scripts/local-proxy.test.ts > local server > keeps more long-lived streams open than HTTP/1.1 allows per host, with requests still answered",,,,
-web/tests/scripts/local-proxy.test.ts > local server > passes answers without a content type and refuses the page while no local build exists,,,,
-web/tests/scripts/local-proxy.test.ts > local server > returns a refused upgrade and answers the hub's unavailable when the hub is not reachable,,,,
-"web/tests/scripts/local-proxy.test.ts > local server > serves local assets, the manifest and the badge with the hub security headers, HEAD without body",,,,
-"web/tests/scripts/local-proxy.test.ts > local server > speaks HTTP/2 to the page and HTTP/1.1 to the hub: Host from :authority, cookie fields joined",,,,
-web/tests/scripts/local-proxy.test.ts > local server > streams server-sent events and ends the hub stream when the page closes it,,,,
-web/tests/scripts/local-proxy.test.ts > local server > tells open pages about a new build,,,,
-"web/tests/scripts/local-start.test.ts > default dependencies > use the process, the production hub, openssl, Vite, Chrome and the stop signals",,,,
-"web/tests/scripts/local-start.test.ts > hub access > reads JSON of the hub and refuses errors, broken JSON, untrusted certificates and no connection",,,,
-web/tests/scripts/local-start.test.ts > hub access > resolves the hub through the public resolvers,,,,
-"web/tests/scripts/local-start.test.ts > options and texts > keeps its state outside the repository, in the home directory unless AGENT_LOCAL_HOME names another",,,,
-web/tests/scripts/local-start.test.ts > options and texts > parses the port and --no-open and refuses anything else,,,,
-web/tests/scripts/local-start.test.ts > options and texts > says clearly that the window shows the local frontend against the production hub,,,,
-web/tests/scripts/local-start.test.ts > run > exits with 0 after a stop and with 1 and the reason when it cannot start or has to stop,,,,
-web/tests/scripts/local-start.test.ts > run > runs as the npm script and exits with the usage on a wrong argument,,,,
-web/tests/scripts/local-start.test.ts > run > starts itself only when it is the script node runs,,,,
-"web/tests/scripts/local-start.test.ts > start and stop > builds with the hub key, serves, opens Chrome once after the first build and stops with Ctrl+C",,,,
-web/tests/scripts/local-start.test.ts > start and stop > closes the build when Ctrl+C came while the first build started,,,,
-"web/tests/scripts/local-start.test.ts > start and stop > refuses to start when the port is taken, the build cannot start or the hub is not the production hub",,,,
-"web/tests/scripts/local-start.test.ts > start and stop > stops when the Chrome instance ends, and opens none with --no-open or without Chrome",,,,
+web/tests/scripts/local-badge.test.ts > LOCAL BUILD badge > is part of no client source: index.html and src/ never name it,2026-12-24T09:45:40Z,0.058,1,pass
+web/tests/scripts/local-badge.test.ts > LOCAL BUILD badge > shows the marker and reloads the page after a rebuild,2026-12-24T09:45:40Z,0.009,1,pass
+"web/tests/scripts/local-build.test.ts > root key of the local build > refuses a configuration of another origin, none at all and a key that is no Ed25519 key",2026-12-24T09:45:40Z,0.001,1,pass
+"web/tests/scripts/local-build.test.ts > root key of the local build > takes the hub's platform root key, or VITE_PLATFORM_ROOT_KEY when set",2026-12-24T09:45:40Z,0.001,1,pass
+"web/tests/scripts/local-build.test.ts > watch build > builds the working copy with Vite until closed, with the given root key and without the LOCAL BUILD marker",2026-12-24T09:45:40Z,11.600,1,pass
+web/tests/scripts/local-build.test.ts > watch build > builds with the production configuration into the given directory and reports each build,2026-12-24T09:45:40Z,0.001,1,pass
+web/tests/scripts/local-cert.test.ts > local certificate > calls the named openssl with the configuration it wrote,2026-12-24T09:45:40Z,0.000,1,pass
+web/tests/scripts/local-cert.test.ts > local certificate > computes the SPKI hash of the public key (the value of Chrome --ignore-certificate-errors-spki-list),2026-12-24T09:45:40Z,0.189,1,pass
+web/tests/scripts/local-cert.test.ts > local certificate > creates a certificate for the hub host once and reuses it,2026-12-24T09:45:40Z,0.115,1,pass
+"web/tests/scripts/local-cert.test.ts > local certificate > judges validity, host and the renewal window",2026-12-24T09:45:40Z,0.001,1,pass
+web/tests/scripts/local-cert.test.ts > local certificate > refuses when openssl leaves no usable certificate,2026-12-24T09:45:40Z,0.001,1,pass
+web/tests/scripts/local-cert.test.ts > local certificate > replaces a broken certificate and one whose key does not match,2026-12-24T09:45:40Z,0.289,1,pass
+web/tests/scripts/local-cert.test.ts > local certificate > runs a program and throws when it fails,2026-12-24T09:45:40Z,0.026,1,pass
+web/tests/scripts/local-cert.test.ts > local certificate > writes a leaf server certificate configuration,2026-12-24T09:45:40Z,0.000,1,pass
+web/tests/scripts/local-chrome.test.ts > local Chrome > builds the arguments of a separate instance,2026-12-24T09:45:40Z,0.001,1,pass
+web/tests/scripts/local-chrome.test.ts > local Chrome > starts the binary detached from the terminal output,2026-12-24T09:45:40Z,0.014,1,pass
+"web/tests/scripts/local-chrome.test.ts > local Chrome > takes CHROME_PATH, else the first installed candidate of the platform",2026-12-24T09:45:40Z,0.001,1,pass
+web/tests/scripts/local-proxy.test.ts > HTTP/2 headers > turns a rawHeaders list into lower-case names with repeated headers as lists,2026-12-24T09:45:40Z,0.000,1,pass
+"web/tests/scripts/local-proxy.test.ts > address lookup of the hub > asks the system resolver when the public one has no address, and only it after the public one failed",2026-12-24T09:45:40Z,0.001,1,pass
+"web/tests/scripts/local-proxy.test.ts > address lookup of the hub > refuses an answer of the system resolver that is this machine, so a hosts entry cannot loop",2026-12-24T09:45:40Z,0.005,1,pass
+"web/tests/scripts/local-proxy.test.ts > address lookup of the hub > takes the first public IPv4 address, for one or all addresses, and keeps it for its time to live",2026-12-24T09:45:40Z,0.002,1,pass
+"web/tests/scripts/local-proxy.test.ts > badge and routing > adds the badge tags to the head, or in front of a page without one",2026-12-24T09:45:40Z,0.000,1,pass
+web/tests/scripts/local-proxy.test.ts > badge and routing > reads files only inside the directory,2026-12-24T09:45:40Z,0.002,1,pass
+"web/tests/scripts/local-proxy.test.ts > badge and routing > serves the local build, the badge and the events, and sends everything else to the hub",2026-12-24T09:45:40Z,0.002,1,pass
+"web/tests/scripts/local-proxy.test.ts > header forwarding > drops hop-by-hop headers, those Connection names and the given ones",2026-12-24T09:45:40Z,0.000,1,pass
+"web/tests/scripts/local-proxy.test.ts > header forwarding > keeps every end-to-end header with its case, order and repetitions",2026-12-24T09:45:40Z,0.000,1,pass
+web/tests/scripts/local-proxy.test.ts > local server > answers a page of the hub with the local index.html under the hub status and headers,2026-12-24T09:45:40Z,0.021,1,pass
+web/tests/scripts/local-proxy.test.ts > local server > answers the hub's unavailable when the hub cannot be reached and drops a client when it breaks off,2026-12-24T09:45:40Z,0.061,1,pass
+web/tests/scripts/local-proxy.test.ts > local server > ends the answer when the hub fails while the page still sends its body,2026-12-24T09:45:40Z,0.038,1,pass
+web/tests/scripts/local-proxy.test.ts > local server > ends the upgrade request at the hub when the page connection breaks before the hub answered,2026-12-24T09:45:40Z,0.107,1,pass
+"web/tests/scripts/local-proxy.test.ts > local server > forwards API requests with Host, SNI, cookies and headers unchanged, and the answer back unchanged",2026-12-24T09:45:40Z,0.010,1,pass
+"web/tests/scripts/local-proxy.test.ts > local server > forwards a WebSocket upgrade with its headers and joins both connections, early bytes included",2026-12-24T09:45:40Z,0.059,1,pass
+web/tests/scripts/local-proxy.test.ts > local server > forwards an upgrade without early bytes and ends the client when the hub closes,2026-12-24T09:45:40Z,0.028,1,pass
+"web/tests/scripts/local-proxy.test.ts > local server > keeps more long-lived streams open than HTTP/1.1 allows per host, with requests still answered",2026-12-24T09:45:40Z,0.025,1,pass
+web/tests/scripts/local-proxy.test.ts > local server > passes answers without a content type and refuses the page while no local build exists,2026-12-24T09:45:40Z,0.010,1,pass
+web/tests/scripts/local-proxy.test.ts > local server > returns a refused upgrade and answers the hub's unavailable when the hub is not reachable,2026-12-24T09:45:40Z,0.009,1,pass
+"web/tests/scripts/local-proxy.test.ts > local server > serves local assets, the manifest and the badge with the hub security headers, HEAD without body",2026-12-24T09:45:40Z,0.191,1,pass
+"web/tests/scripts/local-proxy.test.ts > local server > speaks HTTP/2 to the page and HTTP/1.1 to the hub: Host from :authority, cookie fields joined",2026-12-24T09:45:40Z,0.015,1,pass
+web/tests/scripts/local-proxy.test.ts > local server > streams server-sent events and ends the hub stream when the page closes it,2026-12-24T09:45:40Z,0.048,1,pass
+web/tests/scripts/local-proxy.test.ts > local server > tells open pages about a new build,2026-12-24T09:45:40Z,0.097,1,pass
+"web/tests/scripts/local-start.test.ts > default dependencies > use the process, the production hub, openssl, Vite, Chrome and the stop signals",2026-12-24T09:45:40Z,0.313,1,pass
+"web/tests/scripts/local-start.test.ts > hub access > reads JSON of the hub and refuses errors, broken JSON, untrusted certificates and no connection",2026-12-24T09:45:40Z,0.066,1,pass
+web/tests/scripts/local-start.test.ts > hub access > resolves the hub through the public resolvers,2026-12-24T09:45:40Z,0.000,1,pass
+"web/tests/scripts/local-start.test.ts > options and texts > keeps its state outside the repository, in the home directory unless AGENT_LOCAL_HOME names another",2026-12-24T09:45:40Z,0.000,1,pass
+web/tests/scripts/local-start.test.ts > options and texts > parses the port and --no-open and refuses anything else,2026-12-24T09:45:40Z,0.002,1,pass
+web/tests/scripts/local-start.test.ts > options and texts > says clearly that the window shows the local frontend against the production hub,2026-12-24T09:45:40Z,0.000,1,pass
+web/tests/scripts/local-start.test.ts > run > exits with 0 after a stop and with 1 and the reason when it cannot start or has to stop,2026-12-24T09:45:40Z,0.039,1,pass
+web/tests/scripts/local-start.test.ts > run > runs as the npm script and exits with the usage on a wrong argument,2026-12-24T09:45:40Z,0.193,1,pass
+web/tests/scripts/local-start.test.ts > run > starts itself only when it is the script node runs,2026-12-24T09:45:40Z,0.002,1,pass
+"web/tests/scripts/local-start.test.ts > start and stop > builds with the hub key, serves, opens Chrome once after the first build and stops with Ctrl+C",2026-12-24T09:45:40Z,0.007,1,pass
+web/tests/scripts/local-start.test.ts > start and stop > closes the build when Ctrl+C came while the first build started,2026-12-24T09:45:40Z,0.005,1,pass
+"web/tests/scripts/local-start.test.ts > start and stop > refuses to start when the port is taken, the build cannot start or the hub is not the production hub",2026-12-24T09:45:40Z,0.014,1,pass
+"web/tests/scripts/local-start.test.ts > start and stop > stops when the Chrome instance ends, and opens none with --no-open or without Chrome",2026-12-24T09:45:40Z,0.009,1,pass
 "web/tests/scripts/page-budget.test.ts > the page budget > holds pages by an id a volume spec measures with `openView`, with the selector of their content",,,,
 "web/tests/scripts/page-budget.test.ts > the page budget > is 100 ms on the desktop and four times that on the phone with its CPU ×4, 50 ms at the hub",,,,
 "web/tests/scripts/page-budget.test.ts > the page budget > names a slow visit, a visit whose content did not show and a request slow at the hub",,,,
