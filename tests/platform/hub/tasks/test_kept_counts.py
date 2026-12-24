@@ -23,7 +23,7 @@ import pytest
 from agent_hub.backup import rebuild
 from agent_hub.db.pool import transaction
 from agent_hub.http import limits
-from agent_hub.tasks import days, kept
+from agent_hub.tasks import days, kept, people, read
 from tests.platform.hub import statement_budget
 from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.orgs.support import new_id
@@ -902,6 +902,58 @@ def test_a_pinned_snapshot_keeps_a_catch_up_going_after_the_writes_stopped(
     _settle(scene)
     _exact(scene)
     _same(scene, monkeypatch, used, kept_used=True)
+
+
+COUNTING = ("", "status=todo", "tz=Asia/Kathmandu", "assignee=none", f"topic={TOPIC}", "mine=1", "people=1")
+"""Counter requests the kept counts serve, each of them answered `counting` while they cannot answer exactly."""
+
+
+def _read_every_task(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The present reads of the counters and of `people` a request makes, by name (spied)."""
+    made: list[str] = []
+    for module, name in ((read, "_counted"), (people, "count_people")):
+        original = getattr(module, name)
+
+        def spy(*args: Any, _original: Any = original, _name: str = name, **options: Any) -> Any:
+            made.append(_name)
+            return _original(*args, **options)
+
+        monkeypatch.setattr(module, name, spy)
+    return made
+
+
+def test_a_request_over_many_tasks_answers_counting_while_the_kept_counts_cannot_answer(
+    scene: Desk, monkeypatch: pytest.MonkeyPatch, used: list[bool]
+) -> None:
+    """Review 2 of #2239 at b4948d6, finding 1: while a workgroup's counts are being built, or more tasks were written
+    since the job's last round than a request corrects, a request the kept counts serve fell back to the present read
+    of every task - over 100 ms at 100,000 tasks (inventory V67). Over workgroups of more tasks than the hub reads within
+    a request (`kept.PRESENT_MAX`, here 100) it now reads no task: it answers `counting` with the state the state route
+    shows, `building` or `marked`, and no figure. Once the job has counted, every answer is the figures again, exact."""
+    monkeypatch.setattr(kept, "PRESENT_MAX", 100, raising=False)
+    made = _read_every_task(monkeypatch)
+    for route in ("org", "me"):
+        for query in COUNTING:
+            made.clear()
+            assert _counts(scene, query, route) == {"counting": {"reason": "building"}}, (route, query)
+            assert made == [], (route, query, made)
+    _settle(scene)
+    monkeypatch.setattr(kept, "READ_PENDING_MAX", 5)
+    scene.execute("UPDATE hub.task SET urgency = 'urgent' WHERE number %% 19 = 2")
+    for route in ("org", "me"):
+        for query in COUNTING:
+            made.clear()
+            assert _counts(scene, query, route) == {"counting": {"reason": "marked"}}, (route, query)
+            assert made == [], (route, query, made)
+    # the requests the kept counts do not serve keep the present read (the cells V67 still names)
+    assert "by_status" in _counts(scene, f"assignee={PERSON}&topic={TOPIC}")
+    _settle(scene)
+    _exact(scene)
+    monkeypatch.setattr(kept, "READ_PENDING_MAX", 1000)
+    answers = {(route, query): _counts(scene, query, route) for route in ("org", "me") for query in COUNTING}
+    monkeypatch.setattr(kept, "PRESENT_MAX", 10**9, raising=False)
+    for (route, query), answer in answers.items():
+        assert answer == _present(scene, monkeypatch, query, route), (route, query)
 
 
 MANY_AGENTS = 1000
