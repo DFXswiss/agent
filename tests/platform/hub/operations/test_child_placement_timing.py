@@ -19,12 +19,13 @@ Measured (each of `TRIES` calls on its own, the slowest held to the bound):
   application to the last byte of its answer). The route is violation V33 of `docs/platform/hub-call-inventory.md`
   (single registrations over 100 ms on other operation types, before this change): measured here for the record of
   the child's registration and held to the bound as well;
-- then with every device full (`_full_phase`, rule E-92: no device is named, the child waits): `device_for`, the
-  registration of a waiting child, the sweep's read and filter of a waiting child (`child_retry.waiting`, then
-  `child_retry.waiting_candidates`), the statement the sweep adds while the switch is off (`child_retry.leftovers`,
-  one batch of the oldest waiting first children), the parent's `remote_children` (`remote.listing`, whose statement
-  then reads the reason of a waiting child), the parent's `GET /v1/device/state` and `PUT /v1/tasks/{task}/placement`,
-  which re-runs the scheduler for the workgroup inside the request while `TRIES` children wait, with the switch on and
+- then with every device full (`_full_phase`, rule E-92: no device is named, the child waits): `device_for`, its
+  statement of whether such a child could ever start (`placement.other_mover`, `load.other_structural_sql`, measured on
+  its own as well), the registration of a waiting child, the sweep's read and filter of a waiting child
+  (`child_retry.waiting`, then `child_retry.waiting_candidates`), the statement the sweep adds while the switch is off
+  (`child_retry.leftovers`, one batch of the oldest waiting first children), the parent's `remote_children`
+  (`remote.listing`, whose statement then reads the reason of a waiting child), the parent's `GET /v1/device/state`
+  and `PUT /v1/tasks/{task}/placement`, which re-runs the scheduler for the workgroup inside the request while `TRIES` children wait, with the switch on and
   then rolled off (the read of the waiting sessions leaves the children out in its SQL, `reschedule.FIRSTS_OUT`) -
   every one held to the bound.
 
@@ -216,6 +217,14 @@ def _full_placement(ops: Ops, task: str, figures: dict[str, list[float]]) -> Non
         figures["placement.device_for (none with room)"] = _slowest(
             lambda: placement.device_for(connection, locked, UUID(ops.device.id), now, online)
         )
+        if hasattr(load, "other_structural"):
+            # the head: whether the waiting child could ever start (`placement.other_mover`, one probe of the
+            # workgroup's assignments with the conditions of a candidate that do not depend on the moment), measured on
+            # its own over the estate's devices; the base has no such statement
+            assert placement.other_mover(connection, locked.wg_id, UUID(ops.device.id))
+            figures["placement.other_mover (a waiting child's routability)"] = _slowest(
+                lambda: placement.other_mover(connection, locked.wg_id, UUID(ops.device.id))
+            )
         connection.rollback()
 
 

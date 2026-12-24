@@ -329,6 +329,99 @@ def test_a_child_never_goes_to_an_older_runner(ops: Ops) -> None:
     assert ops.desk.rows("SELECT count(*) FROM hub.session WHERE origin_operation_id = %s", operation) == [(0,)]
 
 
+def _denied(ops: Ops, parent: str) -> None:
+    """A `subagent.request` of `parent` is denied `workvm_unavailable` and makes no child."""
+    operation, answer = ops.decide(parent, SUBAGENT)
+    assert (answer["state"], answer["error_code"]) == ("denied", "workvm_unavailable")
+    assert ops.desk.rows("SELECT count(*) FROM hub.session WHERE origin_operation_id = %s", operation) == [(0,)]
+
+
+def _waits(ops: Ops, parent: str) -> None:
+    """A `subagent.request` of `parent` is accepted with a first child that waits without a device."""
+    operation, answer = ops.decide(parent, SUBAGENT)
+    assert ops.state(operation) == "accepted"
+    assert answer.get("child_elsewhere") is True
+    assert _waiting(ops, str(answer["child_session_id"]))[:2] == (None, "requested")
+
+
+def test_a_child_whose_other_device_offers_no_session_vm_of_its_workgroup_is_denied_not_waiting(ops: Ops) -> None:
+    """Review 2 of #2046 at 99402563, finding 1: the workgroup's session VM has 12 cores, which only class M6 offers
+    (`contracts/vm/packages.json`); the parent's M6 device is full, and the other device, of class M5, announced
+    `capacity.move` and has room. The scheduler's candidates never hold the M5 (`load.structural_sql`), so a waiting
+    child could never start there: the request is denied `workvm_unavailable` and no child exists. The same device of
+    class M6 is a candidate: while it is full the child waits for it."""
+    _task, parent = ops.session()
+    other = ops.scene.other_device
+    ops.desk.execute("UPDATE hub.wg SET session_vm_cpus = 12 WHERE id = %s", ops.desk.wg)
+    ops.desk.execute("UPDATE hub.device SET vm_class = 'M6' WHERE id = %s", ops.device.id)
+    ops.desk.execute("UPDATE hub.device SET vm_class = 'M5' WHERE id = %s", other.id)
+    _short(ops, ops.device)
+    _capacity(ops, other, children=3)
+    _denied(ops, parent)
+    ops.desk.execute("UPDATE hub.device SET vm_class = 'M6' WHERE id = %s", other.id)
+    _capacity(ops, other, children=0.5, low=True)
+    _waits(ops, parent)
+
+
+def test_a_child_whose_other_device_holds_a_central_certificate_is_denied_not_waiting(ops: Ops) -> None:
+    """Review 2 of #2046 at 99402563, finding 1: the other device announced `capacity.move` and has room, but a central
+    certificate names it (ADR-538 section 1: it runs no session VM), so the scheduler's candidates never hold it
+    (`load.structural_sql`) and a waiting child could never start: the request is denied `workvm_unavailable`, no child
+    exists, while the parent's device is full."""
+    _task, parent = ops.session()
+    other = ops.scene.other_device
+    ops.desk.execute(
+        "INSERT INTO hub.central_certificate (device_id, seq, sig, created_at) VALUES (%s, 0, %s, %s)",
+        other.id,
+        bytes(64),
+        ops.hub.clock(),
+    )
+    _short(ops, ops.device)
+    _capacity(ops, other, children=3)
+    _denied(ops, parent)
+
+
+@pytest.mark.parametrize("absent", ["full", "offline"])
+def test_a_child_waits_for_a_compatible_other_device_that_is_full_or_offline_now(ops: Ops, absent: str) -> None:
+    """Review 2 of #2046 at 99402563, finding 1: a device the conditions of a candidate that do not depend on the moment
+    let through (`load.other_structural`) counts for a waiting child whatever its state now - full, or offline: the
+    child waits without a device, and the sweep places it there once it is back with room."""
+    _task, parent = ops.session()
+    other = ops.scene.other_device
+    _short(ops, ops.device)
+    if absent == "full":
+        _capacity(ops, other, children=0.5, low=True)
+    else:
+        _capacity(ops, other, children=3)
+        ops.desk.offline(other)
+    operation, answer = ops.decide(parent, SUBAGENT)
+    assert ops.state(operation) == "accepted"
+    child = str(answer["child_session_id"])
+    assert _waiting(ops, child)[:2] == (None, "requested")
+    ops.desk.online(other)
+    _capacity(ops, other, children=3)
+    jobs.sweep(ops.hub.app.state.hub)
+    assert _waiting(ops, child)[0] == other.id
+
+
+def test_the_routability_of_a_waiting_child_reads_the_assignments_of_its_workgroup_by_their_key(ops: Ops) -> None:
+    """ADR-1191: the one statement of `placement.other_mover` (`load.other_structural_sql`) reads `hub.wg_device` by its
+    primary key and examines at most the assignments of the workgroup, and answers as the scene's devices are: True
+    for the parent's device (the other one qualifies), False once that one has a class without the workgroup's session
+    VM size."""
+    with ops.hub.pool.connection() as connection:
+        assert placement.other_mover(connection, UUID(ops.desk.wg), UUID(ops.device.id)) is True
+    [(assigned,)] = ops.desk.rows("SELECT count(*) FROM hub.wg_device WHERE wg_id = %s", ops.desk.wg)
+    params = {"wg": ops.desk.wg, "device": ops.device.id, "feature": CAPACITY_MOVE}
+    indexes, examined = _examined(ops, load.other_structural_sql(), params, table="wg_device")
+    assert "wg_device_pkey" in indexes, indexes
+    assert examined <= int(assigned), (examined, assigned)
+    ops.desk.execute("UPDATE hub.wg SET session_vm_cpus = 12 WHERE id = %s", ops.desk.wg)
+    ops.desk.execute("UPDATE hub.device SET vm_class = 'M5' WHERE id = %s", ops.scene.other_device.id)
+    with ops.hub.pool.connection() as connection:
+        assert placement.other_mover(connection, UUID(ops.desk.wg), UUID(ops.device.id)) is False
+
+
 def test_a_workgroup_of_one_full_device_denies_the_request_instead_of_waiting_for_good(ops: Ops) -> None:
     """Review 2 of #1845, defect 1: the parent's device is the only device of the workgroup and it is full. A waiting
     child could never start (the parent's device takes no child placed later), so the request is denied with the
@@ -1668,8 +1761,10 @@ def _states(ops: Ops, children: list[str]) -> list[str]:
     return [str(row[0]) for row in rows]
 
 
-def _examined(ops: Ops, statement: str, params: tuple[Any, ...]) -> tuple[set[str], int]:
-    """How `statement` reads `hub.session` (`EXPLAIN ANALYZE`, with the scan of the whole table switched off, which the
+def _examined(
+    ops: Ops, statement: str, params: tuple[Any, ...] | dict[str, Any], *, table: str = "session"
+) -> tuple[set[str], int]:
+    """How `statement` reads `hub.<table>` (`EXPLAIN ANALYZE`, with the scan of the whole table switched off, which the
     planner takes only for a table as small as a test's): the indexes its scans read and the rows of the table they
     examine - returned, or removed again by a filter or a recheck, over all loops (as
     `tests/platform/hub/sessions/test_routing_indexes.py` reads a plan)."""
@@ -1678,12 +1773,12 @@ def _examined(ops: Ops, statement: str, params: tuple[Any, ...]) -> tuple[set[st
         row = connection.execute("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + statement, params).fetchone()
     assert row is not None
     plan = dict(row[0][0]["Plan"])
-    scans = [node for node in _nodes(plan) if node.get("Relation Name") == "session"]
+    scans = [node for node in _nodes(plan) if node.get("Relation Name") == table]
     indexes: set[str] = set()
     for scan in scans:
         indexes |= _own_indexes(scan)
     returned = sum(int(scan["Actual Rows"]) * int(scan["Actual Loops"]) for scan in scans)
-    return indexes, returned + _reads(plan, "session")[1]
+    return indexes, returned + _reads(plan, table)[1]
 
 
 def _request_reads(ops: Ops, statements: list[str]) -> list[tuple[set[str], int]]:
@@ -1781,6 +1876,71 @@ def test_with_the_switch_off_a_leftover_that_always_fails_holds_up_no_later_one(
     assert len(placements) == 2
     failed = [record.getMessage() for record in caplog.records if "leftover_failed" in record.getMessage()]
     assert failed == [f"reschedule.leftover_failed session={children[0]}"]
+
+
+_HOLD = {
+    "task": "SELECT 1 FROM hub.task WHERE id = (SELECT task_id FROM hub.session WHERE id = %s) FOR NO KEY UPDATE",
+    "session": "SELECT 1 FROM hub.session WHERE id = %s FOR NO KEY UPDATE",
+}
+"""The row of a leftover another transaction holds, as a writer of its task or of the session holds it."""
+
+
+@pytest.mark.parametrize("held", ["task", "session"])
+def test_with_the_switch_off_a_leftover_whose_row_another_transaction_holds_holds_up_nothing(
+    ops: Ops,
+    migrated_db: HubDatabase,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    held: str,
+) -> None:
+    """Review 2 of #2046 at 99402563, finding 2: before the pass starts, another transaction holds the task row or the
+    session row of the oldest leftover (`held`). The pass only tries the rows (`reschedule._locked` with `tried`,
+    `NOWAIT`): it rolls that leftover back, logs `reschedule.leftover_held`, ends the later leftover of another task and
+    goes on to the placement of the waiting sessions, never waiting for the row. Its position has moved past the held
+    leftover (`LEFTOVERS_PER_PASS` 2: the next pass reads nothing after it and begins with the oldest again), so after
+    the holder committed, the pass after that ends it."""
+    first = _requested(ops, _leftover_parent(ops), 1, monkeypatch)
+    later = _requested(ops, _leftover_parent(ops), 1, monkeypatch)
+    children = first + later
+    hub = ops.hub.app.state.hub
+    monkeypatch.setitem(load._bound, "child_anywhere", False)
+    monkeypatch.setattr(scheduler_reschedule, "_AFTER", {})
+    monkeypatch.setattr(scheduler_reschedule, "LEFTOVERS_PER_PASS", 2)
+    placements: list[int] = []
+    rerun = scheduler_reschedule.reschedule
+
+    def counted(context: Any, wg_ids: Any, *, children: bool = True) -> int:
+        placements.append(len(list(wg_ids)))
+        return rerun(context, wg_ids, children=children)
+
+    monkeypatch.setattr(jobs, "reschedule", counted)
+    with psycopg.connect(migrated_db.writer_url) as holder:
+        with holder.transaction():
+            holder.execute(_HOLD[held], (first[0],))
+            with caplog.at_level(logging.INFO, logger="agent_hub.scheduler"):
+                jobs.sweep(hub)
+            assert _states(ops, children) == ["requested", "stopped"]
+        assert len(placements) == 1
+        jobs.sweep(hub)  # reads nothing after the position: the next pass begins with the oldest
+        assert _states(ops, children) == ["requested", "stopped"]
+        jobs.sweep(hub)
+    assert _states(ops, children) == ["stopped", "stopped"]
+    assert len(placements) == 3
+    logged = [record.getMessage() for record in caplog.records if "leftover_held" in record.getMessage()]
+    assert logged == [f"reschedule.leftover_held session={first[0]}"]
+
+
+def test_a_tried_turn_passes_over_a_task_or_session_that_does_not_exist(ops: Ops) -> None:
+    """`reschedule._turn` with `tried` (the leftovers' pass): an unknown task, or an unknown session of a known task,
+    is no row to hold - 0, and nothing is done for it."""
+    task, _parent = ops.session()
+    hub = ops.hub.app.state.hub
+
+    def act(*_args: Any) -> int:
+        raise AssertionError("nothing is done for a row that does not exist")
+
+    assert scheduler_reschedule._turn(hub, UUID(new_id()), UUID(new_id()), act, tried=True) == 0
+    assert scheduler_reschedule._turn(hub, UUID(task), UUID(new_id()), act, tried=True) == 0
 
 
 @pytest.mark.parametrize("anywhere", [True, False], ids=["on", "off"])

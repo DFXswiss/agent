@@ -67,7 +67,8 @@ off, `agent_hub.scheduler.reschedule.end_leftovers`), and ends each `stopped`, a
 else with the reason `SWITCHED_OFF`. Whether a request lives is read only after the global audit lock, which every
 writer of an operation's state takes first (`agent_hub.scheduler.reschedule`), so no state change falls between that
 read and the decision; the sweep only tries that lock and leaves a child for a later pass while another transaction
-holds it.
+holds it. It only tries a leftover's task and session rows as well (`agent_hub.sessions.taskstate.try_lock_task`,
+`agent_hub.sessions.transitions.try_lock_session`) and passes over one whose row another transaction holds.
 """
 
 from __future__ import annotations

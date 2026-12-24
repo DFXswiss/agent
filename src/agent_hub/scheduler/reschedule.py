@@ -35,7 +35,11 @@ Only the background job ends them (`end_leftovers`): at most `LEFTOVERS_PER_PASS
 stopped (`child_retry.leftovers`, one statement on the partial index `session_waiting_first` that reads at most that
 many entries), each `stopped` - with the reason `child_retry.SWITCHED_OFF` while its request lives. A leftover whose
 transaction fails is logged and passed over, and the next pass goes on after it, so none holds up the others or the
-waiting sessions; one left for the lock ends the pass, and the next pass begins with it again. A request's read of
+waiting sessions; one left for the lock ends the pass, and the next pass begins with it again. Its task and session
+rows are only tried as well (`_locked` with `tried`: `try_lock_task`, `try_lock_session`, `NOWAIT`): a leftover whose
+row another transaction holds is rolled back, logged `reschedule.leftover_held` and passed over like a failed one, so
+the pass never waits for a row and the placement of the waiting sessions behind it runs; the pass after the batch comes
+back to the oldest takes it again. A request's read of
 the waiting sessions of its workgroup reads a partial index that holds no first child that waits (`MAINS`:
 `session_waiting_main`, `FIRSTS_OUT`: `session_waiting_ordinary`), so a backlog of such children adds no row to the
 rows it examines (ADR-1191). Each session is handled in its own short transaction under the lock order of the tasks
@@ -53,6 +57,8 @@ from functools import partial
 from typing import Any, cast
 from uuid import UUID
 
+import psycopg
+
 from agent_hub.audit.chain import AuditHeld, try_audit_lock
 from agent_hub.db.pool import transaction
 from agent_hub.scheduler import health, load, occupancy
@@ -62,8 +68,8 @@ from agent_hub.sessions import jobs as sessions_jobs
 from agent_hub.sessions.derive import STOPPED
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.lifecycle import place
-from agent_hub.sessions.taskstate import HUB, TaskRow, lock_task
-from agent_hub.sessions.transitions import SessionRow, hub_transition, lock_session, record
+from agent_hub.sessions.taskstate import HUB, TaskRow, lock_task, try_lock_task
+from agent_hub.sessions.transitions import SessionRow, hub_transition, lock_session, record, try_lock_session
 
 LOG = logging.getLogger("agent_hub.scheduler")
 _WAITING_FROM = (
@@ -171,9 +177,11 @@ def _position(context: Any) -> tuple[datetime, UUID]:
 def end_leftovers(context: Any) -> int:
     """End the first children left waiting without a device from a time the switch `child_anywhere` was on (module
     docstring): the next `LEFTOVERS_PER_PASS` after where the last pass stopped (`child_retry.leftovers`), each in its
-    own transaction (`_turn`, `_leftover`); the number handled. A leftover whose transaction fails is logged and passed
-    over: the position moves past it, and once a pass reads fewer than the batch the next one begins with the oldest
-    again, so a leftover that fails every time holds up no later one. A leftover whose transaction finds the audit lock
+    own transaction (`_turn` with its rows only tried, `_leftover`); the number handled. A leftover whose transaction
+    fails, or whose task or session row another transaction holds (`psycopg.errors.LockNotAvailable`), is logged and
+    passed over: the position moves past it, and once a pass reads fewer than the batch the next one begins with the
+    oldest again, so a leftover that fails every time or whose row stays held holds up no later one. A leftover whose
+    transaction finds the audit lock
     held (`AuditHeld`) is rolled back and ends the pass before the position moves past it, so the next pass begins with
     it again. Nothing while the switch is on: a waiting first child is then a waiting session that `reschedule`
     places."""
@@ -184,10 +192,14 @@ def end_leftovers(context: Any) -> int:
     handled = 0
     for session_id, task_id, created_at in left:
         try:
-            _turn(context, task_id, session_id, _leftover)
+            _turn(context, task_id, session_id, _leftover, tried=True)
         except AuditHeld:
             LOG.info("reschedule.held session=%s", session_id)  # rolled back; the next pass begins with it
             return handled
+        except psycopg.errors.LockNotAvailable:
+            # another transaction holds its task or session row: rolled back and passed over, never waited for; the
+            # position moves past it, and the pass after the batch comes back to the oldest takes it again
+            LOG.info("reschedule.leftover_held session=%s", session_id)
         except Exception:
             LOG.error("reschedule.leftover_failed session=%s", session_id, exc_info=True)
         else:
@@ -198,20 +210,35 @@ def end_leftovers(context: Any) -> int:
     return handled
 
 
-def _turn(context: Any, task_id: UUID, session_id: UUID, act: Turn) -> int:
+def _turn(context: Any, task_id: UUID, session_id: UUID, act: Turn, *, tried: bool = False) -> int:
     """`act` for one waiting session in its own short transaction, under the lock order of the tasks area (task row,
-    then session row); 0 without `act` for a session that got a device or ended meanwhile. The effects go out after
-    the commit."""
+    then session row, `_locked`); 0 without `act` for a session that got a device or ended meanwhile, and with `tried`
+    for a task or session that does not exist. `tried`: the rows are only tried (`end_leftovers`), so
+    `psycopg.errors.LockNotAvailable` while another transaction holds either, which rolls the transaction back. The
+    effects go out after the commit."""
     effects = Effects()
     with transaction(context.pool) as connection:
         now = context.clock()
-        task = cast(TaskRow, lock_task(connection, task_id))
-        session = cast(SessionRow, lock_session(connection, session_id))
+        locked = _locked(connection, task_id, session_id, tried=tried)
+        if locked is None:
+            return 0
+        task, session = locked
         if task.state == "closed" or session.device_id is not None or session.state != "requested":
             return 0
         done = act(connection, task, session, now, effects)
     effects.flush()
     return done
+
+
+def _locked(connection: Any, task_id: UUID, session_id: UUID, *, tried: bool) -> tuple[TaskRow, SessionRow] | None:
+    """The task row, then the session row: waited for (`lock_task`, `lock_session`, the order and the waits of
+    `develop`), or with `tried` only tried (`try_lock_task`, `try_lock_session`: `psycopg.errors.LockNotAvailable`
+    while another transaction holds either, ADR-1191), then None for a task or session that does not exist."""
+    if not tried:
+        return cast(TaskRow, lock_task(connection, task_id)), cast(SessionRow, lock_session(connection, session_id))
+    task = try_lock_task(connection, task_id)
+    session = None if task is None else try_lock_session(connection, session_id)
+    return None if task is None or session is None else (task, session)
 
 
 def _leftover(connection: Any, task: TaskRow, session: SessionRow, now: datetime, effects: Effects) -> int:

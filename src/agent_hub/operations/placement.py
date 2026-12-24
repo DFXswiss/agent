@@ -24,7 +24,8 @@ already holds the global audit lock (`agent_hub.operations.register`), so two re
 - **No room**: with no usable eligible candidate that has room - all full, none eligible at all, or none that may take
   a remote child - no device is named (`Waits`, with the scheduler's typed reason): never a full or ineligible device,
   and never the parent's device for want of another. When the parent's runner announced `capacity.move` and another
-  active device of the workgroup did as well (`other_mover`: one that could ever start the child) the child is
+  device of the workgroup did as well that the scheduler's conditions on a candidate that do not depend on the moment
+  let through (`other_mover`, `agent_hub.scheduler.load.other_structural`: one that could ever start the child) it is
   created without a device, the registration answers `child_elsewhere` (its device is not its parent's), the parent's
   device lists it `requested` (with `reason` to a runner of `subagent.retry`, `agent_hub.operations.remote.listing`)
   and the sweep places it on the first fitting device once one has room (`agent_hub.scheduler.reschedule`,
@@ -135,7 +136,6 @@ from agent_hub.device.features import (
     MODEL_ACCESS_ORDER,
     TASK_MODEL,
     announced,
-    other_announced,
     outdated_devices,
 )
 from agent_hub.scheduler import load, occupancy
@@ -335,8 +335,9 @@ def _by_order(
     if chosen is not None:
         return UUID(chosen.device_id)
     # no usable eligible device with room: never a full or ineligible device, and never the parent's for want of one.
-    # The child waits only where a device could ever start it: another active device of the workgroup that takes a
-    # remote child (the parent's own device never takes a child placed later, gap V5 (a)), and only a child of its
+    # The child waits only where a device could ever start it: another device of the workgroup that takes a remote
+    # child and that the scheduler could ever take for it (`other_mover`; the parent's own device never takes a child
+    # placed later, gap V5 (a)), and only a child of its
     # task's program (`other_mover` does not ask whether that device runs a child's own program, ADR-1882); else the
     # request is denied
     routable = moving and runtime is None and other_mover(connection, task.wg_id, parent_device)
@@ -344,12 +345,15 @@ def _by_order(
 
 
 def other_mover(connection: Connection, wg_id: UUID, parent_device: UUID) -> bool:
-    """Whether a child that waits could ever be placed (`Waits.routable`): another active device assigned to the
-    workgroup that announced `capacity.move` (`agent_hub.device.features.other_announced`, the statement an attempt
-    asks with `subagent.retry`) - online or not, with room or not: the sweep places the child once it can. With none
-    (a workgroup of one device, or no other current runner) the child would wait for good while its parent's
-    `subagent.request` waits for it, so the request is denied instead (Review 2 of #1845)."""
-    return other_announced(connection, wg_id, parent_device, CAPACITY_MOVE)
+    """Whether a child that waits could ever be placed (`Waits.routable`): another device of the workgroup that
+    announced `capacity.move` and that the scheduler's conditions on a candidate that do not depend on the moment let
+    through (`agent_hub.scheduler.load.other_structural`: active, assigned, an active member of the organization, not
+    named by a central certificate, not self-joined without platform access, of a class that offers the workgroup's
+    session VM size) - online or not, fresh or not, with room or not: the sweep places the child once it can. With none
+    (a workgroup of one device, no other current runner, or only devices the sweep's candidates never hold, such as an
+    M5 for a session VM of 12 cores) the child would wait for good while its parent's `subagent.request` waits for it,
+    so the request is denied instead (Review 2 of #1845, and of #2046 at 99402563)."""
+    return load.other_structural(connection, wg_id, parent_device, CAPACITY_MOVE)
 
 
 @dataclass(frozen=True)
@@ -357,8 +361,8 @@ class Waits:
     """No usable eligible device has room for the child now (module docstring, "No room"): with `routable` the child is
     created without a device and waits, listed to its parent's device with `reason`, until the sweep places it
     (`agent_hub.scheduler.reschedule`, `agent_hub.sessions.child_retry.waiting_candidates`); without (the parent's
-    runner has not announced `capacity.move` and cannot follow a child elsewhere, or no other active device of the
-    workgroup announced it, `other_mover`) the registration denies the request
+    runner has not announced `capacity.move` and cannot follow a child elsewhere, or no other device of the workgroup
+    the scheduler could ever take announced it, `other_mover`) the registration denies the request
     (`agent_hub.operations.register.CHILD_CAPACITY_REFUSAL`); a child of its own program (ADR-1882) is never routable
     and takes its fallback (`agent_hub.operations.register._review_fallback`)."""
 

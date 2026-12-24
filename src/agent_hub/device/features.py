@@ -337,9 +337,9 @@ OTHER_ANNOUNCED = (
 
 def other_announced(connection: Connection, wg_id: object, device_id: object, feature: str) -> bool:
     """Whether another active device assigned to the workgroup than `device_id` announced `feature` - online or not,
-    with room or not: whether a child placed later could ever start somewhere (`subagent.retry` for an attempt,
-    `agent_hub.sessions.child_retry.other_device`; `capacity.move` for a first child that waits,
-    `agent_hub.operations.placement.other_mover`)."""
+    with room or not: whether an attempt after a refusal could ever start somewhere (`subagent.retry`,
+    `agent_hub.sessions.child_retry.other_device`). A first child that waits asks more of such a device
+    (`agent_hub.operations.placement.other_mover`, `agent_hub.scheduler.load.other_structural`)."""
     row = connection.execute(OTHER_ANNOUNCED, (wg_id, device_id, feature)).fetchone()
     return bool(row is not None and row[0])
 
