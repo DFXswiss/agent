@@ -21,6 +21,7 @@ import psycopg
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.credentials import records
 from agent_hub.crypto.ids import uuid7
+from agent_hub.db.pool import transaction
 from agent_hub.orgs import logs as org_logs
 from agent_hub.requests import jobs
 from agent_hub.requests import store as requests_store
@@ -74,16 +75,22 @@ def _requests(studio: Studio) -> tuple[str, str]:
     return str(due["header"]["id"]), str(login["header"]["id"])
 
 
-def _raced(studio: Studio, before: Callable[[Any], object], after: Callable[[Any], object]) -> tuple[Any, ...]:
-    """In one transaction: `before`, then the job in a thread of its own until it waits on a lock, then `after` and the
-    commit. The lock the job waited on (`_waiting`) and what the job ended with: its result or the database error (the
-    deadlock a reversed lock order raises)."""
+def _raced(
+    studio: Studio,
+    before: Callable[[Any], object],
+    after: Callable[[Any], object],
+    work: Callable[[], int] | None = None,
+) -> tuple[Any, ...]:
+    """In one transaction: `before`, then the job (or `work`) in a thread of its own until it waits on a lock, then
+    `after` and the commit. The lock the job waited on (`_waiting`) and what the job ended with: its result or the
+    database error (the deadlock a reversed lock order raises)."""
     hub = studio.hub.app.state.hub
+    run = work or (lambda: jobs.expire(hub))
     ended: list[int | psycopg.Error] = []
 
     def job() -> None:
         try:
-            ended.append(jobs.expire(hub))
+            ended.append(run())
         except psycopg.Error as error:
             ended.append(error)
 
@@ -170,4 +177,62 @@ def test_a_decided_request_that_expires_is_not_failed(desk: Desk) -> None:
     assert jobs.expire(hub) == 1
     assert desk.state(request_id) == "expired"
     assert [row[4] for row in desk.audit("device_request.expired")] == [request_id]
+    assert desk.audit("device_request.failed") == []
+
+
+def _send(desk: Desk, follows: str = "") -> str:
+    """A member's own request to the scene's device (a follow-up of `follows` when named)."""
+    scene = desk.scene
+    envelope = desk.request(scene.writer, scene.device, follows=follows)
+    assert desk.send(scene.writer, envelope).status_code == 200
+    return str(envelope["header"]["id"])
+
+
+def _chain_without_device(desk: Desk) -> tuple[str, str]:
+    """A root and its active follow-up whose device is no longer eligible for their user (`serves` false)."""
+    root = _send(desk)
+    follow_up = _send(desk, root)
+    revoke = "UPDATE hub.wg_access SET revoked_seq = 1 WHERE user_id = %s AND revoked_seq IS NULL"
+    Studio(desk).execute(revoke, desk.scene.writer.id)
+    return root, follow_up
+
+
+def test_the_job_fails_a_root_and_its_follow_up_whose_device_is_no_longer_eligible(desk: Desk) -> None:
+    """Both requests of the chain are active and not due: the job fails each (`device_not_assigned`), root first."""
+    root, follow_up = _chain_without_device(desk)
+    assert jobs.expire(desk.hub.app.state.hub) == 2
+    assert (desk.state(root), desk.state(follow_up)) == ("failed", "failed")
+    failed = [(row[0], row[4], row[5]["error_code"]) for row in desk.audit("device_request.failed")]
+    assert failed == [("hub", root, "device_not_assigned"), ("hub", follow_up, "device_not_assigned")]
+    assert desk.audit("device_request.expired") == []
+
+
+def test_a_follow_up_is_failed_only_after_its_root_is_locked(desk: Desk) -> None:
+    """`fail_request` of a follow-up locks its root first (the lock order of `end_chain`, as `_addressed`): while
+    another transaction holds the root - a device's final answer, which holds the root, appends its audit row and then
+    locks the follow-ups (`add_response`) - the failure waits on that row of `hub.device_request` before it holds the
+    follow-up, so the two never deadlock; it fails the follow-up once the root is free."""
+    studio = Studio(desk)
+    root, follow_up = _chain_without_device(desk)
+
+    def fail() -> int:
+        with transaction(studio.hub.pool) as connection:
+            return requests_store.fail_request(connection, UUID(follow_up), studio.hub.clock())
+
+    waited, ended = _raced(
+        studio,
+        lambda connection: connection.execute("SELECT 1 FROM hub.device_request WHERE id = %s FOR UPDATE", (root,)),
+        lambda connection: None,
+        fail,
+    )
+    assert waited[1] == {"hub.device_request"}
+    assert ended == [1]
+    assert (desk.state(root), desk.state(follow_up)) == ("pending", "failed")
+
+
+def test_a_request_gone_since_its_decision_is_not_failed(desk: Desk) -> None:
+    """A request that no longer exists when its failure runs (removed after the job decided it): `fail_request`
+    finds nothing, locks nothing and fails nothing."""
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        assert requests_store.fail_request(connection, UUID(uuid7()), desk.hub.clock()) == 0
     assert desk.audit("device_request.failed") == []
