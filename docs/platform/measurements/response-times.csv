@@ -404,7 +404,7 @@ GET /v1/orgs/{org}/costs/people/{user},0,0
 GET /v1/orgs/{org}/costs/value,0,0
 GET /v1/orgs/{org}/costs/value/settings,0,0
 PUT /v1/orgs/{org}/costs/value/settings,0,0
-POST /v1/orgs/{org}/credentials/rotate,0,0
+POST /v1/orgs/{org}/credentials/rotate,38.2,2026-12-24T19:30:01.572Z
 GET /v1/orgs/{org}/deploy-attention,0,0
 GET /v1/orgs/{org}/devices,80.5,2026-12-24T08:57:31.629Z
 PUT /v1/orgs/{org}/devices/{device}/operator-root,0,0
@@ -491,9 +491,9 @@ GET /v1/orgs/{org}/sprints/{sprint}/reports/burnup,0,0
 POST /v1/orgs/{org}/sprints/{sprint}/start,0,0
 POST /v1/orgs/{org}/sprints/{sprint}/unarchive,0,0
 GET /v1/orgs/{org}/subscription-transfers,0,0
-POST /v1/orgs/{org}/subscription-transfers,0,0
+POST /v1/orgs/{org}/subscription-transfers,7.7,2026-12-24T19:30:11.855Z
 GET /v1/orgs/{org}/subscription-transfers/{id},0,0
-PUT /v1/orgs/{org}/subscription-transfers/{id}/items/{subscription},0,0
+PUT /v1/orgs/{org}/subscription-transfers/{id}/items/{subscription},12.4,2026-12-24T19:30:18.862Z
 GET /v1/orgs/{org}/subscriptions,0,0
 GET /v1/orgs/{org}/support,0,0
 GET /v1/orgs/{org}/task-handling,0,0
