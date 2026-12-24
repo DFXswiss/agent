@@ -128,8 +128,10 @@ def test_a_report_travels_from_the_runner_through_the_hub_to_the_guard() -> None
     assert (chosen, absence) == (comments[0], None)
     assert a38_guard.report_review_order_reason(text, "2026-12-01T19:58:00.000Z") is None
     assert a38_guard.report_review_order_reason(text, "2026-12-01T20:00:00.000Z") == a38_guard.REVIEW1_LATER
-    missing = a38_guard.REVIEW1_UNRECORDED
-    assert a38_guard.report_review_order_reason(text, "", missing=missing) == missing
+    missing, later = a38_guard.REVIEW1_UNRECORDED, a38_guard.REVIEW1_RECORD_LATER
+    assert a38_guard.report_review_order_reason(text, "", missing=missing, later=later) == missing
+    # while the review records decide, a run before the Review 1 record is refused with the record's own reason
+    assert a38_guard.report_review_order_reason(text, "2026-12-01T20:00:00.000Z", later=later) == later
 
 
 def test_a_run_of_another_job_definition_is_refused_by_the_guard() -> None:
