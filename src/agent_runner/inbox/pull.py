@@ -24,6 +24,14 @@ Every event is checked before anything acts on it, in this order:
    retried at the next pull); otherwise (an epoch before the device's assignment) the event is skipped with a log
    line. Then decryption and a body JSON object.
 
+**A slot the hub had no wrap of is asked for again only on the hub's word** (ADR-1191, ADR-820): a refresh after
+which the key of a slot `(scope, scope_id, epoch)` is still missing marks the slot with the inbox's `generation`, and
+later pulls do not ask `GET /v1/device/wraps` for it again while the generation stays. Only the hub's signal moves it:
+its `wraps` hint, which it sends whenever it stores a wrap for the device (`wraps_hinted`), and a key the reconcile
+step `wraps` stored (`keys_stored`, which also wakes the inbox, so a held scope goes on at once). The reconcile runs
+fetch the wraps themselves, so a hint lost with the connection costs no key. Without this, a scope held for a wrap
+the hub does not have asked for the wraps on every pull, and the device pulls on every `events` hint.
+
 A refused event is ignored, audited (`runner.inbound_rejected`, source `event`), counted, and its cursor advances.
 A verified event is handed to the consumers of its kind (`inbox.dispatch`) in the transaction that advances the
 cursor. Events of kinds without a consumer only advance the cursor. A scope that waits (failing consumer, missing
@@ -209,6 +217,13 @@ class Inbox:
         end at least once (a start reads settings only once they came, `skills.session_request`). A pull begun after a
         moment that drained a scope has every event of the scope up to that moment (`subagents.remote`: a child waits
         for its request only then)."""
+        self.generation = 0
+        """Moved by the hub's signal that a new wrap may exist (`wraps_hinted`, `keys_stored`; module docstring)."""
+        self.asked = 0
+        """The `generation` the inbox's newest wraps refresh began at."""
+        self.missing: dict[tuple[str, str, int], int] = {}
+        """Per slot `(scope, scope_id, epoch)` the `generation` of a refresh after which its key was still missing:
+        no refresh for it again while the generation stays (module docstring; bounded like `seen`)."""
 
     def line(self, text: str) -> None:
         self.context.log.write(f"runner.inbox {text}\n")
@@ -216,6 +231,15 @@ class Inbox:
 
     def request(self) -> None:
         self.trigger.set()
+
+    def new_wraps(self) -> None:
+        """The hub said that it stored a wrap for this device: every missing slot is asked for again."""
+        self.generation += 1
+
+    def key_arrived(self) -> None:
+        """A wraps run stored a key: a held scope goes on at once, not at the next hint or `PERIOD_S`."""
+        self.new_wraps()
+        self.request()
 
     def consumers_of(self, kind: str) -> list[Consumer]:
         return [consumer for consumer in self.consumers if kind in consumer.kinds]
@@ -599,10 +623,13 @@ class Inbox:
             return None
         epoch = cast(int, header["epoch"])
         key = await load_scope_key(conn, run.sync.storage_key, scope, item.scope_id, epoch)
-        if key is None and not refreshed[0]:
+        slot = (scope, item.scope_id, epoch)
+        if key is None and not refreshed[0] and self.missing.get(slot) != self.generation:
             refreshed[0] = True
+            self.asked = self.generation  # a hint during the request moves the generation past it
             await wraps.sync_wraps(run, lent=conn)  # on the inbox's connection, never a second one (review of HOT-42)
             key = await load_scope_key(conn, run.sync.storage_key, scope, item.scope_id, epoch)
+        self._note(slot, found=key is not None, refreshed=refreshed[0])
         waiting = ("key_waiting", item.scope_id)
         if key is None and run.book.device_id in log.epoch_holders(scope, item.scope_id, epoch):
             # every pull meets the waiting scope again: logged once per event and epoch, then counted (`logrepeat`)
@@ -630,6 +657,18 @@ class Inbox:
             body=body,
             sealed=cast(dict[str, object], item.event),
         )
+
+    def _note(self, slot: tuple[str, str, int], *, found: bool, refreshed: bool) -> None:
+        """Keep a slot whose key a refresh of this pull did not bring with the generation that refresh began at
+        (module docstring); forget it once its key is there."""
+        if found:
+            self.missing.pop(slot, None)
+            return
+        if not refreshed:
+            return
+        if slot not in self.missing and len(self.missing) >= MAX_SEEN:
+            self.missing.clear()
+        self.missing[slot] = self.asked
 
     def _unopened(self, item: _Item, header: dict[str, object], *, org: str, scope: str) -> VerifiedEvent | None:
         """An event of an epoch this device holds no key of, or whose body is no object: None, unless a consumer of its
@@ -672,6 +711,22 @@ class Inbox:
             except Exception as exc:
                 self.line(f"pull_failed error={describe(exc)}")
             await self.wait(PERIOD_S, stopping)
+
+
+def wraps_hinted(context: Any) -> None:
+    """The hub's `wraps` hint (`reconcile.hints`): the inbox of this daemon, if it has one, asks for the wraps of a
+    missing slot again (module docstring)."""
+    inbox = getattr(context, ATTRIBUTE, None)
+    if isinstance(inbox, Inbox):
+        inbox.new_wraps()
+
+
+def keys_stored(context: Any) -> None:
+    """A wraps run stored at least one key (`reconcile.wraps.sync_wraps`): the inbox of this daemon, if it has one,
+    pulls at once (module docstring)."""
+    inbox = getattr(context, ATTRIBUTE, None)
+    if isinstance(inbox, Inbox):
+        inbox.key_arrived()
 
 
 def inbox_for(context: Any) -> Inbox | None:

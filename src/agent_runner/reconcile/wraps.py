@@ -37,7 +37,8 @@ kind holds only for the verified log state it was judged against (`_position`), 
 newest epoch of its owner the device held then (the bound of step 3): the wrap is checked again whenever the logs
 advanced or that epoch rose (the owner's newer wrap came in a later answer), without a second audit
 (decisions/HOT-04.md, replacing decisions/SCN-08.md items 3 and 4). A new key wakes the outbox push, whose scope queue
-may be waiting for exactly that key (ADR-047).
+may be waiting for exactly that key (ADR-047), and the inbox pull, whose scope may be held for it (`inbox.pull`,
+`keys_stored`).
 """
 
 from __future__ import annotations
@@ -354,6 +355,9 @@ async def sync_wraps(run: Run, *, counting: bool = False, lent: AsyncConnection[
                 stored += 1
     if stored:
         run.sync.pusher.notify()
+        from agent_runner.inbox.pull import keys_stored  # noqa: PLC0415 - the inbox imports this step
+
+        keys_stored(run.context)
     return stored
 
 

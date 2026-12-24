@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 from typing import Any
 
 import pytest
@@ -11,6 +12,7 @@ from agent_runner.crypto.log import vectors as v
 from agent_runner.inbox import connect, hints, pull, tasks
 from agent_runner.inbox.dispatch import Consumer, VerifiedEvent
 from agent_runner.inbox.pull import PERIOD_S, Inbox, inbox_for, parse_page
+from agent_runner.reconcile import hints as reconcile_hints
 from agent_runner.reconcile import wire
 from agent_runner.reconcile.engine import Engine
 from agent_runner.reconcile.reconcile import STEPS
@@ -560,6 +562,7 @@ def test_an_entitled_epoch_key_is_waited_for(rig: Rig) -> None:
                 assert await inbox.pull_all() == 0
             assert env.log().count(waiting) == 1
             world.wraps.append(wrap_for("alice", "wg", spec.default_wg, 2))
+            await wraps_hint(env)  # the hub sends it whenever it stores a wrap for the device
             assert await inbox.pull_all() == 2
             assert [e.scope_seq for e in recorder.seen if e.kind == "prompt"] == [1, 2]
             assert env.log().count(f"runner.inbox key_waiting_ended scope={spec.default_wg} repeated=3") == 1
@@ -583,6 +586,174 @@ def test_a_blocked_scope_does_not_starve_the_others(rig: Rig) -> None:
             await inbox.pull_all()
             assert [e.scope_seq for e in recorder.seen] == [1, 2, 3]
             assert await cursors(env) == {spec.default_wg: 0, spec.org: 3}  # the workgroup begun at 0, then blocked
+
+    asyncio.run(body())
+
+
+WRAPS = "/v1/device/wraps"
+
+
+async def wraps_hint(env: Env) -> None:
+    """The hub's `wraps` hint as the WebSocket hands it to its handler."""
+    await reconcile_hints.HANDLERS["wraps"](env.context, {"type": "wraps"})
+
+
+def asked(env: Env) -> int:
+    return len(env.hub.targets(WRAPS))
+
+
+def held_world() -> tuple[World, OrgSpec]:
+    """A workgroup whose epoch 2 the verified log gives this device (it is assigned) while the hub has no wrap of it
+    for the device: the scope waits for its key (ADR-1191, the production case of 2026-12-24)."""
+    world, spec = one_org()
+    spec.log.add("rotate", "alice", scope="wg", scope_id=spec.default_wg, epoch=2)
+    world.add_event(spec.default_wg, 1, prompt(spec, label="new", epoch=2))
+    return world, spec
+
+
+def test_a_held_slot_asks_for_the_wraps_once_until_the_hub_signals(rig: Rig) -> None:
+    """One wraps request for the missing slot, none in the following 100 pulls; the hub's `wraps` hint lets the next
+    pull ask once more, and a wrap it announces is used by that pull."""
+
+    async def body() -> None:
+        world, spec = held_world()
+        wg = spec.default_wg
+        async with rig.env(world) as env:
+            recorder = Recorder()
+            inbox = await ready(env, recorder)
+            before = asked(env)  # the reconcile run of `ready`
+            assert await inbox.pull_all() == 0
+            assert asked(env) - before == 1
+            for _ in range(100):
+                assert await inbox.pull_all() == 0
+            assert asked(env) - before == 1, f"wraps requests in 101 pulls: {asked(env) - before}"
+            assert (await cursors(env))[wg] == 0
+            assert inbox.missing == {("wg", wg, 2): 0}
+            await wraps_hint(env)
+            assert env.context.reconcile_engine.trigger.is_set()  # the engine still fetches it itself
+            assert await inbox.pull_all() == 0
+            assert asked(env) - before == 2  # the hint: asked once more, still no wrap
+            assert await inbox.pull_all() == 0
+            assert asked(env) - before == 2
+            world.wraps.append(wrap_for("alice", "wg", wg, 2))
+            await wraps_hint(env)
+            assert await inbox.pull_all() == 1
+            assert asked(env) - before == 3
+            assert [e.scope_seq for e in recorder.seen] == [1]
+            assert inbox.missing == {}
+            assert (await cursors(env))[wg] == 1
+
+    asyncio.run(body())
+
+
+def test_a_key_the_reconcile_step_stores_wakes_the_held_scope(rig: Rig) -> None:
+    """A key stored by the reconcile step `wraps` wakes the inbox at once (not at the next hint or `PERIOD_S`), and the
+    pull it starts hands the held event over without a wraps request of its own."""
+
+    async def body() -> None:
+        world, spec = held_world()
+        async with rig.env(world) as env:
+            recorder = Recorder()
+            inbox = await ready(env, recorder)
+            assert await inbox.pull_all() == 0
+            world.wraps.append(wrap_for("alice", "wg", spec.default_wg, 2))
+            inbox.trigger.clear()
+            engine = env.context.reconcile_engine
+            run = await engine.run_once()
+            assert run is not None
+            assert run.halted is None
+            assert inbox.trigger.is_set()  # the next wait of the loop returns at once
+            before = asked(env)
+            assert await inbox.pull_all() == 1
+            assert asked(env) == before
+            assert [e.scope_seq for e in recorder.seen] == [1]
+
+    asyncio.run(body())
+
+
+def test_the_loop_pulls_at_once_after_a_stored_key(rig: Rig) -> None:
+    """The inbox loop: a key stored while it waits ends the wait before `PERIOD_S`; the held event is handled by the
+    pull that follows."""
+
+    async def body() -> None:
+        world, spec = held_world()
+        async with rig.env(world) as env:
+            recorder = Recorder()
+            inbox = await ready(env, recorder)
+            ends: list[str] = []
+
+            async def store_then_stop() -> None:
+                while inbox.pulls < 1:
+                    await asyncio.sleep(0)
+                world.wraps.append(wrap_for("alice", "wg", spec.default_wg, 2))
+                await env.context.reconcile_engine.run_once()
+                while not recorder.seen:
+                    await asyncio.sleep(0)
+                ends.append("handled")
+                env.context.stopping.set()
+
+            async def never(_seconds: float) -> None:
+                await asyncio.Event().wait()  # only the key's wake ends a wait
+
+            env.context.host = dataclasses.replace(env.context.host, sleep=never)
+            helper = asyncio.ensure_future(store_then_stop())
+            await asyncio.wait_for(inbox.loop(env.context.stopping), timeout=10)
+            await helper
+            assert ends == ["handled"]
+            assert inbox.pulls == 2
+            assert [e.scope_seq for e in recorder.seen] == [1]
+
+    asyncio.run(body())
+
+
+def test_a_hint_during_the_refresh_keeps_the_slot_open(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A `wraps` hint that arrives while the inbox's own refresh waits for the hub moves the generation past that
+    refresh: the next pull asks again, the one after it does not."""
+
+    async def body() -> None:
+        world, _spec = held_world()
+        async with rig.env(world) as env:
+            inbox = await ready(env, Recorder())
+            original = pull.wraps.sync_wraps
+
+            async def hinted(run: Any, **kwargs: Any) -> int:
+                stored = await original(run, **kwargs)
+                await wraps_hint(env)
+                return stored
+
+            monkeypatch.setattr(pull.wraps, "sync_wraps", hinted)
+            before = asked(env)
+            await inbox.pull_all()
+            monkeypatch.setattr(pull.wraps, "sync_wraps", original)
+            await inbox.pull_all()
+            assert asked(env) - before == 2
+            await inbox.pull_all()
+            assert asked(env) - before == 2
+
+    asyncio.run(body())
+
+
+def test_the_missing_slots_are_bounded_and_signals_need_an_inbox(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def body() -> None:
+        async with rig.env() as env:
+            inbox = Inbox(env.context, [])
+            monkeypatch.setattr(pull, "MAX_SEEN", 1)
+            inbox._note(("wg", "a", 1), found=False, refreshed=False)  # no refresh in this pull: nothing known
+            assert inbox.missing == {}
+            inbox._note(("wg", "a", 1), found=False, refreshed=True)
+            inbox._note(("wg", "a", 1), found=False, refreshed=True)  # the same slot again: no clearing
+            assert inbox.missing == {("wg", "a", 1): 0}
+            inbox._note(("wg", "b", 1), found=False, refreshed=True)
+            assert inbox.missing == {("wg", "b", 1): 0}
+            inbox._note(("wg", "b", 1), found=True, refreshed=False)
+            assert inbox.missing == {}
+            pull.wraps_hinted(object())  # a daemon without an inbox: nothing waits
+            pull.keys_stored(object())
+            env.context.inbox = inbox
+            pull.wraps_hinted(env.context)
+            assert (inbox.generation, inbox.trigger.is_set()) == (1, False)
+            pull.keys_stored(env.context)
+            assert (inbox.generation, inbox.trigger.is_set()) == (2, True)
 
     asyncio.run(body())
 
