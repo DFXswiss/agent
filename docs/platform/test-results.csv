@@ -139,7 +139,7 @@ realhub/tasks and tickets,2026-12-24T13:47:03Z,179.214,4,fail
 realhub/work logs and workflows,2026-12-24T13:43:07Z,117.546,4,fail
 repository/attacks,2026-12-24T13:34:27Z,22.574,4,pass
 repository/basics,2026-12-24T17:43:56Z,118.686,1,pass
-repository/ci rules,2026-12-24T21:19:23Z,483.812,2,fail
+repository/ci rules,2026-12-24T21:47:25Z,317.464,4,pass
 repository/contracts,2026-12-24T13:43:49Z,694.259,4,fail
 repository/images and migrations,0,0,,
 runner/assignments and catch-up,2026-12-24T13:54:04Z,66.618,4,pass
