@@ -306,6 +306,9 @@ The options before the owner:
   budget, `inbound._hold_voice`), as are the holds after a refusal that keeps the update (`not_found`, another
   `state_conflict`) and after an outcome nobody can tell, not the 5 s of other holds, so up to 20 MiB are not
   downloaded every 5 s: at most 60 hand-overs, each at least 30 s plus the time of a hand-over after the one before.
+  Since 2026-12-24 the 60 passes no longer end such a message: its chat is told that it is kept, and it is handed over
+  again, spaced as before, until it is 23 hours old (ADR-706 §4, `inbound.KEPT_MAX_S`).
+  A download that keeps failing and the 5 answers in a row above still end it sooner.
 - Residual risk, stated: Whisper may write a word for pure silence (measured: 5 s of silence gave "you"); such a
   prompt reaches the orchestrator with the fixed first line that it is an automatic transcript.
 

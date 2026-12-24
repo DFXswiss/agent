@@ -6366,8 +6366,13 @@ end (`03-api.md` §4 and §6); this section is the runner's, the guest's and the
 1. The hub hints the runner (`session.orchestrator`, content-free); the hint wakes the reconcile run (§2.2), and
    `GET /v1/device/state` lists the work as `orchestrators:[{session_id, step:"keys"|"handover"|"revoked"|"restore",
    pairing_id}]` (`keys` only while the session has no live pairing at the hub: every such item gets fresh keys from
-   the guest; `revoked` with the pairing the hub revoked while the session goes on: the runner ends its row, so the
-   relay stops, and asks the guest to end the orchestrator, `POST /v1/sessions/{id}/orchestrator/end`; `restore` with
+   the guest; `revoked` with a pairing of this device the hub revoked, of its newest 200 those whose session runs or
+   has ended, first in the list, and a running session's newest pairing also behind 200 newer ones: while the session
+   runs the runner ends its row, so the relay stops, deletes the state
+   it keeps of it (§17.7) and asks the guest to end the orchestrator, `POST /v1/sessions/{id}/orchestrator/end`; the
+   row and the state of an ended session it deletes at once; while the session is paused or its VM does not run it
+   changes nothing, since the guest has to be told; a pairing without a row here is left out (`work.due`);
+   `restore` with
    the active pairing whose claim this device reported `missing` while it keeps the orchestrator's state (outbox item
    `orchestrator_claim`): the runner puts the kept state into the session's VM, carried out by `moves.restore_ordered`,
    see §17.7).
@@ -6587,7 +6592,8 @@ never restores the state of the claim's time.
 The row never leaves the device.
 **Takeover by the next main session** (the owner's decision of 2026-12-22, ADR-940 §7 amendment): the sweep of
 `orchestrator.work` keeps the `handed_over` row of a main session that ended, and its kept state, for
-`work.TAKEOVER_SECONDS` (24 hours) after the session's `ended_at`; later it is forgotten as before.
+`work.TAKEOVER_SECONDS` (30 days) after the session's `ended_at`; later it is forgotten as before.
+Once the hub lists its pairing as `revoked` (§17.1), the row and the state are deleted at once.
 A hub `restore` for a new main session that has no row here is `moves.adopt`.
 The device takes the parked row over only when its own rows agree: the same task and owner, both main sessions, the old
 one ended within the bound, the state kept for the ordered pairing and that owner, and `work.fit` holds for the new
