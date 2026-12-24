@@ -44,6 +44,8 @@ It weakens no condition of [ADR-1660](1660-merge-requests-merge-grants-and-one-m
   These are the request's origin (a person's request, a merge order, the hub's own paths, `engine.passes`), the workgroup's own kept constraints while `merge_criteria_hub` is on (ADR-1316 D-7, `engine.HubAssessor.criteria`) and the grant, freeze, scope and pin checks of the executor (ADR-1660).
   A stored `merge` therefore means "the pull request's own rules pass and no hub-wide gate is closed", never "a request would be merged".
 - No consumer reads the decision yet: the executor still assesses every request itself right before its write (ADR-1688), auto-merge, the orchestration and the coordinator decide as before.
+- Amendment ([ADR-2363](2363-the-executor-reads-the-stored-decision.md)): while `records_decide` and `e93_agent_db_authority` are on, the decision carries the organization's freeze and the executor passes a request on it instead of an assessment of its own.
+  Grant, scope, pin, origin and the workgroup's kept constraints stay request checks of the executor.
 - The merge executor is untouched: its look after a write (`merged_at`, `queued`, `dequeue`) still reads GitHub.
 - No route of the Agent API is added, and no runner, CLI or guest code changes.
 

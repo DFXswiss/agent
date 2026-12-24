@@ -5,10 +5,12 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 import re
 import threading
 import time
+from collections.abc import Iterator
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, cast
@@ -234,6 +236,39 @@ def test_only_a_newest_review_2_of_the_policy_s_model_counts_and_an_unread_one_h
     assert _state(ops, task).step == "checks"  # the newest Review 2 is of the model: both reviews are clean
 
 
+def test_the_review_2_job_names_the_base_model_of_a_pull_request_whose_task_cannot_start_the_preferred_one(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1882 second amendment of 2026-12-23, through `store.step` on the stored rows: `_facts_of` reads
+    `unstartable_model` only once the head has a Review 1, and the `review_2` job names its model."""
+    calls: list[tuple[str, str, int]] = []
+
+    def unstartable(_connection: Any, repo: str, base: str, _repo_id: Any, number: int) -> str | None:
+        calls.append((repo, base, number))
+        return "model-b"
+
+    monkeypatch.setattr(texts, "review2_model", lambda repo, base: "model-a" if base == "develop" else None)
+    monkeypatch.setattr(store, "unstartable_model", unstartable)
+    now = _now(ops)
+    task, session = _on(ops)
+    repo = _pull(ops, task)
+    _session(ops, session, "idle")
+    _sweep(ops, now)
+    first = _state(ops, task).order
+    assert first is not None
+    assert (first.kind, first.review2) == ("review_1", None)
+    assert calls == []  # no Review 1 of the head: nothing read
+    assert _post(ops, str(first.id), session).status_code == 200
+    _turn(ops, session)  # the session works the job (a delivered job holds until its `working`)
+    _review(ops, repo, 1, "no_defect", comment=501, at=now)
+    _sweep(ops, now + timedelta(minutes=5))
+    ordered = _state(ops, task)
+    assert ordered.order is not None
+    assert (ordered.step, ordered.order.kind, ordered.order.review2) == ("review_2", "review_2", "model-b")
+    assert calls
+    assert all(call == (REPO, "develop", NUMBER) for call in calls)
+
+
 def _state(ops: Ops, task: str) -> machine.State:
     [(value,)] = ops.desk.rows(
         "SELECT driver_state FROM hub.task_mode WHERE task_id = %s AND mode = 'coordinator'", task
@@ -387,7 +422,10 @@ def _reviewed_and_closed(ops: Ops, task: str, session: str, repo: str, now: date
     assert _sweep(ops, now + timedelta(minutes=5)) == 1
     review2 = _state(ops, task).order
     assert review2 is not None
-    assert (review2.kind, review2.comments, review2.labels, review2.report) == ("review_2", (501,), ("ci",), False)
+    records = ops.hub.app.state.hub.config.features.enabled(features.RECORDS_DECIDE)
+    labels = None if records else ("ci",)  # while the record decides no job names the label `ci`, which starts nothing
+    found = (review2.kind, review2.comments, review2.labels, review2.report, review2.records)
+    assert found == ("review_2", (501,), labels, False, records)
     _post(ops, str(review2.id), session)
     _turn(ops, session)
     _review(ops, repo, 2, "no_defect", comment=502, at=now)
@@ -422,6 +460,63 @@ def _reviewed_and_closed(ops: Ops, task: str, session: str, repo: str, now: date
     hub = [step for actor, step in steps if actor == "hub"]
     assert hub == ["observe", "review_1", "review_2", "checks", "closing", "done"]
     assert [step for actor, step in steps if actor == "device"] == ["review_1", "review_2", "closing"]  # delivered
+
+
+@pytest.fixture
+def comments_decide(ops: Ops) -> Iterator[None]:
+    """The hub of the test with the switch `records_decide` off: the review comments decide, as before the one
+    activation (docs/platform/pull-request-records.md); the test hub's own state is on."""
+    state = ops.hub.app.state
+    original = state.hub
+    every = original.config.features
+    switches = features.Switches(every.environment, every.on - {features.RECORDS_DECIDE})
+    state.hub = dataclasses.replace(original, config=dataclasses.replace(original.config, features=switches))
+    yield
+    state.hub = original
+
+
+def _first_job(ops: Ops) -> tuple[str, str, str, datetime, dict[str, Any]]:
+    """A task in the mode whose head got its first job, `review_1`: task, session, repository, time and the job."""
+    now = _now(ops)
+    task, session = _on(ops)
+    repo = _pull(ops, task)
+    _session(ops, session, "working")
+    assert _sweep(ops, now) == 0
+    _session(ops, session, "idle")
+    assert _sweep(ops, now) == 1
+    [job] = _jobs(ops)
+    return task, session, repo, now, job
+
+
+@pytest.mark.usefixtures("comments_decide")
+def test_with_records_off_the_jobs_ask_for_review_comments_as_before(ops: Ops) -> None:
+    """`records_decide` off: the review job asks for the A38 review comment, Review 2 names the label `ci`, and the head
+    closes as before."""
+    task, session, repo, now, job = _first_job(ops)
+    order = cast(machine.Order, _state(ops, task).order)
+    assert (order.kind, order.records) == ("review_1", False)
+    assert '"a38_review": true' in job["text"]
+    assert texts.RECORD_LOOP[-1] not in job["text"]
+    assert "review.verdict rejected" not in job["text"]
+    _post(ops, job["id"], session)
+    _turn(ops, session)
+    _reviewed_and_closed(ops, task, session, repo, now)
+
+
+def test_with_records_on_the_jobs_ask_for_the_review_record(ops: Ops) -> None:
+    """`records_decide` on (the test hub's state, docs/platform/pull-request-records.md, "When the comments end"): the
+    review job asks for the record of `review.verdict` and for no comment, Review 2 names no label, and the head closes
+    on its reviews and checks as before."""
+    task, session, repo, now, job = _first_job(ops)
+    order = cast(machine.Order, _state(ops, task).order)
+    assert (order.kind, order.records) == ("review_1", True)
+    assert texts.RECORD_PART.format(run=1) in job["text"]
+    assert texts.RECORD_LOOP[-1] in job["text"]
+    assert '"a38_review": true' not in job["text"]
+    assert "github.comment" not in job["text"]
+    _post(ops, job["id"], session)
+    _turn(ops, session)
+    _reviewed_and_closed(ops, task, session, repo, now)
 
 
 def _ended(ops: Ops, session: str, state: str, at: datetime) -> None:
@@ -1653,9 +1748,13 @@ def test_the_reader_lists_the_files_of_both_sides_of_a_coordinator_s_conflicting
             return SimpleNamespace(data=answers[path], has_next=False)
 
     raised: list[Exception] = []
+    switched: list[bool] = []
 
-    async def build(_read: Any, name: str, number: int, *, protected: Any, now: Any, triage: bool) -> hubfacts.Built:
+    async def build(
+        _read: Any, name: str, number: int, *, protected: Any, now: Any, triage: bool, **named: Any
+    ) -> hubfacts.Built:
         assert (name, number, triage) == (REPO, NUMBER, True)  # the coordinator's pull request: the triage of 1467 too
+        switched.append(named.get("classes") is True)  # Review 1 of #2294 (D3): the switch from the features
         if raised:
             raise raised.pop()
         return hubfacts.Built(HEAD, "develop", {"checks": "pending"}, hubfacts.Checked(True))
@@ -1679,6 +1778,9 @@ def test_the_reader_lists_the_files_of_both_sides_of_a_coordinator_s_conflicting
     kept = run(switches)
     assert kept["facts"] == {"checks": "pending", "conflict_paths": {"paths": ["src/a.py"], "total": 1}}
     assert asked == list(answers)
+    # ADR-2294: `build_due` takes the switch `finding_classes` from the features, none without them
+    assert features.FINDING_CLASSES in switches.on  # the tests' hub has every feature on
+    assert switched == [False, True]
     with ops.hub.pool.connection() as connection:
         found = store.facts(connection, UUID(task), switches, now)
     assert found is not None
@@ -1688,6 +1790,8 @@ def test_the_reader_lists_the_files_of_both_sides_of_a_coordinator_s_conflicting
         raised.append(error)
         assert run(switches)["failure"] == code
     assert asked == list(answers)
+    run(features.Switches(switches.environment, switches.on - {features.FINDING_CLASSES}))
+    assert switched[-1] is False  # the switch off: the build is asked as before
 
 
 def test_a_due_pull_request_outside_the_reader_s_scope_is_neither_built_nor_kept(
@@ -1734,7 +1838,9 @@ def test_a_due_pull_request_outside_the_reader_s_scope_is_neither_built_nor_kept
         assert [str(item.repo_id) for item in hubfacts.due(connection, now, 1, repos=[UUID(repo)])] == [repo]
     built: list[str] = []
 
-    async def build(_read: Any, name: str, number: int, *, protected: Any, now: Any, triage: bool) -> hubfacts.Built:
+    async def build(
+        _read: Any, name: str, number: int, *, protected: Any, now: Any, triage: bool, **_named: Any
+    ) -> hubfacts.Built:
         built.append(name)
         return hubfacts.Built(HEAD, "develop", {"checks": "pending"}, hubfacts.Checked(True))
 

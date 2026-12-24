@@ -3,12 +3,30 @@
     ["org_id", "uuid"],
     ["frozen", "boolean"],
     ["set_by", "uuid"],
-    ["set_at", "timestamp with time zone"]
+    ["set_at", "timestamp with time zone"],
+    ["revision", "bigint"]
+  ],
+  "defaults": [
+    ["revision", "0"]
   ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
+  "triggers": [
+    ["merge_freeze_revision", "O", ["row", "before", "insert", "update"], "merge_freeze_revision"]
+  ],
   "notes": {
+    "columns": [
+      "the freeze's revision, moved by every change (ADR-2363 point 5, migration 20261223215905_merge_freeze_revision)"
+    ],
+    "defaults": [
+      "ADR-2363 point 5: 0 for every existing row; the previous hub code names its columns"
+    ],
     "writer": [
       "overwritten, never deleted (E-66, migration 20261218170000_merge_requests)"
+    ],
+    "triggers": [
+      "the freeze's revision: one more before every insert and update of the row, so it only moves forward (ADR-2363",
+      "point 5, migration 20261223215905_merge_freeze_revision; 4 = insert, 16 = update); a backup restore keeps the",
+      "exported revision (migration 20261223225500_merge_freeze_revision_restore)"
     ]
   }
 }

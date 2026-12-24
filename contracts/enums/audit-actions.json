@@ -382,6 +382,18 @@
       "group": "github_hook"
     },
     {
+      "action": "github_owner.request",
+      "group": "github_owner"
+    },
+    {
+      "action": "github_owner.confirm",
+      "group": "github_owner"
+    },
+    {
+      "action": "github_owner.end",
+      "group": "github_owner"
+    },
+    {
       "action": "read.device.github_events",
       "group": "read"
     },

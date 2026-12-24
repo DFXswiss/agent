@@ -456,7 +456,7 @@ def test_a_session_on_the_organizations_subscription_is_named_where_the_reader_m
     session, record = _pinned_main(keys)
     hub = keys.hub
     with pytest.MonkeyPatch.context() as patch, hub.pool.connection() as connection:
-        patch.setattr(explain, "shown", lambda *_args: explain.Shown(frozenset({record}), False))
+        patch.setattr(explain, "shown", lambda *_args, **_names: explain.Shown(frozenset({record}), False))
         platform: PlatformState | None = None
         found = explain.decision(connection, UUID(session), UUID(_desk(keys).org), UUID(new_id()), platform)
     assert found is not None

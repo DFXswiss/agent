@@ -92,7 +92,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 
 from agent_cli.a38_errors import GuardError
-from agent_runner.github import app, approval_policy, attribution, ops
+from agent_runner.github import app, approval_policy, attribution, ops, review_once
 from agent_runner.github.a38 import GuardApi, Transient
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.github.merge import GOOD_CONCLUSIONS, HUB_STATUS, checks_of, checks_state, statuses_of
@@ -359,18 +359,26 @@ def current_pull(api: GateApi, repo: str, number: int) -> Any:
 
 
 def reviews_sync(
-    api: GateApi, rule: approval_policy.Rule, repo: str, number: int, current: bool = False
+    api: GateApi,
+    rule: approval_policy.Rule,
+    repo: str,
+    number: int,
+    current: bool = False,
+    *,
+    classes: bool = False,
 ) -> tuple[tuple[str, ...], bool, str | None]:
     """The A38 guard's review rule on the pull request's head and the owner's waiver, as the guard reads them
     (synchronous: in a worker thread), and the head the guard judged (None when it could not read one). With `current`
-    (`a38.inline`) against the current base (`current_pull`), as the gate's own assessment reads it. Any failure of
-    the guard's code is a reason, never a pass; only a transient GitHub failure is raised, so the round tries again."""
+    (`a38.inline`) against the current base (`current_pull`), as the gate's own assessment reads it; `classes` the
+    hub's switch `finding_classes` (`review_once.held`, ADR-2294). Any failure of the guard's code is a reason, never
+    a pass; only a transient GitHub failure is raised, so the round tries again."""
     from agent_cli.a38_guard import collect_comments, fetch_pull, resolve_trusted_guard_config  # noqa: PLC0415
     from agent_cli.a38_review import evaluate_review_gate  # noqa: PLC0415
     from agent_cli.pr_guard_config import one_review_for  # noqa: PLC0415
     from agent_cli.readme_only import pull_markdown_and_guard_docs  # noqa: PLC0415
 
     guard: Any = api  # the guard's helpers name their own client class; `GateApi` answers the same calls
+    named: dict[str, Any] = {"classes": True} if classes else {}  # only named while the switch is on
     try:
         snap = current_pull(api, repo, number) if current else fetch_pull(guard, repo, number)
         trusted = resolve_trusted_guard_config(guard, snap)
@@ -387,6 +395,7 @@ def reviews_sync(
             markdown_only=markdown_only,
             one_review_author=one_review_for(trusted.config, snap.author_login),
             rules_base_sha=snap.base_sha,  # REVIEW.md binds as the judged base holds it, never the older merge base
+            **named,
         )
     except Transient:
         raise
@@ -455,17 +464,21 @@ async def patterns_of(client: GitHubClient, repo: str, covered: str | None = Non
     return attribution.merged(None)
 
 
-def assess_sync(api: GateApi, repo: str, number: int, patterns: str | None) -> tuple[tuple[str, ...], str | None]:
+def assess_sync(
+    api: GateApi, repo: str, number: int, patterns: str | None, *, classes: bool = False
+) -> tuple[tuple[str, ...], str | None]:
     """The A38 guard's own assessment of the pull request (`agent_cli.a38_guard.assess_pull`, read only: `dry_run`,
     nothing written) as the guard would publish it - the author's report, the workflows and policy migrations, the
     attribution scan with `patterns`, the reviews - against the current base (`current_pull`: the guard workflow
     judges against the base GitHub recorded for the head, which stays behind when the base branch moves), and the head
-    it judged (ADR-871 section 7: the gate takes over the guard's judgment before the guard workflows go). Its
+    it judged (ADR-871 section 7: the gate takes over the guard's judgment before the guard workflows go); `classes`
+    the hub's switch `finding_classes`, given to the guard as it is, so the guard reads none of its own. Its
     reasons, none when it passes; any failure of the guard's code is a reason, never a pass; only a transient GitHub
     failure is raised."""
     from agent_cli.a38_guard import ATTRIBUTION_PATTERNS_ENV, assess_pull  # noqa: PLC0415
 
     guard: Any = api
+    named: dict[str, Any] = {"classes": True} if classes else {}  # only named while the switch is on
     with _PATTERNS_LOCK:
         before = os.environ.get(ATTRIBUTION_PATTERNS_ENV)
         os.environ[ATTRIBUTION_PATTERNS_ENV] = patterns or ""
@@ -473,7 +486,15 @@ def assess_sync(api: GateApi, repo: str, number: int, patterns: str | None) -> t
             current = current_pull(api, repo, number)
             # the runtime revision only fills the links of the guard's comment, which the gate never posts; without
             # one the guard refuses every assessment outside its own Git worktree (`resolve_runtime_revision`)
-            found = assess_pull(guard, repo, number, dry_run=True, pull=current, runtime_revision=current.base_sha)
+            found = assess_pull(
+                guard,
+                repo,
+                number,
+                dry_run=True,
+                pull=current,
+                runtime_revision=current.base_sha,
+                **named,
+            )
         except Transient:
             raise
         except Exception as error:  # fail closed, as `reviews_sync`
@@ -550,15 +571,16 @@ async def _open_numbers(client: GitHubClient, path: str) -> dict[int, str]:
 
 
 async def _assessed(
-    client: GitHubClient, repo: str, number: int, head_sha: str, covered: str | None
+    client: GitHubClient, repo: str, number: int, head_sha: str, covered: str | None, *, classes: bool = False
 ) -> tuple[str, ...]:
     """The gate's own A38 assessment of the head (`assess_sync`) with its attribution patterns (`patterns_of`): its
     reasons, with the reason of an unverifiable pattern source added (the trusted patterns alone never pass then).
     `HeadMoved` when the guard judged another head."""
     patterns = await patterns_of(client, repo, covered)
     api = GateApi(client, asyncio.get_running_loop())
+    named = {"classes": True} if classes else {}
     try:
-        a38, assessed = await asyncio.to_thread(assess_sync, api, repo, number, patterns.value)
+        a38, assessed = await asyncio.to_thread(assess_sync, api, repo, number, patterns.value, **named)
     except Transient as transient:
         raise transient.error from None
     if assessed is not None and assessed != head_sha:
@@ -579,9 +601,12 @@ async def read_facts(
     guard_removed: bool = False,
     accounts: frozenset[str] = frozenset(),
     covered: str | None = None,
+    classes: bool = False,
 ) -> Facts:
     """The facts of pull request `number` (module docstring, "What it judges"); `covered`: the policy's
-    acknowledgement of an unreadable organization variable (`patterns_of`)."""
+    acknowledgement of an unreadable organization variable (`patterns_of`); `classes`: the hub's switch
+    `finding_classes` the guard's code reads the review comments with (`review_once.held`, ADR-2294)."""
+    named = {"classes": True} if classes else {}
     data = ops.obj((await client.request("GET", f"/repos/{repo}/pulls/{number}")).data)
     head, base = ops.obj(data.get("head")), ops.obj(data.get("base"))
     head_sha = ops.text(head.get("sha"), ops.SHA_RE)
@@ -628,12 +653,12 @@ async def read_facts(
         ci_changed = await changes_ci(client, repo, number)
         api = GateApi(client, asyncio.get_running_loop())
         try:
-            reasons, waiver, judged = await asyncio.to_thread(reviews_sync, api, rule, repo, number, inline)
+            reasons, waiver, judged = await asyncio.to_thread(reviews_sync, api, rule, repo, number, inline, **named)
         except Transient as transient:
             raise transient.error from None
         if judged is not None and judged != head_sha:
             raise HeadMoved
-    a38 = await _assessed(client, repo, number, head_sha, covered) if inline else ()
+    a38 = await _assessed(client, repo, number, head_sha, covered, **named) if inline else ()
     # every later read (files, reviews) names the pull request, not the commit: the facts belong to `head_sha` only
     # while it is still the head after all of them
     again = ops.obj((await client.request("GET", f"/repos/{repo}/pulls/{number}")).data)
@@ -847,9 +872,12 @@ async def judge(
     *,
     repo: str,
     number: int,
+    classes: bool = False,
 ) -> Decision:
-    """Read, judge, release held runs and publish for one pull request."""
+    """Read, judge, release held runs and publish for one pull request; `classes` the hub's switch `finding_classes`
+    (`review_once.held`)."""
     inline, removed = policy.a38_for(repo)
+    named: dict[str, Any] = {"classes": True} if classes else {}  # only named while the switch is on
     facts = await read_facts(
         client,
         rule,
@@ -860,6 +888,7 @@ async def judge(
         guard_removed=removed,
         accounts=policy.a38_accounts,
         covered=policy.a38_org_covered,
+        **named,
     )
     _keep(gate.heads, (repo.lower(), facts.head_sha), number)
     _keep(gate.judged, (repo.lower(), number), (facts.head_sha, gate.clock()))
@@ -1012,9 +1041,11 @@ async def judge_repo(
     if sweep:
         targets |= await _swept(client, gate, repo)
     judged = 0
+    # the hub's switch `finding_classes` of the newest device state (ADR-2294); off, the calls are those of before
+    switch = {"classes": True} if review_once.held() else {}
     for number in sorted(targets):
         try:
-            decision = await judge(client, gate, policy, rule, repo=repo, number=number)
+            decision = await judge(client, gate, policy, rule, repo=repo, number=number, **switch)
         except HeadMoved:
             _line(context, f"head_moved repo={repo} number={number}")
             gate.wanted.add((repo, number, None))  # the next round judges the new head on consistent facts

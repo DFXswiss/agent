@@ -14,6 +14,11 @@ What stays here is the runner's own check of such an order (ADR-090 section 3): 
 the organizations for which a subscription may serve the session -
 
 - every session: its own organization;
+- besides, for **every session of an admin's private organization** while the hub's desired state names the switch
+  `admin_private_accesses` on (`subscriptions.admin_private` true, ADR-1907; `private_served`): every organization of
+  the verified logs this device acts in where the owner is an active **admin** (`admin_orgs`, the private organization
+  as `orgs.book.private_refusal` tests it). With the switch off, or towards an older hub, nothing is added. The central
+  relay asks the same function for the sessions it serves (`relay.resolver.ExecutorResolver`);
 - besides, for a **main session** (depth 0) whose effective rights profile is the built-in `orchestrator` (by the
   name the hub sends, `profiles.state.effective`; ADR-912 section 4) in **the private organization of its owner** in
   the verified log
@@ -26,7 +31,8 @@ the hub's list must release it for one of them, and the sealed use must allow th
 never rank or pick among the organizations.
 
 - **Billing** stays the task's (KOR-31, ADR-320 section 1): usage is booked on the private organization and its credit
-  rules hold the session as before (`billing.pause.charged`: every session of a platform device).
+  rules hold the session as before (`billing.pause.charged`: every session of a platform device). The same holds for a
+  session of an admin's private organization (ADR-1907).
 
 **What the hub decides** (00-overview.md B2, stated): which session is the hosted orchestrator comes from the profile
 the hub lists - no verified record of this device marks the task. Everything else comes from this device's verified
@@ -40,15 +46,18 @@ withholds the writing file tools of that name and the relay its writes.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 from psycopg import AsyncConnection
 
 from agent_runner.orgs.book import ATTRIBUTE as BOOK
-from agent_runner.orgs.book import OrgBook, book_for, private_refusal, user_member
+from agent_runner.orgs.book import OrgBook, admin_member, book_for, private_refusal, user_member
 from agent_runner.orgs.db import session as store_session
 from agent_runner.profiles import state as profiles
 
+ADMIN_PRIVATE = "admin_private"
+"""The field of the hub's switch `admin_private_accesses` in `subscriptions` of the desired state (ADR-1907)."""
 ORCHESTRATOR = "orchestrator"
 """The name of the built-in profile of the hosted orchestrator's task (`agent_hub.profiles.model.ORCHESTRATOR`)."""
 
@@ -77,12 +86,62 @@ async def _orchestrator(context: Any, session_id: str, parent_id: str | None) ->
         return await orchestrator_profile(conn, session_id, parent_id)
 
 
-async def served_for(
-    context: Any, *, session_id: str, parent_id: str | None, depth: int, org_id: str, owner_id: str | None
+def admin_private_on(desired: Mapping[str, Any] | None) -> bool:
+    """The hub of this desired state has the switch `admin_private_accesses` on (`subscriptions.admin_private`
+    true, ADR-1907); an older hub (no field) and any value that is not true count as off."""
+    section = None if desired is None else desired.get("subscriptions")
+    return isinstance(section, Mapping) and section.get(ADMIN_PRIVATE) is True
+
+
+def admin_orgs(book: OrgBook, org_id: str, owner_id: str | None) -> frozenset[str]:
+    """**The runner's one rule of an admin's private organization** (ADR-1907; the hub's is
+    `agent_hub.subscriptions.shared.admin_orgs`): when `org_id` is the private organization of `owner_id` in the
+    verified log this device acts in (`orgs.book.private_refusal`: private, the owner its only active user member),
+    every other organization of the verified logs this device acts in where the owner is an active admin
+    (`orgs.book.admin_member`); else none. From this device's verified logs only - never the hub's word - so a hub
+    that named another organization moves no session that is not of such an admin."""
+    if owner_id is None or private_refusal(book, org_id, owner_id) is not None:
+        return frozenset()
+    return frozenset(org for org in book.acting_orgs() if org != org_id and admin_member(book, org, owner_id))
+
+
+def _desired(context: Any) -> Mapping[str, Any] | None:
+    """The newest desired state of the daemon (`model.gateways.running_service`), None without one."""
+    from agent_runner.model.gateways import running_service  # noqa: PLC0415 - gateways imports this module
+
+    service = running_service(context)
+    return None if service is None else service.env.desired
+
+
+def private_served(
+    context: Any, org_id: str, owner_id: str | None, desired: Mapping[str, Any] | None = None
 ) -> frozenset[str]:
-    """The organizations a subscription may serve the session for (module docstring): its own, and for the hosted
-    orchestrator's main session those its owner is an active user member of."""
-    own = frozenset({org_id})
+    """`admin_orgs` while the hub's desired state (`desired`, else the daemon's newest) has the switch on
+    (`admin_private_on`), else none: the organizations a session of `org_id` may be served for besides its own, for
+    the relay of a central executor (`relay.resolver.ExecutorResolver`) and `served_for`."""
+    if context is None or owner_id is None:
+        return frozenset()
+    if not admin_private_on(desired if desired is not None else _desired(context)):
+        return frozenset()
+    book = _book(context)
+    return frozenset() if book is None else admin_orgs(book, org_id, owner_id)
+
+
+async def served_for(
+    context: Any,
+    *,
+    session_id: str,
+    parent_id: str | None,
+    depth: int,
+    org_id: str,
+    owner_id: str | None,
+    desired: Mapping[str, Any] | None = None,
+) -> frozenset[str]:
+    """The organizations a subscription may serve the session for (module docstring): its own, for a session of an
+    admin's private organization while the hub's switch is on those its owner is an active admin of
+    (`private_served`, by `desired` or the daemon's newest desired state), and for the hosted orchestrator's main
+    session those its owner is an active user member of."""
+    own = frozenset({org_id}) | private_served(context, org_id, owner_id, desired)
     if depth != 0 or owner_id is None or context is None:
         return own
     book = _book(context)
@@ -102,6 +161,7 @@ async def of_desired(env: Any, desired: Any) -> frozenset[str]:
         depth=desired.depth,
         org_id=desired.org_id,
         owner_id=desired.owner_id,
+        desired=getattr(env, "desired", None),
     )
 
 

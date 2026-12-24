@@ -35,6 +35,11 @@ export const workManagementOn = (state: StoreState): boolean => featureOn(state.
 /** `hidden` of a navigation entry of work management: hidden while the hub has it switched off. */
 export const workManagementOff = (state: StoreState): boolean => !workManagementOn(state);
 
+/** An admin's private organization uses the accesses of the organizations its owner is an active admin of (ADR-1907):
+ *  on, the choice of the organizations a subscription is shared with says that a release to an organization also
+ *  serves the private organization of each of its admins (`AdminPrivateNote`). */
+export const ADMIN_PRIVATE_ACCESSES = 'admin_private_accesses';
+
 /** The token use per hour of a whole workspace on "My subscriptions" (ADR-896 section 8): on, the bar chart "Token use
  *  per hour" reads `GET /v1/orgs/{org}/usage/hours` of the active organization (`TokenUseChart`). */
 export const WORKSPACE_USAGE = 'workspace_usage';
@@ -205,6 +210,17 @@ export const PULL_RECORDS = 'pull_records';
 
 /** Whether this hub has the records of a pull request switched on. */
 export const pullRecordsOn = (state: StoreState): boolean => featureOn(state.config.config, PULL_RECORDS);
+
+/** The records of the pull requests outside the core repositories (docs/platform/pull-request-records.md, "Order of the
+ *  work", last step): with `pull_records` on as well, the page of such a pull request shows its head, its counts, its
+ *  records and their findings from `GET …/pulls/{owner}/{name}/{number}/records`, whose first page carries the pull
+ *  request's row (`pull`). Off, the page of such a pull request is as before. */
+export const PULL_RECORDS_ALL_REPOSITORIES = 'pull_records_all_repositories';
+
+/** Whether this hub has the records of the pull requests outside the core repositories switched on: only together with
+ *  `pull_records`, as the hub takes them. */
+export const pullRecordsAllOn = (state: StoreState): boolean =>
+  pullRecordsOn(state) && featureOn(state.config.config, PULL_RECORDS_ALL_REPOSITORIES);
 
 /** The to-do list of a task (docs/platform/pull-request-records.md, "The to-do list of a task"): on, the tab "Details"
  *  of a task shows its to-dos with add, done and drop by the person's rights, and the page of a pull request shows the
