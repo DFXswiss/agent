@@ -6,7 +6,9 @@
 # test.yml --ref <branch>`, or Actions -> test -> Run workflow. No pull request event, no label (also not the label
 # `CI`), no ready for review, no Review 1 comment and no push starts it, and none of them starts a gate job either. A
 # manual run always runs the whole suite with its coverage gate. An ordered run of all heavy suites on develop calls
-# this one (heavy-results.yml, ADR-2559); what a pull request runs says images/harness/RULES.md.
+# this one (heavy-results.yml, ADR-2559); what a pull request runs says
+# "What a pull request tests and measures":
+# https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures
 name: test
 
 on:

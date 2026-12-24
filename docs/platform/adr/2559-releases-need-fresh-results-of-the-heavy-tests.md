@@ -7,14 +7,14 @@ It amends [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-ligh
 It amends [ADR-1929](1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md): `DFXswiss/agent` never gets the controller entry that starts heavy checks by itself.
 It amends [ADR-2111](2111-dispatched-runs-report-a-commit-status.md): the release suites and their statuses on the release pull request are gone, and a dispatched run posts the status `heavy results check`.
 Its points 4 to 9 are amended by [ADR-2663](2663-one-row-per-heavy-test-run.md): the result file holds one row per heavy test run, no longer one per test.
-Changed by the [amendment of 2026-12-24](#amendment-of-2026-12-24-the-working-rule-stands-in-one-place): the working rule stands in [`images/harness/RULES.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures) alone, and the sentences of this decision that restated or contradicted it are replaced.
+Changed by the [amendment of 2026-12-24](#amendment-of-2026-12-24-the-working-rule-stands-in-one-place): the working rule stands in ["What a pull request tests and measures"](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures) alone, and the sentences of this decision that restated or contradicted it are replaced.
 
 - [KONZEPT](../KONZEPT.md): [E-54](../KONZEPT.md#e-54), [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no
 - Summary: No heavy suite starts by itself, and no release needs one on its head.
   The results of the heavy tests stand in `docs/platform/test-results.csv`; the heavy results check only reads that file and starts no test.
   Into `main` the release gate makes the check by itself; before `staging` a person may start it, and no merge waits for it.
-  What a pull request tests and measures and what the release into `main` needs says [`images/harness/RULES.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures) alone.
+  What a pull request tests and measures and what the release into `main` needs says ["What a pull request tests and measures"](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures) alone.
   Point 14 names the gap that remains until the merge.
 
 (Numbered after its pull request, `adr/README.md`.)
@@ -159,7 +159,7 @@ Changed by the [amendment of 2026-12-24](#amendment-of-2026-12-24-the-working-ru
 The owner's rule, in the owner's words: «ein feature pr nach develop muss immer alles abdecken was er anfasst, also zu allen endpoints die er mit seinem pr berührt müssen messzeiten aktualisiert werden und die tests laufen gelassen und aktualisiert werden.
 staging to main verlangt dass alle tests und endpoints innert der letzten 72h erneuert gemessen und dokumentiert wurden»
 
-What a pull request tests and measures, what it touches, how the runs go and what the release into `main` needs is defined in [`images/harness/RULES.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures) alone.
+What a pull request tests and measures, what it touches, how the runs go and what the release into `main` needs is defined in ["What a pull request tests and measures"](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures) alone.
 This decision keeps what was decided for this repository and why:
 
 1. A pull request answers for what it touches, and the release `staging` -> `main` for every row of both lists.

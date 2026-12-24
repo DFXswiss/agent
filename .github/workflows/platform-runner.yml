@@ -10,7 +10,9 @@
 # workflow run platform-runner.yml --ref <branch>`, or Actions -> platform-runner -> Run workflow. No pull request
 # event, no label (also not the label `ci`), no ready for review, no Review 1 comment and no push starts it, and none of
 # them starts a gate job either. An ordered run of all heavy suites on develop calls this one (heavy-results.yml,
-# ADR-2559); what a pull request runs says images/harness/RULES.md.
+# ADR-2559); what a pull request runs says
+# "What a pull request tests and measures":
+# https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures
 # No job waits for a build job: each shard builds the OPAQUE binding (native/opaque) itself from a cached wheel.
 #
 # A manual run is no pull request event, so `plan` (scripts/ci_plan.py over scripts/affected_tests.py) selects

@@ -22,7 +22,7 @@
 # waiting or in progress is `pending` ("running (attempt N)"), a newest run that succeeded with every job of its
 # latest attempt succeeded is `success`, anything else (failure, cancelled, timed out, skipped, a job that did not
 # succeed) is `failure` ("failed: <conclusion>; start a new run by hand"). The item `heavy results` is `success` when
-# every heavy test has a fresh pass (images/harness/RULES.md) at the moment of judging, `failure` with the counts
+# every heavy test has a fresh pass at the moment of judging, `failure` with the counts
 # and the first tests when one failed, is missing, is too old, was skipped or lies in the future, and `pending` when
 # the head could not be read. A record kind without any entry is `pending` ("not recorded yet"), one that passes the
 # record rule below is `success`, a `fail` or a blocked entry is `failure` with its fixed reason. The overall `release
@@ -54,7 +54,9 @@
 #
 # It starts nothing, and no other workflow, no schedule and no controller starts a heavy suite either (ADR-2559). The
 # gate only reads docs/platform/test-results.csv, at exactly the head, so no heavy suite runs on a staging head; what
-# the release needs of that file says images/harness/RULES.md. The
+# the release needs of that file says "What a pull request tests and measures":
+# https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures
+# The
 # item `heavy results` comes from scripts/heavy_results_check.py `--commit <head>`, which fetches the files of the head
 # as data and runs nothing of them, and which finds each heavy test in the source of the head, so a test without a
 # result holds the release. The script itself is checked out from the commit of this workflow file
