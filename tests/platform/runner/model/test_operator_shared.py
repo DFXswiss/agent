@@ -693,6 +693,26 @@ def test_a_waiting_subagent_without_a_daemon_context_keeps_what_it_holds() -> No
     assert found == gateways.KEEP
 
 
+@pytest.mark.parametrize("kind", ["api_key", "subscription"])
+def test_a_renewal_without_an_order_or_a_daemon_context_follows_the_stored_kind(
+    monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """`gateways._installed_kind` without a daemon context: no stamp and no row can be read, so the stored kind
+    decides (`_held_session` keeps the session as it is), and `target` without an order renews the session itself
+    through its owner's path (`owner_target`), for an API key and for a subscription alike."""
+    session = SimpleNamespace(id=SID, org_id=ORG, owner_id=ALICE, model_access=kind, depth=1, vm_id=None)
+    env = SimpleNamespace(context=None, desired=None, log=lambda _text: None)
+    owner = (access.Stamp(kind, ALICE), None)
+
+    async def owner_target(_env: Any, renewed: Any, _wanted: Any) -> Any:
+        assert renewed is session
+        return owner
+
+    monkeypatch.setattr(gateways, "owner_target", owner_target)
+    assert asyncio.run(gateways._installed_kind(cast(Any, env), cast(Any, session))) == kind
+    assert asyncio.run(gateways.target(cast(Any, env), cast(Any, session), (None, None))) == owner
+
+
 RESTARTED = [
     ("waiting", "entry", gateways.ENDED),
     ("waiting", "unknown", gateways.HOLDER_UNKNOWN),
@@ -812,6 +832,39 @@ def test_an_unknown_holder_on_a_device_without_a_pool_or_identity_takes_the_owne
         monkeypatch.setattr(gateways, "owner_target", owner_target)
         assert await gateways.target(cast(Any, senv), cast(Any, session), (None, None)) == owner
         assert operator.pool_for(context) is None
+
+    run(store_dsn, body)
+
+
+UNKNOWN_HOLDING = [
+    ("api_key", None, None, True),
+    ("api_key", "api_key", "api_key", False),
+    ("subscription", "owner", None, True),
+    ("subscription", "owner", "platform", True),
+    ("platform", "owner", "platform", False),
+]
+"""`(stored kind, holder kept on the row, its kept kind, withdrawn)` of
+`test_a_reprovisioning_withdraws_only_a_holder_or_kind_a_renewal_cannot_deliver_again`; the holder `api_key` stands
+for the owner on that kind."""
+
+
+@pytest.mark.parametrize(("stored", "holder", "kind", "withdrawn"), UNKNOWN_HOLDING)
+def test_a_reprovisioning_withdraws_only_a_holder_or_kind_a_renewal_cannot_deliver_again(
+    store_dsn: str, stored: str, holder: str | None, kind: str | None, withdrawn: bool
+) -> None:
+    """`gateways._unknown_holding`, which `reprovision`'s `_not_now` asks, over the real store after a restart (no
+    stamp): a holder not known, a known holder whose kind is not known, or one on DFX access while the session's stored
+    kind is another is withdrawn (`holder_unknown`), since a renewal without an order keeps it and never delivers it
+    again (`_held_session`); a known holder with its kind, and a session on DFX access, are deferred to the next
+    renewal."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        senv = SimpleNamespace(context=env.context)
+        kept = None if holder is None else "owner:" + ALICE
+        await holding(env, kept)
+        await access.keep_held(senv, SID, kept, kind)
+        session = SimpleNamespace(id=SID, org_id=ORG, owner_id=ALICE, model_access=stored, depth=0, vm_id=None)
+        assert await gateways._unknown_holding(cast(Any, senv), cast(Any, session)) is withdrawn
 
     run(store_dsn, body)
 
