@@ -45,8 +45,8 @@ hub/contexts: pull request watch,0,0,,
 hub/coordinator,0,0,,
 hub/core,0,0,,
 hub/credentials,0,0,,
-hub/credentials: device login occupancy,0,0,,
-hub/credentials: own login occupancy,0,0,,
+hub/credentials: device login occupancy,2026-12-24T20:47:36Z,180.399,4,pass
+hub/credentials: own login occupancy,2026-12-24T20:52:10Z,181.125,4,pass
 hub/credentials: program login,0,0,,
 hub/crypto and db,0,0,,
 hub/dates and events,0,0,,
@@ -139,7 +139,7 @@ realhub/tasks and tickets,0,0,,
 realhub/work logs and workflows,0,0,,
 repository/attacks,0,0,,
 repository/basics,2026-12-24T17:43:56Z,118.686,1,pass
-repository/ci rules,2026-12-24T18:29:03Z,246.090,4,fail
+repository/ci rules,2026-12-24T21:02:59Z,299.051,4,fail
 repository/contracts,0,0,,
 repository/images and migrations,0,0,,
 runner/assignments and catch-up,0,0,,
