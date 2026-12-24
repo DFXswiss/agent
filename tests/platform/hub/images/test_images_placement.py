@@ -800,8 +800,7 @@ PAUSED = (
 DECERTIFIED = "UPDATE hub.device SET state = 'decertified' WHERE id = %s RETURNING id"
 """A device that is no longer active (`load.ASSIGNED`: `d.state = 'active'`)."""
 UNASSIGNED = (
-    "UPDATE hub.wg_device SET unassigned_seq = assigned_seq + 1 WHERE wg_id = %s AND device_id = %s"
-    " RETURNING device_id"
+    "UPDATE hub.wg_device SET unassigned_seq = assigned_seq + 1 WHERE wg_id = %s AND device_id = %s RETURNING device_id"
 )
 """A device unassigned from the workgroup (`load.current_sql`: `a.unassigned_seq IS NULL`)."""
 DISCONNECTED = "UPDATE hub.device_presence SET disconnected_at = %s WHERE device_id = %s RETURNING device_id"
@@ -826,9 +825,9 @@ def test_a_device_closed_between_plan_and_lock_takes_no_build(
     placing: Placing, monkeypatch: pytest.MonkeyPatch, how: str
 ) -> None:
     """The plan names both devices; a device paused by an operator, no longer active, unassigned from the workgroup or
-    disconnected between the plan and the lock - another connection, committed - is left out after the lock (`load.current` in `ranked_device` with `found`), as a
-    read of the candidates now would leave it out: the build goes to the other device, and once both are closed the
-    next build waits, marked tried."""
+    disconnected between the plan and the lock - another connection, committed - is left out after the lock
+    (`load.current` in `ranked_device` with `found`), as a read of the candidates now would leave it out: the build
+    goes to the other device, and once both are closed the next build waits, marked tried."""
     first, second = placing.devices
     build_id = _row(placing, store.WAITING, cpus=4)
     ran = _between_plan_and_lock(monkeypatch, lambda: _closed(placing, first, how))
