@@ -847,7 +847,12 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
   Repositories of further installations of the same account (several organizations of one GitHub account) are a later step: the hub reads with one installation today.
 - The read: at the end of each pass of the reader `pulls.read`, the hub reads at most five due rows, the oldest read first (`agent_hub.records.outside_read`, one GraphQL query each).
   A row is due while it is open or not read yet, or got a new head since its last read, and its last read is older than a minute.
-  A read that finds the row's repository outside the installation's reach, or listed by the organization, keeps the mark `{"unreached": true}` as the row's facts, and the row is due again only with a new head (#2549), so it is not read every minute.
+  A row in a repository the installation does not reach, or one the organization lists, is not read: its state becomes `out_of_scope`, and it is due again only at a new head.
+  Ready of a pull request of another organization than the installation's, or in a repository the installation does not reach, stays `not_coordinated`.
+  The read budget (#2549): each read names the time of the next one (`read_due_at`), a minute while the row is busy and half an hour otherwise.
+  A row is busy while a Ready or a start of its light checks waits, or while its head, its review records or the facts the hub read changed within the last half hour.
+  A change after the last read (a new head, a review record, a Ready or a start of the light checks marked on it) makes the row due a minute after that read, however long its quiet time is.
+  The hub reads at most 360 pull requests outside the core repositories in any hour (`outside_read.HOUR_MAX`), whatever their number, the oldest read first.
   The read takes the reader's own client role and shares the reader's one rate guard of the installation, so a hold of either holds both and the reader's state names it (#2549).
   The read keeps on the row the state, the node ID, the head GitHub names, the draft state, the state of the checks of that head, whether GitHub can merge it, whether the trusted `.github/pr-guard.json` lets the A38 guard set Ready, and a person's draft hold (migration `20261224101011_pull_record_pull_hub`).
   The read keeps no title, text, comment or file content, and it reads nothing sealed.
@@ -862,6 +867,11 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
   It writes only Ready and the way back to draft, with the node ID of the hub's own read, and refuses every other write.
   The same registration lets the hub's own Ready of the core repositories write (`agent_hub.prflow.ready`), which no writer reached before; it is behind the same switch.
   While the switch `hub_pr_live` is on, the start registers nothing, since `prflow.live` would then hand every other write of the organization to this writer, which refuses it.
+  Which switches register it is a predicate of the caller (`register`, keyword `wanted`); the hub's start passes none today, which means `pull_records_outside_hub` as above, so nothing changes.
+  A later pull request inside the core repositories (the hub's own merge, #2550, switch `hub_self_merge`) passes its own predicate; the other conditions hold for every predicate.
+- The writer's outcomes (#2549): a Ready whose fresh read names the pull request out of draft already is `stale` at once, with no write, since someone else marked it ready.
+  A Ready GitHub answered without the head it marked is `unconfirmed`: the first read that started after it turns it into `compare`, and the writer decides it once from that read, as `prflow.ready` compares such an answer with the reader's head.
+  The decided head out of draft is `done`, a draft is `unwritten`, and a newer head out of draft is put back to draft at once only when the hub's own App took it out of draft last (`reverted`); one a person or another app took out of draft is `stale`, since the hub never undoes someone else's Ready.
 - The light checks (#2549): a Review 1 record without a merge blocker at the row's head marks the row in the record's transaction, once per head (`agent_hub.records.outside_light`, migration `20261224111500_pull_record_pull_light`).
   The job `records.outside_light` then dispatches each workflow of `lifecycle.light_workflows` of the trusted `.github/pr-guard.json` on the head branch with the inputs `head` and `pr`, through the role `coordinator` and its operation `actions.dispatch`, at most once per head.
   It waits for a read of that head not older than three minutes and for the provider of the row's organization; it records `stale`, `expired`, `no_branch` (a fork's branch), `no_light_workflows` or `platform_ci` without a dispatch, and GitHub's refusal as `refused:<code>`.

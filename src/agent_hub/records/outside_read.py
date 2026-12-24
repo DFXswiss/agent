@@ -6,9 +6,17 @@ hub acts outside the core repositories"; migration `20261224101011_pull_record_p
 The reader `pulls.read` calls `read_due` at the end of each of its passes, on its event loop and with its client sharing
 the reader's one rate guard of the installation (`agent_hub.pulls.reader.Reader._outside`), as it
 builds the facts of auto-merge (`agent_hub.pulls.reader`); no device and no request reads GitHub for it (KONZEPT E-88,
-E-93). A pass reads at most `PER_PASS` rows of `hub.pull_record_pull` of the organization whose installation the hub
-reads with (`github_access.Scope.org_id`) that are open or not read yet (or got a new head after the last read) and
-whose last read is older than `READ_SECONDS`, the oldest read first (`DUE`, partial index `pull_record_pull_due`).
+E-93). A pass reads at most `PER_PASS` due rows of `hub.pull_record_pull` of the organization whose installation the
+hub reads with (`github_access.Scope.org_id`), the oldest read first (`DUE`), and never more than `HOUR_MAX` rows in any
+hour (`Budget`, the bound of H-97 in docs/platform/github-request-inventory/hub.md).
+
+The read budget (#2549): a row is due when it is open or not read yet and the time its last read named
+(`read_due_at`) has come (partial index `pull_record_pull_due`), or when it changed after its last read - a new head, a
+review record, a Ready or a start of the light checks marked on it, or the writer's outcome (`updated_at > read_at` or
+`head_at > read_at`, partial index `pull_record_pull_changed`) - and that read is older than `READ_SECONDS`. Each read
+names the next one: `READ_SECONDS` while the row is busy - a Ready or a start of the light checks waits for it, or its
+head, its records or the facts the hub read changed within `RECENT_SECONDS` -, else `QUIET_SECONDS` (`WRITE`). So an
+open pull request nobody works on is read twice an hour, not sixty times.
 
 Each row is read with one GraphQL query (`QUERY`) through the reader's client bound to what the installation reaches
 (`github_access.client_for` with `outside`, `Scope.reaches`): only a repository the installation reaches and the
@@ -18,15 +26,20 @@ organization does not list; the provider refuses any other one in any case. The 
 sets `lifecycle.auto_ready` (null when it does not read), a person's draft hold (`draft_hold.ready_hold` of the
 newest `EVENTS_MAX` draft events; a timeline with more does not read), the head branch when it is one of the
 repository itself (null for a fork's) and the paths of the trusted file's `lifecycle.light_workflows` (at most
-`LIGHT_MAX`), which the hub's start of the light checks dispatches (`agent_hub.records.outside_light`). A repository
-outside the installation or one the organization lists writes the row's read time with the facts `UNREACHED`, which end
-its due state until a new head is registered; a refusal of GitHub other than a rate limit and an answer without the
-pull request write the read time with no facts, so such a row never holds the others up. A rate
-limit ends the pass as the reader's own reads do (`GitHubAppError` with `throttled` or `rate_limited`), and the row
-stays due.
+`LIGHT_MAX`), which the hub's start of the light checks dispatches (`agent_hub.records.outside_light`). A refusal of
+GitHub other than a rate limit and an answer without the pull request write the row's read time with no facts, so such
+a row never holds the others up. A repository outside the installation and one the organization lists are not read:
+the row's state becomes `OUT_OF_SCOPE` with no facts, which `DUE` no longer takes until the row changes (a new head), so
+such a row is not picked up every `READ_SECONDS`. A rate limit ends the pass as the reader's own reads do
+(`GitHubAppError` with `throttled` or `rate_limited`), and the row stays due.
+
+A Ready the writer carried out without GitHub naming the head it marked (`outside_write`, outcome `UNCONFIRMED`) is
+compared once on the first read that started after that outcome: `WRITE` turns it into `COMPARE` with the facts of
+that read, and the writer decides it from them, as `prflow.ready` does with the reader's head.
 
 One statement per row besides `DUE`: `WRITE` (the row by its primary key), each in a transaction of its own after the
-call, so no call holds a row. A change of `read_at` alone keeps no version of the row (its history trigger).
+call, so no call holds a row. A change of `read_at` or `read_due_at` alone keeps no version of the row (its history
+trigger).
 """
 
 from __future__ import annotations
@@ -34,8 +47,9 @@ from __future__ import annotations
 import json
 import logging
 import re
+from collections import deque
 from collections.abc import Mapping
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any, LiteralString
 from uuid import UUID
 
@@ -50,11 +64,23 @@ from agent_hub.records import outside
 
 LOG = logging.getLogger("agent_hub.records")
 READ_SECONDS = 60.0
-"""How often the hub reads one open pull request outside the core repositories (the reader's reconciliation period)."""
+"""How often the hub reads a busy pull request outside the core repositories (module docstring, "The read budget"), and
+the shortest time between two reads of one row."""
+QUIET_SECONDS = 1800.0
+"""How often the hub reads an open pull request outside the core repositories that is not busy."""
+RECENT_SECONDS = 1800.0
+"""How long a change of the head, the records or the facts keeps a row busy."""
 PER_PASS = 5
 """The most pull requests outside the core repositories one pass of the reader reads (`DUE`)."""
+HOUR_MAX = 360
+"""The most reads of H-97 in any hour of this process (`Budget`): a sixth of a minute's reads of `PER_PASS` per pass
+of the reader, whatever the number of rows; a row that does not fit waits for the next hour's room, the oldest read
+first."""
 EVENTS_MAX = 30
 """The most draft events the read takes; a timeline with more does not read (`facts_unavailable` for Ready)."""
+OUT_OF_SCOPE = "out_of_scope"
+"""The state of a row the hub does not read here (module docstring): its repository is outside the installation or
+listed by the organization. `DUE` takes it again only at a new head."""
 HOLDING = frozenset({"throttled", "rate_limited"})
 """The refusals that end the reader's pass (`agent_hub.pulls.reader.HOLDING`)."""
 QUERY = (
@@ -72,23 +98,60 @@ QUERY = (
 """The one read of a pull request outside the core repositories (module docstring); `rateLimit` as every query of the
 reader asks it (ADR-1137 section 3). Only a person's (`User`) draft event can hold, so the ID of no other actor is
 asked."""
-UNREACHED: dict[str, Any] = {"unreached": True}
-"""The facts of a row whose repository the installation does not reach or the organization lists: its due state ends
-(`DUE`) until a new head is registered, so such a row is not read again every `READ_SECONDS`."""
-DUE: LiteralString = (
-    "SELECT id, repo, number FROM hub.pull_record_pull WHERE org_id = %s"
-    " AND (head_at > read_at OR ((state IS NULL OR state = 'open') AND (facts IS NULL OR NOT facts ? 'unreached')))"
-    " AND (read_at IS NULL OR read_at < %s) ORDER BY read_at NULLS FIRST, id LIMIT %s"
+UNCONFIRMED, COMPARE = "unconfirmed", "compare"
+"""The outcomes of a Ready GitHub answered without its head (`outside_write`): it waits for a read (`UNCONFIRMED`), then
+for the writer's comparison with that read (`COMPARE`)."""
+_DUE_COLUMNS: LiteralString = (
+    "SELECT id, repo, number, read_at, ready_operation, ready_outcome FROM hub.pull_record_pull"
 )
-"""The rows due for a read of one organization, the oldest read first (one range of `pull_record_pull_due`): open or
-not read yet and not `UNREACHED`, or with a head newer than the last read."""
+DUE: LiteralString = (
+    "SELECT id, repo, number, ready_operation, ready_outcome FROM ("
+    "(" + _DUE_COLUMNS + " WHERE org_id = %(org)s AND (state IS NULL OR state = 'open')"
+    " AND (read_due_at IS NULL OR read_due_at <= %(now)s) ORDER BY read_due_at NULLS FIRST, id LIMIT %(limit)s)"
+    " UNION (" + _DUE_COLUMNS + " WHERE org_id = %(org)s AND (updated_at > read_at OR head_at > read_at)"
+    " AND read_at < %(busy)s"
+    " ORDER BY read_at, id LIMIT %(limit)s)) d ORDER BY read_at NULLS FIRST, id LIMIT %(limit)s"
+)
+"""The rows due for a read of one organization (module docstring, "The read budget"), the oldest read first: one range
+of `pull_record_pull_due` (open or unread, its time come) and one of `pull_record_pull_changed` (changed since its last
+read, which is older than `READ_SECONDS`); a row of the state `OUT_OF_SCOPE` only once it changed."""
 WRITE: LiteralString = (
     "UPDATE hub.pull_record_pull SET state = COALESCE(%(state)s, state), facts = %(facts)s, read_at = %(now)s,"
+    " read_due_at = %(now)s + CASE WHEN state IS DISTINCT FROM COALESCE(%(state)s, state)"
+    " OR facts IS DISTINCT FROM %(facts)s OR updated_at > %(recent)s OR head_at > %(recent)s"
+    " OR (ready_head IS NOT NULL AND (ready_outcome IS NULL OR ready_outcome IN ('claimed', 'unconfirmed', 'compare')))"
+    " OR (light_head IS NOT NULL AND (light_outcome IS NULL OR light_outcome = 'claimed'))"
+    " THEN %(fast)s::interval ELSE %(slow)s::interval END,"
+    " ready_outcome = CASE WHEN ready_outcome = 'unconfirmed' AND ready_operation = %(asked)s"
+    " AND %(facts)s::jsonb IS NOT NULL THEN 'compare' ELSE ready_outcome END,"
     " updated_at = CASE WHEN state IS DISTINCT FROM COALESCE(%(state)s, state) OR facts IS DISTINCT FROM %(facts)s"
     " THEN %(now)s ELSE updated_at END WHERE id = %(id)s"
 )
-"""The read of one row by its primary key: its state (kept when the read names none), its facts and the read's time;
-`updated_at` moves only with a change."""
+"""The read of one row by its primary key: its state (kept when the read names none), its facts, the read's time and
+the time of the next read (module docstring, "The read budget", the old values of the row); `updated_at` moves only
+with a change. A Ready `UNCONFIRMED` before the read started (`asked`, its operation as `DUE` named it) becomes
+`COMPARE` when the read named facts."""
+
+
+class Budget:
+    """The reads of H-97 of the last hour in this process (`HOUR_MAX`), from memory: one reader reads with the one
+    installation, so one budget bounds it."""
+
+    def __init__(self) -> None:
+        self.spent: deque[datetime] = deque()
+
+    def room(self, now: datetime) -> int:
+        """How many reads the hour before `now` still allows."""
+        while self.spent and self.spent[0] <= now - timedelta(hours=1):
+            self.spent.popleft()
+        return max(0, HOUR_MAX - len(self.spent))
+
+    def spend(self, now: datetime) -> None:
+        self.spent.append(now)
+
+
+BUDGET = Budget()
+"""The budget of this process (`read_due`; tests make their own)."""
 _STATES = {"OPEN": "open", "CLOSED": "closed", "MERGED": "merged"}
 _MERGEABLE = {"MERGEABLE": "clean", "CONFLICTING": "conflict"}
 _CHECKS = {
@@ -224,10 +287,10 @@ def _light(lifecycle: Mapping[str, Any] | None) -> list[str]:
 
 
 async def _read(client: Any, scope: Any, repo: str, number: int) -> tuple[str | None, dict[str, Any] | None]:
-    """The state and facts of one row (module docstring); (None, `UNREACHED`) for a repository the hub does not read
+    """The state and facts of one row (module docstring): (`OUT_OF_SCOPE`, None) for a repository the hub does not read
     here, (None, None) for a refusal other than a rate limit, which ends the pass (`HOLDING`)."""
     if not scope.reaches(repo) or scope.lists(scope.org_id, repo):
-        return None, UNREACHED
+        return OUT_OF_SCOPE, None
     owner, _, name = repo.partition("/")
     variables = {"owner": owner, "name": name, "number": number, "guardPath": f"HEAD:{GUARD_FILE}"}
     try:
@@ -240,24 +303,43 @@ async def _read(client: Any, scope: Any, repo: str, number: int) -> tuple[str | 
     return facts_of(answer.data)
 
 
-async def read_due(context: Any, client: Any, scope: Any) -> int:
+def _due(context: Any, scope: Any, now: datetime, limit: int) -> list[Any]:
+    """The rows `DUE` names, at most `limit`."""
+    busy = now - timedelta(seconds=READ_SECONDS)
+    params = {"org": UUID(str(scope.org_id)), "now": now, "busy": busy, "limit": limit}
+    with transaction(context.pool) as connection:
+        return list(connection.execute(DUE, params).fetchall())
+
+
+def write_params(row: Any, state: str | None, facts: dict[str, Any] | None, now: datetime) -> dict[str, Any]:
+    """The parameters of `WRITE` for one row `DUE` named and its read."""
+    return {
+        "id": row[0],
+        "state": state,
+        "facts": None if facts is None else Jsonb(facts),
+        "now": now,
+        "recent": now - timedelta(seconds=RECENT_SECONDS),
+        "fast": timedelta(seconds=READ_SECONDS),
+        "slow": timedelta(seconds=QUIET_SECONDS),
+        "asked": row[3] if row[4] == UNCONFIRMED else None,
+    }
+
+
+async def read_due(context: Any, client: Any, scope: Any, budget: Budget = BUDGET) -> int:
     """One pass of the read (module docstring) with the reader's `client` bound to what the installation reaches and
-    the installation's `scope`; the number of rows read. Nothing while the switches are off, without a client or before
-    GitHub named the installation's repositories (`Scope.known`)."""
+    the installation's `scope`; the number of rows read, each counted against `budget` (`HOUR_MAX`). Nothing while the
+    switches are off, without a client, before GitHub named the installation's repositories (`Scope.known`) or while
+    the hour's budget is spent."""
     if client is None or scope is None or not acting_in(context) or not scope.known:
         return 0
     now = context.clock()
-    with transaction(context.pool) as connection:
-        due = (UUID(str(scope.org_id)), now - timedelta(seconds=READ_SECONDS), PER_PASS)
-        rows = connection.execute(DUE, due).fetchall()
+    limit = min(PER_PASS, budget.room(now))
+    if limit == 0:
+        return 0
+    rows = _due(context, scope, now, limit)
     for row in rows:
+        budget.spend(now)
         state, facts = await _read(client, scope, str(row[1]), int(row[2]))
-        params = {
-            "id": row[0],
-            "state": state,
-            "facts": None if facts is None else Jsonb(facts),
-            "now": context.clock(),
-        }
         with transaction(context.pool) as connection:
-            connection.execute(WRITE, params)
+            connection.execute(WRITE, write_params(row, state, facts, context.clock()))
     return len(rows)

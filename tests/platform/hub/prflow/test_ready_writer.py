@@ -5,7 +5,8 @@
   the node ID it is given and exactly the provider's lifecycle mutations (which equal what `prflow.live` sends);
 - every other write, organization or repository is refused before the provider is asked;
 - the start registers it only while the switch `pull_records_outside_hub` acts, `hub_pr_live` is off and the one App is
-  configured, never over a writer that can write, and the stop removes exactly it."""
+  configured, never over a writer that can write, and the stop removes exactly it;
+- a caller's predicate (`wanted`) registers it with `pull_records_outside_hub` off, under the same other conditions."""
 
 from __future__ import annotations
 
@@ -175,6 +176,20 @@ def test_the_start_registers_it_only_while_the_hub_acts_outside_and_the_stop_rem
     assert ready_writer.register(config())
     assert isinstance(live.WRITER[0].writer_of(ORG), ready_writer.ReadyWriter)
     assert live.WRITER[0].writer_of(UUID(int=7)) is None
+    ready_writer.unregister()
+    assert live.WRITER[0].writer_of(ORG) is None
+
+
+@pytest.mark.usefixtures("empty")
+def test_a_callers_predicate_registers_it_without_the_switch_and_keeps_the_other_guards() -> None:
+    outside_off = config(without(features.HUB_PR_LIVE, features.PULL_RECORDS_OUTSIDE_HUB))
+    assert not ready_writer.register(outside_off)  # the default is `outside_read.acting`
+    assert live.WRITER[0].writer_of(ORG) is None
+    for guarded in (config(ON), config(app=None), config(org=None)):
+        assert not ready_writer.register(guarded, wanted=lambda _switches: True)
+        assert live.WRITER[0].writer_of(ORG) is None
+    assert ready_writer.register(outside_off, wanted=lambda _switches: True)
+    assert isinstance(live.WRITER[0].writer_of(ORG), ready_writer.ReadyWriter)
     ready_writer.unregister()
     assert live.WRITER[0].writer_of(ORG) is None
 

@@ -11,11 +11,11 @@ set Ready (`lifecycle.auto_ready`) and a person's draft hold (`automerge.rules.d
 account the operation acts as with `hold_for`, so no second reader of the hold exists). No device reads anything for
 it.
 
-`kept` answers only for a pull request the hub keeps outside the core repositories: the switches are on, the hub's
-installation acts for the organization and reaches the repository (`reached`: `github_access.Scope.org_id` and
-`Scope.reaches` from the process's memory, no statement), the organization does not list the repository
-(`outside.LISTED`) and a row of it exists (`READY`); otherwise None, and the check answers `not_coordinated` exactly as
-before. The reasons, in the order they are checked (`reason`):
+`kept` answers only for a pull request the hub keeps outside the core repositories: the switches are on, the
+organization is the one of the installation the hub reads with and that installation reaches the repository
+(`reached`: `github_access.Scope.org_id` and `Scope.reaches`, from memory, before any statement), the organization does
+not list the repository (`outside.LISTED`) and a row of it exists (`READY`); otherwise None, and the check answers
+`not_coordinated` exactly as before. The reasons, in the order they are checked (`reason`):
 
 - `not_own`: the row names another task than the session's;
 - `guard_sets_ready`: the trusted guard configuration lets the A38 guard set Ready, so the guard keeps it;
@@ -41,18 +41,15 @@ Statements (ADR-1191, one pull request each): `outside.LISTED` (`core_repo_liste
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, LiteralString
 from uuid import UUID
 
-from agent_hub import github_access
 from agent_hub.automerge.rules import draft_hold
 from agent_hub.records import outside, outside_read
 
-SCOPE: list[Callable[[], Any]] = [github_access.process_scope]
-"""The installation's scope as this process keeps it (`github_access.process_scope`; tests set a double)."""
 FRESH = timedelta(seconds=3 * outside_read.READ_SECONDS)
 """How old the hub's read of a pull request may be for a decision on it: three periods of the read."""
 FACTS_UNAVAILABLE = "facts_unavailable"
@@ -138,18 +135,18 @@ def kept_of(row: Any) -> Kept:
     )
 
 
-def reached(org: UUID, repo: str) -> bool:
-    """Whether the hub's installation acts for `org` and reaches `repo` (`github_access.Scope.org_id`,
-    `Scope.reaches`), from memory only (`SCOPE`); False before the process made its scope."""
-    scope = SCOPE[0]()
-    return scope is not None and str(scope.org_id).lower() == str(org).lower() and scope.reaches(repo)
+def reached(scope: Any, org: UUID, repo: str) -> bool:
+    """Whether the hub reads `repo` of `org` here (module docstring): `org` is the organization of the installation's
+    `scope` (`Scope.org_id`) and the installation reaches `repo` as GitHub last reported it (`Scope.reaches`); False
+    without a scope. From memory, no statement."""
+    return scope is not None and str(org) == str(scope.org_id) and bool(scope.reaches(repo))
 
 
-def kept(connection: Any, org: UUID, repo: str, number: int, switches: Any) -> Kept | None:
+def kept(connection: Any, org: UUID, repo: str, number: int, switches: Any, *, scope: Any) -> Kept | None:
     """The row of the pull request with its review records of the head (`READY`) while the hub acts outside the core
-    repositories: the switches on, the hub's installation acts for the organization and reaches the repository
-    (`reached`, no statement), the repository not listed for the organization; None otherwise."""
-    if switches is None or not outside_read.acting(switches) or not reached(org, repo):
+    repositories: the switches on, the repository of the installation's organization and reached by it (`reached`,
+    with the installation's `scope`), not listed for the organization; None otherwise."""
+    if switches is None or not outside_read.acting(switches) or not reached(scope, org, repo):
         return None
     if outside.listed(connection, org, repo) is not None:
         return None

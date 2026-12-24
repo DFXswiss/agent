@@ -2696,6 +2696,7 @@
   },
   "src/agent_hub/records/outside_read.py": {
    "EVENTS_MAX": "answer",
+   "HOUR_MAX": "rate",
    "LIGHT_MAX": "answer",
    "LIGHT_PATH_MAX": "size"
   },
