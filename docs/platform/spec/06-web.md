@@ -5738,10 +5738,11 @@ a condition `web/src/core/work/rule-text.ts`.
   "Save rule" sends the name again, and closing it reads the page again.
   A creation without an answer (anything but a refusal of the hub) holds the submission: the ready rule, the switch, the
   name and the description are locked, the dialog says that it is not known whether the rule was stored, and offers
-  "Try again" and "Cancel" only. "Try again" recovers exactly that submission: the rule found under the ID is named and
-  announced only when it is exactly the rule submitted (scope, trigger, condition, actions and switched as submitted);
-  one another admin changed or archived since is said as such with "Open the rule", nothing more is written (no name),
-  and "Close" reads the page again.
+  "Try again" and "Cancel" only.
+  "Try again" recovers exactly that submission: the rule found under the ID is named and announced only when it is
+  exactly the rule submitted (scope, trigger, condition, actions and switched as submitted); one another admin changed
+  or archived since is said as such with "Open the rule", nothing more is written (no name), and "Close" reads the page
+  again.
   A name has 1 to 100 code points on one line and a description at most 2,000, as the contract counts them.
   On the rule's page the actions are the shared action group (C13): its menu "More actions of the rule" with "Name and
   description", and "Archive" in its destructive group; no action stands beside the menu.
@@ -5751,8 +5752,8 @@ a condition `web/src/core/work/rule-text.ts`.
   rule archived and offers no action, and the focus goes to the notice of the archive, since the menu it came from is
   gone.
   The page offers no switch and writes no stored rule whole: the hub's `PUT` replaces a rule whole without a version, so
-  a switch could undo a save another admin or the agent tool made since the page read the rule. Switching a rule off and
-  on comes with the version of a rule (#2277, `POST …/rules/{rule}/switch` with the version) in a pull request of its
+  a switch could undo a save another admin or the agent tool made since the page read the rule.
+  Switching a rule off and on comes with the version of a rule (#2277, `POST …/rules/{rule}/switch` with the version) in a pull request of its
   own; until then the agent tool switches a rule, and the page says so.
   What a rule does is not changed here yet: the editor of a trigger, a condition and actions follows in WM-15c, and until
   then the agent tool changes it.
@@ -5768,10 +5769,10 @@ a condition `web/src/core/work/rule-text.ts`.
   A full list reads the live and the archived rules side by side, two answers of the hub: it shows one row per rule, the
   archived one where both name a rule archived between them, and when the hub's figures of the two answers differ - a
   rule changed its state between them, so neither may name it - it reads both once more, never more than once.
-  When the figures of that second pair differ again, the list is not shown as complete: the calm read state says "The
-  rules changed while they were read, so the list could not be read in one consistent state." with "Reload" (above an
-  earlier list, which stays: "The rules changed while they were read again. The list shows the last consistent
-  state."); against a hub that names no figures such a change cannot be seen.
+  When the figures of that second pair differ again, the list is not shown as complete: the calm read state says that
+  the rules changed while they were read, so the list could not be read in one consistent state, with "Reload" (above
+  an earlier list, which stays, that the rules changed while they were read again and the list shows the last
+  consistent state); against a hub that names no figures such a change cannot be seen.
 - **Focus and announcements.**
   As on the pages of §12.1c: what an action did is said in a line above the facts, which takes the focus only where the
   focus fell to the page's body until the read after the action answered; every action of the rule, its name too, waits
