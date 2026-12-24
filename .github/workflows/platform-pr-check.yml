@@ -9,7 +9,7 @@
 # checks and the web consistency and UI tests run here for the merge queue and for a pull request that changes what
 # they read (ADR-2546; the Python checks of the E2E harness for every pull request); a push runs none of them
 # (only light checks run automatically, ADR-1998), and develop gets them in platform-web.yml of an ordered run of the
-# heavy suites, of which both releases require a fresh pass (ADR-2559). The check of the launcher (`make
+# heavy suites, of which the release into main requires a fresh pass (ADR-2559). The check of the launcher (`make
 # launcher-check`, ADR-2020: format, vet, its Go tests and its darwin build) runs here for the merge queue and for a
 # pull request that changes what the check reads, and no push runs it (ADR-1998, amendment of 2026-12-24): develop
 # gets it in the job `e2e static` of platform-web.yml.
@@ -19,7 +19,7 @@
 # develop (ADR-1458) always, so a pull request that crosses the budget cannot be merged. A dispatch on staging runs
 # what the push run of staging runs (ADR-1998, amendment of 2026-12-24). A push runs no release build
 # check (ADR-1998): develop gets the same `npm ci` and `npm run build:check` in the job `web` of
-# platform-web.yml, of which both releases require a fresh pass (ADR-2559), and every release build runs
+# platform-web.yml, of which the release into main requires a fresh pass (ADR-2559), and every release build runs
 # build-check.mjs itself and refuses a build that fails it (web/scripts/build.mjs), so no environment deploys such a
 # build. The heavy suites (test.yml, platform-runner.yml, platform-web.yml, platform-web-e2e.yml) run only on an
 # explicit manual start, and no release needs one on its head (ADR-2559).
@@ -260,8 +260,8 @@ jobs:
       # the build, the Makefile and this workflow; `unchanged`, below); a run of the merge queue of develop always
       # runs it on the merge result, and a dispatch on develop or main always runs it. A push and a
       # dispatch on staging start no launcher part (ADR-1998, amendment of 2026-12-24): an ordered run of the heavy
-      # suites runs `make launcher-check` on develop, in the job `e2e static` of platform-web.yml, of which both
-      # releases require a fresh pass (ADR-2559).
+      # suites runs `make launcher-check` on develop, in the job `e2e static` of platform-web.yml, of which the
+      # release into main requires a fresh pass (ADR-2559).
       # When it runs, it starts after the web part, never beside the web and UI tests: in a lane of its own it took
       # the processor from them, and a hook of tests/ui/setup.ts ran into its 10 s (run 51547383463: the web part
       # red after 68 s, the launcher check 120 s, the release build part 111 s, the platform tests 357 s, the job
@@ -273,7 +273,7 @@ jobs:
       #
       # On a feature PR and in the merge queue the web part runs the web and E2E static checks and the web and UI
       # tests. A push runs neither web part (ADR-1998): an ordered run of the heavy suites runs them on develop
-      # (platform-web.yml), and both releases require a fresh pass (ADR-2559).
+      # (platform-web.yml), and the release into main requires a fresh pass (ADR-2559).
       # A dispatch on a feature branch whose own commits change nothing these checks read (`web_paths`) runs only the
       # Python checks of the E2E harness, whose mypy follows imports into src/ (ADR-2546).
       #
@@ -306,10 +306,10 @@ jobs:
       # or main always runs them (on develop the comparison would compare the tip with itself; a dispatch on staging
       # starts no web part at all, above, and this part alone would still run them there). A push skips
       # them (ADR-1998): develop gets the same `npm ci` and `npm run build:check` in the job `web` of
-      # platform-web.yml, of which both releases require a fresh pass, and every release build runs build-check.mjs
-      # itself and refuses a failing build (web/scripts/build.mjs). bash compares the ref with case, as the first step
-      # does: a dispatch on a branch `Develop` passes the first step (it checks only the head) and is compared like any
-      # feature branch.
+      # platform-web.yml, of which the release into main requires a fresh pass, and every release build runs
+      # build-check.mjs itself and refuses a failing build (web/scripts/build.mjs). bash compares the ref with
+      # case, as the first step does: a dispatch on a branch `Develop` passes the first step (it checks only the head)
+      # and is compared like any feature branch.
       - name: The consistency tests, the web checks and the release build checks, at the same time
         env:
           EVENT: ${{ github.event_name }}

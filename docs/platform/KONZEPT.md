@@ -2149,7 +2149,6 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   unter beliebigem Namen, die CI-Prüfungen des Pull Requests) läuft erst, wenn der Kommentar von Review 1 für
   denselben Head veröffentlicht ist und keine Mängel meldet.
   Vorher laufen nur gezielte Tests der geänderten Dateien.
-  Geändert am 2026-12-24: Was ein Pull Request testet und misst, steht nur in [`images/harness/RULES.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures).
   Ein neuer Head braucht vor seinem nächsten ganzen Lauf einen neuen mängelfreien Review 1.
   Review 2 darf parallel zur
   Testsuite oder danach laufen.
@@ -2157,6 +2156,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   zurückgehaltene Läufe von Forks bleiben.
   Zwingend, nicht nur als Text: der A38-Guard weist einen lokalen CI-Bericht
   zurück, dessen Lauf vor dem Review-1-Kommentar begann, und die Plattform hält ihre eigenen ganzen Läufe bis dahin an.
+  Geändert am 2026-12-24: Was ein Pull Request testet und misst, steht nur in [`images/harness/RULES.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures).
+  Die Sätze oben zum ganzen Lauf beschreiben seither nur noch, was Guard und Plattform durchsetzen.
 - **Wortlaut:** „Ich bin der Meinung, muss so sein.
   Also nur wenn der Review 1 Comment fertig ist und das Ding
   mängelfrei ist, erst dann laufen die Tests, vorher nicht.“
@@ -2294,6 +2295,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   ADR-902 ist eng gelockert: eine Aufgabe in der Arbeitsweise `coordinator` startet die leichten Prüfungen ihres eigenen Branches (nie eines Forks) beim Push mit `github.workflow_dispatch`, parallel zu Review 1 und ohne das Label `ci`, solange der Schalter `coordinator_light_on_push` an ist.
   Jeder anderen Aufgabe verweigert der Hub diesen Start (`light_not_coordinated`).
   Die ganze Testsuite und die aufwendigen Prüfungen laufen weiter erst nach dem mängelfreien Review 1, und der CI-Controller hält seine Prüfungen weiter bis dahin an.
+  Was ein Pull Request testet und misst, steht seit 2026-12-24 nur in [`images/harness/RULES.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures).
 - **Since 2026-12-24 [ADR-1478](adr/1478-coordinator-light-checks-on-push.md) (amendment of 2026-12-24)**: the exception of the point above no longer applies.
   The light checks of a task in the working mode `coordinator` start only after a Review 1 without a defect, like those of every other task.
   The code of the start on push runs only while the switch `coordinator_light_on_push` is on.
@@ -2303,13 +2305,11 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Die Startregel liegt auf Anordnung des Owners im CI-Controller, der heute auf einem Runner-Gerät läuft: eine enge Ausnahme von [E-76](#e-76), die als Teil von EE-02 mit dem Arbeitspaket WP-20 an den Hub wandert.
   Seit 2026-12-24 nennt der Eintrag von `DFXswiss/agent` diese Release-Regel nie (ADR-2559).
 - **Seit 2026-12-24 [ADR-2559](adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)** (Konzept des Owners vom selben Tag):
-  In `DFXswiss/agent` laufen die aufwendigen Suiten nur auf Anordnung einer Person, auf einem Commit von `develop` (`heavy-results.yml`), und ihre Ergebnisse stehen in `docs/platform/test-results.csv`.
-  Beide Release-Pull-Requests brauchen dort jeden aufwendigen Test als bestanden, mit einem Lauf, der zum Zeitpunkt der Prüfung weniger als 72 Stunden alt ist; ein aufwendiger Lauf auf dem Release-Head entfällt.
-  Für `develop` → `staging` startet eine Person die Prüfung von Hand (Status `heavy results check`); für `staging` → `main` macht sie das Release-Gate selbst.
-  Die Grenze gilt genau, ohne Reserve; ein grüner Status endet mit der ersten Prüfung nach Ablauf der 72 Stunden und kann sie in einer Lücke des Zeitplans von GitHub überdauern (ADR-2559 Punkt 14).
-  Ergebnisse dürfen auch einzeln nachgereicht werden, nur aus echten Läufen.
-  Ohne Anordnung läuft nichts, und nach 72 Stunden ist der Release gesperrt; das ist so gewollt.
-  Release-Review und Cloudflare-Security-Review bleiben Pflicht, und ein Feature-Pull-Request nach `develop` hat keine solche Prüfung.
+  In `DFXswiss/agent` startet nichts einen aufwendigen Test von selbst, und ein aufwendiger Lauf auf dem Release-Head entfällt.
+  An seine Stelle treten die Ergebnisse in `docs/platform/test-results.csv`, die das Release-Gate vor `main` selbst liest; `develop` → `staging` wartet auf keines (Entscheid des Owners vom 2026-12-24).
+  Was ein Pull Request testet und misst und was der Release nach `main` braucht, steht nur in ["What a pull request tests and measures"](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures).
+  Ein grüner Status kann in einer Lücke des Zeitplans von GitHub stehen bleiben, nachdem ein Ergebnis zu alt wurde (ADR-2559 Punkt 14).
+  Release-Review und Cloudflare-Security-Review bleiben Pflicht.
 
 <a id="e-60"></a>
 

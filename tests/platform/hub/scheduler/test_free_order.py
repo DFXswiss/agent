@@ -333,7 +333,7 @@ OTHER = "0190f000-0000-7000-8000-0000000000a2"
 def test_the_switch_off_reads_the_statements_of_before(monkeypatch: pytest.MonkeyPatch) -> None:
     """Off, the candidates' statement is the one before ML-22 byte for byte (no `d.free_milli`), on it appends that one
     column; the reservations' statement is the same either way and builds `Reserved.sessions` only on. The switch
-    `central_images` is off, which adds a statement of its own (`diskroom.IMAGE_RESERVED_SQL`)."""
+    `central_images` is off here: on, it adds a statement of its own (`diskroom.IMAGE_RESERVED_SQL`)."""
     monkeypatch.setitem(occupancy._bound, "central_images", False)
     off, on = load.candidates_sql(by_free=False), load.candidates_sql(by_free=True)
     assert "free_milli" not in off
