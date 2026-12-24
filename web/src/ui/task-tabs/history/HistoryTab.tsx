@@ -24,6 +24,7 @@ import {
   showHistory,
 } from '../../../core/tasks/history';
 import { sendErrorCode } from '../../../core/tasks/send';
+import { readRuleNames, ruleProfile } from '../../../core/work/automation';
 import { STATUSES } from '../../../core/tasks/tickets';
 import { useNow } from '../../countdown/useNow';
 import { useStore } from '../../hooks/useStore';
@@ -72,6 +73,33 @@ const FIELD_KEYS: Readonly<Record<string, string>> = {
   github_repo: 'tickets.field.github-repo',
   labels: 'ticketing.labels.heading',
 };
+
+/**
+ * The words of the rules whose runs made changes of the history (ADR-906 section 8; WM-15b): each by its sealed name
+ * (`rule.profile`), else "A rule" - a rule saved without a name, a name this browser cannot open, a reader without the
+ * organization's scope (invariant 16), or names not read yet. The names are read to the start once per visit of the tab
+ * that shows a rule's change, only while the hub has work management on and only by a member of the organization; a
+ * failed read leaves "A rule", the change itself stays as the hub recorded it.
+ */
+function useRuleNamesOf(org: string, entries: readonly HistoryEntry[]): (rule: string) => string {
+  const { app } = useAppEnv();
+  const { t } = useI18n();
+  const workOn = useWorkOn();
+  const { state, userId } = useOrgView(org);
+  const member = state !== null && userId !== null && state.member(userId) !== null;
+  const ruled = entries.some((entry) => entry.rule !== undefined);
+  useEffect(() => {
+    if (!workOn || !member || !ruled) return;
+    void readRuleNames(app.tasks, org).catch(() => undefined);
+  }, [app, org, workOn, member, ruled]);
+  const scope = useStore((store) => store.events[org], app.store);
+  return (rule) => {
+    const profile = member ? ruleProfile(scope, rule) : null;
+    return profile?.kind === 'named'
+      ? t('ticketing.history.rule', { name: profile.name })
+      : t('ticketing.history.rule.unnamed');
+  };
+}
 
 export function HistoryTab({ orgId, taskId }: TaskTabProps) {
   const { app } = useAppEnv();
@@ -153,7 +181,10 @@ export function HistoryTab({ orgId, taskId }: TaskTabProps) {
     [byTopic],
   );
   const unreadable = new Set(loaded.status === 'ready' ? loaded.unreadable : []);
+  const ruleName = useRuleNamesOf(orgId, entries);
   const who = (entry: HistoryEntry): string => {
+    // a change a rule made (WM-15b): the rule by its sealed name, "A rule" where it cannot be named here
+    if (entry.rule !== undefined && workOn) return ruleName(entry.rule);
     if (entry.actor === null) return t('ticketing.history.platform');
     if (entry.actorKind === DEVICE) return t('ticketing.history.device');
     if (entry.actorKind === 'main_agent' || entry.actorKind === 'subagent') {

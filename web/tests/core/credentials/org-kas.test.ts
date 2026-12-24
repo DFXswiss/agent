@@ -312,10 +312,11 @@ describe('the organization of the KAS login', () => {
     expect(kasAdminOrgs(w.t.store.getState())).toEqual([]);
   });
 
-  it('is none with the switch org_subscriptions off, whatever org_kas says', async () => {
+  it('is off and none with the switch org_subscriptions off, whatever org_kas says', async () => {
     const w = await kasWorld();
     setConfig(w.t.store, { features: { org_subscriptions: false, org_kas: true } } as unknown as PlatformConfig);
-    expect(orgKasOn(w.t.store.getState())).toBe(true);
+    // the one rule of hub, tool and web: the organization's KAS login is on exactly while both switches are on
+    expect(orgKasOn(w.t.store.getState())).toBe(false);
     expect(kasAdminOrgs(w.t.store.getState())).toEqual([]);
   });
 

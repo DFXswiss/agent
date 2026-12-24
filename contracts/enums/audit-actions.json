@@ -570,6 +570,10 @@
       "group": "pr"
     },
     {
+      "action": "pr.named",
+      "group": "pr"
+    },
+    {
       "action": "pr.same",
       "group": "pr"
     },
