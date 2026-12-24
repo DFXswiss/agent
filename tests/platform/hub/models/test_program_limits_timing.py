@@ -126,15 +126,22 @@ def deferred_indexes(owner: psycopg.Connection[Any], tables: tuple[str, ...]) ->
     built again afterwards from their own definitions, captured before (the owner of the tables, autocommit): a btree
     built once over millions of rows costs a fraction of maintaining it row by row (2,000,000 observations: 35.6 s
     with the indexes, 11.0 s and 3.7 s for building them afterwards). Rows, constraints and indexes after the block are
-    the ones a load with the indexes in place leaves."""
+    the ones a load with the indexes in place leaves. They are built in memory (`maintenance_work_mem`, as
+    `tests/platform/hub/volume/scene.py`; a parallel build writes its sort to disk whatever that setting says): a sort
+    that spills saturates the disk, and the statements of the hub's own tasks that run meanwhile (`task read_log`,
+    `task live.leases`) then waited for a page read for seconds."""
     found = [(str(name), str(definition)) for name, definition in owner.execute(_SECONDARY, (list(tables),)).fetchall()]
     for name, _definition in found:
         owner.execute(sql.SQL("DROP INDEX hub.{}").format(sql.Identifier(name)))
     try:
         yield
     finally:
+        owner.execute("SET maintenance_work_mem = '512MB'")
+        owner.execute("SET max_parallel_maintenance_workers = 0")
         for _name, definition in found:
             owner.execute(definition)
+        owner.execute("RESET maintenance_work_mem")
+        owner.execute("RESET max_parallel_maintenance_workers")
     rebuilt = [
         (str(name), str(definition)) for name, definition in owner.execute(_SECONDARY, (list(tables),)).fetchall()
     ]
