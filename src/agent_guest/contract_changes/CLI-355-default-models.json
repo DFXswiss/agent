@@ -1,0 +1,6 @@
+{
+  "summary": "On subscription and api_key access the start model environment may name the two default-model variables of the first agent program, the default models the hub sends.",
+  "parts": [
+    "contracts/guest/sessions-create.request.json"
+  ]
+}

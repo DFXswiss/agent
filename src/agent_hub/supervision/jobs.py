@@ -14,7 +14,7 @@ from typing import Any
 from uuid import UUID
 
 from agent_hub.db.pool import transaction
-from agent_hub.features import OPEN_PULL_GUARD, PULL_SUPERVISION
+from agent_hub.features import OPEN_PULL_GUARD, PULL_SUPERVISION, RECORDS_DECIDE
 from agent_hub.jobs import Job
 from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.sessions.effects import Effects
@@ -36,6 +36,8 @@ def sweep(context: Any) -> int:
         return 0
     # a head the guard of ADR-1517 ordered for is its own, only while its switch is on (`facts.read`)
     guard = switches.enabled(OPEN_PULL_GUARD)
+    # the reviews of the head are its review records while the records decide, its comments otherwise (`facts.read`)
+    records = switches.enabled(RECORDS_DECIDE)
     now = context.clock()
     with transaction(context.pool) as connection:
         tasks = store.candidates(connection, SWEEP_LIMIT, now, _after[0])
@@ -45,7 +47,7 @@ def sweep(context: Any) -> int:
         effects = Effects()
         try:
             with transaction(context.pool) as connection:
-                stepped = store.step(connection, task_id, now, effects, guard=guard)
+                stepped = store.step(connection, task_id, now, effects, guard=guard, records=records)
         except Exception:  # one task's failure is logged with its ID and never stops the others' decisions
             LOG.exception("supervision.sweep task=%s failed", task_id)
             continue

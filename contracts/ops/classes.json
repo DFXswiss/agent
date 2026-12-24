@@ -82,7 +82,11 @@
     "milestone.list": "read",
     "milestone.show": "read",
     "milestone.link_pr": "write",
-    "milestone.link_task": "write"
+    "milestone.link_task": "write",
+    "task.todo_list": "read",
+    "task.todo_add": "ask",
+    "task.todo_done": "write",
+    "task.todo_drop": "write"
   },
   "rights": {
     "browser.input": "run"

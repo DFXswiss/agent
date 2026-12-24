@@ -109,20 +109,42 @@ WARM_LOCK_TIMEOUT: LiteralString = "10ms"
 """The longest the warm-up waits for the lock of one table (`WARM`)."""
 
 
-WARM: LiteralString = (
-    "DO $warm$ DECLARE t regclass; BEGIN"
-    " PERFORM set_config('lock_timeout', '" + WARM_LOCK_TIMEOUT + "', true);"
-    " FOR t IN SELECT c.oid::regclass FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace"
-    " WHERE n.nspname = 'hub' AND c.relkind IN ('r', 'p') ORDER BY c.oid"
-    " LOOP BEGIN EXECUTE format('EXPLAIN SELECT 1 FROM %s', t);"
-    " EXCEPTION WHEN lock_not_available THEN NULL; END; END LOOP; END $warm$"
+WARM_BATCH = 40
+"""The tables of the schema `hub` one statement of the warm-up plans (`warm_part`): every statement of the hub stays
+within 100 ms (ADR-1191), and one statement over all of them took 100.3 and 101.0 ms while twenty connections were
+warmed on one CPU (`test_pool`, 2026-12-24, 296 tables)."""
+
+
+_WARM_TABLES: LiteralString = (
+    " FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'hub' AND c.relkind IN ('r', 'p')"
 )
-"""Plan one read of every table of the schema `hub` (V1 and V7 of docs/platform/hub-call-inventory.md, ADR-1191):
-planning opens each table and all of its indexes, so the backend's relation and catalog caches hold the hub's schema
-before the connection is lent. A fresh backend otherwise built them in its first requests: 6 to 12 ms of statement time
-per device-state request, and eight requests that each met a fresh backend on one CPU went over 100 ms (V1); the first
-`POST /v1/tasks` after a restart took 15 to 20 ms longer on one CPU (V7). `EXPLAIN` without `ANALYZE` reads no row and
-takes no lock beyond the planner's `AccessShareLock`, which ends with the block.
+
+
+WARM_COUNT: LiteralString = "SELECT count(*)" + _WARM_TABLES
+"""The number of tables the warm-up plans, read once per connection before its parts (`configure_warm`)."""
+
+
+def warm_part(offset: int) -> LiteralString:
+    """The part of `WARM` that plans the tables `offset` to `offset + WARM_BATCH - 1` in the order of their OIDs."""
+    return (
+        "DO $warm$ DECLARE t regclass; BEGIN"
+        " PERFORM set_config('lock_timeout', '" + WARM_LOCK_TIMEOUT + "', true);"
+        " FOR t IN SELECT c.oid::regclass" + _WARM_TABLES + " ORDER BY c.oid"
+        " OFFSET " + str(int(offset)) + " LIMIT " + str(WARM_BATCH) + " LOOP BEGIN"
+        " EXECUTE format('EXPLAIN SELECT 1 FROM %s', t);"
+        " EXCEPTION WHEN lock_not_available THEN NULL; END; END LOOP; END $warm$"
+    )
+
+
+WARM: LiteralString = warm_part(0)
+"""The first part of the warm-up (`warm_part`). Together the parts plan one read of every table of the schema `hub`
+(V1 and V7 of docs/platform/hub-call-inventory.md, ADR-1191): planning opens each table and all of its indexes, so
+the backend's relation and catalog caches hold the hub's schema before the connection is lent. A fresh backend
+otherwise built them in its first requests: 6 to 12 ms of statement time per device-state request, and eight requests
+that each met a fresh backend on one CPU went over 100 ms (V1); the first `POST /v1/tasks` after a restart took 15 to
+20 ms longer on one CPU (V7). `EXPLAIN` without `ANALYZE` reads no row and takes no lock beyond the planner's
+`AccessShareLock`, which ends with each part's block. The parts are statements of
+`WARM_BATCH` tables each, so no statement of the warm-up approaches 100 ms.
 
 The warm-up never waits for a lock longer than `WARM_LOCK_TIMEOUT` per table (ADR-1191 section 7): it runs in the pool's
 worker threads, which also return every lent connection, so a wait behind an `ACCESS EXCLUSIVE` lock (for example
@@ -132,10 +154,19 @@ block's own transaction only (`set_config` with `is_local`), so the connection k
 
 
 def configure_warm(connection: psycopg.Connection[Any]) -> None:
-    """`configure`, then `WARM` (one simple query, outside a transaction, under `thread pool`): the connections of both
-    lanes of the served hub (`open_served_pool`), all opened before the hub serves."""
+    """`configure`, then the parts of the warm-up (`warm_part`, each one simple query outside a transaction, under
+    `thread pool`) over the `WARM_COUNT` tables: the connections of both lanes of the served hub (`open_served_pool`),
+    all opened before the hub serves."""
     configure(connection)
-    _session(connection, WARM)
+    connection.autocommit = True
+    try:
+        with attributed(POOL_OWNER, "thread"):
+            found = connection.execute(WARM_COUNT, prepare=False).fetchone()
+    finally:
+        connection.autocommit = False
+    tables = int(found[0]) if found is not None else 0
+    for offset in range(0, tables, WARM_BATCH):
+        _session(connection, warm_part(offset))
 
 
 def reset(connection: psycopg.Connection[Any]) -> None:

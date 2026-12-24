@@ -265,6 +265,31 @@ def test_a_served_general_lane_that_does_not_open_closes_the_device_lane(
     assert opened[0].closed
 
 
+def test_the_warm_up_plans_every_hub_table_in_statements_of_its_batch(
+    migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The warm-up of a connection runs one part per `WARM_BATCH` tables of the schema `hub` (`warm_part`), so no
+    statement plans all of them at once (ADR-1191: one over all 296 took 100.3 and 101.0 ms on one CPU); together the
+    parts lock every table of `hub` once for planning, and the connection stays idle with the hub's settings."""
+    sent: list[str] = []
+    real = pool_module._session
+
+    def recorded(connection: psycopg.Connection[Any], query: Any) -> None:
+        sent.append(str(query))
+        real(connection, query)
+
+    monkeypatch.setattr(pool_module, "_session", recorded)
+    with psycopg.connect(migrated_db.writer_url) as connection:
+        pool_module.configure_warm(connection)
+        [(tables,)] = connection.execute(pool_module.WARM_COUNT).fetchall()
+        connection.rollback()
+        assert connection.info.transaction_status == psycopg.pq.TransactionStatus.IDLE
+        assert connection.execute("SHOW lock_timeout").fetchone() == ("0",)
+    parts = [query for query in sent if query.startswith("DO $warm$")]
+    assert tables > pool_module.WARM_BATCH
+    assert parts == [pool_module.warm_part(offset) for offset in range(0, tables, pool_module.WARM_BATCH)]
+
+
 def test_the_warm_up_leaves_a_locked_table_cold_instead_of_waiting(migrated_db: HubDatabase) -> None:
     """`WARM` waits at most `WARM_LOCK_TIMEOUT` for the lock of one table: while another transaction holds an
     `ACCESS EXCLUSIVE` lock on a hub table, a new connection of the warm lane still opens, without an error."""

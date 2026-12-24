@@ -1,0 +1,9 @@
+{
+  "job": {
+    "attempts": 0,
+    "failed_at": null,
+    "error": null,
+    "marked": 3
+  },
+  "workgroups": []
+}

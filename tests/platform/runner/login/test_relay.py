@@ -370,6 +370,8 @@ URL_THEN = (
     [
         ("print('Something else went wrong'); sys.exit(1)", "login_cli_failed"),
         ("print('OAuth error: Invalid code'); sys.exit(1)", "code_invalid"),
+        # the full login's refusal text counts only for the full login (CLI-355 decision 7), never for setup-token
+        ("print(\"Couldn't log in: That code wasn't accepted. Sign in again.\"); sys.exit(1)", "login_cli_failed"),
         ("print('Your OAuth token (valid for 1 year):'); print(); print('not-a-token'); sys.exit(0)", "token_invalid"),
         ("print('done without a token'); sys.exit(0)", "token_invalid"),
     ],

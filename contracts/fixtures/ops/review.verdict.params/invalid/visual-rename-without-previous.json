@@ -1,0 +1,18 @@
+{
+  "repo": "example-org/example-repo",
+  "number": 7,
+  "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "outcome": "passed",
+  "summary": "One renamed screenshot baseline approved.",
+  "visual": {
+    "base_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "defects": 0,
+    "files": [
+      {
+        "status": "renamed",
+        "path": "web/e2e/__screenshots__/menu.png",
+        "sha": "2222222222222222222222222222222222222222"
+      }
+    ]
+  }
+}

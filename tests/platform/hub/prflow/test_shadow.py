@@ -22,9 +22,11 @@ import pytest
 from psycopg_pool import ConnectionPool
 
 from agent_hub import features
+from agent_hub.coordinator import light
 from agent_hub.crypto.ids import uuid7
 from agent_hub.prflow import jobs, live, plan, store
 from agent_hub.prflow.assessors import Unassessed
+from agent_hub.prflow.facts import FactsAssessor
 from agent_hub.prflow.plan import Assessment, Intent
 from agent_hub.prflow.routes import Chain
 from agent_hub.pulls.core_repos import CoreRepo
@@ -379,6 +381,34 @@ def test_an_assessment_plans_the_process_and_a_lagging_view_gets_no_second_ready
     assert [kind for kind, _, _ in _intents(owner)] == ["ready", "status"]
 
 
+@pytest.mark.parametrize("records", [True, False])
+def test_with_records_the_pass_assesses_by_the_review_columns(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, monkeypatch: pytest.MonkeyPatch, records: bool
+) -> None:
+    """Switch `records_decide` (docs/platform/pull-request-records.md, "The record decides"): the pass takes the shipped
+    assessor of the hub's facts with its reviews from the review columns (`FactsAssessor.records`); off, as before - the
+    shipped assessor follows the process switch, which is off here (`records_switch_unbound`), so it reads the
+    statement from before the switch. Another assessor (the engine's, a test's) stays as it is. What is asserted is the
+    assessor's effective choice (`FactsAssessor.recording`), not its field."""
+    seen: list[bool] = []
+
+    def assess(self: Any, connection: Any, pull: store.Pull) -> Assessment | None:
+        seen.append(self.recording())
+        return None
+
+    monkeypatch.setattr(FactsAssessor, "assess", assess)
+    _pull(owner, _repo(owner), 7)
+    on = {features.HUB_PR_ORCHESTRATION, *([features.RECORDS_DECIDE] if records else [])}
+    switches = features.Switches("local", frozenset(on))
+    jobs.ASSESSOR[0] = FactsAssessor()
+    jobs.sweep(_context(hub_pool, clock, switches))
+    assert seen == [records]
+    jobs.ASSESSOR[0] = Fixed()
+    jobs._after[0] = store.FIRST
+    jobs.sweep(_context(hub_pool, clock, switches))
+    assert seen == [records]  # the other assessor was asked, not the facts' one
+
+
 def test_review_orders_follow_the_assessment(hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock) -> None:
     _pull(owner, _repo(owner), 7)
     jobs.ASSESSOR[0] = Fixed(review1="missing", review2="missing", light="missing")
@@ -477,28 +507,94 @@ def test_a_live_dispatch_counts_from_its_run_not_from_its_record(
     assert len(rows) == len({row[0] for row in rows})
 
 
-def test_only_a_check_run_of_the_head_is_a_seen_light_check(owner: psycopg.Connection[Any]) -> None:
-    """The hub's own status `agent/hub` (or any status) never counts as a run, so a lost dispatch is still recovered."""
+TARGETS = ("platform-web", "platform-pr-check", "platform-runner", "test", "platform-web-e2e", "platform-static")
+CHAIN = (
+    "cancel older runs / test / platform-runner / platform-web / platform-web-e2e / platform-static / platform-pr-check"
+)
+CANCELLER = (*(f"cancel older runs ({target}) / nothing to run" for target in TARGETS), f"{CHAIN} / nothing to run")
+"""The canceller's skipped runs on every head of DFXswiss/agent (ADR-957), as the reader keeps them: workflow
+`ci cancel`, conclusion `skipped` - the six check runs of #2474 at e539dff8a, on which the record's start never
+happened, and the one row of its chain (ADR-957, addendum "One canceller row"), seen on #2526 at 1bc6fda0."""
+
+
+def _check(
+    owner: psycopg.Connection[Any],
+    repo: UUID,
+    kind: str,
+    workflow: str,
+    name: str,
+    *,
+    status: str = "completed",
+    conclusion: str | None = "skipped",
+) -> None:
+    """A check of `HEAD` as the reader keeps it (`hub.core_check`), with a GitHub ID of its own."""
+    owner.execute(
+        "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion,"
+        " github_id, read_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s,"
+        " (SELECT count(*) + 1 FROM hub.core_check), now())",
+        (uuid7(), ORG, repo, HEAD, kind, workflow, name, status, conclusion),
+    )
+
+
+def _seen(owner: psycopg.Connection[Any], repo: UUID) -> bool:
+    pull = store.read_pull(owner, repo, 7)
+    assert pull is not None
+    return pull.light_seen
+
+
+def _canceller(owner: psycopg.Connection[Any], repo: UUID) -> None:
+    """The canceller's six skipped runs of `HEAD` with their check suite, and the hub's own status `agent/hub`."""
+    for name in CANCELLER:
+        _check(owner, repo, "check_run", "ci cancel", name)
+    _check(owner, repo, "check_suite", "ci cancel", "ci cancel")
+    _check(owner, repo, "status", "", "agent/hub", status="pending", conclusion=None)
+
+
+def test_neither_the_cancellers_skipped_runs_nor_a_status_are_a_light_check(owner: psycopg.Connection[Any]) -> None:
+    """#2474 at e539dff8a: every head of DFXswiss/agent carries the six skipped `cancel older runs (<target>) / nothing
+    to run`; they, a skipped run of a light workflow, a run of another workflow, a check suite and a commit status (the
+    hub's own `agent/hub` among them) are no run of the light checks, so the record still starts them
+    (`plan.record_dispatch`) and a lost dispatch is still recovered."""
+    repo = _repo(owner, "dfxswiss/agent")
+    _pull(owner, repo, 7)
+    assert not _seen(owner, repo)
+    _canceller(owner, repo)
+    _check(owner, repo, "check_run", "platform-static", "static")  # a light workflow's run that was skipped
+    _check(owner, repo, "check_run", "agent-core DEV", "build", conclusion="success")  # another workflow's run
+    # a light workflow's check suite is no run
+    _check(owner, repo, "check_suite", "platform-pr-check", "platform-pr-check", status="queued", conclusion=None)
+    assert not _seen(owner, repo)
+
+
+@pytest.mark.parametrize(
+    ("workflow", "name", "status", "conclusion"),
+    [
+        ("platform-pr-check", "check", "queued", None),
+        ("platform-pr-check", "check", "completed", "success"),
+        ("platform-static", "static", "in_progress", None),
+        ("platform-static", "static", "completed", "failure"),
+        ("platform-static", "static", "completed", "cancelled"),
+    ],
+)
+def test_a_light_workflows_run_that_was_not_skipped_is_a_seen_light_check(
+    owner: psycopg.Connection[Any], workflow: str, name: str, status: str, conclusion: str | None
+) -> None:
+    """A run of `platform-pr-check` or `platform-static` (`light.RUNS`) beside the canceller's skipped runs is a run of
+    the light checks in every state but `skipped`."""
+    repo = _repo(owner, "dfxswiss/agent")
+    _pull(owner, repo, 7)
+    _canceller(owner, repo)
+    _check(owner, repo, "check_run", workflow, name, status=status, conclusion=conclusion)
+    assert _seen(owner, repo)
+
+
+def test_a_repository_without_known_light_runs_has_no_seen_light_check(owner: psycopg.Connection[Any]) -> None:
+    """A repository whose light runs `light.RUNS` does not name: no run is taken for a light check's, so its start is
+    recorded once per head instead of being held back on a guess."""
     repo = _repo(owner)
     _pull(owner, repo, 7)
-
-    def check(kind: str, name: str) -> None:
-        owner.execute(
-            "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, name, status, conclusion, github_id,"
-            " read_at) VALUES (%s, %s, %s, %s, %s, %s, 'completed', 'failure', 1, now())",
-            (uuid7(), ORG, repo, HEAD, kind, name),
-        )
-
-    def seen() -> bool:
-        pull = store.read_pull(owner, repo, 7)
-        assert pull is not None
-        return pull.light_seen
-
-    assert not seen()
-    check("status", "agent/hub")
-    assert not seen()
-    check("check_run", "check")
-    assert seen()
+    _check(owner, repo, "check_run", "platform-pr-check", "check", conclusion="success")
+    assert not _seen(owner, repo)
 
 
 def test_a_stale_assessment_is_dropped(hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock) -> None:
@@ -644,15 +740,18 @@ def test_a_full_pass_goes_on_where_it_stopped_and_a_short_one_starts_a_new_cycle
     assert planned == [[1, 3], [2], [], [1, 3]]
 
 
-def test_what_was_recorded_reads_back_as_done(owner: psycopg.Connection[Any], clock: FixedClock) -> None:
+def test_what_was_recorded_reads_back_as_done(
+    owner: psycopg.Connection[Any], clock: FixedClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Every field of `plan.Done` from the recorded rows of the head, and the head it left: a recorded intent counts as
     carried out when it was recorded (the shadow carries nothing out)."""
     repo = _repo(owner)
     _pull(owner, repo, 7, head=NEXT)
-    # a check run of the head is a seen light check (`store.read_pull`: a commit status is none)
+    # a running check run of a light workflow of the repository is a seen light check (`store.read_pull`)
+    monkeypatch.setattr(light, "RUNS", {REPO: ("lint",)})
     owner.execute(
-        "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, name, status, github_id, read_at)"
-        " VALUES (%s, %s, %s, %s, 'check_run', 'lint', 'in_progress', 1, now())",
+        "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, github_id, read_at)"
+        " VALUES (%s, %s, %s, %s, 'check_run', 'lint', 'lint', 'in_progress', 1, now())",
         (uuid7(), ORG, repo, NEXT),
     )
     rows = [

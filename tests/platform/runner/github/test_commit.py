@@ -11,6 +11,8 @@ import hashlib
 import io
 import json
 import tarfile
+import threading
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import replace
 from pathlib import Path
@@ -21,10 +23,12 @@ import httpx
 import pytest
 
 from agent_guest.schema import SchemaSet
+from agent_runner import bulkio
 from agent_runner.contexts import gittree
 from agent_runner.crypto.ids import uuid7
-from agent_runner.github import commit, gitobj, snapshot
-from agent_runner.github.client import GitHubError, GitHubOptions
+from agent_runner.github import client as github_client
+from agent_runner.github import commit, gitobj, merge_base, snapshot
+from agent_runner.github.client import GitHubClient, GitHubError, GitHubOptions, RateGate
 from agent_runner.github.snapshot import SnapFile, Snapshot, SnapshotInvalid
 from agent_runner.guestlink.errors import GuestUnreachable
 from agent_runner.operations.extensions import CheckFailed, OperationContext, OperationFailed
@@ -76,12 +80,11 @@ def test_commit_of_a_new_branch_then_push_then_a_second_commit(
         assert op.result is not None
         assert SCHEMAS.errors("ops/github.commit.result.json", op.result) == []
         assert (op.result["parent_sha"], op.result["files_changed"]) == (main, 3)
-        parent_tree = repo(github).objects.commit(main).tree
-        # ADR-798: the repository is still fresh from the checkout, and both texts go inline into the tree
+        # ADR-798: the repository is still fresh from the checkout, and both texts go inline into the tree; ADR-2032:
+        # the parent's tree and files come from one listing of the commit, no `GET /git/commits/{parent}` before it
         assert r.journal()[start:] == [
             f"GET /repos/{REPO}/git/ref/heads/work",
-            f"GET /repos/{REPO}/git/commits/{main}",
-            f"GET /repos/{REPO}/git/trees/{parent_tree}",
+            f"GET /repos/{REPO}/git/trees/{main}",
             f"POST /repos/{REPO}/git/trees",
             f"POST /repos/{REPO}/git/commits",
         ]
@@ -104,9 +107,18 @@ def test_commit_of_a_new_branch_then_push_then_a_second_commit(
         assert pushed.state == "succeeded", pushed.answer
         assert repo(github).refs["refs/heads/work"] == op.result["commit_sha"]
         (root / "new.txt").write_text("newer\n")
+        (root / "deep").mkdir()
+        (root / "deep" / "x.txt").write_text("x\n")
+        start = len(r.journal())
         second = await r.run(sid, "github.commit", {"repo": REPO, "branch": "work", "message": "More."})
-        assert second.result is not None
-        assert (second.result["parent_sha"], second.result["files_changed"]) == (op.result["commit_sha"], 1)
+        assert second.result is not None, second.answer
+        assert (second.result["parent_sha"], second.result["files_changed"]) == (op.result["commit_sha"], 2)
+        # ADR-2032: the parent is this session's own commit, whose listing the first commit kept - no tree read
+        assert not [line for line in r.journal()[start:] if line.startswith(f"GET /repos/{REPO}/git/trees/")]
+        latest = files_of(github, second.result["commit_sha"])
+        assert latest == {**after, "new.txt": (gitobj.FILE_MODE, b"newer\n"), "deep/x.txt": (gitobj.FILE_MODE, b"x\n")}
+        line = f"runner.github commit_blobs operation_id={second.id} uploads=0 binary=0 large=0 fallback=0"
+        assert line in r.ok.lines
 
     run10(store_dsn, github, tmp_path, body)
 
@@ -144,13 +156,13 @@ def test_commit_on_an_existing_branch_takes_its_head_as_parent(
 
     async def body(r: R10) -> None:
         sid = await r.session()
-        await checked_out(r, sid)
+        assert (await r.run(sid, "github.checkout", {"repo": REPO, "ref": "topic"})).state == "succeeded"
+        (r.guest.work(sid) / "repos" / "octo-org" / "hello" / README).write_text("on topic\n")
         op = await r.run(sid, "github.commit", {"repo": REPO, "branch": "refs/heads/topic", "message": "M."})
         assert op.result is not None, op.answer
         assert op.result["parent_sha"] == topic
         after = files_of(github, op.result["commit_sha"])
-        assert "docs/a.md" not in after  # not in the workspace: deleted
-        assert after == files_of(github, repo(github).refs["refs/heads/main"])
+        assert after == {**files_of(github, topic), README: (gitobj.FILE_MODE, b"on topic\n")}
         assert repo(github).refs["refs/heads/topic"] == topic
 
     run10(store_dsn, github, tmp_path, body)
@@ -193,40 +205,58 @@ async def pushed(r: R10, sid: str, branch: str, sha: str) -> None:
     assert op.state == "succeeded", op.answer
 
 
+async def forgotten(r: R10, sid: str) -> None:
+    """The runner holds no state of the session's directories, as for a session restored without its references: a
+    commit goes on as before, with the log line `commit_base_unknown` (`commit.on_base`)."""
+    async with r.ok.env.pool.connection() as conn:
+        await conn.execute("DELETE FROM runner.git_tree WHERE session_id = %s", (sid,))
+
+
+def logged(r: R10, monkeypatch: pytest.MonkeyPatch) -> Callable[..., bool]:
+    """Whether the daemon's log stream, which a pre-check writes into (`merge_base.line_writer`), holds a line with
+    every part given, from now on."""
+    stream = io.StringIO()
+    monkeypatch.setattr(r.ok.env.context, "log", stream, raising=False)
+
+    def holds(*parts: str) -> bool:
+        return any(all(part in line for part in parts) for line in stream.getvalue().splitlines())
+
+    return holds
+
+
 def test_a_commit_whose_parent_the_runner_has_no_tree_of_records_its_full_tree(
-    store_dsn: str, start_github: Any, tmp_path: Path
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Review 2 of #1042 at b3ccd0dc: the parent of a commit is the branch head at GitHub, which the runner need not
-    have recorded (here `topic`, while the session checked out `main`). The commit's tree is recorded all the same -
-    the parent's listing at GitHub with the commit's changes, without links -, so the push makes it the base with the
-    session's branch and the tree a checkpoint counts against is the workspace's."""
+    have recorded (here `topic`, while the session checked out `main` and the runner holds no state of the directory).
+    The commit's tree is recorded all the same - the parent's listing at GitHub with the commit's changes, without
+    links -, so the push makes it the base with the session's branch and the tree a checkpoint counts against is the
+    workspace's."""
     github = start_github(world=world())
     topic = repo(github).refs["refs/heads/topic"]
 
     async def body(r: R10) -> None:
         sid = await r.session()
         root = await checked_out(r, sid)
+        await forgotten(r, sid)
+        holds = logged(r, monkeypatch)
         (root / README).write_text("on topic\n")
         start = len(r.journal())
         made = await committed(r, sid, "topic", topic)
-        tree = repo(github).objects.commit(topic).tree
         # the parent's listing read again after the commit is the client's kept answer of the pre-check: no request
         assert r.journal()[start:] == [
             f"GET /repos/{REPO}/git/ref/heads/topic",
-            f"GET /repos/{REPO}/git/commits/{topic}",
-            f"GET /repos/{REPO}/git/trees/{tree}",
+            f"GET /repos/{REPO}/git/trees/{topic}",
             f"POST /repos/{REPO}/git/trees",
             f"POST /repos/{REPO}/git/commits",
         ]
-        found = await tip_of(r, sid)
-        assert head_of(found) == (made, "topic")
-        assert dict(found.tree) == workspace_tree(root)  # no link, the commit's changes applied
-        assert "link" not in found.tree
-        assert found.tree[README] == gitobj.blob_sha(b"on topic\n")
+        assert holds("runner.github commit_base_unknown operation_id=", f"head={topic}")
         await pushed(r, sid, "topic", made)
         found = await tip_of(r, sid)
         assert (found.base.commit, found.base.branch, found.head, found.known) == (made, "topic", None, True)
-        assert dict(found.tree) == workspace_tree(root)
+        assert dict(found.tree) == workspace_tree(root)  # no link, the commit's changes applied
+        assert "link" not in found.tree
+        assert found.tree[README] == gitobj.blob_sha(b"on topic\n")
 
     run10(store_dsn, github, tmp_path, body)
 
@@ -236,7 +266,8 @@ def test_a_commit_whose_parent_github_does_not_list_is_recorded_with_an_unknown_
 ) -> None:
     """Review 2 of #1042 at b3ccd0dc: when GitHub does not list the parent at the commit, the commit is recorded with
     an unknown tree - the directory's reference all the same, which the push makes the base with the session's branch
-    (a checkpoint naming it is uncounted, never every file reported lost); the next commit on it is whole again."""
+    (a checkpoint naming it is uncounted, never every file reported lost); the next commit on it is whole again. The
+    runner holds no state of the directory before (`forgotten`), so the parent is no row of it."""
     github = start_github(world=world())
     feature = repo(github).refs["refs/heads/feature"]
     real, calls = commit._parent_files, []
@@ -250,12 +281,10 @@ def test_a_commit_whose_parent_github_does_not_list_is_recorded_with_an_unknown_
     async def body(r: R10) -> None:
         sid = await r.session()
         root = await checked_out(r, sid)
+        await forgotten(r, sid)
         monkeypatch.setattr(commit, "_parent_files", parent_files)
         made = await committed(r, sid, "feature", feature)
         assert calls == [feature, feature]
-        found = await tip_of(r, sid)
-        assert head_of(found) == (made, "feature")
-        assert (found.known, dict(found.tree)) == (False, {})
         assert any("commit_tree_unknown operation_id=" in line and "error=GitHubError" in line for line in r.ok.lines)
         await pushed(r, sid, "feature", made)
         found = await tip_of(r, sid)
@@ -362,12 +391,49 @@ def test_files_that_are_no_text_or_beyond_the_inline_room_go_as_blobs(
         assert op.result is not None
         posted = [line for line in r.journal()[start:] if line.startswith("POST")]
         assert posted.count(f"POST /repos/{REPO}/git/blobs") == 5  # b, c, dup (once), latin, nul
+        line = f"runner.github commit_blobs operation_id={op.id} uploads=5 binary=3 large=2 fallback=0"
+        assert line in r.ok.lines  # counts only, no path and no content
         after = files_of(github, op.result["commit_sha"])
         assert after["a.txt"][1] == after["c.txt"][1] == b"abc\n"
         assert after["b.txt"][1] == b"b\n"
         assert after["dup1.bin"][1] == after["dup2.bin"][1] == b"\x00x"
         assert after["nul.bin"][1] == b"a\x00b"
         assert after["latin.txt"][1] == b"caf\xe9\n"
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_the_blobs_after_a_different_inline_tree_are_the_contents_not_yet_posted(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #2342: after GitHub built another tree from the inline texts, each distinct inline content not
+    already posted goes as a blob, then the tree again: `a.txt` went as the blob of `c.txt`, `d.txt` is `b.txt`."""
+    github = start_github(world=world())
+    monkeypatch.setattr(commit, "INLINE_BYTES", 8)
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        root = await checked_out(r, sid)
+        (root / "a.txt").write_text("abc\n")  # inline, 4 bytes
+        (root / "b.txt").write_text("b\n")  # inline, 2 bytes
+        (root / "c.txt").write_text("abc\n")  # the text of a.txt beyond the room: a blob before the tree
+        (root / "d.txt").write_text("b\n")  # inline, the last 2 bytes, the content of b.txt
+        github.faults({"route": "POST /repos/{owner}/{repo}/git/trees", "kind": "tree_mismatch", "times": 1})
+        start = len(r.journal())
+        op = await r.run(sid, "github.commit", {"repo": REPO, "branch": "work", "message": "Add files."})
+        assert op.state == "succeeded", op.answer
+        assert op.result is not None
+        assert [line for line in r.journal()[start:] if line.startswith("POST")] == [
+            f"POST /repos/{REPO}/git/blobs",  # c.txt
+            f"POST /repos/{REPO}/git/trees",
+            f"POST /repos/{REPO}/git/blobs",  # b.txt and d.txt once; a.txt not again
+            f"POST /repos/{REPO}/git/trees",
+            f"POST /repos/{REPO}/git/commits",
+        ]
+        assert f"runner.github commit_blobs operation_id={op.id} uploads=2 binary=0 large=1 fallback=1" in r.ok.lines
+        after = files_of(github, op.result["commit_sha"])
+        assert after["a.txt"][1] == after["c.txt"][1] == b"abc\n"
+        assert after["b.txt"][1] == after["d.txt"][1] == b"b\n"
 
     run10(store_dsn, github, tmp_path, body)
 
@@ -524,6 +590,36 @@ def test_an_allowed_empty_commit_keeps_the_parent_tree(store_dsn: str, start_git
     run10(store_dsn, github, tmp_path, body)
 
 
+@pytest.mark.parametrize("allow_empty", [True, False])
+def test_a_listing_whose_sha_names_another_tree_writes_nothing(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, allow_empty: bool
+) -> None:
+    """Review 2 of #2313: a listing whose `sha` names another existing tree of the same format than its files make
+    passes `merge_base.commit_listing`. `commit._parent_files` requires the tree the listed entries make
+    (`merge_base.listing_tree`), so the answer is `upstream_error` and nothing is posted - no empty commit on the other
+    tree (`allow_empty`) and no `no_changes` decided on a tree the listing does not describe."""
+    github = start_github(world=world())
+    other = repo(github).objects.commit(repo(github).refs["refs/heads/topic"]).tree
+    real = merge_base.commit_listing
+
+    async def commit_listing(*args: Any) -> tuple[str, dict[str, Any]]:
+        _tree, listing = await real(*args)
+        return other, listing  # the parent's files with the root tree of another commit
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        await checked_out(r, sid)
+        assert other != repo(github).objects.commit(repo(github).refs["refs/heads/main"]).tree
+        monkeypatch.setattr(merge_base, "commit_listing", commit_listing)
+        start = len(r.journal())
+        params = {"repo": REPO, "branch": "work", "message": "M.", **({"allow_empty": True} if allow_empty else {})}
+        assert refused(await r.run(sid, "github.commit", params)) == "upstream_error"
+        assert not any(line.startswith("POST") for line in r.journal()[start:])
+        assert r.scratch() == []
+
+    run10(store_dsn, github, tmp_path, body)
+
+
 def test_every_spelling_of_a_repository_shares_one_directory(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
     """KOR-10 (AUD-02 NB-04): GitHub names are case-insensitive, so are the allow-list and the dedupe; the checkout
     goes to `repos/<owner>/<name>` in lower case, names it in `dir`, and a commit in another spelling exports it."""
@@ -601,17 +697,59 @@ def test_a_revoked_token_and_an_unusable_credential(store_dsn: str, start_github
     run10(store_dsn, github, tmp_path, body)
 
 
-def test_parent_answers_outside_the_git_format(store_dsn: str, tmp_path: Path) -> None:
-    parent, tree = "a" * 40, "b" * 40
+PARENT = "a" * 40
+BAD_ENTRY = [{"path": "../x", "mode": "100644", "type": "blob"}]
+SUBTREE = gitobj.tree_sha([(gitobj.FILE_MODE, "z.txt", gitobj.blob_sha(b"z\n"))])
+"""A nonempty subtree; `LEFT_OUT_ROOT` is the root that names it as `a` (review 2 of #2342)."""
+LEFT_OUT_ROOT = gitobj.tree_sha([(gitobj.TREE_MODE, "a", SUBTREE)])
+"""The roots one entry `a` makes as a leaf of each mode, or as an empty subtree: a malformed entry under the root it
+makes is refused by `gitobj.flatten` alone, never by the root comparison (review 1 of #2342)."""
+UNKNOWN_ROOT = gitobj.tree_sha([("100600", "a", SUBTREE)])
+FILE_ROOT = gitobj.tree_sha([(gitobj.FILE_MODE, "a", SUBTREE)])
+LISTED_TREE_ROOT = gitobj.tree_sha([(gitobj.LISTED_TREE_MODE, "a", SUBTREE)])
+EMPTY_SUBTREE_ROOT = gitobj.tree_sha([(gitobj.TREE_MODE, "a", gitobj.EMPTY_TREE)])
+
+
+def entry_listing(**entry: object) -> dict[str, Any]:
+    """A complete listing of one entry at path `a`."""
+    return {"sha": "b" * 40, "truncated": False, "tree": [{"path": "a", **entry}]}
+
+
+@pytest.mark.parametrize(
+    "listing",
+    [
+        {"sha": "b" * 40, "truncated": False, "tree": BAD_ENTRY},  # an entry outside the git format
+        {"sha": PARENT, "truncated": False, "tree": BAD_ENTRY},  # the commit named (as GitHub does), the same entry
+        {"sha": "b" * 64, "truncated": False, "tree": []},  # a tree of another object format than the parent
+        {"truncated": False, "tree": []},  # no tree named at all
+        {"sha": "b" * 40, "truncated": False},  # a tree named, its entries not listed (`merge_base.listed_entries`)
+        {"sha": "b" * 40, "truncated": False, "tree": None},  # a tree named, its listing null
+        {"sha": "b" * 40, "truncated": False, "tree": {"path": "README.md"}},  # a tree named, its listing no list
+        {"sha": gitobj.EMPTY_TREE, "tree": []},  # no `truncated`: never taken as complete (review 2 of #2342)
+        {"sha": gitobj.EMPTY_TREE, "truncated": None, "tree": []},  # a null `truncated`
+        {"sha": gitobj.EMPTY_TREE, "truncated": "false", "tree": []},  # a `truncated` that is no boolean
+        {**entry_listing(mode="100600", sha=SUBTREE), "sha": UNKNOWN_ROOT},  # an unknown mode and no type
+        {**entry_listing(mode="100600", type=None, sha=SUBTREE), "sha": UNKNOWN_ROOT},  # the same, a null type
+        # an unknown mode with a type, an empty subtree under the root it makes
+        {**entry_listing(mode="777777", type="tree", sha=gitobj.EMPTY_TREE), "sha": EMPTY_SUBTREE_ROOT},
+        {**entry_listing(mode="100644", type=None, sha=SUBTREE), "sha": FILE_ROOT},  # a known mode with a null type
+        {**entry_listing(mode="040000", type="blob", sha=SUBTREE), "sha": LISTED_TREE_ROOT},  # a mode, the wrong type
+        {**entry_listing(mode="100644", type=5, sha=SUBTREE), "sha": FILE_ROOT},  # a type that is no string
+        {**entry_listing(mode=100644, type="blob", sha=SUBTREE), "sha": FILE_ROOT},  # a mode that is no string
+        {**entry_listing(mode="40000", sha=SUBTREE), "sha": LEFT_OUT_ROOT},  # a subtree without type and entries
+        {**entry_listing(mode="40000", type=None, sha=SUBTREE), "sha": LEFT_OUT_ROOT},  # the same, a null type
+    ],
+)
+def test_parent_answers_outside_the_git_format(store_dsn: str, tmp_path: Path, listing: dict[str, Any]) -> None:
+    methods: list[str] = []
 
     def handle(request: httpx.Request) -> httpx.Response:
+        methods.append(request.method)
         path = request.url.path
         if path.endswith("/git/ref/heads/work"):
-            return httpx.Response(200, json={"object": {"sha": parent}})
-        if path.endswith(f"/git/commits/{parent}"):
-            return httpx.Response(200, json={"tree": {"sha": tree}})
-        if path.endswith(f"/git/trees/{tree}"):
-            return httpx.Response(200, json={"tree": [{"path": "../x", "mode": "100644", "type": "blob"}]})
+            return httpx.Response(200, json={"object": {"sha": PARENT}})
+        if path.endswith(f"/git/trees/{PARENT}"):  # the one listing of the parent commit's tree
+            return httpx.Response(200, json=listing)
         return httpx.Response(200, json={"default_branch": "main"})
 
     async def body(r: R10) -> None:
@@ -619,8 +757,65 @@ def test_parent_answers_outside_the_git_format(store_dsn: str, tmp_path: Path) -
         sid = await r.session()
         op = await r.run(sid, "github.commit", {"repo": REPO, "branch": "work", "message": "M."})
         assert refused(op) == "upstream_error"
+        assert "POST" not in methods  # refused before anything is written
+        # the log names why: the refusal itself says only that the repository could not be checked
+        said = [line for line in r.ok.lines if "precheck_refused operation_id=" in line]
+        assert said
+        assert all("type=github.commit code=upstream_error" in line for line in said)
+        assert any("kind=invalid_response at=" in line for line in said)
 
     run10(store_dsn, MockDouble(), tmp_path, body)
+
+
+class ParentListing:
+    """A client whose every answer is `data`, the listing of the parent commit's tree."""
+
+    def __init__(self, data: dict[str, Any]) -> None:
+        self.data = data
+
+    async def request(self, _method: str, _path: str, **_: Any) -> Any:
+        return SimpleNamespace(data=self.data)
+
+
+def test_the_parent_listing_is_flattened_outside_the_event_loop(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`commit._parent_files` flattens the parent's listing in the `bulkio` pool, never in the event loop's thread (a
+    whole repository's listing blocks it for tens of milliseconds), with the same outcomes as before: the tree and the
+    files, a cut listing `size_exceeded` with its sentence, a listing outside the git format `upstream_error`."""
+    real = gitobj.flatten
+    threads: list[int] = []
+
+    def flatten(items: Any, fmt: str | None = None) -> dict[str, tuple[str, str]]:
+        threads.append(threading.get_ident())
+        return real(items, fmt)
+
+    monkeypatch.setattr(gitobj, "flatten", flatten)
+    blob = gitobj.blob_sha(b"x\n")
+    entries = [{"path": "a", "mode": gitobj.FILE_MODE, "type": "blob", "sha": blob}]
+    files = {"a": (gitobj.FILE_MODE, blob)}
+
+    async def body() -> None:
+        loop = threading.get_ident()
+        whole: Any = ParentListing({"sha": PARENT, "truncated": False, "tree": entries})
+        assert await commit._parent_files(whole, REPO, PARENT) == (gitobj.build_tree(files), files)
+        assert threads
+        assert loop not in threads
+        cut: Any = ParentListing({"sha": PARENT, "truncated": True, "tree": entries})
+        with pytest.raises(CheckFailed) as caught:
+            await commit._parent_files(cut, REPO, PARENT)
+        assert caught.value.code == "size_exceeded"
+        assert caught.value.message == "The parent tree is too large to compare."
+        threads.clear()
+        unknown: Any = ParentListing({"sha": PARENT, "truncated": None, "tree": entries})
+        with pytest.raises(GitHubError, match="invalid_response"):
+            await commit._parent_files(unknown, REPO, PARENT)
+        assert threads == []  # refused by `merge_base.listed_entries` before any walk of the listing
+        outside: Any = ParentListing({"sha": PARENT, "truncated": False, "tree": [{**entries[0], "mode": "100600"}]})
+        with pytest.raises(GitHubError, match="invalid_response"):
+            await commit._parent_files(outside, REPO, PARENT)
+        assert threads
+        assert loop not in threads
+
+    asyncio.run(body())
 
 
 # -- the executor directly -------------------------------------------------------------------------------------
@@ -998,3 +1193,286 @@ def test_plan_takes_the_workspace_modes_where_the_directory_holds_them() -> None
 )
 def test_file_mode(old: tuple[str, str] | None, mode: str | None, kept: bool, expected: str) -> None:
     assert commit.file_mode(old, SnapFile(1, "s", mode), kept=kept) == expected
+
+
+OWN_API = "https://api.example.test/repos/octo-org/hello"
+OWN_COMMIT = "c" * 40
+OWN_FILES = {
+    "a.txt": (gitobj.FILE_MODE, gitobj.blob_sha(b"a\n")),
+    "bin/run.sh": (gitobj.EXEC_MODE, gitobj.blob_sha(b"#!/bin/sh\n")),
+    "link": (gitobj.LINK_MODE, gitobj.blob_sha(b"a.txt")),
+    "vendor": (gitobj.SUBMODULE_MODE, "d" * 40),
+}
+NEW_TEXT = gitobj.blob_sha(b"new\n")
+
+
+def listing_of(files: dict[str, tuple[str, str]], sha: str, sizes: dict[str, int]) -> dict[str, Any]:
+    """A recursive listing of `files` in the form GitHub answers it (sizes by blob SHA)."""
+    items: list[dict[str, Any]] = [
+        {"path": path, "mode": gitobj.LISTED_TREE_MODE, "type": "tree", "sha": oid, "url": f"{OWN_API}/git/trees/{oid}"}
+        for path, oid in gitobj.trees(files).items()
+        if path
+    ]
+    for path, (mode, blob) in files.items():
+        if mode == gitobj.SUBMODULE_MODE:
+            items.append({"path": path, "mode": mode, "type": "commit", "sha": blob})
+        else:
+            item = {"path": path, "mode": mode, "type": "blob", "sha": blob, "size": sizes[blob]}
+            items.append({**item, "url": f"{OWN_API}/git/blobs/{blob}"})
+    return {"sha": sha, "url": f"{OWN_API}/git/trees/{sha}", "tree": items, "truncated": False}
+
+
+OWN_SIZES = {OWN_FILES["a.txt"][1]: 2, OWN_FILES["bin/run.sh"][1]: 10, OWN_FILES["link"][1]: 5}
+OWN_ENTRIES = [
+    {"path": "link", "mode": gitobj.LINK_MODE, "type": "blob", "sha": None},
+    {"path": "a.txt", "mode": gitobj.EXEC_MODE, "type": "blob", "sha": OWN_FILES["a.txt"][1]},
+    {"path": "bin/new/x.py", "mode": gitobj.FILE_MODE, "type": "blob", "sha": NEW_TEXT},
+]
+OWN_NEW = {
+    "a.txt": (gitobj.EXEC_MODE, OWN_FILES["a.txt"][1]),
+    "bin/run.sh": OWN_FILES["bin/run.sh"],
+    "bin/new/x.py": (gitobj.FILE_MODE, NEW_TEXT),
+    "vendor": OWN_FILES["vendor"],
+}
+
+
+def own(parent: object, **changed: Any) -> bytes | None:
+    """`commit.own_listing` of the own commit of `OWN_ENTRIES` on the parent `PARENT`, from the kept answer `parent`
+    as GitHub sends it (bytes as given, any other value as JSON; fields as `changed` names)."""
+    found: dict[str, Any] = {
+        "names": {PARENT: OWN_COMMIT, gitobj.build_tree(OWN_FILES): gitobj.build_tree(OWN_NEW)},
+        "tree_sha": gitobj.build_tree(OWN_NEW),
+        "entries": OWN_ENTRIES,
+        "sizes": {NEW_TEXT: 4},
+        "fmt": gitobj.SHA1,
+    }
+    raw = parent if isinstance(parent, bytes) else json.dumps(parent).encode("utf-8")
+    return commit.own_listing(raw, **{**found, **changed})
+
+
+def test_the_listing_of_an_own_commit_is_the_one_github_lists() -> None:
+    """ADR-2032: the parent's listing with the commit's entries applied, in GitHub's form - modes, the submodule and
+    every subtree as GitHub lists them, the sizes, the addresses, a tree before its entries in git's order."""
+    raw = own(listing_of(OWN_FILES, PARENT, OWN_SIZES))
+    assert raw is not None
+    found, expected = json.loads(raw), listing_of(OWN_NEW, OWN_COMMIT, {**OWN_SIZES, NEW_TEXT: 4})
+    tree = found.pop("tree")
+    assert found == {name: value for name, value in expected.items() if name != "tree"}
+    assert sorted(tree, key=str) == sorted(expected["tree"], key=str)
+    assert [item["path"] for item in tree] == ["a.txt", "bin", "bin/new", "bin/new/x.py", "bin/run.sh", "vendor"]
+    assert gitobj.flatten(tree) == OWN_NEW
+    assert gitobj.listing_root(tree, gitobj.SHA1) == gitobj.build_tree(OWN_NEW)
+
+
+def test_a_listing_that_is_not_whole_or_would_be_cut_is_not_kept(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Exactness first: without a whole parent listing, a known size, the same tree and GitHub's bound of the entries
+    nothing is kept, and the next commit reads GitHub as today."""
+    parent = listing_of(OWN_FILES, PARENT, OWN_SIZES)
+    assert own(None) is None
+    assert own(b"{") is None  # no JSON
+    assert own({**parent, "truncated": True}) is None
+    assert own({key: value for key, value in parent.items() if key != "truncated"}) is None
+    assert own({**parent, "tree": {}}) is None  # a tree that is no list
+    assert own({**parent, "sha": "e" * 40}) is None
+    assert own({**parent, "sha": None}) is None
+    assert own({**parent, "url": f"{OWN_API}/git/blobs/{PARENT}"}) is None  # no tree address
+    assert own({**parent, "url": f"{OWN_API}/git/trees/{'e' * 40}"}) is None  # names neither the commit nor its tree
+    assert own(parent, sizes={}) is None
+    assert own(parent, tree_sha=gitobj.build_tree(OWN_FILES)) is None
+    raw = own(parent)
+    assert raw is not None
+    assert (len(parent["tree"]), len(json.loads(raw)["tree"])) == (5, 6)
+    monkeypatch.setattr(commit, "LISTING_ENTRIES", 4)
+    assert own(parent) is None  # the parent's listing alone passes the bound: no walk
+    monkeypatch.setattr(commit, "LISTING_ENTRIES", 5)
+    assert own(parent) is None  # the new listing would pass it
+    monkeypatch.setattr(commit, "LISTING_ENTRIES", 6)
+    assert own(parent) == raw
+
+
+def test_a_listing_whose_entries_git_refuses_or_whose_new_leaf_is_unknown_is_not_kept() -> None:
+    """Review 2 of #2452: a parent listing `gitobj.flatten` refuses, entries that put a file and a directory at one path
+    (`gitobj.trees`) and a new submodule keep nothing; the same leaf as a file of a known size is kept."""
+    parent = listing_of(OWN_FILES, PARENT, OWN_SIZES)
+    outside = {"path": "../x", "mode": gitobj.FILE_MODE, "type": "blob", "sha": NEW_TEXT, "size": 4}
+    assert own({**parent, "tree": [*parent["tree"], outside]}) is None
+    clash = {"path": "a.txt/b", "mode": gitobj.FILE_MODE, "type": "blob", "sha": NEW_TEXT}
+    assert own(parent, entries=[*OWN_ENTRIES, clash]) is None
+    submodule = {"path": "lib", "mode": gitobj.SUBMODULE_MODE, "type": "commit", "sha": "e" * 40}
+    with_submodule = gitobj.build_tree({**OWN_NEW, "lib": (gitobj.SUBMODULE_MODE, "e" * 40)})
+    assert own(parent, entries=[*OWN_ENTRIES, submodule], tree_sha=with_submodule) is None
+    leaf = {**submodule, "mode": gitobj.FILE_MODE, "type": "blob", "sha": NEW_TEXT}
+    with_leaf = gitobj.build_tree({**OWN_NEW, "lib": (gitobj.FILE_MODE, NEW_TEXT)})
+    assert own(parent, entries=[*OWN_ENTRIES, leaf], tree_sha=with_leaf) is not None
+
+
+KEPT_PATH = f"/repos/{REPO}/git/trees/{OWN_COMMIT}"
+
+
+def no_request(request: httpx.Request) -> httpx.Response:
+    raise AssertionError(f"no request expected: {request.method} {request.url}")
+
+
+def test_a_client_keeps_only_an_answer_named_by_its_sha_with_a_token() -> None:
+    """`GitHubClient.kept` and `keep` send and count nothing: only the answer of an object named by its SHA is kept,
+    only by a client with a token, and an answer kept with an ETag is no such answer; `request` gives the kept one."""
+
+    async def no_sleep(_seconds: float) -> None:
+        return None
+
+    async def body() -> None:
+        async with mock_client(httpx.MockTransport(no_request)) as client:
+            assert client.kept(KEPT_PATH, merge_base.LISTING_QUERY) is None
+            client.keep(KEPT_PATH, merge_base.LISTING_QUERY, b'{"sha":"x"}')
+            assert client.kept(KEPT_PATH, merge_base.LISTING_QUERY) == b'{"sha":"x"}'
+            assert (await client.request("GET", KEPT_PATH, params=merge_base.LISTING_QUERY)).data == {"sha": "x"}
+            client.keep(f"/repos/{REPO}/pulls/1", {}, b"{}")  # not named by a SHA
+            assert client.kept(f"/repos/{REPO}/pulls/1", {}) is None
+            [key] = client.cache.entries
+            client.cache.put(key, replace(client.cache.entries[key], etag='"tag"'))
+            assert client.kept(KEPT_PATH, merge_base.LISTING_QUERY) is None
+        anonymous = GitHubClient(
+            api_url="https://api.example/api/v3",
+            web_url="https://ghe.example",
+            token=None,
+            wall=lambda: 0.0,
+            sleep=no_sleep,
+            gate=RateGate(),
+            transport=httpx.MockTransport(no_request),
+        )
+        async with anonymous:
+            anonymous.keep(KEPT_PATH, merge_base.LISTING_QUERY, b"{}")
+            assert anonymous.kept(KEPT_PATH, merge_base.LISTING_QUERY) is None
+            assert anonymous.cache.entries == {}
+
+    asyncio.run(body())
+
+
+def test_only_a_large_kept_answer_is_parsed_in_the_bulkio_pool(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review of #2452: a kept answer of `client.LARGE_ANSWER_BYTES` and more (a whole repository's listing) is parsed
+    in the `bulkio` pool; a small one is parsed in place as before, without a step in the pool."""
+    real_run = bulkio.run
+    pooled: list[Callable[..., Any]] = []
+
+    async def run(work: Callable[..., Any], *args: Any, **keywords: Any) -> Any:
+        pooled.append(work)
+        return await real_run(work, *args, **keywords)
+
+    monkeypatch.setattr(bulkio, "run", run)
+    padding = "a" * github_client.LARGE_ANSWER_BYTES
+    large = f'{{"sha":"x","padding":"{padding}"}}'.encode()
+
+    async def body() -> None:
+        async with mock_client(httpx.MockTransport(no_request)) as client:
+            client.keep(KEPT_PATH, merge_base.LISTING_QUERY, b'{"sha":"x"}')
+            assert (await client.request("GET", KEPT_PATH, params=merge_base.LISTING_QUERY)).data == {"sha": "x"}
+            assert pooled == []
+            client.keep(KEPT_PATH, merge_base.LISTING_QUERY, large)
+            answer = await client.request("GET", KEPT_PATH, params=merge_base.LISTING_QUERY)
+            assert answer.data == {"sha": "x", "padding": padding}
+            assert len(pooled) == 1
+
+    asyncio.run(body())
+
+
+def evict(r: R10, commit_sha: str) -> None:
+    """Drop the kept listing of `commit_sha` from the daemon's response cache, as its bound or a restart does."""
+    cache = github_client.settings_for(r.ok.env.context).cache
+    keys = [key for key in cache.entries if f"/git/trees/{commit_sha}?" in key[1]]
+    assert keys  # the commit kept it
+    for key in keys:
+        cache.size -= cache.entries.pop(key).size
+
+
+def test_a_second_commit_reads_the_listing_again_once_it_left_the_cache(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """ADR-2032, exactness first: without the kept listing of its parent the next commit reads it at GitHub as
+    before, and commits all the same."""
+    github = start_github(world=world())
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        root = await checked_out(r, sid)
+        (root / README).write_text("first\n")
+        first = await r.run(sid, "github.commit", {"repo": REPO, "branch": "work", "message": "First."})
+        assert first.result is not None, first.answer
+        made = first.result["commit_sha"]
+        await pushed(r, sid, "work", made)
+        evict(r, made)
+        (root / README).write_text("second\n")
+        start = len(r.journal())
+        second = await committed(r, sid, "work", made)
+        assert f"GET /repos/{REPO}/git/trees/{made}" in r.journal()[start:]
+        assert files_of(github, second)[README] == (gitobj.FILE_MODE, b"second\n")
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def big_world() -> dict[str, Any]:
+    """`world()` whose branch `topic` holds a tree of the size of this platform's own repository: 28 000 more files
+    in 8 421 directories, so its recursive listing has about 36 400 entries and paths of about 70 characters."""
+    data = world()
+    files: dict[str, str] = {}
+    for number in range(28_000):
+        index, place = divmod(number, 8_000)
+        top, rest = divmod(place, 400)
+        middle, low = divmod(rest, 20)
+        path = f"src/agent_runner_component_{top:02}/package_section_{middle:02}/module_{low:02}/handler_{index}.py"
+        files[path] = f"value = {number}\n"
+    [topic] = [branch for branch in data["repositories"][0]["branches"] if branch["name"] == "topic"]
+    topic["commits"].append({"message": "Grow.", "files": files})
+    return data
+
+
+def test_the_listing_of_a_repository_of_this_size_is_kept(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #2452: at the size of this platform's own repository (36 254 entries, 9.31 MB as GitHub lists it)
+    the first commit keeps the listing of its commit, so the second one on it sends no tree read. It prints how long
+    building each kept listing (`commit.own_listing`) and parsing the kept one took in this test."""
+    github = start_github(world=big_world())
+    topic = repo(github).refs["refs/heads/topic"]
+    real = commit.own_listing
+    timed: list[float] = []
+
+    def own_listing(*args: Any, **kwargs: Any) -> bytes | None:
+        started = time.perf_counter()
+        try:
+            return real(*args, **kwargs)
+        finally:
+            timed.append(time.perf_counter() - started)
+
+    monkeypatch.setattr(commit, "own_listing", own_listing)
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        root = r.guest.work(sid) / "repos" / "octo-org" / "hello"
+        (root / "new").mkdir(parents=True)
+        (root / "new" / "a.txt").write_text("first\n")
+        params = {"repo": REPO, "branch": "topic", "message": "First.", "paths": ["new"]}
+        first = await r.run(sid, "github.commit", params)
+        assert first.result is not None, first.answer
+        assert first.result["parent_sha"] == topic
+        made = first.result["commit_sha"]
+        await pushed(r, sid, "topic", made)
+        cache = github_client.settings_for(r.ok.env.context).cache
+        [kept] = [entry for key, entry in cache.entries.items() if f"/git/trees/{made}?" in key[1]]
+        (root / "new" / "a.txt").write_text("second\n")
+        start = len(r.journal())
+        second = await r.run(sid, "github.commit", {**params, "message": "Second."})
+        assert second.result is not None, second.answer
+        assert second.result["parent_sha"] == made
+        assert not [line for line in r.journal()[start:] if line.startswith(f"GET /repos/{REPO}/git/trees/")]
+        assert files_of(github, second.result["commit_sha"])["new/a.txt"] == (gitobj.FILE_MODE, b"second\n")
+        started = time.perf_counter()
+        listing = json.loads(kept.raw)
+        parsed = time.perf_counter() - started
+        entries = len(listing["tree"])
+        assert entries > 36_000
+        assert len(kept.raw) > 9_000_000
+        assert len(timed) == 2
+        built = " ".join(f"{seconds:.3f}" for seconds in timed)
+        print(f"kept listing: entries={entries} bytes={len(kept.raw)} build_s={built} parse_s={parsed:.3f}")
+
+    run10(store_dsn, github, tmp_path, body)

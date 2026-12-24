@@ -21,7 +21,14 @@ that already is a subscription of one of their organizations (`accounts.duplicat
 hub's walk skips that own subscription when it decides a session's access (`agent_hub.models.access.walk`,
 `duplicate`; ADR-818 section 2), so their sessions use the organization's subscription and no order names the
 duplicate. Only a runner from before ADR-818, which still chooses itself, reads the list and skips it in its own
-selection."""
+selection.
+`admin_private: true` is named only while the switch `admin_private_accesses` is on (ADR-1907): then the runner and the
+central relay admit an order of a session of an admin's private organization on a subscription released for an
+organization its owner is an active admin of, through their own verified logs (`agent_runner.model.hosted.admin_orgs`);
+while the switch is off the section is the former one, and without the field (also from an older hub) they check as
+before. A device's rows need nothing else: the hub orders such an access only on a device assigned to a workgroup of
+that organization (`agent_hub.subscriptions.shared.ASSIGNED`), so its rows name it already; a device that is only a
+member there gets no such order."""
 
 from __future__ import annotations
 
@@ -29,8 +36,9 @@ from collections.abc import Mapping
 from typing import Any
 
 from agent_hub.credentials.eligibility import is_eligible
+from agent_hub.device import row as device_row
 from agent_hub.device.state import Section, StateRequest
-from agent_hub.features import MULTI_AGENT, Switches
+from agent_hub.features import ADMIN_PRIVATE_ACCESSES, MULTI_AGENT, Switches
 from agent_hub.orgs.logs import platform_state
 from agent_hub.subscriptions.accounts import duplicate_owners
 from agent_hub.subscriptions.store import shared_for
@@ -53,23 +61,25 @@ def api_of(switches: Switches) -> int:
 def provide(request: StateRequest) -> Mapping[str, Any]:
     """The field of this area."""
     orgs = sorted({org for org, _wg in request.view.assigned()})
-    device = request.device()
+    row = device_row.of(request.connection, request.device_id)  # kept for the request (`agent_hub.device.row`)
     # the operator's pool reaches platform devices only
     platform = None
-    if device is not None and device.kind == "platform":
+    if row is not None and row.kind == "platform":
         platform = platform_state(request.connection, request.config.platform_root_key)
     duplicates = [
         str(owner)
         for owner in duplicate_owners(request.connection)
         if is_eligible(request.connection, request.device_id, owner)
     ]
-    return {
-        "subscriptions": {
-            "api": api_of(request.config.features),
-            "shared": shared_for(request.connection, request.device_id, orgs, platform),
-            "duplicates": duplicates,
-        }
+    section: dict[str, Any] = {
+        "api": api_of(request.config.features),
+        "shared": shared_for(request.connection, request.device_id, orgs, platform),
+        "duplicates": duplicates,
     }
+    if request.config.features.enabled(ADMIN_PRIVATE_ACCESSES):
+        # named only while the switch is on: while it is off the section is the former one (ADR-1907)
+        section["admin_private"] = True
+    return {"subscriptions": section}
 
 
 SECTION = Section(("subscriptions",), provide)

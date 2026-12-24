@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import time
 import uuid
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 from uuid import UUID
@@ -14,13 +15,16 @@ from uuid import UUID
 import pytest
 
 from agent_hub import vm_size
+from agent_hub.config import parse_model_catalog
 from agent_hub.device import decisions
+from agent_hub.models import decisions as model_decisions
 from agent_hub.registry import DECISION_FIELDS, OPERATION_DECISION_FIELDS, SESSION_DECISION_FIELDS, RegistryError
 from tests.platform.hub.conftest import HubDatabase, contracts_registry
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.device.test_state import PLATFORM_DECISIONS
 from tests.platform.hub.orgs.support import World
 
+REPO_ROOT = Path(__file__).resolve().parents[4]
 BUDGET_S = 0.1
 """Every request and statement within 100 ms (ADR-1191, the owner's rule of priority 1)."""
 
@@ -121,6 +125,21 @@ def test_the_most_specific_value_wins_and_a_withdrawn_override_falls_back(world:
     assert kept == 2  # the withdrawn override and the changed platform default
 
 
+def test_only_a_value_of_the_device_itself_counts_as_set_by_a_person(fleet: Fleet) -> None:
+    """`workvm.max_size_by_person` (ADR-2054 as corrected on 2026-12-24): true for an override of this one device, false
+    for a platform or kind default and once the override is withdrawn; another device is not touched."""
+    device, other = _platform(fleet), _platform(fleet)
+    _write(fleet, "workvm.max_size", 4)
+    assert _whole(fleet, device)["decisions"]["workvm"] == {"max_size": 4, "max_size_by_person": False}
+    _write(fleet, "workvm.max_size", 2, kind="platform")
+    assert _state(fleet, device)["workvm"] == {"max_size": 2, "max_size_by_person": False}
+    _write(fleet, "workvm.max_size", 8, device_id=UUID(device))
+    assert _whole(fleet, device)["decisions"]["workvm"] == {"max_size": 8, "max_size_by_person": True}
+    assert _state(fleet, other)["workvm"] == {"max_size": 2, "max_size_by_person": False}
+    _write(fleet, "workvm.max_size", None, device_id=UUID(device))
+    assert _state(fleet, device)["workvm"] == {"max_size": 2, "max_size_by_person": False}
+
+
 def test_the_carry_of_operator_root_writes_what_differs_from_the_kind_default(world: World, fleet: Fleet) -> None:
     """`carry_operator_root` (Review 1 of #1966): an explicit former value is carried over once where it differs from
     the default of the device's kind - `on` on an organization's device (default off), `off` on a platform device
@@ -181,6 +200,44 @@ def test_a_carry_that_fails_stays_open_and_the_others_go_on(
     assert [row[0] for row in open_rows] == [failing]
     monkeypatch.setattr(decisions, "carry_operator_root", original)
     assert decisions.carry_pass(fleet.hub) == [failing]  # the next run takes it
+
+
+def test_the_default_models_come_from_the_catalog_and_need_no_statement() -> None:
+    """decisions/CLI-355.md decision 9: `default_models` is the catalog's `first_program_defaults`, read from the
+    hub's configuration (no statement, ADR-1191); a catalog without them leaves the field out, and the device then
+    refuses such a start (`decision_missing default_models.opus`)."""
+    document = json.loads((REPO_ROOT / "contracts/model-catalog.example.json").read_text(encoding="utf-8"))
+    without = {key: value for key, value in document.items() if key != "first_program_defaults"}
+
+    def request(catalog: dict[str, Any]) -> Any:
+        config = SimpleNamespace(model_catalog=parse_model_catalog(catalog))
+        return SimpleNamespace(state=SimpleNamespace(config=config, connection=None))
+
+    assert model_decisions.provide(request(document)) == {"opus": "claude-opus-5-6", "sonnet": "claude-sonnet-5-5"}
+    assert model_decisions.provide(request(without)) is decisions.OMIT
+
+
+def test_the_guest_changes_of_the_models_come_from_the_catalog_and_need_no_statement() -> None:
+    """The amendment of decisions/CLI-355.md decision 9 (2026-12-23): `model_guest_changes` names each model of the
+    catalog whose entry has `requires_guest_change` with that change - the two 5.6 models need the golden of
+    `CLI-355-default-models` -, read from the hub's configuration (no statement, ADR-1191) and computed once with the
+    catalog; always sent, empty when no model names a change, so a runner of the amendment never misses it for a
+    catalog without such a model."""
+    document = json.loads((REPO_ROOT / "contracts/model-catalog.example.json").read_text(encoding="utf-8"))
+    plain = json.loads(json.dumps(document))
+    for entry in plain["models"].values():
+        entry.pop("requires_guest_change", None)
+
+    def request(catalog: dict[str, Any]) -> Any:
+        config = SimpleNamespace(model_catalog=parse_model_catalog(catalog))
+        return SimpleNamespace(state=SimpleNamespace(config=config, connection=None))
+
+    assert model_decisions.guest_changes(request(document)) == {
+        "claude-opus-5-6": "CLI-355-default-models",
+        "claude-sonnet-5-6": "CLI-355-default-models",
+    }
+    assert model_decisions.guest_changes(request(plain)) == {}
+    assert model_decisions.FIELDS[model_decisions.GUEST_CHANGES] is model_decisions.guest_changes
 
 
 def test_compose_of_an_unknown_device_names_nothing(fleet: Fleet) -> None:
@@ -301,8 +358,10 @@ def test_the_registries_of_the_later_packages(fleet: Fleet) -> None:
     finally:
         for point in (DECISION_FIELDS, SESSION_DECISION_FIELDS, OPERATION_DECISION_FIELDS):
             decisions.configure(point)
-    # as discovered: the fields of WP-00 alone, no session or operation field yet
-    assert sorted(decisions.providers(DECISION_FIELDS)) == sorted(decisions.FIELDS)
+    # as discovered: the fields of WP-00, the first program's default models (decisions/CLI-355.md decision 9) and the
+    # guest changes of the models (its amendment of 2026-12-23), no session or operation field yet
+    found = sorted(decisions.providers(DECISION_FIELDS))
+    assert found == sorted([*decisions.FIELDS, model_decisions.FIELD, model_decisions.GUEST_CHANGES])
     assert dict(decisions.providers(SESSION_DECISION_FIELDS)) == {}
     assert dict(decisions.providers(OPERATION_DECISION_FIELDS)) == {}
 

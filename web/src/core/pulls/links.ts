@@ -2,9 +2,9 @@
 //
 // - `loadLinks`: `GET /v1/workgroups/{wg}/pr-links?task=&cursor=&limit=` (newest first, `LIST_LIMIT` per page, the
 //   next page with the answer's `next_cursor`) into the `pulls` slice; failures are recorded in the list, never
-//   thrown. The workgroup's list asks only for the open links (`state=open`, contracts/changes/PR-LIST-OPEN.md); a
-//   task's list holds all of its links. Only the newest read of a list writes it: a read that a later one of the same
-//   list overtook (a page that reads anew while an older read still opens its rows) writes neither its answer nor its
+//   thrown. The workgroup's list asks only for the open links (`state=open`, contracts/changes/PR-LIST-OPEN.md; the
+//   hub answers the counted link of each pull request, PR-LINK-SAME); a task's list holds all of its links. Only the
+//   newest read of a list writes it: a read that a later one of the same list overtook (a page that reads anew while an older read still opens its rows) writes neither its answer nor its
 //   failure, so a list never goes back to an older state of the hub. Every row carries the merge state the platform keeps (`watch`, ADR-608),
 //   which the row shows at once (`core/pulls/view.ts`). Which tasks have links, and how many, the hub says on the task row (`pr_links`, `pr_open`,
 //   contracts/changes/PR-LINKS.md): the situation view loads a task's own list only when its row names links (or its
@@ -39,8 +39,9 @@
 //   hub keeps a device's link, `409 id_conflict`).
 // - The workgroup's list (contracts/changes/PR-AGE-RESPONSIBLE.md): each row may carry `assignee_id` (the person a
 //   member set for the link by hand) and `stale` (the hub's decision that it is older than 24 hours), and the first
-//   page `counts`, the hub's figures over every open link of the workgroup, kept with the list. A malformed one refuses
-//   the row or the answer. After a link or an unlink on the page `refreshCounts` reads the figures anew. `setAssignee`: `PUT …/pr-links/{epoch}/{tag}/assignee {assignee_id}` (`task:write`), the
+//   page `counts`, the hub's figures over every open pull request of the workgroup - its counted link only, one per
+//   pull request linked under several key epochs (contracts/changes/PR-LINK-SAME.md) -, kept with the list. A
+//   malformed one refuses the row or the answer. After a link or an unlink on the page `refreshCounts` reads the figures anew. `setAssignee`: `PUT …/pr-links/{epoch}/{tag}/assignee {assignee_id}` (`task:write`), the
 //   answer's person enters the link.
 // - While the hub has the feature `pulls_stale_by_person` on (contracts/changes/PR-STALE-BY-PERSON.md) every row of a
 //   list carries the link's responsible person by the hub's rule (`person_id`, also in the answer of `setAssignee`),
@@ -299,8 +300,8 @@ export async function openLink(
 }
 
 /** The query of a list page: a task's own links (all of them), or the workgroup's open links (`state=open`,
- *  PR-LIST-OPEN: the hub lists only those it keeps as open, so the view reads one page instead of every link the
- *  workgroup ever had), or with `obligations` the workgroup's links whose merge obligation is open
+ *  PR-LIST-OPEN: the hub lists only those it keeps as open, the counted link of each pull request (PR-LINK-SAME), so
+ *  the view reads one page instead of every link the workgroup ever had), or with `obligations` the workgroup's links whose merge obligation is open
  *  (`state=obligation`, ADR-1153: merged, review or fix pending). */
 function listQuery(
   task: string | null,

@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-ci-starts.response.json",
+  "title": "GET /v1/device/ci-starts response",
+  "description": "Body of a successful response to GET /v1/device/ci-starts (docs/platform/pull-request-records.md \"The comments end\", contracts/changes/CI-START.md): the oldest 20 open starts of checks of the workgroups the device is assigned to that are younger than an hour and whose head is still the head of the open pull request, oldest first, for the device's CI controller (20 keep the answer within one line of the runner's socket); cut is true when more are open. Exists only while the feature ci_start_action is on.",
+  "type": "object",
+  "properties": {
+    "starts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "repo": {
+            "type": "string",
+            "pattern": "^[a-z0-9-]{1,39}/[a-z0-9._-]{1,100}$"
+          },
+          "number": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "head_sha": {
+            "type": "string",
+            "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+          },
+          "checks": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9_-]{0,39}$"
+            },
+            "maxItems": 20,
+            "description": "the named checks, light or heavy, sorted; empty: every heavy check of the base's definition"
+          },
+          "created_at": {
+            "$ref": "../common.json#/$defs/time"
+          }
+        },
+        "required": [
+          "id",
+          "repo",
+          "number",
+          "head_sha",
+          "checks",
+          "created_at"
+        ],
+        "additionalProperties": false
+      },
+      "maxItems": 20
+    },
+    "cut": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "starts",
+    "cut"
+  ],
+  "additionalProperties": false
+}

@@ -221,7 +221,8 @@ def repository(
         "clone_url": f"{web}.git",
         "svn_url": web,
         "homepage": None,
-        "size": 0,
+        # GitHub's `size` is 0 for an empty repository (no branch yet); the device never keeps such an answer fresh
+        "size": 1 if any(ref.startswith("refs/heads/") for ref in repo.refs) else 0,
         "stargazers_count": 0,
         "watchers_count": 0,
         "language": None,

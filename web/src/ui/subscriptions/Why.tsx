@@ -55,13 +55,13 @@ function Item({ children, testId }: { readonly children: ReactNode; readonly tes
   );
 }
 
-/** A line of the sheet that names a subscription (`rowTitle`): of another owner's one, which a sentence names, the ID
- *  that tells several of them apart is handed out by the copy control beside the line, never shown (ADR-796, C9). */
+/** A line of the sheet that names a subscription (`title`): of another owner's one the ID is handed out by the copy
+ *  control beside the line, never shown (ADR-796, C9). */
 function Named({ row, children }: { readonly row: SubscriptionRow; readonly children: string }) {
-  const { sharedText } = useTexts();
+  const { title } = useTexts();
   if (row.source !== 'shared' || unverifiable(row)) return children;
   return (
-    <NameWithId name={sharedText(row)} id={row.key} testId="subscriptions.why.shared">
+    <NameWithId name={title(row)} id={row.key} testId="subscriptions.why.shared">
       {children}
     </NameWithId>
   );
@@ -124,7 +124,7 @@ export function WhyAccount({
   readonly fable: boolean;
   readonly now: number;
 }) {
-  const { t, rowTitle, netText, windowName, release, percent } = useTexts();
+  const { t, title, netText, windowName, release, percent } = useTexts();
   const factorText = useFactorText();
   const { row, account } = entry;
   const counted = account.factors;
@@ -135,7 +135,7 @@ export function WhyAccount({
     <Explain
       figure={shown}
       // of another owner's subscription the sentence alone: the copy control of its ID is on its line (ADR-796, C9)
-      title={t('subscriptions.why.title', { figure: shown, name: rowTitle(row) })}
+      title={t('subscriptions.why.title', { figure: shown, name: title(row) })}
       testId="subscriptions.account.why"
     >
       {state === 'usable' ? (
@@ -212,7 +212,7 @@ export function WhyWindow({
   readonly factor: Factor;
   readonly now: number;
 }) {
-  const { t, rowTitle, freeText, windowName, clock, percent } = useTexts();
+  const { t, title, freeText, windowName, clock, percent } = useTexts();
   const { row, account } = entry;
   const shown = freeText(factor.free);
   return (
@@ -221,7 +221,7 @@ export function WhyWindow({
       title={t('subscriptions.why.window.title', {
         figure: shown,
         window: windowName(factor.window),
-        name: rowTitle(row),
+        name: title(row),
       })}
       testId="subscriptions.account.window.why"
     >
@@ -267,7 +267,7 @@ export function WhyTotal({
   readonly fable: boolean;
   readonly testId: string;
 }) {
-  const { t, rowTitle, netText, percent, statusText } = useTexts();
+  const { t, title, netText, percent, statusText } = useTexts();
   // every part of a subscription the page lists (a key the browser has not listed yet has nothing to name it by)
   const parts = totals.parts.flatMap((part) => {
     const entry = entries.get(part.key);
@@ -297,7 +297,7 @@ export function WhyTotal({
         {counted.map((part) => (
           <Item key={part.key} testId="subscriptions.why.item">
             <Named row={part.entry.row}>
-              {t('subscriptions.why.item', { name: rowTitle(part.entry.row), p: percent(part.free) })}
+              {t('subscriptions.why.item', { name: title(part.entry.row), p: percent(part.free) })}
             </Named>
           </Item>
         ))}
@@ -319,7 +319,7 @@ export function WhyTotal({
                   {/* never "not readable" (2026-12-01): one without a measurement says what it needs */}
                   <Named row={part.entry.row}>
                     {t(`subscriptions.why.left.${reason}`, {
-                      name: rowTitle(part.entry.row),
+                      name: title(part.entry.row),
                       status: statusText(part.entry.row),
                     })}
                   </Named>

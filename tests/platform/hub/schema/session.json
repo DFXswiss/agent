@@ -72,8 +72,8 @@
     ["requested_by_role", "boolean"],
     ["subagent_setting_model", "text"],
     ["retry_of", "uuid"],
-    ["parent_device_id", "uuid"],
-    ["active_at", "timestamp with time zone"]
+    ["active_at", "timestamp with time zone"],
+    ["parent_device_id", "uuid"]
   ],
   "unique": [
     "task_id, agent_path",
@@ -86,7 +86,13 @@
     "(release_target) WHERE ((release_requested_at IS NOT NULL) AND (release_closed_at IS NULL))",
     "(id) WHERE (state <> ALL (ARRAY['stopped'::text, 'failed'::text]))",
     "(parent_device_id, ended_at) WHERE ((parent_device_id IS NOT NULL) AND (parent_device_id IS DISTINCT FROM device_id))",
-    "(device_id, created_at, id) WHERE (state <> ALL (ARRAY['stopped'::text, 'failed'::text]))"
+    "(device_id, created_at, id) WHERE (state <> ALL (ARRAY['stopped'::text, 'failed'::text]))",
+    "(origin_operation_id) WHERE ((origin_operation_id IS NOT NULL) AND (retry_of IS NULL))",
+    "(created_at, id) WHERE ((device_id IS NULL) AND (state = 'requested'::text) AND (parent_session_id IS NOT NULL) AND (retry_of IS NULL))",
+    "(wg_id, created_at, id) WHERE ((device_id IS NULL) AND (state = 'requested'::text) AND ((parent_session_id IS NULL) OR (retry_of IS NOT NULL)))",
+    "(task_id) WHERE (state <> ALL (ARRAY['stopped'::text, 'failed'::text]))",
+    "(task_id) WHERE ((release_requested_at IS NOT NULL) AND (release_closed_at IS NULL))",
+    "(parent_device_id) WHERE ((device_id IS NULL) AND (state = 'requested'::text) AND (parent_session_id IS NOT NULL) AND (retry_of IS NULL))"
   ],
   "closed": [
     ["model_access", ["subscription", "api_key", "platform"]],
@@ -138,9 +144,9 @@
       "ADR-1032 section 2, migration 20261212110636_subagent_model: the model a child took from the owner's setting",
       "migration 20261215151500_session_retry_of (#1310): for the hub's next attempt of a child a device refused",
       "with `capacity_exhausted` before it worked, the first child of the chain; NULL for every other session",
-      "ADR-1191, migration 20261221112743_session_parent_device: the device of a child's parent, kept by triggers, for",
-      "the remote children of the device state; NULL for a main session and a child that ended before it",
-      "V57, migration 20261222182519_session_active_order: the newest transition's received_at, else created_at"
+      "V57, migration 20261222182519_session_active_order: the newest transition's received_at, else created_at",
+      "ADR-1191, #2046, migration 20261224093003_session_parent_device: the device of a child's parent at its request;",
+      "kept by the triggers of 20261224133000_session_parent_device_kept (ADR-1191, #1894) on every child"
     ],
     "plaintext_allowed": [
       "ordinals joined by dots, a subagent's place below its main agent (ADR-095)"
@@ -153,10 +159,16 @@
       "0103_task_move_marks (ADR-631): the open release marks per target, read for the bookings",
       "rule E-87, migration 20261215134311_session_live: the reads of the live sessions' access orders",
       "V57, migration 20261222182519_session_active_order: the newest open sessions of a workgroup, the ended ones",
-      "ADR-1191, migration 20261221112748_session_remote_child: a device's children that run on another device, by",
+      "ADR-1191, migration 20261224133001_session_remote_child: a device's children that run on another device, by",
       "their end, for the remote children of the device state (`agent_hub.operations.remote.LISTING_SQL`)",
       "ADR-1191, migration 20261221143853_session_device_open: the device's sessions that have not ended, by age, for",
-      "the session list, the profiles and the failovers of the device state"
+      "the session list, the profiles and the failovers of the device state",
+      "ADR-1191, #2307, migration 20261223174512_session_origin_first: the first child of a repeated registration",
+      "ADR-1191, #2046, migration 20261223212858_session_waiting_first: the first children left waiting, oldest first",
+      "ADR-1191, #2046, migration 20261223230756_session_waiting_ordinary: the waiting sessions but the first children",
+      "ADR-1191, #2046, migration 20261224093000_session_task_live: the sessions of a task that have not ended",
+      "ADR-1191, #2046, migration 20261224093001_session_release_open_task: the open release marks of a task",
+      "ADR-1191, #2046, migration 20261224093004_session_waiting_parent_device: the waiting first children by device"
     ],
     "closed": [
       "ADR-631, migration 0103_task_move_marks",
@@ -174,7 +186,7 @@
       "20261222182519_session_active_order): the key before an insert of a session and, deferred to the commit, after",
       "each added transition; the delta rows of the numbers after each statement (0 = statement) that inserts, updates",
       "or deletes sessions",
-      "and the device of a child's parent on the child's row (ADR-1191, migration 20261221112743_session_parent_device):",
+      "and the device of a child's parent on the child's row (ADR-1191, migration 20261224133000_session_parent_device_kept):",
       "read from the parent before an insert or a change of the parent, written into the children after the parent's",
       "device changed"
     ]

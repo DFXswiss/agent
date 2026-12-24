@@ -90,8 +90,10 @@ async def add(
     delivered_at: datetime | None = None,
     requested_model: str | None = None,
 ) -> None:
-    """Record an instruction once (a repeated call keeps the first row); `requested_model` is the `model_id` of the
-    request of a child whose parent runs on another device (`remote.Remote._start`, `0079_remote_children`)."""
+    """Record an instruction once (a repeated call keeps the first row); `requested_model` is the model the child of
+    a request that named a `model_id` starts on, kept with its first instruction (`requested_model`): the model the
+    hub decided for it (`controller.Subagents.start_child`; for a child whose parent runs on another device the
+    model its entry lists, `remote.Remote._start`, `0079_remote_children`)."""
     await conn.execute(
         "INSERT INTO runner.subagent_instruction (operation_id, child_session_id, parent_session_id, actor_id,"
         " created_at, delivered_at, requested_model) VALUES (%s, %s, %s, %s, %s, %s, %s)"
@@ -101,12 +103,16 @@ async def add(
 
 
 async def requested_model(conn: AsyncConnection[Any], child_id: str) -> str | None:
-    """The `model_id` the `subagent.request` that started the child asked for, None without one (or when the
-    operation row is gone): its operation's parameter on the parent's device, or the `requested_model` kept with the
-    first instruction of a child placed here for a parent on another device, which has no operation row here (ADR-631
-    section 7, HOT-31)."""
+    """The model the child of a `subagent.request` that named a `model_id` runs on, None for a request that named
+    none: the `requested_model` kept with its first instruction, whether or not an operation row of the request is
+    there - the model the hub decided for it, which may stand in place of the requested one (the base's model of
+    Review 2, ADR-1882 amendment of 2026-12-23), kept by its start; for a child placed here for a parent on another
+    device, which has no operation row here, the model its start took (ADR-631 section 7, HOT-31; since migration
+    `0079_remote_children`) -, else, for a local child whose row keeps none (started before 2026-12-23), its
+    operation's parameter on the parent's device; None as well when neither is there (such a row whose operation row
+    is gone)."""
     cursor = await conn.execute(
-        "SELECT COALESCE(o.params->>'model_id', i.requested_model) FROM runner.subagent_instruction i"
+        "SELECT COALESCE(i.requested_model, o.params->>'model_id') FROM runner.subagent_instruction i"
         " LEFT JOIN runner.operation o ON o.id = i.operation_id"
         " WHERE i.child_session_id = %s AND (o.type = 'subagent.request' OR i.requested_model IS NOT NULL)"
         " ORDER BY i.created_at LIMIT 1",

@@ -1,0 +1,19 @@
+{
+ "claude_code": "2.1.355",
+ "argv": [
+  "claude",
+  "auth",
+  "login",
+  "--claudeai",
+  "--email",
+  "probe@example.invalid"
+ ],
+ "winsize": {
+  "rows": 50,
+  "cols": 1000
+ },
+ "offset_code_typed": 211,
+ "running_after_error": false,
+ "exit_status": 1,
+ "stream": "Opening browser to sign in\u2026\r\nIf the browser didn't open, visit:\r\n\u001b]8;;https://claude.ai/oauth/authorize?REDACTEDSHORTCODE\u0007https://claude.ai/oauth/authorize?REDACTEDSHORTCODE\u001b]8;;\u0007\r\nPaste code here if prompted > wrongcode0000000000000000#wrongstate0000000000\r\r\nFinishing sign-in\u2026\r\nCouldn't log in: That code wasn't accepted. It may be incomplete, expired, already used, or from an earlier sign-in attempt. Sign in again to get a new code.\r\n"
+}

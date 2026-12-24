@@ -136,6 +136,17 @@
           ],
           "description": "ADR-1594 (the switch tests_in_run_vm): the commands that run tests, which run in a test VM of test.run and never in the development VM of workvm_exec - programs (each a list of words: the program's base name, then the next words that are no option; a word ending in * is a prefix), valued_options (options whose value is the next word) and exempt (words that make a matched command no test run); the runner refuses a workvm_exec of such a command with params_invalid and has no rule of its own; null while the switch is off and absent from an older hub, and then the runner checks nothing; a value the runner cannot read is refused visibly (decision_missing test_rule), never ignored"
         },
+        "question_rule": {
+          "anyOf": [
+            {
+              "$ref": "../guest/objects.json#/$defs/question_rule"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "ADR-2194 (the switch work_through, contracts/changes/QUESTION-RULE.md): reasons, the closed list of what only a person can do; the runner refuses a human.question, human.approval or person.request of a main session whose reason is none of them with question_needs_reason, and hands the rule with the start of a main session to a guest of the change WORK-THROUGH, which refuses AskUserQuestion with the same text instead of passing it on; the runner has no rule of its own; null while the switch is off and absent from an older hub, and then nothing is checked and every question passes as before; a value the runner cannot read is handed to no start and logged with each start it concerns (runner.rules question_rule_unusable), never applied as a rule of the device's own; such a session is unchecked until its next start"
+        },
         "run_vm_lifetime": {
           "anyOf": [
             {
@@ -173,9 +184,65 @@
           ],
           "description": "ADR-1849 (the switch run_vm_lifetime): the hard lifetime of the VM of one test.run and of one CI check or central build, from its allocation (its start, transfer and setup included, its wait in the device's queue not), and its two windows before the deadline; the runner ends setup and job by the deadline minus both windows on its own monotonic clock, bounds the collection of the output to finalize_seconds and deletes the VM at once; null while the switch is off and absent from an older hub, and then the runner keeps its behaviour of before; a value the runner cannot read refuses the run or check visibly (decision_missing run_vm_lifetime), never a bound of the device's own"
         },
+        "test_run_files": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "max_files": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100000,
+                  "description": "the most files one run hands over"
+                },
+                "max_bytes": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 536870912,
+                  "description": "their most bytes"
+                },
+                "task_bytes": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 1099511627776,
+                  "description": "the most bytes the runs of one task keep on a device"
+                },
+                "device_bytes": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 1099511627776,
+                  "description": "the most bytes the runs of all tasks keep on a device together"
+                },
+                "keep_seconds": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 2592000,
+                  "description": "how long the files of a run are kept from its end"
+                }
+              },
+              "required": [
+                "max_files",
+                "max_bytes",
+                "task_bytes",
+                "device_bytes",
+                "keep_seconds"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "ADR-2488 (the switch test_run_files): the limits of the result files a test.run hands over (files) and how long the device of its session keeps them for a later run of the task (files_from); null while the switch is off and absent from an older hub, and then a run that names either is refused (params_invalid); a value the runner cannot read refuses such a run visibly (decision_missing test_run_files), never limits of the device's own"
+        },
         "warm_pool": {
           "type": "boolean",
           "description": "ADR-1824 (the switch warm_vm_pool): true, the device keeps its warm reserve VMs - the warm session VM and the warm work VMs - ready before any demand; false, it creates a VM only for a request, clones, refills and pre-starts no reserve and gives back the ready reserve VMs it holds (goldens, work VM bases and assigned VMs stay); absent from an older hub, which the runner reads as false; a value that is no boolean is kept off and reported visibly (decision_missing), never ignored"
+        },
+        "guest_links": {
+          "type": "boolean",
+          "const": true,
+          "description": "ML-06, first part (the switch guest_hub_link, contracts/changes/ML-06.md): present and true only to a platform device while the switch is on; the device then asks the hub for the link of each work VM's guest and reads their state (POST and GET /v1/device/guest-links); absent - the switch off, an organization's own device or an older hub - the runner calls neither route and asks every work VM itself as before"
         },
         "work_max_cpus": {
           "anyOf": [
@@ -187,7 +254,7 @@
               "type": "null"
             }
           ],
-          "description": "ADR-1836 (the switch work_vm_one_core) and ADR-2054 (the switch work_vm_one_core_all, owner decision of 2026-12-22, KONZEPT E-97): the most cores a work VM of the scopes of work_cap_scopes has - the task and session VMs of workvm.request, workvm_exec and workvm_browse and the platform browser, and with work_vm_one_core_all also the test VM of test.run (scope run); the runner starts, resumes for work and gives a new job to such a VM only within it and refuses a larger size, direct or declared, with vm_size_invalid; this rule does not touch the CI VMs, which keep their cores; null while both switches are off; absent from an older hub, which has no such decision; a value the runner cannot read stops every new ordinary work VM and job visibly (decision_missing work_max_cpus), never ignored"
+          "description": "ADR-1836 (the switch work_vm_one_core) and ADR-2054 (the switch work_vm_one_core_all, owner decision of 2026-12-22, KONZEPT E-97): the most cores a work VM of the scopes of work_cap_scopes has - the task and session VMs of workvm.request, workvm_exec and workvm_browse and the platform browser, never the test VM of test.run (scope run; a hub before the correction of 2026-12-24 names it with work_vm_one_core_all); the runner starts, resumes for work and gives a new job to such a VM only within it and refuses a larger size, direct or declared, with vm_size_invalid; this rule does not touch the CI VMs, which keep their cores; null while both switches are off; absent from an older hub, which has no such decision; a value the runner cannot read stops every new ordinary work VM and job visibly (decision_missing work_max_cpus), never ignored"
         },
         "work_cap_scopes": {
           "anyOf": [
@@ -204,7 +271,7 @@
               "type": "null"
             }
           ],
-          "description": "ADR-1836 and ADR-2054: the scopes of the work VMs work_max_cpus holds for (task, session, browser; with the switch work_vm_one_core_all also run, the test VM of test.run); the runner applies the cap to exactly these and has no list of its own; null while both switches are off, absent from an older hub; a cap without its scopes is refused visibly (decision_missing work_max_cpus)"
+          "description": "ADR-1836 and ADR-2054: the scopes of the work VMs work_max_cpus holds for (task, session, browser; a hub before the correction of 2026-12-24 also run, the test VM of test.run, with the switch work_vm_one_core_all); the runner applies the cap to exactly these and has no list of its own; null while both switches are off, absent from an older hub; a cap without its scopes is refused visibly (decision_missing work_max_cpus)"
         },
         "report_vm_purpose": {
           "type": "boolean",
@@ -218,16 +285,80 @@
           "additionalProperties": {"type": "string", "pattern": "^[a-z0-9][a-z0-9.-]{0,63}$"},
           "description": "ADR-1882: the hub's decision of the model Review 2 must name now on each base of the approval policy that names a preferred Review 2 model - the preferred model while the release's acceptance artifact names its agent program accepted and every device the hub gives gate work takes the decision (ADR-1932 section 2 as amended on 2026-12-22), else the base's review2_model; the device's gates (the merge's review rule, the auto-merge attempt, the Ready rule, the facts of a merged pull request) take it and decide nothing of their own; absent from an older hub; while no device state names the decision for such a base (none yet, no field, no entry for the base or another model) the device refuses visibly with decision_missing review2_models and takes no model of its own"
         },
+        "review2_fallbacks": {
+          "type": "object",
+          "maxProperties": 10000,
+          "propertyNames": {"pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"},
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["reason", "model", "preferred", "at"],
+            "properties": {
+              "reason": {"enum": ["logs_read", "credential", "quota", "start_failed", "no_device"]},
+              "model": {"type": "string", "pattern": "^[a-z0-9][a-z0-9.-]{0,63}$"},
+              "preferred": {"type": "string", "pattern": "^[a-z0-9][a-z0-9.-]{0,63}$"},
+              "at": {"type": "string", "maxLength": 64}
+            }
+          },
+          "description": "ADR-1882 amendment of 2026-12-23: per task of the device's sessions whose Review 2 fell back to the base's review2_model because the preferred model could not be used for it, the newest reason (credential, quota, start_failed, no_device; logs_read only in a fallback kept before 2026-12-23, which the hub no longer decides - ADR-1882 amendment \"production logs are no reason\"), the model the reviewer ran on, the preferred model and when the hub decided it; the hub decides and starts the reviewer on that model, and its gates count that Review 2; the device decides nothing from it; absent from an older hub"
+        },
+        "review2_task_models": {
+          "type": "object",
+          "maxProperties": 10000,
+          "propertyNames": {"pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"},
+          "additionalProperties": {
+            "type": "object",
+            "maxProperties": 64,
+            "propertyNames": {"pattern": "^[a-z0-9][a-z0-9.-]{0,63}$"},
+            "additionalProperties": {"type": "string", "pattern": "^[a-z0-9][a-z0-9.-]{0,63}$"}
+          },
+          "description": "ADR-1882 second amendment of 2026-12-23: per task of the device's sessions none of whose accesses can start a preferred Review 2 model in effect (neither the task's organization nor its owner holds a record of the model's family), that preferred model mapped to the base's review2_model the hub decided for the task's pull requests instead; github.get_pull_request of a session of the task names that model as review2_model where the base's decision names the preferred one, and every gate of the hub counts it; the device decides nothing else from it; absent from an older hub, where the device names the base's decision as before"
+        },
         "moved_target_rule_version": {
           "type": "integer",
           "minimum": 1,
           "maximum": 2147483647,
           "description": "ADR-1316 P9b (contracts/changes/ADR-1316-P9b.md): the version of the hub's moved-target text rule; a runner that holds another version fetches the rule with GET /v1/device/moved-target-rule and hands it to the main sessions it starts on a guest that applies it; absent from an older hub, and then the runner hands no rule"
         },
+        "early_stop_rule_version": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647,
+          "description": "Pull request #2194 (contracts/changes/EARLY-STOP.md): the version of the hub's early-stop text rule, only while the switch work_through is on; a runner that holds another version fetches the rule with GET /v1/device/early-stop-rule and hands it to the main sessions it starts on a guest that applies it; absent from an older hub and while the switch is off, and then the runner hands no rule"
+        },
         "decisions": {
           "type": "object",
           "description": "ADR-820 (rule E-76, work package WP-00): what a device used to decide from its own settings, as the hub stores it per device (agent_hub.device.decisions: the platform default, a default per device kind, an override per device). A leaf the hub has no value for is left out, and the runner refuses the work that needs it visibly (decision_missing <group>.<leaf>) instead of a default of its own; a device state without the field (an older hub) leaves running work alone and refuses new work (decision_missing decisions). Older runners read past it and keep their own settings. Later work packages add their fields (<area>/decisions.py:FIELDS) and declare each here (a closed object)",
           "properties": {
+            "default_models": {
+              "type": "object",
+              "description": "decisions/CLI-355.md decision 9 (agent_hub.models.decisions): the models the first agent program takes for its own Opus and Sonnet choice, the catalog's first_program_defaults; the runner passes them to the guest of every start of that program on subscription or api_key access as the program's two default-model variables and refuses such a start without them (decision_missing default_models.opus); absent while the catalog names none",
+              "properties": {
+                "opus": {
+                  "$ref": "../common.json#/$defs/model_id"
+                },
+                "sonnet": {
+                  "$ref": "../common.json#/$defs/model_id"
+                }
+              },
+              "required": [
+                "opus",
+                "sonnet"
+              ],
+              "additionalProperties": false
+            },
+            "model_guest_changes": {
+              "type": "object",
+              "description": "decisions/CLI-355.md decision 9, amendment of 2026-12-23 (agent_hub.models.decisions): per model ID the guest contract change a VM's golden must hold for the first agent program to know that model, the catalog's requires_guest_change of each model that names one; the runner passes such a model to no guest without the change - a required model, a binding included (the hub binds a role model with the session's first order), fails the start visibly (agent_start_failed, details model_guest_change), and only an unbound preference is left out (logged model_guest_unsupported) - and refuses a start of the first program on subscription or api_key access without the field (decision_missing model_guest_changes); always sent by a hub of the amendment, empty when no model names a change; absent from an older hub",
+              "propertyNames": {
+                "$ref": "../common.json#/$defs/model_id"
+              },
+              "additionalProperties": {
+                "type": "string",
+                "pattern": "^[A-Z0-9][A-Za-z0-9._-]{0,63}$"
+              },
+              "maxProperties": 64
+            },
             "vm_size": {
               "type": "object",
               "description": "the cores of the session-VM warm pool and of the golden image, with the RAM and disk of that size in the table of the device's class (agent_hub.vm_size); absent for a device without a class",
@@ -331,6 +462,10 @@
                   "type": "integer",
                   "minimum": 1,
                   "maximum": 16
+                },
+                "max_size_by_person": {
+                  "type": "boolean",
+                  "description": "ADR-2054 as corrected on 2026-12-24: whether a person set max_size for this one device (a device override, never a platform or kind default). Only then max_size holds the test VM of a test.run; otherwise that VM is bounded by what the device physically has. Absent from an older hub, and then max_size holds it as before"
                 }
               },
               "additionalProperties": false
@@ -621,6 +756,17 @@
                 "const": true,
                 "description": "the hub's order for a main session whose unit has a lifetime (task 01a29fc0): when RuntimeMaxSec ends its unit while it rests between turns, the session ends suspended, as after the idle suspend, not failed; the runner passes it to the guest as limits.rest_at_limit; absent means it fails as before"
               },
+              "pull_repos": {
+                "type": "array",
+                "description": "main sessions only, in every state, suspended included, since the runner builds every start and resume from it (contracts/changes/PULL-REPOS.md): the repositories, owner/name in lower case (hub.core_repo.full_name), in which the session's task has an open pull request the hub knows (the open core pull requests whose responsible task it is, agent_hub.sessions.pull_repos), sorted; the runner passes them to a guest with the change PULL-REPOS as pull_repos of the start, so the guest does not tell the session to open a pull request its task has. Absent: none, or an older hub",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9-]{0,38}/[a-z0-9._-]{1,100}$"
+                },
+                "minItems": 1,
+                "maxItems": 100,
+                "uniqueItems": true
+              },
               "agent_program": {
                 "type": "string",
                 "enum": [
@@ -632,7 +778,7 @@
               },
               "logs_read": {
                 "type": "boolean",
-                "description": "the hub ran a production log query for a session of the task that answered or has not finished (hub.log_query, ADR-775 section 3): no session of the task is started, resumed or moved to a model access outside Anthropic; kept after the task's close, the runner's wipe and a move to another device; absent means false"
+                "description": "the hub ran a production log query for a session of the task that answered or has not finished (hub.log_query, ADR-775 section 3): no session of the task is started, resumed or moved to a model access outside the permitted provider families (the first and the second agent program's families on their own access kinds, never DFX access; ADR-775 section 3 as amended on 2026-12-23); kept after the task's close, the runner's wipe and a move to another device; absent means false"
               },
               "task_closed": {
                 "type": "boolean",
@@ -1141,6 +1287,11 @@
               "minItems": 0,
               "maxItems": 10000
             },
+            "admin_private": {
+              "type": "boolean",
+              "const": true,
+              "description": "ADR-1907: the switch admin_private_accesses, named only while it is on (absent while it is off, as from an older hub) - true: the runner and the central relay admit an order of a session of an admin's private organization (private, its owner the only active user member) on a subscription the row releases for an organization its owner is an active admin of in the verified logs, while the sealed use allows that organization; absent (the switch off, or an older hub): they check as before. Sent to every device; the hub orders such an access only to a device whose runner announced model.admin_private"
+            },
             "shared": {
               "type": "array",
               "items": {
@@ -1364,12 +1515,12 @@
         },
         "limits": {
           "type": "object",
-          "description": "subagent limits of the hub's settings (ADR-088 section 2; KOR-45), 0 = no limit: the one source of the runner's pre-check, the runtime end of children, get_context.limits and the harness context; always sent by a hub of this release, optional in the schema for older hubs",
+          "description": "subagent limits of the hub's settings (ADR-088 section 2; KOR-45), 0 = no limit except subagent_max_task_live and subagent_max_device_waiting, which have no 0: the one source of the runner's pre-check, the runtime end of children, get_context.limits and the harness context; always sent by a hub of this release, optional in the schema for older hubs",
           "properties": {
             "api": {
               "type": "integer",
               "minimum": 1,
-              "description": "limits interface version; 2 (ADR-983): the hub also takes label_ci in an operation registration and refuses the types that set labels without it; 3 (ADR-1145): the hub also takes review_once in an operation registration and refuses the types that can write a review comment without it, only from a device that announced the feature review.once (ADR-1145 as amended 2026-12-15); 4 (ADR-1259): the hub also takes dispatch_pull in a registration of github.workflow_dispatch, decides from its own links of the task whether the branch belongs to one of its pull requests and answers the tag it matched; 5 (ADR-695 addendum of 2026-12-14): the hub names the release branches (release_bases, release_heads), takes merge_release in a registration of github.merge and refuses one without it; 6 (ADR-538 section 4b point 1): the hub takes the hand-over of a registration (handover, boot_key, boot_sig), routes only such a registration to a central executor, to the executor its newest route of the pre-check names, and refuses one it cannot route with params_lost; 7 (ADR-1145 as amended 2026-12-19): the hub also takes the optional model of a second run and of each posted review in review_once, and a second run of another known model is no repetition"
+              "description": "limits interface version; 2 (ADR-983): the hub also takes label_ci in an operation registration and refuses the types that set labels without it; 3 (ADR-1145): the hub also takes review_once in an operation registration and refuses the types that can write a review comment without it, only from a device that announced the feature review.once (ADR-1145 as amended 2026-12-15); 4 (ADR-1259): the hub also takes dispatch_pull in a registration of github.workflow_dispatch, decides from its own links of the task whether the branch belongs to one of its pull requests and answers the tag it matched; 5 (ADR-695 addendum of 2026-12-14): the hub names the release branches (release_bases, release_heads), takes merge_release in a registration of github.merge and refuses one without it; 6 (ADR-538 section 4b point 1): the hub takes the hand-over of a registration (handover, boot_key, boot_sig), routes only such a registration to a central executor, to the executor its newest route of the pre-check names, and refuses one it cannot route with params_lost; 7 (ADR-1145 as amended 2026-12-19): the hub also takes the optional model of a second run and of each posted review in review_once, and a second run of another known model is no repetition; 10 (pull-request-records.md, switch task_todos): the hub also takes task_todo in a registration of task.complete and answers todo with the refusal while the task has open to-dos; 11 (PR-2279): the hub also takes pull_page in a registration of github.create_pull_request and github.update_pull_request and answers the address of the pull request's page without its number while its switch pull_page_link is on; 12 (pull-request-records.md, switch pull_records): the hub also takes review_record in a registration of review.verdict and stores the review record or refuses it with its reason; 13 (pull-request-records.md, the kinds of record behind a switch of their own): the hub also takes local_ci_record in a registration of github.comment of a local CI report while local_ci_record of these limits is true, and stores the local CI record or names why it stored none; it also takes notice_record in a registration of github.update_issue and github.update_pull_request and stores the session's notice record or refuses it with its reason; it also takes visual_record in a registration of review.verdict and visual_comment in one of github.comment that carries a visual review record, stores the visual review record while pull_records and pull_records_visual_review are on and, while records_decide and pull_records_visual_review are on, answers decides and refuses the visual review comment; 14 (pull-request-records.md, Shapes): the hub also takes the optional automerge_class in review_record, the auto-merge class the review confirms, and stores it with the review record"
             },
             "subagent_max_depth": {
               "$ref": "../common.json#/$defs/count"
@@ -1382,6 +1533,14 @@
             },
             "subagent_max_runtime_seconds": {
               "$ref": "../common.json#/$defs/count"
+            },
+            "subagent_max_task_live": {
+              "$ref": "../common.json#/$defs/positive",
+              "description": "E-92-V5: the hub setting AGENT_HUB_SUBAGENT_MAX_TASK_LIVE (ADR-088 section 2): while the hub switch child_anywhere is on, a first child waits for a device only while its task has fewer sessions that have not ended; no 0; the runner names it in the sentence of a denied limit_exceeded and shows it in get_context.limits and the harness context. Absent (an older hub): not shown"
+            },
+            "subagent_max_device_waiting": {
+              "$ref": "../common.json#/$defs/positive",
+              "description": "E-92-V5: the hub setting AGENT_HUB_SUBAGENT_MAX_DEVICE_WAITING (ADR-088 section 2): while the hub switch child_anywhere is on, a first child waits for a device only while fewer first children of the sessions of its parent's device wait without a device, which bounds the waiting children of remote_children (at most 1000 of its 10000 entries); no 0; the runner names it in the sentence of a denied limit_exceeded and shows it in get_context.limits and the harness context. Absent (an older hub): not shown"
             },
             "release_bases": {
               "type": "array",
@@ -1406,6 +1565,42 @@
               "maxItems": 16,
               "uniqueItems": true,
               "description": "the branches of the release path (any case): a pull request from one of them in the same repository is a release, whatever its base"
+            },
+            "pull_page_link": {
+              "type": "boolean",
+              "description": "PR-2279: the hub's switch pull_page_link; the device's rule of pull request texts skips a first line that is the address of the pull request's page only while it is true. Absent (an older hub): off, the rule as before"
+            },
+            "finding_classes": {
+              "type": "boolean",
+              "description": "ADR-2294: the hub's switch finding_classes; the guard's code on the device reads a second review run by its merge_blockers block only while it is true, and the session rules state the classes of finding only while it is true. Absent (an older hub): off, the reading as before"
+            },
+            "pull_records": {
+              "type": "boolean",
+              "description": "docs/platform/pull-request-records.md: the hub's switch pull_records; the session rules state the review record of review.verdict only while it is true. Absent (an older hub): off, the rules as before"
+            },
+            "task_todos": {
+              "type": "boolean",
+              "description": "docs/platform/pull-request-records.md: the hub's switch task_todos; the session rules state the to-do list of a task only while it is true. Absent (an older hub): off, the rules as before"
+            },
+            "records_decide": {
+              "type": "boolean",
+              "description": "docs/platform/pull-request-records.md (contracts/changes/PULL-RECORDS-DEVICES.md): the hub's switch records_decide; the session rules name the review records in place of the review comments only while it is true, and a place of the device that waits for Review 1 or Review 2 reads the review facts from GET /v1/device/core-reviews/{owner}/{name}/{head} while it is true and, before the device read its first state since its start, as well. Absent (an older hub): off, the rules as before and the comments decide as before"
+            },
+            "local_ci_record": {
+              "type": "boolean",
+              "description": "pull-request-records.md, the local CI record: true exactly while the hub's switches pull_records and pull_records_local_ci are on and the hub stores local CI records; the device names local_ci_record in a registration of a local CI report only while it is true. Absent (an older hub): off, the registration as before"
+            },
+            "local_ci_decides": {
+              "type": "boolean",
+              "description": "pull-request-records.md, the local CI record: true exactly while local_ci_record is true and the hub's switch records_decide is on, so the local CI record alone counts; the device's approval gate reads GET /v1/device/core-local-ci only while it is true. Absent (an older hub): off, the comments decide as before"
+            },
+            "release_record": {
+              "type": "boolean",
+              "description": "pull-request-records.md, kind release: the hub takes release_record in a registration of github.comment now, true exactly while its switches pull_records and pull_records_release are on; a device names the facts of a release record only while it is true. Absent (an older hub) or false: the registration as before"
+            },
+            "pull_records_all_repositories": {
+              "type": "boolean",
+              "description": "docs/platform/pull-request-records.md: the hub's switch pull_records_all_repositories; the session rules name the review records of the pull requests outside the core repositories in place of their review comments only while it is true. Absent (an older hub): off, the rules as before"
             }
           },
           "required": [
@@ -1960,7 +2155,7 @@
               },
               "reason": {
                 "$ref": "../common.json#/$defs/error_code",
-                "description": "SUBAGENT-RETRY: why the child failed (its failure reason) or waits without a device (capacity_exhausted). Listed only to a device that announced subagent.retry"
+                "description": "SUBAGENT-RETRY: why the child failed (its failure reason) or waits without a device (capacity_exhausted for the hub's next attempt; for a first child that waits since its registration because no usable eligible device had room, rule E-92, the scheduler's typed reason: capacity_exhausted, device_outdated, device_offline, load_unknown, credit_exhausted or keys_pending). Listed only to a device that announced subagent.retry"
               }
             },
             "required": [

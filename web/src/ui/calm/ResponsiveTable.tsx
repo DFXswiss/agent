@@ -254,9 +254,15 @@ function cellClass<T>(column: Column<T>, kit: boolean, menu: boolean, rounded: b
   // whole line would win and push the menu down to the second line)
   const beside = column.kind === 'title' && menu;
   const kind = beside ? KIND_CELL.title.replace('basis-full', TITLE_BESIDE_MENU) : KIND_CELL[column.kind ?? 'plain'];
-  // an `extra` column keeps its own breakpoint (1181 px), which a priority must not bring forward
+  // an `extra` column keeps its own breakpoint (1181 px), which a priority must not bring forward; a column of priority 2
+  // is left out of a phone's two lines and stands in the table from `md` (the hardware of the fleet table)
+  const ranked = column.kind !== 'menu' && column.kind !== 'extra';
   const wide =
-    column.priority === 3 && column.kind !== 'menu' && column.kind !== 'extra' ? ' hidden lg:table-cell' : '';
+    ranked && column.priority === 3
+      ? ' hidden lg:table-cell'
+      : ranked && column.priority === 2
+        ? ' hidden md:table-cell'
+        : '';
   const corner = rounded ? ` ${INNER.lastCells}` : '';
   const fill = column.fill === true ? ' md:w-full md:max-w-0' : '';
   // from `md` the hover tint is the cells', so the last row's corners can round it (a row's tint cannot be rounded);
@@ -423,12 +429,14 @@ export function ResponsiveTable<T>(props: ResponsiveTableProps<T>) {
   );
   const framed =
     scroll || capped ? (
-      // a keyboard reaches the frame to scroll it; its name is the table's
+      // a keyboard reaches the frame to scroll it; its name is the table's. The frame is positioned where it scrolls
+      // sideways, so it clips the visually hidden head of the menu column too: an absolute element is clipped only by
+      // a frame that contains its containing block, and past the last column it widened the whole page (ADR-796 C12)
       <div
         role="region"
         aria-label={label}
         tabIndex={0}
-        className={`min-w-0${scroll ? ' md:overflow-x-auto' : ''}${
+        className={`min-w-0${scroll ? ' md:relative md:overflow-x-auto' : ''}${
           capped ? ` md:max-h-[480px] md:overflow-y-auto${card ? ` ${INNER.frame}` : ''}` : ''
         } focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700`}
         {...(scroll && { 'data-scroll-ok': '' })}

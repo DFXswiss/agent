@@ -21,6 +21,7 @@ import {
 import { isLabel } from '../../core/requests/bodies';
 import { requestErrorCode } from '../../core/requests/client';
 import { needsLogin, kindOfUse } from '../../core/subscriptions/manage-view';
+import type { SubscriptionRow } from '../../core/subscriptions/subscriptions';
 import { type Action, ActionGroup } from '../calm/ActionGroup';
 import { Disclosure } from '../calm/Disclosure';
 import { StateLabel } from '../calm/StateLabel';
@@ -31,6 +32,7 @@ import { useReason } from '../settings/sections/github/reason';
 import { useAppEnv } from '../shell/context';
 import { SubscriptionLogin } from './SubscriptionLogin';
 import { SubscriptionMailbox } from './SubscriptionMailbox';
+import { useTexts } from './texts';
 import { UseEditor } from './UseEditor';
 import '../../core/i18n/lazy/subscription-login';
 
@@ -45,9 +47,35 @@ export const STATUS_TONE: Readonly<Record<SubscriptionStatus, Tone>> = {
   unchecked: 'neutral',
 };
 
+/** A managed subscription as a row of the one naming rule (`subscriptionNames`): an own record that does not verify
+ *  says so, one not checked yet says that its address is not loaded (with the reload), every other one names the
+ *  address its record holds. */
+export function cardRow(item: Subscription): SubscriptionRow {
+  const broken = item.status === 'unverifiable';
+  const unchecked = item.status === 'unchecked';
+  return {
+    key: item.id,
+    provider: 'claude',
+    source: 'record',
+    primary: item.primary,
+    name: item.name,
+    note: item.note,
+    email: item.email,
+    status: broken ? 'unverifiable' : 'measured',
+    code: broken ? item.code : unchecked ? 'unchecked' : null,
+    use: item.primary ? 'own' : item.use,
+    state: null,
+    reading: null,
+    changedAt: null,
+    need: null,
+    mailbox: item.mailbox !== null,
+  };
+}
+
 export function SubscriptionCard({ item, onChanged }: { readonly item: Subscription; readonly onChanged: () => void }) {
   const { app } = useAppEnv();
   const { t, error } = useI18n();
+  const names = useTexts();
   const reason = useReason();
   const [open, setOpen] = useState<Open>('none');
   const current = { name: item.name ?? '', note: item.note ?? '' };
@@ -72,7 +100,11 @@ export function SubscriptionCard({ item, onChanged }: { readonly item: Subscript
       if (note.trim() !== current.note) await noteSubscription(app.tasks, item.id, note);
     });
   };
-  const title = item.primary ? t('subscription-login.primary') : (item.name ?? t('subscription-login.unnamed'));
+  // the one name of a subscription (`subscriptionNames`, owner order of 2026-12-23): its address, else the sentence
+  // with its ID and the repair; its own name or "own sessions" is the second line
+  const row = cardRow(item);
+  const title = names.title(row);
+  const detail = names.detail(row);
   // a record that does not open (or is not checked yet) offers no change; one not checked yet offers nothing at all
   const changeable = !item.primary && item.status !== 'unverifiable' && item.status !== 'unchecked';
   const removable = !item.primary && item.status === 'unverifiable';
@@ -101,12 +133,14 @@ export function SubscriptionCard({ item, onChanged }: { readonly item: Subscript
     <article className="flex min-w-0 flex-col gap-1" data-testid={`subcard.${item.id}`} data-status={item.status}>
       <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
         <div className="flex min-w-0 flex-1 basis-44 flex-col">
-          <h3 className="font-semibold [overflow-wrap:anywhere]">{title}</h3>
-          {/* the address its own record names (also through an expired login); without one nothing - no
-              placeholder, never the address of another record (`shownEmail`) */}
-          {item.email !== null && item.status !== 'unverifiable' && item.status !== 'unchecked' && (
-            <span className="text-sm text-gray-700 [overflow-wrap:anywhere]" data-testid="subcard.email">
-              {item.email}
+          {/* the address its own record names (also through an expired login), never the address of another record
+              (`shownEmail`); without one the sentence why, with its ID and the repair */}
+          <h3 className="font-semibold [overflow-wrap:anywhere]" data-testid="subcard.title">
+            {title}
+          </h3>
+          {detail !== null && (
+            <span className="text-sm text-gray-700 [overflow-wrap:anywhere]" data-testid="subcard.detail">
+              {detail}
             </span>
           )}
         </div>

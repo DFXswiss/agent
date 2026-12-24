@@ -150,7 +150,7 @@ _FLIGHTS: dict[tuple[int, UUID], _StateFlight] = {}
 """The flights of this process by event loop and device; an entry lives only while a read of that device runs."""
 
 
-async def _coalesced_state(context: HubContext, device: UUID) -> dict[str, Any]:
+async def _coalesced_state(context: HubContext, device: UUID, kind: str | None = None) -> dict[str, Any]:
     """The state of an active device, read for this request (ADR-1191, V1).
 
     A request that arrives while no read of the device runs starts one at once. A request that arrives while one runs
@@ -161,7 +161,8 @@ async def _coalesced_state(context: HubContext, device: UUID) -> dict[str, Any]:
     checked by the pipeline (signature, nonce, the right `device:any`, the device's active state) and is read-logged on
     its own; the state depends on nothing but the device, the hub's configuration and the clock. Each request gets its
     own copy of the answer. A request that is cancelled leaves the read for the others; a read that fails fails the
-    requests of its batch alike."""
+    requests of its batch alike. `kind` is the device's kind its key names (`keys.resolve_device`), the same for every
+    request of the device."""
     loop = asyncio.get_running_loop()
     key = (id(loop), device)
     flight = _FLIGHTS.setdefault(key, _StateFlight())
@@ -172,7 +173,7 @@ async def _coalesced_state(context: HubContext, device: UUID) -> dict[str, Any]:
         batch.answer.add_done_callback(_consume)
         flight.waiting = batch
     if not flight.reading:
-        _start(context, device, key, flight)
+        _start(context, device, key, flight, kind)
     found = await asyncio.shield(batch.answer)
     return found if first else copy.deepcopy(found)
 
@@ -183,7 +184,9 @@ def _consume(answer: asyncio.Future[dict[str, Any]]) -> None:
         answer.exception()
 
 
-def _start(context: HubContext, device: UUID, key: tuple[int, UUID], flight: _StateFlight) -> None:
+def _start(
+    context: HubContext, device: UUID, key: tuple[int, UUID], flight: _StateFlight, kind: str | None = None
+) -> None:
     """Read the waiting batch of the flight now, in the context of its first request."""
     batch = flight.waiting
     if batch is None:
@@ -194,7 +197,10 @@ def _start(context: HubContext, device: UUID, key: tuple[int, UUID], flight: _St
     async def read() -> None:
         try:
             now = context.clock()
-            found = await _read(context, lambda connection: state.active_state(connection, device, context.config, now))
+            found = await _read(
+                context,
+                lambda connection: state.active_state(connection, device, context.config, now, device_kind=kind),
+            )
         except Exception as error:  # every failure reaches the requests of the batch alike
             batch.answer.set_exception(error)
         except BaseException:  # the read was cancelled (the hub stops): its requests end cancelled too
@@ -205,7 +211,7 @@ def _start(context: HubContext, device: UUID, key: tuple[int, UUID], flight: _St
         finally:
             # only this read completes the batch's answer, and every request waits through `asyncio.shield`
             flight.reading, flight.task = False, None
-            _start(context, device, key, flight)
+            _start(context, device, key, flight, kind)
 
     flight.task = asyncio.get_running_loop().create_task(read(), context=batch.origin)
 
@@ -214,7 +220,8 @@ def _start(context: HubContext, device: UUID, key: tuple[int, UUID], flight: _St
 async def get_state(context: Context, principal: AnyDevice) -> dict[str, Any]:
     if principal.attributes.get("state") != ACTIVE:
         return state.pending_state(context.clock())
-    return await _coalesced_state(context, device_id(principal))
+    kind = principal.attributes.get("kind")  # read with the key: no further statement (`keys.resolve_device`)
+    return await _coalesced_state(context, device_id(principal), kind)
 
 
 @router.get("/v1/device/logs", auth="device", right="device", read_resource="device.logs")

@@ -1,0 +1,6 @@
+{
+  "summary": "The description of the result of github.get_pull_request says mergeable is read once per operation and null while GitHub still computes it (ADR-2032); no field changes.",
+  "parts": [
+    "contracts/ops/objects.json#/$defs/result_github_get_pull_request"
+  ]
+}

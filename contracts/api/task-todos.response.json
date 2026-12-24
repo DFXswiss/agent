@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/task-todos.response.json",
+  "title": "GET /v1/tasks/{task}/todos response",
+  "description": "A page of the task's to-dos by position (at most 50; pull-request-records.md, The Agent API), the cursor of the next page and the task's kept count of open to-dos.",
+  "type": "object",
+  "properties": {
+    "todos": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "$ref": "../ops/objects.json#/$defs/task_todo"
+      }
+    },
+    "next_after": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "open_todos": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 200
+    },
+    "review_runs": {
+      "type": "object",
+      "description": "The run (1 or 2) of the review record each to-do of origin review on this page came from, by the record's ID (the record_id of its to-dos), read with the page by the record's primary key; no entry for a to-do without a record. Absent from a hub before #2413; the result of task.todo_list never carries it.",
+      "propertyNames": {
+        "$ref": "../common.json#/$defs/uuid"
+      },
+      "additionalProperties": {
+        "type": "integer",
+        "enum": [
+          1,
+          2
+        ]
+      },
+      "maxProperties": 50
+    }
+  },
+  "required": [
+    "todos",
+    "next_after",
+    "open_todos"
+  ],
+  "additionalProperties": false
+}

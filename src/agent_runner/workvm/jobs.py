@@ -21,7 +21,14 @@ from typing import Any, BinaryIO, Protocol
 from agent_runner.errors import RunnerError
 
 HELPER = "/usr/local/sbin/workvm-job"
-HELPER_VERSION = 7
+GUEST_LINK = "/usr/local/sbin/workvm-guestlink"
+"""The guest's own link to the hub in the work VM (ML-06, `images/workvm/files/usr/local/sbin/workvm-guestlink`)."""
+NO_GUEST_LINK = 127
+"""The exit code of `link_argv` on a work image without `GUEST_LINK` (the shell's code for a missing command): the
+program is checked before it is run, and neither the job helper nor the program answers it."""
+LINK_SCRIPT = f'test -x "$1" || exit {NO_GUEST_LINK}; exec sudo -n "$1" link'
+"""The script of `link_argv`: the program's path is its one argument, so nothing of it is quoted into the script."""
+HELPER_VERSION = 9
 """The helper this runner was written for (`HELPER_VERSION` of `images/workvm/files/usr/local/sbin/workvm-job`); the
 work image's smoke step checks it (HOT-60). Whether the image in use is the one of the runner's sources decides its
 source tag (`image.source_tag`)."""
@@ -31,9 +38,12 @@ items starts only in a VM whose helper answers `version` with at least this (`he
 SSH_HELPER = 7
 """The first helper that relays a job's SSH agent socket to the runner (`agent`, ADR-904 stage S1d): a job with SSH keys
 starts only in a VM whose helper answers `version` with at least this."""
+COLLECT_HELPER = 9
+"""The first helper that packs the result files of a run and names all it leaves out (`collect`, ADR-2488): a run
+that names files starts only in a VM whose helper answers `version` with at least this."""
 PACK_TOO_LARGE = 3
-"""The exit code of `workvm-job pack` for a directory beyond its entries or bytes (`TOO_LARGE_EXIT` of the helper,
-ADR-524); a helper of an older image answers it with 2, like any other refusal."""
+"""The exit code of `workvm-job pack` for a directory beyond its entries or bytes, and of `collect` beyond its limits
+(`TOO_LARGE_EXIT` of the helper, ADR-524); a helper of an older image answers it with 2, like any other refusal."""
 CRYPT_FAILED = 3
 """The exit code of a `workvm-job crypt` that could not open the task volume (`CRYPT_FAILED` of the helper, ADR-776
 section 4)."""
@@ -237,6 +247,11 @@ def helper_version(result: ShellResult) -> int | None:
     return int(text)
 
 
+def collect_argv(max_files: int, max_bytes: int) -> list[str]:
+    """`workvm-job collect`: the result files of a run, their paths on stdin (ADR-2488)."""
+    return ["sudo", "-n", HELPER, "collect", str(max_files), str(max_bytes)]
+
+
 def wait_argv(job_id: str, offset: int | None, limit: int, wait: float) -> list[str]:
     if not JOB_ID_RE.fullmatch(job_id):
         raise ValueError(job_id)
@@ -251,6 +266,14 @@ def kill_argv(job_id: str, signal: str) -> list[str]:
 
 def list_argv() -> list[str]:
     return ["sudo", "-n", HELPER, "list"]
+
+
+def link_argv() -> list[str]:
+    """`workvm-guestlink link` (ML-06): stdin `{"hub": <origin>, "code": <b64u>}`, the hub's single-use code, which the
+    guest signs in with once before it starts its reports; it then answers like `list_argv` (the job helper's exit
+    code). An image without the program answers `NO_GUEST_LINK` before anything runs, so the device tells it from a
+    failed ask (Review 2 of #2336 at 96e306d8)."""
+    return ["/bin/sh", "-c", LINK_SCRIPT, "sh", GUEST_LINK]
 
 
 def parse_list(result: ShellResult) -> list[dict[str, Any]]:

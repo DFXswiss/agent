@@ -60,7 +60,8 @@ async def add_session(
     model_access: str | None = "subscription",
     agent_program: str | None = "claude-code",
 ) -> None:
-    """A subagent session of the task in the runner's store (the columns the Anthropic rule reads)."""
+    """A subagent session of the task in the runner's store (the columns the rule of the permitted provider families
+    reads)."""
     async with env.pool.connection() as conn:
         await conn.execute(
             "INSERT INTO runner.session (id, task_id, org_id, wg_id, parent_id, depth, state, model_access,"

@@ -25,11 +25,11 @@ Failures fail closed where the device's did: a pull request out of the guard's f
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, cast
 
-from agent_hub.automerge.rules import draft_hold, guard_reviews, policy
+from agent_hub.automerge.rules import draft_hold, guard_reviews, policy, visual_copy
 from agent_hub.automerge.rules.read import GitHubRead, is_holding
 from agent_hub.pulls.github_app import GitHubAppError
 
@@ -60,6 +60,10 @@ class Guarded:
     ready_hold: Mapping[str, Any] = field(default_factory=lambda: dict(draft_hold.UNREAD))
     """A person's draft hold as the hub's Ready rule reads it (`draft_hold.ready_hold`, ADR-1905 and ADR-1939), from
     the same timeline as `draft_hold`."""
+    held_at: str | None = None
+    """While the switch `records_decide` is on (`guarded` with `records`): the time a person set the pull request to
+    draft for a hold that holds (`draft_hold.held_since`), which the Review 1 record of exactly the head releases at the
+    decision; None otherwise."""
 
 
 @dataclass(frozen=True)
@@ -134,6 +138,15 @@ def _model(repo: str, base_ref: str) -> str | None:
         return None
 
 
+def _fallback(repo: str, base_ref: str) -> str | None:
+    """The model a Review 2 may name instead of `_model` for a pull request whose task fell back (ADR-1882 amendment
+    of 2026-12-23, `policy.Policy.review2_fallback`); None when the policy does not load."""
+    try:
+        return policy.load().review2_fallback(repo, base_ref)
+    except ValueError:
+        return None
+
+
 def _getter(read: GitHubRead) -> guard_reviews.Get:
     """The guard's `api.request("GET", path)` over the backbone's read: GitHub's `404` is the status 404, a
     `read.HOLDING` code is `guard_reviews.RateLimited` (its cause the original), any other failure stays a failure."""
@@ -177,8 +190,23 @@ async def _timeline(read: GitHubRead, repo: str, number: int) -> list[Any] | Non
     return list(reversed(items))
 
 
-async def guarded(read: GitHubRead, repo: str, number: int, pull: Mapping[str, Any], head: str) -> Guarded:
-    """The facts `draft_hold`, `review1` and `review2` of `head` (module docstring)."""
+async def guarded(
+    read: GitHubRead,
+    repo: str,
+    number: int,
+    pull: Mapping[str, Any],
+    head: str,
+    *,
+    fell_back: bool = False,
+    classes: bool = False,
+    records: bool = False,
+) -> Guarded:
+    """The facts `draft_hold`, `review1` and `review2` of `head` (module docstring); `fell_back`: a task of the pull
+    request fell back to the base's Review 2 model (ADR-1882 amendment of 2026-12-23,
+    `agent_hub.agents.review2_fallback.for_pulls`), so a Review 2 of that model counts as well; `classes`: the switch
+    `finding_classes` is on, so a v2 block counts `merge_blockers` in place of `blocks_merge` (ADR-2294); `records`:
+    the switch `records_decide` is on, so no review comment releases a person's draft hold and the hold keeps its time
+    for the Review 1 record of exactly the head (`draft_hold.held_since`, `Guarded.held_at`)."""
     try:
         snap = snapshot_of(repo, pull)
     except ValueError:
@@ -200,10 +228,24 @@ async def guarded(read: GitHubRead, repo: str, number: int, pull: Mapping[str, A
                 files=await _files(read, repo, number),
                 guard_user_id=NO_GUARD,
                 model=_model(repo, str(_base_ref(pull))),
+                fallback=_fallback(repo, str(_base_ref(pull))) if fell_back else None,
+                # only named while the switch is on, so a selection of another form (a test's) is asked as before
+                **({"classes": True} if classes else {}),
             )
     except guard_reviews.RateLimited as limited:
         raise cast(GitHubAppError, limited.__cause__) from None  # `_getter` raises it from the held read
     events = await _timeline(read, repo, number)
+    if records:
+        hold, held_at = draft_hold.held_since(events, guard_user_id=NO_GUARD, draft=snap.draft)
+        return Guarded(
+            hold,
+            reviews.review1,
+            reviews.review2,
+            reviews.people,
+            reviews.bodies,
+            draft_hold.ready_hold(events),
+            held_at,
+        )
     hold = draft_hold.draft_hold(
         events,
         guard_user_id=NO_GUARD,
@@ -215,6 +257,22 @@ async def guarded(read: GitHubRead, repo: str, number: int, pull: Mapping[str, A
     return Guarded(
         hold, reviews.review1, reviews.review2, reviews.people, reviews.bodies, draft_hold.ready_hold(events)
     )
+
+
+async def carried(
+    read: GitHubRead, repo: str, pull: Mapping[str, Any], head: str, records: Sequence[visual_copy.Recorded]
+) -> tuple[str, ...]:
+    """The reviewed heads the visual baseline carry keeps for `head` by the hub's visual review records
+    (`guard_reviews.visual_carried`, switch `records_decide`); none for a pull request out of the guard's form. A
+    `read.HOLDING` code is re-raised."""
+    try:
+        snap = snapshot_of(repo, pull)
+    except ValueError:
+        return ()
+    try:
+        return await guard_reviews.visual_carried(_getter(read), repo, head, records, base_sha=snap.base_sha)
+    except guard_reviews.RateLimited as limited:
+        raise cast(GitHubAppError, limited.__cause__) from None  # `_getter` raises it from the held read
 
 
 def _base_ref(pull: Mapping[str, Any]) -> object:

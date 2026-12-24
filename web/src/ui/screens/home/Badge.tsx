@@ -7,7 +7,8 @@
 // (`ui/shell/layout.tsx`), so `WaitingBadge.tsx` comes with it and shows nothing until the hub's number arrives. While the hub has the start page of net free on (ADR-1189), the entry "Tasks" also carries the
 // number of the tasks waiting for a decision of the user (`TasksAttentionBadge`, `needs_decision_mine` of the counters),
 // whose landing page lists them under the situation "Waiting for me" (`?situation=mine`). Nothing while a number is
-// zero or unknown; shown in the sidebar, on the icon of the icon rail and in the phone's bottom bar.
+// zero or unknown, and a grey dash while the hub counts the tasks of the entry Home again (KEPT-COUNTS,
+// `WaitingBadge.tsx`); shown in the sidebar, on the icon of the icon rail and in the phone's bottom bar.
 import { startNetFreeOn } from '../../../core/work/features';
 import { useStore } from '../../hooks/useStore';
 import { useAppEnv } from '../../shell/context';

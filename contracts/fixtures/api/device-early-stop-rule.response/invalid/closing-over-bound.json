@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "closing_sentences": 17,
+  "question_sentences": 2,
+  "patterns": {
+    "sentences": "(?<=[.!?])\\s+|\\n+",
+    "handed": "(?m)^[ \\t>*+\\-]*(?:open\\s+for\\s+a\\s+person|offen\\s+f\u00fcr\\s+eine\\s+person|other\\s+work\\s+worth\\s+doing|weitere\\s+lohnende\\s+arbeit)\\s*:[^\\n]*$",
+    "negated": "\\b(?:nothing|none|no(?:\\s+\\w+){0,2}?|keine?\\w*(?:\\s+\\w+){0,1}?|nichts)\\s+(?:(?:is|are|was|were|ist|sind|bleibt|bleiben|remains?)\\s+)?(?:still\\s+|left\\s+|mehr\\s+|noch\\s+)?(?:open|outstanding|pending|left|remaining|unfinished|to\\s+do|offen|\u00fcbrig|aus)\\b|\\b(?:i|we)\\s+(?:will|shall)\\s+not\\b|\\b(?:i|we)\\s+won't\\b|\\bwerde\\s+ich\\s+nicht\\b|\\bwerden\\s+wir\\s+nicht\\b",
+    "question": "\\?\\s*$|^(?:shall|should|may|can|could)\\s+(?:i|we)\\b|\\b(?:do\\s+you\\s+want|would\\s+you\\s+(?:like|prefer)|let\\s+me\\s+know\\s+(?:if|whether|which|how|what)|please\\s+(?:confirm|decide|choose|tell\\s+me)|which\\s+(?:option|one|way)\\s+(?:do|would|should)|soll\\s+ich|sollen\\s+wir|m\u00f6chtest\\s+du|willst\\s+du|wollen\\s+sie|m\u00f6chten\\s+sie|gib\\s+(?:mir\\s+)?bescheid|bitte\\s+(?:best\u00e4tige|entscheide|w\u00e4hle))\\b",
+    "announced": "\\b(?:i(?:'ll|\\s+will|\\s+am\\s+going\\s+to|'m\\s+going\\s+to)|we(?:'ll|\\s+will)|let\\s+me)\\s+(?:\\w+\\s+){0,2}?(?:continue|proceed|resume|start|begin|follow\\s+up|check\\s+(?:back|again)|come\\s+back|wait|look\\s+into|pick\\s+(?:it|this|that)\\s+up|finish|then|next)\\b|\\bnext(?:\\s+steps?)?\\s*(?::|,|\\bi\\b|\\bwe\\b|\\bis\\b|\\bwill\\b)|\\b(?:once|when|after|as\\s+soon\\s+as)\\b[^.;]{0,120}?\\b(?:i(?:'ll|\\s+will|\\s+can)|we(?:'ll|\\s+will))\\b|\\bin\\s+(?:the|my)\\s+next\\s+turn\\b|\\bals\\s+n\u00e4chstes\\b|\\bich\\s+werde\\b|\\bn\u00e4chster\\s+schritt\\b|\\bdanach\\s+(?:werde|mache)\\s+ich\\b|\\bsobald\\b[^.;]{0,120}?\\b(?:werde\\s+ich|mache\\s+ich|kann\\s+ich)\\b",
+    "open": "\\b(?:still\\s+(?:open|missing|to\\s+do|pending|left|outstanding)|remaining\\s+(?:work|steps?|points?|items?|tasks?|todos?)|left\\s+to\\s+do|not\\s+(?:yet\\s+)?(?:done|finished|implemented|addressed|fixed|started)|(?:is|are)\\s+(?:still\\s+)?(?:open|outstanding|unfinished)|todo|to-do|noch\\s+(?:offen|zu\\s+tun|nicht\\s+(?:erledigt|fertig|umgesetzt|gemacht|begonnen))|fehlt\\s+noch|steht\\s+noch\\s+aus|offene\\s+punkte)\\b",
+    "platform": "^agent\\.dfx\\.swiss instruction from: the platform \\(not a person\\): ",
+    "only": "\\?$|^(?:stop|halt|stopp|cancel|abbrechen|h\u00f6r\\s+auf)\\b|\\b(?:only|just)\\s+(?:answer|explain|describe|plan|list|tell|report|read|look|check|review|analy[sz]e|summari[sz]e)\\b|\\b(?:answer|explain|plan|review|analy[sz]e)\\s+only\\b|\\b(?:do\\s+not|don't)\\s+(?:change|implement|commit|push|start|edit|modify|write\\s+code|continue)\\b|\\bno\\s+(?:code\\s+)?changes\\b|\\bmake\\s+a\\s+plan\\b|\\bnur\\s+(?:antworten|erkl\u00e4ren|beschreiben|planen|auflisten|lesen|pr\u00fcfen|analysieren|zusammenfassen|einen\\s+plan)\\b|\\b\u00e4ndere\\s+nichts\\b|\\bkeine\\s+\u00e4nderungen?\\b|\\bnichts\\s+(?:\u00e4ndern|umsetzen|committen)\\b|\\bnicht\\s+(?:umsetzen|implementieren|\u00e4ndern|committen|weitermachen)\\b"
+  }
+}

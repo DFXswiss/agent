@@ -755,6 +755,7 @@ agent-platform type save --org <org_id> --level standard --icon feature --name F
 agent-platform type archive --org <org_id> --type <type_id>           # stays on the tasks that hold it
 agent-platform type unarchive --org <org_id> --type <type_id>
 agent-platform topic types --org <org_id> --topic <topic_id> --offer story,bug,-task   # admins; - hides one; own types by name
+agent-platform topic types --org <org_id> --topic <topic_id> --offer story,bug --expected-version 3   # the version you read; a newer one: version_conflict
 agent-platform topic key --org <org_id> --topic <topic_id> --set SEC  # admins; the old prefix keeps resolving
 agent-platform topic keys-start --org <org_id> --topic <topic_id>     # admins, once; --adopt <field> [--apply]
 agent-platform task hierarchy --task SEC-12 --type subtask --parent SEC-3   # --parent none, --color purple (an epic)
@@ -815,14 +816,22 @@ the whole organization, run by the hub with the rights of the admin who saved th
 Admins save and archive rules; every member reads them and their runs.
 A rule offers an agent but starts none: the person it offers it to answers the offer and starts the agent with a prompt.
 Names and descriptions of rules are encrypted here.
+A save replaces the version it names (`--expected-version`, the one `automation show` answered; without it the version
+read right before the save): a rule saved since is refused with hub_refused/version_conflict and nothing is written;
+read it again.
+`topic types --offer` takes `--expected-version` the same way.
+`automation switch --state on|off` changes the switch alone and checks no person the rule names again, so a rule that
+names a person who left the organization is switched like any other; the rule keeps the admin who saved it last.
 
 ```sh
 agent-platform automation catalog --org <org_id>              # triggers, actions and the three ready rules
 agent-platform automation save --org <org_id> --template <template> --name "Done when merged"
 agent-platform automation save --org <org_id> --topic <topic_id> --trigger status_changed --action '{"kind":"notify","to":"watchers"}' --name "Tell the watchers"
-agent-platform automation list --org <org_id> --topic <topic_id>   # --archived: the archived rules
+agent-platform automation list --org <org_id> --topic <topic_id>   # --archived: the archived rules; figures: on, off, archived, live (not archived; null from an older hub); full_reason: live or stored
 agent-platform automation show --org <org_id> --rule <rule_id>
-agent-platform automation runs --org <org_id> --rule <rule_id> --workgroup <wg_id>   # the runs on one workgroup's tasks
+agent-platform automation save --org <org_id> --rule <rule_id> --expected-version 2 --trigger task_created --action '{"kind":"offer"}'   # the version show answered
+agent-platform automation runs --org <org_id> --rule <rule_id> --workgroup <wg_id>   # the runs on one workgroup's tasks; total: the hub's count (10001: more than 10000; null from an older hub)
+agent-platform automation switch --org <org_id> --rule <rule_id> --state off   # the switch alone; also a rule naming a person who left
 agent-platform automation archive --org <org_id> --rule <rule_id>
 agent-platform task rule-runs --task SEC-12                   # the runs of rules on a task and their outcomes
 agent-platform task offers --task SEC-12                      # the offers to start an agent on a task
@@ -918,7 +927,10 @@ agent-platform task search --org <org_id> --query "assignee = currentUser() AND 
 #   missing) or fields_locked: true (labels then [])
 # plan: what went to the hub (hub: IDs, codes, numbers and days, never a name or the text) and whether a part was evaluated
 #   here (client); count: the hub's total (source hub), or for a query with a client part the rows matched among
-#   those scanned (source scan, with scanned, locked and complete - never a figure of the hub); locked counts the
+#   those scanned (source scan, with scanned, locked and complete - never a figure of the hub); while the hub counts
+#   the tasks again, count is {"source": "hub", "counting": {"reason": "building"|"marked"}} without a total (an
+#   empty or order-only query): the tasks are listed as read, say that they are being counted, never give a figure,
+#   and ask again shortly; locked counts the
 #   scanned rows passed over because a field the query reads is locked for you: each may belong to the result
 # query_invalid: problem names what is wrong (with position or field); not_evaluable: the query mixes, under OR or
 #   NOT, a sealed field with a predicate only the hub can evaluate - join the two with AND
@@ -1197,12 +1209,13 @@ No line is longer than 400 characters, and a table holds short facts only; a tab
 Add a fact as a new line or list entry, never as a clause appended inside an existing sentence: then two pull requests that change different sentences merge without conflict.
 There, `python3 scripts/check_markdown.py` names every line that breaks the rule, and `python3 scripts/reflow_markdown.py <file>` reflows a file.
 
-Sessions run lint, formatting and tests of private repositories as test runs (operation `test.run`, each in a fresh
-VM); the tests of a public repository run on GitHub Actions only, and the platform refuses a test run or an A38 run for
-it (ADR-552).
-The full test suite of a pull request (`agent a38 run`, `agent a38 job`, the platform's CI checks of a
-head) runs only after the defect-free Review 1 comment of that head; the platform holds it until then, and before it a
-session runs only targeted tests of the changed files (ADR-655).
+Sessions run lint, formatting and tests of public and private repositories as test runs (operation `test.run`, each in a
+fresh VM), never in the work VM; the required checks of a public repository's pull request run on GitHub Actions
+(ADR-552).
+A test run, a check of `.agent/ci.json` and a central build rule may ask for at most 5280 seconds (`timeout_seconds`): their VM lives 90 minutes from its start, the last 2 minutes kept for the output and the deletion, so a larger value is refused with a message that names the limit, never cut (ADR-1849).
+While the switch `test_run_files` is on, a run can hand over named result files (`files`) and a later run of the same task gets them (`files_from`), for example to combine the coverage of a split suite; the files stay sealed on the session's device and the operation's result shows their counts (ADR-2488).
+The full test suite of a pull request (`agent a38 run`, `agent a38 job`, the platform's CI checks of a head) runs only after Review 1 of that head without a merge blocker; the platform holds it until then, and before it a session runs only targeted tests of the changed files (ADR-655).
+In a listed, coordinated core repository that Review 1 is the record of `review.verdict` the hub stored for the head, and a review comment is refused there; elsewhere, and for a review whose verdict stored no record because of `not_core`, it is the defect-free Review 1 comment of the head.
 The one exception are the CI checks of the release
 pull request a release rule of the repository names (for example `develop` -> `main` from the repository's own
 branch, spec 16 section 18.2): they run under the repository's fixed task without that hold.
@@ -1284,6 +1297,7 @@ agent-platform pr who https://github.com/<owner>/<name>/pull/<n>           # who
 agent-platform pr responsible https://github.com/<owner>/<name>/pull/<n>   # the responsible task (number, title, link) and person (assignee, else who opened it), at once
 agent-platform pr link https://github.com/<owner>/<name>/pull/<n> --task <task_id>
 agent-platform pr unlink https://github.com/<owner>/<name>/pull/<n>        # only links a person made
+agent-platform pr same --wg <wg_id>                     # count each open pull request once: one linked again after a key rotation is one row with the age of its first open link; --dry-run lists them
 agent-platform pr fix-conflicts https://github.com/<owner>/<name>/pull/<n> # the task's session merges the base in
 agent-platform pr auto-fix <owner>/<name>#<n> off       # or on; without it shown: the platform's own fix order (persons only)
 agent-platform pr auto-merge --task <task_id> --pr <owner>/<name>#<n> on   # or off, inherit; --approvals N, --check NAME, --quiet-minutes M
@@ -1324,6 +1338,19 @@ No extra step of a person is needed because the one who asks is an agent: the hu
 agent-platform pr ready <owner>/<name>#<n>                          # hand a finished draft to its task's session to take it out of draft; the Ready rule decides
 agent-platform pr merge <owner>/<name>#<n>                          # merge now: the merge commit, or one line per blocker; --wg <wg_id> (default: the workgroup of its task), --wait S (0-3600)
 agent-platform pr merge --all --repo <owner>/<name>                 # every open pull request of the repository that is no draft and no release: merged, blocked, pending, unclear, ended
+```
+
+**Start heavy checks** (docs/platform/pull-request-records.md, "The comments end"): `pr ci-start` starts the checks of exactly one head as the comment `/agent-ci run <head sha> [<check> ...]` does - every heavy check of the base's `.agent/ci.json`, or each `--check`, light or heavy.
+It exists only while the hub has the switch `ci_start_action` on; otherwise the command ends `hub_refused` with `ci_start_action_off`, and the comment is the only way.
+The hub checks write rights, that the head is the current head of the open pull request and that its Review 1 counts no defect, stores the start and answers at once; refusals come with their reason (`not_open`, `not_the_head`, `review1_missing`, `duplicate`).
+The CI controller takes the start on its next poll, at most once.
+`pr ci-starts` shows one page of the starts, newest first, with their state - `not_the_head`, `not_open` or `expired` when the head was pushed over, the pull request closed or no controller took it within an hour - and, for a start the controller refused, the reason (`unknown_check`).
+`--before` with the page's `next` shows older ones.
+Start heavy checks only on your user's explicit order: an agent acting as a session is refused (`mode_needs_instruction`).
+
+```
+agent-platform pr ci-start <owner>/<name>#<n> --head <sha> --check <name>   # start the named checks of exactly that head (no --check: every heavy check); --wg <wg_id>
+agent-platform pr ci-starts <owner>/<name>#<n>                              # one page of the starts with their state and reason; --before <start> for older ones
 ```
 
 ```
@@ -1384,8 +1411,13 @@ A bug fix or a switched feature declares its class in the pull request's text, i
 `src/agent_hub/features.json`.
 In DFXswiss/app a switch is a camelCase name of `src/config/feature-flags.ts` with the values of
 `src/config/features/stg.json` and `prd.json` (ADR-1276 addendum of 2026-12-21).
-The hub never judges the kind of a change: Review 1 and Review 2 of the head each confirm the class with one line
-`Auto-merge class confirmed: <class>` in their comment, outside the machine block, or report a wrong class as a defect.
+The hub never judges the kind of a change: Review 1 and Review 2 of the head each confirm the class in the field
+`automerge_class` of their record of `review.verdict`, only when the pull request's text declares a class and the
+review confirms it at that head, or report a wrong class as a defect (REVIEW.md, "The declared class of auto-merge").
+Only where the review stays a comment does the run write one line `Auto-merge class confirmed: <class>` into its
+comment instead, outside the machine block.
+While records decide, the hub takes the class only from the counted Review 1 and Review 2 record of exactly the head,
+never from a comment.
 The hub checks only mechanical facts: both confirmations, a test of the class `tests` and a change beside it for a bug
 fix, for a feature the switch exists and no value of `stg` or `prd` changes and it is off there, no CI, deploy,
 dependency or migration file.
@@ -1417,6 +1449,10 @@ of a new conflict by itself - `checked_at` is the time of the last read, `confli
 in a conflict without a break (also across newer conflicts) and `told_at` when a session of the task was told of it; a
 pull request with an outcome (merged or closed) shows that outcome; `current` is the platform's own decision whether
 the state may be shown as it is (a settled state read at most 15 minutes ago, `merged` always, `checking` never).
+For a link of a closed task whose pull request the hub's own reader keeps, the platform writes `watch` itself from
+that reader (merged, closed, or `checking` once reopened); `checked_at` is then the time of that write, and `current`
+counts its 15 minutes from it: a `closed` such a link shows stays current for 15 minutes after the write, `merged`
+always.
 `untold` of a link (`pr list` and `pr show`, on each link) says since when and why no session of the task was told of
 the link's current conflict, or nobody read the link, for longer than 15 minutes - for example `device_away` (the
 session's device is not online), `session_ended` (the session ended and the notice waits for the next one), `identity`
@@ -1464,7 +1500,8 @@ each task of `involved`.
 same text the web client's "Fix conflicts" button sends).
 The task's own session then merges the base branch into
 the pull request's branch with a merge commit, resolves the conflicts and pushes the branch; it never merges, closes
-or force-pushes the pull request, and asks your user (`human.question`) when a resolution needs their decision.
+or force-pushes the pull request, decides a resolution it is unsure of itself and records it in the pull request, and
+asks your user (`human.question`, reason `order_conflict`) only when a resolution would change the core they decided.
 Follow
 it with `task follow`.
 The command refuses a pull request whose state in the hub shows no conflict (`pr_no_conflict` with the `reason`:
@@ -1521,6 +1558,33 @@ the newest N. `browser frames --output DIR` watches the session's open browser l
 writes each new picture as `live-<seq>.jpg`; pictures come only while someone watches and only when the page changes.
 `ended` says why it stopped (`deadline`, `interrupted`, `stream_closed`); `no_open_browser` means there is nothing to
 watch.
+
+**The to-do list of a task** (docs/platform/pull-request-records.md; only while the hub has `task_todos` switched on,
+else `hub_refused` `task_todos_off` and nothing is sent).
+An open to-do keeps its task from being finished: `task.complete` is refused and the hub does not book the task while
+one is open.
+A session lists, adds and marks done its own task's to-dos with the operations `task.todo_list`, `task.todo_add` and
+`task.todo_done`; a person - and you for your user - does the same here and is the only one who drops a to-do or opens
+a done or dropped one again.
+`done` takes only a pull request of the task at the head the hub knows (else `hub_refused` with `reason` `pull` or
+`head`); the list is for members of the task's organization.
+
+```sh
+agent-platform todo list --task <task_id>                  # by position with state and opened text; --after <position>
+agent-platform todo add --task <task_id> --text "<what is left>"   # the text is sealed as task.todo
+agent-platform todo done --task <task_id> --todo <todo_id> --pr <owner>/<name>#<n> --head <sha>
+agent-platform todo drop --task <task_id> --todo <todo_id>   # only a person; the row stays
+agent-platform todo reopen --task <task_id> --todo <todo_id>   # only a person; a done or dropped to-do is open again
+agent-platform todo pull --org <org_id> --pr <owner>/<name>#<n>   # the to-dos a pull request left, newest first
+agent-platform task create --wg <wg_id> --text - --todo "<first step>" --todo "<second step>"  < prompt.txt   # the task's first to-dos
+agent-platform task capture --wg <wg_id> --title "…" --todo "<first step>"   # the same for a captured task
+```
+
+`--todo` (repeatable, at most 20, 1-300 characters each, kept in their order) names the first to-dos of a new task.
+Their texts are sealed here and stored with the task in one step, as to-dos of origin `order` written by you.
+More than 20 or a text out of bounds is refused before anything is sent; add further to-dos afterwards with `todo add`.
+While the hub has `task_todos` off the option is refused (`task_todos_off`) and no task is created; without it the request is as before.
+A failed `task create` names its `task_id`: run it again with `--id <task_id>`, and the task its first attempt created, with its to-dos, is the answer.
 
 **Milestones** (ADR-1049; a dated goal - "by Friday the YubiKey login is live" - of an organization or one workgroup,
 with a responsible member; only while the hub has `milestones` switched on, else `hub_refused` `milestones_off` and
@@ -1708,7 +1772,8 @@ printf '%s' "<code>" | agent-platform claude login --request <request_id> --code
 agent-platform program login           # the second agent program's subscription on a device (multi_agent on): your
                                        # user opens the address and enters the code; the device stores the login
 agent-platform program login --org <org_id>  # admins: the organization's subscription of that program, stored under
-                                             # the organization's key on a central executor that holds it, for every session
+                                             # the organization's key by a device that holds it (as `claude login` of
+                                             # the organization), for every session; only its quota is read centrally
 agent-platform github status
 agent-platform github connect --from-gh    # the GitHub CLI login of this computer: no browser, every repository
 agent-platform github connect              # opens GitHub's device page for your user; returns request_id, user_code
@@ -2348,9 +2413,9 @@ queries).
 The hub sends one `GET` of the store's `query_range` and answers `{result_type, entries: [{ts, labels, line}],
 series, rows_total, truncated}`: the lines of every stream merged and ordered by time (each cut to 2000 characters), or
 the series of a metric query; `truncated` when the answer would exceed 200 KiB.
-Only a session that runs on an Anthropic
-model reads logs, and only while every running session of its task does; once a task read logs, its sessions stay on
-Anthropic models.
+Only a session that runs on an own model access of the first or the second agent program reads logs (not DFX access
+or another provider), and only while every running session of its task does; once a task read logs, its sessions stay
+on such accesses.
 A LogQL error is `params_invalid` with the store's message; a workgroup that is not released is
 `rights_denied`; at most 2 queries of a task owner run at once, 20 per minute per task owner and per task, 4 on the
 whole platform (`limit_exceeded`).
@@ -2415,7 +2480,10 @@ agent-platform subscriptions transfer --org <org_id> --domain example.com --dry-
 agent-platform subscriptions transfer --org <org_id> --domain example.com   # move them to the organization, no new login
 agent-platform subscriptions transfer --org <org_id> --job <job_id>   # go on with an interrupted transfer
 agent-platform subscriptions transfer --org <org_id> --back --job <job_id>   # undo it: the records come back to you
+agent-platform subscriptions transfer --org <org_id> --program --dry-run   # your own login of the second program
+agent-platform subscriptions transfer --org <org_id> --program   # move it to the organization, no new login
 agent-platform subscriptions org-rotate --org <org_id>           # a new key for the organization after an admin left
+agent-platform subscriptions addresses [--org <org_id>]          # store the subscriptions' addresses for the members
 agent-platform settings set --fallback on                        # own subscription used up: continue on DFX access
 agent-platform settings set --fallback-platform off              # the organization's subscriptions used up: wait instead
 agent-platform billing --org <org_id>                            # credit balance, prices, credit history, usage
@@ -2464,6 +2532,20 @@ agent-platform security                                          # checks the we
 `audit --from`/`--to` (ISO-8601 with a time zone, each optional, both inclusive) is a time window the hub applies,
 for the org audit and for your user's own: the rows you get are the ones the web's audit view shows for the same
 window.
+
+Deploy approvals (ADR-849): a deploy target holds only public keys and a record sealed under the workgroup key, never
+a credential or any access to the receiving device; the device itself proposes each production deploy into the
+target's sealed mailbox and deploys once as many keys of its own allowed-signers list signed as its own
+configuration asks for: one for the one-step release (ADR-1821), two by default.
+`deploy targets` shows each target's three fingerprints: compare them with the gate installer's output at the device
+before your user relies on the target, and give the device the reader line for its `reader.pub`.
+`deploy target-ask` and `deploy target-retire` change who is asked and retire a target; a retired one stays readable.
+You never sign: an approval is your user's gesture with an approval key, which `release keys` lists and only your
+user registers, in the card "Production release" of the pull requests page (ADR-1821).
+The approval page of a deploy request, `deploy pending`, `deploy sign` and the notification `deploy.attention` of
+ADR-849 are not built yet; say so instead of looking for them.
+The audit names a deploy target only by its ID (`deploy.target`, `deploy.entry`, `deploy.auth_refused`), never its
+label, repository or a text.
 
 Monitoring figures are the hub's, as the web shows them: every sample carries `net_rx_rate`/`net_tx_rate` (bytes per
 second since the sample before, null without one or after a restart), `mem_share`, `disk_share` and
@@ -2537,6 +2619,14 @@ login, its renewal, the check for humans and the subscription's own mailbox - an
 `@<domain>` to the organization without a new login: the tool seals each one again under the organization's key, one
 request per subscription, and the hub shows the job to every admin (`--dry-run` first; `--job` goes on after an
 interruption; `--back --job` moves them back to you).
+`subscriptions transfer --org <org> --program` moves your own subscription login of the second agent program to the
+organization the same way (ADR-1882 as amended on 2026-12-23): one record, so never two copies of the login; a login
+whose renewal is due is not moved (`renewal_due` names when); one that became due during the move keeps its job
+(`renewal_due_job`: go on with `--job <transfer_id>`), and `--back --job` brings it back to you.
+Every refusal after the job's start names its `transfer_id` (a lost answer to the start: `transfer_unconfirmed`, look
+it up with `--job`); a new transfer while an earlier job's item is pending is
+`transfer_pending` naming that job, until the item is an hour old, its starter is no admin any more or it moves the
+login to another organization - then a new transfer releases it.
 When `subscriptions org` answers `rotation_due` (an admin was removed or demoted), an admin runs
 `subscriptions org-rotate --org`.
 A member that is no admin sees none of it.
@@ -2601,9 +2691,14 @@ measured row - the use inside them is not measured).
 The reserved capacity is the hub's: the `vcpu` and `memory`
 quantities of `total.equivalent.resources` (vCPU-hours and GiB-hours), a reservation, never use - the web shows them
 once, in the equivalent.
-A VM is N packages of 1 CPU core, 2 GiB RAM and 15 GiB disk: a work VM, the test VM of a test run included, has
-exactly 1 and no larger work VM is offered (owner decision of 2026-12-22, KONZEPT E-97); a record keeps the size its
-VM really had, also one from before that rule.
+A VM is N packages of 1 CPU core, 2 GiB RAM and 15 GiB disk: a work VM has
+exactly 1 and no larger work VM is offered (owner decision of 2026-12-22, KONZEPT E-97).
+The test VM of a test run may have more: counting it in was a wrong reading of the owner's words, corrected on
+2026-12-24.
+A test run without a named number always gets exactly 1 core; it gets more only by an explicit number, in the request
+(`cpus`) or in the repository's resource declaration of the command (`agent-resources`).
+The platform never chooses more on its own, never rounds and never falls back to another number.
+A record keeps the size its VM really had, also one from before that rule.
 A run or VM of the packages names its own `cpus`/`memory_mib`/`disk_gib` and no `size`;
 one written before keeps its old size name (`standard`, `large`, `xlarge`) as history, its `cpus`/`memory_mib` from
 the hub's `sizes`.
@@ -2948,6 +3043,7 @@ contracts/changes/HOME-TOTALS.md): the numbers of the web client's start page an
 `counts` is null while no single request
 can name them (more than 100 workgroups, or more than 100 organizations left out without a workgroup to name instead),
 as the web client's counters wait then.
+`counts` is `{"counting": {"reason": "building" | "marked"}}` while the hub counts those tasks again (contracts/changes/KEPT-COUNTS.md): say that they are being counted, never give a figure for them.
 
 Answer or approve only what your user decided; never decide a business decision for them.
 What follows plainly from

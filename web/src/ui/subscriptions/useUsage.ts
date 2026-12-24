@@ -4,7 +4,7 @@
 // the period of the page they were opened from; the hub's answer for it, read when shown and every `REFRESH_MS`; and
 // the names of subscriptions and people (people by the names of the active organization, else of another
 // organization of the user – a subscription of the workspace shows members of several, ADR-896 –, an agent as "Agent
-// of …", oneself as "you"; another owner's further subscription never by its owner, ADR-703 section 6).
+// of …", oneself as "you"; every subscription by its e-mail address, never by its owner, owner order of 2026-12-23).
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { readAddress, withAddress } from '../../core/calm/query';
@@ -118,9 +118,8 @@ export function useUsage(period: UsagePeriod, range: DayRange): UsageState {
 }
 
 export interface UsageNames {
-  /** The name of a subscription: its own name, "Subscription of <owner>" for another person's own one, and for a
-   *  further subscription of another owner the sentence "Shared subscription" (`shared`: its ID tells several of them
-   *  apart, behind the copy control). */
+  /** The name of a subscription: its e-mail address, or why none is shown with its ID and the repair (`title` and
+   *  `missingText` of `texts.ts`); one of another owner (`shared`) has its ID behind the copy control as well. */
   readonly title: (usage: SubscriptionUsage) => string;
   readonly shared: (usage: SubscriptionUsage) => boolean;
   /** A person by the names of the active organization, oneself as "you"; one it does not name by the names of any
@@ -153,7 +152,7 @@ function directoriesSelector(rows: readonly SubscriptionRow[]): Selector<readonl
 /** The names of the pages (module comment), for the user's subscriptions `rows`. */
 export function useUsageNames(rows: readonly SubscriptionRow[]): UsageNames {
   const { app } = useAppEnv();
-  const { t, rowName } = useTexts();
+  const { t, title, missingText } = useTexts();
   const org = useStore((state) => state.session.activeOrg, app.store);
   const me = useStore((state) => state.me.userId, app.store);
   const directory = useStore(selectDirectory(org ?? ''), app.store);
@@ -163,20 +162,17 @@ export function useUsageNames(rows: readonly SubscriptionRow[]): UsageNames {
   );
   return useMemo(() => {
     const byKey = new Map(rows.map((row) => [row.key, row]));
-    // a further subscription of another owner is never named by its owner here (ADR-703 section 6; ADR-754 section 9:
-    // only "My subscriptions" names the owner of an organization share), also one the list does not hold (no longer
-    // shared); another person's own one is (ADR-103 section 3)
+    // every subscription by its e-mail address (owner order of 2026-12-23, `title` of `texts.ts`), never by its owner's
+    // name: a row of the list as the list titles it (a shared row with the address its record carries, opened by the
+    // load of the list); one the list no longer holds (removed, or no longer shared with the reader) says that with its
+    // ID - the reader may no longer see its address
     const shared = (usage: SubscriptionUsage) => !usage.own && !usage.primary;
     return {
       shared,
       title: (usage) => {
-        if (shared(usage)) return t('subscriptions.shared.name');
         const row = byKey.get(usage.subscriptionId);
-        // a row of another owner's subscription names itself with its ID (`rowName`): no ID is shown here (ADR-796)
-        if (row !== undefined && row.source !== 'shared') return rowName(row);
-        return usage.own
-          ? t('subscriptions.unnamed')
-          : t('subusage.foreign', { name: personName(t, directory, usage.ownerId) });
+        if (row !== undefined) return title(row);
+        return missingText('gone', usage.subscriptionId);
       },
       person: (id) => {
         if (id === me) return t('subusage.you');
@@ -188,8 +184,5 @@ export function useUsageNames(rows: readonly SubscriptionRow[]): UsageNames {
         return personName(t, directory, id);
       },
     };
-    // `rowName` is a new function on every render; it is built from `t` and the owner names of a context these pages
-    // do not provide (constant)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rows, t, directory, directories, me]);
+  }, [rows, t, directory, directories, me, title, missingText]);
 }

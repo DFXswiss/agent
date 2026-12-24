@@ -48,8 +48,22 @@ def test_without_a_profile_nothing_changes(rig: Rig) -> None:
     run(rig, body)
 
 
-@pytest.mark.parametrize(("depth", "who"), [(0, "A person can change the task's profile."), (1, "Ask the session")])
+MAIN_NEXT = (
+    "A person can change the task's profile. Do the work that needs none of it first, then ask the person with"
+    " human.question and the reason missing_access."
+)
+SUBAGENT_NEXT = (
+    "which does not allow task.set_title. Do the work that needs none of it, then report this refusal and the work you"
+    " completed to the session that started you; never ask a person."
+)
+
+
+@pytest.mark.parametrize(("depth", "who"), [(0, MAIN_NEXT), (1, SUBAGENT_NEXT)])
 def test_a_type_outside_the_profile_is_rejected_locally(rig: Rig, depth: int, who: str) -> None:
+    """ADR-2194, #2310: the refusal tells a main session to do its independent work and then ask the person with the
+    reason `missing_access`, and a subagent to report the refusal and its completed work to its main agent, never to
+    ask a person."""
+
     async def body(env: Env) -> None:
         kit_ = await setup(env, executors={"task.set_title": ok})
         sid = await kit_.session(depth=depth)
@@ -63,6 +77,7 @@ def test_a_type_outside_the_profile_is_rejected_locally(rig: Rig, depth: int, wh
         assert answer["error"]["code"] == "rights_denied"
         assert "profile read_only, which does not allow task.set_title" in answer["error"]["message"]
         assert who in answer["error"]["message"]
+        assert ("ask a person" in answer["error"]["message"]) is (depth > 0)  # only as "never ask a person"
 
     run(rig, body)
 

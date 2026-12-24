@@ -478,7 +478,13 @@ def beside(hub: HubFake, account: User, answer: Json, *, grant: bool = True) -> 
         if item["source"] == "record":
             found.readings[account.id if item["key"] == PRIMARY else item["key"]] = listed_reading(answer, item["key"])
         elif item["source"] == "shared":
-            row: dict[str, Any] = _shared_row(item["key"], listed_reading(answer, item["key"], device=False), pool=True)
+            # the hub's address of a pool's row in an organization without a platform operator as a member
+            row: dict[str, Any] = _shared_row(
+                item["key"],
+                listed_reading(answer, item["key"], device=False),
+                pool=True,
+                address={"sealed": None, "missing": "outside"},
+            )
             row.update(
                 state=listed_state(answer, item["key"], fable=False),
                 fable_state=listed_state(answer, item["key"], fable=True),

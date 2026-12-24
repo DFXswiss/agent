@@ -54,7 +54,7 @@ class FakeDocker:
         self.answers = {
             "version": (0, "linux/arm64\n"),
             "info": (0, json.dumps(["name=seccomp,profile=builtin", "name=rootless", "name=cgroupns"])),
-            "image": (0, json.dumps({container.LABEL_PLAYWRIGHT: VERSION})),
+            "image": (0, json.dumps({container.LABEL_PLAYWRIGHT: VERSION, container.LABEL_SCREEN: "window"})),
             "ps": (0, ""),
             "run": (0, "c0ffee\n"),
             "inspect": (0, "true\n"),
@@ -192,9 +192,11 @@ class FakeBrowser:
     def __init__(self) -> None:
         self.context = FakeContext()
         self.proxy: object = None
+        self.viewport: object = None
 
-    async def new_context(self, proxy: object) -> FakeContext:
+    async def new_context(self, proxy: object, viewport: object) -> FakeContext:
         self.proxy = proxy
+        self.viewport = viewport
         return self.context
 
 
@@ -470,6 +472,12 @@ def test_the_docker_client_checks_the_account_and_engine_before_it_starts_anythi
         ({"info": (0, json.dumps(["name=seccomp,profile=builtin"]))}, "docker_not_rootless"),
         ({"image": (1, "")}, "image_missing"),
         ({"image": (0, json.dumps({container.LABEL_PLAYWRIGHT: "1.0.0"}))}, "image_version"),
+        # an image built before 2026-12-24 runs a headless browser: the provider repeats its check for humans
+        ({"image": (0, json.dumps({container.LABEL_PLAYWRIGHT: VERSION}))}, "image_screen"),
+        (
+            {"image": (0, json.dumps({container.LABEL_PLAYWRIGHT: VERSION, container.LABEL_SCREEN: "none"}))},
+            "image_screen",
+        ),
         ({"image": (0, "null")}, "image_version"),
     ],
 )
@@ -539,6 +547,7 @@ def test_a_login_gets_its_container_and_the_end_removes_it(tmp_path: Path) -> No
     assert manager.chromium.connected["endpoint"].endswith(f"/{token}")
     assert set(manager.chromium.connected) == {"endpoint", "timeout"}  # the browser's proxy comes from server.js
     assert manager.chromium.browser.proxy == {"server": container.PROXY_IN_CONTAINER}
+    assert manager.chromium.browser.viewport == {"width": 1280, "height": 800}  # the window of server.js
     assert "container_started" in lines
     assert docker.calls[-1] == ["rm", "--force", "agent-login-req1"]
     assert manager.exited
@@ -859,8 +868,41 @@ def test_the_proxy_tunnels_https_of_a_signin_host_to_the_public_address_it_check
 @pytest.mark.parametrize(
     "host",
     [
+        *sorted(container.EMBEDDED_HOSTS),
+        "8e51d500fffd.w.hcaptcha.com",
+        "imgs.hcaptcha.com",
+        "imgs3.hcaptcha.com",
+    ],
+)
+def test_the_proxy_tunnels_the_hosts_the_signin_page_embeds(tmp_path: Path, host: str) -> None:
+    """2026-12-24: the provider's sign-in page loads its scripts from `assets-proxy.anthropic.com` and attests the
+    request for the sign-in mail with hCaptcha; refused, the page had no scripts and could send no sign-in mail."""
+    head = f"CONNECT {host}:443 HTTP/1.1\r\nHost: {host}:443\r\n\r\n".encode()
+    answer, opened = proxy_exchange(tmp_path, head, [PUBLIC], b"hello")
+    assert answer == b"HTTP/1.1 200 Connection Established\r\n\r\nhello"
+    assert opened == [("resolved", host), (PUBLIC, 443)]
+
+
+@pytest.mark.parametrize("host", [*sorted(container.EMBEDDED_HOSTS), "8e51d500fffd.w.hcaptcha.com"])
+def test_an_embedded_host_is_no_authorize_url(host: str) -> None:
+    with pytest.raises(SandboxError) as caught:
+        container.signin_url(f"https://{host}/oauth/authorize")
+    assert caught.value.reason == "destination_not_allowed"
+
+
+@pytest.mark.parametrize(
+    "host",
+    [
         "example.com",
         "www.claude.ai",
+        "anthropic.com.example.com",
+        "assets-proxy.anthropic.com.example.com",
+        "w.hcaptcha.com",
+        "8e51d500fffd.w.hcaptcha.com.example.com",
+        "x.8e51d500fffd.w.hcaptcha.com",
+        "evil.hcaptcha.com",
+        "imgs33.hcaptcha.com",
+        "hcaptcha.com.example.com",
         "evil-claude.ai",
         "claude.ai.example.com",
         "anthropic.com",

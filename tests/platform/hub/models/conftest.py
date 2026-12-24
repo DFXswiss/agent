@@ -24,10 +24,12 @@ from tests.platform.hub.billing.conftest import (
     world,
 )
 from tests.platform.hub.billing.support import Bill
+from tests.platform.hub.images.occupancy_switch import central_images
 from tests.platform.hub.models.support import Keys
 
 __all__ = [
     "bill",
+    "central_images",
     "desk",
     "fleet",
     "fresh_billing",

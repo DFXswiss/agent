@@ -14,17 +14,17 @@ pass at a time. A pass:
    before any queued read (ADR-1137 section 3, "after the reset the reconciliation runs first"). A reconciliation
    reads every page of the repository's open pull requests and, on its first page, the repository's facts, its
    listed branches and (every 10 minutes) `.github/pr-guard.json` of its default branch, whose `one_review_authors`
-   it writes to `hub.core_repo.one_review_authors` (an empty list for a missing file or key); it puts every pull request
+   it writes to `hub.core_repo.one_review_authors` (an empty list for a missing file or key; kept as a fact of the
+   repository, no derived field reads it, ADR-1153); it puts every pull request
    whose state fields differ from the stored ones (a stored row still waiting for the merge state counts as
    differing once GitHub lists an answer), whose stored `counted` the repository's counting base (its listed
    branches and the default branch just read) no longer gives, or whose stored class or `merge_ready` its stored
-   facts no longer give under the current waiver list (the one just read, else the one this process or the database
-   keeps), whose current head has a valid Review 2 row whose model was never read (`store.Stored.unmodelled`, once
-   per pull request after migration `20261221172108_core_review_model`), whose runs were counted under another
-   Review 2 model than the policy names for its base now (`store.Stored.review2_model`), and every one the hub holds
-   open that GitHub no longer lists, into the dirty queue (`queue.QUEUE`, reason `reconcile`). The waiver comparison
-   rests on the stored row, not on a change of the list: a changed list written to the database while its re-reads
-   were lost (a restart) or failed still finds every stale row at the next reconciliation;
+   facts no longer give (a row written under an older rule heals at the next reconciliation, whether the reads queued
+   before were lost with a restart or failed), whose current head has a valid Review 2 row whose model was never read
+   (`store.Stored.unmodelled`, once per pull request after migration `20261221172108_core_review_model`), whose runs
+   were counted under another Review 2 model than the policy names for its base now (`store.Stored.review2_model`),
+   and every one the hub holds open that GitHub no longer lists, into the dirty queue (`queue.QUEUE`, reason
+   `reconcile`);
 3. reads the repositories again (a reconciliation may have written a default branch) and then what the dirty queue
    holds due: a pull request in full (all pages of its comments and checks), written by
    `store.write_pull`; a repository or a branch by a reconciliation of the repository. GitHub's merge state
@@ -37,8 +37,8 @@ pass at a time. A pass:
    changed.
 
 The CI of a head and the class, `counted`, `merge_ready`, `release` and `on_head` come from `agent_hub.pulls.derive`,
-shared with the webhook routing; the reader adds what only it reads: the one-review waiver of `.github/pr-guard.json`
-and the workflow name of each check run (its check suite's workflow run).
+shared with the webhook routing; the reader adds what only it reads: the workflow name of each check run (its check
+suite's workflow run).
 
 A reconciliation that completed is marked on the repository (`hub.core_repo.reconciled_at`, ADR-1490): its start time,
 written once every page was answered and every pull request it queued was read and written (`Reconciling`); with
@@ -67,6 +67,7 @@ from uuid import UUID
 
 from agent_hub import github_access
 from agent_hub.db.pool import transaction
+from agent_hub.features import FINDING_CLASSES, RECORDS_DECIDE
 from agent_hub.pulls import core_repos, derive, frames, metrics, rules, store
 from agent_hub.pulls.github_app import GitHubApp, GitHubAppError
 from agent_hub.pulls.graphql import (
@@ -86,6 +87,7 @@ from agent_hub.pulls.graphql import (
     variables,
 )
 from agent_hub.pulls.queue import QUEUE, DirtyQueue, Item, Key
+from agent_hub.records import contained
 
 LOG = logging.getLogger("agent_hub.pulls")
 PASS_SECONDS = 1.0
@@ -111,6 +113,13 @@ class Reconciling:
     keys: set[Key]
 
 
+def classes_on(context: Any) -> bool:
+    """The switch `finding_classes` of the hub configuration a job's `context` carries (ADR-2294); off for a context
+    without one (a test's)."""
+    features = getattr(getattr(context, "config", None), "features", None)
+    return features is not None and bool(features.enabled(FINDING_CLASSES))
+
+
 def _owner_name(repo: store.Repo) -> tuple[str, str]:
     owner, _, name = str(repo.full_name).partition("/")
     return owner, name
@@ -129,11 +138,12 @@ class Reader:
     entries: Mapping[str, core_repos.CoreRepo] = field(default_factory=dict)
     due: dict[UUID, float] = field(default_factory=dict)
     guard_read: dict[UUID, float] = field(default_factory=dict)
-    waivers: dict[UUID, tuple[str, ...]] = field(default_factory=dict)
     retries: dict[Key, int] = field(default_factory=dict)
     reconciling: dict[UUID, Reconciling] = field(default_factory=dict)
     was_held: bool = False
     loop: asyncio.AbstractEventLoop = field(default_factory=asyncio.new_event_loop)
+    outside: GitHubApp | None = None
+    """The client of the read outside the core repositories (`_outside`), None until a pass needs it."""
 
     def run(self, context: Any) -> set[UUID]:
         """One pass (module docstring); the organizations it sent the frame to."""
@@ -175,6 +185,11 @@ class Reader:
             await carry.judge_due(context, self.app)
             # then the scope of a later Review 1 (ADR-1476), after the carry-over, which may spare the review
             await scope.judge_due(context, self.app)
+            # last the pull requests outside the core repositories, while the hub acts for them (switch
+            # `pull_records_outside_hub`, `agent_hub.records.outside_read`); off, it reads nothing
+            from agent_hub.records import outside_read  # noqa: PLC0415 - it imports auto-merge's rules
+
+            await outside_read.read_due(context, self._outside(context), self.scope)
         except Held:
             self.was_held = True
             self.reconciling.clear()  # a pass ended by a hold marks no reconciliation complete
@@ -184,6 +199,15 @@ class Reader:
             self.was_held = True
             self.reconciling.clear()
         return changed
+
+    def _outside(self, context: Any) -> GitHubApp | None:
+        """The client of the read outside the core repositories (`github_access.client_for` with `outside`), made on
+        the first pass that needs it while the hub acts for them; None while it is off or without a client."""
+        from agent_hub.records import outside_read  # noqa: PLC0415 - it imports auto-merge's rules
+
+        if self.outside is None and outside_read.acting_in(context):
+            self.outside = github_access.client_for(context.config, outside=True)
+        return self.outside
 
     def _permitted(self, repo: store.Repo) -> bool:
         """Whether the pass reads `repo`: it has a name and, with a scope, its organization's installation covers it
@@ -276,15 +300,17 @@ class Reader:
         guard = now.timestamp() - self.guard_read.get(repo.id, float("-inf")) >= GUARD_SECONDS
         # a newer reconciliation replaces the one still waiting for its reads (module docstring)
         self.reconciling.pop(repo.id, None)
+        # the record decides (as `read_pull`'s `Context.records_decide`): the rows of comments neither count nor heal,
+        # and review columns that rest on the source the switch does not count are read again (`Stored.stale_source`)
+        records = self.entries.get(repo.key) is not None and context.config.features.enabled(RECORDS_DECIDE)
         with transaction(context.pool) as connection:
-            stored = store.stored_pulls(connection, repo)
+            stored = store.stored_pulls(connection, repo, records=records)
         branches = {f"branch{index}": f"refs/heads/{branch}" for index, branch in enumerate(repo.branches)}
         seen: set[int] = set()
         queued: set[Key] = set()
         cursor: str | None = None
         counting_base: str | None = None
         changed = False
-        waiver: tuple[str, ...] = ()
         known: dict[str, str | None] = {}
 
         def models(base: str) -> str | None:
@@ -315,13 +341,9 @@ class Reader:
             if first:
                 changed = self._write_first(context, repo, page, now) or changed
                 counting_base = derive.counting_base(repo.branches, page.default_branch)
-                # the waiver list a read of a pull request derives with now: a stored class or `merge_ready` that
-                # rests on another list differs, so a stale row heals at every reconciliation, whatever the database
-                # keeps and whether the read queued before was lost (a restart) or failed
-                waiver = self._waiver(repo)
             for listed in page.pulls:
                 seen.add(listed.number)
-                if _differs(stored.get(listed.number), listed, counting_base, waiver, models):
+                if _differs(stored.get(listed.number), listed, counting_base, models, records=records):
                     queued.add(Key.pull(repo.id, listed.number))
                     self.queue.enqueue(Key.pull(repo.id, listed.number), "reconcile")
             if page.cursor is None:
@@ -338,14 +360,8 @@ class Reader:
             self._complete(context, repo, now)
         return changed
 
-    def _waiver(self, repo: store.Repo) -> tuple[str, ...]:
-        """The waiver list this process read last, else the one the database keeps (`hub.core_repo.one_review_authors`,
-        shared with the webhook hand-off); none read yet: no waiver, two reviews stay required."""
-        return self.waivers.get(repo.id, repo.one_review_authors or ())
-
     def _write_first(self, context: Any, repo: store.Repo, page: Page, now: datetime) -> bool:
         if page.guard is not None:
-            self.waivers[repo.id] = page.guard
             self.guard_read[repo.id] = now.timestamp()
         with transaction(context.pool) as connection:
             changed = store.write_repo(
@@ -427,7 +443,15 @@ class Reader:
         assert pull is not None
         whole = replace(pull, comments=tuple(comments), checks=tuple(checks), comments_cursor=None, checks_cursor=None)
         entry = self.entries.get(repo.key)
-        context_of = store.Context(frozenset(() if entry is None else entry.heavy_suites), self._waiver(repo))
+        context_of = store.Context(
+            frozenset(() if entry is None else entry.heavy_suites),
+            classes_on(context),
+            # the record decides only in a coordinated repository (an entry of `core_repos.json`, `coordinated`): a
+            # repository the hub reads only for the overview has no records and keeps its comments
+            records_decide=entry is not None and context.config.features.enabled(RECORDS_DECIDE),
+            # the count of open to-dos a release contains (switch `task_todos`, `agent_hub.records.contained`)
+            count_contained=contained.on(context.config.features),
+        )
         with transaction(context.pool) as connection:
             written = store.write_pull(
                 connection, repo, whole, context_of, cause="reconcile" if by_reconcile else "read", now=now
@@ -444,30 +468,50 @@ class Reader:
         self.queue.enqueue(key, "mergeable", delay=MERGEABLE_DELAYS[min(tries, len(MERGEABLE_DELAYS) - 1)])
 
 
+def _review2_of_model(stored: store.Stored, records: bool) -> bool:
+    """Whether the stored runs depend on the policy's Review 2 model. Off (`records` false): the pull request has a
+    Review 2 comment (`Stored.review2_seen`), as before. With `records`: its current head has a Review 2 record, since
+    only those count (`store.recorded_runs`) - the model a read writes is set exactly then (None without one), and a
+    counted one names the head; `review2_seen` counts the records of every head, so after a push without a Review 2 it
+    would stay true while a read writes no model, and order a read in every reconciliation."""
+    if not records:
+        return stored.review2_seen
+    return stored.review2_model is not None or stored.review2_head_sha == stored.head_sha
+
+
 def _differs(
     stored: store.Stored | None,
     listed: Listed,
     counting_base: str | None,
-    waiver: tuple[str, ...],
     model_of: Callable[[str], str | None],
+    *,
+    records: bool = False,
 ) -> bool:
     """Whether a listed pull request's state fields differ from the stored ones (ADR-1137 section 3), its stored
     `counted` from the one the repository's current counting base gives (a changed default branch or listing), or its
-    stored class or `merge_ready` from the ones its stored facts give under the current waiver list `waiver` (a
-    changed `one_review_authors`), its head has a Review 2 row whose model was never read (`Stored.unmodelled`), its
-    runs were counted under another Review 2 model than the one the policy names for its base now (`model_of`,
-    `Stored.review2_model`: a release changed the policy or accepted the preferred model's program), or its head has a
-    valid Review 2 row with defects whose `blocks_merge` is not written yet (`store.Stored.unflagged`, read once)."""
+    stored class or `merge_ready` from the ones its stored facts give now (a row written under an older rule, such as
+    the one-review waiver ADR-1153 took from `merge_ready`), its head has a Review 2 row whose model was never read
+    (`Stored.unmodelled`), its runs were counted under another Review 2 model than the one the policy names for its
+    base now (`model_of`, `Stored.review2_model`: a release changed the policy or accepted the preferred model's
+    program), or its head has a valid Review 2 row with defects whose `blocks_merge` is not written yet
+    (`store.Stored.unflagged`, read once).
+    With `records` (the switch `records_decide` for a coordinated repository) `unmodelled` and `unflagged` order no
+    read: only a row of a comment lacks them (a record's row has both), and such a row counts for nothing then, while
+    a read writes neither for it (`store.write_pull`), so it would order a read in every reconciliation; and the model
+    is compared only for a Review 2 record of the current head (`_review2_of_model`). In both states review columns
+    that rest on the source the switch does not count (`Stored.stale_source`, `review_source.stale`) order a read."""
     # `unmodelled`: a Review 2 row of the head was written before its model was read, read it once; `unflagged`: a
     # valid Review 2 of the head with defects whose `blocks_merge` no reader wrote yet - read once more, which writes it
     # (`store.Stored.unflagged`); both also when GitHub reports the pull request unchanged
-    if stored is None or stored.state != "open" or stored.unmodelled or stored.unflagged:
+    healing = not records and (stored is not None and (stored.unmodelled or stored.unflagged))
+    # review columns of the source the switch does not count (the activation, the way back): read and count again
+    if stored is None or stored.state != "open" or healing or stored.stale_source:
         return True
     # the runs rest on another model of the policy than the current one: count them again under it
-    remodelled = stored.review2_seen and stored.review2_model != model_of(stored.base)
+    remodelled = _review2_of_model(stored, records) and stored.review2_model != model_of(stored.base)
     if remodelled or stored.counted != derive.counts(stored.base, stored.head, counting_base):
         return True
-    derived = derive.derive(stored.facts(), counting_base, one_review=rules.one_review(stored.author, waiver))
+    derived = derive.derive(stored.facts(), counting_base)
     if (stored.pull_class, stored.merge_ready) != (derived.pull_class, derived.merge_ready):
         return True
     if (stored.updated_at, stored.head_sha, stored.ci, stored.comments) != (

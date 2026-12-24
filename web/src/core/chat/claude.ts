@@ -4,8 +4,9 @@
 // pairing of an edit call with its file change, the numbered rows of the unified diff an event stored before
 // 2026-12-12 holds (a new event carries no patch, ADR-025 addendum), the runs of tool calls that its normal
 // view folds into one line ("Read 1 file, called platform 2 times · 1 failed") and the end of a turn ("Worked for 12s
-// · done 21:22"). The reference is Claude Code 2.1.330 (the version of `images/versions.json`), as the pull request of
-// this addendum compares it item by item; `web/tests/ui/claude-code-look.txt` holds the expected text.
+// · done 21:22"). The reference is Claude Code 2.1.330 (the pin of `images/versions.json` when the look was taken),
+// as the pull request of this addendum compares it item by item; `web/tests/ui/claude-code-look.txt` holds the
+// expected text.
 import { isRecord } from '../registry';
 import { FILE_GROUP, type FileGroupBody, TOOL_GROUP } from './files';
 import type { TimelineItem } from './timeline';

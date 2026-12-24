@@ -34,8 +34,8 @@ def routed(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
 
 
 def _platform(ops: Ops, *devices: str) -> None:
-    """The scene's org devices become platform devices in `hub.device`, the one read of kind and features of the
-    request (`agent_hub.device.state.StateRequest.device`)."""
+    """The scene's org devices become platform devices in `hub.device`, whose row the section reads for kind and
+    features (`agent_hub.device.row`)."""
     ops.desk.execute(
         "UPDATE hub.device SET kind = 'platform', owner_org = NULL WHERE id = ANY(%s::uuid[])", list(devices)
     )

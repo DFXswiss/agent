@@ -27,6 +27,10 @@ of its own (`Target.carry`); an attempt the list no longer names (cancelled, los
    `RESULT_KEEP`); then the kept copy is deleted. An attempt the hub ended otherwise (cancelled, lost) or no longer
    knows gets no further offer: the hub would admit none, so the copy goes at once.
 
+The archive of a run's result files (ADR-2488) is sealed for the source as parts right after the run and kept as one
+file next to the result (`_seal_files`, `<placement>.<task>.parts` below `resultfiles.directory`: ciphertext this device
+cannot open again, its key is in the sealed result); it is offered after the result and goes with its copy.
+
 After a restart of this daemon: a run that had not ended is not resumed - its VM goes with the work VM reconciliation,
 an attempt the hub still lists `running` is never taken up again (`follow`; the hub does not renew the lease of a
 running attempt on a repeated `accepted` either), so the hub's lease ends it `lost`, and a started run is never started
@@ -42,19 +46,21 @@ import contextlib
 import secrets
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from agent_runner import bulkio, sealfile
-from agent_runner.crypto.encoding import b64u_decode
+from agent_runner.crypto.encoding import b64u_decode, b64u_encode
 from agent_runner.crypto.errors import CryptoError
+from agent_runner.identity import ensure_private_dir
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.runplace import seal, stream
-from agent_runner.runplace.source import Keys
+from agent_runner.runplace.source import STORED_SECONDS, Keys, _measure
 from agent_runner.sessions.records import LocalSession
-from agent_runner.workvm import lifetime
+from agent_runner.workvm import lifetime, resultfiles
 
 REPORT = "/v1/device/run-placements/report"
 REPORT_SECONDS = 30.0
@@ -234,6 +240,8 @@ class Target:
                         vm, holder, order, received, exported=exported, ready_ms=ready_ms, life=life
                     )
                     deleted = True
+                    if received.get("files") is not None:
+                        await self._seal_files(order, scratch / "files.tar", result)
             finally:
                 await _stop(alive)
             fields = self._fields(order)
@@ -241,6 +249,7 @@ class Target:
             if keys is None:
                 self.log(f"runner.runplace source_unverified placement_id={placement}")
                 await self._report(placement, "ended", outcome="error")
+                await self._drop(placement)
                 return
             sealed = seal.seal_result(keys.kem, fields, result)
             sig = seal.sign_result(self.signing, fields, sealed)
@@ -381,7 +390,7 @@ class Target:
         session's own device does (`TestRuns._run`): the deadline counts from the VM's allocation here, so the transfer
         of the workspace counts as setup."""
         from agent_runner.workvm.manager import Identity  # noqa: PLC0415
-        from agent_runner.workvm.testrun import Active, Items, Outcome, Run, Spool  # noqa: PLC0415
+        from agent_runner.workvm.testrun import Active, Files, Items, Outcome, Run, Spool  # noqa: PLC0415
 
         placement = str(order["placement_id"])
         runs = self.runs
@@ -396,6 +405,7 @@ class Target:
             timeout=int(str(opened["timeout_seconds"])),
             started_at=runs.store.now(),
             ready_ms=ready_ms,
+            files=Files(ask=resultfiles.ask_of(_mapping(opened.get("files"))), scratch=exported.parent),
         )
         active = Active(
             run_id=run.run_id,
@@ -435,6 +445,36 @@ class Target:
         self.log(f"runner.runplace ran placement_id={placement} state={result['state']}")
         return dict(result)
 
+    async def _seal_files(self, order: Mapping[str, Any], archive: Path, result: dict[str, Any]) -> None:
+        """Seal the run's archive of result files for the source (module docstring); its key and descriptor go into
+        the sealed result, nothing when there is no archive or it could not be kept (the source says so)."""
+        placement = str(order["placement_id"])
+        out = resultfiles.directory(self.scratch) / f"{placement}.{order['task_id']}.parts"
+        try:
+            result["files_transfer"] = await bulkio.run(_seal_parts, archive, out, self._fields(order))
+        except (CryptoError, OSError) as error:
+            self.log(f"runner.runplace files_failed placement_id={placement} error={type(error).__name__}")
+
+    async def _send_files(self, sock: stream.Socket, placement: str) -> bool:
+        """Offer the kept parts after the result; False for a run without result files. Parts this device cannot read
+        end there: the source finds the archive not whole, drops it and keeps the result."""
+        found = await bulkio.run(_parts_of, resultfiles.directory(self.scratch), placement)
+        for path in found:
+            index = 0
+            while part := await self._part(path, index, placement):
+                await sock.send(stream.part_record(index, part))
+                index += 1
+            await sock.send(stream.DONE)
+        return bool(found)
+
+    async def _part(self, path: Path, index: int, placement: str) -> bytes:
+        """The sealed part `index` of the kept file, empty after the last one or when it cannot be read."""
+        try:
+            return await bulkio.run(_read_part, path, index)
+        except OSError as error:
+            self.log(f"runner.runplace files_failed placement_id={placement} error={type(error).__name__}")
+            return b""
+
     async def _keep(self, order: Mapping[str, Any], sealed: bytes, sig: str, outcome: str) -> None:
         placement = str(order["placement_id"])
         self.kept.add(placement)
@@ -463,6 +503,7 @@ class Target:
     async def _drop(self, placement: str) -> None:
         async with self.runs.store.db.connection() as conn:
             await conn.execute("DELETE FROM runner.placed_result WHERE placement_id = %s", (placement,))
+        await bulkio.run(_remove_parts, resultfiles.directory(self.scratch), placement)
         self.kept.discard(placement)
 
     async def resume(self) -> None:
@@ -476,6 +517,7 @@ class Target:
                 "SELECT placement_id::text, sealed, sig, outcome FROM runner.placed_result ORDER BY kept_at"
             )
             rows = await cursor.fetchall()
+        await bulkio.run(_remove_parts, resultfiles.directory(self.scratch), None, {str(row[0]) for row in rows})
         for placement, sealed, sig, outcome in rows:
             self.kept.add(placement)
             self.tasks[placement] = asyncio.ensure_future(self._resumed(placement, bytes(sealed), sig, outcome))
@@ -512,7 +554,8 @@ class Target:
             try:
                 async with stream.opened(self.client, placement, "result", "target", connect=self.connect) as sock:
                     await sock.send(stream.sealed_record(stream.RESULT, sealed, sig))
-                    kind, _body = await stream.receive(sock, stream.PAIR_SECONDS)
+                    files = await self._send_files(sock, placement)
+                    kind, _body = await stream.receive(sock, STORED_SECONDS if files else stream.PAIR_SECONDS)
                     if kind == stream.TAKEN:
                         await asyncio.shield(asyncio.ensure_future(self._drop(placement)))
                         return
@@ -521,6 +564,47 @@ class Target:
         # the hub's time passed: the copy goes (a cancel of the daemon keeps it for the next start, `resume`)
         self.log(f"runner.runplace result_expired placement_id={placement}")
         await asyncio.shield(asyncio.ensure_future(self._drop(placement)))
+
+
+def _mapping(value: object) -> Mapping[str, Any] | None:
+    return value if isinstance(value, Mapping) else None
+
+
+def _seal_parts(archive: Path, out: Path, fields: Mapping[str, object]) -> dict[str, object]:
+    """Write the sealed parts of `archive` one after the other to `out`: every part but the last has the same size
+    (`seal.PART_CT_BYTES`), so the file needs no index."""
+    ensure_private_dir(out.parent)
+    size, sha = _measure(archive)
+    descriptor: dict[str, object] = {"bytes": size, "parts": -(-size // seal.PART_BYTES), "sha256": sha}
+    key = seal.new_key()
+    try:
+        with sealfile.open_read(archive) as source, sealfile.open_write(out, None) as sink:
+            index = 0
+            while piece := source.read(seal.PART_BYTES):
+                sink.write(seal.seal_part(key, fields, descriptor, index, piece))
+                index += 1
+    except BaseException:
+        with contextlib.suppress(OSError):
+            out.unlink()
+        raise
+    return {"key": b64u_encode(key), "archive": descriptor}
+
+
+def _read_part(path: Path, index: int) -> bytes:
+    with path.open("rb") as source:
+        source.seek(index * seal.PART_CT_BYTES)
+        return source.read(seal.PART_CT_BYTES)
+
+
+def _parts_of(root: Path, placement: str) -> list[Path]:
+    return sorted(root.glob(f"{placement}.*.parts"))
+
+
+def _remove_parts(root: Path, placement: str | None, kept: AbstractSet[str] = frozenset()) -> None:
+    """Remove the parts of `placement`; with None those of every placement that is not in `kept`."""
+    for path in root.glob("*.parts") if placement is None else _parts_of(root, placement):
+        if path.name.split(".")[0] not in kept:
+            path.unlink(missing_ok=True)
 
 
 async def _watch(stops: dict[str, str], placement: str, active: Any, pause: float) -> None:

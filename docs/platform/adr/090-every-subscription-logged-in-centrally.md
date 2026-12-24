@@ -3,7 +3,8 @@
 Status: Accepted (2026-11-25); amended by ADR-703 (2026-12-03): §3 - the hub's mirror of the use also decides which
 other users see a subscription their sessions may use
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §2 and §4: login, renewal and measurement run in the central executor, not on a runner device of the platform; devices of an organization keep this decision until D-538-1 (§6).
-Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) (2026-12-08, rule E-73): §3 - the hub chooses which subscription a session uses; the runner opens the ordered records and, only to check their sealed use while a gateway holds their token, the records its live sessions are bound to - no other listed record -, and uses a record only after its check of the sealed use.
+Amended by [ADR-1907](1907-an-admins-private-organization-uses-the-organizations-accesses.md) (2026-12-21): §3 - a use that names an organization also serves the private organizations of its active admins (private, the admin its only active user member), without the owner naming them, while the switch `admin_private_accesses` is on; the runner admits it from its verified logs.
+Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) (2026-12-08, rule E-73): §3 - the hub chooses which subscription a session uses; the runner opens the ordered records and, only to check their sealed use while a gateway may hold their token, the records its live sessions are bound to or hold - no other listed record -, and uses a record only after checking its sealed use.
 Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-08, rule E-76): §4 - the hub names the measuring device; the devices no longer elect one among themselves.
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-31](../KONZEPT.md#e-31), [E-07](../KONZEPT.md#e-07), [E-04](../KONZEPT.md#e-04)
@@ -129,7 +130,8 @@ Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-08, rule E-76): �
   (Amended by
   [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §5, 2026-12-08: the runner no longer fetches and
   opens every listed record; it opens the records the hub's access orders name and, only to check their sealed use
-  while a gateway holds their token, the records its live sessions are bound to - no other listed record -, makes
+  while a gateway may hold their token, the records its live sessions are bound to or hold as their installed
+  holder - no other listed record -, makes
   the same checks and reports a refusal instead of taking another record.)
 - **Selection** (05-runner §10.1): the shared subscriptions join the operator pool of ADR-052 as a second source
   beside the token files.

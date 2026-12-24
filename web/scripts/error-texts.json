@@ -2146,5 +2146,17 @@
       "body": "Diese Session ruhte auf einem Gerät, dessen Runner länger unter der Version blieb, die das Release der Plattform braucht, als die Plattform auf sein Update wartet. Das Gerät ist nicht ausgefallen. Die Plattform hat die Session dort beendet, und die Aufgabe geht in einer neuen Session auf einem aktualisierten Gerät weiter, ab dem letzten gesicherten Checkpoint.",
       "action": "Keine Aktion nötig. Ein Operator aktualisiert den Runner des Geräts."
     }
+  },
+  "question_needs_reason": {
+    "en": {
+      "title": "Not passed to a person",
+      "body": "A session asks a person only for what a person alone can do: a sign-in, a missing access, an approval the rules reserve for a person, or a conflict with an explicit order. This question named none of them, so the session decides it itself, consistent with what exists, and records the decision with its reason.",
+      "action": "No action needed. The session goes on with its work."
+    },
+    "de": {
+      "title": "Nicht an eine Person weitergegeben",
+      "body": "Eine Session fragt eine Person nur nach dem, was allein eine Person kann: eine Anmeldung, einen fehlenden Zugang, eine Freigabe, die die Regeln einer Person vorbehalten, oder einen Widerspruch zu einem ausdrücklichen Auftrag. Diese Frage nannte nichts davon, darum entscheidet die Session selbst, konsistent zum Bestehenden, und hält die Entscheidung mit ihrem Grund fest.",
+      "action": "Keine Aktion nötig. Die Session arbeitet weiter."
+    }
   }
 }
