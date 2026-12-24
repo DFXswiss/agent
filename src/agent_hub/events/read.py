@@ -84,6 +84,9 @@ SEGMENT_BYTES = 256 * 1024
 WINDOW = 4 * SEGMENT_EVENTS
 """The positions one statement looks through when it reads a scope in a window (module docstring, "Segments")."""
 KINDS = frozenset(rule.kind for rule in KIND_RULES)
+"""What a read without `kinds` looks for, less the watched ones. Stored events of a removed kind
+(`subscription.address`, ADR-1892 section 6c) are not served: no client reads them, and a read that names such a kind is
+refused."""
 MASS_KINDS = frozenset({"session.tool", "session.hook", "session.file", "session.output", "workvm.run"})
 """The kinds that make up nearly all stored events: a read that names all of them passes few others in a window."""
 _SIZE = "size + octet_length(header_text) + 64"
