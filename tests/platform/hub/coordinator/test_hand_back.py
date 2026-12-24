@@ -1025,11 +1025,17 @@ def test_the_hand_back_names_the_hub_s_own_ready_and_merge_only_while_it_acts_ou
         "never into a release base such as staging or main",
         "only for a head the auto-merge rules let it merge without a person",
         "a repository with a trusted .github/pr-guard.json waits for its guard's status",
-        "unless the hub merges by itself (hub_self_merge) it holds every head for a person",
+        "Unless the hub merges by itself (hub_self_merge) it holds every head in no class for a person",
+        "a head is in a class without a person only where a tests or markdown class of the default branch's"
+        " .github/auto-merge.json takes every changed path",
+        "a declared class (bugfix, feature_off) is never confirmed outside the core repositories",
         "Ready does not wait for any of this, also not in a release base.",
         "No answer tells a session that the hub holds a merge, so name the merge as an open point for a person when"
         " the base is not such a base",
-        "Only where Ready is refused with ready_rule=not_coordinated or ready_rule=no_checks a person marks it ready",
+        "still reads the pull request open an hour after it is ready with green checks",
+        "the hub builds the facts of at most 30 such pull requests an hour",
+        "Only where Ready is refused with ready_rule=not_coordinated, ready_rule=no_checks or ready_rule=draft_hold",
+        "after not_coordinated or no_checks that person merges it as well",
         "review_record not_core",
         "at most twice in all",
     ):

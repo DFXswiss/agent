@@ -1059,18 +1059,22 @@ head it reviewed (section "Every other action is an operation").
   lists none), never into a release base such as `staging` or `main`, and only for a head the rules of section
   "Working mode: auto_merge" let it merge without a person.
   A repository with a trusted `.github/pr-guard.json` waits for its guard's status as a core pull request does.
-  A declared auto-merge class is never confirmed outside the core repositories, so unless the hub merges by itself
-  (its switch `hub_self_merge`) it holds every head of such a pull request for a person.
+  Unless the hub merges by itself (its switch `hub_self_merge`), it holds every head in no class for a person: a head
+  is in a class without a person only where a `tests` or `markdown` class of the `.github/auto-merge.json` of the
+  default branch takes every changed path, and a declared class (`bugfix`, `feature_off`) is never confirmed outside
+  the core repositories.
   Ready does not wait for any of this: a pull request into a release base is still marked ready, and its merge stays
   a person's.
   No answer tells a session that the hub holds a merge, so name the merge as an open point for a person when the base
-  is not such a base, or when the pull request stays open after it is ready with green checks and both records of its
-  head without a merge blocker; a person sees on the merge page (`agent-platform merge list`) whether the hub asked
-  (origin `records_outside`).
+  is not such a base, or when `github.get_pull_request` still reads the pull request open an hour after it is ready
+  with green checks and both records of its head without a merge blocker (the hub builds the facts of at most 30 such
+  pull requests an hour); a person sees on the merge page (`agent-platform merge list`) whether the hub asked (origin
+  `records_outside`).
   A person marks it ready only where Ready is refused with `ready_rule=not_coordinated` (the hub's installation does
-  not reach the repository) or `ready_rule=no_checks` (the head has no check at all), and then merges it as well: ask
-  a person with `human.question` and the reason `reserved_approval` once both records of the head exist without a
-  merge blocker, and name the merge as an open point for a person.
+  not reach the repository), `ready_rule=no_checks` (the head has no check at all) or `ready_rule=draft_hold` (a
+  person set it back to draft, and only a person's Ready ends that hold): ask a person with `human.question` and the
+  reason `reserved_approval` once both records of the head exist without a merge blocker; after `not_coordinated` or
+  `no_checks` that person merges it as well, so name the merge as an open point for a person.
 <!-- switch end -->
 <!-- switch: pull_records pull_records_all_repositories -->
 - A repository its organization lists for the overview only keeps its review comments: the platform answers
