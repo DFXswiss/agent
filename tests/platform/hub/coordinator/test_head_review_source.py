@@ -115,8 +115,11 @@ def _no_model(_base: str) -> str | None:
 
 
 def _shown(pull: dict[str, Any]) -> tuple[bool, bool, bool]:
-    """Whether a page's pull request shows Review 1 and Review 2 done at the head and `merge_ready`."""
-    return (pull["review1"]["done"], pull["review2"]["done"], pull["merge_ready"])
+    """Whether a page's pull request shows Review 1 and Review 2 without defects on the head and `merge_ready`, from
+    the fields both answers carry (`on_head`, `result`; only the glance adds `done`)."""
+    runs = (pull["review1"], pull["review2"])
+    done = tuple(bool(run["on_head"]) and run["result"] == "no_defect" for run in runs)
+    return (done[0], done[1], pull["merge_ready"])
 
 
 def _reads(ops: Ops, task: str, repo: str, records: bool) -> dict[str, Any]:
