@@ -29,11 +29,13 @@
 // new head or a new stored decision) does not move the page but shows one line that offers to show it. With only
 // `task_todos` on, the section is named for the to-dos of the linked tasks alone.
 //
-// Bounded as a calm page (C3): at most ten blockers of the decision as a plain list, each in words of its own
-// (`records.decision.blocker.<code>`, `DECISION_BLOCKERS`; not the merge requests' `merge.reason.<code>`, which name
-// other codes; an unknown code is named), the rest folded on request; at most ten tasks, the rest on the
+// Bounded as a calm page (C3): at most ten blockers of the decision as a plain list, each in words (`blockerWords`:
+// auto-merge's where the code is the same condition, else `records.decision.blocker.<code>`; not the merge requests'
+// `merge.reason.<code>`, which name other codes; an unknown code is named), the rest folded on request; at most ten
+// tasks, the rest on the
 // sub-page of every link of the pull request (`…/all`, the shared full list of `PullDeepLinkScreen`), each task with the
 // compact to-do list whose whole list is the task's own sub-page (`TodoList`).
+import '../../core/i18n/lazy/pulls';
 import '../../core/i18n/lazy/records';
 import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -309,8 +311,8 @@ function OrgRecords({
   );
 }
 
-/** Blockers of the decision, one line each in words of their own (a code may stand more than once in the stored
- *  order). */
+/** Blockers of the decision, one line each in words (a code may stand more than once in the stored order). The words
+ *  are parts of a sentence, as auto-merge says them after its state, so a line begins with a capital by style. */
 function Blockers({ codes, testId }: { readonly codes: readonly string[]; readonly testId: string }) {
   const { t } = useI18n();
   return (
@@ -323,7 +325,7 @@ function Blockers({ codes, testId }: { readonly codes: readonly string[]; readon
       {codes.map((code, place) => (
         <li
           key={`${place} ${code}`}
-          className="min-w-0 [overflow-wrap:anywhere]"
+          className="min-w-0 [overflow-wrap:anywhere] first-letter:uppercase"
           data-calm-item=""
           data-testid="records.decision.blocker"
           data-reason={code}
