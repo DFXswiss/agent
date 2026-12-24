@@ -664,7 +664,7 @@
               "type": "null"
             }
           ],
-          "description": "ADR-1882, only where the central approval policy governs Review 2 of the base: the model Review 2 of this pull request must run with now - the base's review2_model, for a base with a preferred model the hub's decision of the device state; start the Review 2 subagent with exactly this model_id and the profile review; null while the rule applies but the decision is not known on the device yet (wait); absent where no such rule applies (Review 2 runs as before) and in results of older runners"
+          "description": "ADR-1882, only where the central approval policy governs Review 2 of the base: the model Review 2 of this pull request must run with now - the base's review2_model, for a base with a preferred model the hub's decision of the device state, and the base's review2_model where the device state names it for the session's task (review2_task_models: the task cannot start the preferred model, ADR-1882 second amendment of 2026-12-23); start the Review 2 subagent with exactly this model_id and the profile review; null while the rule applies but the decision is not known on the device yet (wait); absent where no such rule applies (Review 2 runs as before) and in results of older runners"
         },
         "hub_read_at": {
           "$ref": "../common.json#/$defs/time",
@@ -3057,7 +3057,7 @@
     },
     "question_reason": {
       "type": "string",
-      "description": "ADR-2194 (contracts/changes/QUESTION-RULE.md): why only a person can answer - sign_in (a login, captcha or second factor), missing_access (a missing right, connection or secret), reserved_approval (an approval the rules reserve for a person, such as production) or order_conflict (a contradiction to an explicit order of the person or a change of its decided core); while the hub names a question rule (question_rule of the device state, the switch work_through) a human.question, human.approval or person.request of a main session whose reason is none of the rule's is refused with question_needs_reason; without a rule it is accepted and ignored; the same form as guest/objects.json#/$defs/question_reason",
+      "description": "ADR-2194 (contracts/changes/QUESTION-RULE.md): why only a person can answer - sign_in (a login, captcha or second factor), missing_access (a missing right, connection or secret), reserved_approval (an approval the rules reserve for a person, such as production) or order_conflict (a contradiction to an explicit order of the person or a change of its decided core); while the hub names a question rule (question_rule of the device state, the switch work_through) a human.question, human.approval or person.request of a main session whose reason is none of the rule's is refused with question_needs_reason; without a rule it is not checked, but it still travels with the operation and is shown to the person (pull request #2310); the same form as guest/objects.json#/$defs/question_reason",
       "pattern": "^[a-z][a-z_]{0,31}$"
     },
     "params_human_approval": {
@@ -3406,7 +3406,7 @@
     },
     "params_task_todo_done": {
       "type": "object",
-      "description": "task.todo_done: an open to-do of the session's own task done by a pull request of a listed and coordinated core repository of the organization at its head",
+      "description": "task.todo_done: an open to-do of the session's own task done by a pull request of a listed and coordinated core repository of the organization at its head, or, while the switch pull_records_all_repositories is on, of a repository the organization does not list at all whose row of hub.pull_record_pull names the session's task and that head",
       "properties": {
         "todo_id": {
           "$ref": "../common.json#/$defs/uuid"
@@ -4727,6 +4727,9 @@
             ],
             "additionalProperties": false
           }
+        },
+        "record": {
+          "$ref": "#/$defs/review_record"
         }
       },
       "required": [
@@ -4735,6 +4738,75 @@
         "head_sha",
         "outcome",
         "summary"
+      ],
+      "additionalProperties": false
+    },
+    "review_record": {
+      "type": "object",
+      "description": "review.verdict (docs/platform/pull-request-records.md, \"How a review is recorded\"): the facts of the review the session records; its runner names them in clear in the registration (review_record) and, while the hub's switch pull_records is on, the hub stores the review record or refuses it with its reason (review_record=<reason>), and where it keeps no row of the pull request (not_core, not_kept) it accepts the verdict without a record (the result's review_record names the reason); the text stays sealed in the parameters. run 1 or 2; passes: the complete passes, 1 to 5; models: the model number of each lane in lane order, 1 to 8; findings in their order, each with its class (merge_blocker, task_todo, hint), the harm of a merge blocker from the closed list (the hub refuses a merge blocker without one: harm_missing) and for a task_todo the done to-do of the task it finds not done (reopens); more than 50 findings the hub refuses (findings_limit)",
+      "properties": {
+        "run": {
+          "type": "integer",
+          "enum": [
+            1,
+            2
+          ]
+        },
+        "passes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 5
+        },
+        "models": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": {
+            "$ref": "../common.json#/$defs/model_id"
+          }
+        },
+        "findings": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "type": "object",
+            "properties": {
+              "class": {
+                "type": "string",
+                "enum": [
+                  "merge_blocker",
+                  "task_todo",
+                  "hint"
+                ]
+              },
+              "harm": {
+                "type": "string",
+                "enum": [
+                  "build",
+                  "regression",
+                  "security",
+                  "data",
+                  "money",
+                  "rule",
+                  "false_rule"
+                ]
+              },
+              "reopens": {
+                "$ref": "../common.json#/$defs/uuid"
+              }
+            },
+            "required": [
+              "class"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "run",
+        "passes",
+        "models",
+        "findings"
       ],
       "additionalProperties": false
     },
@@ -4766,6 +4838,43 @@
             }
           ],
           "description": "the name of the session's effective rights profile when it gave the verdict, null without (ADR-094 section 5)"
+        },
+        "review_record": {
+          "description": "only for a verdict that named record, toward a hub whose switch pull_records is on (docs/platform/pull-request-records.md, check H3f): accepted - the hub stored the review record; refused - it stored none (not_core: no listed core repository of the organization, the review stays a comment; not_kept: the hub keeps no row of the pull request, the session rules say what follows), with the sentence review_record=<reason>: ...",
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "accepted": {
+                  "type": "boolean",
+                  "const": true
+                }
+              },
+              "required": [
+                "accepted"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "refused": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                },
+                "message": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 1000
+                }
+              },
+              "required": [
+                "refused",
+                "message"
+              ],
+              "additionalProperties": false
+            }
+          ]
         }
       },
       "required": [

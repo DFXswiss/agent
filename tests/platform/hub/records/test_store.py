@@ -1013,7 +1013,9 @@ def test_nothing_but_the_storage_names_the_new_tables() -> None:
     `task_todos` name `open_todos` as a field of their answers (`records/operations.py`, `records/routes.py`,
     `records/todos.py`) and the booking reads the kept count only while the switch is on (`tasks/completion.py`,
     `bind`; `tests/platform/hub/operations/test_task_todos.py`); the routes, operations and jobs of the other switches
-    come with their parts, each behind its switch."""
+    come with their parts, each behind its switch. The merge assessment of the executor and the stored decision read
+    `core_pull.open_blockers` and ask it only while the switch `finding_classes` is on (ADR-2294,
+    `tests/platform/hub/mergepolicy/test_engine.py`, `tests/platform/hub/evaluation/test_decide.py`)."""
     root = Path(agent_hub.__file__).parent
     names = re.compile(
         r"(FROM|INTO|UPDATE|JOIN)\s+hub\.(pull_record|pull_finding|task_todo_item)\b"
@@ -1025,7 +1027,11 @@ def test_nothing_but_the_storage_names_the_new_tables() -> None:
         if names.search(path.read_text(encoding="utf-8")) and path.parent.name != "migrations"
     )
     assert found == [
+        "evaluation/decide.py",
+        "mergepolicy/assess.py",
+        "mergepolicy/engine.py",
         "records/operations.py",
+        "records/outside.py",
         "records/routes.py",
         "records/store.py",
         "records/todos.py",

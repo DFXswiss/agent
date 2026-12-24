@@ -6,10 +6,12 @@ them and refuses such a start visibly without them."""
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 from typing import Any
 
 import pytest
 
+from agent_guest import contract_version
 from agent_runner.model import access, selection
 from agent_runner.prompts.resume import Resumer
 from agent_runner.sessions import start
@@ -179,6 +181,170 @@ def test_without_the_hub_s_values_an_older_guest_is_refused_as_well(
     assert env.lines == []
 
 
+# -- the hub's rule of the models' guest changes (decision 9, amendment of 2026-12-23; `start.known_model`) ---------
+
+NEW_OPUS = "claude-opus-5-6"
+NEEDS = {NEW_OPUS: "CLI-355-default-models", "claude-sonnet-5-6": "CLI-355-default-models"}
+"""The rule of the example catalog: the two 5.6 models need the golden of `CLI-355-default-models`."""
+
+
+@pytest.fixture
+def golden(monkeypatch: pytest.MonkeyPatch) -> set[str]:
+    """The guest changes the golden of the VM holds (a new VM, `vm_id` None, is cloned from the current golden)."""
+    found = {start.DEFAULT_MODELS.name}
+
+    async def current_guest(_db: Any, vm_id: str | None, change: Any) -> bool:
+        return vm_id is None or change.name in found
+
+    monkeypatch.setattr(guest_features, "current_guest", current_guest)
+    return found
+
+
+def known(choice: selection.Choice, wanted: Desired | None = None, env: Env | None = None) -> selection.Choice:
+    return asyncio.run(start.known_model(env or Env(), wanted or desired(), choice, VM))
+
+
+@pytest.mark.parametrize("access", ["subscription", "api_key"])
+def test_a_model_the_golden_knows_is_passed_as_it_is(golden: set[str], access: str) -> None:
+    """The VM's golden holds the change the hub names for the model: nothing changes, required or not."""
+    decided.install({"model_guest_changes": NEEDS})
+    for required in (False, True):
+        choice = selection.Choice(access=access, model_id=NEW_OPUS)
+        assert known(choice, desired(model_id_pref=NEW_OPUS, model_required=required)) == choice
+
+
+def test_a_preferred_model_the_golden_does_not_know_is_left_out_and_logged(golden: set[str]) -> None:
+    """A VM of an older golden (CLI 2.1.330, no `CLI-355-default-models`) and a model that arrives as an unbound
+    preference (`model_required` false, no binding) - the guard branch: a hub of this change binds a role or executor
+    model with the session's first order, so it sends none such. The start goes on without `--model`, so the older
+    program runs its own default - never the 5.6 model by ID, which it does not know - and the record names no model;
+    logged `model_guest_unsupported`."""
+    decided.install({"model_guest_changes": NEEDS})
+    golden.clear()
+    env = Env()
+    found = known(selection.Choice(access="subscription", model_id=NEW_OPUS), desired(model_id_pref=NEW_OPUS), env)
+    assert (found.access, found.model_id) == ("subscription", None)
+    assert env.lines == [
+        f"model_guest_unsupported session_id={SID} vm_id={VM} model_id={NEW_OPUS} change=CLI-355-default-models"
+    ]
+    # and the body of such a start: no model, no default variables (the older guest refuses them)
+    assert body(found, desired(model_id_pref=NEW_OPUS), env=env) == {
+        "access": "subscription",
+        "model_id": None,
+        "env": {},
+    }
+
+
+@pytest.mark.parametrize("bound", [False, True])
+def test_a_required_model_the_golden_does_not_know_fails_the_start_visibly(golden: set[str], bound: bool) -> None:
+    """A model a person chose, a `subagent.request` model, or a binding (a session bound to the 5.6 model that resumes
+    or moves to a VM of an older golden; ADR-641 section 2, ADR-791): never replaced, never passed to a program that
+    does not know it - the start fails `agent_start_failed` with the change in its details."""
+    decided.install({"model_guest_changes": NEEDS})
+    golden.clear()
+    fields: dict[str, Any] = {"model_id_pref": NEW_OPUS, "model_required": True}
+    if bound:
+        fields.update(bound_family="claude", bound_model_id=NEW_OPUS)
+    env = Env()
+    with pytest.raises(start.StartFailed) as failed:
+        known(selection.Choice(access="api_key", model_id=NEW_OPUS), desired(**fields), env)
+    assert failed.value.reason == "agent_start_failed"
+    details = dict(failed.value.details or {})
+    assert (details["step"], details["model_guest_change"]) == ("model", "CLI-355-default-models")
+    assert NEW_OPUS in str(details["cause"])
+    assert env.lines == []
+
+
+def test_a_model_the_rule_names_no_change_for_runs_on_any_golden(golden: set[str]) -> None:
+    """The 5.5 models and every other model of the catalog name no guest change: an older golden runs them by ID, as
+    before; an empty rule (a catalog without such a model) changes nothing either."""
+    golden.clear()
+    for rule in (NEEDS, {}):
+        decided.install({"model_guest_changes": rule})
+        choice = selection.Choice(access="subscription", model_id="claude-opus-5-5")
+        assert known(choice, desired(model_id_pref="claude-opus-5-5", model_required=True)) == choice
+        none = selection.Choice(access="subscription", model_id=None)
+        assert known(none) == none
+
+
+def test_a_change_this_tree_does_not_know_is_held_by_no_golden(golden: set[str]) -> None:
+    """The hub may name a change of a later tree: no golden of this device holds it, also not a new VM (`vm_id` None),
+    so its model is left out or refused, never passed on (`guest_features.holds_change`)."""
+    decided.install({"model_guest_changes": {NEW_OPUS: "LATER-CHANGE-OF-ANOTHER-TREE"}})
+    golden.add("LATER-CHANGE-OF-ANOTHER-TREE")
+    assert not asyncio.run(guest_features.holds_change(None, None, "LATER-CHANGE-OF-ANOTHER-TREE"))
+    found = known(selection.Choice(access="subscription", model_id=NEW_OPUS), desired(model_id_pref=NEW_OPUS))
+    assert found.model_id is None
+
+
+def test_the_known_guest_changes_are_read_once_and_asked_in_memory(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Second review of #2229, L3: the change names of the installed tree are read once, when the module is imported
+    (`guest_features.KNOWN_CHANGES`, the change files `contract_version.changes` lists); `holds_change` asks the
+    filesystem nothing on the event loop - a known name asks only the VM's golden record, and a name the tree has no
+    change file for is held by no golden, also not by a new VM (fail closed)."""
+    assert set(guest_features.KNOWN_CHANGES) == set(contract_version.changes())
+    assert start.DEFAULT_MODELS.name in guest_features.KNOWN_CHANGES
+    asked: list[tuple[str | None, Any]] = []
+
+    async def current_guest(_db: Any, vm_id: str | None, change: Any) -> bool:
+        asked.append((vm_id, change))
+        return True
+
+    def no_filesystem(_path: Path) -> bool:
+        raise AssertionError("holds_change asked the filesystem")
+
+    monkeypatch.setattr(guest_features, "current_guest", current_guest)
+    monkeypatch.setattr(Path, "is_file", no_filesystem)
+    assert asyncio.run(guest_features.holds_change(None, VM, start.DEFAULT_MODELS.name))
+    for vm_id in (VM, None):
+        assert not asyncio.run(guest_features.holds_change(None, vm_id, "LATER-CHANGE-OF-ANOTHER-TREE"))
+    monkeypatch.undo()
+    assert asked == [(VM, guest_features.KNOWN_CHANGES[start.DEFAULT_MODELS.name])]
+
+
+@pytest.mark.parametrize("held", [None, "without"])
+def test_without_the_hub_s_rule_a_credential_start_fails_visibly(golden: set[str], held: str | None) -> None:
+    """No device default (ADR-820 section 4): without `model_guest_changes` - an older hub, or none in its decisions -
+    the start of the first program on a credential access fails naming the missing decision, in `known_model` and in
+    `model_body`, never by passing the model on; a platform start does not need it."""
+    without = {name: value for name, value in decided.PLATFORM.items() if name != "model_guest_changes"}
+    if held is None:
+        decided.install(base=None)
+    else:
+        decided.install(base=without)
+    expected = "decisions" if held is None else "model_guest_changes"
+    for call in (
+        lambda: known(selection.Choice(access="api_key", model_id=NEW_OPUS)),
+        lambda: body(selection.Choice(access="api_key", model_id=None)),
+    ):
+        with pytest.raises(start.StartFailed) as failed:
+            call()
+        details = dict(failed.value.details or {})
+        assert (failed.value.reason, details["decision_missing"]) == ("agent_start_failed", expected)
+    platform = selection.Choice(access="platform", model_id="m", env={"ANTHROPIC_MODEL": "m"})
+    assert known(platform) == platform
+
+
+def test_the_default_models_go_only_to_a_guest_that_knows_both(golden: set[str]) -> None:
+    """When the hub's Opus default is the 5.6 model (the later change of the rollout amendment to decision 9): a guest
+    with `CLI-355-default-models` takes the two variables and knows it; a guest that takes the variables but lacks the
+    change a default model needs (a rule naming another change) fails the start visibly - the two variables count only
+    together, so one is never left out."""
+    decided.install({"model_guest_changes": NEEDS, "default_models.opus": NEW_OPUS})
+    found = body(selection.Choice(access="subscription", model_id=None))
+    assert found["env"] == {
+        "ANTHROPIC_DEFAULT_OPUS_MODEL": NEW_OPUS,
+        "ANTHROPIC_DEFAULT_SONNET_MODEL": "claude-sonnet-5-5",
+    }
+    decided.install({"model_guest_changes": {NEW_OPUS: "ADR-1905"}, "default_models.opus": NEW_OPUS})
+    with pytest.raises(start.StartFailed) as failed:
+        body(selection.Choice(access="subscription", model_id=None))
+    assert dict(failed.value.details or {})["model_guest_change"] == "ADR-1905"
+    golden.add("ADR-1905")
+    found = body(selection.Choice(access="subscription", model_id=None))
+    assert found["env"]["ANTHROPIC_DEFAULT_OPUS_MODEL"] == NEW_OPUS
+
+
 # -- through the two places that build a guest start body: `Starter.start` and `Resumer.resume` ---------------------
 
 WITHOUT = {name: value for name, value in decided.PLATFORM.items() if not name.startswith("default_models.")}
@@ -187,12 +353,18 @@ WITHOUT = {name: value for name, value in decided.PLATFORM.items() if not name.s
 
 @pytest.fixture
 def own_key(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The owner's API key record opens (`access.owner_opened`): its storage is not what these tests are about."""
+    """The owner's API key record opens (`access.owner_opened`) and is still cached when a resume delivers it
+    (`access.record_present`, tested on the real cache in `test_program_provision.py` and `test_orders.py`): its
+    storage is not what these tests are about."""
 
     async def opened(_env: Any, _owner: str, _kind: str) -> access.Opened:
         return access.Opened("test-own-key-not-real", 1)
 
+    async def present(*_args: object) -> bool:
+        return True
+
     monkeypatch.setattr(access, "owner_opened", opened)
+    monkeypatch.setattr(access, "record_present", present)
 
 
 async def with_the_change(pool: Any) -> None:
@@ -270,5 +442,69 @@ def test_a_resume_through_the_resumer_sends_the_hub_s_default_models_or_fails_vi
         assert (await pk.session(third)).state == "failed"
         assert len(creates(pk.guest)) == 1
         assert not any("default_models_unsupported" in line for line in pk.lines)
+
+    run_prompts(rig, body)
+
+
+def test_a_start_through_the_starter_applies_the_hub_s_rule_to_the_vm_it_starts_on(rig: Rig, own_key: None) -> None:
+    """`Starter.start` on a VM of an older golden (no `CLI-355-default-models`): the 5.6 model as an unbound preference
+    (the guard) is left out - the guest request and the session record name no model -, the same model required fails
+    the start before any guest session exists; on a VM of the new golden the required model is passed by ID with the
+    hub's default models."""
+
+    async def main() -> None:
+        async with rig.env(standard_world()) as env:
+            found = await kit(env)
+            await without_the_change(env.pool)
+            starter = start.Starter(found.session_env)
+            decided.install({"model_guest_changes": NEEDS})
+            report = await starter.start(kit_desired(1, model_access_pref="api_key", model_id_pref=NEW_OPUS))
+            assert report.started, found.lines
+            [request] = creates(found.guest)
+            assert request["model"] == {"access": "api_key", "model_id": None, "env": {}}
+            assert (await found.stored(session_id(1))).model_id is None
+            # `SessionEnv.line` writes `runner.session <text>` into the kit's log
+            assert any(line.startswith("runner.session model_guest_unsupported ") for line in found.lines)
+            required = kit_desired(2, model_access_pref="api_key", model_id_pref=NEW_OPUS, model_required=True)
+            report = await starter.start(required)
+            assert (report.started, report.reason) == (False, "agent_start_failed")
+            assert len(creates(found.guest)) == 1
+            await with_the_change(env.pool)
+            required = kit_desired(3, model_access_pref="api_key", model_id_pref=NEW_OPUS, model_required=True)
+            report = await starter.start(required)
+            assert report.started, found.lines
+            opus = decided.PLATFORM["default_models.opus"]
+            sent = {"ANTHROPIC_DEFAULT_OPUS_MODEL": opus, "ANTHROPIC_DEFAULT_SONNET_MODEL": "claude-sonnet-5-5"}
+            assert creates(found.guest)[-1]["model"] == {"access": "api_key", "model_id": NEW_OPUS, "env": sent}
+
+    asyncio.run(main())
+
+
+def test_a_session_bound_to_the_5_6_model_never_resumes_on_an_older_golden(rig: Rig, own_key: None) -> None:
+    """ADR-791: a session bound to the 5.6 model (its binding is its required model) that resumes on a VM of an older
+    golden fails visibly - no guest session, no other model -; on a VM of the new golden it resumes on its model."""
+
+    async def body(env: Any) -> None:
+        pk = await setup(env)
+        await without_the_change(env.pool)
+        senv = pk.kit.session_env
+        first = await pk.add_session(state="suspended")
+        second = await pk.add_session(2, state="suspended")
+        before = dict(senv.desired or {})
+        listed = [item for item in before.get("sessions", []) if item.get("session_id") not in (first, second)]
+        bound = {"bound_family": "claude", "bound_model_id": NEW_OPUS, "model_id_pref": NEW_OPUS}
+        ordered = [
+            wire(kit_desired(n, state="suspended", model_access_pref="api_key", model_required=True, **bound))
+            for n in (1, 2)
+        ]
+        senv.desired = {**before, "sessions": [*listed, *ordered]}
+        decided.install({"model_guest_changes": NEEDS})
+        assert await Resumer(senv).resume(await pk.session(first)) == "agent_start_failed"
+        assert (await pk.session(first)).state == "failed"
+        assert creates(pk.guest) == []
+        await with_the_change(env.pool)
+        assert await Resumer(senv).resume(await pk.session(second)) == "resumed"
+        [request] = creates(pk.guest)
+        assert request["model"]["model_id"] == NEW_OPUS
 
     run_prompts(rig, body)

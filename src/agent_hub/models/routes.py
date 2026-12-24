@@ -30,7 +30,7 @@ from uuid import UUID
 from agent_hub.attention import store as attention
 from agent_hub.auth.fields import Empty, ModelId, Strict
 from agent_hub.db.pool import transaction
-from agent_hub.features import MULTI_AGENT
+from agent_hub.features import ADMIN_PRIVATE_ACCESSES, MULTI_AGENT
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.models import access, choice, pending
@@ -75,7 +75,8 @@ def quotas(context: HubContext, user: UUID, org: UUID) -> dict[str, Any]:
         rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
         platform = platform_state(connection, context.config.platform_root_key)
         window = context.config.device_online_seconds
-        return org_quotas(connection, org, user, now=context.clock(), window=window, platform=platform)
+        admin = context.config.features.enabled(ADMIN_PRIVATE_ACCESSES)
+        return org_quotas(connection, org, user, now=context.clock(), window=window, platform=platform, admin=admin)
 
 
 @router.post("/v1/tasks/{task}/model-consent", auth="browser", right="task:write")
@@ -141,6 +142,7 @@ def models(context: HubContext, user: UUID, org: UUID) -> dict[str, Any]:
             catalog=context.config.model_catalog,
             families=context.config.features.enabled(MULTI_AGENT),
             root_key=context.config.platform_root_key,
+            admin_on=context.config.features.enabled(ADMIN_PRIVATE_ACCESSES),
         )
 
 

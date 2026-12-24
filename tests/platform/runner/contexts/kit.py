@@ -203,6 +203,9 @@ class HubContexts:
     the read)."""
     core_org: str | None = None
     """The core organization of that answer (None: none for this device)."""
+    all_repositories: bool = False
+    """That answer names `all_repositories: true` (switch `pull_records_all_repositories`); False: absent, as an older
+    hub answers."""
     without_aliases: bool = False
     """A hub from before PR-LINK-SAME: it refuses a registration that carries `aliases` as the real hub refuses an
     unknown top-level field, `request_invalid` at the body's own pointer `""` (`agent_hub.http.handlers.pointers`)."""
@@ -232,6 +235,8 @@ class HubContexts:
         if refused is not None:
             return refused
         listed: dict[str, Any] = {"org_id": self.core_org, "repositories": list(self.core_repos)}
+        if self.all_repositories:
+            listed["all_repositories"] = True
         self.hub.check("api/device-core-repos.response.json", listed)
         return 200, listed
 

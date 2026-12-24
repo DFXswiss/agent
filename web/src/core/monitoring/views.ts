@@ -134,6 +134,8 @@ export const VIEW_PATTERNS = {
     '/o/:org/t/:task/children',
     '/o/:org/t/:task/watchers',
     '/o/:org/t/:task/worklogs',
+    // the full to-do list of a task (pull request records, behind the switch `task_todos`)
+    '/o/:org/t/:task/todos',
     // the navigation of work management (WM-18): the list of topics and the shell of a topic
     '/o/:org/topics',
     '/o/:org/topics/all',
@@ -152,6 +154,8 @@ export const VIEW_PATTERNS = {
     // the GitHub-shaped deep link of one pull request (PR-DEEP-LINK)
     '/github/:owner/:repo/pull/:number',
     '/github/:owner/:repo/pull/:number/all',
+    // every start of checks of that pull request in one workgroup (docs/platform/pull-request-records.md)
+    '/github/:owner/:repo/pull/:number/ci-starts/:wg',
     // the approval page of a production deploy request (ADR-849 section 7)
     '/deploy/:target/:request',
     '/deploy/:target/:request/keys',

@@ -75,6 +75,15 @@ install -m 0755 "$FILES/usr/local/bin/workvm-vnc" /usr/local/bin/workvm-vnc
 install -d -m 0700 /var/lib/workvm/jobs
 install -d -m 0755 /workspace
 
+# ML-06: the guest's own link to the hub. The image holds the program, its unit (enabled, but it starts only in a VM
+# that holds a link) and an empty state directory: no key and no link, so every clone creates its own key at its link.
+log "guest link"
+install -m 0755 "$FILES/usr/local/sbin/workvm-guestlink" /usr/local/sbin/workvm-guestlink
+install -m 0644 "$FILES/etc/systemd/system/workvm-guestlink.service" /etc/systemd/system/workvm-guestlink.service
+install -d -m 0700 /var/lib/workvm-guestlink
+systemctl daemon-reload
+systemctl enable workvm-guestlink.service
+
 # ADR-657: a coding agent a session installs in the work VM writes no co-author trailer and no attribution; managed
 # settings bind every installation and cannot be overridden by a user or project file.
 log "managed agent settings"

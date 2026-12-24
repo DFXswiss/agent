@@ -28,7 +28,7 @@ import {
 import { validRequestBody } from '../../../src/core/requests/bodies';
 import { prepareRequest } from '../../../src/core/requests/client';
 import { adminOrgIds, loadOrgSubscriptions, orgWaiting } from '../../../src/core/subscriptions/orgs';
-import { D, GONE, ORG_MAILBOX as MAILBOX, orgDevices, orgWorld } from './org-hub';
+import { D, ORG_MAILBOX as MAILBOX, orgDevices, orgWorld } from './org-hub';
 import { A, B, C } from './sub-hub';
 import type { CredWorld } from './world';
 
@@ -63,9 +63,13 @@ describe("an organization's subscriptions in an admin's browser", () => {
     };
     const found = await loadOrgSubscriptions(t.context, t.org);
     expect(found.rotationDue).toBe(true);
-    // only the waiting records are read: the measured one is not; the one that is gone is left out; the one that does
+    // ONE request brings every record sealed as stored: none is read one by one (finding 18 of pull request 2260);
+    // only the waiting ones are opened, the measured one is not; the one that is gone is left out; the one that does
     // not open names its code and nothing of it
-    expect(read).toEqual([A, B, C, GONE]);
+    expect(read).toEqual([]);
+    expect(t.client.of(`GET /v1/orgs/${t.org}/subscriptions`).map((call) => call.target)).toEqual([
+      `/v1/orgs/${t.org}/subscriptions?records=sealed`,
+    ]);
     expect(found.rows.map((row) => [row.key, row.name, row.email, row.mailbox, row.token, row.code])).toEqual([
       [A, 'Tessa', MAILBOX.email, MAILBOX.email, true, null],
       [B, null, 'team@example.com', null, true, null],
@@ -82,7 +86,7 @@ describe("an organization's subscriptions in an admin's browser", () => {
 
   it('reads an older answer, an empty list and refuses a malformed one', async () => {
     const { t, answer } = await orgWorld();
-    const older = { subscriptions: answer.subscriptions, rotation_due: answer.rotation_due };
+    const older = { subscriptions: answer.subscriptions, rotation_due: answer.rotation_due, records: answer.records };
     t.client.on(`GET /v1/orgs/${t.org}/subscriptions`, () => older);
     // from a hub that names no `owner_requests`: the rows whose need names a blocker
     const fromOlder = await loadOrgSubscriptions(t.context, t.org);

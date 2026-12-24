@@ -62,6 +62,27 @@ It also covers every database statement behind these routes.
 A statement that alone needs longer than 100 ms breaks the rule, also when the route answers in time by chance.
 Jobs of the hub that run outside a request are no calls, but they must not hold a connection, a lock or another resource a call needs so long that the call waits beyond the bound.
 
+**Amendment (2026-12-23, #2267): the jobs' threads.**
+A worker thread is such a resource.
+Until #2267 every pass of a job ran on the default executor of the served hub's loop (`agent_hub.http.timing.TimedExecutor`, its general lane), whose threads also run the requests' work.
+The loops of one interval began together, and while 35 passes of 5 ms or more began within 150 ms of each other a request of 13 ms in the database waited 155.6 ms for a thread (inventory [F-PR2196](../hub-call-inventory/F-PR2196.md)).
+Since #2267 the job runner (`agent_hub.jobs.runner.JobRunner`) runs every pass on a pool of threads of its own, `agent-hub-job`, never on the requests' executor; the pass runs in a copy of the context that names the job, so its statements are still attributed to it.
+The first pass of each loop waits an offset of its own below the smaller of the interval and 5 s (`spread_offsets`), placed for all jobs together, each farthest from the passes of the jobs placed before it.
+With the 89 jobs of #2267 no two first passes begin within 78 ms of each other and never more than two within 150 ms, and the jobs of one interval stay 89 ms apart or more in phase; after the first pass the cadence is the one before.
+`JobRunner.stop` and `JobRunner.prepare` end the runner's threads; the stop waits for a running pass up to its grace period as before, and a pass still running after it ends on its own thread: while any pass runs, also one of a direct `run_once`, the threads are never joined on the event loop.
+Only the jobs' passes move; everything else a job or the process hands over with `asyncio.to_thread` stays on the requests' executor, and the device lane is unchanged.
+The jobs still share the general pool of connections with the requests (`agent_hub.db.pool.GENERAL_POOL_MAX`, 10).
+So the runner has `job_workers()` threads: `timing.default_workers()`, at most `JOB_WORKERS_MAX`, half of that pool (5); with one connection per pass the jobs never hold more than half of the general pool, and the other half stays for the requests and the threads of the process.
+That half is shared by the requests' general threads (`os.cpu_count() + 4`) and about seven process workers of one thread each (push, invites, modes, scheduler, notifications, device reconcile, subscription signatures), so on a host of several cores a request can still wait for a connection under load, as before #2267; #2267 does not change that.
+Without that bound a host of 6 cores or more gives 10 or more threads, the passes held every connection of the general pool, and a request waited for one up to the pool's timeout.
+A pass that holds two connections at once is not counted by the bound.
+The bound counts every pass that still runs, also one a stop left on its thread after the grace period, and a job never runs two passes at once: a `start` after such a stop admits a new pass only once the stuck pass of its job ended and a thread of the bound is free, so a restart neither runs a job twice nor more passes at once than `job_workers()`.
+#2267 measured the requests' wait for a connection while every job thread was busy and every pass first held a connection for 1.5 s (F-PR2196, as of 18786f5: all 1,000 requests answered within 30.7 ms, `pool_wait_ms` at most 2.1 while up to 9 of the general pool's 10 connections were unavailable for lending, lent or still being reset).
+A pool of the jobs' own is decided on these figures.
+The admission reserves a pass's slot in the same hold of its lock as the check, and a stopped runner keeps no job thread: a direct `run_once` a stop left waiting still runs, and the last outstanding direct pass ends the threads made for it.
+Ending the runner's threads, by the stop or by the last direct pass after it, never cancels a pass they accepted, since a pass admitted within `job_workers()` may still wait for a thread to take it; only a loop the stop cancels takes its own pass that no thread took with it.
+Before #2267 the same cell left 9 of 9 requests without an answer within 20 s on 1 core, and on 6 cores simulated 62 of 217 requests took over 100 ms, the slowest 13.4 s.
+
 ### 4. Rebuild, never exempt
 
 Work that needs longer than 100 ms is rebuilt so that the call answers within the bound.

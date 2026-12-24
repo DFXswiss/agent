@@ -354,6 +354,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "subscription_need": ("latest", "one row per subscription record while it needs something (SUB-NEED)"),
         "subscription_transfer": ("entity", "one row per transfer job an admin started (ADR-1892)"),
         "subscription_transfer_item": ("entity", "one row per record of a transfer job, at most 200 (ADR-1892)"),
+        "subscription_address": (
+            "record",
+            "the sealed addresses of a subscription per organization, appended by a writer only where one is missing"
+            " or another and by a person's login with a new account, append-only (ADR-1892 section 6c)",
+        ),
         "hosted_orchestrator": (
             "latest",
             "one row per user: the task of the user's hosted orchestrator, for the previous hub code (ADR-320)",
@@ -509,6 +514,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "pull_finding": ("record", "at most 50 per record of a core pull request, append-only"),
         "task_todo_item": ("entity", "one per to-do of a task, never deleted (E-66); at most 200 open per task"),
+        "pull_record_pull": (
+            "entity",
+            "one per pull request outside the core repositories a task created, pushed to or rebased, per organization",
+        ),
         "core_pull_ignore": ("entity", "one per core pull request a person ignores, an ended one kept (E-66)"),
         "core_pull_overview": ("entity", "at most one per org: its repositories of the open pull request overview"),
         "core_pull_stage": ("entity", "one per merged core pull request and later branch of its flow (TASK-GLANCE)"),
@@ -668,6 +677,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "merge_request": (
             "entity",
             "one per merge a person or the hub asked for, at most one live per pull request (ADR-1660)",
+        ),
+        "ci_start": (
+            "entity",
+            "one per start of heavy checks a member asked for, at most one open per pull request head",
         ),
         "merge_operation": (
             "record",
@@ -836,18 +849,28 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row per start and per orderly stop of the hub process, a few a day, kept by decision (E-66,"
             " agent_hub.health.restarts), append-only",
         ),
-        # the mirror of ADR-2032 S3a: one row per GitHub object, replaced by its newer fact (the facts of every
-        # repository whose deliveries the hub stores; O-2 decided yes on 2026-12-23)
-        "gh_repo": ("latest", "one row per GitHub repository, replaced by its newer fact (ADR-2032)"),
-        "gh_pull": ("latest", "one row per GitHub pull request, replaced by its newer fact (ADR-2032)"),
-        "gh_label": ("latest", "one row per GitHub label, replaced by its newer fact (ADR-2032)"),
-        "gh_comment": ("latest", "one row per GitHub issue comment, replaced by its newer fact (ADR-2032)"),
-        "gh_a38_review": ("latest", "one row per A38 review comment, following its comment (ADR-2032)"),
-        "gh_check_run": ("latest", "one row per GitHub check run, replaced by its newer fact (ADR-2032 S4)"),
-        "gh_status": ("latest", "one row per GitHub commit status, written once (ADR-2032 S4)"),
+        # the mirror of ADR-2032 S3a: one row per GitHub object and owner whose hook spoke for it (S3b), replaced by its
+        # newer fact (the facts of every repository whose deliveries the hub stores; O-2 decided yes on 2026-12-23)
+        "gh_repo": ("latest", "one row per GitHub repository and bound owner, replaced by its newer fact (ADR-2032)"),
+        "gh_pull": ("latest", "one row per GitHub pull request and bound owner, replaced by its newer fact (ADR-2032)"),
+        "gh_label": ("latest", "one row per GitHub label and bound owner, replaced by its newer fact (ADR-2032)"),
+        "gh_comment": (
+            "latest",
+            "one row per GitHub issue comment and bound owner, replaced by its newer fact (ADR-2032)",
+        ),
+        "gh_a38_review": ("latest", "one row per A38 review comment and bound owner, following its comment (ADR-2032)"),
+        "gh_owner_map": (
+            "entity",
+            "one per GitHub owner an organization asked to map, confirmed or ended once and kept (ADR-2032 S3b, E-66)",
+        ),
+        "gh_check_run": (
+            "latest",
+            "one row per GitHub check run and bound owner, replaced by its newer fact (ADR-2032 S4, S3b)",
+        ),
+        "gh_status": ("latest", "one row per GitHub commit status and bound owner, written once (ADR-2032 S4, S3b)"),
         "gh_workflow_run": (
             "latest",
-            "one row per GitHub Actions run and attempt, replaced by its newer fact (ADR-2032 S4)",
+            "one row per GitHub Actions run, attempt and bound owner, replaced by its newer fact (ADR-2032 S4, S3b)",
         ),
         "gh_pull_event": (
             "record",
@@ -875,6 +898,17 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "record",
             "one row per listed GitHub delivery the hub did not hold, closed once and never deleted (ADR-2032 S1,"
             " E-66): it grows with the deliveries GitHub could not deliver and the refusals of the webhook route",
+        ),
+        "gh_redelivery": (
+            "record",
+            "one row per redelivery the hub asked GitHub for, never deleted (ADR-2032 S1c, E-66): 240 in the estimated"
+            " rolling hour per App (agent_hub.deliveryledger.redelivery.PER_HOUR), up to 360 in a real 60 minutes at a"
+            " run every 30 seconds and always fewer than 480",
+        ),
+        "gh_redelivery_budget": (
+            "latest",
+            "one row per identity GitHub counts the hub's redeliveries against (ADR-2032 S1c): the Apps whose webhooks"
+            " the ledger compares",
         ),
         "github_budget_word": ("latest", "one row per central executor, GitHub identity and resource (ADR-1051)"),
         "github_app_word": ("latest", "one row per executor and GitHub App it acts through (ADR-1051)"),
@@ -1019,6 +1053,14 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row per device: the newest report of its minimal VM launcher (ML-03), replaced by the next every 15 s;"
             " a replaced version, instances, images or evidence snapshot is kept in row_history, the moving figures of"
             " capacity and health are not",
+        ),
+        "guest_link": (
+            "record",
+            "one per link of a work VM's guest to the hub (ML-06, 20261223113814_guest_link), made once when its"
+            " device started the VM and never deleted (E-66); grows with the work VMs started while the switch"
+            " guest_hub_link is on; its newest health report is kept in the row and replaced by the next; readers load"
+            " one link by its ID, one code by its hash, the recent links of one device or the links it made lately"
+            " (indexes guest_link_enroll, guest_link_seen, guest_link_made)",
         ),
         "ci_handover": (
             "record",
