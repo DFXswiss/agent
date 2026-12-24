@@ -328,6 +328,28 @@ def test_the_renewal_sweeps_ended_leases_of_other_processes(scene: Scene, hub: H
     assert (_leases(scene, session), _stored(scene, session)) == ([], [])
 
 
+def test_an_expired_lease_the_sweep_left_is_valid_for_no_reader(scene: Scene, hub: HubHarness) -> None:
+    """A sweep skips a lease a transaction holds (`browser.sweep`, F-PR2681): until a later round deletes it, the
+    expired row is no lease to a frame post, and a stored frame of its session is dropped as unwatched."""
+    _task, session = scene.start_session()
+    now = hub.clock()
+    with hub.pool.connection() as connection:
+        connection.execute(
+            "INSERT INTO hub.browser_watch (session_id, instance, until, kbps) VALUES (%s, 'left', %s, 1000)",
+            (session, now),
+        )
+        connection.execute(
+            "INSERT INTO hub.browser_live (session_id, browser_id, seq, frame, received_at) VALUES (%s, %s, 0, %s, %s)",
+            (session, BROWSER, Jsonb(_frame(scene, session)), now),
+        )
+    key = device_key(hub.keys, scene.device, scene.org)
+    refused = _post(hub, key, session, _frame(scene, session, seq=1))
+    assert (refused.status_code, refused.json()) == (409, {"error": "not_watched"})
+    with hub.pool.connection() as connection, connection.transaction():
+        browser.drop_unwatched(connection, uuid.UUID(session), now)
+    assert _stored(scene, session) == []
+
+
 def test_failing_lease_writes_are_logged(
     scene: Scene, hub: HubHarness, live: LiveHub, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
