@@ -58,9 +58,7 @@ _WORKING_ON = (
 )
 """The tasks that work on the pull request: linked by its title or in a working role, never by a read or a comment
 (`agent_hub.merging.requests.OWN`)."""
-WORKED_ON = (
-    "EXISTS (SELECT 1" + _WORKING_ON + " AND t.state IN (" + ", ".join(f"'{state}'" for state in BUSY) + "))"
-)
+WORKED_ON = "EXISTS (SELECT 1" + _WORKING_ON + " AND t.state IN (" + ", ".join(f"'{state}'" for state in BUSY) + "))"
 """A session works on the pull request (`{repo}`, `{number}`), by the pull request's own links alone
 (`core_pull_task_pull`)."""
 _WORKED_ON = "SELECT " + WORKED_ON.format(repo="%(repo)s", number="%(number)s")

@@ -221,7 +221,7 @@ This is the owner's change of the rule of 2026-12-15, for merges into an allowed
 - `not_eligible` holds no pull request back: a head in no class, or one whose declared class does not hold, merges once every other condition holds, as a pull request a merge order covers does since ADR-1433.
 - The class stays recorded information: the hub still decides it as above, keeps it in the facts and writes it into the audit.
 - No other condition changes: Review 1 and Review 2 of exactly the head, the checks, no conflict, no change request, the protected paths, forks, the freeze, `off` and a person's draft hold hold as before (ADR-695 §3, ADR-1153).
-- A finished draft is taken out of draft by the hub itself once no session of a task works on it ([the rule](../../pull-request-lifecycle.md#the-hub-merges-by-itself)).
+- A finished draft is taken out of draft by the hub itself once no session of a task works on it (`docs/pull-request-lifecycle.md`, "The hub merges by itself").
 - Nothing changes for a release pull request into `staging` or `main`.
 - Built in: `agent_hub.automerge.selfmerge`, `conditions.Conditions.self_merge`, `hubdecide._FINISHED_DRAFTS`, migration `20261224130000_core_pull_finished_draft`.
 - Off, every decision is as before this amendment.

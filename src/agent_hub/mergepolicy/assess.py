@@ -11,9 +11,10 @@ The rules of a stage, in their order:
   one. `not_eligible` is no rule here but the authorization: a class of ADR-1276 or a merge order of ADR-1433 is
   `unattended`, and so is every head while the hub merges every finished pull request by itself
   (`Conditions.self_merge`, switch `hub_self_merge`); everything else is `person_order`.
-  With the switch `finding_classes` on (`Inputs.classes`, ADR-2294) the rule `merge_blockers` follows `review2`: no review record of Review 1 or Review 2 at the head names an open merge
-  blocker (`engine.HEAD_BLOCKERS`, counted at the assessed head; no record of the head is unknown); open to-dos are no
-  condition. Off, the stage is exactly as before.
+  With the switch `finding_classes` on (`Inputs.classes`, ADR-2294) the rule `merge_blockers` follows `review2`: no
+  review record of Review 1 or Review 2 at the head names an open merge blocker (`engine.HEAD_BLOCKERS`, counted at
+  the assessed head; no record of the head is unknown); open to-dos are no condition. Off, the stage is exactly as
+  before.
 - `release_staging` and `release_main`: `closed`, `draft`, `fork`, `release_head` (the approval policy's heads of the
   base, `approval-policy.json` `bases.<base>.heads`), `release_reviews` (the policy's `reviews` of the base: `none`
   does not apply, `a38` asks Review 1 and Review 2 clean at the head), `checks` (every check that ran on the head and on
