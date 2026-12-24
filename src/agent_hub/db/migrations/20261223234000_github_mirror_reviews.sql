@@ -23,8 +23,8 @@
 -- Both are of the class `projection` (`agent_hub.storage.history`), rebuilt from `hub.github_delivery_raw` by the
 -- projector itself (`agent_hub.ghmirror.rebuild`, which empties them too); nothing else deletes a row. The kinds of
 -- `gh_sync_reason` (NOT VALID, below) and the tables a rebuild clears are widened to the reviews'; every stored row
--- satisfies the narrower constraints they replace. The projector's rebuild is requested, so the reviews of the deliveries stored before this
--- migration, which the projector counted as skipped, are projected as well.
+-- satisfies the narrower constraints they replace. The projector's rebuild is requested, so the reviews of the
+-- deliveries stored before this migration, which the projector counted as skipped, are projected as well.
 
 CREATE TABLE hub.gh_review (
   id             bigint      NOT NULL CHECK (id > 0),
