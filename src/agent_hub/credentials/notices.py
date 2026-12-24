@@ -37,6 +37,16 @@ from agent_hub.stream.publish import hint
 
 Connection = psycopg.Connection[Any]
 
+NOTE = (
+    "INSERT INTO hub.credential_notice (device_id, owner_id, kind, changed_at)"
+    " SELECT d.device, %s, k.kind, %s FROM unnest(%s::uuid[]) WITH ORDINALITY AS d(device, n)"
+    " CROSS JOIN unnest(%s::text[]) WITH ORDINALITY AS k(kind, m) ORDER BY d.n, k.m"
+    " ON CONFLICT (device_id, owner_id, kind) DO UPDATE SET changed_at = EXCLUDED.changed_at"
+)
+"""Every notice of one change in one statement: one row per noticed device and changed kind, written in the order of
+the devices, then of the kinds, as one statement per row wrote them before (ADR-1191 section 4: a write noticed for an
+owner with 300 holders ran 300 statements, 25 ms of the request)."""
+
 
 def note_change(
     connection: Connection,
@@ -47,16 +57,12 @@ def note_change(
     root_key: bytes,
     except_device: UUID | None = None,
 ) -> list[UUID]:
-    """Write the notices of a change of the owner's records of `kinds`; returns the noticed devices (sorted)."""
+    """Write the notices of a change of the owner's records of `kinds` (`NOTE`); returns the noticed devices
+    (sorted)."""
     changed = sorted(set(kinds))
     holders = sorted(holder_ids(connection, owner_id, root_key) - {except_device}, key=str) if changed else []
-    for device in holders:
-        for kind in changed:
-            connection.execute(
-                "INSERT INTO hub.credential_notice (device_id, owner_id, kind, changed_at) VALUES (%s, %s, %s, %s)"
-                " ON CONFLICT (device_id, owner_id, kind) DO UPDATE SET changed_at = EXCLUDED.changed_at",
-                (device, owner_id, kind, now),
-            )
+    if holders:
+        connection.execute(NOTE, (owner_id, now, holders, changed))
     return holders
 
 
