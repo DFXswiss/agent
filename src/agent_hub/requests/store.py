@@ -389,21 +389,38 @@ def org_device(connection: Connection, device_id: UUID, org: UUID, kind: str, ro
     return holds(connection, device_id, org, root_key)
 
 
-def fail_ineligible(connection: Connection, now: datetime, root_key: bytes = b"") -> int:
-    """Fail the active requests whose device no longer serves them (`serves`); the number failed."""
-    failed = 0
+def ineligible(connection: Connection, root_key: bytes = b"") -> list[UUID]:
+    """The active requests whose device no longer serves them (`serves`), oldest first, read without a lock of a
+    request: `serves` reads an organization's row `FOR SHARE` (`agent_hub.wraps.rules._Logs.of`), and a credential
+    write of the organization holds that row `FOR UPDATE` before it binds its request (`bind_record`) and appends its
+    audit row. So the job decides first and locks requests and the audit chain only afterwards (`fail_requests`), in
+    the order of that write - never an organization's row after the audit lock or a request's row (Review 2 of
+    #2401)."""
     rows = [
         _row(record)
         for record in connection.execute(
-            f"SELECT {_COLUMNS} FROM hub.device_request WHERE state IN ('pending', 'delivered')"
-            " ORDER BY created_at, id FOR UPDATE"
+            f"SELECT {_COLUMNS} FROM hub.device_request WHERE state IN ('pending', 'delivered') ORDER BY created_at, id"
         )
     ]
-    for row in rows:
-        if not serves(connection, row.device_id, row, root_key):
+    return [row.id for row in rows if not serves(connection, row.device_id, row, root_key)]
+
+
+def fail_requests(connection: Connection, request_ids: list[UUID], now: datetime) -> int:
+    """Fail the requests `ineligible` decided (`device_not_assigned`), each under its row lock and only while it is
+    still active - one that expired or ended since keeps its state; the number failed."""
+    failed = 0
+    for request_id in request_ids:
+        row = load(connection, request_id, lock=True)
+        if row is not None and row.state in ACTIVE:
             _set_state(connection, row, FAILED, now=now, actor=HUB, error_code="device_not_assigned")
             failed += 1
     return failed
+
+
+def fail_ineligible(connection: Connection, now: datetime, root_key: bytes = b"") -> int:
+    """Fail the active requests whose device no longer serves them (`ineligible`, then `fail_requests`); the number
+    failed."""
+    return fail_requests(connection, ineligible(connection, root_key), now)
 
 
 def _lock_user(connection: Connection, user_id: UUID) -> None:
