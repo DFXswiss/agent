@@ -41,7 +41,8 @@ It amends [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md) poi
 
 ## Consequences
 
-- The release into `main` stays red until each run has a pass, as before with a missing row; no check of a pull request into `develop` reads the results.
+- The release into `main` stays red until each run has a pass, as before with a missing row.
+- The light check of a pull request into `develop` fails while a run it touches is not renewed or did not pass (`scripts/due_tests.py check`); the other rows hold nothing there.
 - A release no longer needs a pass of the coverage gates of the pytest and browser suites (point 8).
 - A new test in the path of a run needs no change of the definition, and an older pass of its run stays valid until its limit ends.
 - A test that is renamed or removed changes no row.
