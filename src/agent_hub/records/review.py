@@ -8,9 +8,10 @@ takes before it holds the pull request's row (check H3f, `agent_hub.operations.r
   database keeps for it in `hub.core_pull.responsible_task` from its rows of `hub.core_pull_task` (the rule of
   ADR-1137 section 6, `agent_hub.pulls.tasks.responsible`; migration `20261222190503_core_pull_responsible_task`). A
   finding that names a done to-do of that task opens it again (`store.Finding.reopens`); every other `task_todo`
-  finding opens a new one. A pull request without a responsible task, and a pull request outside the core repositories,
-  opens none: its findings stay in the record without a to-do, and one that names a to-do to open again is refused
-  (`params_invalid`, reason `finding`), because no task is there to hold it.
+  finding opens a new one. Outside the core repositories (switch `pull_records_all_repositories`) the task responsible
+  is the task of the pull request's row of `hub.pull_record_pull` (`RESPONSIBLE_OUTSIDE`), on the same path. A pull
+  request without a responsible task opens none: its findings stay in the record without a to-do, and one that names a
+  to-do to open again is refused (`params_invalid`, reason `finding`), because no task is there to hold it.
 - Either switch off: the record is stored without a task for to-dos (`todo_task` None) and without the `reopens` of
   its findings, so it opens none and nothing is read first; the statements are those of before the switch.
 
@@ -55,6 +56,22 @@ RESPONSIBLE_OF: LiteralString = (
 repository, read without a lock before the registration holds any task row (`responsible_of`): one probe of
 `core_repo_listed_name`, one of `core_pull_repo_id_number_key` and one of the task's primary key. No row: no such
 repository or pull request, or none responsible."""
+RESPONSIBLE_LISTED: LiteralString = (
+    "SELECT r.coordinated, t.id FROM hub.core_repo r"
+    " LEFT JOIN hub.core_pull p ON p.repo_id = r.id AND p.org_id = r.org_id AND p.number = %(number)s AND r.coordinated"
+    " LEFT JOIN hub.task t ON t.id = p.responsible_task AND t.org_id = p.org_id"
+    " WHERE r.org_id = %(org)s AND r.full_name = lower(%(repo)s) AND r.unlisted_at IS NULL"
+)
+"""`RESPONSIBLE_OF` while `pull_records_all_repositories` is on, read in its place and with the same probes: a row for
+every listed repository (whether it is coordinated, and the task `RESPONSIBLE_OF` answers, NULL where it answers no
+row), so no row means a repository the organization does not list at all."""
+RESPONSIBLE_OUTSIDE: LiteralString = (
+    "SELECT p.task_id FROM hub.pull_record_pull p JOIN hub.task t ON t.id = p.task_id AND t.org_id = p.org_id"
+    " WHERE p.org_id = %(org)s AND p.repo = lower(%(repo)s) AND p.number = %(number)s"
+)
+"""The task of the row of `hub.pull_record_pull` of the pull request `owner/name#number` outside the core repositories
+(switch `pull_records_all_repositories`), the task responsible for it there, read without a lock, only after
+`RESPONSIBLE_LISTED` named no repository: one probe of `pull_record_pull_key` and one of the task's primary key."""
 OPEN_TODOS: LiteralString = "SELECT open_todos FROM hub.task WHERE id = %(task)s AND org_id = %(org)s"
 """The count of open to-dos of the responsible task, whose row the registration holds already (primary key)."""
 DONE: LiteralString = (
@@ -84,7 +101,7 @@ class TodoFacts:
 
 
 NO_TASK = TodoFacts(None)
-"""The facts of a pull request without a responsible task, or outside the core repositories."""
+"""The facts of a pull request without a responsible task."""
 
 
 def classes(switches: Switches) -> bool:
@@ -142,15 +159,37 @@ def todo_task_of(findings: Sequence[store.Finding], facts: TodoFacts) -> UUID | 
 
 
 def responsible_of(
-    connection: Any, findings: Sequence[store.Finding], *, switches: Switches, org: UUID, repo: str, number: int
+    connection: Any,
+    findings: Sequence[store.Finding],
+    *,
+    switches: Switches,
+    org: UUID,
+    repo: str,
+    number: int,
+    beyond: bool = False,
 ) -> UUID | None:
     """The task responsible for the pull request `repo#number` whose row the registration holds beside the session's
     task (`held_tasks`, module docstring), read before any task row is held: only while findings open to-dos
     (`classes`) and one of `findings` could open one (`opens`), else None without a statement. A pull request without a
-    responsible task, or of a repository the organization does not coordinate, has none (`RESPONSIBLE_OF`)."""
+    responsible task, or of a repository the organization does not coordinate, has none (`RESPONSIBLE_OF`). `beyond`
+    (switch `pull_records_all_repositories` on) reads `RESPONSIBLE_LISTED` in its place (`_responsible_beyond`)."""
     if not classes(switches) or not opens(findings):
         return None
+    if beyond:
+        return _responsible_beyond(connection, org=org, repo=repo, number=number)
     row = connection.execute(RESPONSIBLE_OF, {"org": org, "repo": repo, "number": number}).fetchone()
+    return None if row is None or row[0] is None else UUID(str(row[0]))
+
+
+def _responsible_beyond(connection: Any, *, org: UUID, repo: str, number: int) -> UUID | None:
+    """The responsible task while `pull_records_all_repositories` is on: `RESPONSIBLE_LISTED` in the place of
+    `RESPONSIBLE_OF`, with the same answer for a listed repository, and only for a repository the organization does not
+    list at all the task of the pull request's row of `hub.pull_record_pull` after it (`RESPONSIBLE_OUTSIDE`)."""
+    params = {"org": org, "repo": repo, "number": number}
+    listed = connection.execute(RESPONSIBLE_LISTED, params).fetchone()
+    if listed is not None:
+        return None if listed[1] is None else UUID(str(listed[1]))
+    row = connection.execute(RESPONSIBLE_OUTSIDE, params).fetchone()
     return None if row is None or row[0] is None else UUID(str(row[0]))
 
 

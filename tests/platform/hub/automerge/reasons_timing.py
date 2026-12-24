@@ -38,6 +38,7 @@ import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
+from agent_hub.automerge import review_columns
 from agent_hub.crypto.ids import uuid7
 from agent_hub.http import limits
 from tests.platform.hub.autofix.test_autofix_timing import SEEDED_PULLS, Timer, figures
@@ -129,7 +130,9 @@ def prepare(
     # ADR-1316 P5: the hub decides on the facts it built and kept itself (`hub.core_pull_facts`); a report carries only
     # the attempt's outcome, and a runner before this change its facts, which the hub ignores
     sent = {"items": [merge_item(None)]}
+    # with the mark of a build of the switch `records_decide` while it is on (`review_columns.mark`)
     kept = {name: value for name, value in facts(checks="pending").items() if name not in LINK_ONLY}
+    kept |= review_columns.mark()
     # built at the hub's time after the reader's newest change of each pull request (`hubfacts.fresh`)
     build = (
         "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"

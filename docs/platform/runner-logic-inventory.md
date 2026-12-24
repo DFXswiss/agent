@@ -83,7 +83,7 @@ Since rule [E-96](KONZEPT.md#e-96) (2026-12-22) what a package of this inventory
 | low | 92 | 24 | 89 | 205 |
 | total | 424 | 69 | 107 | 600 |
 
-600 items in 982 modules; 481 modules decide nothing (their line in the module table names why).
+600 items in 991 modules; 490 modules decide nothing (their line in the module table names why).
 The figures were counted again from the summary and the module table on 2026-12-21, when the four items RG-01 to RG-04 (the GitHub gates, [additions-github-gates.md](runner-logic-inventory/additions-github-gates.md), ADR-1932) were added; their line numbers refer to b4a8ee6, and six module lines that had called them "decides no work" name them now.
 The item AP-01 (the admission of an admin's private organization's order, [additions-admin-private.md](runner-logic-inventory/additions-admin-private.md), ADR-1907) has the verdict `stays`; its line numbers refer to the head of #1907 that adds it, and the four modules it names had a line already.
 AP-01 also names `src/agent_runner/model/ordered.py` (`_program_org`, `_served_opened`): the session's device opens an organization's subscription of the second program and admits the record of an organization the private organization is served for by the same check; its module line names AP-01 beside MQ-33.
@@ -100,6 +100,7 @@ The new item is WV-51 (low, stays, #1776); the ten new module lines are `src/age
 They were counted again on 2026-12-23 by #2265, which removed GA-10 and WV-38 with the refusal of test runs for public repositories: 599 items, 974 module lines, of which 474 name no item.
 On 2026-12-24 #2347 (pull request records) added eight module lines: the two legacy modules the runner now calls (`a38_visual`, `local_ci_gate`) and six modules of `src/agent_runner/operations/` (`local_ci_record`, `notice_record`, `release_record`, `record_fields`, `record_kinds`, `review_record`), of which seven name no item.
 It adds no item: while the hub's local CI records decide, `local_ci_gate` writes them as the report comments their runs would have posted, and the guard's own selection and report gate (EB-01) judge them.
+They were counted again on 2026-12-24 by #2399 from the summary and the module table at its head, which no count above included in full: 600 items, 991 module lines, of which 490 name no item.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -4236,6 +4237,7 @@ covers that.
   - Kind: retry-policy, threshold, policy-check, fallback
   - Where: `src/agent_guest/delivery.py` `Delivery.deliver` (424), `Delivery._wait_ready` (526), `Delivery._drop` (499), `Delivery._refuse` (659), `deliverable` (251)
   - Decides: the terminal mechanics of a delivery: that text starting with `!` or `/name` or holding control characters cannot be typed into the agent program, the settle time after an interrupt, and that a prompt held for a session that was suspended meanwhile is withdrawn so the runner hands it over again.
+    A held continuation of an early stop is refused instead, so the hub's next listing hands it over anew (#2335).
     The waits, the retry count and the refusal after them are GU-34.
   - Package: -
 - ID: GU-18
@@ -5923,7 +5925,7 @@ covers that.
 - Module: `src/agent_runner/notices/__init__.py`
   - Items: none - package docstring only
 - Module: `src/agent_runner/notices/delivery.py`
-  - Items: none - delivers the hub notices unchanged (ADR-1316 P4)
+  - Items: none - delivers the hub notices unchanged (ADR-1316 P4); a bound continuation of an early stop is settled by the guest's acceptance, or by its refusal only when that names the attempt bound with it, an identity match and no decision (#2335, `credentials.acting.prompt_refused`)
 - Module: `src/agent_runner/notices/hints.py`
   - Items: none - delivers the hub notices unchanged (ADR-1316 P4)
 - Module: `src/agent_runner/notices/tasks.py`
@@ -6314,7 +6316,7 @@ covers that.
 - Module: `src/agent_runner/rules/op_prechecks.py`
   - Items: none - registers the pre-check of the hub's question rule (ADR-2194)
 - Module: `src/agent_runner/rules/questions.py`
-  - Items: none - carries the hub's question rule of the device state to the guests, records what each start handed once the guest accepted it (`runner.session_question_rule`) and refuses a question of a session whose start handed the rule when its reason is none of that rule's; the list is the hub's, the device holds none (ADR-2194, ADR-820 D-820-5)
+  - Items: none - carries the hub's question rule to the guests, keeps each start as an attempt with its rule (`runner.session_question_attempt`), records the rule of the accepted attempt (`runner.session_question_rule`) and refuses a question of a session whose start handed the rule when its reason is none of that rule's; the list is the hub's, the device holds none (ADR-2194, ADR-820 D-820-5)
 - Module: `src/agent_runner/rules/session_request.py`
   - Items: MI-30, MI-34
 - Module: `src/agent_runner/rules/session_state.py`

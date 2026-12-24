@@ -429,7 +429,7 @@ def test_no_org_file_holds_a_row_of_another_org(
       a principal or device row) that names a principal names one the org selects (`agent_hub.backup.export.select`
       on the source: its members at any time, the users of its invitations, its own devices and the platform devices,
       which every org file carries by design);
-    - every `device_response` answers a `device_request` of the same file.
+    - every `device_response` answers a `device_request` of the same file, and every `request_binding` binds one.
 
     So a rule of any of these tables that selected every row puts a row of the estate's org into the other org's file;
     a narrower over-selection shows only in the columns above (a condition on another column, such as
@@ -467,7 +467,7 @@ def test_no_org_file_holds_a_row_of_another_org(
                 for column in columns:
                     if row.get(column) in everyone:
                         assert row[column] in principals, (org, table, column)
-                if table == "device_response":
+                if table in ("device_response", "request_binding"):
                     assert row["request_id"] in requests, (org, table)
     for table in sorted(own - HUB_WIDE):
         mine, theirs = keys[estate.org].get(table, set()), keys[estate.other_org].get(table, set())

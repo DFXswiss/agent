@@ -6240,7 +6240,7 @@
     },
     "written_subscription_address": {
       "type": "object",
-      "description": "ADR-1892 section 6c, an item of PUT /v1/subscriptions/{id}/addresses: the address of the opened record version sealed for the members of org_id under the current epoch of its scope key, or sealed null when that version names no address (the stored one ends with a cleared row)",
+      "description": "ADR-1892 section 6c, an item of PUT /v1/subscriptions/{id}/addresses: the address of the opened record version sealed for the members of org_id under the current epoch of its scope key, or sealed null when that version names no address (the stored one ends with a cleared row of the reason absent)",
       "properties": {
         "org_id": {
           "$ref": "../common.json#/$defs/uuid"
@@ -6270,42 +6270,51 @@
       "additionalProperties": false
     },
     "subscription_address": {
-      "type": "object",
-      "description": "ADR-1892 section 6c: the address of a row a member sees - sealed for one of the reader's organizations, or null and missing names why: admins (an organization's record no admin stored an address of yet), owner (a person's record its owner stored none of yet in the row's organization), admins_login and owner_login (a login with a new account cleared it, Limit 1), outside (a record of the operator's pool whose owner is no member of the reader's organization, Limit 2)",
-      "properties": {
-        "sealed": {
-          "anyOf": [
-            {
+      "description": "ADR-1892 section 6c: the address of a row a member sees - sealed for one of the reader's organizations, or null and missing names why: admins (an organization's record no admin stored an address of yet), owner (a person's record its owner stored none of yet in the row's organization), admins_login and owner_login (a login with a new account cleared it, Limit 1), outside (a record of the operator's pool whose owner is no member of the reader's organization, also after the owner left it, Limit 2), absent (the writer's verified record names no address); exactly one of sealed and missing is set",
+      "oneOf": [
+        {
+          "type": "object",
+          "description": "a stored address sealed for one of the reader's organizations",
+          "properties": {
+            "sealed": {
               "$ref": "#/$defs/sealed_subscription_address"
             },
-            {
+            "missing": {
               "type": "null"
             }
-          ]
+          },
+          "required": [
+            "sealed",
+            "missing"
+          ],
+          "additionalProperties": false
         },
-        "missing": {
-          "anyOf": [
-            {
+        {
+          "type": "object",
+          "description": "no address, and why",
+          "properties": {
+            "sealed": {
+              "type": "null"
+            },
+            "missing": {
               "type": "string",
               "enum": [
                 "admins",
                 "owner",
                 "admins_login",
                 "owner_login",
-                "outside"
+                "outside",
+                "absent"
               ]
-            },
-            {
-              "type": "null"
             }
-          ]
+          },
+          "required": [
+            "sealed",
+            "missing"
+          ],
+          "additionalProperties": false
         }
-      },
-      "required": [
-        "sealed",
-        "missing"
-      ],
-      "additionalProperties": false
+      ]
     },
     "own_subscription_address": {
       "type": "object",
@@ -12925,6 +12934,22 @@
                     "hint"
                   ],
                   "additionalProperties": false
+                },
+                "automerge_class": {
+                  "description": "the auto-merge class the review confirms, null for none; absent from a hub before limits.api 14",
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "bugfix",
+                        "feature_off",
+                        "tests"
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 }
               },
               "required": [

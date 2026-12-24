@@ -456,6 +456,22 @@
                 ],
                 "additionalProperties": false
               }
+            },
+            "automerge_class": {
+              "description": "only to a hub with limits.api >= 14: the auto-merge class the review confirms (the parameter record's automerge_class); absent or null for none, which the hub stores as none. A class outside the closed list is a malformed registration",
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "bugfix",
+                    "feature_off",
+                    "tests"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": [

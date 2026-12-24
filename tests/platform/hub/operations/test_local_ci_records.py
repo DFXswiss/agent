@@ -481,7 +481,7 @@ def test_the_runner_reads_the_answers_of_the_hub(ops: Ops) -> None:
     assert runner_ci.message("not_kept").startswith("local_ci_record=not_kept: ")
     assert runner_ci.result(None) == {}
     assert set(runner_ci.SENTENCES) == set(local_ci_records.REASONS)
-    assert runner_ci.HUB_API == API
+    assert runner_ci.HUB_API <= API  # 13; the hub's 14 adds the auto-merge class of a review record
 
 
 @records_decide

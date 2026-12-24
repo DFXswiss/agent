@@ -329,21 +329,48 @@ def org_list(account: Account, args: Any, _context: Context) -> dict[str, Any]:
         gone = entry.get("unverifiable") == "not_found"
         entry.update(subaddresses.missing("gone", record_id) if gone else subaddresses.own_title(entry))
         shown.append(entry)
-    # the organization's subscription of the second agent program (ADR-1882 as amended): its metadata, no secret
-    program = []
-    for item in rows_of(answer, "program_records") if "program_records" in answer else []:
-        record = item.get("record")
-        header = record.get("header") if isinstance(record, dict) else {}
-        header = header if isinstance(header, dict) else {}
-        program.append(
-            {"kind": item.get("kind"), "id": header.get("id"), "version": header.get("version"), "status": "logged_in"}
-        )
     return {
         "org_id": org,
         "subscriptions": shown,
-        "program_subscriptions": program,
+        "program_subscriptions": _program_list(account, org, answer, keys),
         "rotation_due": answer.get("rotation_due") is True,
     }
+
+
+def _program_list(account: Account, org: str, answer: dict[str, Any], keys: dict[int, bytes]) -> list[dict[str, Any]]:
+    """The organization's subscription of the second agent program in `subscriptions org` (ADR-1882 as amended), from
+    the same answer: opened with the organization's key after the check of its author (`_opened_org_record`), titled by
+    the address its access token names by the one naming rule (`subaddresses.program_title`), never a secret. One that
+    does not verify or open names why (`unverifiable` and its title) and no status."""
+    rows = _program_rows(answer)
+    if not rows:
+        return []
+    log = account.org_log(org)
+    readers = cred_readers([log.state], org, excluded(account, log))
+    program = []
+    for item in rows:
+        record = item.get("record")
+        header = record.get("header") if isinstance(record, dict) else None
+        header = header if isinstance(header, dict) else {}
+        # a record without an ID is named by the placeholder of an unknown one in its sentence
+        record_id = str(header["id"]) if isinstance(header.get("id"), str) else "unknown"
+        entry: dict[str, Any] = {"kind": item.get("kind"), "id": header.get("id"), "version": header.get("version")}
+        try:
+            ours = (header.get("owner"), header.get("kind")) == (org, PROGRAM_KIND)
+            if not ours or not isinstance(header.get("id"), str):
+                raise subscriptions.Unverifiable("header_invalid")
+            _version, body = _opened_org_record(log, readers, keys, record)
+        except subscriptions.Unverifiable as error:
+            entry["unverifiable"] = error.code
+            entry.update(subaddresses.own_title({"id": record_id, "unverifiable": error.code}))
+        else:
+            token = body.get("token")
+            body.clear()
+            email = subaddresses.token_address(token)
+            entry["status"] = "logged_in" if isinstance(token, str) and token else "not_logged_in"
+            entry.update(subaddresses.program_title((record_id, email), record_id))
+        program.append(entry)
+    return program
 
 
 def _domain(value: str) -> str:
@@ -489,7 +516,25 @@ def _resume(account: Account, org: str, job: str) -> dict[str, Any]:
     program = _program_id(account, org, to_org=target is None) if pending else None
     moved = [_move(account, org, job, record_id, target, program=record_id == program) for record_id in pending]
     final = _job(account, org, job)
-    return {"org_id": org, "transfer": final["transfer"], "moved": moved, "items": final["items"]}
+    items = final["items"]
+    return {"org_id": org, "transfer": final["transfer"], "moved": _stored(moved, items), "items": items}
+
+
+def _stored(moved: list[dict[str, Any]], items: list[Any]) -> list[dict[str, Any]]:
+    """`moved` with the reason the hub stored for each failed item (the job's final read): the hub leaves an item that
+    had already failed - for example released by a new start (`released`) - as it is when a late `PUT {failed}` names
+    another reason (`orgowned.fail_item`), so the local error of that late write is not the item's reason (Review 2
+    of #2266, finding 10)."""
+    reasons = {
+        str(item.get("subscription_id")): item.get("reason")
+        for item in items
+        if isinstance(item, dict) and item.get("state") == "failed" and isinstance(item.get("reason"), str)
+    }
+    found: list[dict[str, Any]] = []
+    for entry in moved:
+        stored = reasons.get(entry["id"]) if entry.get("state") == "failed" else None
+        found.append(entry if stored is None else {**entry, "reason": stored})
+    return found
 
 
 def _back(account: Account, org: str, job: str) -> dict[str, Any]:

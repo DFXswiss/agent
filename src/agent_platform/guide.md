@@ -1212,6 +1212,9 @@ fresh VM), never in the work VM; the required checks of a public repository's pu
 The full test suite of a pull request (`agent a38 run`, `agent a38 job`, the platform's CI checks of a
 head) runs only after the defect-free Review 1 comment of that head; the platform holds it until then, and before it a
 session runs only targeted tests of the changed files (ADR-655).
+While the hub has `records_decide` switched on (docs/platform/pull-request-records.md, "When the comments end"), the
+Review 1 record of that head given with `review.verdict` without a merge blocker takes the place of that comment in a
+coordinated repository, and a review comment is refused there.
 The one exception are the CI checks of the release
 pull request a release rule of the repository names (for example `develop` -> `main` from the repository's own
 branch, spec 16 section 18.2): they run under the repository's fixed task without that hold.
@@ -1409,6 +1412,9 @@ In DFXswiss/app a switch is a camelCase name of `src/config/feature-flags.ts` wi
 `src/config/features/stg.json` and `prd.json` (ADR-1276 addendum of 2026-12-21).
 The hub never judges the kind of a change: Review 1 and Review 2 of the head each confirm the class with one line
 `Auto-merge class confirmed: <class>` in their comment, outside the machine block, or report a wrong class as a defect.
+A review that gives its record with `review.verdict` names the class in the record's `automerge_class`, only when the
+pull request's text declares a class and the review confirms it; while records decide, the hub takes the class only
+from the counted Review 1 and Review 2 record of exactly the head.
 The hub checks only mechanical facts: both confirmations, a test of the class `tests` and a change beside it for a bug
 fix, for a feature the switch exists and no value of `stg` or `prd` changes and it is off there, no CI, deploy,
 dependency or migration file.
