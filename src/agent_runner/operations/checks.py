@@ -482,6 +482,12 @@ def _vault_items(value: object) -> bool:
     )
 
 
+RESULT_FILES_MAX = 50
+RESULT_RUNS_MAX = 32
+"""`files` and `files_from` of `contracts/ops/objects.json#/$defs/params_test_run`: their `maxItems` (ADR-2488)."""
+_RESULT_FILE_RE = re.compile(r"[^/\x00-\x1f][^\x00-\x1f]{0,1023}")
+
+
 @dataclass(frozen=True)
 class TypeRules:
     fields: Mapping[str, Rule]
@@ -761,6 +767,10 @@ TYPES: Mapping[str, TypeRules] = {
             "cpus": _cpus,
             # vault items of the run (ADR-904 stage S1c, `vaultuse.vm`)
             "vault": _vault_items,
+            # result files of the run and earlier runs of the task (ADR-2488); `workvm.testrun` checks the paths further
+            # and refuses both while the hub names no limits for them
+            "files": _distinct(1, RESULT_FILES_MAX, _RESULT_FILE_RE),
+            "files_from": _distinct(1, RESULT_RUNS_MAX, _RUN_ID_RE),
         },
         ("kind", "command"),
     ),

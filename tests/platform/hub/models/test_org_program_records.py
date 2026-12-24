@@ -451,6 +451,26 @@ def test_the_next_attempt_runs_on_the_owners_api_key_once_every_record_is_used_u
     assert _reasons(keys) == []
 
 
+def test_the_next_attempt_leaves_the_owners_api_key_once_a_record_is_usable_again(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The reverse: the reviewer was refused on the owner's API key, which a request takes only while every record is
+    used up. A record is free again, so the attempt runs on that subscription."""
+    session, ops, primary, further = _reviewers(keys, monkeypatch, announced=False)
+    _record(keys, keys.bill.scene.writer.id, "openai_api_key")
+    _mark(keys, primary)
+    _mark(keys, further)
+    _task, child = _assigned_reviewer(keys, ops, session, parent=True, other=True)
+    kinds = "SELECT access_kind FROM hub.session_combination WHERE session_id = %s"
+    assert keys.rows(kinds, child) == [(combinations.API_KEY,)]
+    keys.execute("UPDATE hub.access_limit SET ended_at = at WHERE access_key = %s", primary)
+    attempt = _refused_attempt(keys, child)
+    assert _model(keys, attempt) == (CODEX, ASTRA)
+    assert keys.rows(kinds, attempt) == [(combinations.SUBSCRIPTION,)]
+    assert _order(keys, attempt)[:3] == ("subscription", "shared", primary)
+    assert _reasons(keys) == []
+
+
 def test_the_next_attempt_of_a_reviewer_on_an_api_key_falls_back_once_the_key_is_gone(
     keys: Keys, monkeypatch: pytest.MonkeyPatch
 ) -> None:

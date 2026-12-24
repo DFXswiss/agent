@@ -1618,6 +1618,8 @@
    "MAX_PER_PAGE": "time",
    "MAX_POINTERS": "answer",
    "VAULT_ITEMS_MAX": "answer",
+   "RESULT_FILES_MAX": "answer",
+   "RESULT_RUNS_MAX": "answer",
    "MAX_INPUTS": "external",
    "MAX_INPUT_LENGTH": "size",
    "_VISUAL_PATH_MAX": "size"
