@@ -504,7 +504,8 @@
    "MAX_SOURCES": "answer"
   },
   "src/agent_hub/backup/tables.py": {
-   "MAX_BIGINT": "integer"
+   "MAX_BIGINT": "integer",
+   "MAX_INT4": "integer"
   },
   "src/agent_hub/billing/cli.py": {
    "MAX_FILE_BYTES": "size"
@@ -2730,6 +2731,7 @@
    "LIVE_MAX": "open",
    "OFFERS_MAX": "page",
    "RUNS_MAX": "page",
+   "RUNS_TOTAL_MAX": "page",
    "STORED_MAX": "open"
   },
   "src/agent_hub/coordinator/writes.py": {
@@ -5583,7 +5585,8 @@
    "/properties/turn/maximum": "integer"
   },
   "contracts/api/org-rule-runs.response.json": {
-   "/properties/runs/maxItems": "page"
+   "/properties/runs/maxItems": "page",
+   "/properties/total/maximum": "integer"
   },
   "contracts/api/org-rules.response.json": {
    "/properties/figures/properties/archived/maximum": "integer",

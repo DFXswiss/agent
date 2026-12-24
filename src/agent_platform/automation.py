@@ -21,7 +21,8 @@ sealed `rule.profile` of the organization, which this tool seals and opens on it
   `--disabled`, `--name` and `--description` (sealed). The rule acts with your rights; the hub checks them at every
   run.
 - **`automation archive`** archives a rule; it runs no more.
-- **`automation runs`** the runs of a rule on the tasks of one workgroup you read (`--workgroup`), newest first;
+- **`automation runs`** the runs of a rule on the tasks of one workgroup you read (`--workgroup`), newest first, with
+  the hub's `total` of them (10001: more than 10000; null from a hub of before it or out of form);
   **`task rule-runs`** those on a task.
   The history of a task names a change a rule made by the rule and the run (`agent_platform.taskhistory`).
 - **`task offers`** the offers to start an agent on a task; **`task offer-answer`** answers one (`taken` - then start
@@ -69,6 +70,9 @@ FIGURES = ("enabled", "disabled", "archived", "live")
 FIGURE_MAX = 2001
 """The most of each figure: the hub's `STORED_MAX` + 1, the most rows its count reads (`agent_hub.automation.store`,
 the contract's `maximum`; a test compares them)."""
+RUNS_TOTAL_MAX = 10_001
+"""The most the hub's total of a rule's runs may be: its `RUNS_TOTAL_MAX` + 1, the most runs its count reads, which
+means more than that bound (`agent_hub.automation.store`, the contract's `maximum`; a test compares them)."""
 
 
 def invalid(reason: str, **fields: Any) -> PlatformError:
@@ -286,11 +290,31 @@ def _pages(account: Account, path: str, key: str, **fixed: str) -> list[Any]:
     return found
 
 
+def _runs_total(value: object) -> int | None:
+    """The hub's total of a rule's runs as given, only as a count from 0 to `RUNS_TOTAL_MAX`: null when it is out of
+    form or from a hub of before it - never a count of the tool's own."""
+    if isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= RUNS_TOTAL_MAX:
+        return value
+    return None
+
+
 def rule_runs(account: Account, org: str, rule: str, workgroup: str) -> dict[str, Any]:
-    """`automation runs`: the runs of a rule on the tasks of one workgroup you read, newest first."""
+    """`automation runs`: the runs of a rule on the tasks of one workgroup you read, newest first, with the hub's
+    total of them of the first page (the hub names the same on every page)."""
     path = _path(org, "rules", segment(uuid_argument(rule)), "runs")
-    runs = _pages(account, path, "runs", workgroup=uuid_argument(workgroup))
-    return {"org_id": org, "rule_id": rule, "workgroup_id": workgroup, "runs": runs}
+    params: dict[str, str] = {"workgroup": uuid_argument(workgroup), "limit": "200"}
+    found: list[Any] = []
+    first: dict[str, Any] | None = None
+    for _ in range(PAGES_MAX):
+        page = _object(account.call("GET", path + "?" + urlencode(params)))
+        first = page if first is None else first
+        found += [_object(item) for item in page.get("runs") or []]
+        before = page.get("next_before")
+        if not isinstance(before, str):
+            break
+        params["before"] = before
+    total = _runs_total((first or {}).get("total"))
+    return {"org_id": org, "rule_id": rule, "workgroup_id": workgroup, "total": total, "runs": found}
 
 
 def task_runs(account: Account, task: str) -> dict[str, Any]:

@@ -1476,8 +1476,8 @@ def test_two_renewals_whose_purges_name_each_other_never_wait_for_each_other(mon
 
 
 def test_a_purge_left_to_a_task_that_fails_is_logged(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A purge left to a task of its own (`gateways._later`) that fails is logged (`purge_failed`) and leaves
-    `Provisions.later`; one that succeeds leaves it as well."""
+    """A purge left to a task of its own (`gateways._later`) that fails is logged (`purge_failed`), leaves
+    `Provisions.later` and stays in `Provisions.purges`; one that succeeds leaves `later` as well."""
     from agent_runner.model import gateways  # noqa: PLC0415
 
     context, _done = _purge_world(monkeypatch, None)
@@ -1485,7 +1485,7 @@ def test_a_purge_left_to_a_task_that_fails_is_logged(monkeypatch: pytest.MonkeyP
     assert service is not None
     lines: list[str] = []
 
-    async def broken(*_args: Any) -> None:
+    async def broken(*_args: Any, **_kwargs: Any) -> None:
         raise RuntimeError("store")
 
     monkeypatch.setattr(gateways, "_line", lambda _env, text: lines.append(text))
@@ -1497,13 +1497,16 @@ def test_a_purge_left_to_a_task_that_fails_is_logged(monkeypatch: pytest.MonkeyP
         await asyncio.sleep(0)
 
     asyncio.run(scene())
-    assert lines == ["purge_failed session_id=s1 error=RuntimeError"]
+    assert lines == ["purge_failed session_id=s1 error=RuntimeError retry=true"]
     assert access.provisions(context).later == set()
+    # the purge stays as the session's obligation for the next renewal of all sessions (`gateways.retry_purges`)
+    assert access.provisions(context).purges == {"s1": {(OWNER, provision.OPENAI, "subscription", None)}}
+    access.provisions(context).purges.clear()
 
     # the task starts in a fresh context: it inherits none of the listener's held locks (`gateways._HELD`)
     seen: list[frozenset[str]] = []
 
-    async def record(*_args: Any) -> None:
+    async def record(*_args: Any, **_kwargs: Any) -> None:
         seen.append(gateways._HELD.get())
 
     monkeypatch.setattr(gateways, "_purge_one", record)

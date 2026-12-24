@@ -1203,6 +1203,12 @@ class Estate:
                 "INSERT INTO hub.device_response (request_id, seq, envelope, created_at) VALUES (%s, 1, 'reply', %s)",
                 (request, now),
             ),
+            # the binding of a login request to its record, outside the request's row (migration
+            # 20261224005232_request_binding; no foreign key, so any request of the org's users stands for one here)
+            (
+                "INSERT INTO hub.request_binding (request_id, credential_id) VALUES (%s, %s)",
+                (request, new_id()),
+            ),
             # one load measurement of the device (ADR-819 section 3: the append-only history behind its score)
             (
                 "INSERT INTO hub.device_load (device_id, measured_at, cpu_use_pct, memory_use_pct, score)"

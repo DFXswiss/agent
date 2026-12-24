@@ -822,7 +822,7 @@ agent-platform automation save --org <org_id> --template <template> --name "Done
 agent-platform automation save --org <org_id> --topic <topic_id> --trigger status_changed --action '{"kind":"notify","to":"watchers"}' --name "Tell the watchers"
 agent-platform automation list --org <org_id> --topic <topic_id>   # --archived: the archived rules; figures: on, off, archived, live (not archived; null from an older hub); full_reason: live or stored
 agent-platform automation show --org <org_id> --rule <rule_id>
-agent-platform automation runs --org <org_id> --rule <rule_id> --workgroup <wg_id>   # the runs on one workgroup's tasks
+agent-platform automation runs --org <org_id> --rule <rule_id> --workgroup <wg_id>   # the runs on one workgroup's tasks; total: the hub's count (10001: more than 10000; null from an older hub)
 agent-platform automation archive --org <org_id> --rule <rule_id>
 agent-platform task rule-runs --task SEC-12                   # the runs of rules on a task and their outcomes
 agent-platform task offers --task SEC-12                      # the offers to start an agent on a task
@@ -1203,6 +1203,9 @@ fresh VM), never in the work VM; the required checks of a public repository's pu
 The full test suite of a pull request (`agent a38 run`, `agent a38 job`, the platform's CI checks of a
 head) runs only after the defect-free Review 1 comment of that head; the platform holds it until then, and before it a
 session runs only targeted tests of the changed files (ADR-655).
+While the hub has `records_decide` switched on (docs/platform/pull-request-records.md, "When the comments end"), the
+Review 1 record of that head given with `review.verdict` without a merge blocker takes the place of that comment in a
+coordinated repository, and a review comment is refused there.
 The one exception are the CI checks of the release
 pull request a release rule of the repository names (for example `develop` -> `main` from the repository's own
 branch, spec 16 section 18.2): they run under the repository's fixed task without that hold.

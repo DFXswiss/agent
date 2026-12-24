@@ -67,7 +67,8 @@
     ["automerge_class", ["bugfix", "feature_off", "tests"]]
   ],
   "plaintext_allowed": [
-    "repo_id"
+    "repo_id",
+    "visual_result"
   ],
   "writer": ["SELECT", "INSERT"],
   "append_only": true,
@@ -142,7 +143,8 @@
       "the auto-merge class is tied to a review by its run (pull_record_automerge_class_review)"
     ],
     "plaintext_allowed": [
-      "the row ID of a listed core repository (`hub.core_repo`), as every table of ADR-1137"
+      "the row ID of a listed core repository (`hub.core_repo`), as every table of ADR-1137; `visual_result` is a code of",
+      "the closed list approved or rejected (20261223202000_pull_record_visual), no text of a review"
     ],
     "append_only_sample": [
       "`repo_id` is set by `_insert` (foreign key); a newer record stands beside the older one"

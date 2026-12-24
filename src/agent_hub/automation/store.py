@@ -52,6 +52,9 @@ STORED_MAX = 2000
 """Rules of an organization in all, the archived ones included (invariant 8)."""
 LIST_DEFAULT, LIST_MAX = 50, 200
 RUNS_DEFAULT, RUNS_MAX = 50, 200
+RUNS_TOTAL_MAX = 10_000
+"""The most runs the total of a rule's runs in one workgroup counts exactly: the count reads at most one run more, so a
+total of `RUNS_TOTAL_MAX` + 1 says "more than `RUNS_TOTAL_MAX`" (the contract's `maximum`)."""
 OFFERS_DEFAULT, OFFERS_MAX = 20, 200
 OPEN, TAKEN, DISMISSED = "open", "taken", "dismissed"
 ANSWERS = (TAKEN, DISMISSED)
@@ -387,24 +390,49 @@ def rule_runs(
     `id` DESC), the workgroup's ID a value the planner sees (never prepared: with a workgroup as a parameter the planner
     took the primary key backwards and read every run of the rule for a workgroup that had none, 307,000 buffers). A
     list over every workgroup the caller reads cost one probe per workgroup (400 workgroups: up to 135.9 ms), a cost
-    that grew with the data (ADR-1191)."""
+    that grew with the data (ADR-1191).
+
+    Every page names the total of the rule's runs in the workgroup (`total`), the same on every page: counted in the
+    same statement as the rows, so both count the same runs, and bounded - the count reads at most `RUNS_TOTAL_MAX` + 1
+    entries of the same index range, so `RUNS_TOTAL_MAX` + 1 says "more than `RUNS_TOTAL_MAX`" (ADR-906 invariant 7:
+    a reader names the hub's figure and counts nothing of its own)."""
     rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
     if find(connection, org, rule) is None:
         raise HubError("not_found")
     if rights.wg_org(connection, workgroup) != org or rights.wg_access(connection, workgroup, user) is None:
         raise HubError("not_found")
     page, values = _before(before)
-    rows = connection.execute(
-        rule_runs_sql(page),
-        {"rule": rule, "wg": workgroup, "limit": limit + 1, **values},
-        prepare=False,
-    ).fetchall()
-    runs, after = _page(rows, limit, run_json)
-    return {"runs": runs, "next_before": after}
+    # in a savepoint of its own, so the setting ends with the statement (`RUNS_PINNED`; the pattern of
+    # `agent_hub.subscriptions.shared.pinned`)
+    with connection.transaction():
+        connection.execute(RUNS_PINNED)
+        rows = connection.execute(
+            rule_runs_sql(page),
+            {"rule": rule, "wg": workgroup, "limit": limit + 1, "bound": RUNS_TOTAL_MAX + 1, **values},
+            prepare=False,
+        ).fetchall()
+        connection.execute("SET LOCAL enable_sort TO DEFAULT")
+    total = int(rows[0][0])
+    # the page's rows in their order (newest first), whatever order the join hands them on in
+    found = sorted((row[1:] for row in rows if row[1] is not None), key=lambda row: row[0], reverse=True)
+    runs, after = _page(found, limit, run_json)
+    return {"runs": runs, "next_before": after, "total": total}
+
+
+RUNS_PINNED = "SET LOCAL enable_sort = off"
+"""The setting `rule_runs_sql` runs with: the plan held to the range of `automation_run_rule`, the one path that gives
+its order without a sort. The page's `LIMIT` of at most 201 rows makes that range the cheapest plan anyway; the count's
+`LIMIT` of `RUNS_TOTAL_MAX` + 1 does not: priced as up to 10,001 reads of the table, a scan of the whole table with a
+sort of its matches looks cheaper, which reads every run of every rule (the planner's choice in
+`tests/platform/hub/automation/test_store.py`, `test_the_runs_of_a_workgroup_whose_runs_are_older_read_their_own_range`;
+REVIEW.md E-87: every read of a call by an index)."""
 
 
 def rule_runs_sql(page: str) -> str:
-    """The statement of `rule_runs`: one range of the index `automation_run_rule` (`rule_id`, `wg_id`, `id` DESC).
+    """The statement of `rule_runs`: the bounded total of the rule's runs in the workgroup and one page of them, both
+    one range of the index `automation_run_rule` (`rule_id`, `wg_id`, `id` DESC) - the count a single row the page's
+    rows are joined to laterally, so an empty page still answers its total.
+
     Ordered by `id DESC` with `rule_id = ` and `wg_id = `, the planner took the primary key backwards and filtered,
     which reads every newer run of the table for a workgroup whose runs are older than most (hub-call inventory
     V-PR2285: 204.5 ms at 500,000 runs). Naming the index's columns in the order is not enough: a column bound to one
@@ -412,10 +440,16 @@ def rule_runs_sql(page: str) -> str:
     in the order (the same rows, the same order), and an order by the rule, then `id DESC`, is one only that index
     gives - its first column an array condition, which keeps a btree's order - so the primary key would need a sort of
     every match. The workgroup stays bound by `=`: an array condition on the second column would end the index's
-    order."""
+    order. The count binds them alike, in the same order, and reads at most `%(bound)s` entries of that range: without
+    the order the planner may take a scan of the table that stops after `%(bound)s` matches, which reads every other
+    run before them when the rule's runs in the workgroup lie at its end - the same trap as the page's."""
+    where = "rule_id = ANY(ARRAY[%(rule)s]::uuid[]) AND wg_id = %(wg)s"
+    order = "ORDER BY rule_id, wg_id, id DESC"
+    columns = ", ".join(f"r.{name.strip()}" for name in _RUN.split(","))
     return (
-        f"SELECT {_RUN} FROM hub.automation_run WHERE rule_id = ANY(ARRAY[%(rule)s]::uuid[])"
-        f" AND wg_id = %(wg)s{page} ORDER BY rule_id, wg_id, id DESC LIMIT %(limit)s"
+        f"SELECT t.total, {columns} FROM (SELECT count(*) AS total FROM (SELECT 1 FROM hub.automation_run"
+        f" WHERE {where} {order} LIMIT %(bound)s) AS c) AS t LEFT JOIN LATERAL (SELECT {_RUN} FROM hub.automation_run"
+        f" WHERE {where}{page} {order} LIMIT %(limit)s) AS r ON true"
     )
 
 
