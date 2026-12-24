@@ -154,7 +154,8 @@
       "commands": [
         "make platform-static-e2e-js",
         "make platform-static-e2e-py",
-        "make launcher-check"
+        "make launcher-check",
+        "python3 -I scripts/light_consistency.py launcher"
       ],
       "needs": [
         "web/node_modules/",
