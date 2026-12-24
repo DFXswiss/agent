@@ -1121,9 +1121,9 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "subscription_step_fill": (
             "cursor",
-            "one row, the cursor of the one-time backfill of the step tables, written by the job's first pass and moved"
-            " by each step (subscriptions.fill_steps, 20261224093005_subscription_step_fill); no row: the backfill has"
-            " not started; not exported, so a restore starts without a row and the hub fills again",
+            "one row, the cursor of the one-time backfill of the step tables, seeded by its migration and moved by"
+            " each step (subscriptions.fill_steps, 20261224093005_subscription_step_fill); not exported, so a restore"
+            " keeps the seeded row and the hub fills again",
         ),
         "audit_verify": (
             "cursor",

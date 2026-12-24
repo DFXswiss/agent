@@ -16,6 +16,7 @@ from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
+from agent_hub.auth import jobs as auth_jobs
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 from agent_hub.monitoring.rollup import bucket_start
@@ -189,6 +190,51 @@ def test_a_live_sample_written_during_the_backfill_wins_or_is_equal(keys: Keys) 
     assert errors == []
     _fill(keys, now, samples=100)
     assert _table(meter, record, writer.id) == _kept(_reference(meter, record, writer.id), now)
+
+
+def test_the_deletion_of_a_former_owner_meets_a_step_in_progress(keys: Keys) -> None:
+    """A step that read the samples of a record's former owner commits its rows before that owner's deletion
+    (`auth.jobs.USER_ROWS`, an orphaned registration) deletes the owner's steps: the deletion takes the backfill's
+    cursor row first, so it waits for the step, then sees and deletes the step's rows; nothing of the deleted owner is
+    left (no foreign key on `owner_id` would remove it)."""
+    meter = keys.bill.meter
+    writer, reader = meter.scene.writer, meter.scene.reader
+    record = _further(meter, writer)  # the writer's now, transferred from the reader
+    rng = random.Random(53)
+    now = meter.hub.clock()
+    start = bucket_start(now) - timedelta(hours=6)
+    for minutes in (3, 70, 160, 250):
+        moment = start + timedelta(minutes=minutes, seconds=rng.randint(0, 200))
+        _raw(meter, record, reader.id, moment, _record_sample(rng, moment, meter.low.id))
+    _start(meter)
+    meter.execute("UPDATE hub.subscription_step_fill SET record_id = %s WHERE id = 1", record)
+    deletion = [s for s in auth_jobs.USER_ROWS if "subscription_step" in s or "subscription_sample" in s]
+    errors: list[BaseException] = []
+
+    def delete() -> None:
+        try:
+            with transaction(keys.hub.pool) as connection:
+                for statement in deletion:
+                    connection.execute(statement, {"user": reader.id})
+        except BaseException as error:  # handed to the test's thread
+            errors.append(error)
+
+    thread = threading.Thread(target=delete)
+    with transaction(keys.hub.pool) as connection:
+        assert steps.fill(connection, now)  # the former owner's samples and their steps, not yet committed
+        thread.start()
+        for _ in range(200):  # until the deletion waits for the step (or, without the cursor's lock, is done)
+            if not thread.is_alive() or meter.rows("SELECT count(*) FROM pg_locks WHERE NOT granted")[0][0]:
+                break
+            time.sleep(0.05)
+    thread.join(timeout=30)
+    assert not thread.is_alive()
+    assert errors == []
+    assert meter.rows("SELECT count(*) FROM hub.subscription_sample WHERE owner_id = %s", reader.id)[0][0] == 0
+    assert _table(meter, record, reader.id) == {}
+    # a later step finds none of the deleted owner's samples
+    _fill(keys, now, samples=100)
+    assert _table(meter, record, reader.id) == {}
 
 
 def test_the_backfill_goes_on_after_an_interruption(keys: Keys) -> None:

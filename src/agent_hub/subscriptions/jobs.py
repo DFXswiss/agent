@@ -58,8 +58,9 @@ class StepSweep:
 
 
 def fill_steps(context: Any) -> int:
-    """One pass of the backfill (module docstring): its cursor entered at the first pass (after the migration, or after
-    a restore into an empty hub), then steps until nothing is left or `FILL_STEPS`; the number of rows written."""
+    """One pass of the backfill (module docstring): its cursor, which the migration seeds (entered again here only if
+    the row is missing), then steps until nothing is left or `FILL_STEPS`; the number of rows written. Reading `done`
+    takes no lock, so a finished backfill never holds up the deletion that locks the cursor (`auth.jobs.USER_ROWS`)."""
     with transaction(context.pool) as connection:
         state = connection.execute("SELECT done FROM hub.subscription_step_fill WHERE id = 1").fetchone()
         if state is None:

@@ -62,7 +62,11 @@ or family reading holds the record's `hub.subscription_quota` row (`subscription
 `store_family_reading`), an own reading the owner's `hub.quota_snapshot` rows (`agent_hub.usage.outbox`), and a
 snapshot of token files is one device's. A new caller of `history.store_sample` or `store_file_sample` must take such
 a lock first. The backfill needs none: it writes no sample, only rows from committed samples, which the not-older rule
-merges with the live ones.
+merges with the live ones. A deletion of samples does: a step that read them writes their steps after the deletion
+looked, so the deletion of an orphaned registration (`agent_hub.auth.jobs.USER_ROWS`) locks the cursor row first,
+which a step holds from `FILL_STATE` to its commit (the migration seeds the row, so it is always there): the deletion
+waits for at most the one step in progress and then sees its rows, and a later step skips the locked row and then finds
+none of the deleted samples. A finished backfill locks nothing (`FILL_STATE` reads only a row not `done`).
 """
 
 from __future__ import annotations
@@ -223,8 +227,8 @@ FILL_STATE = (
     "SELECT record_id, record_bucket, records_done, device_id, label, file_bucket, file_read"
     " FROM hub.subscription_step_fill WHERE id = 1 AND NOT done FOR UPDATE SKIP LOCKED"
 )
-"""The cursor of the backfill, locked by the step that moves it (another hub process skips the step); no row: the
-backfill has not started, is done or another process steps it."""
+"""The cursor of the backfill, locked by the step that moves it (another hub process, or the deletion of
+`auth.jobs.USER_ROWS` holding the row, makes the step skip); no row: the backfill is done or the row is locked."""
 NEXT_RECORD = (
     "SELECT s.credential_id FROM hub.subscription_sample s WHERE s.credential_id > %(after)s"
     " ORDER BY s.credential_id LIMIT 1"
