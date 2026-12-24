@@ -5847,7 +5847,7 @@ The board is the hub's (`core/work/board.ts`): the client counts nothing of its 
   It reads `GET /v1/orgs/{org}/topics/{topic}/boards` and the view of the chosen board, `GET /v1/orgs/{org}/boards/{board}/view`, at every visit with the reader's zone in `tz` (read again for the UTC day once the hub refused the zone).
   With several boards a choice names them (`?board=`, else the hub's first); the name of a board and of its columns is its sealed `board.profile`, else "Board" for the computed default board, "Unnamed board" for another one, and a column without a name is named by its statuses (invariant 16).
   The summary shows the hub's figures: the tasks, by category, and the estimate in the board's unit (story points or remaining time; a board that counts tasks shows no second figure).
-  A Scrum board says whether it has an active sprint; the sprint itself is the backlog's (WM-21).
+  A Scrum board says whether it has an active sprint; its sprint choice, its sprint health and the link to the backlog are those of §12.1i (WM-21).
 - **The columns.**
   Each column shows its name, the hub's count for the reader, its WIP limit ("Limit {n}") and, when the hub marks it, "Over its limit of {n}"; the hub's count of all tasks of the column is never shown, so no reader learns of tasks they cannot read.
   A column shows its first ten cards by rank, each with its key and title as the link to the task and the ticket parts of §5.1a; with more, "Show all {n}" leads to the column's full list.
@@ -5885,6 +5885,41 @@ The board is the hub's (`core/work/board.ts`): the client counts nothing of its 
 - **The list of the lanes** `/o/:org/topics/:topic/board/lanes` (list id `topic.board.lanes`, the sub-page shell): every lane of the board's swimlane in the hub's order with its count, read in pages of 50 (`GET …/lanes`), each leading to its lane on the board.
 - **The situation board.**
   While the feature is on, the third mode of the task overview (§5.1a) is named "Situation board" ("Situationsboard"), so that "Board" names one thing; its mode and its code in saved views stay `board`.
+
+### 12.1i The backlog and the sprints of a topic (WM-21; [ADR-906](../adr/906-work-management.md) §§4, 10)
+
+Everything of this section exists only while the hub has the feature `work_management` on (`src/agent_hub/features.json`); off, and on a hub from before it, its routes are the not-found page, the view is not in the topic's navigation, the task page shows no sprint and "Create" asks for none, and nothing of it is read.
+The backlog and the sprints are the hub's (`core/work/sprints.ts`, [03-api.md](03-api.md) §4.6.14): the client counts nothing of its own, and every figure the page shows is an answer of the hub.
+
+- **The backlog.**
+  `/o/:org/topics/:topic/backlog` is the view `backlog` of a topic's shell (§12.1a), after the board.
+  It reads the topic's boards as the board does (§12.1h, `?board=`, the same choice) and `GET /v1/orgs/{org}/boards/{board}/backlog` at every visit, and again after each write.
+  A stored Scrum board shows the sprints that take tasks - the active one first, then the planned ones by number -, each with its name (its sealed `sprint.profile`, else "Sprint {n}"), its state, its days, the hub's count and estimate in the board's unit and its goal, and its first five tasks by rank; then the backlog proper with its first ten.
+  The active sprint stands open (without one the first planned one), the others closed until opened or until a task is moved into one (C6).
+  A task is one line where the page is wide enough (on a phone its ticket parts and controls share a second line), and a sprint's name, state, days, figures, goal and acts share its heading line (C2).
+  Every other board (Kanban, or the computed default board) shows the hub's tasks not yet begun and says that sprints belong to a Scrum board.
+  With more tasks, "Show all {n}" leads to the full list of the part.
+- **Planning** (a member of the organization, D-906-2).
+  "Create sprint" asks for a name (at most 60 characters) and a goal (at most 1000, only with a name), both optional: the hub numbers the sprint with `PUT /v1/orgs/{org}/sprints/{sprint}` (an ID of the client), and the name and goal are sealed as `sprint.profile` in the organization's events; with 20 open sprints, the hub's bound, it stays off and says why.
+  "Start sprint" asks for its first and last day (today and 13 days later by default, at most 366 days) while the board has no active sprint, else it stays off and says why (`POST …/sprints/{sprint}/start`).
+  "Complete sprint" asks where its open tasks go - a planned sprint or the backlog - and says how many the hub moved (`POST …/complete`).
+  "Archive" of a planned sprint moves its tasks to the backlog (`POST …/archive`); nothing is deleted (E-66).
+  Each act opens a dialog that names the refusal of the hub in words: a full sprint, an active sprint already, a sprint in another state.
+- **Moving a task** (a writer of the task's workgroup).
+  The shared drag and drop of §12.3a with the sprints and the backlog proper as its places: the handle, by pointer, touch and keyboard, or "Move to …" plans a task into a sprint or the backlog with one `PUT /v1/tasks/{task}/fields` (`sprint_id`), the arrows "Move up" and "Move down" move it in its part (`POST /v1/tasks/rank`).
+  "Move down" of the last task shown of a part with more stays off and says why, as on the board.
+  The task waits at its drop place with the pending mark until the hub answered; then the backlog is read again, or the task stands at its old place with the refusal in words: a sprint of 50 tasks (`quota_exceeded`), or a sub-task, which follows its parent.
+- **The full list of a part** `/o/:org/topics/:topic/backlog/sprints/:sprint` (list id `topic.backlog.sprint`) and `/o/:org/topics/:topic/backlog/tasks` (list id `topic.backlog.tasks`), the sub-page shell: every task of the sprint or of the backlog proper in the hub's order, read in pages of 50 (`GET …/boards/{board}/backlog/tasks`, "Load more"), with a search over key and title; the sprint's name and state come from `GET /v1/orgs/{org}/sprints/{sprint}`.
+- **The board's sprint** (§12.1h).
+  A stored Scrum board offers its sprint choice - the active sprint (the default) or a planned one, kept in `?sprint=` and sent with every read of the board, its column lists and its lanes -, links its backlog, and shows the hub's sprint health of the sprint shown: its name and state, the days left, its goal and the tasks and estimate to do, in progress and completed.
+  A sprint the choice does not know is named "The sprint of the address"; a failed read of the sprints says so beside the choice and leaves the board as it is.
+- **The sprint and the points of a task.**
+  The task page shows, after its dates, the task's sprint (its name, read with `GET /v1/orgs/{org}/sprints/{sprint}`, or the backlog) and its story points (or none); a writer of the task's workgroup changes both in one form with one `PUT /v1/tasks/{task}/fields` (`sprint_id`, `points`).
+  The sprints offered are the active and planned ones of every stored Scrum board of the task's topic; an epic has points only, since it is in no sprint (D-906-4).
+  "Create" asks for the points of every task, and for the sprint of a task of the standard level where the topic has such a sprint (an epic takes none, a sub-task its parent's), sends them with the task's fields, and blocks while the points are no whole number from 0 to 999.
+- **The hub's routes and the 100 ms rule** ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md)).
+  The backlog, its parts, the sprints of a board, one sprint and the acts on a sprint are the violation V31; the board view stays V21, its column lists and lanes with `?sprint=` V32, and the fields route V39.
+  `POST /v1/tasks/rank`, `GET /v1/orgs/{org}/topics/{topic}/boards` and the read of the sealed names (`GET /v1/scopes/{scope}/events` with `kinds=sprint.profile`) are not measured.
 
 ### 12.2 Performance budget
 

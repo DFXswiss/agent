@@ -1127,6 +1127,35 @@ routes, commands and options, tests.
   (WM-12), the table columns of the two fields (WM-25), a name of a sprint in a query (the clients resolve sealed names,
   WM-11).
 
+**Built by WM-21: the backlog and the sprints, the sprint on the board, the sprint and points of a task** (the specification is 06-web.md §12.1i).
+
+- *What it is.*
+  The view `backlog` of a topic, `/o/:org/topics/:topic/backlog` (`web/src/ui/screens/backlog/topic-views.ts`, the extension point of section 10, "Built by WM-18"), after the board, with the full list of one sprint `/o/:org/topics/:topic/backlog/sprints/:sprint` and of the backlog proper `/o/:org/topics/:topic/backlog/tasks`.
+  On the board of a stored Scrum board the choice of a sprint (`?sprint=`, its open sprints by name) and the sprint's health, its one place; on the task page the section `sprint` of the detail column (`DETAIL_SECTIONS`); in "Create" the sprint and the story points.
+  The client reads WM-07's routes `GET …/boards/{board}/backlog`, `GET …/backlog/tasks`, `GET …/boards/{board}/sprints` (`state=active`, `limit=1` and `state=planned`, `limit=20`), `GET …/sprints/{sprint}` and the board view's `summary.sprint`, and writes `PUT …/sprints/{sprint}` (create, `{board_id}`), `POST …/start`, `…/complete`, `…/archive`, `PUT /v1/tasks/{task}/fields` (`sprint_id`, `points`) and `POST /v1/tasks/rank`.
+  The names and goals are the sealed `sprint.profile` of the organization, read to the start at every visit and written with the shared write of an organization's event (`changeOrgEvent`).
+  It adds no hub route, table, migration, event kind, audit action, notification kind or command (agent-parity.md, row `sprints`).
+- *Settled here because the design left it open.*
+  1. A sprint without a sealed name, or whose newest one this browser cannot open, is named by its number ("Sprint 3"); "Create sprint" takes a name and a goal, both optional, and a goal only with a name, because `sprint.profile` requires its name.
+     The sprint is created first under an ID the dialog chose once, then its name sealed; a name that fails after the sprint stands is said, and "Create" writes only the name again.
+  2. The active sprint stands open (without one the first planned one), every other sprint closed until asked for or until a task is moved into it (C6); an open sprint shows its first five tasks and the backlog proper its first ten (C3), and the page lists at most 20 sprints, the hub's bound of a board.
+     A task is one line where the page is wide enough (its link, its ticket parts and points, the arrows and "Move to …"), and a sprint's name, state, days, figures, goal and acts share its heading line, so an active sprint, two planned ones and the backlog proper stay within the height of a calm page (C2, measured by `web/e2e/backlog.spec.ts`).
+  3. Planning is the shared drag and drop of WM-06: the handle or "Move to …" moves a task into a sprint or the backlog (one write of its fields, `sprint_id`), the arrows within its part (its rank), and the backlog is read again after each answer.
+     A full sprint (`413`, scope `sprint`) and a sub-task that follows its parent (`400` at `/sprint_id`) are said in their own words; every other refusal in the shared words.
+  4. "Start sprint" proposes today and the 13 days after it, refuses days the hub would refuse before it sends them, and stays off while the board has an active sprint; "Complete sprint" names the target - a planned sprint or the backlog - and says the hub's `moved` and `to_backlog`; "Archive" asks once, since its tasks go to the backlog.
+  5. The board's sprint choice lists the active sprint ("Active sprint", no `sprint` in the request) and the planned ones; a sprint of the address that is neither (a closed one a link names) stays chosen as "The sprint of the address", and the hub answers it.
+     The column's full list and the lanes keep `?sprint=` as they keep `?board=`, and a board of another mode sends no `sprint` (the hub refuses it).
+  6. The task page names the task's sprint by its name, else by its number (one read of the sprint), and offers the open sprints of every Scrum board of the task's topic, read when the form opens; an epic has the points alone.
+     "Create" offers the sprint for a task of the standard level only (an epic takes none, a sub-task its parent's) and points for every task, in the write of the fields that follows the capture.
+  7. The backlog of a board without sprints (Kanban, or the computed default board) shows the tasks not yet begun as the hub answers them, with their order and without planning.
+  8. The backlog applies no quick filter: they are the board's (`?qf=`), and the backlog's parts are the hub's figures of the sprints, whose bound of 50 tasks a filter would hide.
+- *Not built here, with the package that owns it:* the page where a board's unit is edited (WM-19), the reports over sprints (WM-12), a gadget of sprint health (WM-24), the palette and bulk edit of sprint and points (WM-26), the table columns of the two fields (WM-25).
+- *100 ms (ADR-1191), reported and not hidden:* the backlog, a part of it, the sprints of a board, one sprint and the acts on a sprint (create, start, complete, archive) are the violation `V31` (the former M27; over 100 ms in early runs on work VMs, none in runs 6 to 9, not measured in CI); the board view stays `V21`, its cards and lanes with `?sprint=` `V32`, and the fields route of a plan, of the points and of "Create" `V39`.
+  The rank route `POST /v1/tasks/rank`, the boards of a topic and the read of the sealed names (`GET /v1/scopes/{scope}/events` with `kinds=sprint.profile`) are not measured, as for `board.profile` (section 3, "Built by WM-20").
+  This package raises no limit and records no violation of its own.
+- *Reused and added:* section 13, "Reused and added by WM-21".
+- *Design acceptance.* [design-acceptance/WM-21](../design-acceptance/WM-21/README.md).
+
 ### 5. Start date, due date and the timeline
 
 **Decision.**
@@ -3919,7 +3948,7 @@ reused element of the web client a file of the package imports it and uses it be
   - the confirmation of a destructive change: `web/src/ui/screens/members/ActionDialog.tsx:89` (`ActionDialog`);
   - the searchable picker of a person, on `lists/Picker.tsx`: `web/src/ui/merges/parts.tsx:69` (`PersonPicker`);
   - the shared parts of the task page: `web/src/ui/screens/task/work/parts.tsx:39` (`refusedText`), `:26` (`useSaid`), `:17` (`useTaskWords`), `:90` (`focusBack`);
-  - the shared parts of work management: `web/src/ui/work/DragDrop.tsx:737` (`PendingMark`), `:795` (`RefusalBox`), `web/src/ui/work/Avatar.tsx:40` (`Avatar`);
+  - the shared parts of work management: `web/src/ui/work/DragDrop.tsx:742` (`PendingMark`), `:827` (`RefusalBox`), `web/src/ui/work/Avatar.tsx:40` (`Avatar`);
   - the announcements and the failed read: `web/src/ui/a11y/LiveRegion.tsx:14` (`LiveRegion`), `web/src/ui/screens/errors/pages.tsx:61` (`LoadError`);
   - names: `web/src/ui/names/names.tsx:16` (`personName`), `web/src/ui/screens/tasks/hooks.ts:36` (`useDirectory`), `:28` (`useOrgView`);
   - the renderer of a prompt's text: `web/src/ui/task-tabs/chat/LinkedText.tsx:14` (`LinkedText`, inside `MentionText`).
@@ -4207,6 +4236,36 @@ reused element of the web client a file of the package imports it and uses it be
 - Added: the discovery files `routes` and `topicViews` (`web/src/ui/screens/board/routes.tsx:15`, `web/src/ui/screens/board/topic-views.ts:7`), the lazy text area `board` (`web/src/core/i18n/lazy/board.ts`, `web/src/core/i18n/lazy/board.en.json:2`, `web/src/core/i18n/lazy/board.de.json:2`) and `view.board` of the area worknav (`web/src/core/i18n/lazy/worknav.en.json:4`)
 - Added: the list IDs `topic.board.cards`, `topic.board.lanes` (`web/src/core/lists/ids.ts:61`, `:62`)
 - Added: the data of the tests `seedBoard` (`web/e2e/helpers/work.ts:254`) and the spec `web/e2e/board.spec.ts`
+
+### Reused and added by WM-21
+
+The backlog and the sprints (section 4, "Built by WM-21"; 06-web.md §12.1i) reuse what exists and add only their pages, their reads and writes and their texts:
+
+- Reused: the one drag and drop of WM-06 `useDragDrop`, `DragHandle`, `dropZone`, `DROP_OVER`, `MoveMenu`, `PendingMark`, `Refusal`, `refusalText` and `Announcer` (`web/src/ui/work/DragDrop.tsx`) with `isPending` and `refusalOf` (`web/src/core/work/dnd.ts`)
+  - For: a task planned into a sprint or the backlog by pointer, touch, keyboard or its menu, or moved in its part, with the pending mark, the refusal in words and the announcement; no second behaviour
+- Changed: `MoveMenu` gains `align` (`web/src/ui/work/DragDrop.tsx:628`), `start` by default as before, `end` for a button at the right end of a line, so its menu opens towards the page as `ActionGroup` and the account menu do
+  - For: the menu of a task of the backlog on a phone, which opened past the screen's right edge
+- Reused: the one write of the hub fields `putFields` (`web/src/core/tasks/tickets.ts:302`), the rank of a task `rankTask` (`web/src/core/work/children.ts`) and a drop's place `rankTarget`, `isRankTarget`, `rankOf` (`web/src/core/work/board.ts`)
+  - For: a task planned (`sprint_id`), its points, and its move in its part (`POST /v1/tasks/rank`)
+- Changed: `WorkFields` (`web/src/core/tasks/tickets.ts:188`, `:189`) gains `sprint_id` and `points`, and `captureFields` (`web/src/core/work/capture.ts:78`, `:82`) takes the plan of "Create"
+  - For: a sprint and the points sent with the fields of a task, as the hub takes them (D-906-4)
+- Reused: the board's reads and parts `loadBoards`, `loadBoardView`, `loadColumnCards`, `loadLanes` (`web/src/core/work/board.ts:336`, `:343`, `:367`, `:387`), `useTopicBoards`, `chosenBoard`, `useBoardProfile`, `useBoardName`, `boardSearch` (`web/src/ui/screens/board/parts.tsx:315`), the sealed events `changeOrgEvent`, `readKindToStart` and `newestByRef` as `board.profile` uses them
+  - For: the boards of the backlog, the sprint of the board sent with its reads, the sealed `sprint.profile` read and written like `board.profile`
+- Changed: the board's choice `BoardChoice` moved from the board into its parts (`web/src/ui/screens/board/parts.tsx:72`), unchanged in what it shows; `boardSearch` keeps `sprint`; `scrumBoard` added (`web/src/core/work/board.ts:93`); `BoardView` gains the hub's sprint health (`web/src/core/work/board.ts:175`)
+  - For: one choice of a board on the board and on the backlog; one test of a stored Scrum board
+- Reused: the parts of the task page `useFieldWrite`, `refusedText`, `DetailItem`, `LiveRegion` and its sections list (`web/src/ui/screens/task/work/DetailColumn.tsx:142`)
+  - For: the sprint and the points of a task as one more section after its dates, written, pending and refused as the other fields
+- Reused: the calm building blocks `Page`, `PageHead`, `ReadState`, `StaleFailure`, `FullListPage`, `Sheet`, `DialogActions`, `DIALOG_BUTTON`, `PRIMARY`, `INPUT`, `useReason`, `TaskKey`, `TicketParts`, `taskWords`, `personName`, `useOrgView`, `useDirectory`, `useTitle`, `useTitles`, `uuid7`, `sendErrorCode`, `lazyScreen`, `WORK_ROUTE` and the extension point of a topic's views `topicViews`
+  - For: the backlog, its dialogs, its full lists, a task's row, the view `backlog` in the topic's navigation and the sub-pages behind the switch
+- Added: the sprint and its health `SPRINT_STATES`, `Sprint`, `sprintOf`, `Split`, `SprintHealth`, `healthOf` (`web/src/core/work/sprint-forms.ts:7`, `:21`, `:32`, `:51`, `:66`, `:76`)
+- Added: the backlog's reads `isSprintId`, `backlogOf`, `backlogPageOf`, `sprintsOf`, `backlogPath`, `backlogTasksPath`, `sprintsPath`, `sprintPath`, `loadBacklog`, `loadBacklogTasks`, `loadOpenSprints`, `loadSprint` (`web/src/core/work/sprints.ts:64`, `:93`, `:129`, `:147`, `:164`, `:175`, `:184`, `:187`, `:193`, `:219`, `:242`, `:316`)
+- Added: its writes `createSprint`, `startSprint`, `completeSprint`, `archiveSprint`, `sprintRefusal`, `planTask` and a task's plan `pointsOf`, `sprintOfRow`, `typedPoints` (`web/src/core/work/sprints.ts:265`, `:270`, `:286`, `:303`, `:323`, `:334`, `:341`, `:349`, `:356`)
+- Added: the sealed names `SprintProfile`, `sprintProfile`, `checkedSprintName`, `checkedGoal`, `readSprintNames`, `writeSprintProfile` and the days `sprintDaysProblem` (`web/src/core/work/sprints.ts:367`, `:382`, `:394`, `:400`, `:406`, `:412`, `:424`)
+- Added: the backlog `BacklogScreen`, `BacklogBody`, `Planning`, `SprintPart`, `Part`, `Item`, `CreateDialog`, `StartDialog`, `CompleteDialog`, `ArchiveDialog` (`web/src/ui/screens/backlog/BacklogScreen.tsx:140`, `:195`, `:304`, `:483`, `:584`, `:688`, `:913`, `:1006`, `:1083`, `:1155`) and the full list of a part `BacklogPartScreen` (`web/src/ui/screens/backlog/BacklogPartScreen.tsx:86`)
+- Added: the parts `useSprintNames`, `useOpenSprints`, `usePlanner`, `unitFigure`, `taskCount`, `SprintHealthPanel`, `SprintChoice`, `backlogPath` (`web/src/ui/screens/backlog/parts.tsx:30`, `:73`, `:107`, `:113`, `:122`, `:128`, `:195`, `:234`)
+- Added: the section of the task page `SprintSection` with `useSprintChoices` (`web/src/ui/screens/task/work/SprintField.tsx:93`, `:65`) and the plan of "Create" `CapturePlan`, `capturePoints`, `captureSprint` (`web/src/ui/screens/tasks/CaptureWork.tsx:315`, `:307`, `:310`)
+- Added: the discovery files `routes` and `topicViews` (`web/src/ui/screens/backlog/routes.tsx:14`, `web/src/ui/screens/backlog/topic-views.ts:7`), the lazy text area `backlog` (`web/src/core/i18n/lazy/backlog.ts`, `backlog.en.json`, `backlog.de.json`) and `view.backlog` of the area worknav (`web/src/core/i18n/lazy/worknav.en.json:5`)
+- Added: the list IDs `topic.backlog.sprint`, `topic.backlog.tasks` (`web/src/core/lists/ids.ts:65`, `:66`) and the volume spec `web/e2e/volume/backlog.spec.ts`
 
 ## 14. Open decisions of the owner
 
