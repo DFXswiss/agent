@@ -2535,7 +2535,8 @@ window.
 
 Deploy approvals (ADR-849): a deploy target holds only public keys and a record sealed under the workgroup key, never
 a credential or any access to the receiving device; the device itself proposes each production deploy into the
-target's sealed mailbox and deploys once two keys of its own allowed-signers list signed.
+target's sealed mailbox and deploys once as many keys of its own allowed-signers list signed as its own
+configuration asks for: one for the one-step release (ADR-1821), two by default.
 `deploy targets` shows each target's three fingerprints: compare them with the gate installer's output at the device
 before your user relies on the target, and give the device the reader line for its `reader.pub`.
 `deploy target-ask` and `deploy target-retire` change who is asked and retire a target; a retired one stays readable.
