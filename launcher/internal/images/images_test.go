@@ -435,6 +435,45 @@ func TestADeleteOfAnImageAStartUsesWaitsAndNeverRemovesIt(t *testing.T) {
 	}
 }
 
+// A delete whose deadline ended removes nothing, also an image no start holds: one whose context ended before it
+// began (tried many times, since a select picks either of two ready cases), and one whose deadline ends while it waits
+// for the digest's place; each fails ErrInUse, the image stays, and nothing of the digest stays taken.
+func TestADeleteWhoseDeadlineEndedRemovesNoImage(t *testing.T) {
+	body := []byte("the image")
+	s, _ := store(t, body, 1<<40)
+	path, err := ensure(s, sum(body), int64(len(body)), address, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ended, stop := context.WithCancel(context.Background())
+	stop()
+	for i := 0; i < 100; i++ {
+		if err := s.Delete(ended, sum(body)); !errors.Is(err, ErrInUse) || !errors.Is(err, context.Canceled) {
+			t.Fatalf("a delete after its deadline gave %v", err)
+		}
+	}
+	if _, err := os.Stat(path); err != nil || s.Tracked() != 0 {
+		t.Fatalf("a delete after its deadline removed the image or kept its state: %v, %d", err, s.Tracked())
+	}
+	_, hold, _ := s.lock(context.Background(), sum(body))
+	waiting, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if err := s.Delete(waiting, sum(body)); !errors.Is(err, ErrInUse) || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("a delete whose deadline ended while it waited gave %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("the waiting delete took %v", elapsed)
+	}
+	hold()
+	if _, err := os.Stat(path); err != nil || s.Tracked() != 0 {
+		t.Fatalf("a delete whose deadline ended while it waited removed the image or kept its state: %v", err)
+	}
+	if _, _, err := s.lock(ended, sum(body)); err == nil || s.Tracked() != 0 {
+		t.Fatal("an ended context took the place of a free digest")
+	}
+}
+
 // The other order: a delete waits for a start that holds the image, the start lets go while the delete waits, and the
 // delete then removes it; a start that comes while the delete runs waits for it and fetches the image anew.
 func TestAStartThatLetsGoWhileADeleteWaitsLetsTheDeleteEnd(t *testing.T) {

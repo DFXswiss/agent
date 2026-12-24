@@ -17,7 +17,9 @@ an evidence snapshot (`agent_hub.launcher`, `contracts/`); and the longest pause
 (`agent_runner.sync.http`). The reserve of a start is the hub's one value (`orders.RESERVE_GIB`) in every start it
 serves, never a producer's. The runner's hub origin and busy share (`agent_runner.sync.http.hub_origin`,
 `agent_runner.vm.hostload.busy_pct` and `percent`) are written as vector files the Go tests read and compared here
-with the runner's functions byte for byte; the script writes them anew as well.
+with the runner's functions byte for byte; the script writes them anew as well. The texts of the identity files the Go
+tests read (`launcher/internal/config/testdata/identity.json`) carry the verdict of the runner's reader
+(`agent_runner.identity`), which is checked here.
 """
 
 from __future__ import annotations
@@ -42,6 +44,7 @@ from agent_hub.errors import ERROR_STATUSES
 from agent_hub.launcher import models, orders
 from agent_hub.launcher.models import PARAMS
 from agent_runner import identity as runner_identity
+from agent_runner.errors import RunnerError
 from agent_runner.sync.http import RETRY_AFTER_MAX_S, hub_origin
 from agent_runner.vm.hostload import MACH_WRAP, CpuTicks, busy_pct, percent
 
@@ -751,6 +754,46 @@ def test_the_launchers_identity_files_are_the_runners() -> None:
     assert set(re.findall(r'json:"(\w+)"', device_fields.group(1))) == device_names
     assert set(re.findall(r'json:"(\w+)"', key_fields.group(1))) == key_names
     assert int(key_version.group(1)) == runner_identity.KEY_VERSION
+
+
+IDENTITY = ROOT / "launcher" / "internal" / "config" / "testdata" / "identity.json"
+
+
+def _runner_takes(parse: Callable[[bytes], object], text: str) -> bool:
+    """Whether the runner's reader takes the text of an identity file."""
+    try:
+        parse(text.encode("utf-8"))
+    except RunnerError:
+        return False
+    return True
+
+
+def test_the_identity_vectors_are_the_runners_verdicts() -> None:
+    """launcher/internal/config reads the identity files as the runner does: its Go test takes exactly the texts of
+    testdata/identity.json marked valid, and each mark is the runner's reader's verdict (`parse_device`, `parse_keys`).
+    Every device text is a platform device of the file's hub, so the launcher's own rules on top (the kind, the hub,
+    a UUIDv7) decide none of them. The launcher's time of an enrollment and its size of the X25519 key are the
+    runner's."""
+    vectors = json.loads(IDENTITY.read_text(encoding="utf-8"))
+    assert _runner_takes(runner_identity.parse_device, vectors["device"])
+    assert _runner_takes(runner_identity.parse_keys, vectors["key"])
+    for item in vectors["devices"]:
+        assert _runner_takes(runner_identity.parse_device, item["text"]) == item["valid"], item["name"]
+        if item["valid"]:
+            parsed = json.loads(item["text"])
+            assert (parsed["kind"], parsed["hub_url"]) == ("platform", vectors["hub_url"]), item["name"]
+    for item in vectors["keys"]:
+        assert _runner_takes(runner_identity.parse_keys, item["text"]) == item["valid"], item["name"]
+    assert {item["valid"] for item in vectors["devices"]} == {True, False}
+    assert {item["valid"] for item in vectors["keys"]} == {True, False}
+    config = (ROOT / "launcher/internal/config/config.go").read_text(encoding="utf-8")
+    runner_source = inspect.getsource(runner_identity)
+    time_re = re.search(r'^_TIME_RE = re\.compile\(r"([^"]+)"\)$', runner_source, re.M)
+    raw_length = re.search(r"^_RAW_KEY_LENGTH = (\d+)$", runner_source, re.M)
+    assert time_re, "agent_runner.identity names no _TIME_RE"
+    assert raw_length, "agent_runner.identity names no _RAW_KEY_LENGTH"
+    assert _go_pattern(config, "enrolledPattern") == time_re.group(1).replace(r"\d", "[0-9]")
+    assert re.search(rf"^const kemSize = {raw_length.group(1)}$", config, re.M)
 
 
 def test_the_launchers_files_are_the_installations() -> None:

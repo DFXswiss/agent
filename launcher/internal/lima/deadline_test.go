@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/DFXswiss/agent/launcher/internal/spawn"
 )
@@ -154,8 +155,9 @@ func member(t *testing.T, pids string) int {
 }
 
 // A leader that ends while a child of its group lives on (its output let go): the call succeeds, the child is ended,
-// and the record goes only once the group is gone; when the child cannot be ended, the record stays for the next
-// launcher (Reap).
+// and the record goes only once the group is gone. When the child cannot be ended, the leader's exit 0 is no success:
+// the call fails ErrLingered as an *Unsettled whose Settled stays open, and its record and its place of the budget stay
+// for the next launcher (Reap).
 func TestALeaderThatEndsLeavesNoMemberOfItsGroup(t *testing.T) {
 	path, pids := double(t)
 	r, _ := runner(path)
@@ -172,30 +174,53 @@ func TestALeaderThatEndsLeavesNoMemberOfItsGroup(t *testing.T) {
 		t.Fatalf("records left: %v", left)
 	}
 	replace(t, &signal, func(int, syscall.Signal) error { return syscall.EPERM })
-	if text, err := r.Run(context.Background(), time.Minute, "--tty=false", "leave"); err != nil || text != "left" {
-		t.Fatalf("%q %v", text, err)
-	}
+	text, err := r.Run(context.Background(), time.Minute, "--tty=false", "leave")
 	child := member(t, pids)
 	t.Cleanup(func() { _ = syscall.Kill(child, syscall.SIGKILL) })
+	var unsettled *Unsettled
+	if !errors.Is(err, ErrLingered) || !errors.As(err, &unsettled) || text != "left" {
+		t.Fatalf("a leader whose group lives on gave %q %v", text, err)
+	}
+	select {
+	case <-unsettled.Settled:
+		t.Fatal("a group that lives on was taken as settled")
+	default:
+	}
+	if tail := TailOf(err, text); tail == nil || *tail != "left "+ErrLingered.Error() {
+		t.Fatalf("the tail of a group that lives on: %v", tail)
+	}
 	if syscall.Kill(child, 0) != nil {
 		t.Fatal("a failed kill ended the child")
 	}
 	if left := records(t, r.Records); len(left) != 1 {
 		t.Fatalf("the record of a group that lives on went: %v", left)
 	}
+	if running, _, _ := r.Budget.Counts(); running != 1 {
+		t.Fatalf("%d places taken while the group lives on", running)
+	}
 }
 
-// A kill at the deadline that fails leaves the leader running: the call still ends within its deadline and endLimit,
-// the record stays for the next launcher and the call's place of the budget stays taken until the leader ended.
+// A kill at the deadline that fails leaves the leader running: the call still ends within its deadline and endLimit
+// as an *Unsettled deadline failure, the record stays for the next launcher and the call's place of the budget stays
+// taken; once the group ends and the kill works again, launch settles it, gives the place back and closes Settled.
 func TestACallWhoseKillFailsEndsWithinItsBound(t *testing.T) {
 	path, pids := double(t)
 	r, deadlines := runner(path)
 	r.Records = t.TempDir()
 	replace(t, &endLimit, 300*time.Millisecond)
-	replace(t, &signal, func(int, syscall.Signal) error { return syscall.EPERM })
+	var refused atomic.Bool
+	refused.Store(true)
+	replace(t, &signal, func(pid int, sig syscall.Signal) error {
+		if refused.Load() {
+			return syscall.EPERM
+		}
+		return syscall.Kill(pid, sig)
+	})
 	start := time.Now()
 	_, err := r.Run(context.Background(), 300*time.Millisecond, "--tty=false", "hang")
-	if !errors.Is(err, ErrDeadline) || !errors.Is(err, errUnended) || deadlines.Load() != 1 {
+	var unsettled *Unsettled
+	if !errors.Is(err, ErrDeadline) || !errors.Is(err, errUnended) || !errors.As(err, &unsettled) ||
+		deadlines.Load() != 1 {
 		t.Fatalf("a call whose kill failed gave %v", err)
 	}
 	if elapsed := time.Since(start); elapsed > 2*time.Second {
@@ -207,13 +232,19 @@ func TestACallWhoseKillFailsEndsWithinItsBound(t *testing.T) {
 	if running, _, _ := r.Budget.Counts(); running != 1 {
 		t.Fatalf("%d places taken while the leader runs", running)
 	}
-	raw, _ := os.ReadFile(pids)
-	leader, _ := strconv.Atoi(strings.Fields(string(raw))[0])
-	_ = syscall.Kill(-leader, syscall.SIGKILL)
-	waitFor(t, "the place of the ended leader", func() bool {
-		running, _, _ := r.Budget.Counts()
-		return running == 0
-	})
+	refused.Store(false)
+	_ = syscall.Kill(-leaderOf(t, pids), syscall.SIGKILL)
+	select {
+	case <-unsettled.Settled:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the group that ended was not settled")
+	}
+	if running, _, _ := r.Budget.Counts(); running != 0 {
+		t.Fatalf("%d places taken after the settle", running)
+	}
+	if left := records(t, r.Records); len(left) != 0 {
+		t.Fatalf("records left: %v", left)
+	}
 }
 
 // leaderOf is the leader the double wrote (the first ID of its file), the ID of the call's group.
@@ -254,14 +285,28 @@ func TestAStalledInspectionEndsTheCallAtItsDeadline(t *testing.T) {
 	if child := member(t, pids); !gone(child) {
 		t.Fatalf("the child %d of the stalled call lives on", child)
 	}
+	var unsettled *Unsettled
+	if !errors.As(err, &unsettled) {
+		t.Fatalf("a stalled call returned as settled: %v", err)
+	}
 	if running, _, _ := r.Budget.Counts(); running != 1 {
 		t.Fatalf("%d places taken before the stalled inspection returned", running)
 	}
+	// the next call over the same budget, without a record, runs while the stalled one holds its place
+	next := &Runner{Limactl: path, Env: r.Env, Dir: r.Dir, Budget: r.Budget}
+	if text, err := next.Run(context.Background(), 5*time.Second, "--tty=false", "list"); err != nil ||
+		text != "ok --tty=false list" {
+		t.Fatalf("the next call during the stall: %q %v", text, err)
+	}
 	resume()
-	waitFor(t, "the place of the settled call", func() bool {
-		running, _, _ := r.Budget.Counts()
-		return running == 0
-	})
+	select {
+	case <-unsettled.Settled:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the stalled call was not settled once its inspection returned")
+	}
+	if running, _, _ := r.Budget.Counts(); running != 0 {
+		t.Fatalf("%d places taken after the settle", running)
+	}
 	if leader := leaderOf(t, pids); !gone(leader) {
 		t.Fatalf("the leader %d of the stalled call lives on", leader)
 	}
@@ -271,9 +316,9 @@ func TestAStalledInspectionEndsTheCallAtItsDeadline(t *testing.T) {
 }
 
 // After its leader ended, a member of the call's group lives on past the bound (the kill is lost: the signal double
-// sends no SIGKILL, the probe is the kernel's): the call still ends within the bound, the group's record stays for the
-// next launcher, and the call's place of the budget comes back only after the settle, not when the leader ended. Once
-// the member is gone, a settle confirms it and removes the record.
+// sends no SIGKILL, the probe is the kernel's): the call still ends within the bound as an *Unsettled ErrLingered, the
+// group's record stays for the next launcher, and the call's place of the budget stays taken. Once the member is gone,
+// a settle confirms it and removes the record.
 func TestAGroupNotGoneAtTheBoundKeepsItsRecord(t *testing.T) {
 	path, pids := double(t)
 	r, _ := runner(path)
@@ -291,7 +336,8 @@ func TestAGroupNotGoneAtTheBoundKeepsItsRecord(t *testing.T) {
 	child := member(t, pids)
 	// the test ends its own child in every case; the runner's init reaps it
 	t.Cleanup(func() { _ = syscall.Kill(child, syscall.SIGKILL) })
-	if err != nil || text != "left" {
+	var unsettled *Unsettled
+	if !errors.Is(err, ErrLingered) || !errors.As(err, &unsettled) || text != "left" {
 		t.Fatalf("%q %v", text, err)
 	}
 	if elapsed < endLimit || elapsed > endLimit+2*time.Second {
@@ -304,8 +350,8 @@ func TestAGroupNotGoneAtTheBoundKeepsItsRecord(t *testing.T) {
 	if len(left) != 1 {
 		t.Fatalf("the record of a group that lives on went: %v", left)
 	}
-	if running, _, _ := r.Budget.Counts(); running != 0 {
-		t.Fatalf("%d places taken after the settle ended", running)
+	if running, _, _ := r.Budget.Counts(); running != 1 {
+		t.Fatalf("%d places taken while the group lives on", running)
 	}
 	if err := syscall.Kill(child, syscall.SIGKILL); err != nil {
 		t.Fatal(err)
@@ -391,15 +437,42 @@ func TestTheBudgetRefusesACallBeyondItsBound(t *testing.T) {
 	}
 }
 
+// Every tail takes one form (Tail): the last TailMax characters - not bytes - of valid UTF-8 without a NUL, or nil. That
+// holds for output of full length with a copy error after it, for a long error of a start and for output that holds
+// invalid bytes, a NUL or a character cut by the bound of the kept output.
 func TestTheTailIsBounded(t *testing.T) {
 	var output tail
 	for i := 0; i < 10000; i++ {
 		output.Write([]byte("0123456789"))
 	}
-	if got := output.String(); len(got) != TailMax {
-		t.Fatalf("tail of %d characters", len(got))
+	if got := Tail(output.String()); got == nil || utf8.RuneCountInString(*got) != TailMax ||
+		!strings.HasSuffix(*got, "0123456789") {
+		t.Fatalf("tail %v", got)
 	}
-	if TailOf(nil, "") != nil {
+	_, err := (&Runner{}).ended(errors.New("copying the output failed"), &output)
+	got := Tail(*TailOf(err, ""))
+	if got == nil || utf8.RuneCountInString(*got) != TailMax || !strings.HasSuffix(*got, "copying the output failed") {
+		t.Fatalf("the tail of full output with a copy error: %v", got)
+	}
+	start := &Failed{Exit: -1, Tail: "fork/exec " + strings.Repeat("/x", 3*TailMax) + ": no such file"}
+	if got := Tail(*TailOf(start, "")); got == nil || utf8.RuneCountInString(*got) != TailMax ||
+		!strings.HasSuffix(*got, ": no such file") {
+		t.Fatalf("the tail of a long start error: %v", got)
+	}
+	var wide tail
+	for i := 0; i < 3*TailMax; i++ {
+		wide.Write([]byte("é"))
+	}
+	wide.Write([]byte("a\x00b\xff\xfec"))
+	got = Tail(wide.String())
+	if got == nil || !utf8.ValidString(*got) || strings.ContainsRune(*got, 0) ||
+		utf8.RuneCountInString(*got) != TailMax || !strings.HasSuffix(*got, "éa?b?c") {
+		t.Fatalf("the tail of output with a NUL and invalid bytes: %v", got)
+	}
+	if got := Tail("\x00"); got == nil || *got != "?" {
+		t.Fatalf("a NUL alone: %v", got)
+	}
+	if TailOf(nil, "") != nil || Tail("") != nil || Tail(" \n\t") != nil {
 		t.Fatal("an empty tail must be null")
 	}
 }

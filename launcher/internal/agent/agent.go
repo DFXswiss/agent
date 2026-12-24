@@ -19,7 +19,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"github.com/DFXswiss/agent/launcher/internal/config"
 	"github.com/DFXswiss/agent/launcher/internal/hub"
@@ -80,6 +79,9 @@ const (
 	// removal (`<vm>.delete`, `image-<sha>.delete`): a restart between the removal and the record of the result answers
 	// the re-delivered order `done` instead of `not_found`.
 	deleteSuffix = ".delete"
+	// maxMarker bounds the read of a marker (whole.Read): an order ID with its line end takes far less, so a larger
+	// file, a link or a special file is no marker of the launcher's.
+	maxMarker = 64
 	// MarkerAge is the age beyond which a marker is removed at the start (CleanRun): the hub hands an order out for
 	// ORDER_TTL and the order runs at most OrderDeadline, so no order of an older marker comes again.
 	MarkerAge = 30 * time.Minute
@@ -123,6 +125,9 @@ type Result struct {
 
 	// deferred marks an order that did not begin (notBegun); it is never posted.
 	deferred bool
+	// settled is, for an order whose limactl call left a group not confirmed gone (lima.Unsettled), the channel closed
+	// once it is: until then the order's target stays unavailable (end, unhold). It is never posted.
+	settled <-chan struct{}
 }
 
 func done() Result { return Result{Schema: ResultSchema, Outcome: "done"} }
@@ -134,7 +139,13 @@ func done() Result { return Result{Schema: ResultSchema, Outcome: "done"} }
 // the order `budget`.
 func notBegun() Result { return Result{deferred: true} }
 
+// failed is the result of an order that failed with fault. It is the one place every tail of a result passes, also one
+// restored after a restart: lima.Tail gives it the contract's form (1 to lima.TailMax characters of valid UTF-8 without
+// NUL, or null).
 func failed(fault orders.Fault, tail *string) Result {
+	if tail != nil {
+		tail = lima.Tail(*tail)
+	}
 	return Result{Schema: ResultSchema, Outcome: "failed", Fault: &fault, Tail: tail}
 }
 
@@ -165,7 +176,8 @@ type Agent struct {
 	queue    sync.Mutex
 	mu       sync.Mutex
 	running  map[string]string // order ID -> target
-	busy     map[string]bool   // target -> an order runs on it
+	busy     map[string]bool   // target -> an order runs on it, or a call of an ended one may still run (held)
+	held     map[string]<-chan struct{}
 	outbox   map[string]queued // results not yet accepted by the hub
 	queuedAt uint64            // the place of the newest result of outbox
 	recorded map[string]Result // recent results by order ID
@@ -186,7 +198,7 @@ func (a *Agent) Init() {
 	a.started = a.Now()
 	a.period = Period
 	a.kick = make(chan struct{}, 1)
-	a.running, a.busy = map[string]string{}, map[string]bool{}
+	a.running, a.busy, a.held = map[string]string{}, map[string]bool{}, map[string]<-chan struct{}{}
 	a.outbox, a.recorded = map[string]queued{}, map[string]Result{}
 }
 
@@ -286,26 +298,17 @@ func (a *Agent) Restore() int {
 }
 
 // restoredResult is the result of an `order_ended` record, the same the order ended with (end): its outcome, fault and
-// tail; false for one of no closed outcome or fault, or with a tail outside the contract's (1 to lima.TailMax
-// characters of valid UTF-8, or null; a `done` has none).
+// tail, the tail in the contract's form (failed: a record written before that form, or damaged since, is given it and
+// never dropped); false for one of no closed outcome or fault, or a `done` with a tail.
 func restoredResult(outcome, fault string, tail *string) (Result, bool) {
 	switch outcome {
 	case "done":
 		return done(), tail == nil
 	case "failed":
 		result := failed(orders.Fault(fault), tail)
-		return result, knownFault(result.Fault) && validTail(tail)
+		return result, knownFault(result.Fault)
 	}
 	return Result{}, false
-}
-
-// validTail is whether tail is one the contract allows: null, or 1 to lima.TailMax characters of valid UTF-8.
-func validTail(tail *string) bool {
-	if tail == nil {
-		return true
-	}
-	count := utf8.RuneCountInString(*tail)
-	return utf8.ValidString(*tail) && count >= 1 && count <= lima.TailMax
 }
 
 func knownFault(fault *orders.Fault) bool {
@@ -720,7 +723,9 @@ func (a *Agent) record(id string, result Result) { a.end(id, "", result) }
 // keeps the marker, so a restart answers the re-delivered delete `done`, not `not_found`), and then keeps the result,
 // queues it for the hub and, for an order that ran on target, retires it from the running orders - these three under
 // one hold of a.mu, so a re-delivery of the order (take) finds it running or finds its result, never neither, and is
-// never carried out twice; the record and the change of the outbox under a.queue. Then it asks for a round at once.
+// never carried out twice; the record and the change of the outbox under a.queue. A target whose call may still run
+// (the result's settled channel, lima.Unsettled) stays busy and is held until that call's group is confirmed gone
+// (unhold): no other order acts on the VM or image beside it (target_held). Then it asks for a round at once.
 func (a *Agent) end(id, target string, result Result) {
 	a.queue.Lock()
 	if err := a.Note(endedEvent, resultFields(id, result)); err == nil && target != "" {
@@ -729,13 +734,37 @@ func (a *Agent) end(id, target string, result Result) {
 	a.mu.Lock()
 	a.keep(id, result)
 	a.enqueue(id, result)
+	held := target != "" && result.settled != nil
 	if target != "" {
 		delete(a.running, id)
-		delete(a.busy, target)
+		if held {
+			a.held[target] = result.settled
+		} else {
+			delete(a.busy, target)
+		}
 	}
 	a.mu.Unlock()
 	a.queue.Unlock()
+	if held {
+		a.Note("target_held", map[string]any{"order_id": id, "target": target})
+	}
 	a.Kick()
+}
+
+// unhold frees target once the group of the call that held it is confirmed gone; whether it did. The caller holds a.mu.
+func (a *Agent) unhold(target string) bool {
+	settled, held := a.held[target]
+	if !held {
+		return false
+	}
+	select {
+	case <-settled:
+		delete(a.held, target)
+		delete(a.busy, target)
+		return true
+	default:
+		return false
+	}
 }
 
 // take checks one order and begins it when it may run now. An order that runs, or whose result waits for the hub, is
@@ -774,14 +803,21 @@ func (a *Agent) take(ctx context.Context, raw json.RawMessage) {
 		return
 	}
 	a.mu.Lock()
-	if len(a.running) >= MaxRunning || a.busy[order.Target()] {
-		// it stays queued at the hub and comes again with the next fetch
-		a.mu.Unlock()
+	freed := a.unhold(order.Target())
+	// a blocked order stays queued at the hub and comes again with the next fetch; a held target stays so until the
+	// call that held it is confirmed ended (end)
+	blocked := len(a.running) >= MaxRunning || a.busy[order.Target()]
+	if !blocked {
+		a.running[id] = order.Target()
+		a.busy[order.Target()] = true
+	}
+	a.mu.Unlock()
+	if freed {
+		a.Note("target_released", map[string]any{"target": order.Target()})
+	}
+	if blocked {
 		return
 	}
-	a.running[id] = order.Target()
-	a.busy[order.Target()] = true
-	a.mu.Unlock()
 	a.Note("order_begun", map[string]any{"order_id": id, "kind": order.Kind, "target": order.Target()})
 	go func() {
 		result := a.Execute(context.WithoutCancel(ctx), order)
@@ -847,7 +883,11 @@ func step(ctx context.Context, limit time.Duration) time.Duration {
 	return limit
 }
 
+// limaResult is the result of a limactl call. A call whose group was not confirmed gone (lima.Unsettled) carries the
+// channel of its settle, so its order's target stays unavailable until then (end); a group that lived on after a leader
+// that ended well fails the order `limactl`, since a process of the call may still act on the VM.
 func limaResult(text string, err error) Result {
+	var result Result
 	switch {
 	case err == nil:
 		return done()
@@ -855,11 +895,17 @@ func limaResult(text string, err error) Result {
 		return failed(orders.Budget, nil)
 	case errors.Is(err, lima.ErrRecord):
 		// the call was ended at once: without its record a restart could not end its group (L4)
-		return failed(orders.Disk, nil)
+		result = failed(orders.Disk, nil)
 	case errors.Is(err, lima.ErrDeadline):
-		return failed(orders.Deadline, lima.TailOf(err, text))
+		result = failed(orders.Deadline, lima.TailOf(err, text))
+	default:
+		result = failed(orders.Limactl, lima.TailOf(err, text))
 	}
-	return failed(orders.Limactl, lima.TailOf(err, text))
+	var unsettled *lima.Unsettled
+	if errors.As(err, &unsettled) {
+		result.settled = unsettled.Settled
+	}
+	return result
 }
 
 // imageFault is the fault of a failed image.Ensure ("" for none): `deadline` when the step's own deadline cut it short
@@ -890,7 +936,7 @@ func (a *Agent) startOrder(dir, vm string) string {
 	if id := state.ReadInstance(dir, vm).Order; id != "" {
 		return id
 	}
-	raw, err := os.ReadFile(a.marker(vm))
+	raw, err := whole.Read(a.marker(vm), maxMarker)
 	if err != nil {
 		return ""
 	}
@@ -917,8 +963,14 @@ func (a *Agent) start(ctx context.Context, order *orders.Order) Result {
 		if err := a.adopt(dir, spec.VMID, order.ID); err != nil {
 			return failed(orders.Disk, nil)
 		}
-		if state.ReadInstance(dir, spec.VMID).State == state.Running {
+		switch state.ReadInstance(dir, spec.VMID).State {
+		case state.Running:
 			return done()
+		case state.Broken:
+			// a create cut short left the directory without its lima.yaml or disk, or the host agent's state cannot be
+			// established: nothing is started on it, and the order fails visibly; the hub decides what follows
+			text := "the instance " + spec.VMID + " of this order is Broken: it is not started"
+			return failed(orders.Disk, &text)
 		}
 		// the first call of this process for the order: refused by the budget, the order waits for a later round
 		return a.first(ctx, step(ctx, StartDeadline), "--tty=false", "start", spec.VMID)
@@ -1008,7 +1060,7 @@ func (a *Agent) markDelete(id, target string) error {
 
 // marked is whether the marker of target names the order id.
 func (a *Agent) marked(id, target string) bool {
-	raw, err := os.ReadFile(a.deleteMarker(target))
+	raw, err := whole.Read(a.deleteMarker(target), maxMarker)
 	return err == nil && strings.TrimSpace(string(raw)) == id
 }
 

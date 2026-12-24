@@ -138,6 +138,39 @@ func TestARestartDuringTheCreateFinishesTheSameStart(t *testing.T) {
 	}
 }
 
+// A restart during the create that left the instance Broken (its lima.yaml, no disk yet; or a pid file that names no
+// process): the re-delivered start adopts the directory as its own and fails `disk` with the reason, and nothing is
+// started on it.
+func TestARestartThatFindsItsInstanceBrokenStartsNothing(t *testing.T) {
+	for _, pid := range []string{"", "not a number\n"} {
+		w := newWorld(t)
+		id := w.start(t, "vm-0000abcd")
+		raw := w.last(t)
+		w.hub.orders = nil
+		os.WriteFile(w.agent.marker("vm-0000abcd"), []byte(id+"\n"), 0o600)
+		dir := filepath.Join(w.agent.Config.LimaHome(), "vm-0000abcd")
+		os.MkdirAll(dir, 0o700)
+		os.WriteFile(filepath.Join(dir, "lima.yaml"), []byte("disk: \"40GiB\"\n"), 0o600)
+		if pid != "" {
+			os.WriteFile(filepath.Join(dir, "disk"), []byte("disk"), 0o600)
+			os.WriteFile(filepath.Join(dir, "ha.pid"), []byte(pid), 0o600)
+		}
+		w.again(t)
+		w.redeliver(t, raw)
+		w.settle(t)
+		got := w.result(t, id)
+		if faultOf(got) != string(orders.Disk) || got.Tail == nil || !strings.Contains(*got.Tail, "Broken") {
+			t.Fatalf("the start of a Broken instance (pid file %q) gave %+v", pid, got)
+		}
+		if strings.Contains(calls(t, w), " start ") || strings.Contains(calls(t, w), " create ") {
+			t.Fatalf("a Broken instance was created or started:\n%s", calls(t, w))
+		}
+		if instance := state.ReadInstance(dir, "vm-0000abcd"); instance.Order != id {
+			t.Fatalf("the instance did not take the order's ID: %+v", instance)
+		}
+	}
+}
+
 func TestARestartBeforeTheCreateCreatesTheVM(t *testing.T) {
 	w := newWorld(t)
 	id := w.start(t, "vm-0000abcd")

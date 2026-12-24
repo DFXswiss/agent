@@ -11,11 +11,13 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -28,10 +30,18 @@ type hubDouble struct {
 	status       int
 	body         string
 	retry        string // the Retry-After of the answer ("" for none)
+	location     string // the Location of the answer ("" for none)
 	seen         *http.Request
+	targeted     atomic.Int32 // the requests of /target, a real target of a redirect that would answer 200
 }
 
 func (h *hubDouble) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == "/target" {
+		h.targeted.Add(1)
+		w.WriteHeader(http.StatusOK)
+		w.Write([]byte(`{"open_orders":1}`))
+		return
+	}
 	h.seen = r
 	body, _ := io.ReadAll(r.Body)
 	sum := sha256.Sum256(body)
@@ -56,6 +66,9 @@ func (h *hubDouble) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if h.retry != "" {
 		w.Header().Set("Retry-After", h.retry)
+	}
+	if h.location != "" {
+		w.Header().Set("Location", h.location)
 	}
 	w.WriteHeader(h.status)
 	w.Write(answer)
@@ -195,6 +208,60 @@ func TestAnImageAddressMustBeHTTPSAndARedirectIsNotFollowed(t *testing.T) {
 	}
 	if _, err := client.Fetch(context.Background(), server.URL+"/x", &out, 10, time.Second); err == nil {
 		t.Fatal("a redirect was taken as the image")
+	}
+}
+
+// A signed answer comes whole through the client, and Fields decides its shape as the agent reads it: a member more, a
+// member twice or another member is refused, a second value already by the client; the one member is taken whatever
+// its value, whose check is the caller's (agent.resultState).
+func TestASignedAnswerOfAnotherShapeIsRefusedByItsFields(t *testing.T) {
+	h := &hubDouble{sign: true, status: http.StatusOK}
+	client := setup(t, h)
+	for _, c := range []struct {
+		body string
+		ok   bool
+	}{
+		{`{"state":"done"}`, true},
+		{`{"state":["done"]}`, true},
+		{`{"state":"done","extra":1}`, false},
+		{`{"state":"done","state":"failed"}`, false},
+		{`{"state":"done"} {}`, false},
+		{`{"other":"done"}`, false},
+	} {
+		h.body = c.body
+		var answer json.RawMessage
+		err := client.Call(context.Background(), "POST", "/v1/device/launcher/orders/x/result", map[string]any{}, &answer)
+		if err != nil {
+			if c.ok {
+				t.Errorf("%s: %v", c.body, err)
+			}
+			continue
+		}
+		if _, got := Fields(answer, "state"); got != c.ok {
+			t.Errorf("%s: Fields gave %v", c.body, got)
+		}
+	}
+}
+
+// A redirect that names a real target on the same trusted server, which would answer 200: neither a call of the hub nor
+// the fetch of an image follows it - the target is never asked - and neither takes the redirect as its answer.
+func TestARedirectToARealTargetIsNeverFollowed(t *testing.T) {
+	h := &hubDouble{sign: true, status: http.StatusFound, body: `{}`}
+	client, server := setupServer(t, h)
+	h.location = server.URL + "/target"
+	var answer struct {
+		OpenOrders int `json:"open_orders"`
+	}
+	if err := client.Call(context.Background(), "POST", "/v1/device/launcher/report", map[string]int{}, &answer); err == nil ||
+		answer.OpenOrders != 0 {
+		t.Fatalf("a call took the redirect: %v %+v", err, answer)
+	}
+	var out bytes.Buffer
+	if _, err := client.Fetch(context.Background(), server.URL+"/x", &out, 64, time.Second); err == nil || out.Len() != 0 {
+		t.Fatalf("a fetch took the redirect: %v %q", err, out.String())
+	}
+	if asked := h.targeted.Load(); asked != 0 {
+		t.Fatalf("the target of the redirect was asked %d times", asked)
 	}
 }
 

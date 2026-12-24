@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -87,8 +88,8 @@ func TestARestartRebuildsTheReportFromTheInstanceDirectoriesAlone(t *testing.T) 
 	}
 }
 
-// A pid file that names no process, a lima.yaml beyond its bound and homes that are no directory read as such; the
-// report holds at most its bounds.
+// A pid file that names no process ID is no proof of a stopped VM (Broken), a lima.yaml beyond its bound is Broken, and
+// homes that are no directory read as such; the report holds at most its bounds.
 func TestTheEdgesOfTheInstanceDirectories(t *testing.T) {
 	lima := filepath.Join(t.TempDir(), "lima")
 	write(t, filepath.Join(lima, "vm-0000000a", "lima.yaml"), "disk: \"x\"\n")
@@ -99,7 +100,7 @@ func TestTheEdgesOfTheInstanceDirectories(t *testing.T) {
 	write(t, filepath.Join(lima, "vm-0000000c", "diffdisk"), "x")
 	write(t, filepath.Join(lima, "vm-0000000c", "ha.pid"), "0\n")
 	found, _ := Instances(lima)
-	if found[0].State != Stopped || found[0].DiskMiB != 0 || found[1].State != Broken || found[2].State != Stopped {
+	if found[0].State != Broken || found[0].DiskMiB != 0 || found[1].State != Broken || found[2].State != Broken {
 		t.Fatalf("%+v", found)
 	}
 	for i := 0; i < MaxInstances+3; i++ {
@@ -140,6 +141,60 @@ func TestTheEdgesOfTheInstanceDirectories(t *testing.T) {
 	}
 	if _, err := Images(file); err == nil {
 		t.Fatal("an image directory that is a file")
+	}
+}
+
+// Only a confirmed end is Stopped: no pid file, or a pid file whose process ended (stale). A pid file that cannot be
+// read as one - beyond its bound, a link, a directory, a FIFO - one that names no process ID, and a probe the kernel
+// refuses (a process of another account took the ID) are Broken, never Stopped. A lima.yaml or an order file that is a
+// link, beyond its bound or no regular file is not read: the instance is Broken, and its order unknown.
+func TestOnlyAConfirmedEndIsAStoppedVM(t *testing.T) {
+	lima := t.TempDir()
+	dead := exec.Command("true")
+	if err := dead.Run(); err != nil {
+		t.Fatal(err)
+	}
+	instance := func(t *testing.T, name string) string {
+		t.Helper()
+		dir := filepath.Join(lima, name)
+		write(t, filepath.Join(dir, "lima.yaml"), "disk: \"1GiB\"\n")
+		write(t, filepath.Join(dir, "disk"), "x")
+		return dir
+	}
+	instance(t, "vm-00000001")
+	write(t, filepath.Join(instance(t, "vm-00000002"), "ha.pid"), strconv.Itoa(dead.Process.Pid)+"\n")
+	write(t, filepath.Join(instance(t, "vm-00000003"), "ha.pid"), strings.Repeat("1", maxPID+1))
+	if err := os.Symlink(filepath.Join(lima, "vm-00000002", "ha.pid"), filepath.Join(instance(t, "vm-00000004"), "ha.pid")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(instance(t, "vm-00000005"), "ha.pid", "x"), "x")
+	if err := syscall.Mkfifo(filepath.Join(instance(t, "vm-00000006"), "ha.pid"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(instance(t, "vm-00000007"), "ha.pid"), "-4\n")
+	write(t, filepath.Join(instance(t, "vm-00000008"), "ha.pid"), strconv.Itoa(os.Getpid())+"\n")
+	refused := instance(t, "vm-00000009")
+	write(t, filepath.Join(refused, "ha.pid"), strconv.Itoa(os.Getpid())+"\n")
+	linked := filepath.Join(lima, "vm-0000000a")
+	write(t, filepath.Join(linked, "disk"), "x")
+	write(t, filepath.Join(linked, OrderFile), strings.Repeat("0", maxOrder+1))
+	if err := os.Symlink(filepath.Join(refused, "lima.yaml"), filepath.Join(linked, "lima.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{Stopped, Stopped, Broken, Broken, Broken, Broken, Broken, Running}
+	for index, state := range want {
+		name := fmt.Sprintf("vm-%08x", index+1)
+		if got := ReadInstance(filepath.Join(lima, name), name); got.State != state {
+			t.Fatalf("%s: %+v, want %s", name, got, state)
+		}
+	}
+	t.Cleanup(func() { kill = syscall.Kill })
+	kill = func(int, syscall.Signal) error { return syscall.EPERM }
+	if got := ReadInstance(refused, "vm-00000009"); got.State != Broken {
+		t.Fatalf("a probe the kernel refused gave %+v", got)
+	}
+	if got := ReadInstance(linked, "vm-0000000a"); got.State != Broken || got.Order != "" {
+		t.Fatalf("a linked lima.yaml or an oversized order file gave %+v", got)
 	}
 }
 

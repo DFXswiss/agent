@@ -12,7 +12,9 @@
 # What it stops: opendirectoryd is frozen with SIGSTOP (it answers no lookup, as in the stall of 2026-12-22) and
 # resumed with SIGCONT at the end, also when the script is interrupted (INT or TERM end the rehearsal with exit 130
 # after the resume). The resume is verified: no opendirectoryd may stay stopped and a lookup must answer again; a
-# resume that fails is a failure the script names with what to do by hand. During the freeze the script names no
+# resume that fails is a failure the script names with what to do by hand, and it is tried once more as the script
+# ends. An INT or TERM during a resume is ignored, so the resume runs to its check. At the end of the observation,
+# before the resume, opendirectoryd must still be stopped. The freeze lasts at least one minute; 0 only for the tests. During the freeze the script names no
 # account and no user by name or number to any program (no `pgrep -U`, `ps -u`, `id <name>`, `sudo`): the launcher's
 # process ID comes from `launchctl print`, and every program that asks a system service (`launchctl`, `pgrep`, `pkill`,
 # limactl) runs under `bounded`, so the script cannot hang either. The rest are shell built-ins and file reads (`kill`,
@@ -44,6 +46,10 @@ vm=${1:?usage: stall-rehearsal.sh <running VM> <scratch order ID> [minutes]}
 order=${2:?usage: stall-rehearsal.sh <running VM> <scratch order ID> [minutes]}
 minutes=${3:-10}
 root=${LAUNCHER_TEST_ROOT:-}
+# the freeze lasts whole minutes; only the test harness's own switch (LAUNCHER_TEST_ROOT) runs it with 0, so a
+# rehearsal on a device always observes a freeze
+case $minutes in "" | *[!0-9]*) echo "stall-rehearsal: the minutes are no whole number" >&2; exit 2 ;; esac
+[ "$minutes" -gt 0 ] || [ -n "$root" ] || { echo "stall-rehearsal: a freeze of 0 minutes is no rehearsal" >&2; exit 2; }
 label=system/swiss.dfx.agent-launcher
 home=$root/var/db/dfx-agent-launcher
 log=$home/launcher.log
@@ -61,19 +67,29 @@ fail() { say "FAIL $*"; failures=$((failures + 1)); }
 # now is the time of the launcher's records to the second; a record at or after it is lexically not smaller
 now() { date -u +%Y-%m-%dT%H:%M:%S; }
 
-# bounded SECONDS COMMAND...: the command, killed after SECONDS; its exit, 124 at the bound
+# bounded SECONDS COMMAND...: the command, killed after SECONDS; its own exit, and 124 with timed_out=1 only when this
+# watcher killed it at the bound (the watcher's kill -9 succeeded and the command ended by that signal). A command's own
+# 124, or its end by another signal, is its own exit with timed_out=0: no bound, so no measurement of a lookup
 bounded() {
 	limit=$1
 	shift
+	timed_out=0
 	"$@" &
 	pid=$!
-	# the watcher writes nowhere, so a command substitution around `bounded` ends with the command, not the watcher
+	# the watcher writes nowhere, so a command substitution around `bounded` ends with the command, not the watcher;
+	# it ends with 0 only after its kill -9 reached the command
 	( sleep "$limit"; kill -9 "$pid" ) > /dev/null 2>&1 &
 	watcher=$!
 	wait "$pid"
 	status=$?
-	kill "$watcher" 2>/dev/null
-	[ "$status" -ge 128 ] && return 124
+	# kill -9: an ignored INT or TERM (resume) must not keep the watcher, which would then kill an ID that is free again
+	kill -9 "$watcher" 2>/dev/null
+	wait "$watcher"
+	fired=$?
+	if [ "$fired" = 0 ] && [ "$status" = 137 ]; then
+		timed_out=1
+		return 124
+	fi
 	return "$status"
 }
 
@@ -252,10 +268,25 @@ restarted() {
 	return 1
 }
 
-# resume: SIGCONT to opendirectoryd, then the check that none stays stopped and a lookup answers; false when not
+# still_frozen: every opendirectoryd is still stopped at the end of the observation (ps state T), so the whole
+# observation ran during the freeze; an inspection that fails or lists none proves nothing and is false
+still_frozen() {
+	daemons=$(bounded 20 pgrep -x opendirectoryd) || return 1
+	[ -n "$daemons" ] || return 1
+	for daemon in $daemons; do
+		case $daemon in 0* | *[!0-9]*) return 1 ;; esac
+		daemon_state=$(bounded 20 ps -o stat= -p "$daemon") || return 1
+		case $daemon_state in T*) ;; *) return 1 ;; esac
+	done
+}
+
+# resume: SIGCONT to opendirectoryd, then the check that none stays stopped and a lookup answers; false when not. The
+# obligation (frozen) stays armed until both are done: a resume that failed is tried again when the script ends (the
+# EXIT trap). An INT or TERM during it is ignored from its first step on, so no second resume runs inside it and the
+# script cannot end between the SIGCONT and its check; the script ends right after every resume.
 resume() {
+	trap '' INT TERM
 	[ "$frozen" = 1 ] || return 0
-	frozen=0
 	ok=1
 	bounded 20 pkill -CONT -x opendirectoryd || ok=0
 	# every inspection must succeed: a pgrep or ps that fails or answers nothing proves nothing about a stopped daemon
@@ -277,14 +308,16 @@ resume() {
 	root_id=$(bounded 20 id -u root) || ok=0
 	[ "$root_id" = 0 ] || ok=0
 	if [ "$ok" = 1 ]; then
+		frozen=0
 		say "opendirectoryd resumed, lookups answer again"
 		return 0
 	fi
-	say "FAIL opendirectoryd was not resumed or lookups do not answer: run 'killall -CONT opendirectoryd' by hand now"
+	say "FAIL opendirectoryd was not resumed or lookups do not answer: it may still be stopped (logins and sudo stall)"
+	say "FAIL in this root shell, run 'killall -CONT opendirectoryd' by hand now"
 	return 1
 }
+# an interrupt resumes at once; the EXIT trap stays armed, so a resume that failed here is tried again as the script ends
 interrupted() {
-	trap - EXIT INT TERM
 	resume
 	say "interrupted: the rehearsal ended without a result"
 	exit 130
@@ -357,15 +390,16 @@ esac
 looks_up=0
 bounded 20 env -i HOME="$home" LIMA_HOME=/tmp/stall-rehearsal-lima "$limactl" --version > /dev/null 2>&1
 version=$?
-# only the bound (124) measures a lookup; an answer with an error is no measurement, and the rehearsal fails on it
-case $version in
-0) say "measured: limactl --version answered while opendirectoryd was frozen" ;;
-124)
+# only the bound of bounded's own watcher (timed_out) measures a lookup; an answer with an error, also limactl's own
+# 124, and an end by another signal are no measurement, and the rehearsal fails on them
+if [ "$timed_out" = 1 ]; then
 	looks_up=1
 	say "measured: limactl --version did not answer within 20 s while opendirectoryd was frozen (it looks up its user)"
-	;;
-*) fail "limactl --version ended with $version while opendirectoryd was frozen: no measurement" ;;
-esac
+elif [ "$version" = 0 ]; then
+	say "measured: limactl --version answered while opendirectoryd was frozen"
+else
+	fail "limactl --version ended with $version while opendirectoryd was frozen: no measurement"
+fi
 
 say "restart by launchd (kickstart -k)"
 since=$(now)
@@ -429,6 +463,8 @@ else
 fi
 host_agent_alive || fail "the host agent of $vm does not live to the end"
 driver_alive || fail "the driver $driver of $vm does not live to the end"
+# every step above ran during the freeze only when opendirectoryd is still stopped now
+still_frozen || fail "opendirectoryd was not stopped at the end of the observation: no step ran during a freeze"
 
 resume || failures=$((failures + 1))
 if [ "$failures" = 0 ]; then

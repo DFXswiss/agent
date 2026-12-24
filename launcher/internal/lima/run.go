@@ -5,8 +5,9 @@
 // killed and the call fails that one order visibly (`deadline`), never the launcher; the next call runs as before.
 // The deadline holds from the admission on, through the start and the record of the call; a leader that ends only
 // after it is a deadline failure as well. Once a call's leader ended, what it left in its group is ended too, and the
-// group's end is confirmed within a bound before its record goes and its place of the budget is given back (settle).
-// That is safe for `limactl start` only
+// group's end is confirmed within a bound before its record goes and its place of the budget is given back (settle);
+// a call whose group's end is not confirmed when Run returns is an Unsettled error, whose caller keeps what the call
+// acts on unavailable until it is. That is safe for `limactl start` only
 // because Lima's host agent, with its driver, leads a process group of its own before start returns: an assumption read
 // from Lima's source (executil.BackgroundSysProcAttr), not yet observed on a device. The stall rehearsal checks it
 // (images/launcher/stall-rehearsal.sh), and no device is activated before it passed (runbooks/launcher.md section 5).
@@ -50,6 +51,9 @@ var (
 	// ErrRecord is a call whose record could not be kept: it was ended at once, since a launcher that ended meanwhile
 	// would leave it running without a deadline (the fault disk).
 	ErrRecord = errors.New("lima: record")
+	// ErrLingered is a call whose leader ended within its deadline while the end of its group could not be confirmed
+	// (settle): a process of the call may still run, so the call did not succeed.
+	ErrLingered = errors.New("lima: the call's group was not confirmed gone after its leader ended")
 
 	// errEnded is a call whose deadline ended before it started: nothing was started or killed.
 	errEnded = fmt.Errorf("%w: it ended before the call started", ErrDeadline)
@@ -77,6 +81,19 @@ type Failed struct {
 }
 
 func (f *Failed) Error() string { return fmt.Sprintf("lima: limactl ended with %d", f.Exit) }
+
+// Unsettled is a call whose group was not confirmed gone when Run returned: a process of it may still run. Settled is
+// closed once launch confirmed the group gone (settle); while it is open, the call's record stays for the next launcher
+// (Reap) and its place of the budget stays taken, and the caller keeps what the call acts on unavailable (the agent:
+// the order's target). The error it wraps is the call's own (ErrDeadline, ErrRecord, ErrLingered or a *Failed).
+type Unsettled struct {
+	err     error
+	Settled <-chan struct{}
+}
+
+func (u *Unsettled) Error() string { return u.err.Error() }
+
+func (u *Unsettled) Unwrap() error { return u.err }
 
 // Runner starts limactl.
 type Runner struct {
@@ -126,16 +143,28 @@ func (t *tail) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// String is the tail as valid UTF-8 of at most TailMax characters, trimmed; "" when empty.
+// String is the output kept, trimmed; "" when empty. It is no result's tail yet: Tail gives every tail its form.
 func (t *tail) String() string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	text := strings.TrimSpace(strings.ToValidUTF8(string(t.data), "?"))
-	for utf8.RuneCountInString(text) > TailMax {
+	return strings.TrimSpace(string(t.data))
+}
+
+// Tail is the one form of a result's tail (contracts/launcher/objects.json, result tail: 1 to TailMax characters or
+// null; the hub stores it as text, which holds no NUL): the composed text - output, error or both - as valid UTF-8,
+// every run of invalid bytes and every NUL replaced by "?", trimmed, of its last TailMax characters; nil when nothing
+// is left. The agent gives every result's tail this form at one place (agent.failed).
+func Tail(text string) *string {
+	text = strings.TrimSpace(strings.ReplaceAll(strings.ToValidUTF8(text, "?"), "\x00", "?"))
+	for extra := utf8.RuneCountInString(text) - TailMax; extra > 0; extra-- {
 		_, size := utf8.DecodeRuneInString(text)
 		text = text[size:]
 	}
-	return text
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return nil
+	}
+	return &text
 }
 
 // begun is the start of a call: its group (the ID of its leader), or the error of a start that failed.
@@ -157,6 +186,7 @@ type finished struct {
 // refused at once (ErrBudget), and a call whose ctx ended already fails ErrDeadline (errEnded); neither starts anything.
 // The deadline then covers the call's whole way: its start and its record, which run beside Run (launch), the run, and
 // the end of its group, each wait bounded by endLimit. A leader that ends only after the deadline is a deadline failure.
+// Every error of a call whose group was not confirmed gone by the time Run returns is an *Unsettled (settledOr).
 func (r *Runner) Run(ctx context.Context, timeout time.Duration, args ...string) (string, error) {
 	if timeout <= 0 {
 		return "", errEnded
@@ -180,13 +210,14 @@ func (r *Runner) Run(ctx context.Context, timeout time.Duration, args ...string)
 	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	command.WaitDelay = WaitDelay
 	started, recorded, done := make(chan begun, 1), make(chan error, 1), make(chan finished, 1)
-	go r.launch(ctx, command, release, started, recorded, done)
+	settled := make(chan struct{})
+	go r.launch(ctx, command, release, started, recorded, done, settled)
 	start, known := awaitStart(ctx, started)
 	switch {
 	case !known:
 		// the start outlasted the deadline and endLimit: launch ends the group once the start returns
 		r.expired()
-		return output.String(), errStalled
+		return output.String(), settledOr(errStalled, settled)
 	case start.err != nil:
 		return "", &Failed{Exit: -1, Tail: start.err.Error()}
 	}
@@ -196,41 +227,60 @@ func (r *Runner) Run(ctx context.Context, timeout time.Duration, args ...string)
 		if recordErr != nil {
 			// launch ended the group: a call whose record cannot be kept would outlive a launcher that ends meanwhile
 			awaitEnd(done)
-			return output.String(), fmt.Errorf("%w: %w", ErrRecord, recordErr)
+			return output.String(), settledOr(fmt.Errorf("%w: %w", ErrRecord, recordErr), settled)
 		}
 	case <-ctx.Done():
 		// the record outlasted the deadline: the group is killed now, launch settles it once the record returned
 		_ = endGroup(group)
 		r.expired()
-		return output.String(), errStalled
+		return output.String(), settledOr(errStalled, settled)
 	}
 	select {
 	case end := <-done:
 		if ctx.Err() == nil {
 			// the leader ended within the deadline and launch settled its group: whatever it left there is no part
 			// of a finished call (Lima's host agent leads a group of its own)
-			return r.ended(end.err, output)
+			text, err := r.ended(end.err, output)
+			if err == nil && !end.gone {
+				err = ErrLingered
+			}
+			return text, settledOr(err, settled)
 		}
 		// the leader ended, but only after the deadline: the call ran into it
 		r.expired()
-		return output.String(), deadlineError(end, true)
+		return output.String(), settledOr(deadlineError(end, true), settled)
 	case <-ctx.Done():
 	}
 	// the deadline: the whole group of the call, limactl and every child it started in its group
 	_ = endGroup(group)
 	r.expired()
 	end, ended := awaitEnd(done)
-	return output.String(), deadlineError(end, ended)
+	return output.String(), settledOr(deadlineError(end, ended), settled)
+}
+
+// settledOr is err for a call whose group launch confirmed gone (settled is closed), else err as an *Unsettled; a call
+// without an error whose group is confirmed gone stays without one.
+func settledOr(err error, settled chan struct{}) error {
+	select {
+	case <-settled:
+		return err
+	default:
+		return &Unsettled{err: err, Settled: settled}
+	}
 }
 
 // launch is the way of one admitted call beside Run: it starts limactl, writes the call's record and waits for the
-// leader; then it settles the group and only then gives the place of the budget back, also after Run returned. It ends
-// the group itself when the record cannot be kept or when ctx ended by the time the record was written: it reads ctx
-// only after it handed the start to Run, so a call Run gave up on (awaitStart) is always ended.
+// leader; then it settles the group, and only a group confirmed gone gives the place of the budget back and closes
+// settled, also after Run returned; the place and the record of a group whose end is not established stay for the next
+// launcher (Reap). It ends the group itself when the record cannot be kept or when ctx ended by the time the record
+// was written: it reads ctx only after it handed the start to Run, so a call Run gave up on (awaitStart) is always
+// ended. settled is closed before done is sent, so Run finds it closed for every group launch confirmed gone.
 func (r *Runner) launch(ctx context.Context, command *exec.Cmd, release func(), started chan<- begun,
-	recorded chan<- error, done chan<- finished) {
+	recorded chan<- error, done chan<- finished, settled chan<- struct{}) {
 	if err := command.Start(); err != nil {
+		// nothing was started: no group to settle
 		release()
+		close(settled)
 		started <- begun{err: err}
 		return
 	}
@@ -245,7 +295,10 @@ func (r *Runner) launch(ctx context.Context, command *exec.Cmd, release func(), 
 	}
 	err := command.Wait()
 	gone := settle(group, record)
-	release()
+	if gone {
+		release()
+		close(settled)
+	}
 	done <- finished{err: err, gone: gone}
 }
 
@@ -337,6 +390,8 @@ func settle(group int, record string) bool {
 const (
 	recordPrefix = "call-"
 	recordSuffix = ".group"
+	// maxRecord bounds the read of a record: a group's ID and a start time with their space and line end take far less.
+	maxRecord = 128
 )
 
 // record writes the record of the running call whose group (and leader) is group, whole or not at all (whole.Write):
@@ -378,16 +433,18 @@ func Reap(dir string) int {
 	return killed
 }
 
-// reap settles one record; whether it killed the group.
+// reap settles one record; whether it killed the group. A record is read within maxRecord (whole.Read): a link, a
+// special file or a file beyond the bound is no record of a call and goes like one that names no group; a read that
+// failed otherwise leaves it for the next start.
 func reap(path string) bool {
-	raw, err := os.ReadFile(path)
-	if err != nil {
+	raw, err := whole.Read(path, maxRecord)
+	if err != nil && !errors.Is(err, whole.ErrInvalid) {
 		// unreadable now: the next start reads it again
 		return false
 	}
 	fields := strings.Fields(string(raw))
 	group := 0
-	if len(fields) == 2 {
+	if err == nil && len(fields) == 2 {
 		group, err = strconv.Atoi(fields[0])
 	}
 	if len(fields) != 2 || err != nil || group <= 1 {
@@ -428,7 +485,7 @@ func (r *Runner) ended(err error, output *tail) (string, error) {
 	return text, &Failed{Exit: -1, Tail: strings.TrimSpace(text + " " + err.Error())}
 }
 
-// tailOf is the tail for a result: nil when empty (the contract's tail is 1 to 2048 characters or null).
+// tailOf is the composed tail for a result: nil when empty; Tail gives it its form.
 func tailOf(text string) *string {
 	if text == "" {
 		return nil
@@ -436,11 +493,16 @@ func tailOf(text string) *string {
 	return &text
 }
 
-// TailOf is the result's tail of an error of Run ("" and nil for none).
+// TailOf is the composed tail of an error of Run and its output ("" and nil for none): the tail of a *Failed, the
+// output with the error for a group that lived on (ErrLingered), else the output. It is not yet in the contract's form
+// (Tail).
 func TailOf(err error, text string) *string {
 	var failed *Failed
-	if errors.As(err, &failed) {
+	switch {
+	case errors.As(err, &failed):
 		return tailOf(failed.Tail)
+	case errors.Is(err, ErrLingered):
+		return tailOf(strings.TrimSpace(text + " " + ErrLingered.Error()))
 	}
 	return tailOf(text)
 }

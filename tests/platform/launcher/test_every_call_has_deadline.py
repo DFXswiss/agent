@@ -55,11 +55,13 @@ DEADLINE = "ctx, cancel := context.WithTimeout(ctx, timeout)"
 """The call's deadline, which must begin before its admission and its start."""
 ADMISSION = "release, err := r.Budget.Wait(ctx)"
 """The admission of the call by the spawn budget, within the call's deadline."""
-LAUNCHED = "go r.launch(ctx, command, release, started, recorded, done)"
+LAUNCHED = "go r.launch(ctx, command, release, started, recorded, done, settled)"
 """The call's way beside Run - its start, its record, the wait for its leader and the settle of its group."""
 LAUNCH = re.compile(
     r"\tif err := command\.Start\(\); err != nil \{\n"
+    r"(?:[ \t]*\n)*"
     r"\t\trelease\(\)\n"
+    r"\t\tclose\(settled\)\n"
     r"\t\tstarted <- begun\{err: err\}\n"
     r"\t\treturn\n"
     r"\t\}\n"
@@ -73,42 +75,53 @@ LAUNCH = re.compile(
     r"\t\}\n"
     r"\terr := command\.Wait\(\)\n"
     r"\tgone := settle\(group, record\)\n"
-    r"\trelease\(\)\n"
+    r"\tif gone \{\n"
+    r"\t\trelease\(\)\n"
+    r"\t\tclose\(settled\)\n"
+    r"\t\}\n"
     r"\tdone <- finished\{err: err, gone: gone\}\n"
 )
 """launch hands the start over before it reads the deadline, ends the group itself when the record failed or the
-deadline passed by then, and gives the place of the budget back only after the group was settled. The comments of the
-source are gone, their lines stay empty."""
+deadline passed by then, and gives the place of the budget back - and marks the call settled - only once its group is
+confirmed gone; the place of a group whose end is not established stays taken. The comments of the source are gone,
+their lines stay empty."""
 STALLED = (
-    re.compile(r"\tcase !known:\n(?:[ \t]*\n)*\t\tr\.expired\(\)\n\t\treturn output\.String\(\), errStalled\n"),
+    re.compile(
+        r"\tcase !known:\n(?:[ \t]*\n)*\t\tr\.expired\(\)\n"
+        r"\t\treturn output\.String\(\), settledOr\(errStalled, settled\)\n"
+    ),
     re.compile(
         r"\tcase <-ctx\.Done\(\):\n(?:[ \t]*\n)*\t\t_ = endGroup\(group\)\n\t\tr\.expired\(\)\n"
-        r"\t\treturn output\.String\(\), errStalled\n"
+        r"\t\treturn output\.String\(\), settledOr\(errStalled, settled\)\n"
     ),
 )
 """A start or a record that outlasts the deadline fails the call at it: a start Run gave up on is ended by launch, and
-the group of a record that stalls is killed at once."""
+the group of a record that stalls is killed at once; either is Unsettled until launch confirmed its group gone."""
 DEADLINE_BRANCH = re.compile(
     r"\tselect \{\n"
     r"\tcase end := <-done:\n"
     r"\t\tif ctx\.Err\(\) == nil \{\n"
     r"(?:[ \t]*\n)*"
-    r"\t\t\treturn r\.ended\(end\.err, output\)\n"
+    r"\t\t\ttext, err := r\.ended\(end\.err, output\)\n"
+    r"\t\t\tif err == nil && !end\.gone \{\n"
+    r"\t\t\t\terr = ErrLingered\n"
+    r"\t\t\t\}\n"
+    r"\t\t\treturn text, settledOr\(err, settled\)\n"
     r"\t\t\}\n"
     r"(?:[ \t]*\n)*"
     r"\t\tr\.expired\(\)\n"
-    r"\t\treturn output\.String\(\), deadlineError\(end, true\)\n"
+    r"\t\treturn output\.String\(\), settledOr\(deadlineError\(end, true\), settled\)\n"
     r"\tcase <-ctx\.Done\(\):\n"
     r"\t\}\n"
     r"(?:[ \t]*\n)*"
     r"\t_ = endGroup\(group\)\n"
     r"\tr\.expired\(\)\n"
     r"\tend, ended := awaitEnd\(done\)\n"
-    r"\treturn output\.String\(\), deadlineError\(end, ended\)\n"
+    r"\treturn output\.String\(\), settledOr\(deadlineError\(end, ended\), settled\)\n"
 )
-"""The deadline of a call: a leader that ended within it is the call's result, one that ended after it is a deadline
-failure, and when the context (the call's own deadline within its order's) ends first, the whole group is killed and
-its end awaited within a bound (awaitEnd)."""
+"""The deadline of a call: a leader that ended within it is the call's result - a failure (ErrLingered) when its group
+was not confirmed gone -, one that ended after it is a deadline failure, and when the context (the call's own deadline
+within its order's) ends first, the whole group is killed and its end awaited within a bound (awaitEnd)."""
 RUN = "internal/lima/run.go"
 
 
@@ -181,8 +194,8 @@ ALTERATIONS = {
     "a call after its context ended": ("\tcase errors.Is(err, spawn.ErrEnded):\n", "\tcase false:\n"),
     "a start without its group": ("Setpgid: true", "Setpgid: false"),
     "a stalled record without its kill": (
-        "\t\t_ = endGroup(group)\n\t\tr.expired()\n\t\treturn output.String(), errStalled\n",
-        "\t\tr.expired()\n\t\treturn output.String(), errStalled\n",
+        "\t\t_ = endGroup(group)\n\t\tr.expired()\n\t\treturn output.String(), settledOr(errStalled, settled)\n",
+        "\t\tr.expired()\n\t\treturn output.String(), settledOr(errStalled, settled)\n",
     ),
     "a stalled start taken for a failed one": ("\tcase !known:\n", "\tcase false:\n"),
     "a launch that does not end a group past its deadline": (
@@ -190,11 +203,16 @@ ALTERATIONS = {
         "if recordErr != nil {",
     ),
     "a place given back before the settle": (
-        "\tgone := settle(group, record)\n\trelease()\n",
-        "\trelease()\n\tgone := settle(group, record)\n",
+        "\tgone := settle(group, record)\n\tif gone {\n\t\trelease()\n",
+        "\trelease()\n\tgone := settle(group, record)\n\tif gone {\n",
     ),
+    "a place given back for a group not confirmed gone": (
+        "\tif gone {\n\t\trelease()\n\t\tclose(settled)\n\t}\n",
+        "\trelease()\n\tif gone {\n\t\tclose(settled)\n\t}\n",
+    ),
+    "a group that lives on taken for a success": ("\t\t\t\terr = ErrLingered\n", ""),
     "a late leader taken for a result": (
-        "\t\tr.expired()\n\t\treturn output.String(), deadlineError(end, true)\n",
+        "\t\tr.expired()\n\t\treturn output.String(), settledOr(deadlineError(end, true), settled)\n",
         "\t\treturn r.ended(end.err, output)\n",
     ),
     "a settle without its probe": ("errors.Is(signal(-group, 0), syscall.ESRCH)", "true"),

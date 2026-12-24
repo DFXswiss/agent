@@ -3,6 +3,7 @@ package config
 import (
 	"crypto/ed25519"
 	"encoding/base64"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -120,6 +121,54 @@ func TestAnIdentityOutsideTheFormatIsRefused(t *testing.T) {
 		}
 		if _, err := LoadIdentity(dir, c.hub); err == nil {
 			t.Errorf("%s was taken", c.name)
+		}
+	}
+}
+
+// The texts of testdata/identity.json, each with the verdict of the runner's reader (agent_runner.identity, checked
+// against it by tests/platform/launcher/test_order_vectors.py): the launcher takes exactly the ones the runner takes, a
+// device with the file's valid key and a key with its valid device.
+func TestTheIdentityVectorsAreReadAsTheRunnerReadsThem(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("testdata", "identity.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	type vector struct {
+		Name  string `json:"name"`
+		Text  string `json:"text"`
+		Valid bool   `json:"valid"`
+	}
+	var vectors struct {
+		HubURL  string   `json:"hub_url"`
+		Device  string   `json:"device"`
+		Key     string   `json:"key"`
+		Devices []vector `json:"devices"`
+		Keys    []vector `json:"keys"`
+	}
+	if err := json.Unmarshal(raw, &vectors); err != nil || len(vectors.Devices) == 0 || len(vectors.Keys) == 0 {
+		t.Fatalf("the vectors: %v", err)
+	}
+	load := func(device, key string) error {
+		dir := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(dir, "keys"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		for name, text := range map[string]string{"device.json": device, filepath.Join("keys", "device.key"): key} {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		_, err := LoadIdentity(dir, vectors.HubURL)
+		return err
+	}
+	for _, v := range vectors.Devices {
+		if err := load(v.Text, vectors.Key); (err == nil) != v.Valid {
+			t.Errorf("device %s: valid %v, the launcher gave %v", v.Name, v.Valid, err)
+		}
+	}
+	for _, v := range vectors.Keys {
+		if err := load(vectors.Device, v.Text); (err == nil) != v.Valid {
+			t.Errorf("key %s: valid %v, the launcher gave %v", v.Name, v.Valid, err)
 		}
 	}
 }

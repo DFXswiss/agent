@@ -244,6 +244,41 @@ func TestARecordWhoseInspectionOrKillFailedStays(t *testing.T) {
 	}
 }
 
+// A record that is a link - also to a valid record of a living group -, a FIFO or a file beyond maxRecord (also one
+// whose fields name a living group) is no record of a call: it goes without a read through it and without a kill, the
+// link's target stays, and the FIFO holds nothing up.
+func TestARecordThatIsNoRegularFileWithinItsBoundGoesWithoutAKill(t *testing.T) {
+	alive := startAlone(t, true)
+	start, err := host.StartTime(alive.Process.Pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := strconv.Itoa(alive.Process.Pid) + " " + start
+	elsewhere := t.TempDir()
+	writeRecord(t, elsewhere, "call-9.group", line+"\n")
+	dir := t.TempDir()
+	if err := os.Symlink(filepath.Join(elsewhere, "call-9.group"), filepath.Join(dir, "call-1.group")); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(filepath.Join(dir, "call-2.group"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	writeRecord(t, dir, "call-3.group", line+strings.Repeat(" ", maxRecord)+"\n")
+	began := time.Now()
+	if killed := Reap(dir); killed != 0 || len(records(t, dir)) != 0 {
+		t.Fatalf("%d groups killed, records left: %v", killed, records(t, dir))
+	}
+	if elapsed := time.Since(began); elapsed > time.Second {
+		t.Fatalf("the reap took %v", elapsed)
+	}
+	if syscall.Kill(alive.Process.Pid, 0) != nil {
+		t.Fatal("the group a link or an oversized record named was killed")
+	}
+	if len(records(t, elsewhere)) != 1 {
+		t.Fatal("the target of a linked record was removed")
+	}
+}
+
 // The leader of a left call ended, a child of its group lives: no process can have the group's ID while the group
 // lives, so the group is the call's and is killed; once it is gone, its record goes without a kill.
 func TestTheGroupOfALeaderThatEndedIsKilled(t *testing.T) {

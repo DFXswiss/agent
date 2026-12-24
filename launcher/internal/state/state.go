@@ -3,12 +3,15 @@
 // the image files alone.
 //
 // An instance directory of LIMA_HOME named by a hub VM ID (`vm-<8 hex>`) is one VM; its state is the one Lima would
-// show: `Running` while the host agent of its `ha.pid` lives, `Stopped` otherwise, `Broken` when its lima.yaml or its
-// disk is missing or unreadable. Directories of other names (Lima's `_config`, `_networks`) are no VM.
+// show: `Running` while the host agent of its `ha.pid` lives, `Stopped` only when its end is confirmed (no pid file,
+// or no process of its ID), `Broken` when its lima.yaml or its disk is missing or unreadable, or when its pid file
+// cannot be read or names no process ID or a process that is not the launcher's own account's (liveness). Directories
+// of other names (Lima's `_config`, `_networks`) are no VM. Every file is read through whole.Read within its bound.
 package state
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -19,6 +22,7 @@ import (
 
 	"github.com/DFXswiss/agent/launcher/internal/host"
 	"github.com/DFXswiss/agent/launcher/internal/lima"
+	"github.com/DFXswiss/agent/launcher/internal/whole"
 )
 
 // The states of the contract.
@@ -37,7 +41,14 @@ const (
 	MaxImages    = 16
 	maxYAML      = 1 << 20
 	mib          = 1 << 20
+	// maxPID and maxOrder bound the reads of a host agent's pid file and of the order file: a process ID or an order
+	// ID with its line end takes far less, so a larger file is none of them (whole.ErrInvalid).
+	maxPID   = 64
+	maxOrder = 64
 )
+
+// kill is syscall.Kill, the probe of a host agent; the tests replace it to reach a probe that is refused.
+var kill = syscall.Kill
 
 // MaxImageBytes is the largest image of the contract (`size_bytes` of its image, 1 TiB): a larger file of the image
 // directory is no image of an order, and the report names none outside its contract.
@@ -85,27 +96,40 @@ type Image struct {
 	Size   int64
 }
 
-func alive(pidFile string) bool {
-	raw, err := os.ReadFile(pidFile)
-	if err != nil {
-		return false
+// liveness is the state the host agent's pid file shows: Running while the process of its ID lives; Stopped only when
+// the end is confirmed - no pid file, or no process of its ID (ESRCH); Broken when it cannot be established - a pid
+// file that cannot be read or is no regular file within maxPID, one that names no positive process ID, a process of
+// the ID that belongs to another account (EPERM: the host agent runs as the launcher's own, so the ID was taken by an
+// unrelated process) or a probe that failed otherwise. A failed inspection is never taken for a stopped VM.
+func liveness(pidFile string) string {
+	raw, err := whole.Read(pidFile, maxPID)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return Stopped
+	case err != nil:
+		return Broken
 	}
 	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
 	if err != nil || pid <= 0 {
-		return false
+		return Broken
 	}
-	err = syscall.Kill(pid, 0)
-	return err == nil || errors.Is(err, syscall.EPERM)
+	switch err := kill(pid, 0); {
+	case err == nil:
+		return Running
+	case errors.Is(err, syscall.ESRCH):
+		return Stopped
+	}
+	return Broken
 }
 
 // ReadInstance reads one instance directory.
 func ReadInstance(dir, vmID string) Instance {
 	instance := Instance{VMID: vmID, State: Broken}
-	if raw, err := os.ReadFile(filepath.Join(dir, OrderFile)); err == nil {
+	if raw, err := whole.Read(filepath.Join(dir, OrderFile), maxOrder); err == nil {
 		instance.Order = strings.TrimSpace(string(raw))
 	}
-	config, err := os.ReadFile(filepath.Join(dir, "lima.yaml"))
-	if err != nil || len(config) > maxYAML {
+	config, err := whole.Read(filepath.Join(dir, "lima.yaml"), maxYAML)
+	if err != nil {
 		return instance
 	}
 	if size, ok := lima.DiskGiB(config); ok {
@@ -116,10 +140,7 @@ func ReadInstance(dir, vmID string) Instance {
 		return instance
 	}
 	instance.AllocatedMiB = disks / mib
-	instance.State = Stopped
-	if alive(filepath.Join(dir, "ha.pid")) {
-		instance.State = Running
-	}
+	instance.State = liveness(filepath.Join(dir, "ha.pid"))
 	return instance
 }
 

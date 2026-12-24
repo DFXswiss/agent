@@ -326,10 +326,13 @@ func TestOrdersBeyondTheOutstandingBoundStayAtTheHub(t *testing.T) {
 
 // A result that waits for the hub answers its order when the hub hands it out again, also once the memory of results
 // (Remembered) no longer holds it and after a restart: the order is neither carried out again nor queued a second
-// time, and the result keeps its place.
+// time, and the result keeps its place. The stop of a running VM made one limactl call, and once the hub takes the
+// result it gets the original one, once.
 func TestAWaitingResultWhoseOrderLeftTheMemoryIsNotRunAgain(t *testing.T) {
 	w := newWorld(t)
 	w.withLog(t)
+	w.start(t, "vm-0000fe01")
+	w.settle(t)
 	w.agent.Hub = withholding{w.hub}
 	id := w.order(t, "stop", map[string]any{"vm_id": "vm-0000fe01"})
 	raw := w.last(t)
@@ -366,6 +369,17 @@ func TestAWaitingResultWhoseOrderLeftTheMemoryIsNotRunAgain(t *testing.T) {
 	}
 	if waiting := waitingOrder(next); !slices.Equal(waiting, []string{id}) {
 		t.Fatalf("%v wait", waiting)
+	}
+	next.Hub = w.hub
+	w.hub.mu.Lock()
+	w.hub.firstEnds = true
+	w.hub.mu.Unlock()
+	w.settle(t)
+	if got := w.results(id); len(got) != 1 || got[0].Outcome != "done" {
+		t.Fatalf("the hub got %+v", got)
+	}
+	if stops := called(calls(t, w), "stop vm-0000fe01"); stops != 1 {
+		t.Fatalf("%d limactl stops of the VM", stops)
 	}
 }
 

@@ -4,10 +4,13 @@ package whole
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 // names are the entries of dir.
@@ -96,5 +99,39 @@ func TestCleanRemovesWhatAnInterruptedReplacementLeft(t *testing.T) {
 	}
 	if Clean(filepath.Join(dir, "missing")) != 0 {
 		t.Fatal("a missing directory holds no temporary file")
+	}
+}
+
+// A read takes a regular file within its bound whole; a missing file is fs.ErrNotExist, and a file beyond the bound, a
+// link (also to a valid file), a directory and a FIFO with no writer are ErrInvalid, the FIFO without blocking.
+func TestAReadTakesOnlyARegularFileWithinItsBound(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "ha.pid")
+	if err := os.WriteFile(path, []byte("4711\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if raw, err := Read(path, 5); err != nil || string(raw) != "4711\n" {
+		t.Fatalf("a file of its bound read %q (%v)", raw, err)
+	}
+	if _, err := Read(filepath.Join(dir, "missing"), 5); !errors.Is(err, fs.ErrNotExist) || errors.Is(err, ErrInvalid) {
+		t.Fatalf("a missing file gave %v", err)
+	}
+	if err := os.Symlink(path, filepath.Join(dir, "link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(filepath.Join(dir, "fifo"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name  string
+		limit int64
+	}{{"ha.pid", 4}, {"link", 64}, {".", 64}, {"fifo", 64}} {
+		start := time.Now()
+		if raw, err := Read(filepath.Join(dir, c.name), c.limit); !errors.Is(err, ErrInvalid) || raw != nil {
+			t.Fatalf("%s gave %q, %v", c.name, raw, err)
+		}
+		if elapsed := time.Since(start); elapsed > time.Second {
+			t.Fatalf("the read of %s took %v", c.name, elapsed)
+		}
 	}
 }

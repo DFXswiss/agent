@@ -79,11 +79,13 @@ func TestARestartSendsTheResultsThatWereNotSent(t *testing.T) {
 }
 
 // A restart before the hub holds a result restores exactly the result the order ended with - its outcome, fault and
-// tail -, so the hub gets the same result for the same order; a record whose tail is outside the contract is skipped.
+// tail -, so the hub gets the same result for the same order. A record whose tail is outside the contract's form (empty,
+// too long, with a NUL) is given that form and restored, never dropped; a `done` with a tail is no result and skipped.
 func TestARestartKeepsTheWholeResult(t *testing.T) {
 	w := newWorld(t)
 	w.withLog(t)
 	text, long := "FATA[0000] the disk is full", strings.Repeat("é", lima.TailMax)
+	cut := strings.Repeat("é", lima.TailMax-1) + "x"
 	ended := map[string]Result{
 		"0193002d-0000-7000-8000-000000000711": done(),
 		"0193002d-0000-7000-8000-000000000712": failed(orders.Deadline, nil),
@@ -93,15 +95,20 @@ func TestARestartKeepsTheWholeResult(t *testing.T) {
 	for id, result := range ended {
 		w.agent.record(id, result)
 	}
-	skipped := map[string]map[string]any{
+	written := map[string]map[string]any{
 		"0193002d-0000-7000-8000-000000000715": {"outcome": "done", "tail": text},
 		"0193002d-0000-7000-8000-000000000716": {"outcome": "failed", "fault": "limactl", "tail": ""},
 		"0193002d-0000-7000-8000-000000000717": {"outcome": "failed", "fault": "limactl", "tail": long + "x"},
+		"0193002d-0000-7000-8000-000000000718": {"outcome": "failed", "fault": "limactl", "tail": "a\x00b"},
 	}
-	for id, fields := range skipped {
+	for id, fields := range written {
 		fields["order_id"] = id
 		w.agent.Note("order_ended", fields)
 	}
+	nul := "a?b"
+	ended["0193002d-0000-7000-8000-000000000716"] = failed(orders.Limactl, nil)
+	ended["0193002d-0000-7000-8000-000000000717"] = failed(orders.Limactl, &cut)
+	ended["0193002d-0000-7000-8000-000000000718"] = failed(orders.Limactl, &nul)
 	next := w.again(t)
 	next.mu.Lock()
 	defer next.mu.Unlock()
@@ -112,6 +119,9 @@ func TestARestartKeepsTheWholeResult(t *testing.T) {
 		if !reflect.DeepEqual(next.outbox[id].result, result) || !reflect.DeepEqual(next.recorded[id], result) {
 			t.Errorf("%s: %+v became %+v", id, result, next.outbox[id].result)
 		}
+	}
+	if got := next.outbox["0193002d-0000-7000-8000-000000000717"].result.Tail; got == nil || *got != cut {
+		t.Fatal("a tail beyond the contract was not cut to its last characters")
 	}
 }
 

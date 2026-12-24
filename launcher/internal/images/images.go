@@ -41,7 +41,8 @@ var (
 	ErrDisk = errors.New("images: disk")
 	// ErrNotFound is a delete of an image the launcher does not hold (the fault not_found).
 	ErrNotFound = errors.New("images: not found")
-	// ErrInUse is a delete whose deadline passed while a start still used the image (the fault deadline).
+	// ErrInUse is a delete whose deadline passed before it removed the image - while a start still used it, while it
+	// waited for the digest's place, or before it began (the fault deadline).
 	ErrInUse = errors.New("images: in use")
 	// ErrDeadline is an Ensure that its own deadline (its timeout, or the caller's) cut short, also while the order's
 	// context lives on (the fault deadline, L4); it wraps the error of the step it cut short.
@@ -159,8 +160,13 @@ func (s *Store) drop(sha string, state *digest) {
 	}
 }
 
-// lock takes the one place of a digest, waiting at most until ctx ends; its state stays while the place is held.
+// lock takes the one place of a digest, waiting at most until ctx ends; its state stays while the place is held. A ctx
+// that ended already is refused before the admission, and a place taken while ctx ended (a select picks either of two
+// ready cases) is given back at once: no step runs on a place its deadline does not cover.
 func (s *Store) lock(ctx context.Context, sha string) (*digest, func(), error) {
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
 	s.mu.Lock()
 	state := s.enter(sha)
 	s.mu.Unlock()
@@ -172,10 +178,15 @@ func (s *Store) lock(ctx context.Context, sha string) (*digest, func(), error) {
 	}
 	select {
 	case state.place <- struct{}{}:
-		return state, func() {
+		unlock := func() {
 			<-state.place
 			leave()
-		}, nil
+		}
+		if err := ctx.Err(); err != nil {
+			unlock()
+			return nil, nil, err
+		}
+		return state, unlock, nil
 	case <-ctx.Done():
 		leave()
 		return nil, nil, ctx.Err()
@@ -201,9 +212,12 @@ func (s *Store) use(sha string, state *digest) func() {
 }
 
 // idle waits until no start holds the checked image of the digest whose place the caller holds (Delete, and Ensure
-// before it removes or replaces the file), at most until ctx ends (its error).
+// before it removes or replaces the file), at most until ctx ends (its error, also when it ended before the first look).
 func (s *Store) idle(ctx context.Context, state *digest) error {
 	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		s.mu.Lock()
 		users, freed := state.users, state.freed
 		s.mu.Unlock()
@@ -391,7 +405,9 @@ func syncDir(dir string) {
 }
 
 // Delete removes the image of sha once no start uses it: it takes the digest's place (no check or fetch of it runs
-// meanwhile) and waits until every start that holds the image let it go, at most until ctx ends (ErrInUse).
+// meanwhile) and waits until every start that holds the image let it go, at most until ctx ends (ErrInUse). A ctx that
+// ended - before the admission, while it waited or right before the removal - removes nothing, also an image no start
+// holds, and gives back what it took.
 func (s *Store) Delete(ctx context.Context, sha string) error {
 	state, release, err := s.lock(ctx, sha)
 	if err != nil {
@@ -399,6 +415,9 @@ func (s *Store) Delete(ctx context.Context, sha string) error {
 	}
 	defer release()
 	if err := s.idle(ctx, state); err != nil {
+		return fmt.Errorf("%w: %w", ErrInUse, err)
+	}
+	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("%w: %w", ErrInUse, err)
 	}
 	err = os.Remove(s.Path(sha))

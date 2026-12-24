@@ -99,6 +99,30 @@ def test_the_files_the_launcher_writes_are_the_closed_list() -> None:
     assert [path for path, text in files.items() if "O_CREAT" in text] == ["internal/logs/ring.go"]
 
 
+READS = {
+    "internal/agent/agent.go": ["maxMarker", "maxMarker"],
+    "internal/lima/run.go": ["maxRecord"],
+    "internal/state/state.go": ["maxPID", "maxOrder", "maxYAML"],
+}
+"""The bound of every read of a file the launcher or Lima keeps, in the order of the source: a marker, the record of a
+call, a host agent's pid file, the order file beside an instance and its lima.yaml."""
+
+
+def test_every_kept_file_is_read_within_its_bound_and_never_through_a_link() -> None:
+    """The files the launcher reads back (its markers and call records, Lima's pid file and lima.yaml, the order file)
+    go through whole.Read with a bound of their kind: no link is followed, no special file is opened to block, and a file
+    beyond its bound is no file of its kind (whole.ErrInvalid), told apart from a read that failed."""
+    files = go_files()
+    read = files["internal/whole/whole.go"]
+    assert "syscall.Open(path, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)" in read
+    assert "!info.Mode().IsRegular() || info.Size() > limit" in read
+    assert "io.ReadAll(io.LimitReader(file, limit+1))" in read
+    for path, bounds in READS.items():
+        assert "os.ReadFile(" not in files[path], path
+        assert re.findall(r"\bwhole\.Read\(.*, (\w+)\)", files[path]) == bounds, path
+    assert "errors.Is(err, whole.ErrInvalid)" in files["internal/lima/run.go"]
+
+
 def test_another_write_of_the_agent_fails_the_guard() -> None:
     """A further destination of writeWhole, a direct whole.Write, a direct os.WriteFile and writeWhole taken as a
     value each fail the guard."""

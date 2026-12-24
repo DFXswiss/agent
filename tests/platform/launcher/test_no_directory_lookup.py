@@ -125,6 +125,10 @@ def test_the_stall_rehearsal_names_no_account_and_bounds_every_service_call() ->
     assert "fresh " in code
     assert "trap interrupted INT TERM" in code
     assert "exit 130" in code
+    # only the watcher's own bound measures a lookup; the resume runs to its check; the freeze holds to the end
+    assert 'if [ "$timed_out" = 1 ]; then' in code
+    assert "trap '' INT TERM" in code
+    assert "still_frozen || fail" in code
 
 
 def test_the_plist_names_no_account() -> None:

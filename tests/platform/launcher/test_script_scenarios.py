@@ -193,10 +193,22 @@ case "$1" in
       fi
     fi
   fi
+  # the daemon is stopped from now on (ps answers T), unless thawed: launchd ran it again at once
+  [ -f "$state/thawed" ] || : > "$state/frozen"
   # stop-hangs: the signal went out, but pkill does not return within its bound
   [ -f "$state/stop-hangs" ] && exec "$STANDIN_SLEEP" 300
   exit 0 ;;
--CONT) [ -f "$state/cont-fails" ] && exit 1; exit 0 ;;
+-CONT)
+  # interrupt-cont: an interrupt of the rehearsal while its SIGCONT goes out; cont-fails: every SIGCONT fails,
+  # cont-fails-once only the first
+  [ -f "$state/interrupt-cont" ] && kill -TERM "$PPID"
+  [ -f "$state/cont-fails" ] && exit 1
+  if [ -f "$state/cont-fails-once" ]; then
+    rm -f "$state/cont-fails-once"
+    exit 1
+  fi
+  rm -f "$state/frozen"
+  exit 0 ;;
 -KILL) exit "$(cat "$state/pkill-status" 2> /dev/null || echo 1)" ;;
 esac
 exit 0
@@ -224,7 +236,7 @@ if [ "$2" = pgid= ]; then
   [ -f "$STANDIN_STATE/pgid-fails" ] && exit 1
   exit 0
 fi
-if [ -f "$STANDIN_STATE/still-stopped" ]; then echo T; else echo Ss; fi
+if [ -f "$STANDIN_STATE/still-stopped" ] || [ -f "$STANDIN_STATE/frozen" ]; then echo T; else echo Ss; fi
 """,
     "find": r"""
 if [ -f "$STANDIN_STATE/find-fails" ]; then
@@ -284,7 +296,8 @@ class Device:
         path = self.state / "calls"
         return path.read_text(encoding="utf-8").splitlines() if path.exists() else []
 
-    def run(self, script: str, *args: str) -> subprocess.CompletedProcess[str]:
+    def run(self, script: str, *args: str, test_root: bool = True) -> subprocess.CompletedProcess[str]:
+        """The script over the stand-ins; without test_root it runs without the harness's switch, as on a device."""
         env = {
             **os.environ,
             "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}",
@@ -294,6 +307,8 @@ class Device:
             "STANDIN_LOG": str(self.log),
             "STANDIN_SLEEP": sleep(),
         }
+        if not test_root:
+            del env["LAUNCHER_TEST_ROOT"]
         return subprocess.run(
             [shell(), str(IMAGES / script), *args], env=env, capture_output=True, text=True, timeout=120, check=False
         )
@@ -847,6 +862,8 @@ NO_EVIDENCE = "no evidence snapshot of a deadline since the freeze"
         ({"scratch": ORDER}, True, f"the scratch order {ORDER} did not end done"),
         # launchd's state of the launcher at the end names no exit code
         ({**DONE, "last-unreadable": ""}, True, "launchd's state of the launcher could not be read"),
+        # opendirectoryd ran again before the end of the observation: no step is known to have run during a freeze
+        ({**DONE, "thawed": ""}, True, "opendirectoryd was not stopped at the end of the observation"),
     ],
     ids=[
         "stale-scratch-result",
@@ -868,6 +885,7 @@ NO_EVIDENCE = "no evidence snapshot of a deadline since the freeze"
         "scratch-vm-absent",
         "scratch-not-done",
         "launchd-unread",
+        "thawed",
     ],
 )
 def test_the_rehearsal_fails_on_missing_or_stale_evidence(
@@ -917,14 +935,71 @@ def test_a_stop_that_does_not_return_keeps_the_resume_armed(device: Device) -> N
     assert "opendirectoryd resumed, lookups answer again" in result.stdout
 
 
-def test_a_limactl_that_answers_with_an_error_is_no_measurement(device: Device) -> None:
-    rehearsal(device, limactl_script="#!/bin/sh\nexit 1\n")
+@pytest.mark.parametrize(
+    ("script", "status"),
+    [("exit 1", 1), ("exit 124", 124), ('kill -9 "$$"', 137)],
+    ids=["error", "own-124", "own-signal"],
+)
+def test_a_limactl_that_answers_with_an_error_is_no_measurement(device: Device, script: str, status: int) -> None:
+    """Only the bound of the rehearsal's own watcher measures a lookup: limactl's own 124 or its end by a signal is no
+    measurement."""
+    rehearsal(device, limactl_script=f"#!/bin/sh\n{script}\n")
     device.flag("scratch", ORDER)
     result = device.run("stall-rehearsal.sh", "vm-0000abcd", ORDER, "0")
     assert result.returncode == 1, result.stdout + result.stderr
-    assert "limactl --version ended with 1 while opendirectoryd was frozen: no measurement" in result.stdout
+    assert f"limactl --version ended with {status} while opendirectoryd was frozen: no measurement" in result.stdout
     assert "it looks up its user" not in result.stdout
     assert "PASS" not in result.stdout
+
+
+@pytest.mark.parametrize(
+    ("minutes", "test_root", "message"),
+    [
+        ("0", False, "a freeze of 0 minutes is no rehearsal"),
+        ("x", True, "the minutes are no whole number"),
+        ("-1", True, "the minutes are no whole number"),
+    ],
+    ids=["zero-on-a-device", "no-number", "negative"],
+)
+def test_the_rehearsal_refuses_a_freeze_without_whole_minutes(
+    device: Device, minutes: str, test_root: bool, message: str
+) -> None:
+    """A freeze of 0 minutes runs only under the harness's own switch; on a device, and with no whole number, the
+    rehearsal refuses before it calls any program."""
+    rehearsal(device)
+    result = device.run("stall-rehearsal.sh", "vm-0000abcd", ORDER, minutes, test_root=test_root)
+    assert result.returncode == 2, result.stdout + result.stderr
+    assert message in result.stderr
+    assert device.calls() == []
+
+
+def test_an_interrupt_while_the_resume_runs_is_ignored_until_it_is_verified(device: Device) -> None:
+    """An interrupt during the SIGCONT neither starts a second resume nor ends the script before the check."""
+    rehearsal(device)
+    for name, text in DONE.items():
+        device.flag(name, text)
+    device.flag("interrupt-cont")
+    result = device.run("stall-rehearsal.sh", "vm-0000abcd", ORDER, "0")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "opendirectoryd resumed, lookups answer again" in result.stdout
+    assert "PASS" in result.stdout
+    assert device.calls().count("pkill -CONT -x opendirectoryd") == 1
+    assert not (device.state / "frozen").exists()
+
+
+def test_a_resume_that_failed_stays_armed_and_is_tried_again_at_the_end(device: Device) -> None:
+    """The first SIGCONT fails: the rehearsal fails with what to do by hand, and its end sends SIGCONT once more."""
+    rehearsal(device)
+    for name, text in DONE.items():
+        device.flag(name, text)
+    device.flag("cont-fails-once")
+    result = device.run("stall-rehearsal.sh", "vm-0000abcd", ORDER, "0")
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "run 'killall -CONT opendirectoryd' by hand now" in result.stdout
+    assert "opendirectoryd resumed, lookups answer again" in result.stdout
+    assert "PASS" not in result.stdout
+    assert device.calls().count("pkill -CONT -x opendirectoryd") == 2
+    assert not (device.state / "frozen").exists()
 
 
 def test_the_rehearsal_refuses_a_configuration_without_an_executable_limactl(device: Device) -> None:

@@ -15,9 +15,12 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -40,12 +43,21 @@ const (
 // removes the directory. Every call is appended to calls. Like Lima's host agent, which limactl starts in a process
 // group of its own (Setpgid before its exec) and waits for, the stand-in leaves the call's group before start returns:
 // it writes its pid only after setpgrp, and start returns once the pid is there, so the runner's end of what a call
-// leaves in its own group never reaches it.
+// leaves in its own group never reaches it. The create of vm-00002011 leaves a member in the call's group that no kill
+// can end: a child of a process outside the group joins it and ends unreaped (a zombie keeps its group), and the create
+// ends with 0 without a directory.
 const limactlDouble = `#!/bin/sh
 echo "$*" >> "$LIMA_HOME/../calls"
 cmd="$2"
 case "$cmd" in
 create) name="${3#--name=}"; [ "$name" = vm-0000fa11 ] && { echo "FATA[0000] the disk is full" >&2; exit 3; }
+  [ "$name" = vm-00002011 ] && { m="$LIMA_HOME/../member"; g=$$
+    perl -e 'my ($m, $g) = @ARGV; setpgrp(0, 0) or die; defined(my $c = fork()) or die;
+      if ($c == 0) { setpgrp(0, $g) or die; open(my $j, ">", "$m.joined") or die; close $j; exit 0 }
+      open(my $f, ">", "$m.new") or die; print $f "$$\n"; close $f; rename("$m.new", $m) or die; sleep 60' \
+      "$m" "$g" >/dev/null 2>&1 &
+    n=0; while { [ ! -s "$m" ] || [ ! -e "$m.joined" ]; } && [ "$n" -lt 200 ]; do sleep 0.05; n=$((n + 1)); done
+    exit 0; }
   mkdir -p "$LIMA_HOME/$name"; cp "$4" "$LIMA_HOME/$name/lima.yaml"; echo disk > "$LIMA_HOME/$name/disk"
   if [ "$name" = vm-0000dead ]; then mkdir -p "$LIMA_HOME/$name/agent-order"; fi ;;
 start) pid="$LIMA_HOME/$3/ha.pid"; rm -f "$pid"
@@ -266,6 +278,101 @@ func faultOf(r Result) string {
 		return ""
 	}
 	return string(*r.Fault)
+}
+
+func (w *world) answered(id string) bool {
+	w.hub.mu.Lock()
+	defer w.hub.mu.Unlock()
+	return len(w.hub.results[id]) > 0
+}
+
+// A create whose leader ended with 0 while a member of its group lives on past the settle (the double's vm-00002011):
+// the order fails `limactl`, and its VM stays held - a second start of the same VM is neither carried out nor answered,
+// while a stop of another VM is.
+func TestAVMWhoseCallWasNotConfirmedEndedStaysHeld(t *testing.T) {
+	w := newWorld(t)
+	member := filepath.Join(w.home, "member")
+	t.Cleanup(func() {
+		// the parent of the unreaped member; once it ends, the member is reaped by the runner's init
+		raw, _ := os.ReadFile(member)
+		if pid, err := strconv.Atoi(strings.TrimSpace(string(raw))); err == nil && pid > 1 {
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+		}
+	})
+	first := w.start(t, "vm-00002011")
+	w.settle(t)
+	got := w.result(t, first)
+	if got.Outcome != "failed" || faultOf(got) != string(orders.Limactl) || got.Tail == nil ||
+		!strings.Contains(*got.Tail, lima.ErrLingered.Error()) {
+		t.Fatalf("the create whose group lived on gave %+v", got)
+	}
+	second := w.start(t, "vm-00002011")
+	other := w.order(t, "stop", map[string]any{"vm_id": "vm-000000ff"})
+	for i := 0; i < 200 && !w.answered(other); i++ {
+		w.agent.Round(context.Background())
+		time.Sleep(50 * time.Millisecond)
+	}
+	for i := 0; i < 3; i++ {
+		w.agent.Round(context.Background())
+	}
+	if got := w.result(t, other); faultOf(got) != string(orders.NotFound) {
+		t.Fatalf("the order for another VM gave %+v", got)
+	}
+	if w.answered(second) || w.agent.Running() != 0 {
+		t.Fatal("a second order for the held VM was carried out")
+	}
+	if n := strings.Count(calls(t, w), " create "); n != 1 {
+		t.Fatalf("%d creates of the held VM:\n%s", n, calls(t, w))
+	}
+	w.agent.mu.Lock()
+	_, held := w.agent.held["vm-00002011"]
+	busy := w.agent.busy["vm-00002011"]
+	w.agent.mu.Unlock()
+	if !held || !busy {
+		t.Fatal("the VM of a call not confirmed ended was given free")
+	}
+}
+
+// A stop is answered `done` without a call only for a confirmed end (a pid file of a process that ended); a pid file that
+// names no process ID or cannot be read (a link) leaves the end unestablished: limactl stop is called, and what it
+// answers is the order's result, never a `done` without a call.
+func TestOnlyAConfirmedEndAnswersAStopWithoutACall(t *testing.T) {
+	w := newWorld(t)
+	ended := filepath.Join(w.home, "ended")
+	if err := os.WriteFile(ended, []byte("no process\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for vm, pid := range map[string]string{"vm-0000a001": "stale", "vm-0000a002": "not a number\n", "vm-0000a003": "link"} {
+		dir := filepath.Join(w.agent.Config.LimaHome(), vm)
+		os.MkdirAll(dir, 0o700)
+		os.WriteFile(filepath.Join(dir, "lima.yaml"), []byte("disk: \"40GiB\"\n"), 0o600)
+		os.WriteFile(filepath.Join(dir, "disk"), []byte("disk"), 0o600)
+		switch pid {
+		case "stale":
+			gone := exec.Command("/bin/true")
+			if err := gone.Run(); err != nil {
+				t.Fatal(err)
+			}
+			os.WriteFile(filepath.Join(dir, "ha.pid"), []byte(strconv.Itoa(gone.Process.Pid)+"\n"), 0o600)
+		case "link":
+			os.Symlink(ended, filepath.Join(dir, "ha.pid"))
+		default:
+			os.WriteFile(filepath.Join(dir, "ha.pid"), []byte(pid), 0o600)
+		}
+	}
+	stale := w.order(t, "stop", map[string]any{"vm_id": "vm-0000a001"})
+	malformed := w.order(t, "stop", map[string]any{"vm_id": "vm-0000a002"})
+	linked := w.order(t, "stop", map[string]any{"vm_id": "vm-0000a003"})
+	w.settle(t)
+	if got := w.result(t, stale); got.Outcome != "done" || strings.Contains(calls(t, w), "stop vm-0000a001") {
+		t.Fatalf("the stop of a VM whose host agent ended gave %+v\n%s", got, calls(t, w))
+	}
+	for vm, id := range map[string]string{"vm-0000a002": malformed, "vm-0000a003": linked} {
+		// the double's stop ends with its last command, rm: the order is `done` by limactl's answer, after the call
+		if got := w.result(t, id); got.Outcome != "done" || !strings.Contains(calls(t, w), "stop "+vm) {
+			t.Fatalf("the stop of %s, whose end is not established, gave %+v\n%s", vm, got, calls(t, w))
+		}
+	}
 }
 
 func TestStartStopAndDeleteAVMAndTheReportShowsIt(t *testing.T) {

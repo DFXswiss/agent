@@ -222,7 +222,14 @@ type Identity struct {
 	HubURL   string
 }
 
-var deviceIDPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
+var (
+	deviceIDPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
+	// enrolledPattern is the runner's time of an enrollment (agent_runner.identity _TIME_RE, its digits ASCII)
+	enrolledPattern = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$`)
+)
+
+// kemSize is the size of the device's X25519 private key (agent_runner.identity _RAW_KEY_LENGTH).
+const kemSize = 32
 
 type deviceFile struct {
 	DeviceID   string `json:"device_id"`
@@ -232,10 +239,34 @@ type deviceFile struct {
 	EnrolledAt string `json:"enrolled_at"`
 }
 
+// keyFile is device.key; V is a number, as the runner compares it (1 and 1.0 alike, no bool, no text).
 type keyFile struct {
-	Kem string `json:"kem"`
-	Sig string `json:"sig"`
-	V   int    `json:"v"`
+	Kem string  `json:"kem"`
+	Sig string  `json:"sig"`
+	V   float64 `json:"v"`
+}
+
+// closed checks that data is one JSON object of exactly the fields texts and others, each present, and each of texts a
+// JSON string (null included in none), as the runner's reader demands (agent_runner.identity parse_device, parse_keys).
+func closed(data []byte, texts []string, others ...string) error {
+	var found map[string]json.RawMessage
+	if err := strict(data, &found); err != nil {
+		return err
+	}
+	if len(found) != len(texts)+len(others) {
+		return errors.New("not exactly its fields")
+	}
+	for _, name := range others {
+		if _, ok := found[name]; !ok {
+			return fmt.Errorf("no field %s", name)
+		}
+	}
+	for _, name := range texts {
+		if raw, ok := found[name]; !ok || len(raw) == 0 || raw[0] != '"' {
+			return fmt.Errorf("%s is no string", name)
+		}
+	}
+	return nil
 }
 
 func b64u(text string, size int) ([]byte, error) {
@@ -260,11 +291,17 @@ func loadIdentity(dir, hubURL string, owner int) (Identity, error) {
 		return Identity{}, err
 	}
 	var device deviceFile
+	if err := closed(data, []string{"device_id", "enrolled_at", "hub_key", "hub_url", "kind"}); err != nil {
+		return Identity{}, fmt.Errorf("device.json: %w", err)
+	}
 	if err := strict(data, &device); err != nil {
 		return Identity{}, fmt.Errorf("device.json: %w", err)
 	}
 	if !deviceIDPattern.MatchString(device.DeviceID) || device.Kind != "platform" {
 		return Identity{}, errors.New("device.json: no platform device of this hub")
+	}
+	if !enrolledPattern.MatchString(device.EnrolledAt) {
+		return Identity{}, errors.New("device.json: enrolled_at is no time of the runner's form")
 	}
 	want, _, err := Origin(hubURL)
 	if err != nil {
@@ -285,8 +322,15 @@ func loadIdentity(dir, hubURL string, owner int) (Identity, error) {
 		return Identity{}, err
 	}
 	var keys keyFile
+	if err := closed(data, []string{"kem", "sig"}, "v"); err != nil {
+		return Identity{}, fmt.Errorf("device.key: %w", err)
+	}
 	if err := strict(data, &keys); err != nil || keys.V != 1 {
 		return Identity{}, errors.New("device.key: not version 1")
+	}
+	// the launcher signs with sig alone; kem is checked as the runner checks it, so both read the same files alike
+	if _, err := b64u(keys.Kem, kemSize); err != nil {
+		return Identity{}, fmt.Errorf("device.key: kem %w", err)
 	}
 	seed, err := b64u(keys.Sig, ed25519.SeedSize)
 	if err != nil {

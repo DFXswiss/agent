@@ -5,13 +5,21 @@
 // a crash or a failed step at any point leaves either the previous complete file or the new complete one, never a
 // truncated one; a failed write removes its temporary file and keeps the previous file. A launcher that ended during a
 // write leaves at most its temporary file, which Clean removes at the next start.
+//
+// Read reads such a small file - and a file Lima keeps beside an instance (its pid file, its lima.yaml) - whole within
+// an explicit bound of its kind, and only a regular file: never through a link, never a special file, never more bytes
+// than the bound allows (L3), so a damaged file cannot hold or swell the launcher. It tells an invalid file (ErrInvalid)
+// from a missing one (fs.ErrNotExist) and from a failed inspection (any other error).
 package whole
 
 import (
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 )
 
 // TempPrefix begins the name of every temporary file of a write; no other file of the launcher begins with it.
@@ -40,6 +48,40 @@ func Write(path string, data []byte) error {
 		return err
 	}
 	return nil
+}
+
+// ErrInvalid is a file that is no regular file of at most its bound: a link, a special file (a directory, a FIFO, a
+// device) or a file larger than the bound.
+var ErrInvalid = errors.New("whole: no regular file within its bound")
+
+// Read returns the content of the regular file at path, at most limit bytes. The file is opened read-only without
+// following a link at its last component and without blocking (a FIFO cannot hold the caller), checked on the opened
+// descriptor and read no further than limit+1 bytes; a link, a special file or a file beyond limit is ErrInvalid.
+func Read(path string, limit int64) ([]byte, error) {
+	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+	if errors.Is(err, syscall.ELOOP) {
+		return nil, fmt.Errorf("%w: %s is a link", ErrInvalid, path)
+	}
+	if err != nil {
+		return nil, &os.PathError{Op: "open", Path: path, Err: err}
+	}
+	file := os.NewFile(uintptr(fd), path)
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() || info.Size() > limit {
+		return nil, fmt.Errorf("%w: %s (%s, %d bytes)", ErrInvalid, path, info.Mode().Type(), info.Size())
+	}
+	data, err := io.ReadAll(io.LimitReader(file, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > limit {
+		return nil, fmt.Errorf("%w: %s grew beyond %d bytes", ErrInvalid, path, limit)
+	}
+	return data, nil
 }
 
 // Clean removes the temporary files of writes a launcher that ended left in dir and returns how many; a missing or

@@ -145,10 +145,13 @@ Nothing calls the hub's launcher routes while the switch `vm_launcher` is off (i
 - The scratch order must be a stop or delete of a scratch VM that existed when the freeze began (a stop: one whose host agent ran), begun by the launcher during the freeze; when `limactl` answers it must end `done` with that VM stopped or gone, so its result shows that a `limactl` call ran.
 - Every inspection must succeed: a `launchctl print`, `pgrep` or `ps` counts only when it ends with 0 (a `pgrep` that finds none with 1 and an empty listing), whatever it printed, and only with positive numbers where it names a process or group; an inspection that fails or answers nothing fails the rehearsal.
 - A restart counts only with a `start` record of a launcher with a new process ID and a report after it, both within 30 seconds of the restart by the clock; the whole observation ends at that deadline, however long a bounded call took.
-- It refuses to start (exit 2) when the configuration names no executable `limactl`, and a `limactl --version` that ends with an error during the freeze fails the rehearsal as no measurement; only one that does not answer within 20 seconds counts as a lookup.
+- It refuses to start (exit 2) when the configuration names no executable `limactl`, or when the third argument is no whole number of minutes above 0.
+- A `limactl --version` that ends with an error during the freeze, also with 124 or by a signal of its own, fails the rehearsal as no measurement; only one the rehearsal's own bound ended after 20 seconds counts as a lookup.
+- At the end of the observation `opendirectoryd` must still be stopped; otherwise no step ran during a freeze and the rehearsal fails.
 - When the pinned `limactl` looks up its user (the rehearsal records whether `limactl --version` answers during the freeze; section 8 reads it from the binary and the source), the scratch order must have failed with `deadline` and an evidence snapshot of a deadline (trigger `deadline`) must be in the log since the freeze; a missing record fails the rehearsal.
 - A `pkill -STOP` that ends with an error other than "none found" (its bound included) may have stopped `opendirectoryd`, so the resume stays armed and runs before the rehearsal ends with exit 2.
 - It resumes `opendirectoryd` at its end and when interrupted (INT or TERM end it with exit 130), then checks that no `opendirectoryd` stays stopped and that a lookup answers; if not, it says so and names `killall -CONT opendirectoryd` to run by hand.
+- The resume ignores INT and TERM until it is verified, and a resume that failed stays armed: the rehearsal tries it again at its exit.
 
 ## 8. Does the pinned limactl look up its user?
 
