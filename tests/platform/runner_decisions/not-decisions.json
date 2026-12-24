@@ -467,6 +467,9 @@
       "POLL_MARGIN_S": "transport",
       "TIMEOUT_S": "transport"
     },
+    "agent_runner.telegram.inbound": {
+      "KEPT_MAX_S": "physics"
+    },
     "agent_runner.telegram.mirror": {
       "TYPING_SHOWN_S": "transport"
     },

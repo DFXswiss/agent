@@ -1,4 +1,5 @@
-"""The organization's KAS login (ADR-418 and ADR-1892 as amended on 2026-12-23), behind the switch `org_kas`.
+"""The organization's KAS login (ADR-418 and ADR-1892 as amended on 2026-12-23), on while both switches `org_kas`
+and `org_subscriptions` are on (`routes.org_kas_on`).
 
 The owner decision of 2026-12-23: the KAS login of the mail provider is a login of the company, not of a person, and
 an active admin of an organization has access to everything of the organization without a grant per person. So an

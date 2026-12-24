@@ -398,8 +398,8 @@ def test_the_central_admission_answers_within_100_ms_at_production_volume(  # no
     reads = _counted_bookings(monkeypatch)
     admissions("admission, targets booked full", 2, GRANT, _BOOKED_FULL)
     # the unmeasured closes read no bookings, so every read belongs to a measured admission: each one weighed exactly
-    # the bound, all in vain
-    assert len(reads) == TRIES * starts.WEIGHED, len(reads)
+    # the bound, all in vain, in one batch
+    assert reads == [starts.WEIGHED] * TRIES, reads
     monkeypatch.undo()
     monkeypatch.setattr(hub.app, "middleware_stack", hub_time)
     # WORK-DISK: every device reports its disk figures; the caller can never hold 8 cores, the others can later only
@@ -434,7 +434,7 @@ def test_the_central_admission_answers_within_100_ms_at_production_volume(  # no
     admissions(
         "admission of a subagent, no grant, room elsewhere weighed", 8, frozenset({"waiting"}), sessions=subagents
     )
-    assert len(reads) == 2 * TRIES * starts.WEIGHED, len(reads)
+    assert reads == [starts.WEIGHED] * (2 * TRIES), reads  # one batch of the bound per judgement
     monkeypatch.undo()
     monkeypatch.setattr(hub.app, "middleware_stack", hub_time)
     with hub.pool.connection() as connection, connection.transaction():
@@ -521,15 +521,22 @@ def _subagents(desk: Desk, parents: list[str]) -> list[str]:
 
 
 def _counted_bookings(monkeypatch: pytest.MonkeyPatch) -> list[int]:
-    """From now on every read of a device's bookings (`room.booked_mib`) appends to the returned list."""
+    """From now on every batch of bookings read (`room.booked_many`) appends the number of its devices to the returned
+    list; a read of one device's bookings on its own (`room.booked_mib`, one round of statements per moving task booked
+    there) fails the scene (ADR-1191)."""
     reads: list[int] = []
-    booked_mib = room.booked_mib
+    booked_many = room.booked_many
 
-    def counted(*args: Any, **options: Any) -> int:
-        reads.append(1)
-        return booked_mib(*args, **options)
+    def counted(*args: Any, **options: Any) -> dict[str, int]:
+        found = booked_many(*args, **options)
+        reads.append(len(found))
+        return found
 
-    monkeypatch.setattr(room, "booked_mib", counted)
+    def single(*_args: Any, **_options: Any) -> int:
+        raise AssertionError("an admission reads its bookings in batches (`room.booked_many`)")
+
+    monkeypatch.setattr(room, "booked_many", counted)
+    monkeypatch.setattr(room, "booked_mib", single)
     return reads
 
 

@@ -164,6 +164,32 @@ def _reviewers(keys: Keys, monkeypatch: pytest.MonkeyPatch, *, announced: bool =
     return session, ops, primary, further
 
 
+RETRYING = (MODEL_ACCESS_ORDER, CAPACITY_MOVE, SUBAGENT_RETRY, CODEX_RUNTIME)
+"""The features of a device that takes the next attempt of a reviewer, but opens no further record."""
+
+
+def _assigned_reviewer(keys: Keys, ops: Any, session: str, *, parent: bool, other: bool) -> tuple[str, str]:
+    """`(task, reviewer)`: a reviewer of `session` about to start on its parent's device, so the other device, which
+    refused nothing, can take its next attempt; `parent` and `other`: whether each device opens further records."""
+    [(task,)] = keys.rows("SELECT task_id::text FROM hub.session WHERE id = %s", session)
+    child = _child(keys, ops, session)
+    _kept_with_parent(keys, child)
+    _features(keys, keys.device, *RETRYING, *([PROGRAM_RECORDS] if parent else []))
+    _features(keys, keys.issuer, *RETRYING, *([PROGRAM_RECORDS] if other else []))
+    keys.bill.scene.sessions[child] = (task, _desk(keys).wg)
+    _desk(keys).walk(child, "vm_assigning")
+    return str(task), child
+
+
+def _refused_attempt(keys: Keys, child: str, *, placed: bool = True) -> str:
+    """The next attempt of `child` once its device refused it for lack of capacity, on the other device (`placed`) or
+    without a device."""
+    _desk(keys).transition(child, "failed", "capacity_exhausted")
+    [(attempt, device)] = _attempts_of(keys, child)
+    assert device == (keys.issuer.id if placed else None)
+    return attempt
+
+
 def _sessions(keys: Keys) -> tuple[str, str, str]:
     """A main session pinned to the second program that runs on the organization's primary record, on a device that
     opens further ones, and a further record the organization gets then: `(session, primary, further)`."""
@@ -313,21 +339,14 @@ def test_the_next_attempt_of_a_refused_reviewer_needs_the_feature_for_a_further_
     keys: Keys, monkeypatch: pytest.MonkeyPatch, opens: bool
 ) -> None:
     """A device refuses the reviewer for lack of capacity after the primary record was used up: its next attempt goes
-    only to a device that opens the further one and runs on it there; without one it falls back with `no_device` at
-    once instead of starting without an access. The sweep of the waiting attempts filters the same way."""
+    only to a device that opens the further one and runs on it there; while only its parent's device does, it falls back
+    with `no_device` at once instead of starting without an access. The sweep of the waiting attempts filters the same
+    way."""
     session, ops, primary, further = _reviewers(keys, monkeypatch, announced=False)
-    [(task,)] = keys.rows("SELECT task_id::text FROM hub.session WHERE id = %s", session)
-    child = _child(keys, ops, session)
-    _kept_with_parent(keys, child)
-    desk, features = _desk(keys), (MODEL_ACCESS_ORDER, CAPACITY_MOVE, SUBAGENT_RETRY, CODEX_RUNTIME)
-    _features(keys, keys.device, *features, PROGRAM_RECORDS)  # the parent's device takes no attempt
-    _features(keys, keys.issuer, *features, *([PROGRAM_RECORDS] if opens else []))
+    task, child = _assigned_reviewer(keys, ops, session, parent=True, other=opens)
+    desk = _desk(keys)
     _mark(keys, primary)
-    keys.bill.scene.sessions[child] = (task, desk.wg)
-    desk.walk(child, "vm_assigning")
-    desk.transition(child, "failed", "capacity_exhausted")
-    [(attempt, device)] = _attempts_of(keys, child)
-    assert device == keys.issuer.id
+    attempt = _refused_attempt(keys, child)
     if not opens:
         assert _model(keys, attempt) == (None, FABLE)
         assert _reasons(keys) == [review2_fallback.NO_DEVICE]
@@ -355,8 +374,113 @@ def test_the_next_attempt_of_a_refused_reviewer_needs_the_feature_for_a_further_
         return [item.device_id for item in off], [item.device_id for item in on]
 
     assert swept() == ([keys.issuer.id], [keys.issuer.id])
-    _features(keys, keys.issuer, *features)
+    _features(keys, keys.issuer, *RETRYING)
     assert swept() == ([], [])
+
+
+@pytest.mark.parametrize(
+    ("why", "reason"),
+    [
+        ("no device opens the free further record", review2_fallback.QUOTA),
+        ("no primary record and no device opens the further one", review2_fallback.CREDENTIAL),
+        ("every record is used up", review2_fallback.QUOTA),
+        ("every record needs a login", review2_fallback.CREDENTIAL),
+    ],
+)
+@pytest.mark.parametrize("held", [False, True])
+def test_the_next_attempt_without_a_usable_record_falls_back_with_the_reason_of_its_access(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, why: str, reason: str, held: bool
+) -> None:
+    """The records changed since the reviewer's request, so its next attempt has no access: it is an ordinary child on
+    the base's model at once, recorded with the reason a request would get now, and never an attempt on the preferred
+    model that fails before it works. One held by the limit of refusals in a row waits for its hold the same way."""
+    if held:
+        monkeypatch.setattr(settings, "capacity_refusals", lambda: 1)
+    session, ops, primary, further = _reviewers(keys, monkeypatch, announced=False)
+    opened = why.startswith("every")
+    _task, child = _assigned_reviewer(keys, ops, session, parent=opened, other=opened)
+    if why.startswith("no primary"):
+        keys.execute("DELETE FROM hub.credential WHERE id = %s", primary)
+    elif why.endswith("login"):
+        _needs_login(keys, primary)
+        _needs_login(keys, further)
+    else:
+        _mark(keys, primary)
+        if opened:
+            _mark(keys, further)
+    attempt = _refused_attempt(keys, child, placed=not held)
+    assert _model(keys, attempt) == (None, FABLE)
+    assert _reasons(keys) == [reason]
+    assert _model(keys, child) == (CODEX, ASTRA)  # the refused child keeps what it was
+    # the operation of the refused child is the one the fallback names
+    assert keys.rows(
+        "SELECT count(*) FROM hub.review2_fallback f JOIN hub.session s ON s.origin_operation_id = f.operation_id"
+        " WHERE s.id = %s",
+        child,
+    ) == [(1,)]
+
+
+def test_the_next_attempt_of_an_organization_with_one_record_falls_back_with_quota(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The same rule without a further record: the only one was used up after the reviewer's request."""
+    session, ops, primary, further = _reviewers(keys, monkeypatch, announced=False)
+    keys.execute("DELETE FROM hub.credential WHERE id = %s", further)
+    _task, child = _assigned_reviewer(keys, ops, session, parent=False, other=False)
+    _mark(keys, primary)
+    assert _model(keys, _refused_attempt(keys, child)) == (None, FABLE)
+    assert _reasons(keys) == [review2_fallback.QUOTA]
+
+
+def test_the_next_attempt_runs_on_the_owners_api_key_once_every_record_is_used_up(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The access judged again is the one a request would get: an API key of the owner is never used up, so the attempt
+    stays on the preferred model and takes that combination, not the refused child's subscription."""
+    session, ops, primary, further = _reviewers(keys, monkeypatch, announced=False)
+    _task, child = _assigned_reviewer(keys, ops, session, parent=True, other=True)
+    _record(keys, keys.bill.scene.writer.id, "openai_api_key")
+    _mark(keys, primary)
+    _mark(keys, further)
+    attempt = _refused_attempt(keys, child)
+    assert _model(keys, attempt) == (CODEX, ASTRA)
+    kinds = "SELECT access_kind FROM hub.session_combination WHERE session_id = %s"
+    assert keys.rows(kinds, attempt) == [(combinations.API_KEY,)]
+    assert keys.rows(kinds, child) == [(combinations.SUBSCRIPTION,)]
+    assert _order(keys, attempt)[0] == combinations.API_KEY
+    assert _reasons(keys) == []
+
+
+def test_the_next_attempt_of_a_reviewer_on_an_api_key_falls_back_once_the_key_is_gone(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A reviewer on the owner's API key is judged again as one on a subscription is; while it waits it needs no
+    further record."""
+    session, ops, primary, further = _reviewers(keys, monkeypatch, announced=False)
+    keys.execute("DELETE FROM hub.credential WHERE id = ANY(%s::uuid[])", [primary, further])
+    _record(keys, keys.bill.scene.writer.id, "openai_api_key")
+    _task, child = _assigned_reviewer(keys, ops, session, parent=True, other=True)
+    with keys.hub.pool.connection() as connection:
+        read = child_retry.waiting(connection, child)
+        assert read is not None
+        assert read.reviewer is not None
+        assert read.reviewer.kind == combinations.API_KEY
+        assert child_retry.needed(connection, read.reviewer, keys.hub.clock()) is None
+    keys.execute("DELETE FROM hub.credential WHERE kind = 'openai_api_key'")
+    assert _model(keys, _refused_attempt(keys, child)) == (None, FABLE)
+    assert _reasons(keys) == [review2_fallback.CREDENTIAL]
+
+
+def test_an_attempt_whose_model_has_no_fallback_keeps_its_program(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
+    """No base prefers the reviewer's model any more: there is no model to fall back to, so the attempt keeps its
+    combination and goes to a device of its program, where the access decision judges it, as before."""
+    session, ops, primary, further = _reviewers(keys, monkeypatch, announced=False)
+    _task, child = _assigned_reviewer(keys, ops, session, parent=True, other=True)
+    _mark(keys, primary)
+    _mark(keys, further)
+    monkeypatch.setattr(review_child, "preferred_of", lambda _model: None)
+    assert _model(keys, _refused_attempt(keys, child)) == (CODEX, ASTRA)
+    assert _reasons(keys) == []
 
 
 # --- the choice among the records ---

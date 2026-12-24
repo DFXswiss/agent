@@ -217,6 +217,9 @@ The options before the owner:
   update's stored passes do not, and end the hold after 81 passes in all (`inbound.MAX_VOICE_HOLDS`: the 60 passes and
   the 21 waits of one budget; at most 80 hand-overs, as the 81st pass settles it), so a restart never makes it
   endless.
+  *Amended 2026-12-24 (ADR-706 §4):* a budget or passes that ran out no longer end a voice message with a text; it is
+  kept, its chat told so, and it is handed over again until it is 23 hours old, downloaded at most every 30 seconds and
+  ever more rarely (`inbound._space`, at most `inbound.VOICE_HOLD_MAX_S` apart).
   Every fixed text of a voice message after its
   download or hand-over that Telegram refused for the bot's pause is owed (`inbound._VoiceWait.owed`): a pass after the
   pause sends only that text, without a new download or hand-over, however long the pause lasted; such a wait never
