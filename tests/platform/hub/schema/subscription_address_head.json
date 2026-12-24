@@ -17,7 +17,7 @@
   "notes": {
     "columns": [
       "the current row of subscription_address per record and organization (ADR-1892 section 6c, migration",
-      "20261224090001_subscription_address_head), kept by the insert trigger of subscription_address"
+      "20261224090004_subscription_address_head), kept by the insert trigger of subscription_address"
     ],
     "primary_key": [
       "one row per record and organization: every read of the current addresses probes it"

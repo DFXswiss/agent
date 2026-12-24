@@ -77,6 +77,9 @@ class Hub:
         """The failure of the next job's start after the hub stored it (an answer lost or not verified)."""
         self.moved_meanwhile: str | None = None
         """A record whose item an earlier write moved: its failure is answered `done` (`orgowned.fail_item`)."""
+        self.failed_meanwhile: tuple[str, str] | None = None
+        """`(record, reason)`: an item another request ended `failed` with that reason (a new start's release, an
+        earlier resume) just before this client's late failure, which the hub leaves as it is (`orgowned.fail_item`)."""
 
     def _identity(self, rid: str) -> Json:
         header = self.company[rid]["header"]
@@ -190,6 +193,10 @@ class Hub:
             if self.moved_meanwhile == rid:
                 item["state"] = "done"
                 return {"state": "done"}
+            if self.failed_meanwhile is not None and self.failed_meanwhile[0] == rid:
+                item.update(state="failed", reason=self.failed_meanwhile[1])
+            if item["state"] != "pending":
+                return {"state": item["state"]}  # an item that is no longer pending stays as it is
             item.update(state="failed", reason=body["failed"])
             return {"state": "failed"}
         header = body["record"]["header"]
@@ -1012,6 +1019,25 @@ def test_a_failure_of_an_item_that_moved_meanwhile_reports_it_done(account: Acco
     assert orgsubs._move(account, account.org, job, rid, None, program=True) == {"id": rid, "state": "done"}  # type: ignore[arg-type]
     [item] = account.hub.jobs[job]["items"]
     assert (item["state"], item["reason"]) == ("done", None)
+
+
+@pytest.mark.parametrize("earlier", ["released", "decrypt_failed"])
+def test_a_late_failure_of_an_item_that_failed_meanwhile_reports_the_stored_reason(
+    account: Account, earlier: str
+) -> None:
+    """Review 2 of #2266 at 7b4bf2a0, finding 10: the item is pending when the resume lists it, then another request
+    ends it `failed` - a new start releases it (`released`) or an earlier resume recorded another error - before this
+    resume's late `PUT {failed}` with its own error (`not_found`: the login changed its ID). The hub leaves the item as
+    it is (`orgowned.fail_item`), and the tool reports the stored reason in `moved` as in `items`, never its own."""
+    _with_key(account)
+    job, rid = _started(account)
+    account.hub.own_program = _own_program(account, _login())  # another record ID: the local error is `not_found`
+    account.hub.failed_meanwhile = (rid, earlier)
+    caller: Any = account
+    resumed = orgsubs.transfer(caller, _resume_args(account, job), cast(Any, None))
+    assert resumed["moved"] == [{"id": rid, "state": "failed", "reason": earlier}]
+    [item] = resumed["items"]
+    assert (item["state"], item["reason"]) == ("failed", earlier)
 
 
 @pytest.mark.parametrize(

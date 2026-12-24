@@ -35,17 +35,17 @@
       "the e-mail address of a subscription sealed for the members of one organization (ADR-1892 section 6c as amended",
       "on 2026-12-23, 04-crypto.md section 4.4d, migration 20261223200000_subscription_address); the current address of",
       "a record in an organization is its row with the highest `id`; `record_version` the record version the writer",
-      "opened (migration 20261224090001_subscription_address_head)"
+      "opened (migration 20261224090004_subscription_address_head)"
     ],
     "closed": [
-      "`absent`: the opened version names no address (migration 20261224090001_subscription_address_head)"
+      "`absent`: the opened version names no address (migration 20261224090004_subscription_address_head)"
     ],
     "append_only_sample": [
       "a cleared address (`reason` `login`): a newer row stands beside the older one"
     ],
     "triggers": [
       "the current row of each record and organization in subscription_address_head, for every writer (migration",
-      "20261224090001_subscription_address_head; 1 = row, 4 = insert, after)"
+      "20261224090004_subscription_address_head; 1 = row, 4 = insert, after)"
     ]
   }
 }

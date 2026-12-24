@@ -26,6 +26,7 @@ from agent_hub.autofix.delivery import prompt_id
 from agent_hub.coordinator.store import handed_back
 from agent_hub.errors import HubError
 from agent_hub.features import OPEN_PULL_GUARD, RECORDS_DECIDE, Switches
+from agent_hub.records import kinds
 
 KIND = "pull"
 AUDIT = "pr.unattended"
@@ -41,7 +42,8 @@ RULE = "This is a notice of the platform, not an instruction of a person."
 LABEL = "waits-for:<their GitHub login>"
 """The person-wait label as the text names it (`agent_hub.openpulls.store.LABEL_PREFIX` and the person's login)."""
 _OPEN = (
-    "SELECT o.id, o.kind, o.session_id, o.number, o.head_sha, r.full_name, o.review2_model FROM hub.session s"
+    "SELECT o.id, o.kind, o.session_id, o.number, o.head_sha, r.full_name, o.review2_model, r.coordinated"
+    " FROM hub.session s"
     " JOIN hub.core_pull_order o ON o.session_id = s.id AND o.delivered_at IS NULL AND o.kind IN ('notice', 'start')"
     " JOIN hub.task t ON t.id = o.task_id AND t.state <> 'closed' JOIN hub.core_repo r ON r.id = o.repo_id"
     " JOIN hub.core_pull p ON p.repo_id = o.repo_id AND p.number = o.number AND p.state = 'open'"
@@ -78,24 +80,38 @@ _HANDED_LOCKED = _HANDED + " FOR UPDATE OF o"
 same order waits for the first and then finds it delivered."""
 
 
-def _work(review2_model: str | None, *, records: bool = False) -> str:
+CLOSE = "close it on GitHub with a comment that says why"
+CLOSE_RECORDED = (
+    "close it with `github.update_issue` (`state` closed) and the parameter `notice` with `text` saying why, and post"
+    " no comment: the platform keeps that notice as the pull request's record"
+)
+"""How a session closes a pull request that is no longer wanted: with a comment, or, while the switch `records_decide`
+is on, with its notice record (`agent_hub.records.hub_records`, `agent_hub.operations.notice_records`)."""
+WAIT = "say in a comment on it what it waits for, and end your turn: the platform then leaves it alone.\n"
+WAIT_RECORDED = (
+    "name in that same request the parameter `notice` with `text` saying what it waits for, and post no comment: the"
+    " platform keeps that notice as the pull request's record and then leaves it alone; end your turn.\n"
+)
+"""How a session records a person-wait beside the label: a comment, or its notice record (`CLOSE_RECORDED`)."""
+
+
+def _work(review2_model: str | None, close: str = CLOSE, *, records: bool = False) -> str:
     """What the session does now: continue the pull request to its finished state, or, for an order of a head whose
     Review 2 names another model (`agent_hub.openpulls.store.review2_due`, ADR-1882 decision 8), run Review 2 again
     with the model the hub decides for the base - its comment posted, or with `records` (the switch `records_decide`,
-    docs/platform/pull-request-records.md, "When the comments end") its record given with `review.verdict`."""
+    docs/platform/pull-request-records.md, "When the comments end") its record given with `review.verdict`; `close`
+    says how it closes one that is no longer wanted."""
     if review2_model is None:
         return (
             "Continue it now to its finished state as the repository's rules say: fix what is open, run its reviews,"
-            " get its checks green and leave it ready for the merge; when it is no longer wanted, close it on GitHub"
-            " with a comment that says why.\n"
+            f" get its checks green and leave it ready for the merge; when it is no longer wanted, {close}.\n"
         )
     return (
         "Its Review 2 of this head names another model than the one the platform now requires for Review 2 into its"
         f" base, `{review2_model}`, so the merge refuses it, also when this task finished its reviews (ADR-1882).\n"
         f"Run Review 2 again for exactly this head now: a review subagent started with the model_id `{review2_model}`"
         f" and the profile `review`, {RECORD_GIVEN if records else COMMENT_POSTED}; then leave the"
-        " pull request ready for the merge. When it is no longer wanted, close it on GitHub with a comment that says"
-        " why.\n"
+        f" pull request ready for the merge. When it is no longer wanted, {close}.\n"
     )
 
 
@@ -105,10 +121,19 @@ RECORD_GIVEN = "its review record given with review.verdict for this head and no
 
 
 def text(
-    kind: str, repo: str, number: int, head_sha: str, review2_model: str | None = None, *, records: bool = False
+    kind: str,
+    repo: str,
+    number: int,
+    head_sha: str,
+    review2_model: str | None = None,
+    *,
+    records: bool = False,
+    recorded: bool = False,
 ) -> str:
     """The prompt of an order (module docstring): what is open, what the session does (`_work`; with `records` the
-    review is a record), and how a person-wait is recorded so the platform leaves the pull request alone."""
+    review is a record), and how a person-wait is recorded so the platform leaves the pull request alone; with
+    `recorded` (the switches `pull_records_notice` and `records_decide`) the session gives its notice record instead of
+    each comment."""
     waits = "no session works on it" if review2_model is None else "it needs a new Review 2"
     opened = f"Pull request {repo}#{number} (head {head_sha[:12]}) of this task is open and {waits}."
     restarted = (
@@ -118,10 +143,10 @@ def text(
     )
     return (
         f"{opened}{restarted}\n"
-        f"{_work(review2_model, records=records)}"
+        f"{_work(review2_model, CLOSE_RECORDED if recorded else CLOSE, records=records)}"
         f"If it truly waits for a person, add the label `{LABEL}` to it: `github.update_pull_request` with `labels` set"
-        " to its current labels plus that one (the list replaces every label, so keep `ci` and the others); say in a"
-        " comment on it what it waits for, and end your turn: the platform then leaves it alone.\n"
+        " to its current labels plus that one (the list replaces every label, so keep `ci` and the others); "
+        f"{WAIT_RECORDED if recorded else WAIT}"
         "A refused subagent or work VM start is no reason to stop or to ask a person: ask again later and go on with"
         " what does not need it.\n"
         f"{RULE}"
@@ -135,6 +160,8 @@ def listed(connection: Any, device: UUID, limit: int, switches: Switches) -> lis
         return []
     rows = connection.execute(_OPEN, (device, limit)).fetchall()
     records = switches.enabled(RECORDS_DECIDE)
+    # `records_decide` acts only on a coordinated repository (`agent_hub.features.RECORDS_DECIDE`)
+    deciding = kinds.decides(switches, "notice")
     return [
         {
             "id": str(order),
@@ -142,12 +169,18 @@ def listed(connection: Any, device: UUID, limit: int, switches: Switches) -> lis
             "session_id": str(session),
             "prompt_id": str(prompt_id(order, session)),
             "text": text(
-                kind, str(repo), int(number), str(head), None if model is None else str(model), records=records
+                kind,
+                str(repo),
+                int(number),
+                str(head),
+                None if model is None else str(model),
+                records=records,
+                recorded=deciding and coordinated is True,
             ),
             "line": LINE,
             "covers": [str(order)],
         }
-        for order, kind, session, number, head, repo, model in rows
+        for order, kind, session, number, head, repo, model, coordinated in rows
     ]
 
 

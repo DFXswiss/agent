@@ -1,0 +1,10 @@
+{
+  "repo": "example-org/example-repo",
+  "number": 42,
+  "labels": [
+    "waits-for:owner-login"
+  ],
+  "notice": {
+    "text": ""
+  }
+}

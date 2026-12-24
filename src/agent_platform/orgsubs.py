@@ -516,7 +516,25 @@ def _resume(account: Account, org: str, job: str) -> dict[str, Any]:
     program = _program_id(account, org, to_org=target is None) if pending else None
     moved = [_move(account, org, job, record_id, target, program=record_id == program) for record_id in pending]
     final = _job(account, org, job)
-    return {"org_id": org, "transfer": final["transfer"], "moved": moved, "items": final["items"]}
+    items = final["items"]
+    return {"org_id": org, "transfer": final["transfer"], "moved": _stored(moved, items), "items": items}
+
+
+def _stored(moved: list[dict[str, Any]], items: list[Any]) -> list[dict[str, Any]]:
+    """`moved` with the reason the hub stored for each failed item (the job's final read): the hub leaves an item that
+    had already failed - for example released by a new start (`released`) - as it is when a late `PUT {failed}` names
+    another reason (`orgowned.fail_item`), so the local error of that late write is not the item's reason (Review 2
+    of #2266, finding 10)."""
+    reasons = {
+        str(item.get("subscription_id")): item.get("reason")
+        for item in items
+        if isinstance(item, dict) and item.get("state") == "failed" and isinstance(item.get("reason"), str)
+    }
+    found: list[dict[str, Any]] = []
+    for entry in moved:
+        stored = reasons.get(entry["id"]) if entry.get("state") == "failed" else None
+        found.append(entry if stored is None else {**entry, "reason": stored})
+    return found
 
 
 def _back(account: Account, org: str, job: str) -> dict[str, Any]:

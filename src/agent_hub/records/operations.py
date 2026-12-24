@@ -132,14 +132,22 @@ def _one(connection: Connection, task: TaskRow, todo: store.Todo) -> dict[str, A
     return {"todo": todos.shown(connection, [todo])[0], "open_todos": _count(connection, task)}
 
 
-def listed(connection: Connection, task: TaskRow, after: int) -> dict[str, Any]:
-    """A page of the task's to-dos by position, from after `after` (the answer of `task.todo_list` and of the route)."""
+def listed(connection: Connection, task: TaskRow, after: int, *, runs: bool = False) -> dict[str, Any]:
+    """A page of the task's to-dos by position, from after `after` (the answer of `task.todo_list` and of the route).
+    With `runs` (the route, `contracts/api/task-todos.response.json`) also `review_runs`: the run of each review record
+    the page's to-dos came from, by the record's ID, as the page's statement read it (`store.TODOS_OF_TASK`); the
+    result of `task.todo_list` never carries it (its contract is the guest's, `contracts/ops/objects.json`)."""
     page = store.todos_of_task(connection, task.org_id, task.id, after)
-    return {
+    answer: dict[str, Any] = {
         "todos": todos.shown(connection, page.rows),
         "next_after": page.next,
         "open_todos": _count(connection, task),
     }
+    if runs:
+        answer["review_runs"] = {
+            str(todo.record): todo.run for todo in page.rows if todo.record is not None and todo.run is not None
+        }
+    return answer
 
 
 def perform(

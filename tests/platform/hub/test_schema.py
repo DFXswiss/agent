@@ -239,6 +239,9 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             # 20261223172212_subscription_transfer_item_further)
             ("credential_ends_transfer_items",),
             ("device_presence_kept",),
+            # a write of the previous hub code keeps a login request's binding (Review 2 of #2401, migration
+            # 20261224012514_request_binding_kept)
+            ("device_request_binding_kept",),
             ("device_retired_final",),
             ("direct_message_kept",),  # ADR-1050: only the read time changes, once (E-66)
             ("keep_in_place",),
@@ -269,7 +272,7 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("session_open_fold",),
             ("session_transition_active_at",),  # V57, the same migration: the order key moved by a new transition
             # the current address of a subscription per organization (ADR-1892 section 6c, migration
-            # 20261224090001_subscription_address_head)
+            # 20261224090004_subscription_address_head)
             ("subscription_address_head",),
             # the completion order of a record's done moves (ADR-1882 amendment, migration
             # 20261223200001_transfer_login_replay_order)
@@ -277,8 +280,8 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             # the mark of a transfer item of a further subscription (ADR-1882 amendment, migration
             # 20261223172212_subscription_transfer_item_further)
             ("subscription_transfer_item_further",),
-            # no move of a login while its former owner has an open login request without a binding (Review 2 of
-            # #2325, migration 20261223200001_transfer_login_replay_order)
+            # no move of a login while its former owner has an open login request (Review 2 of #2325, migration
+            # 20261223200001_transfer_login_replay_order; bound or not since 20261223233051_transfer_login_open_any)
             ("subscription_transfer_item_login_open",),
             ("task_combination_fixed",),  # ADR-1027, migration 20261212110500_agent_combinations
             # the marks of the kept task counts (ADR-108 section 1b, migration 20261223094944_task_counts_kept)

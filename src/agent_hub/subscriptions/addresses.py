@@ -81,7 +81,7 @@ CURRENT = (
     " WHERE record_id = ANY(%(records)s::uuid[]) AND org_id = ANY(%(orgs)s::uuid[])"
 )
 """The current address of each asked record in each asked organization, sealed or cleared (`sealed` null): the row of
-the pair in `hub.subscription_address_head` (migration `20261224090001_subscription_address_head`), probes of its
+the pair in `hub.subscription_address_head` (migration `20261224090004_subscription_address_head`), probes of its
 primary key (`record_id`, `org_id`), one row per pair however long the history grew."""
 MEMBERS = (
     "SELECT org_id, principal_id FROM hub.org_member WHERE org_id = ANY(%(orgs)s::uuid[])"
@@ -140,7 +140,7 @@ version a record created again would otherwise find it not due and show `absent`
 class Current:
     """The current address of a record in an organization: `sealed` and `epoch` None when a login cleared it (`reason`
     `login`) or the writer's opened version named none (`absent`); `version` the record version it was written for
-    (None for a login's clear and for the rows of before migration `20261224090001_subscription_address_head`)."""
+    (None for a login's clear and for the rows of before migration `20261224090004_subscription_address_head`)."""
 
     org_id: str
     epoch: int | None

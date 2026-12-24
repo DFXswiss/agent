@@ -230,6 +230,99 @@ describe('the records of the head', () => {
     expect(within(others[0]!).getByTestId('records.record.kind')).toHaveTextContent('Local CI report');
   });
 
+  it('shows whether the local CI run passed and its jobs per result, or who gave it without its facts', async () => {
+    const t = await taskWorld();
+    const job = { id: 'ruff', result: 'pass', exit_code: 0, duration_ms: 4200, timeout_ms: 600000 };
+    const facts = {
+      base_sha: 'e'.repeat(40),
+      ran_at: AT,
+      runner_version: 47,
+      private: true,
+      omitted: null,
+      passed: false,
+      counts: { pass: 1, fail: 1, error: 0, timeout: 0, not_applicable: 0 },
+      jobs: [job, { ...job, id: 'pytest-unit', result: 'fail', exit_code: 1 }],
+    };
+    t.client.on(PULL_ROUTE(t), () =>
+      pullAnswer({ head_records: [otherRecord(R3, 'local_ci', { local_ci: facts }), otherRecord(R2, 'local_ci')] }),
+    );
+    features(t, { pull_records: true });
+    show(t);
+    const cell = await screen.findByTestId('records.record.local_ci');
+    expect(cell).toHaveAttribute('data-passed', 'false');
+    expect(cell).toHaveTextContent('Failed · 2 jobs: 1 passed, 1 failed, 0 not applicable');
+    expect(screen.getAllByTestId('records.record')).toHaveLength(2);
+  });
+
+  it('names a release record by its type with its outcome, base and findings', async () => {
+    const t = await taskWorld();
+    const release = (type: string, outcome: string, findings: number) => ({
+      release: { type, outcome, findings, base: 'staging' },
+    });
+    t.client.on(PULL_ROUTE(t), () =>
+      pullAnswer({
+        head_records: [
+          otherRecord(R3, 'release', release('release_review', 'pass', 0)),
+          otherRecord(R4, 'release', release('security_review', 'fail', 1)),
+          otherRecord(R2, 'release', release('security_review', 'fail', 3)),
+        ],
+      }),
+    );
+    features(t, { pull_records: true });
+    show(t);
+    const rows = await screen.findAllByTestId('records.record');
+    expect(rows.map((row) => within(row).getByTestId('records.record.kind').textContent)).toEqual([
+      'Release review',
+      'Security review',
+      'Security review',
+    ]);
+    const facts = rows.map((row) => within(row).getByTestId('records.record.release'));
+    expect(facts[0]).toHaveTextContent('Passed for staging: 0 findings');
+    expect(facts[0]).toHaveAttribute('data-outcome', 'pass');
+    expect(facts[1]).toHaveTextContent('Failed for staging: 1 finding');
+    expect(facts[1]).not.toHaveTextContent('findings');
+    expect(facts[2]).toHaveTextContent('Failed for staging: 3 findings');
+  });
+
+  it.each([
+    [3, 2, 'changed screenshot baselines', '2 defects'],
+    [1, 1, 'changed screenshot baseline', '1 defect'],
+  ])(
+    'shows a visual review of %i baselines with its result, %i defects and the reviewed head',
+    async (files, defects, named, found) => {
+      const t = await taskWorld();
+      const base = 'b'.repeat(40);
+      const visual = (result: 'approved' | 'rejected', count: number) => ({
+        base_sha: base,
+        result,
+        defects: count,
+        files,
+        digest: 'e'.repeat(64),
+      });
+      t.client.on(PULL_ROUTE(t), () =>
+        pullAnswer({
+          head_records: [
+            otherRecord(R3, 'visual_review', { visual: visual('approved', 0) }),
+            otherRecord(R4, 'visual_review', { visual: visual('rejected', defects) }),
+          ],
+        }),
+      );
+      features(t, { pull_records: true });
+      show(t);
+      const rows = await screen.findAllByTestId('records.record');
+      expect(rows).toHaveLength(2);
+      expect(within(rows[0]!).getByTestId('records.record.kind')).toHaveTextContent('Visual review');
+      const approved = within(rows[0]!).getByTestId('records.record.visual');
+      expect(approved).toHaveAttribute('data-result', 'approved');
+      expect(approved).toHaveTextContent(`Approved ${files} ${named} against ${base.slice(0, 12)}`);
+      const rejected = within(rows[1]!).getByTestId('records.record.visual');
+      expect(rejected).toHaveAttribute('data-defects', String(defects));
+      expect(rejected).toHaveTextContent(`Rejected ${files} ${named} against ${base.slice(0, 12)}: ${found}`);
+      // the digest names no path and is never shown
+      expect(document.body.textContent).not.toContain('e'.repeat(64));
+    },
+  );
+
   it('shows no review at a head without one', async () => {
     const t = await taskWorld();
     t.client.on(PULL_ROUTE(t), () => pullAnswer({ head_records: [otherRecord(R3, 'notice')] }));

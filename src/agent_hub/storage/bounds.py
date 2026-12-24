@@ -352,7 +352,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "subscription_address_head": (
             "latest",
             "the current row of subscription_address per record and organization, kept by its insert trigger"
-            " (ADR-1892 section 6c, 20261224090001_subscription_address_head)",
+            " (ADR-1892 section 6c, 20261224090004_subscription_address_head)",
         ),
         "hosted_orchestrator": (
             "latest",
@@ -443,6 +443,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "device_enrollment": ("entity", "one per device enrollment"),
         "device_request": ("entity", "the requests to a user's devices"),
         "device_response": ("entity", "the responses of a request"),
+        "request_binding": ("entity", "at most one per login request whose write was stored: the record it named"),
         "invite": ("entity", "one per invitation"),
         "org": ("entity", "one per organization"),
         "org_member": ("entity", "one per member of an org"),
@@ -505,7 +506,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         # the records of a pull request and the to-dos of a task (docs/platform/pull-request-records.md)
         "pull_record": (
             "record",
-            "one per record of a core pull request at a head, at most one review record per run and head, append-only",
+            "one per record of a core pull request at a head, at most one review record per run and head, one local CI"
+            " record per session and run at a head and one release record per type and head, append-only",
         ),
         "pull_finding": ("record", "at most 50 per record of a core pull request, append-only"),
         "task_todo_item": ("entity", "one per to-do of a task, never deleted (E-66); at most 200 open per task"),
