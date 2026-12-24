@@ -33,7 +33,8 @@ from ..operations.kit import TASK, WG
 from .conftest import REPO
 from .run10_kit import R10, run10
 from .test_merge_base import repo, world
-from .test_watch import NOTICE, Hub as WatchHub, assign, checked_out, conflicting, rows, wg_key, with_hub
+from .test_watch import NOTICE, assign, checked_out, conflicting, rows, wg_key, with_hub
+from .test_watch import Hub as WatchHub
 from .watch_kit import SIGNED, guest, state
 
 MARK, NEWER = "a" * 64, "b" * 64
