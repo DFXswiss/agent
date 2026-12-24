@@ -341,6 +341,11 @@ What each queued read fetches:
   It is written only when its draft state, title and labels equal the stored ones, and never when the row would derive `merge_ready` from it: readiness also rests on the CI and the reviews, which only H-11 reads.
   A key a reconciliation still waits for is never batched, and a write of H-97 never completes a reconciliation.
   It writes only the merge columns, the changed files, `class` and `merge_ready` (`store.write_merge_state`), never `store.write_pull`, the review rows or the checks.
+  H-97 reads no CI and no review, so a row it writes keeps the stored ones and derives `class` from them; it is not equal to H-11, which reads both at once.
+  A CI or review change it missed reaches the row through its own delivery (`handoff._check`, `handoff._review`, `handoff._comment`), or without one through the next reconciliation of the repository, which compares the stored CI, comment count and `updated_at` with GitHub's list and queues H-11 on a difference (`reader._differs`).
+  H-97 changes neither the schedule of that reconciliation (`Reader._reconcile_due`) nor what it compares, so it starts at most `RECONCILE_SECONDS` 60 s, or `SLOW_RECONCILE_SECONDS` 300 s in slow mode, after the write, and its H-11 follows in the same pass unless more than `TAKE` 100 due keys wait before it.
+  No bound holds while the reader is held or that reconciliation or H-11 fails; after a hold every repository is reconciled at once, before any queued read.
+  So H-97 never reports `merge_ready` falsely and leaves no pull request on an outdated `waiting` or `red` past that reconciliation.
   It leaves `read_at` and `written_by` as they are, because it read nothing else of the pull request, so no reader takes the row as fresher than its last full read, delivery or reconciliation.
   When a merge column or the changed files changed, it moves `changed_at` to the hub's time like a check or review comment does, so the facts build takes the pull request again (note 7).
   A missing, failed or differing node, an error outside the asked nodes and an answer that cannot be read run H-11 for that key in the same pass; a rate limit ends the pass and keeps the keys with their reasons.
@@ -402,7 +407,8 @@ Notes to the formulas:
     The intervals of 60 s and 300 s schedule the start of a reconciliation, not its completion: a hold, a failed read and the full reads a reconciliation waits for postpone its completion without a bound.
     Only in the ideal case, where every reconciliation completes without delay at its interval, does H-97 change nothing for the devices at 60 s and let a device read a pull request at GitHub itself for at most 180 s per interval of 300 s when no full read or delivery fell into it.
     Those figures are an estimate of that ideal case by construction, not a bound and not a measurement.
-    H-97 adds no delay of its own to that completion, because it never completes a reconciliation and never batches a key one waits for.
+    H-97 never completes a reconciliation and never batches a key one waits for, but it runs before the pass's H-11 reads, so it can delay an awaited read or meet a hold before it; no bound on that added delay is established.
+    The CI and the reviews of a row H-97 wrote are brought up to date as section 4 says, at the latest by the next reconciliation of its repository while the reader is neither held nor failing.
 17. A steady rebuild of H-14 to H-56 is almost all `304`.
 18. In H-57 to H-60 each task is judged once per head.
 19. H-45 since 2026-12-22, ahead of package S6 of ADR-2032 (which later replaces this read by the mirror; the row's verdict stays `c-event` for S6, this change only removes the counted `404` until then).

@@ -20,13 +20,13 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 
 from agent_hub.automerge import hubfacts
 from agent_hub.features import PULL_MERGE_STATE_BATCHED, Switches
-from agent_hub.pulls import device_pull, merge_state, reader, store
+from agent_hub.pulls import device_pull, github_app, merge_state, reader, store
 from agent_hub.pulls.github_app import GraphQLAnswer, GraphQLIssue
 from agent_hub.pulls.queue import Item, Key
 from agent_hub.stream.publish import MemoryPublisher
 from agent_hub.supervision import facts as supervision_facts
 from tests.platform.hub.conftest import FIXED_NOW
-from tests.platform.hub.pulls.github_double import FakeBranch, FakePull, comment
+from tests.platform.hub.pulls.github_double import FakeBranch, FakePull, check_run, comment
 from tests.platform.hub.pulls.test_pull_reader import (  # noqa: F401 - the reader tests' fixtures
     HEAD,
     NAME,
@@ -374,6 +374,30 @@ def test_a_merge_state_that_makes_a_pull_request_ready_is_written_only_by_the_fu
         "read",
         at,
     )
+
+
+def test_an_outdated_ci_state_a_batch_wrote_is_brought_up_to_date_by_the_next_reconciliation(scene: Scene) -> None:
+    """The batch reads no CI: #11's checks finished at GitHub without a delivery, so the batch derives `waiting` from
+    the stored `pending`. The next reconciliation of the repository, `RECONCILE_SECONDS` after the last one, finds
+    GitHub's rollup differing from the stored CI and reads #11 in full, which makes it ready (`reader._differs`)."""
+    pull = scene.github.repos[NAME].pulls[11]
+    pull.contexts = [check_run("test", 2, status="IN_PROGRESS", conclusion=None, workflow="platform-pr-check")]
+    pull.rollup = "PENDING"
+    switch_on(scene)
+    scene.run()
+    assert scene.pull(11, "ci, class, merge_ready") == ("pending", "waiting", False)
+    pull.contexts = [check_run("test", 2, workflow="platform-pr-check")]
+    pull.rollup = "SUCCESS"
+    base_moved(scene, 11)
+    count = len(scene.github.queries)
+    scene.run(3)
+    assert scene.operations()[count:] == ["merges"]
+    assert scene.pull(11, "ci, class, merge_ready, mergeable_current") == ("pending", "waiting", False, True)
+    count = len(scene.github.queries)
+    scene.run(github_app.RECONCILE_SECONDS - 3)
+    reads = [variables.get("number") for operation, variables in scene.github.queries[count:] if operation == "pull"]
+    assert 11 in reads
+    assert scene.pull(11, "ci, class, merge_ready") == ("success", "merge_ready", True)
 
 
 def test_a_key_a_reconciliation_waits_for_is_read_in_full(scene: Scene) -> None:
