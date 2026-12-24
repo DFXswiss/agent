@@ -6,7 +6,7 @@
 // organization's key. A row that does not open has no action; the landing page shows the first rows and "Show all"; a
 // failure says so; a plain member, an organization with nothing waiting and a closed page show nothing.
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Secret } from '../../src/core/crypto/secret';
 import type { Sealed } from '../../src/core/crypto/signed';
 import { epochKey, ORG } from '../../src/core/log/state';
@@ -310,6 +310,33 @@ describe('the subscriptions of an organization on My subscriptions (ADR-1892)', 
     mount(quiet.t, page(), '/subscriptions');
     await waitFor(() => expect(quiet.t.client.of(`PUT /v1/subscriptions/${B}/addresses`)).toHaveLength(1));
     expect(screen.queryByTestId('orgsubs.addresses')).toBeNull();
+  });
+
+  it('names a record unwritable in one organization and refused in another as two items', async () => {
+    // Review 1 of #2372 at d9b0e76: one record with two outcomes gives two items with keys of their own, never a
+    // duplicate key
+    const { t, answer } = await orgWorld();
+    memberKey(t.store, t.org);
+    const elsewhere = '0190f000-0000-7000-8000-0000000000e9';
+    const entry = { id: A, kind: 'claude_subscription', version: 1, sealed: [], due: [t.org, elsewhere] };
+    t.client.on(list(t), () => ({ ...answer, addresses: [entry] }));
+    t.client.on(`PUT /v1/subscriptions/${A}/addresses`, () => {
+      throw new HubError('forbidden', 403);
+    });
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      mount(t, page(), '/subscriptions');
+      const shown = await screen.findByTestId('orgsubs.addresses');
+      const items = within(shown).getAllByTestId('orgsubs.addresses.item');
+      expect(items.map((item) => [item.dataset.key, item.dataset.status])).toEqual([
+        [A, 'unwritable'],
+        [A, 'failed'],
+      ]);
+      const warned = errors.mock.calls.map((call) => call.map(String).join(' '));
+      expect(warned.filter((text) => text.includes('same key'))).toEqual([]);
+    } finally {
+      errors.mockRestore();
+    }
   });
 
   it('shows a plain member nothing of it', async () => {

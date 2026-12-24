@@ -30,7 +30,8 @@ export function AddressOutcomes({
       <ul className="flex flex-col gap-1 [overflow-wrap:anywhere]">
         {shown.map((outcome) => (
           <li
-            key={outcome.id}
+            // one record may be `unwritable` in one organization and refused by the hub for the others: one item each
+            key={`${outcome.id}:${outcome.status}`}
             data-testid={`${testId}.item`}
             data-key={outcome.id}
             data-status={outcome.status}

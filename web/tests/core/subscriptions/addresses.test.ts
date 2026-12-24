@@ -377,6 +377,27 @@ describe('the address of a subscription sealed in its record', () => {
     expect(hub.puts.map((put) => put.id)).toEqual([C]);
   });
 
+  it('names a record unwritable in one organization and refused by the hub for the others, both', async () => {
+    // Review 1 of #2372 at d9b0e76: the outcomes of `addressWrites` and `writeAddresses` are joined, so one record may
+    // carry two; both are kept, each with its own status
+    const { t, answer } = await orgWorld();
+    t.client.on(`GET /v1/orgs/${t.org}/subscriptions`, () => ({
+      ...answer,
+      addresses: [{ id: A, kind: 'claude_subscription', version: 1, sealed: [], due: [t.org, OTHER_ORG] }],
+    }));
+    memberKey(t.store, t.org);
+    t.client.on(`PUT /v1/subscriptions/${A}/addresses`, () => {
+      throw new HubError('forbidden', 403);
+    });
+    const found = await loadOrgSubscriptions(t.context, t.org);
+    expect(await syncOrgAddresses(t.context, found, () => true)).toEqual([
+      { id: A, status: 'unwritable' },
+      { id: A, status: 'failed', code: 'forbidden' },
+    ]);
+    // only the organization whose key the browser holds was sent
+    expect(t.client.of(`PUT /v1/subscriptions/${A}/addresses`)).toHaveLength(1);
+  });
+
   it.each([MAX_WRITE, MAX_WRITE + 1, 2 * MAX_WRITE + 1])(
     'writes a record due in %i organizations in requests of at most MAX_WRITE addresses',
     async (count) => {
