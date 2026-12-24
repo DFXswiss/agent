@@ -49,9 +49,12 @@ A pull request is **known** for a repository
 Repository names compare case-insensitively and the branch does not matter (a commit to another branch of a repository
 with a pull request is no first change). A pull request linked to another task is not this task's and the hub keeps the
 mark. The hub's links (``agent_runner.contexts.prlinks``, ``hub.pr_link``) stay the only source of the "no PR" mark;
-the guest reads none of them inside a hook, only what the start named. A pull request neither names - opened on
-another VM after this start, finished after a ``pending`` answer, linked by a person, in a repository outside the hub's
-core list - never marks a task either; ``INSTRUCTION`` says how the session teaches the guest such a pull request
+the guest reads none of them inside a hook, only what the start named. The start names only the open pull requests of
+the hub's core repositories, and only a runner and hub with ``PULL-REPOS`` name them at all. A pull request neither
+names - opened on another VM after this start, finished after a ``pending`` answer, linked by a person, in a
+repository outside the hub's core list, or any pull request when an older runner or hub started the session - never
+marks a task either; ``INSTRUCTION`` says only that the core repositories' open pull requests known at the start are
+known, and how the session teaches the guest every other pull request of the task, whenever it was opened
 (``github.create_pull_request`` again answers ``duplicate``, ``github.pulls``).
 
 The state is kept per task in ``guest_meta`` (key ``draft_pr:<task_id>``: ``{repos: [...], prs: [...], journaled:
@@ -89,10 +92,10 @@ STEPS = (
 INSTRUCTION = (
     harness.NOTICE_PREFIX + "You changed the repository {repo} and this session knows no pull request of this task"
     " for it. Open the draft pull request now, before you write more code: " + STEPS + ". Then go on with the code on"
-    " that branch. The pull requests the platform knew for this task when this session started are already known"
-    " here; if the task has a pull request for this repository that was opened after that, request"
-    " github.create_pull_request with its head and base once more: it answers duplicate with that pull request, and"
-    " this session is not told again. "
+    " that branch. The open pull requests of this task in the platform's core repositories that the platform knew"
+    " when this session started are already known here; if the task has a pull request for this repository that"
+    " this session does not know, whenever it was opened, request github.create_pull_request with its head and base"
+    " once more: it answers duplicate with that pull request, and this session is not told again. "
     + str(FLAG_MINUTES)
     + ' minutes after this first change the task is marked "no PR" in the task list while it has no linked open or'
     " merged pull request of its own; a pull request of another task does not clear the mark. A task that only reads"

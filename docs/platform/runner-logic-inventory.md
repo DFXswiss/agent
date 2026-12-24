@@ -2304,7 +2304,7 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: measure-decide, local-state
-  - Where: `src/agent_guest/draftpr.py` `observe` (223), `event` (248), `_first` (166), `checkout_repo` (105), `seed` (205), `known` (218); `src/agent_guest/sessions.py` `SessionManager._ready` (1071); `src/agent_guest/hook_addons/draft_pr.py` `written` (39); `src/agent_guest/mcp_tools/request_operation.py` `draft_kind` (127)
+  - Where: `src/agent_guest/draftpr.py` `observe` (226), `event` (251), `_first` (169), `checkout_repo` (108), `seed` (208), `known` (221); `src/agent_guest/sessions.py` `SessionManager._ready` (1072); `src/agent_guest/hook_addons/draft_pr.py` `written` (39); `src/agent_guest/mcp_tools/request_operation.py` `draft_kind` (127)
   - Decides: whether a write or commit is the first change of a repository without a known pull request of the task, and then tells the session and journals `session.pr_missing`; the repositories the start's `pull_repos` names (guest change `PULL-REPOS`) are known from the start.
   - Package: WP-10
 - ID: GU-31

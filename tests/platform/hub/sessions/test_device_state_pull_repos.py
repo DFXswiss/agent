@@ -144,3 +144,21 @@ def test_the_read_is_driven_from_the_open_pull_requests_of_the_organizations(wor
         assert pull_repos.of_tasks(conn, [new_id()], [task]) == {}  # another organization's core repositories
         assert pull_repos.of_tasks(conn, [desk.org], []) == {}
         assert pull_repos.of_tasks(conn, [desk.org], [new_id()]) == {}
+
+
+def test_an_open_pull_request_of_a_repository_off_the_core_list_names_nothing(world: World, fleet: Fleet) -> None:
+    """A repository removed from the core list keeps its open rows, which nothing reads any more: it names nothing
+    (contracts/changes/PULL-REPOS.md), like the other reads of open pull requests."""
+    desk = org_desk(world)
+    task, main = desk.started()
+    api, old = repo(desk, "example-org/api"), repo(desk, "example-org/old")
+    for number, repo_id in ((1, api), (2, old)):
+        pull(desk, repo_id, number)
+        link(desk, repo_id, number, task, "created")
+    assert entries(fleet, desk)[main]["pull_repos"] == ["example-org/api", "example-org/old"]
+    desk.execute("UPDATE hub.core_repo SET unlisted_at = %s WHERE id = %s", desk.hub.clock(), old)
+    assert entries(fleet, desk)[main]["pull_repos"] == ["example-org/api"]
+    desk.execute("UPDATE hub.core_repo SET unlisted_at = %s WHERE id = %s", desk.hub.clock(), api)
+    assert "pull_repos" not in entries(fleet, desk)[main]
+    with desk.hub.pool.connection() as conn:
+        assert pull_repos.of_tasks(conn, [desk.org], [task]) == {}

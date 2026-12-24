@@ -40,6 +40,18 @@ def test_a_start_with_pull_repos_makes_the_first_change_of_that_repository_silen
     assert len(bodies(context, draftpr.JOURNAL_KIND)) == 1
 
 
+def test_the_instruction_claims_only_the_core_pull_requests_and_keeps_the_duplicate_way_for_every_other() -> None:
+    """The start names only the open pull requests of the core repositories, and an older runner or hub names none:
+    the instruction says no more than that, and offers the `duplicate` way for every pull request of the task the
+    session does not know, whenever it was opened."""
+    text = draftpr.INSTRUCTION.format(repo=REPO)
+    assert "open pull requests of this task in the platform's core repositories" in text
+    assert "when this session started are already known here" in text
+    assert "this session does not know, whenever it was opened, request github.create_pull_request" in text
+    assert "it answers duplicate with that pull request" in text
+    assert "opened after that" not in text
+
+
 def test_a_commit_of_a_named_repository_is_no_first_change(
     manager: sessions.SessionManager, context: ControlContext
 ) -> None:
