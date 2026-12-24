@@ -71,7 +71,10 @@ budget of an identity, but each daemon sees only GitHub's answers to its own req
 to the hub every few seconds (limit, remaining, reset, the counted requests, holds and sessions); the hub merges the
 reports of all daemons into one view per identity and resource - the window of the word GitHub gave last (among
 equally new words the earliest reset) and the limit and remaining of its word with the most used win, the sessions
-of all daemons count for the fair share - and answers it with the floors it decided for each lane. The scheduler goes
+of all daemons count for the fair share - and answers it with the floors it decided for each lane. GitHub keeps two
+overlapping windows of one budget (observed, not documented by GitHub), both count the same calls, and its answers name
+either in turn; the one that binds is the one with the most used, so a daemon keeps the word of a window that has not
+ended against a word of the other window that shows less used (`Budget.note`). The scheduler goes
 by whichever of GitHub's last word and that view shows the most used, its limit and remaining together, and by the
 reset, the floors and the sessions of that one's window (`Budget.basis`, the one place that decides them: the lower
 remaining while the limits agree; a word of another window than the view's, heard after the report, gets the view's
@@ -474,10 +477,11 @@ def _scaled(floors: Mapping[str, int], limit: int, named: int) -> dict[str, int]
 
 @dataclass
 class Budget:
-    """GitHub's last word on one resource of one account (module docstring), the counted reads of each session per
-    window, by the window's reset (`spent`, for the fair share), and the hub's view of the budget across every
-    daemon (`shared`). `seen` is the wall-clock time of GitHub's last word; `counted`, `held` and `longest` are the
-    counted requests, the holds and the longest hold per lane since the last report to the hub (`drained`)."""
+    """GitHub's last word on one resource of one account of the window that binds (module docstring, `note`), the
+    counted reads of each session per window, by the window's reset (`spent`, for the fair share), and the hub's view
+    of the budget across every daemon (`shared`). `seen` is the wall-clock time of that word; `counted`, `held` and
+    `longest` are the counted requests, the holds and the longest hold per lane since the last report to the hub
+    (`drained`)."""
 
     limit: int | None = None
     remaining: int | None = None
@@ -508,6 +512,20 @@ class Budget:
             return
         if session in self.session_calls or len(self.session_calls) < SESSIONS_KEPT:
             self.session_calls[session] = self.session_calls.get(session, 0) + 1
+
+    def note(self, limit: int, remaining: int, reset: float | None, now: float) -> None:
+        """GitHub's word `(limit, remaining, reset)` of an answer at `now`, kept as the budget's word unless the budget
+        keeps a word of another window that has not ended and shows more used (`_more_used`). GitHub keeps two
+        overlapping windows of one budget (observed, not documented by GitHub), both count the same calls, and its
+        answers name either in turn; the one that binds is the one with the most used. A word of the same window, one
+        without a reset, and any word once the kept one's window ended replace it as before, and so does a word of the
+        other window that shows more used. A word not kept leaves `seen` with the kept word (its time)."""
+        kept = self.reset
+        other = kept is not None and reset is not None and reset != kept and kept > now
+        if other and self.limit is not None and self.remaining is not None and kept is not None:
+            if not _more_used((limit, remaining, reset), (self.limit, self.remaining, kept)):
+                return
+        self.limit, self.remaining, self.reset, self.seen = limit, remaining, reset, now
 
     def drained_calls(self) -> tuple[dict[tuple[str, str, str], int], dict[str, int]]:
         """The requests by type, endpoint and outcome and the counted ones per session since the last report; they
@@ -587,10 +605,11 @@ class Budget:
         return found is not None and found.remaining < found.floors["background"]
 
     def spend(self, kind: str, session: str | None, lane: str = "read") -> None:
-        """One counted request of `lane` and `session` in the window its own answer names (`reset`: the client notes
-        the answer first): counted for the next report, taken from the hub's view of that window, and counted for the
-        session in that window; a window that has ended by GitHub's last word (`seen`) is dropped, and so is what was
-        counted without a reset once GitHub names one. Background work done for a session (`keeper`, `outcomes`) is
+        """One counted request of `lane` and `session` in the window of the budget's word once the client noted its
+        answer (`reset`, `note`: the answer's window, or the binding window kept against an answer of the other one,
+        which counts the same calls): counted for the next report, taken from the hub's view of that window, and
+        counted for the session in that window; a window that has ended by GitHub's last word (`seen`) is dropped, and
+        so is what was counted without a reset once GitHub names one. Background work done for a session (`keeper`, `outcomes`) is
         not the session's own and is not counted for its fair share, and neither is a write: the fair share (`fair`)
         splits the limit without the write reserve between the sessions' reads, and a write never waits, so a session
         that commits, pushes or comments a lot does not lose its reads to its writes (incident of 2026-12-22)."""
