@@ -83,7 +83,9 @@ import itertools
 import json
 import logging
 import threading
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
@@ -560,25 +562,62 @@ def _served_key(org: str, orgs: Sequence[str]) -> tuple[str, ...]:
     return tuple(sorted({org, *orgs}))
 
 
-PINNED = "SET LOCAL jit = off; SET LOCAL enable_seqscan = off"
-"""The settings the count runs with (`pinned`): no JIT compilation - with tens of thousands of uses the planner's
-estimate passes the JIT thresholds and compiling took 108 to 116 ms of a count that executes in about 1 ms - and the
-plan held to the indexes: the named releases by the GIN index `subscription_use_orgs`, the pool's records by the partial
-index `subscription_use_pool`, the records of the second program by `credential_owner_kinds`. The planner otherwise
-scans the whole table for a branch whose `LIMIT` it expects to reach early, and it misjudges how few uses are in the
-pool (REVIEW.md E-87: every read of a call by an index)."""
+PINNED = "SELECT pg_catalog.set_config('jit', 'off', true), pg_catalog.set_config('enable_seqscan', 'off', true)"
+"""The settings the count runs with (`pinned`), for the rest of the transaction or savepoint like `SET LOCAL`, in one
+statement that a pipeline can carry (a text of two statements cannot go out in a pipeline): no JIT compilation - with
+tens of thousands of uses the planner's estimate passes the JIT thresholds and compiling took 108 to 116 ms of a count
+that executes in about 1 ms - and the plan held to the indexes: the named releases by the GIN index
+`subscription_use_orgs`, the pool's records by the partial index `subscription_use_pool`, the records of the second
+program by `credential_owner_kinds`. The planner otherwise scans the whole table for a branch whose `LIMIT` it expects
+to reach early, and it misjudges how few uses are in the pool (REVIEW.md E-87: every read of a call by an index)."""
+UNPINNED = "SET LOCAL enable_seqscan TO DEFAULT"
+"""The sequential scans allowed again at the end of `pinned`."""
 
 
 def pinned(connection: Connection, statement: str, names: Mapping[str, Any]) -> list[Any]:
     """The rows of `statement` run with `PINNED`, in a transaction of its own or a savepoint of the caller's: the
-    sequential scans are allowed again before it ends (a rolled back savepoint drops the settings anyway), so the
-    caller's later statements keep their plans; JIT stays off for the rest of the caller's transaction, as after
-    `released_in`."""
-    with connection.transaction():
+    sequential scans are allowed again before it ends (`UNPINNED`; a rolled back savepoint drops the settings anyway),
+    so the caller's later statements keep their plans; JIT stays off for the rest of the caller's transaction, as after
+    `released_in`. The savepoint, `PINNED`, the statement and `UNPINNED` go out in a pipeline and are answered in one
+    wait, the release of the savepoint in a second one - where they took five waits one after the other, about six
+    times a request of the placement and decision of an admin's private organization (#2707). An error of the statement
+    rolls the savepoint back as before: the pipeline raises it when its answers are read, inside the savepoint."""
+    with connection.pipeline(), connection.transaction():
         connection.execute(PINNED)
-        rows = connection.execute(statement, names).fetchall()
-        connection.execute("SET LOCAL enable_seqscan TO DEFAULT")
+        cursor = connection.execute(statement, names)
+        connection.execute(UNPINNED)
+        rows = cursor.fetchall()
     return rows
+
+
+_COUNTED: ContextVar[tuple[Connection, dict[Any, Any]] | None] = ContextVar("admin_counted", default=None)
+"""The counts of the volume bound read in the block of `counted_once` on its connection, keyed like `kept`."""
+
+
+@contextmanager
+def counted_once(connection: Connection) -> Iterator[None]:
+    """A block of one request's transaction on `connection` in which the volume bound of one private organization over
+    exactly one set of organizations is counted once (`candidates_of`, `withheld_sets`): the placement of a new session
+    counts each candidate's set (`admin_orgs_by_device`), and the decision of the session placed on one of them counts
+    that device's set again (`admin_orgs` with the device) - the same count in the same transaction, where it took
+    two statements and the round trips of `pinned` each time (#2707). Like the reads of a pass of `decide_again`
+    (`kept`), the count is kept only by the private organization and the exact organization set, and only for the
+    block: nothing is kept across requests, the membership and the rule are read at every reading, and every read of
+    the records served still holds the bound itself in its own statement (`released_in` with `private`,
+    `admin_records`). An explicit `kept` wins over the block's."""
+    token = _COUNTED.set((connection, {}))
+    try:
+        yield
+    finally:
+        _COUNTED.reset(token)
+
+
+def _request_kept(connection: Connection, kept: dict[Any, Any] | None) -> dict[Any, Any] | None:
+    """`kept`, else the counts of the block of `counted_once` on `connection`, else None."""
+    if kept is not None:
+        return kept
+    found = _COUNTED.get()
+    return found[1] if found is not None and found[0] is connection else None
 
 
 def candidates_of(
@@ -588,7 +627,8 @@ def candidates_of(
     the private organization itself, `CANDIDATES`), up to `ADMIN_PRIVATE_LIMIT` + 1 - one statement for all of them,
     read at every call like the membership, never across calls; `kept`: the reads of a pass of `decide_again`
     (`agent_hub.models.access.Pass.shared`), kept by the private organization and the exact organization set, so a
-    reading that retained other organizations counts again."""
+    reading that retained other organizations counts again; without `kept` the counts of a block of `counted_once`."""
+    kept = _request_kept(connection, kept)
     keys = {org: _served_key(org, orgs) for org, orgs in served.items()}
     found: dict[str, int] = {}
     missing = {org: key for org, key in keys.items() if kept is None or ("admin_candidates", org, key) not in kept}
@@ -706,7 +746,8 @@ def withheld(
     the organizations of that device, which differ between devices, and is never noted, so two devices of one private
     organization never make its log alternate (ADR-1907 section 7a). A change is logged only for the counts this call
     read: a count kept in the pass (`kept`) was noted when it was read, under the stamp of that read, and is never noted
-    again under a newer one."""
+    again under a newer one; so is a count of a block of `counted_once`."""
+    kept = _request_kept(connection, kept)
     read = {
         org
         for org, orgs in served.items()
@@ -835,17 +876,36 @@ def withheld_sets(connection: Connection, private: str, sets: Sequence[tuple[str
     """The sets of `sets` - organizations served for the private organization `private` - whose candidates exceed
     `ADMIN_PRIVATE_LIMIT` (`CANDIDATES` over `private` and each set, the verdict of `withheld`), counted in one
     statement for all distinct sets (each labelled by its position, `CANDIDATES` names only the label). Never noted:
-    like the decision's reading with a device, the sets differ between devices (`withheld`, `note`)."""
+    like the decision's reading with a device, the sets differ between devices (`withheld`, `note`). In a block of
+    `counted_once` each count is kept there, so the decision on the device placed reads it again from there."""
     distinct = sorted(set(sets))
     if not distinct:
         return set()
-    names = {
-        "served": json.dumps({str(index): list(_served_key(private, orgs)) for index, orgs in enumerate(distinct)}),
-        "kinds": PROGRAM_KINDS,
-        "over": ADMIN_PRIVATE_LIMIT + 1,
-    }
-    counts = pinned(connection, CANDIDATES, names)
-    return {distinct[int(label)] for label, count in counts if int(count) > ADMIN_PRIVATE_LIMIT}
+    kept = _request_kept(connection, None)
+    counts = {} if kept is None else _kept_counts(kept, private, distinct)
+    missing = [orgs for orgs in distinct if orgs not in counts]
+    if missing:
+        names = {
+            "served": json.dumps({str(index): list(_served_key(private, orgs)) for index, orgs in enumerate(missing)}),
+            "kinds": PROGRAM_KINDS,
+            "over": ADMIN_PRIVATE_LIMIT + 1,
+        }
+        for label, count in pinned(connection, CANDIDATES, names):
+            orgs = missing[int(label)]
+            counts[orgs] = int(count)
+            if kept is not None:
+                kept[("admin_candidates", private, _served_key(private, orgs))] = int(count)
+    return {orgs for orgs, count in counts.items() if count > ADMIN_PRIVATE_LIMIT}
+
+
+def _kept_counts(kept: Mapping[Any, Any], private: str, sets: Sequence[tuple[str, ...]]) -> dict[tuple[str, ...], int]:
+    """The counts of `sets` of `private` that `kept` holds (`withheld_sets`)."""
+    found = {}
+    for orgs in sets:
+        count = kept.get(("admin_candidates", private, _served_key(private, orgs)))
+        if count is not None:
+            found[orgs] = int(count)
+    return found
 
 
 def serving(connection: Connection, org: UUID | str, owner: UUID | str, *, on: bool) -> list[str]:

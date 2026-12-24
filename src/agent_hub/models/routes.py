@@ -28,6 +28,7 @@ from typing import Any, cast
 from uuid import UUID
 
 from agent_hub.attention import store as attention
+from agent_hub.audit.chain import held
 from agent_hub.auth.fields import Empty, ModelId, Strict
 from agent_hub.db.pool import transaction
 from agent_hub.features import ADMIN_PRIVATE_ACCESSES, MULTI_AGENT
@@ -39,6 +40,7 @@ from agent_hub.orgs import rights
 from agent_hub.orgs.logs import platform_state
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import Actor, audit
+from agent_hub.subscriptions import shared
 from agent_hub.tasks.service import task_for_write
 from agent_hub.workgroups.routes import path_id
 
@@ -102,9 +104,12 @@ class ModelBody(Strict):
 def task_model(context: HubContext, user: UUID, task_id: UUID, model_id: str | None) -> Effects:
     """`PUT /v1/tasks/{task}/model` (module docstring) in one transaction; the effects. A changed model is an
     occasion to decide the access of the task's sessions again (ADR-818 section 6): a required model is served only
-    by the accesses whose catalog allows it."""
+    by the accesses whose catalog allows it. The audit row of the choice joins the next append of the transaction (a
+    session the choice takes back, its successor), one lock, one read of the chain's head and one insert for them
+    (`agent_hub.audit.chain.held`), and the volume bound of an admin's private organization is counted once per set
+    in it (`shared.counted_once`: the placement of a successor and its decision) - #2707, ADR-1191."""
     now = context.clock()
-    with transaction(context.pool) as connection:
+    with transaction(context.pool) as connection, held(connection), shared.counted_once(connection):
         effects = choice.set_task_model(
             connection,
             user,

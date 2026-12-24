@@ -584,10 +584,15 @@ def create_task(
     named = handling_task.requested(
         handling, captured=captured, special=orchestrator or analysis is not None, switches=switches
     )
+    from agent_hub.subscriptions import shared  # noqa: PLC0415 - imported where used, as `scheduler.reach` does
+
     with (
         _concurrent(),
         context.pool.connection() as connection,
         connection.transaction(),
+        # the placement of the first session and its decision count the volume bound of an admin's private
+        # organization once per set (#2707, ADR-1191)
+        shared.counted_once(connection),
     ):
         rights.require(connection, user, rights.WG_WRITE, wg_id=wg_id, write=True)
         for position, (event, kind) in enumerate(zip(events, KINDS[: len(events)], strict=True)):

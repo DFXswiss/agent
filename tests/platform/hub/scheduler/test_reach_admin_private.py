@@ -316,6 +316,52 @@ def test_a_device_whose_set_is_within_the_bound_keeps_it_when_the_union_is_above
     assert reaches(scene) == [False, True]
 
 
+def test_in_a_counted_block_the_decision_on_the_placed_device_reads_the_placements_count(
+    scene: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#2707: in a block of `shared.counted_once` (one request's transaction: the placement and the decision of the
+    session it placed) the volume bound over one device's set is counted once - the placement counts each candidate's
+    set (`admin_orgs_by_device`), and the decision on that device (`admin_orgs` with it) takes the count from the
+    block, also its verdict above the bound; the membership is read again. Outside a block, and in a new block, every
+    reading counts."""
+    device, other = scene.scene.device.id, scene.scene.other_device.id
+    x = admin_org(scene)
+    released(scene, x)
+    writer = scene.scene.writer.id
+    counts: list[str] = []
+    original = shared.pinned
+
+    def recorded(connection: Any, statement: str, names: Any) -> list[Any]:
+        if statement == shared.CANDIDATES:
+            counts.append(statement)
+        return original(connection, statement, names)
+
+    monkeypatch.setattr(shared, "pinned", recorded)
+
+    def both(connection: Any) -> tuple[dict[str, tuple[str, ...]], list[str]]:
+        found = shared.admin_orgs_by_device(connection, scene.org, writer, [device, other], on=True)
+        return found, shared.admin_orgs(connection, scene.org, writer, on=True, device=other)
+
+    with scene.hub.pool.connection() as connection, shared.counted_once(connection):
+        assert both(connection) == ({other: (x,)}, [x])
+    assert len(counts) == 1
+    counts.clear()
+    with scene.hub.pool.connection() as connection:
+        assert both(connection) == ({other: (x,)}, [x])
+    assert len(counts) == 2
+    # the membership is read at every reading: a lost admin role ends the organization in the same block
+    with scene.hub.pool.connection() as connection, shared.counted_once(connection):
+        assert shared.admin_orgs_by_device(connection, scene.org, writer, [device, other], on=True) == {other: (x,)}
+        scene.execute("UPDATE hub.org_member SET role = 'member' WHERE org_id = %s AND principal_id = %s", x, writer)
+        assert shared.admin_orgs(connection, scene.org, writer, on=True, device=other) == []
+    scene.execute("UPDATE hub.org_member SET role = 'admin' WHERE org_id = %s AND principal_id = %s", x, writer)
+    counts.clear()
+    monkeypatch.setattr(shared, "ADMIN_PRIVATE_LIMIT", 0)
+    with scene.hub.pool.connection() as connection, shared.counted_once(connection):
+        assert both(connection) == ({other: ()}, [])
+    assert len(counts) == 1
+
+
 def holds_key(desk: Desk, org: str, device: str) -> None:
     """`device` holds the current epoch of `org`'s credential key (`eligibility.ORG_KEY_HOLDER`)."""
     now = desk.hub.clock()

@@ -18,6 +18,7 @@ from typing import Any
 
 import pytest
 
+from agent_hub.audit import chain
 from agent_hub.capacity import room
 from agent_hub.failover import sweep
 from agent_hub.features import Switches
@@ -384,6 +385,35 @@ def test_choosing_a_model_takes_a_start_back_from_an_outdated_device(desk: Desk,
     assert _put(writer, running, OPUS_48).status_code == 200
     assert (desk.session(started)["device_id"], desk.session(started)["state"]) == (old.id, "working")
     assert hints(published, kind="session.start") == []
+
+
+def test_the_choice_joins_the_next_append_of_the_audit_chain(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#2707: the row `task.model` of a choice that takes a start back is appended together with the rows of the
+    take-back (one lock, one read of the chain's head and one insert, `chain.held`), first among them, so the chain
+    keeps the order of the events; a choice that takes nothing back appends its row alone at the end of the request."""
+    writer, current, old = desk.scene.writer, desk.scene.device, desk.scene.other_device
+    _announce(desk, current)
+    desk.online(old, load=(1, 1))
+    desk.online(current, load=(90, 20))
+    task, session = desk.started()
+    assert desk.session(session)["device_id"] == old.id
+    appended: list[list[str]] = []
+    original = chain._append
+
+    def counted(connection: Any, rows: Any, *, wait: bool) -> Any:
+        appended.append([row.action for row in rows])
+        return original(connection, rows, wait=wait)
+
+    monkeypatch.setattr(chain, "_append", counted)
+    assert _put(writer, task, OPUS_48).status_code == 200
+    joined = [actions for actions in appended if "task.model" in actions]
+    assert len(joined) == 1
+    assert joined[0][0] == "task.model"
+    assert len(joined[0]) > 1
+    appended.clear()
+    assert _put(writer, task, FABLE).status_code == 200  # its successor runs on a device that runs the model
+    assert [actions for actions in appended if "task.model" in actions] == [["task.model"]]
+    assert [row[3] for row in audit_rows(desk, "task.model")] == [{"model_id": OPUS_48}, {"model_id": FABLE}]
 
 
 def test_with_no_device_that_runs_the_model_the_ended_start_is_followed_by_a_waiting_one(

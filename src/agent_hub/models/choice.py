@@ -80,6 +80,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.agents import combinations, pinning, programs, relay
+from agent_hub.audit.chain import hold
 from agent_hub.audit.recorder import unchanged
 from agent_hub.config import ModelCatalog
 from agent_hub.crypto.encoding import format_time, parse_time
@@ -92,7 +93,7 @@ from agent_hub.scheduler import load
 from agent_hub.sessions import failover, rows, transitions
 from agent_hub.sessions.derive import FAILED, MODEL_OUTDATED
 from agent_hub.sessions.effects import Effects
-from agent_hub.sessions.taskstate import HUB, Actor, TaskRow, audit, refresh_task
+from agent_hub.sessions.taskstate import HUB, Actor, TaskRow, audit_row, refresh_task
 from agent_hub.subscriptions import shared as shared_rule
 from agent_hub.subscriptions.accounts import duplicate_owners
 from agent_hub.subscriptions.shared import released_in
@@ -146,8 +147,10 @@ def set_task_model(
         return effects
     if current[0] != model_id:
         connection.execute("UPDATE hub.task SET model_id = %s WHERE id = %s", (model_id, task.id))
-    # also a role model the person keeps as their own is a change of the task: audited like a new choice
-    audit(connection, Actor("user", user), "task.model", task, now, detail={"model_id": model_id})
+    # also a role model the person keeps as their own is a change of the task: audited like a new choice; inside the
+    # route's `held` block the row joins the transaction's next append (the audit lock is held since `lock_task`, so
+    # no lock order changes), outside one it is appended at once
+    hold(connection, audit_row(Actor("user", user), "task.model", task, now, detail={"model_id": model_id}))
     if model_id is not None:
         replace_outdated(connection, task, now, effects=effects)
     effects.org_frame(task.org_id, "task", cast(dict[str, Any], rows.task_json(connection, task.id)))

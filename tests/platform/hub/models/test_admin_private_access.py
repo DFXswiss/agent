@@ -23,6 +23,7 @@ from types import SimpleNamespace
 from typing import Any, cast
 from uuid import UUID
 
+import psycopg
 import pytest
 
 from agent_hub.agents import combinations, defaults, review2_fallback, review_child
@@ -2362,6 +2363,30 @@ def test_the_read_and_its_count_are_one_statement(keys: Keys, bound: None) -> No
     for statement in (shared.RELEASED_BOUNDED, shared.ADMIN_RECORDS):
         assert ";" not in statement
         assert shared.CANDIDATES in statement
+
+
+def test_a_pinned_read_goes_out_in_a_pipeline_and_leaves_the_callers_transaction_as_before(
+    keys: Keys, bound: None
+) -> None:
+    """#2707: `shared.pinned` sends its savepoint, `shared.PINNED`, the statement and `shared.UNPINNED` in a pipeline,
+    so each is one statement (a pipeline carries no text of two). Inside the caller's transaction the read answers as
+    before, the sequential scans are allowed again after it and JIT stays off; a statement that fails rolls only the
+    savepoint back, and the caller's transaction goes on."""
+    for statement in (shared.PINNED, shared.UNPINNED):
+        assert ";" not in statement
+    private, release, _session_id = _scene(keys)
+    orgs = sorted([private, keys.org])
+    names = {**shared._bounded_names(private, orgs), "orgs": orgs, "pooled": False}
+    show = "SELECT pg_catalog.current_setting('enable_seqscan'), pg_catalog.current_setting('jit')"
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        rows = shared.pinned(connection, shared.RELEASED_BOUNDED, names)
+        assert [(row[0], str(row[1])) for row in rows] == [(1, release)]
+        assert tuple(cast(Any, connection.execute(show).fetchone())) == ("on", "off")
+        with pytest.raises(psycopg.errors.DivisionByZero):
+            shared.pinned(connection, "SELECT 1 / 0", {})
+        assert tuple(cast(Any, connection.execute(show).fetchone())) == ("on", "off")
+        again = shared.pinned(connection, shared.RELEASED_BOUNDED, names)
+        assert [(row[0], str(row[1])) for row in again] == [(1, release)]
 
 
 def test_the_read_counts_once_however_many_records_it_reads(keys: Keys, bound: None) -> None:
