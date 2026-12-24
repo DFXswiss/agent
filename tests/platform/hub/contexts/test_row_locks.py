@@ -69,11 +69,10 @@ SEEN: dict[tuple[str, str], str] = {
         "credentials/records.py",
         'connection.execute(f"SELECT 1 FROM {table} WHERE id = %s FOR UPDATE", (owner,))',
     ): "org",
-    # ADR-418: the organization's KAS login; `_STORED`, a constant of its module, reads `hub.credential` alone
+    # ADR-418: the organization's KAS login and `kas` record (`orgkas.stored(..., lock=True)`); `_STORED`, a constant
+    # of its module, reads `hub.credential` alone
     ("credentials/orgkas.py", _SUFFIX): "credential",
     ("credentials/records.py", _SUFFIX): "credential",
-    # the organization's `kas` record (`orgkas.stored(..., lock=True)`), a row of `hub.credential`
-    ("credentials/orgkas.py", _SUFFIX): "credential",
     (
         "macbooking/store.py",
         'return _booking(connection.execute(query + (" FOR UPDATE" if lock else ""), (wg_id,)).fetchone())',
@@ -618,6 +617,10 @@ TASK_ROW_LOCKS: dict[tuple[str, str], str] = {
         "`_task_free`: `TRY_AUDIT_LOCK` right before (the report holds it from `_lock`; the open-pull guard and the"
         " coordinator's wake leave a held one to the next pass), or the sweep of `autofix.wake` tries it later"
         " (`audit_tried`)"
+    ),
+    ("contexts/watch.py", 'f" (SELECT true FROM hub.task f WHERE f.id = t.id {ROW_LOCK} SKIP LOCKED) IS NOT NULL,"'): (
+        "`_START_FACTS`: a probe that never waits (`SKIP LOCKED`), in a savepoint `_startable` rolls back, so it keeps"
+        " no row; the report takes its audit lock before any row it keeps (`_lock`)"
     ),
     ("failover/sweep.py", _SKIPPED): "`_task`: `handle` and `resume` take the audit lock first",
     ("failover/watchdog.py", _SKIPPED): "`_locked`: `handle` takes the audit lock first",

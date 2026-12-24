@@ -36,6 +36,17 @@ repository's open pull requests whose `mergeable` is unknown after each of the d
 on an answer that is still unknown after that as `null`, as REST does after its third read. Before, each such pull
 request was read again with REST, up to three counted `core` requests per pull request and move of the base. A failure
 of such a query leaves those pull requests to REST.
+
+**A reader of the title and text** (`text`, the watch's read of a pull request whose title and text the hub asks for,
+`watch._hub_text`) gets the entry only when it holds what `GET /pulls/{n}` would give that judgement: GitHub had settled
+`mergeable` for it (while the merge state is `UNKNOWN`, GraphQL answers a new head's `changedFiles` as 0, which REST's
+`changed_files` is not), the entry holds the title, the text and the changed file count, each in its form (`textual`),
+and its author is a user or a bot (`AUTHORS`: `rest` names every other kind a `User`, which REST names as it is).
+Otherwise that reader reads with REST as before. The body is taken as GraphQL answers it, which is REST's `body` field,
+with an empty text `""` given as `null` as REST gives it (`rest`). Such a reader names its pull request only once its
+identity is picked and its client exists (`want`): the number is kept for that client's key and repository alone
+(`Batch.keyed`), so only that key's query asks for it, and a reader whose identity is ruled out names nothing. A number
+named after that key's query was sent is not in it: that reader reads with REST.
 """
 
 from __future__ import annotations
@@ -66,6 +77,9 @@ FIELDS = (
 text, changed file count and author's kind for the watch's judgement of the text, `watch._text_round`)."""
 STATES = {"OPEN": ("open", False), "CLOSED": ("closed", False), "MERGED": ("closed", True)}
 MERGEABLE = {"MERGEABLE": True, "CONFLICTING": False, "UNKNOWN": None}
+AUTHORS = frozenset({"User", "Bot"})
+"""The author kinds (`author.__typename`) whose entry a reader of the title and text gets (`pull`, `text`): the two that
+`rest` names as REST does."""
 REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 
 
@@ -87,6 +101,8 @@ class Facts:
     pulls: dict[int, dict[str, Any]] = field(default_factory=dict)
     settled: dict[int, bool] = field(default_factory=dict)
     refs: dict[str, str] = field(default_factory=dict)
+    kinds: dict[int, str | None] = field(default_factory=dict)
+    """The author's kind GitHub named per pull request (`author.__typename`; None without an author or a name)."""
     asked: bool = False
     """The query asked again for the pull requests GitHub had not settled (`Batch.settle`): what is still unknown is
     passed on as `null`, as REST does after its last read."""
@@ -100,6 +116,23 @@ def _target(value: object) -> str | None:
     """The commit a ref's `target` names, None for a ref GitHub did not answer (deleted)."""
     target = value.get("target") if isinstance(value, dict) else None
     return _oid(target.get("oid")) if isinstance(target, dict) else None
+
+
+def kind_of(node: object) -> str | None:
+    """The author's kind of a pull request of the answer (`author.__typename`), None without an author or a name."""
+    author = node.get("author") if isinstance(node, dict) else None
+    kind = author.get("__typename") if isinstance(author, dict) else None
+    return kind if isinstance(kind, str) else None
+
+
+def textual(pull: dict[str, Any]) -> bool:
+    """Whether an entry (`rest`) holds all a reader of the title and text judges, each in the form `GET /pulls/{n}`
+    gives it: the title, the text (an empty one as `null`) and a changed file count that is a whole number of 0 or
+    more; `rest` adds each only when GitHub answered it so, and a part that is missing never counts as read."""
+    title, changed = pull.get("title"), pull.get("changed_files")
+    body_ok = "body" in pull and (pull["body"] is None or isinstance(pull["body"], str))
+    count_ok = isinstance(changed, int) and not isinstance(changed, bool) and changed >= 0
+    return isinstance(title, str) and body_ok and count_ok
 
 
 def rest(repo: str, node: object) -> tuple[dict[str, Any], bool, dict[str, str]] | None:
@@ -162,6 +195,9 @@ class Batch:
 
     wanted: dict[str, set[int]] = field(default_factory=dict)
     """Repository (lower case) -> numbers of its wanted pull requests."""
+    keyed: dict[tuple[str, str], set[int]] = field(default_factory=dict)
+    """(key, repository in lower case) -> numbers a reader of that key named once its identity was picked (`want`):
+    only the query of that key asks for them."""
     loads: dict[tuple[str, str], asyncio.Future[Facts | None]] = field(default_factory=dict)
     settles: dict[tuple[str, str], asyncio.Future[bool]] = field(default_factory=dict)
     """The asks again of a repository and key for the pull requests GitHub had not settled (`settle`)."""
@@ -173,13 +209,20 @@ class Batch:
         if REPO_RE.fullmatch(repo):
             self.wanted.setdefault(repo.lower(), set()).add(number)
 
+    def want_for(self, key: str, repo: str, number: int) -> None:
+        """Name a pull request the query of `key` alone reads (`want`)."""
+        if key and REPO_RE.fullmatch(repo):
+            self.keyed.setdefault((key, repo.lower()), set()).add(number)
+
     async def facts(self, client: GitHubClient, repo: str) -> Facts | None:
         """What the round's query told of `repo` for the client's key, the query sent now when it is the first read;
         None when there is nothing to give (module docstring, "REST stays the fallback")."""
         lower = repo.lower()
-        if lower not in self.wanted or not client.cache_key:
+        if not client.cache_key:
             return None
         key = (client.cache_key, lower)
+        if lower not in self.wanted and key not in self.keyed:
+            return None
         running = self.loads.get(key)
         if running is None:
             running = asyncio.get_running_loop().create_future()
@@ -195,8 +238,10 @@ class Batch:
         return found
 
     async def _load(self, client: GitHubClient, repo: str) -> Facts | None:
-        found = Facts(client.cache.generation(f"/repos/{repo.lower()}"))
-        return found if await self._ask(client, repo, sorted(self.wanted[repo.lower()]), found) else None
+        lower = repo.lower()
+        found = Facts(client.cache.generation(f"/repos/{lower}"))
+        numbers = self.wanted.get(lower, set()) | self.keyed.get((client.cache_key, lower), set())
+        return found if await self._ask(client, repo, sorted(numbers), found) else None
 
     async def _ask(self, client: GitHubClient, repo: str, numbers: list[int], found: Facts) -> bool:
         """Ask the query for `numbers` of `repo` and keep what it answered in `found`; False when a query failed."""
@@ -214,11 +259,13 @@ class Batch:
             if not isinstance(repository, dict):
                 return False  # GitHub does not show this repository to the token: REST, which names the refusal
             for index, number in enumerate(part):
-                answered = rest(repo, repository.get(f"p{index}"))
+                node = repository.get(f"p{index}")
+                answered = rest(repo, node)
                 if answered is None or answered[0]["number"] != number:
                     continue  # an error or `null` for this pull request (not found): REST names it
                 pull, settled, refs = answered
                 found.pulls[number], found.settled[number] = pull, settled
+                found.kinds[number] = kind_of(node)
                 for ref, oid in refs.items():
                     found.refs.setdefault(ref, oid)
         return True
@@ -265,16 +312,44 @@ def running(batch: Batch) -> Iterator[Batch]:
         ROUND.reset(token)
 
 
+def want(client: GitHubClient, repo: str, number: int) -> None:
+    """Name a pull request of a reader whose identity is picked and whose client exists to the round's query of that
+    client's key alone (`Batch.want_for`, module docstring); nothing outside a round."""
+    batch = ROUND.get()
+    if batch is not None:
+        batch.want_for(client.cache_key, repo, number)
+
+
+def _judgeable(found: Facts, number: int) -> bool:
+    """Whether the entry of `number` holds what `GET /pulls/{n}` gives a reader of the title and text (module
+    docstring, "A reader of the title and text"): GitHub had settled `mergeable` (it had not counted the changed files
+    of the head before), the title, the text and the changed file count are there in their form (`textual`), and
+    `rest` named the author's kind as REST does (`AUTHORS`)."""
+    settled, kind = found.settled[number], found.kinds.get(number)
+    return settled and textual(found.pulls[number]) and kind in AUTHORS
+
+
 async def pull(
-    client: GitHubClient, repo: str, number: int, *, settled: bool = True, delays: tuple[float, ...] = ()
+    client: GitHubClient,
+    repo: str,
+    number: int,
+    *,
+    settled: bool = True,
+    delays: tuple[float, ...] = (),
+    text: bool = False,
 ) -> dict[str, Any] | None:
     """The pull request from the round's batch in the form of `GET /pulls/{n}` (a copy of its own), None when the
     caller reads it with REST (module docstring); `settled`: the caller reads `mergeable`, so for an open pull request
-    whose `mergeable` GitHub had not settled the query is asked again first, after each of `delays` (`Batch.settle`)."""
+    whose `mergeable` GitHub had not settled the query is asked again first, after each of `delays` (`Batch.settle`);
+    `text`: the caller judges the title and text, so an entry whose `mergeable` GitHub had not settled, that lacks a
+    part of the text (`textual`) or whose author is of another kind than `AUTHORS` is not given (module docstring, "A
+    reader of the title and text")."""
     batch = ROUND.get()
     found = None if batch is None else await batch.facts(client, repo)
     if batch is None or found is None or number not in found.pulls:
         return None
+    if text and not _judgeable(found, number):
+        return None  # not what `GET /pulls/{n}` gives the judgement of the text: REST, as before
     if settled and found.pulls[number]["state"] == "open" and not found.settled[number] and not found.asked:
         if await batch.settle(client, repo, found, delays) is None:
             return None  # the query failed: REST, which reads it again until GitHub settled it
