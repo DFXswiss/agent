@@ -443,6 +443,8 @@ class TestBoth(Mixin, other.Unknown):
         ("const a = <b title=\"x\" />; const c = <i>don't</i>;\nit('yes', f);", ["yes"]),
         ("test.step('no', f); test.use({ a: 1 }); a.test('no'); const test = it; it('yes', f); // end", ["yes"]),
         ("test('a', () => { test.skip(phone, 'why'); test.fail(); });", ["a"]),
+        ("test.describe('a', () => { test.skip(phone, 'why'); test('b', f); });", ["a > b"]),
+        ("it('a', () => { const test = (state) => state; test('no'); }); it('b', f);", ["a", "b"]),
         ("const a = x) + 1; it('yes', f);", ["yes"]),
         ("it.each(table)\nconst b = 1; it('yes', f); /* open", ["yes"]),
     ],

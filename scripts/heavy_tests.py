@@ -17,7 +17,9 @@ ends with `/` is a directory, any other one is exactly that file.
 
 A title the source does not spell out (`it(check.name, ...)`, a Playwright title with `${...}`) is a pattern: at least
 one row must fit it, and every row that fits is judged. So a value that is new in the data of such a title is not
-noticed as missing. A file this module cannot read for certain is named as unreadable, never passed over.
+noticed as missing, and neither is a second test of the same name: both are cases of one row. A test that code of
+another file registers is not seen; the row its run writes is one without a test, so the check says so. A file this
+module cannot read for certain is named as unreadable, never passed over.
 """
 
 from __future__ import annotations
@@ -368,7 +370,10 @@ def scan(source: str) -> Iterator[tuple[Title, ...]]:
     """The titles of every test of a Vitest or Playwright file, from its outermost `describe` to its own."""
     calls, ends = outline(source)
     open_groups: list[tuple[int, Title]] = []
+    test_end = 0
     for at, call in sorted(calls.items()):
+        if at < test_end:
+            continue  # a test holds no other one: a function of its own with such a name, or an annotation
         while open_groups and at >= open_groups[-1][0]:
             open_groups.pop()
         modifiers = set(re.findall(r"\.\w+", call.group(2)))
@@ -385,6 +390,7 @@ def scan(source: str) -> Iterator[tuple[Title, ...]]:
         if group:
             open_groups.append((ends[bracket], name))
         else:
+            test_end = ends[bracket]
             yield (*(outer for _end, outer in open_groups), name)
 
 
