@@ -60,8 +60,8 @@ from tests.platform.hub.usage.support import Meter
 
 
 def community(stage: Stage) -> None:
-    answer = stage.scene.writer.browser.post("/v1/community/join", json={})
-    assert answer.status_code == 200, answer.text
+    """A member who holds the community's key."""
+    stage.clients["member"] = Community(stage.hub).founder().client
 
 
 def community_empty(stage: Stage) -> None:
@@ -236,6 +236,14 @@ def sprint_running(stage: Stage) -> None:
     for task in tasks[:2]:
         sprints.planned(desk, task, stage.values["sprint"])
     sprints.start(desk, stage.values["sprint"])
+    reports.project(desk)
+
+
+def sprint_completed(stage: Stage) -> None:
+    """The running sprint completed, and the reports built from it."""
+    sprint_running(stage)
+    desk = stage.outbox.desk
+    ok(sprints.act(desk, stage.values["sprint"], "complete"))
     reports.project(desk)
 
 
@@ -493,6 +501,7 @@ STATES: dict[str, Callable[[Stage], None]] = {
         samples,
         sprint,
         sprint_archived,
+        sprint_completed,
         sprint_planned,
         sprint_running,
         upload_begun,

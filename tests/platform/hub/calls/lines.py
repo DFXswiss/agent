@@ -11,7 +11,7 @@ here and no test of its own.
   not name takes the stage's value of its own name.
 - `status`, `answer`: the answer of the call when it did its work; any other answer fails and is no measurement.
   `answer` names the fields that tell that work from a refusal, an endpoint that is switched off or an empty list
-  with the same status: the value each has, `...` for any value that is not empty.
+  with the same status: the value each has, `...` for any value that is not empty; `a.b` is the field `b` in `a`.
 """
 
 from __future__ import annotations
@@ -35,7 +35,7 @@ class Call(NamedTuple):
 
 
 CALLS: dict[str, Call] = {
-    "GET /v1/community": Call("writer", "community"),
+    "GET /v1/community": Call("member", "community", answer={"epoch": ..., "wrap": ...}),
     "GET /v1/device/core-local-ci/{owner}/{name}/{number}": Call(
         "device", "checked", query={"head": "{head}"}, answer={"records": True, "local_ci": ...}
     ),
@@ -101,7 +101,11 @@ CALLS: dict[str, Call] = {
         "device", "placement", body={"session_id": "{session}", "cpus": 1}, answer={"room": True}
     ),
     "POST /v1/device/contexts/{object}/commit": Call(
-        "device", "upload_begun", path={"object": "{checkpoint}"}, body={"manifest": "{manifest}", "sig": "{sig}"}
+        "device",
+        "upload_begun",
+        path={"object": "{checkpoint}"},
+        body={"manifest": "{manifest}", "sig": "{sig}"},
+        answer={"replayed": False},
     ),
     "POST /v1/device/guest-links": Call("platform", "guest_waiting", body={"vm_kind": "work", "vm_id": "wvm-0a1b2c3f"}),
     "POST /v1/device/guest-links/end": Call(
@@ -158,7 +162,9 @@ CALLS: dict[str, Call] = {
         body={"kind": "golden", "source_commit": "a" * 40, "task_id": "{task}"},
         answer={"result": "ordered"},
     ),
-    "POST /v1/workgroups/{wg}/attachments/{object}/commit": Call("writer", "upload_begun", body="{file}"),
+    "POST /v1/workgroups/{wg}/attachments/{object}/commit": Call(
+        "writer", "upload_begun", body="{file}", answer={"replayed": False}
+    ),
     "POST /v1/workgroups/{wg}/merge-orders/{order}/end": Call("admin", "merge_open", body={}),
     "POST /v1/workgroups/{wg}/merge-requests/{request}/cancel": Call("writer", "merge_open", body={}),
     "PUT /v1/deploy-targets/{id}/status": Call("deploy", "deploy", body="{body}", status=201),
@@ -166,11 +172,17 @@ CALLS: dict[str, Call] = {
         "admin", "milestone", body={"target": {"day": "2027-01-15", "time": None, "zone": "UTC"}}
     ),
     "PUT /v1/orgs/{org}/milestones/{milestone}/items/{item}/done": Call("admin", "milestone", body={"done": True}),
-    "PUT /v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix": Call("admin", "pull", body={"setting": "on"}),
+    "PUT /v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix": Call(
+        "admin", "pull", body={"setting": "off"}, answer={"setting": "off"}
+    ),
     "PUT /v1/orgs/{org}/sprints/{sprint}": Call("writer", "sprint", body={"board_id": "{board}"}),
     "PUT /v1/tasks/{task}/pin": Call("writer", body={}),
     "PUT /v1/workgroups/{wg}/attachments/{object}/chunks/{index}": Call(
-        "writer", "upload_begun", path={"object": "{fresh}"}, body={"ct": "{chunk}"}
+        "writer",
+        "upload_begun",
+        path={"object": "{fresh}"},
+        body={"ct": "{chunk}"},
+        answer={"replayed": False},
     ),
     "PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee": Call("writer", "link", body={"assignee_id": "{user}"}),
     # what the tests that name it call only with the feature off or to see it refused
@@ -179,17 +191,27 @@ CALLS: dict[str, Call] = {
     ),
     "GET /v1/orgs/{org}/boards/{board}/columns/{column}/cards": Call("reader", "kanban", answer={"tasks": ...}),
     "GET /v1/orgs/{org}/boards/{board}/lanes": Call("reader", "kanban", answer={"lanes": ...}),
-    "GET /v1/orgs/{org}/boards/{board}/reports/velocity": Call("reader", "sprint_running"),
+    "GET /v1/orgs/{org}/boards/{board}/reports/velocity": Call(
+        "reader", "sprint_completed", answer={"report.sprints": ..., "report.rebuilding": False}
+    ),
     "DELETE /v1/orgs/{org}/kas": Call("admin", "kas_stored", query={"record_id": "{record}", "version": "1"}),
     "GET /v1/orgs/{org}/costs/value": Call("admin", "costs", answer={"tasks": ..., "models": ...}),
     "GET /v1/orgs/{org}/kas": Call("admin", "kas_stored", answer={"record": ...}),
     "GET /v1/orgs/{org}/milestones": Call("admin", "milestone", answer={"items": ...}),
-    "GET /v1/orgs/{org}/sprints/{sprint}": Call("reader", "sprint_running"),
-    "GET /v1/orgs/{org}/sprints/{sprint}/health": Call("reader", "sprint_running"),
-    "GET /v1/orgs/{org}/sprints/{sprint}/reports/burndown": Call("reader", "sprint_running"),
-    "GET /v1/orgs/{org}/sprints/{sprint}/reports/burnup": Call("reader", "sprint_running"),
-    "GET /v1/orgs/{org}/topics/{topic}/reports/created-resolved": Call("reader", "sprint_running"),
-    "GET /v1/orgs/{org}/topics/{topic}/reports/cumulative-flow": Call("reader", "sprint_running"),
+    "GET /v1/orgs/{org}/sprints/{sprint}": Call("reader", "sprint_running", answer={"sprint": ...}),
+    "GET /v1/orgs/{org}/sprints/{sprint}/health": Call("reader", "sprint_running", answer={"health": ...}),
+    "GET /v1/orgs/{org}/sprints/{sprint}/reports/burndown": Call(
+        "reader", "sprint_running", answer={"report.days": ..., "report.rebuilding": False}
+    ),
+    "GET /v1/orgs/{org}/sprints/{sprint}/reports/burnup": Call(
+        "reader", "sprint_running", answer={"report.days": ..., "report.rebuilding": False}
+    ),
+    "GET /v1/orgs/{org}/topics/{topic}/reports/created-resolved": Call(
+        "reader", "sprint_running", answer={"report.days": ..., "report.rebuilding": False}
+    ),
+    "GET /v1/orgs/{org}/topics/{topic}/reports/cumulative-flow": Call(
+        "reader", "sprint_running", answer={"report.days": ..., "report.rebuilding": False}
+    ),
     "POST /v1/community/epochs": Call("member", "community_empty", body="{body}"),
     "POST /v1/deploy-targets/{id}/proposals": Call("deploy", "deploy", body="{proposal}", status=201),
     "POST /v1/orgs/{org}/kas/reveal": Call("admin", "kas_stored", body={"record_id": "{record}", "version": 1}),

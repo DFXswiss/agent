@@ -23,7 +23,9 @@ def test_the_call_is_answered(stage: Stage, endpoint: str) -> None:
     answer = client.request(method, stage.address(path, call.path), **options)
     assert answer.status_code == call.status, answer.text
     for field, expected in call.answer.items():
-        found = answer.json().get(field)
+        found = answer.json()
+        for name in field.split("."):
+            found = found[name]
         assert found if expected is ... else found == expected, (field, answer.text)
 
 
