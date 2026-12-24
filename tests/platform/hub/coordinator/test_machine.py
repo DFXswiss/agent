@@ -1718,7 +1718,7 @@ def test_the_texts_name_a_carried_review() -> None:
     assert "102 of head" not in comment
     assert "Review 1" not in comment
     assert "Review 2" not in comment
-    assert f"- Merge: {texts.MERGED_BY_PERSON}" in comment  # ADR-1468 section 6: a person merges a carried head
+    assert texts.MERGED_BY_PERSON not in comment  # a carried comment (the switch off) keeps its text of before
     plain = texts.closing_comment(_order("closing", comments=(101, 102)), REPO, 7)
     assert texts.MERGED_BY_PERSON not in plain  # a head reviewed itself names no such wait
 
