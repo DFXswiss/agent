@@ -7,6 +7,7 @@
 //   figures);
 // - "Model availability", the compact workspace figure and its trend (`ModelAvailability.tsx`, the prototype's
 //   `PROTO.modelAvailability(true)`; the full chart with its ranges and preview is the one of "My subscriptions");
+// - the open deploy requests that wait for the reader (`DeployApprovalList`, ADR-849 section 7);
 // - "Waiting for you" and "My tasks" (`HomeCards.tsx`);
 // - one quiet line with "Situations", the way to the hub's situations of the open tasks at their sub-page
 //   (`/o/:org/situation`, `HomeSituationScreen`); they are not shown here a second time (rule E-61);
@@ -24,10 +25,13 @@ import { newTaskTarget, writableWorkgroups } from '../../../core/tasks/send';
 import { PAGE, PageHead } from '../../calm/Page';
 import { useNow } from '../../countdown/useNow';
 import { useStore } from '../../hooks/useStore';
+import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import { useTexts } from '../../subscriptions/texts';
 import { StartDeviceCapacity } from '../monitoring/StartDeviceCapacity';
+import { workgroupLabel } from '../tasks/FirstTask';
 import { useDirectory, useOrgView } from '../tasks/hooks';
+import { DeployApprovalList } from './DeployApprovals';
 import { HEAD_BUTTON, HEAD_PRIMARY, HomeCards } from './HomeCards';
 import { ModelAvailability, useAvailabilityRead } from './ModelAvailability';
 import { OrgCard } from './OrgCard';
@@ -36,6 +40,7 @@ import '../../../core/i18n/lazy/tickets';
 export function HomeNetFreeScreen() {
   const { org } = useParams() as { readonly org: string };
   const { t } = useTexts();
+  const texts = useI18n();
   const { app } = useAppEnv();
   // the device capacity below the prototype's cards (ADR-1291)
   const devices = useStore(startDevicesOn, app.store);
@@ -58,6 +63,7 @@ export function HomeNetFreeScreen() {
   const target = search.get('new') === '1' ? newTaskTarget(org, view.state, view.userId) : null;
   if (target !== null) return <Navigate to={target.to} replace />;
   if (state.locked !== null) return <Navigate to={state.locked} replace />;
+  const orgState = view.state;
   return (
     <main className={PAGE} data-testid="home.netfree">
       {/* the design's head (the prototype's Home): the page's name, then the organization with its task states */}
@@ -88,6 +94,11 @@ export function HomeNetFreeScreen() {
         <OrgCard org={org} state={view.state} userId={view.userId} directory={directory} />
       )}
       <ModelAvailability state={state} />
+      {/* the open deploy requests that wait for the reader's approval, like a decision of a task (ADR-849 section 7),
+          as on the start page with the switch off */}
+      {orgState !== null && (
+        <DeployApprovalList org={org} wgName={(id) => workgroupLabel(texts.t, directory, orgState, id)} />
+      )}
       {view.state !== null && view.userId !== null && (
         <HomeCards org={org} state={view.state} userId={view.userId} directory={directory} now={now} />
       )}

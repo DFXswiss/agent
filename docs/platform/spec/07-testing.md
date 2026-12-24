@@ -1037,6 +1037,16 @@ The order changes no test selection, including the individual node IDs in the li
 A manual run of `platform-runner` tests everything: its job `plan` (`scripts/ci_plan.py` over `plan` of
 `scripts/affected_tests.py`, #621) selects the whole suite, the guest tests and the whole gate for an event that is no
 pull request.
+The one exception is a storage comparison, a manual run with the input `storage_comparison`: `plan` then selects only the test files it names, each twice on the same commit, in a part `disk` (the test database on `/mnt`, as in every run before #2117) and a part `tmpfs` (the test database in the runner's memory); each mounts its directory in the place of the container's tmpfs that every other run uses since #2117.
+Of a file with a test marked `timing` only the tests with that mark run, in the job `timing`; its other tests run in no part of the comparison.
+Every other file runs in the job `realhub`, which runs the command of a shard with as many workers.
+An input of blanks alone fails in `plan`.
+Every limit holds in both parts, and the run never counts as a result of the suite: `combine` fails without the shards, no commit status is posted, and the release gate passes the run over by its title.
+Its red check runs stay on the commit it ran on, so that commit is never a pull request's head.
+Each part ends with `scripts/slow_statements.py`: per `hub.statement` line of its tests the hub's time, the server's own time for the same statement, the CPU and I/O pressure and the time the garbage collector held the process.
+The server's time is `n/a` where the two cannot be compared: a name of the hub that is no text of the server (a savepoint, a wait of a pipeline), and an `executemany`, which the hub times whole and the server logs row by row.
+A server's statement beside no such line is SQL of the tests' own connections, one within the budget or part of an `n/a`, and is not counted as slow.
+The part `tmpfs` does not measure the flush of a `COMMIT` to a disk; the hub's own measurement in operation does ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md)).
 The shards deal out the test files by their measured seconds (`SHARD_SECONDS`, 180 measured worker-seconds of
 `tests/platform/shard_seconds/` for the two workers of a shard, `SHARD_WORKERS`: 90 per worker, as each of the four
 workers held when a shard of 360 took at most about 360 s of tests on the slowest GitHub runner seen, about 1.0 s per

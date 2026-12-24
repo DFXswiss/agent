@@ -17,6 +17,8 @@ export const LIST_IDS = [
   'attention.list',
   // the full list of the people with open main agents, the view "By person" of the start page (ADR-796 C4)
   'home.people',
+  // every open deploy request that waits for the user, below Home (ADR-849 section 7)
+  'home.deploys',
   'members',
   'members.invites',
   'devices',

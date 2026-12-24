@@ -7,9 +7,10 @@ workflow and every heavy suite reports a dispatched run as a commit status: the 
 cancelled, and the step `not_run` of the job `cancelled` after the aggregator posts the same `error` when the
 aggregator ended `skipped` or `cancelled` (ADR-2111, amendment of 2026-12-23). Each step is pinned whole here; only its
 context, its `RESULT`, the input `head` of a light workflow, the input `commit` of a heavy suite, a
-`working-directory` (in a job whose default directory does not exist before the checkout) and the condition of the step
-`not_run` (`not_run_condition`) differ. The two steps of each light job run `LIGHT_RUN` instead of `STATUS_RUN`, so
-their description says what is happening (#2526); the heavy suites keep `STATUS_RUN`.
+`working-directory` (in a job whose default directory does not exist before the checkout), the condition of the step
+`not_run` (`not_run_condition`) and that of the steps of platform-runner.yml (`suite_condition`) differ. The two steps
+of each light job run `LIGHT_RUN` instead of `STATUS_RUN`, so their description says what is happening (#2526); the
+heavy suites keep `STATUS_RUN`.
 """
 
 from __future__ import annotations
@@ -147,6 +148,19 @@ STEPS = {
 """The three status steps by kind: name, condition and `RESULT`. Each holds `github.event_name == 'workflow_dispatch'`,
 so a push or merge queue run posts nothing (in a called run the event is the caller's, the release suites' dispatch)."""
 
+WHOLE_SUITE = "inputs.storage_comparison == ''"
+"""What every status step of platform-runner.yml asks besides: a storage comparison runs no suite and posts no status. A
+called run has no such input, and GitHub's `==` takes a missing value as equal to an empty text."""
+
+
+def suite_condition(name: str, condition: str) -> str:
+    """The condition of a status step of the heavy suite file `name`: `condition`, which ends with `DISPATCH`, in
+    platform-runner.yml with `WHOLE_SUITE` before that end."""
+    if name != "platform-runner.yml":
+        return condition
+    return f"{condition.removesuffix(DISPATCH)}{WHOLE_SUITE} && {DISPATCH}"
+
+
 PERMISSIONS = {"contents": "read", "statuses": "write"}
 """The job permissions of every job that posts a status, and of every job that calls a suite that does."""
 
@@ -224,17 +238,16 @@ def not_run_condition(name: str) -> str:
     """The condition of the step of kind `not_run` in the suite file `name`: its aggregator ended without running to its
     result, `skipped` or `cancelled`."""
     result = f"needs.{AGGREGATORS[name]}.result"
-    return f"({result} == 'skipped' || {result} == 'cancelled') && {DISPATCH}"
+    return suite_condition(name, f"({result} == 'skipped' || {result} == 'cancelled') && {DISPATCH}")
 
 
 def heavy_step(name: str, job_name: str, kind: str, *, workdir: bool = False) -> dict[str, Any]:
     """The exact status step of `kind` of the job `job_name` of the heavy suite file `name`: kind `not_run` is the
     `cancel` step on the condition `not_run_condition`."""
     context = HEAVY_STEPS[name][job_name][0]
-    if kind != "not_run":
-        return status_step(kind, context, workdir=workdir, called=True)
-    step = status_step("cancel", context, workdir=workdir, called=True)
-    return {**step, "if": not_run_condition(name)}
+    step = status_step("cancel" if kind == "not_run" else kind, context, workdir=workdir, called=True)
+    condition = not_run_condition(name) if kind == "not_run" else suite_condition(name, step["if"])
+    return {**step, "if": condition}
 
 
 def cancelled_job(name: str) -> dict[str, Any]:

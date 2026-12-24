@@ -2572,8 +2572,9 @@ before your user relies on the target, and give the device the reader line for i
 `deploy target-ask` and `deploy target-retire` change who is asked and retire a target; a retired one stays readable.
 You never sign: an approval is your user's gesture with an approval key, which `release keys` lists and only your
 user registers, in the card "Production release" of the pull requests page (ADR-1821).
-The approval page of a deploy request, `deploy pending`, `deploy sign` and the notification `deploy.attention` of
-ADR-849 are not built yet; say so instead of looking for them.
+`deploy pending` and `deploy sign` of ADR-849 are not built yet; say so instead of looking for them.
+The approval page of a deploy request (`/deploy/<target>/<request ID>`) and the notification `deploy.attention`, which
+tells each person asked once per open request and opens that page, are built.
 The audit names a deploy target only by its ID (`deploy.target`, `deploy.entry`, `deploy.auth_refused`), never its
 label, repository or a text.
 
