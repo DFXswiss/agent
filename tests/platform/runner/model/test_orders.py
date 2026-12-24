@@ -43,6 +43,7 @@ from .kit import (
     TOKEN,
     api_key_body,
     model_env,
+    openai_login_body,
     own_records,
     program_fields,
     store_record,
@@ -2999,17 +3000,18 @@ def test_a_failed_purge_of_one_session_leaves_the_others_decided_or_kept_over_th
     case(store_dsn, tmp_path, body)
 
 
-@pytest.mark.parametrize("failing", ["transition", "holder"])
+@pytest.mark.parametrize("failing", ["transition", "holder", "committed"])
 def test_a_withdrawal_interrupted_after_its_guest_write_is_finished_over_the_real_store(
     store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failing: str
 ) -> None:
-    """Review 2 of #2375 at f77e22bd, finding 2, over the real runner store: the cache purges the owner's own
-    subscription a session holds; its guest takes the withdrawal, and then a store write fails once - the session's
-    pause or failure (`transition`, after the holder `HELD_NONE` was kept), or the holder itself (`holder`). The
-    purge is kept (`Provisions.purges`). A pending transition is kept apart (`Provisions.transitions`) with the mark:
-    although the gateway holds nothing any more, the next `refresh_all` stores the pause or failure
-    (`gateways.finish_withdrawal`) and withdraws nothing again. A holder that was not kept leaves no mark, so the
-    retry withdraws again (`retry_purges`). Either way the session ends paused or failed, holding nothing."""
+    """Review 2 of #2375 at f77e22bd, finding 2, and at d796df62, finding 2, over the real runner store: the cache
+    purges the owner's own subscription a session holds; its guest takes the withdrawal, and then a store write fails
+    once - the session's pause or failure (`transition`, after the holder `HELD_NONE` was kept), the holder update
+    before it wrote (`holder`), or the holder update after it committed, its answer lost (`committed`). The purge is
+    kept (`Provisions.purges`), and the store part of the withdrawal is kept apart from the moment the guest took it
+    (`Provisions.transitions`) with the mark: although the gateway holds nothing any more, the next `refresh_all` keeps
+    the holder `HELD_NONE` and stores the pause or failure (`gateways.finish_withdrawal`) and withdraws nothing again.
+    The session ends paused or failed, holding nothing, after exactly one withdrawal."""
 
     async def body(found: FKit) -> None:
         sid = await started(found, 1, order(1, "subscription"))
@@ -3021,19 +3023,148 @@ def test_a_withdrawal_interrupted_after_its_guest_write_is_finished_over_the_rea
             real = access.keep_held
 
             async def keep_held(env: Any, session: str, holder: str | None, kind: str | None = None) -> None:
-                if holder == access.HELD_NONE and failures:
+                if holder == access.HELD_NONE and failures and failing == "holder":
                     raise failures.pop()
                 await real(env, session, holder, kind)
+                if holder == access.HELD_NONE and failures:
+                    raise failures.pop()  # the update committed, its answer is lost
 
             monkeypatch.setattr(access, "keep_held", keep_held)
         await gateways.on_purge(found.context, desired().owner_id, "claude_subscription")
         held = access.provisions(found.context)
         assert (sid in held.purges, withdrawals(found, sid), await transitioned(found, sid)) == (True, 1, False)
-        assert (sid in held.transitions, sid in held.withdrawn) == (failing == "transition",) * 2
-        assert (await held_holder(found, sid) == access.HELD_NONE) == (failing == "transition")
+        assert (sid in held.transitions, sid in held.withdrawn) == (True, True)
+        assert (await held_holder(found, sid) == access.HELD_NONE) == (failing != "holder")
         await gateways.refresh_all(found.kit.session_env, set())
-        again = 0 if failing == "transition" else 1  # a kept holder is never withdrawn twice
-        assert (withdrawals(found, sid), await held_holder(found, sid)) == (1 + again, access.HELD_NONE)
+        assert (withdrawals(found, sid), await held_holder(found, sid)) == (1, access.HELD_NONE)
+        assert await transitioned(found, sid)
+        assert (held.purges, held.transitions) == ({}, {})
+
+    case(store_dsn, tmp_path, body)
+
+
+def test_a_withdrawal_interrupted_during_a_resume_is_finished_by_the_next_renewal_over_the_real_store(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #2375 at d796df62, finding 1, over the real runner store and the real resume: while the guest
+    creates the session of a resume, the cache purges the owner's own subscription the session's row names as its
+    holder; the listener withdraws the `resuming` session, its guest takes the withdrawal, and its failure is not
+    stored once. The resume sees the withdrawal under the session's lock, delivers nothing and ends (`ended`), the
+    session still `resuming`. The next `refresh_all`, which renews no `resuming` session, still finishes the
+    withdrawal: the session fails `model_access_unavailable`, holds nothing, got exactly one withdrawal, and nothing
+    is kept."""
+
+    async def body(found: FKit) -> None:
+        sid = await started(found, 1, order(1, "subscription"))
+        await found.state(sid, "suspended")
+        once_failing(monkeypatch, gateways, "fail", [RuntimeError("store")])
+        create = found.guest.create_session
+
+        async def created_while_purged(request: Any) -> Any:
+            answer = await create(request)
+            await gateways.on_purge(found.context, desired().owner_id, "claude_subscription")
+            return answer
+
+        monkeypatch.setattr(found.guest, "create_session", created_while_purged)
+        assert await found.deliverer.resumer.resume(await found.stored(sid)) == "ended"
+        held = access.provisions(found.context)
+        assert ((await found.stored(sid)).state, sid in held.transitions, withdrawals(found, sid)) == (
+            "resuming",
+            True,
+            1,
+        )
+        await gateways.refresh_all(found.kit.session_env, set())
+        assert (await found.stored(sid)).state == "failed"
+        assert ("failed", access.UNAVAILABLE) in await found.kit.transitions(sid)
+        assert (withdrawals(found, sid), await held_holder(found, sid)) == (1, access.HELD_NONE)
+        assert (held.purges, held.transitions) == ({}, {})
+
+    case(store_dsn, tmp_path, body)
+
+
+OTHER_LOGIN = "test-other-login-TOKENMARKER-0123456789abcdef"
+"""The token of another subscription login of the owner's second-program family (a replacement record)."""
+
+
+async def program_login_replaced(found: FKit) -> None:
+    """Another subscription login record of the owner's second-program family - a new record ID at version 2 - sealed
+    at the hub and cached by this device (`cache._store`, the row a fetch or a new connection writes)."""
+    kind = "openai_subscription"
+    store_record(found.env, kind, openai_login_body(OTHER_LOGIN), version=2)
+    async with found.env.pool.connection() as conn:
+        await cache._store(conn, ALICE, kind, 2, found.env.hub.records[(ALICE, kind)])
+
+
+async def program_session(found: FKit) -> tuple[str, str | None]:
+    """A second-program session on its owner's own subscription login: `(session ID, record its stamp names)`."""
+    own_records(found.env, SECOND)
+    sid = await started(found, 1, order(1, "subscription"), **program_fields(SECOND))
+    record = access.provisions(found.context).stamps[sid].record
+    assert record is not None
+    return sid, record
+
+
+def test_a_failed_deferred_purge_keeps_a_replacement_login_the_real_renewal_delivered_over_the_real_store(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #2375 at d796df62, finding 3, over the real runner store: the purge of a second-program session's
+    own login A is left to a task of its own by a listener inside another session's renewal (the session's lock
+    free: bound to record A), and the task fails once at the session's row read. A replacement login B of the same
+    owner, family and kind is cached and delivered by the real renewal. The next `refresh_all` decides the kept
+    purge on B's stamp: B is kept, no withdrawal reaches the guest, and nothing is kept."""
+
+    async def body(found: FKit) -> None:
+        sid, record_a = await program_session(found)
+        once_failing(monkeypatch, session_records, "get", [RuntimeError("store")])
+        async with gateways.session_lock(found.context, "renewal-of-another-session"):
+            await gateways.on_purge(found.context, ALICE, "openai_subscription")
+        await asyncio.gather(*access.provisions(found.context).later, return_exceptions=True)
+        held = access.provisions(found.context)
+        [(_owner, _family, _kind, bound)] = held.purges[sid]
+        assert bound == record_a
+        await program_login_replaced(found)
+        await renew(found, sid)
+        assert held.stamps[sid].record not in (None, record_a)
+        await gateways.refresh_all(found.kit.session_env, set())
+        assert (withdrawals(found, sid), sid in held.withdrawn, held.purges) == (0, False, {})
+        assert (await found.stored(sid)).state == "working"
+
+    case(store_dsn, tmp_path, body)
+
+
+def test_a_purge_during_the_real_delivery_of_a_replacement_login_withdraws_it_over_the_real_store(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #2375 at d796df62, finding 3, over the real runner store: the real renewal of a second-program
+    session delivers a replacement login B, and while the guest write of B is in flight (the session's lock held)
+    another session's renewal purges B. The listener leaves the session to a task of its own, bound to no record;
+    once the delivery ended, the task withdraws B. The guest got exactly one withdrawal and holds nothing, the session
+    is paused or failed, and nothing is kept, also after the next `refresh_all`."""
+
+    async def body(found: FKit) -> None:
+        sid, _record_a = await program_session(found)
+        await program_login_replaced(found)
+        real = gateways.put
+        in_flight, release = asyncio.Event(), asyncio.Event()
+
+        async def held_put(env: Any, session: Any, credential: Any) -> Any:
+            if not in_flight.is_set():
+                in_flight.set()
+                await release.wait()
+            return await real(env, session, credential)
+
+        monkeypatch.setattr(gateways, "put", held_put)
+        renewal = asyncio.create_task(renew(found, sid))
+        await in_flight.wait()
+        async with gateways.session_lock(found.context, "renewal-of-another-session"):
+            await gateways.on_purge(found.context, ALICE, "openai_subscription")
+        release.set()
+        await renewal
+        await asyncio.gather(*access.provisions(found.context).later, return_exceptions=True)
+        held = access.provisions(found.context)
+        assert (sid in held.purges, withdrawals(found, sid)) == (False, 1)
+        await gateways.refresh_all(found.kit.session_env, set())
+        assert (withdrawals(found, sid), await held_holder(found, sid)) == (1, access.HELD_NONE)
         assert await transitioned(found, sid)
         assert (held.purges, held.transitions) == ({}, {})
 

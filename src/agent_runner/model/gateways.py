@@ -775,19 +775,24 @@ async def _withdraw(env: SessionEnv, session: LocalSession, cause: str) -> None:
     family = provision.CLAUDE if kind == "platform" else await family_of_session(env, session)
     upstream = env.upstream_openrouter if kind == "platform" else access.upstream_of(env.context, family, kind)
     delivered = await put(env, session, provision.withdrawn_credential(kind=kind, upstream=upstream, family=family))
-    provisions(env.context).stamps.pop(session.id, None)
-    provisions(env.context).proposed.pop(session.id, None)
-    if delivered:
-        await access.keep_held(env, session.id, access.HELD_NONE)  # the guest took the withdrawal: it holds nothing
-    # the guest part went through: the session's transition is kept until it is stored (`finish_withdrawal`)
-    provisions(env.context).transitions[session.id] = (kind, cause, delivered)
+    held = provisions(env.context)
+    # the guest part went through: from here on the rest is kept until it is stored (`finish_withdrawal`), before any
+    # store write, so neither a failed holder update nor one whose answer was lost loses it
+    held.transitions[session.id] = (kind, cause, delivered)
+    held.stamps.pop(session.id, None)
+    held.proposed.pop(session.id, None)
     await _transition(env, session, kind, cause, delivered)
 
 
 async def _transition(env: SessionEnv, session: LocalSession, kind: str, cause: str, delivered: bool) -> None:
-    """The session transition of a withdrawal whose guest part went through (`_withdraw`): the pause for its order
-    (`_paused`) or the failure with its guest stopped; dropped from `Provisions.transitions` once stored."""
+    """The store part of a withdrawal whose guest part went through (`_withdraw`), kept in `Provisions.transitions`
+    until it is stored and safe to repeat (`finish_withdrawal`): the holder `HELD_NONE` when the guest took the
+    withdrawal (`access.keep_held`, the same value again), then the pause for its order (`_paused`, `pauses.record`
+    carries an open pause on) or the failure with its guest stopped; dropped from `Provisions.transitions` once
+    stored (Review 2 of #2375 at d796df62, finding 2)."""
     pending = provisions(env.context).transitions
+    if delivered:
+        await access.keep_held(env, session.id, access.HELD_NONE)  # the guest took the withdrawal: it holds nothing
     # after an undelivered change of the holder (`_renew`), and for a holder that is not known (`reprovision`), a guest
     # that did not take the withdrawal either may still hold the former credential: never paused then - the session
     # fails and its guest is stopped
@@ -807,7 +812,8 @@ async def finish_withdrawal(env: SessionEnv, session: LocalSession) -> None:
     """Store the transition of a withdrawal of `session` whose guest part went through but whose pause or failure
     failed (`Provisions.transitions`), under its lock and on its row as it is now - also when its gateway holds
     nothing any more, which no purge decides again (Review 2 of #2375 at f77e22bd, finding 2). Nothing for a session
-    without one; a session whose row is gone drops it."""
+    without one; a session whose row is gone drops it. A new provisioning of the session drops it as well
+    (`ordered._resolved`), so it never reaches a guest provisioned after the withdrawal."""
     held = provisions(env.context)
     if session.id not in held.transitions:
         return
@@ -1033,10 +1039,13 @@ async def refresh_all(env: SessionEnv, busy: set[str]) -> None:
     """Renew or withdraw the credential of every live session; the state kept for other sessions is dropped. A
     session whose start runs (`busy`) is renewed - or withdrawn when its record was deleted meanwhile - on the first
     run after its start ended. A withdrawal whose session transition failed is finished first (`finish_withdrawal`),
-    then a purge kept for a session (`Provisions.purges`) is decided before its renewal (`retry_purges`)."""
+    then a purge kept for a session (`Provisions.purges`) is decided before its renewal (`retry_purges`) - for every
+    live session the purge listener lists (`on_purge`), also a `resuming` one, which is never renewed here (Review 2
+    of #2375 at d796df62, finding 1)."""
     live = await live_sessions(env, busy, CHECKED)
     found = provisions(env.context)
-    keep = {s.id for s in await live_sessions(env, set())} | busy
+    every = await live_sessions(env, set())
+    keep = {s.id for s in every} | busy
     for stale in [sid for sid in found.stamps if sid not in keep]:
         del found.stamps[stale]
     # a start or a set-up-again start is `busy` or `agent_starting`, a resume `resuming`: a proposal of neither is left
@@ -1054,12 +1063,15 @@ async def refresh_all(env: SessionEnv, busy: set[str]) -> None:
     _prune_kept(found, keep)
     orders.forget(env.context, keep, env.desired)
     await operator.prune(env.context, keep)
-    for session in live:
+    # a resume provisions the session itself: its obligations are carried out, nothing is renewed
+    resuming = [s for s in every if s.state not in CHECKED and s.id not in busy]
+    for session in [*live, *resuming]:
         try:
             await finish_withdrawal(env, session)
             # a purge a failed task left is decided first (`retry_purges`): the renewal alone may keep the credential
             await retry_purges(env, session)
-            await (refresh if session.state in RENEWED else check_binding)(env, session)
+            if session.state in CHECKED:
+                await (refresh if session.state in RENEWED else check_binding)(env, session)
         except Exception as exc:
             _line(env, f"refresh_failed session_id={session.id} error={type(exc).__name__}")
 

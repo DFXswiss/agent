@@ -3575,8 +3575,9 @@ Otherwise the runner provisions the direct form:
   It takes back only a mark it set, and a reprovisioning whose fetch withdrew the session meanwhile withdraws nothing more, as a renewal does (Review 2 of #2375 at 89988fd5, finding 2).
   The listener decides each session on its own: a decision that fails, also its unlocked check of the holder, is kept as that session's obligation bound to no record, and the next session is still decided or left to its task (`model.gateways.on_purge`, Review 2 of #2375 at f77e22bd, finding 1).
   A listener that cannot list the sessions keeps the purge for every session, and the next renewal of all sessions gives it to each session it keeps, fail-closed (`model.gateways.ANY_SESSION`).
-  A withdrawal whose guest took the withdrawn credential and whose holder was kept, but whose pause or failure was not stored, keeps the mark and its pending transition (`model.access.Provisions.transitions`).
-  The next renewal of all sessions stores that transition under the session's lock before it decides the kept purges, also when the gateway holds nothing any more (`model.gateways.finish_withdrawal`, Review 2 of #2375 at f77e22bd, finding 2).
+  A withdrawal whose guest part went through keeps its store part - the holder `HELD_NONE` when the guest took it, then the pause or failure - as a pending transition from that moment on, before any store write, and keeps the mark until it is stored (`model.access.Provisions.transitions`, Review 2 of #2375 at d796df62, finding 2).
+  The next renewal of all sessions stores it under the session's lock before it decides the kept purges, for every session the purge listener lists, also a `resuming` one, which it does not renew, and also when the gateway holds nothing any more; both writes are safe to repeat (`model.gateways.finish_withdrawal`, Review 2 of #2375 at f77e22bd, finding 2, and at d796df62, finding 1).
+  A new provisioning of the session drops it, so it never reaches a guest provisioned after the withdrawal (`model.ordered._resolved`).
   An unknown holder (NULL: a session provisioned before this change) is withdrawn on a failed delivery as well, and a
   further family's session with it keeps its credential without an order until its next delivery - a one-time limit
   of the roll-out, which ends with the next delivery of each session.
