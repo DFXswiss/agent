@@ -1015,8 +1015,20 @@ def test_the_hand_back_names_the_hub_s_own_ready_and_merge_only_while_it_acts_ou
     assert "step 2a holds instead, without a review comment or merge of yours." in lines[2]
     for said in (
         "the light workflows the repository's trusted .github/pr-guard.json names",
+        "it dispatches nothing for a head branch in a fork, without such workflows or where the platform runs the light"
+        " checks itself",
         "request github.update_pull_request with draft false and the hub marks it ready itself",
-        "it asks its merge executor for the merge itself, so request no github.merge and ask no person for Ready",
+        "after guard_sets_ready ask no more, the repository's A38 guard sets Ready itself",
+        "after hub_writer_unavailable ask with human.question and the reason missing_access",
+        "Request no github.merge there: the hub may ask its merge executor for the merge itself, but only while that"
+        " executor runs",
+        "never into a release base such as staging or main",
+        "only for a head the auto-merge rules let it merge without a person",
+        "a repository with a trusted .github/pr-guard.json waits for its guard's status",
+        "unless the hub merges by itself (hub_self_merge) it holds every head for a person",
+        "Ready does not wait for any of this, also not in a release base.",
+        "No answer tells a session that the hub holds a merge, so name the merge as an open point for a person when"
+        " the base is not such a base",
         "Only where Ready is refused with ready_rule=not_coordinated or ready_rule=no_checks a person marks it ready",
         "review_record not_core",
         "at most twice in all",

@@ -1045,18 +1045,32 @@ head it reviewed (section "Every other action is an operation").
 <!-- switch: pull_records pull_records_all_repositories pull_records_outside_hub -->
   The hub acts for such a pull request itself (its switch `pull_records_outside_hub`): once the Review 1 record of the
   head holds without a merge blocker, it starts the light workflows the repository's trusted `.github/pr-guard.json`
-  names; a repository whose file names none runs its workflows on their own triggers, and no review comment starts
-  them.
+  names; it dispatches nothing for a head branch in a fork, in a repository whose file names none or in one whose light
+  checks the platform runs itself, where the checks run on their own triggers, and no review comment starts them.
   The hub decides its Ready from the records and its own read of the head: once both records of the head exist without
   a merge blocker and its checks are green, request `github.update_pull_request` with `draft` false, and the hub marks
-  it ready itself; a refusal names its reason (`ready_rule=<code>`): fix what it names, or wait for the checks with
-  `github.get_checks` and `wait_seconds`, and ask again.
-  The hub also asks its merge executor for the merge itself once the conditions of a core pull request hold at the
-  head, so request no `github.merge` and ask no person for Ready or the merge.
-  Only where Ready is refused with `ready_rule=not_coordinated` (the hub's installation does not reach the repository)
-  or `ready_rule=no_checks` (the head has no check at all) does a person mark it ready and merge it: then ask a person
-  with `human.question` and the reason `reserved_approval` once both records of the head exist without a merge
-  blocker, and name the merge as an open point for a person.
+  it ready itself.
+  A refusal names its reason (`ready_rule=<code>`): fix the finding or conflict it names, or wait for the checks with
+  `github.get_checks` and `wait_seconds`, and ask again; after `guard_sets_ready` ask no more, the repository's A38
+  guard sets Ready itself; after `hub_writer_unavailable` ask a person with `human.question` and the reason
+  `missing_access`.
+  Request no `github.merge` there: the hub may ask its merge executor for the merge itself, but only while that
+  executor runs, only into a base the trusted `.github/pr-guard.json` lists in `auto_merge.bases` (`develop` where it
+  lists none), never into a release base such as `staging` or `main`, and only for a head the rules of section
+  "Working mode: auto_merge" let it merge without a person.
+  A repository with a trusted `.github/pr-guard.json` waits for its guard's status as a core pull request does.
+  A declared auto-merge class is never confirmed outside the core repositories, so unless the hub merges by itself
+  (its switch `hub_self_merge`) it holds every head of such a pull request for a person.
+  Ready does not wait for any of this: a pull request into a release base is still marked ready, and its merge stays
+  a person's.
+  No answer tells a session that the hub holds a merge, so name the merge as an open point for a person when the base
+  is not such a base, or when the pull request stays open after it is ready with green checks and both records of its
+  head without a merge blocker; a person sees on the merge page (`agent-platform merge list`) whether the hub asked
+  (origin `records_outside`).
+  A person marks it ready only where Ready is refused with `ready_rule=not_coordinated` (the hub's installation does
+  not reach the repository) or `ready_rule=no_checks` (the head has no check at all), and then merges it as well: ask
+  a person with `human.question` and the reason `reserved_approval` once both records of the head exist without a
+  merge blocker, and name the merge as an open point for a person.
 <!-- switch end -->
 <!-- switch: pull_records pull_records_all_repositories -->
 - A repository its organization lists for the overview only keeps its review comments: the platform answers

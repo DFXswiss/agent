@@ -1036,12 +1036,26 @@ SWITCHED = {
         " of the head holds without a merge blocker, it starts the light workflows the repository's trusted"
         " `.github/pr-guard.json` names;",
         "The hub decides its Ready from the records and its own read of the head:",
-        "request `github.update_pull_request` with `draft` false, and the hub marks it ready itself;",
-        "The hub also asks its merge executor for the merge itself once the conditions of a core pull request hold at"
-        " the head, so request no `github.merge` and ask no person for Ready or the merge.",
-        "Only where Ready is refused with `ready_rule=not_coordinated` (the hub's installation does not reach the"
-        " repository) or `ready_rule=no_checks` (the head has no check at all) does a person mark it ready and merge"
-        " it:",
+        "it dispatches nothing for a head branch in a fork, in a repository whose file names none or in one whose"
+        " light checks the platform runs itself, where the checks run on their own triggers",
+        "request `github.update_pull_request` with `draft` false, and the hub marks it ready itself.",
+        "after `guard_sets_ready` ask no more, the repository's A38 guard sets Ready itself;",
+        "after `hub_writer_unavailable` ask a person with `human.question` and the reason `missing_access`.",
+        "Request no `github.merge` there: the hub may ask its merge executor for the merge itself, but only while that"
+        " executor runs, only into a base the trusted `.github/pr-guard.json` lists in `auto_merge.bases` (`develop`"
+        " where it lists none), never into a release base such as `staging` or `main`, and only for a head the rules"
+        ' of section "Working mode: auto_merge" let it merge without a person.',
+        "A repository with a trusted `.github/pr-guard.json` waits for its guard's status as a core pull request does.",
+        "A declared auto-merge class is never confirmed outside the core repositories, so unless the hub merges by"
+        " itself (its switch `hub_self_merge`) it holds every head of such a pull request for a person.",
+        "Ready does not wait for any of this: a pull request into a release base is still marked ready, and its merge"
+        " stays a person's.",
+        "No answer tells a session that the hub holds a merge, so name the merge as an open point for a person when the"
+        " base is not such a base, or when the pull request stays open after it is ready with green checks and both"
+        " records of its head without a merge blocker;",
+        "A person marks it ready only where Ready is refused with `ready_rule=not_coordinated` (the hub's installation"
+        " does not reach the repository) or `ready_rule=no_checks` (the head has no check at all), and then merges it"
+        " as well:",
     ],
 }
 """Sentences each switch adds (line breaks of the Markdown source are spaces)."""
