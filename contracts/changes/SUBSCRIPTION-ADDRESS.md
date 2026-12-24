@@ -93,6 +93,7 @@ It replaces the event kind `subscription.address` of the first amendment (sectio
 ## Follow-up of pull request 2372
 
 - `PUT /v1/subscriptions/{id}/addresses` answers `{written, unchanged}`: an item that equals the current row of its organization (the same record version, sealed under the same epoch, or ended for the same version) is not appended again and counts under `unchanged`.
+- Only the same sealed text is unchanged: a new sealing of the same version and epoch is written, so a writer repairs a stored text that does not open or names another address.
 - A writer with more than 50 due organizations writes them in batches of at most 50 (`MAX_WRITE`); the clients report an outcome per record.
 - `sealed` null stores a row with the new reason `absent` and the record version it ends, so an ended address is no more due on every visit.
 - `subscription_address.missing` adds `absent`: the record's verified version names no address.
@@ -102,5 +103,6 @@ It replaces the event kind `subscription.address` of the first amendment (sectio
 - `missing` is decided over the organizations the owner may write for (the owning organization, or each of the owner's organizations for a person's record).
 - So a row of an organization the owner left shows no stored address and names `outside`, also when another operator is still a member.
 - A login with `request_id` clears only when it stored a new version; an idempotent repeat of the stored bytes clears nothing.
+- A clear (a login, the deletion of a record, the creation of one under a retired ID) also ends a row `absent`, so a record created again under the same ID and version is due again; a row a login already cleared is not cleared again.
 - Hub migration `20261224090001_subscription_address_head` adds `record_version`, the reason `absent` and the projection `hub.subscription_address_head`, which every read of the current addresses and the clear of a login probe by its primary key.
 - Migration `20261223200000_subscription_address` is unchanged.

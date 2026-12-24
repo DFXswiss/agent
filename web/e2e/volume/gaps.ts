@@ -27,6 +27,9 @@ export const UNSEEDABLE: Readonly<Record<string, string>> = {
     'the hub takes no session.input since the local session was removed (ADR-484); the volume data set has none',
   'list:subscriptions.org-waiting':
     'the volume data set holds no subscription owned by an organization (ADR-1892), so the list of the waiting ones of an organization is empty',
+  'list:subscriptions.address-outcomes':
+    'the list holds only the addresses a write of the page could not store (ADR-1892 section 6c); ' +
+    'the volume data set stores every one',
 };
 
 /** The known gap of `key` in the running test's project, if listed. */

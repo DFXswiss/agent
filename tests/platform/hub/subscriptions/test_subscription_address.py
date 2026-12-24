@@ -521,6 +521,82 @@ def test_a_record_deleted_and_created_again_with_its_id_and_version_takes_no_del
     assert entry["sealed"] == [current]
 
 
+def test_a_record_created_again_under_its_id_and_version_finds_an_absent_address_due_again(desk: Any) -> None:
+    # Review 2 of #2372 at 3cc55cd, finding 1: the former record named no address, so its head ended as `absent` for
+    # version 1. The deletion clears that head as well, so a record created again under the same ID at version 1 is due
+    # for its writer and names the login's reason to a reader, never the former record's `absent`. A clear of a head a
+    # login already cleared appends nothing.
+    studio = Studio(desk)
+    owner = studio.scene.admin
+
+    def upload(token: str, record_id: str | None = None) -> dict[str, Any]:
+        body = {"token": token, "email": None, "kind": "login_token"}
+        record = desk.record(owner, "claude_subscription", version=1, body=body, record_id=record_id)
+        response = owner.browser.put(
+            "/v1/me/credentials/claude_subscription", json={"record": record, "expected_version": 0}
+        )
+        assert response.status_code == 200, response.text
+        return dict(record)
+
+    former = upload("former-login")
+    primary = str(former["header"]["id"])
+    ended = {"org_id": studio.org, "epoch": _epoch(studio), "sealed": None}
+    _wrote(_write(owner, primary, ended, sig=former["sig"]))
+    assert _own_due(owner, primary) == []
+    removed = owner.browser.delete("/v1/me/credentials/claude_subscription")
+    assert removed.status_code == 200, removed.text
+    assert _reasons(studio, primary) == [("absent",), ("login",)]
+    again = upload("new-login", primary)
+    assert (again["header"]["id"], again["header"]["version"]) == (primary, 1)
+    # the writer's list names the organization due, the reader's row the login's reason
+    assert _own_due(owner, primary) == [studio.org]
+    with studio.hub.pool.connection() as connection, connection.transaction():
+        [shown] = addresses.annotate(connection, [addresses.Wanted(primary, owner.id, (studio.org,))])
+        addresses.clear_for_login(connection, UUID(primary), studio.hub.clock())
+    assert shown == {"sealed": None, "missing": "owner_login"}
+    assert _reasons(studio, primary) == [("absent",), ("login",)]
+    current = _sealed(studio, primary, "new@example.com")
+    _wrote(_write(owner, primary, current, sig=again["sig"]))
+    assert _own_due(owner, primary) == []
+
+
+def test_a_new_sealing_of_the_same_version_and_epoch_repairs_the_stored_one_and_a_repeat_stores_nothing(
+    desk: Any,
+) -> None:
+    # Review 2 of #2372 at 3cc55cd, finding 2: the hub cannot read a sealed text, so a stored one that does not open or
+    # names another address is repaired by a write of the same version under the same epoch; only the same sealed text
+    # is a repeat (`unchanged`)
+    studio = Studio(desk)
+    scene = studio.scene
+    ours = _record(studio, studio.org, "org")
+    wrong = _sealed(studio, ours, "former@example.com")
+    _wrote(_write(scene.admin, ours, wrong))
+    # the stored text names another address; then one that does not open (another record's sealing, stored directly)
+    unreadable = {**wrong, "sealed": _sealed(studio, str(uuid7()))["sealed"]}
+    studio.execute(
+        "INSERT INTO hub.subscription_address (record_id, org_id, epoch, sealed, reason, author_id, written_at,"
+        " record_version) VALUES (%s, %s, %s, %s, 'written', %s, now(), 1)",
+        ours,
+        studio.org,
+        unreadable["epoch"],
+        unreadable["sealed"],
+        scene.admin.id,
+    )
+    # the repair of either is a new sealing of the right address at the same version and epoch
+    _wrote(_write(scene.admin, ours, _sealed(studio, ours)))
+    repair = _sealed(studio, ours)
+    _wrote(_write(scene.admin, ours, repair))
+    head = "SELECT sealed, epoch, record_version FROM hub.subscription_address_head WHERE record_id = %s"
+    assert studio.rows(head, ours) == [(repair["sealed"], repair["epoch"], 1)]
+    # the same sealed text again is a repeat
+    _wrote(_write(scene.admin, ours, repair), written=0, unchanged=1)
+    # another address at the same version and epoch is written
+    other = _sealed(studio, ours, "other@example.com")
+    _wrote(_write(scene.admin, ours, other))
+    assert studio.rows(head, ours) == [(other["sealed"], other["epoch"], 1)]
+    assert _reasons(studio, ours) == [("written",)] * 5
+
+
 def test_the_deletion_of_a_further_subscription_clears_its_addresses(desk: Any) -> None:
     # Review 2 of #2355, finding 1: `DELETE /v1/subscriptions/{id}` clears the addresses in its transaction, so a
     # record created again under the ID shows none of the former record's; a delayed write to the deleted record is
@@ -695,14 +771,14 @@ def test_the_reasons_without_an_address(desk: Any) -> None:
 
 def test_a_repeated_write_stores_nothing_and_an_absent_address_ends_the_stored_one(desk: Any) -> None:
     # The second review of #2312, findings 5 and 9: a write that repeats the current row of an organization - the same
-    # version under the same epoch - is left (`unchanged`); a version that names no address ends the stored one
-    # (`absent`) once, and only another version makes the organization due again
+    # version and sealed text under the same epoch - is left (`unchanged`); a version that names no address ends the
+    # stored one (`absent`) once, and only another version makes the organization due again
     studio = Studio(desk)
     scene = studio.scene
     ours = _record(studio, studio.org, "org")
     item = _sealed(studio, ours)
     _wrote(_write(scene.admin, ours, item))
-    _wrote(_write(scene.admin, ours, _sealed(studio, ours)), written=0, unchanged=1)
+    _wrote(_write(scene.admin, ours, item), written=0, unchanged=1)
     absent = {"org_id": studio.org, "epoch": item["epoch"], "sealed": None}
     studio.execute("UPDATE hub.credential SET version = 2 WHERE id = %s", ours)
     _wrote(_write(scene.admin, ours, absent, version=2))

@@ -21,6 +21,7 @@ import {
   type AddressOutcome,
   addressWrites,
   isAddress,
+  joinOutcomes,
   MAX_WRITE,
   ownProgramAddress,
   PROFILE_CLAIM,
@@ -297,7 +298,8 @@ describe('the address of a subscription sealed in its record', () => {
 
   it('leaves out an organization whose verified log or key the browser no longer holds when it writes', async () => {
     // `writeAddresses` reads the epochs and keys again: an organization whose log is gone since `addressWrites` (here
-    // one whose log the browser never held) is left out, and a write left without an organization sends nothing
+    // one whose log the browser never held) is left out, and a write left without an organization sends nothing.
+    // Review 2 of #2372 at 3cc55cd, finding 4: such a record is named `unwritable`, never passed over in silence
     const t = await credWorld();
     const hub = addressesHub(t);
     hub.take(A);
@@ -306,8 +308,49 @@ describe('the address of a subscription sealed in its record', () => {
       { id: A, version: 1, sig: SIG, email: null, orgs: [OTHER_ORG] },
       { id: B, version: 1, sig: SIG, email: 'seat@example.com', orgs: [OTHER_ORG] },
     ];
-    expect(await writeAddresses(t.context, writes, () => true)).toEqual([]);
+    expect(await writeAddresses(t.context, writes, () => true)).toEqual([
+      { id: A, status: 'unwritable' },
+      { id: B, status: 'unwritable' },
+    ]);
     expect(hub.puts).toEqual([]);
+  });
+
+  it('names a record unwritable whose key of one organization went before sending, and writes the others', async () => {
+    // Review 2 of #2372 at 3cc55cd, finding 4: a partial loss between planning and sending stores the organizations
+    // the browser still holds a key of and names the record `unwritable` for the one it lost
+    const t = await credWorld();
+    const { epoch } = memberKey(t.store, t.org);
+    const hub = addressesHub(t);
+    hub.take(A);
+    const writes = [{ id: A, version: 1, sig: SIG, email: null, orgs: [t.org, OTHER_ORG] }];
+    expect(await writeAddresses(t.context, writes, () => true)).toEqual([
+      { id: A, status: 'unwritable' },
+      { id: A, status: 'written' },
+    ]);
+    expect(hub.puts).toEqual([{ id: A, version: 1, sig: SIG, addresses: [{ org_id: t.org, epoch, sealed: null }] }]);
+  });
+
+  it('joins the outcomes of planning and sending, one record with one status named once', () => {
+    // a record `unwritable` in planning and again in sending (a second key went in between) is one item, so the keys
+    // of the page's list stay unique; its other statuses stay, in their order
+    expect(
+      joinOutcomes(
+        [
+          { id: A, status: 'unwritable' },
+          { id: B, status: 'unreadable' },
+        ],
+        [
+          { id: A, status: 'unwritable' },
+          { id: A, status: 'failed', code: 'forbidden' },
+          { id: C, status: 'written' },
+        ],
+      ),
+    ).toEqual([
+      { id: A, status: 'unwritable' },
+      { id: B, status: 'unreadable' },
+      { id: A, status: 'failed', code: 'forbidden' },
+      { id: C, status: 'written' },
+    ]);
   });
 
   it('ends a stored address only for a verified record that names none, never for one that did not open', async () => {

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/subscription-addresses.response.json",
   "title": "PUT /v1/subscriptions/{id}/addresses response",
-  "description": "How many addresses of the request the hub stored (written), and how many it left because the organization already holds that of the same record version under the same epoch, or already ended it as absent for that version (unchanged); together every one of the request.",
+  "description": "How many addresses of the request the hub stored (written), and how many it left because the organization already holds the same sealed text of the same record version under the same epoch, or already ended it as absent for that version (unchanged); a new sealing of the same version and epoch is written; together every one of the request.",
   "type": "object",
   "properties": {
     "written": {

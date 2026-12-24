@@ -33,6 +33,7 @@ import {
   addressEntries,
   addressWrites,
   isAddress,
+  joinOutcomes,
   type OpenedAddress,
   type OpenedAddresses,
   PROGRAM_KIND,
@@ -245,7 +246,7 @@ export async function syncOrgAddresses(
     }
   }
   const { writes, outcomes } = await addressWrites(context.store.getState(), entries, opened);
-  return [...outcomes, ...(await writeAddresses(context, writes, live))];
+  return joinOutcomes(outcomes, await writeAddresses(context, writes, live));
 }
 
 /** The rows that ask an admin to act (module comment) - the only ones `loadOrgSubscriptions` opens -, the longest

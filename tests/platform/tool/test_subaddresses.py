@@ -72,6 +72,8 @@ class Account:
         """The version the hub holds of a record: a write naming another one is refused as stale."""
         self.refusals: dict[str, PlatformError] = {}
         """Other refusals of the hub, by the path of the write."""
+        self.later: dict[str, PlatformError] = {}
+        """Refusals of every write of a path after its first, which the hub stored."""
 
     def keys(self, org: str) -> dict[Any, bytes]:
         self.key_reads.append(org)
@@ -86,7 +88,10 @@ class Account:
         return {1: b"c" * 32}
 
     def call(self, method: str, path: str, body: object | None = None) -> dict[str, Any]:
+        earlier = [call for call in self.calls if call[:2] == (method, path)]
         self.calls.append((method, path, body))
+        if method == "PUT" and earlier and path in self.later:
+            raise self.later[path]
         if method == "PUT":
             record, version = path.split("/")[3], body["version"]  # type: ignore[index]
             if record in self.stale or self.held.get(record, version) != version:
@@ -390,6 +395,39 @@ def test_a_record_due_in_many_organizations_is_written_in_requests_of_at_most_fi
     assert [item["org_id"] for _path, body in puts(account) for item in body["addresses"]] == sorted(orgs)
 
 
+@pytest.mark.parametrize(
+    ("refusal", "reason", "fields"),
+    [
+        (PlatformError("hub_refused", hub_error="version_conflict"), "stale", {}),
+        (PlatformError("hub_refused", hub_error="forbidden"), "failed", {"code": "forbidden"}),
+    ],
+)
+def test_a_refused_later_request_keeps_the_stored_organizations_and_the_next_record_goes_on(
+    monkeypatch: pytest.MonkeyPatch, refusal: PlatformError, reason: str, fields: dict[str, Any]
+) -> None:
+    # Review 2 of #2372 at 3cc55cd, finding 3: each request commits on its own, so a refusal of a later one never hides
+    # the organizations the first one stored; the record is named in `written` with those and in `skipped` with the
+    # refusal and the others, and the next record is written all the same
+    orgs = sorted(f"0193002d-0000-7000-8000-{0xE00 + index:012x}" for index in range(subaddresses.MAX_WRITE + 2))
+    entries = [entry(REC, sealed=[], due=orgs, version=3), entry(SECOND, sealed=[], due=[ORG], version=2)]
+    account = Account({"/v1/me/subscriptions": {"own_addresses": entries}})
+    account.later[f"/v1/subscriptions/{REC}/addresses"] = refusal
+    listed = {"subscriptions": [{"id": REC, "email": None}, {"id": SECOND, "email": None}]}
+    monkeypatch.setattr(subscriptions, "overview", overview(listed, {REC: 3, SECOND: 2}))
+    found = subaddresses.store(account, type("Args", (), {"org": None})(), None)
+    first, rest = orgs[: subaddresses.MAX_WRITE], orgs[subaddresses.MAX_WRITE :]
+    assert found["written"] == [
+        {"id": REC, "orgs": first, "ended": True},
+        {"id": SECOND, "orgs": [ORG], "ended": True},
+    ]
+    assert found["skipped"] == [skip(REC, reason, orgs=rest, **fields)]
+    assert [(path.split("/")[3], len(body["addresses"])) for path, body in puts(account)] == [
+        (REC, subaddresses.MAX_WRITE),
+        (REC, 2),
+        (SECOND, 1),
+    ]
+
+
 def test_a_write_of_a_version_a_login_replaced_is_named_stale_and_the_others_go_on(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -401,7 +439,7 @@ def test_a_write_of_a_version_a_login_replaced_is_named_stale_and_the_others_go_
     listed = {"subscriptions": [{"id": REC, "email": "rec@example.com"}, {"id": SECOND, "email": "two@example.com"}]}
     monkeypatch.setattr(subscriptions, "overview", overview(listed, {REC: 4, SECOND: 2}))
     found = subaddresses.store(account, type("Args", (), {"org": None})(), None)
-    assert (found["written"], found["skipped"]) == ([{"id": SECOND, "orgs": [ORG]}], [skip(REC, "stale")])
+    assert (found["written"], found["skipped"]) == ([{"id": SECOND, "orgs": [ORG]}], [skip(REC, "stale", orgs=[ORG])])
     assert [body["version"] for method, _path, body in account.calls if method == "PUT"] == [4, 2]
     # finding 5 of the second review of #2312: any other refusal of the hub is no stale version; the record is named
     # `failed` with the hub's code and the others are written all the same
@@ -409,7 +447,7 @@ def test_a_write_of_a_version_a_login_replaced_is_named_stale_and_the_others_go_
     account.refusals[f"/v1/subscriptions/{REC}/addresses"] = PlatformError("hub_refused", hub_error="forbidden")
     found = subaddresses.store(account, type("Args", (), {"org": None})(), None)
     assert found["written"] == [{"id": SECOND, "orgs": [ORG]}]
-    assert found["skipped"] == [skip(REC, "failed", code="forbidden")]
+    assert found["skipped"] == [skip(REC, "failed", code="forbidden", orgs=[ORG])]
 
 
 def test_the_owners_write_names_the_opened_version_never_the_newer_one_of_the_list(
@@ -430,7 +468,7 @@ def test_the_owners_write_names_the_opened_version_never_the_newer_one_of_the_li
     )
     found = subaddresses.store(account, type("Args", (), {"org": None})(), None)
     assert found["written"] == []
-    assert found["skipped"] == [skip(REC, "stale"), skip(PROGRAM, "stale")]
+    assert found["skipped"] == [skip(REC, "stale", orgs=[ORG]), skip(PROGRAM, "stale", orgs=[ORG])]
     assert [body["version"] for method, _path, body in account.calls if method == "PUT"] == [3, 2]
 
 
@@ -458,7 +496,7 @@ def test_an_admins_write_names_the_version_of_the_record_in_the_answer_never_the
     monkeypatch.setattr("agent_platform.reader.excluded", lambda _account, _log: frozenset())
     monkeypatch.setattr("agent_runner.crypto.log.wraps.cred_readers", lambda _states, _org, _excluded: frozenset())
     found = subaddresses.store(account, type("Args", (), {"org": ORG})(), None)
-    assert (found["written"], found["skipped"]) == ([], [skip(REC, "stale")])
+    assert (found["written"], found["skipped"]) == ([], [skip(REC, "stale", orgs=[ORG])])
     assert [body["version"] for method, _path, body in account.calls if method == "PUT"] == [1]
 
 

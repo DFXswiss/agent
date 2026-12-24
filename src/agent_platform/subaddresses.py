@@ -438,21 +438,29 @@ def _skip(record_id: str, reason: str, **fields: Any) -> dict[str, Any]:
     return {"id": record_id, "reason": reason, "next": STEPS[reason], **fields}
 
 
-def _put(account: Any, record_id: str, opened: tuple[int, str], items: list[dict[str, Any]]) -> dict[str, Any] | None:
+def _put(
+    account: Any, record_id: str, opened: tuple[int, str], items: list[dict[str, Any]]
+) -> tuple[list[str], dict[str, Any] | None]:
     """Writes the items of one record in requests of at most `MAX_WRITE` naming the record the command opened
-    (`opened`: the version of its verified header and its signature); None when every one was stored, else why the
-    record's write ended (`stale` for `409 version_conflict`: a version a login replaced since, or the same version of
-    a record created again; else `failed` with the hub's code)."""
+    (`opened`: the version of its verified header and its signature). Returns the organizations of the requests the hub
+    stored and, when a request was refused, why the record's write ended there (`stale` for `409 version_conflict`: a
+    version a login replaced since, or the same version of a record created again; else `failed` with the hub's code),
+    naming the organizations not stored (`orgs`).
+    Each request commits on its own, so the organizations of the requests before a refusal stay stored."""
+    stored: list[str] = []
     for start in range(0, len(items), MAX_WRITE):
-        body = {"version": opened[0], "sig": opened[1], "addresses": items[start : start + MAX_WRITE]}
+        batch = items[start : start + MAX_WRITE]
+        body = {"version": opened[0], "sig": opened[1], "addresses": batch}
         try:
             account.call("PUT", f"/v1/subscriptions/{segment(record_id)}/addresses", body)
         except PlatformError as error:
             code = str(error.fields.get("hub_error") or error.code)
+            rest = [item["org_id"] for item in items[start:]]
             if code == "version_conflict":
-                return _skip(record_id, "stale")
-            return _skip(record_id, "failed", code=code)
-    return None
+                return stored, _skip(record_id, "stale", orgs=rest)
+            return stored, _skip(record_id, "failed", code=code, orgs=rest)
+        stored.extend(item["org_id"] for item in batch)
+    return stored, None
 
 
 def store(account: Any, args: Any, _context: Any) -> dict[str, Any]:
@@ -462,7 +470,9 @@ def store(account: Any, args: Any, _context: Any) -> dict[str, Any]:
     its record does not open, `no_key` the caller holds no current member key of an organization it is due in, `stale`
     a login stored a newer version, `failed` the hub refused); a refused record never stops the others. Each write
     names the version and the signature of the record the command opened and verified, never the `version` of the
-    entry beside it."""
+    entry beside it.
+    A record due in more than `MAX_WRITE` organizations is written in several requests: when a later one is refused,
+    `written` names the organizations the earlier ones stored and `skipped` the refusal with the others (`orgs`)."""
     from agent_platform.eventio import uuid_argument  # noqa: PLC0415
 
     org = None if args.org is None else uuid_argument(args.org)
@@ -487,10 +497,10 @@ def store(account: Any, args: Any, _context: Any) -> dict[str, Any]:
             skipped.append(_skip(record_id, "no_key"))
         if not items:
             continue
-        refused = _put(account, record_id, (version, sig), items)
+        stored, refused = _put(account, record_id, (version, sig), items)
+        if stored:
+            done = {"id": record_id, "orgs": stored}
+            written.append(done if email is not None else {**done, "ended": True})
         if refused is not None:
             skipped.append(refused)
-            continue
-        done = {"id": record_id, "orgs": [item["org_id"] for item in items]}
-        written.append(done if email is not None else {**done, "ended": True})
     return {"org_id": org, "written": written, "skipped": skipped}

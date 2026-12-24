@@ -51,6 +51,7 @@ import {
   addressWrites,
   type HubAddress,
   hubAddress,
+  joinOutcomes,
   openAddressOf,
   type OpenedAddress,
   type OpenedRecord,
@@ -389,7 +390,7 @@ export async function syncOwnAddresses(
       writable.set(program.id, { version: program.version, sig: program.sig, email: program.email });
   }
   const { writes, outcomes } = await addressWrites(context.store.getState(), entries, writable);
-  return [...outcomes, ...(await writeAddresses(context, writes, live))];
+  return joinOutcomes(outcomes, await writeAddresses(context, writes, live));
 }
 
 /** The organization a shared row is listed under (ADR-754): the first of the organizations its use names (by ID), null

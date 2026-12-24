@@ -461,6 +461,10 @@ NEVER_SEEDED = {
         "the volume data set holds no subscription owned by an organization (ADR-1892), so the list of the waiting"
         " ones of an organization is empty"
     ),
+    "list:subscriptions.address-outcomes": (
+        "the list holds only the addresses a write of the page could not store (ADR-1892 section 6c); the volume data"
+        " set stores every one"
+    ),
 }
 """Covered ids the data set never contains, with the reason (listed in `web/e2e/volume/gaps.ts` `UNSEEDABLE`)."""
 

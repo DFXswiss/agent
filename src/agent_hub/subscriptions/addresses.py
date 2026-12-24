@@ -21,10 +21,13 @@ address in the record itself. The hub holds no key: it stores the sealed text, c
   after it holds the record's row (`clear_for_login`), so a publication that held the record first is ended with it.
   The creation of a record under an ID that has addresses clears them in its transaction as well
   (`agent_hub.credentials.records`), so a record created under a retired ID never shows the former record's address.
+  Both clear an `absent` row too, so the new record's address is due again (`CLEAR`).
 - **Ended** (`write` with `sealed` None): the writer opened a verified version that names no address, so the stored
   one ends with a cleared row; a record that did not open is never written.
   That row names the reason `absent` and the version it ends; a repeat of an item that equals the current row of the
   pair stores nothing (`_same`, `unchanged` of the answer).
+  A sealed item equals the current row only with the same sealed text; a new sealing of the same version and epoch
+  (the repair of a stored text that does not open or names another address) is written.
 - **Limit 1** (`clear_for_login`): a person's login with a new account (`claude.login` with `request_id`) runs on a
   platform device that holds no member key, so the device cannot seal the new address. The hub clears the current
   addresses of the record in the same transaction (a row without `sealed`, `reason` `login`), and the owner's client -
@@ -119,10 +122,14 @@ the stored one because the opened version names none (`absent`, no epoch, no aut
 CLEAR = (
     "INSERT INTO hub.subscription_address (record_id, org_id, reason, written_at)"
     " SELECT record_id, org_id, 'login', %(now)s FROM hub.subscription_address_head"
-    " WHERE record_id = %(record)s AND sealed IS NOT NULL"
+    " WHERE record_id = %(record)s AND reason <> 'login'"
 )
-"""Limit 1 (module docstring): a cleared row for every organization whose current address of the record is sealed, in
-one statement over the record's rows of `hub.subscription_address_head` (a range of its primary key)."""
+"""Limit 1 (module docstring): a cleared row for every organization whose current address of the record is sealed or
+ended as `absent`, in one statement over the record's rows of `hub.subscription_address_head` (a range of its primary
+key).
+A row a login already cleared is left, so a repeated clear appends nothing.
+An `absent` row is cleared as well: it ended the address of a version of the former record, and under the same ID and
+version a record created again would otherwise find it not due and show `absent` for an account that may name one."""
 
 
 @dataclass(frozen=True)
@@ -301,7 +308,8 @@ class Opened:
 @dataclass(frozen=True)
 class Written:
     """The outcome of a write: how many addresses it stored, and how many it left because the same organization already
-    holds the address of the same record version under the current epoch (`unchanged`)."""
+    holds the same sealed text of the same record version under the current epoch, or the end of that version
+    (`unchanged`)."""
 
     written: int
     unchanged: int
@@ -352,13 +360,15 @@ def _check(connection: Connection, allowed: list[str], addresses: Sequence[tuple
 
 
 def _same(stored: Current | None, version: int, epoch: int, sealed: str | None) -> bool:
-    """A write of the organization would repeat its current row: the same record version, sealed under the same epoch,
-    or ended as `absent` for the same version."""
+    """A write of the organization would repeat its current row: the same record version and the same sealed text under
+    the same epoch, or ended as `absent` for the same version.
+    A different sealed text of the same version and epoch is no repeat: it repairs a stored text that does not open or
+    names another address, which the hub cannot read."""
     if stored is None or stored.version != version:
         return False
     if sealed is None:
         return stored.reason == "absent"
-    return stored.reason == "written" and stored.epoch == epoch
+    return stored.reason == "written" and stored.epoch == epoch and stored.sealed == sealed
 
 
 def write(

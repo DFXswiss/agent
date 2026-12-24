@@ -292,7 +292,7 @@ describe('the subscriptions of an organization on My subscriptions (ADR-1892)', 
     mount(t, page(), '/subscriptions');
     const shown = await screen.findByTestId('orgsubs.addresses');
     const items = within(shown).getAllByTestId('orgsubs.addresses.item');
-    expect(items.map((item) => [item.dataset.key, item.dataset.status, item.dataset.code])).toEqual([
+    expect(items.map((item) => [item.dataset.record, item.dataset.status, item.dataset.code])).toEqual([
       [C, 'unreadable', undefined],
       [A, 'failed', 'forbidden'],
     ]);
@@ -328,10 +328,16 @@ describe('the subscriptions of an organization on My subscriptions (ADR-1892)', 
       mount(t, page(), '/subscriptions');
       const shown = await screen.findByTestId('orgsubs.addresses');
       const items = within(shown).getAllByTestId('orgsubs.addresses.item');
-      expect(items.map((item) => [item.dataset.key, item.dataset.status])).toEqual([
+      expect(items.map((item) => [item.dataset.record, item.dataset.status])).toEqual([
         [A, 'unwritable'],
         [A, 'failed'],
       ]);
+      // the rows of the shared list (ADR-086), each under a key of its own
+      expect(items.map((item) => item.dataset.key)).toEqual([`${A}:unwritable`, `${A}:failed`]);
+      expect(within(shown).getByTestId('orgsubs.addresses.list').closest('[data-list]')).toHaveAttribute(
+        'data-list',
+        'subscriptions.address-outcomes',
+      );
       const warned = errors.mock.calls.map((call) => call.map(String).join(' '));
       expect(warned.filter((text) => text.includes('same key'))).toEqual([]);
     } finally {

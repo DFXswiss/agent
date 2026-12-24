@@ -291,7 +291,10 @@ async function writeItems(state: StoreState, write: AddressWrite) {
  *  signature of the record its writer opened, each request only while `live()` (the load that read them is still the
  *  newest of its page and nobody signed out). A refused request ends that record's write with its outcome (`stale` for
  *  `409 version_conflict`, else `failed` with the code); the other records are written all the same. Returns the
- *  outcome of every record it started. */
+ *  outcome of every record it started.
+ *  An organization `writeItems` left out (its verified log or current key went between planning and sending) makes the
+ *  record `unwritable` as well, also when nothing of it was left to send; join it with the outcomes of `addressWrites`
+ *  through `joinOutcomes`, which names one record with one status once. */
 export async function writeAddresses(
   context: Pick<RequestsContext, 'client' | 'store'>,
   writes: readonly AddressWrite[],
@@ -301,6 +304,7 @@ export async function writeAddresses(
   for (const write of writes) {
     if (!live()) return outcomes;
     const items = await writeItems(context.store.getState(), write);
+    if (items.length < write.orgs.length) outcomes.push({ id: write.id, status: 'unwritable' });
     let outcome: AddressOutcome | null = null;
     for (let start = 0; start < items.length && outcome === null; start += MAX_WRITE) {
       if (!live()) return outcomes;
@@ -317,6 +321,20 @@ export async function writeAddresses(
     if (items.length > 0) outcomes.push(outcome ?? { id: write.id, status: 'written' });
   }
   return outcomes;
+}
+
+/** The outcomes of several steps of one page in their order, one record with one status named once (the planning and
+ *  the sending may both find a record `unwritable`). */
+export function joinOutcomes(...lists: readonly (readonly AddressOutcome[])[]): AddressOutcome[] {
+  const seen = new Set<string>();
+  const joined: AddressOutcome[] = [];
+  for (const outcome of lists.flat()) {
+    const key = `${outcome.id}:${outcome.status}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    joined.push(outcome);
+  }
+  return joined;
 }
 
 /** Whether the page loads again: a write found another record than the one its writer opened (`stale`). */

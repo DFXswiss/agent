@@ -112,6 +112,9 @@ export const LIST_IDS = [
   // on the same full list the waiting subscriptions of an organization the user is an active admin of (ADR-1892), one
   // list per organization (at most 200)
   'subscriptions.org-waiting',
+  // the records whose address for the members the own writes of the page could not store, one item per record and
+  // status, on "My subscriptions" and in the section of each organization (ADR-1892 section 6c)
+  'subscriptions.address-outcomes',
   // the items of one collection of the agent vault (ADR-904 S1e; no fixed count)
   'settings.vault',
   // the full list of the page "Monitors" (ADR-940 P4, at most 100)

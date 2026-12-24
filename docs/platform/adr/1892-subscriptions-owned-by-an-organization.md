@@ -244,6 +244,10 @@ The design of this amendment (the task's decision of 2026-12-23 for #2312, settl
   That cleared row names the reason `absent` and the record version it ends, so the address is not due again before a later version.
   A request names at most 50 addresses; a writer whose record is due in more organizations writes it in several requests, and a refused record never stops the others.
   A stored address the write names again unchanged is not appended again (`unchanged` of the answer).
+  Unchanged means the same sealed text of the same record version under the same epoch; a new sealing of the same version and epoch is written, because the hub cannot read whether the stored text opens or names the record's address.
+  A refused later request of a record keeps the organizations the earlier requests stored: the agent tool names them in `written` and the refusal with the other organizations in `skipped`.
+  An organization whose current key or verified log the web lost between choosing the organizations and sending them is named `unwritable` with the record, as one the web never held a key of.
+  The deletion of a record, the creation of one under a retired ID and a login with a new account also clear a row that ended an address as `absent`, so a record created again under the same ID and version is due again.
 - Limit 1 - a person's login with a new account: the login (`claude.login` with `request_id`) runs on a platform device (`src/agent_hub/subscriptions/routes.py:520-525`), which holds no member key.
   A device reads an organization's scope only while a workgroup of it is assigned to it (`src/agent_hub/log/state.py:287-288`), and from P7 of ADR-538 a runner of the platform holds no organization scope at all (`docs/platform/key-model.md:383`).
   So the device cannot seal the new address.
