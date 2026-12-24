@@ -2149,7 +2149,6 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   unter beliebigem Namen, die CI-Prüfungen des Pull Requests) läuft erst, wenn der Kommentar von Review 1 für
   denselben Head veröffentlicht ist und keine Mängel meldet.
   Vorher laufen nur gezielte Tests der geänderten Dateien.
-  Geändert am 2026-12-24: Was ein Pull Request testet und misst, steht nur in [`images/harness/RULES.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures).
   Ein neuer Head braucht vor seinem nächsten ganzen Lauf einen neuen mängelfreien Review 1.
   Review 2 darf parallel zur
   Testsuite oder danach laufen.
@@ -2157,6 +2156,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   zurückgehaltene Läufe von Forks bleiben.
   Zwingend, nicht nur als Text: der A38-Guard weist einen lokalen CI-Bericht
   zurück, dessen Lauf vor dem Review-1-Kommentar begann, und die Plattform hält ihre eigenen ganzen Läufe bis dahin an.
+  Geändert am 2026-12-24: Was ein Pull Request testet und misst, steht nur in [`images/harness/RULES.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures).
+  Die Sätze oben zum ganzen Lauf beschreiben seither nur noch, was Guard und Plattform durchsetzen.
 - **Wortlaut:** „Ich bin der Meinung, muss so sein.
   Also nur wenn der Review 1 Comment fertig ist und das Ding
   mängelfrei ist, erst dann laufen die Tests, vorher nicht.“

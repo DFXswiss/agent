@@ -406,6 +406,7 @@ MANDATORY = [
     "An endpoint, when it changes the endpoint's handler or code that handler calls directly;",
     "A test run, when it changes one of its test files or code of the topic the run belongs to by its definition;",
     "touches no row by itself: a check names it as a hint and turns nothing red.",
+    "Markdown, and a merge of the base into your branch, touch no row;",
     "On the finished state of your change and before Review 1: run, enter the rows, push,",
     "In a test VM with `test.run`, never on a GitHub runner, one run at a time.",
     "Each run is complete in itself:",
