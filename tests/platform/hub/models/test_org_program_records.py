@@ -19,10 +19,12 @@ import pytest
 
 from agent_hub.agents import combinations, review2_fallback, review_child
 from agent_hub.crypto.encoding import format_time
-from agent_hub.device.features import PROGRAM_RECORDS
+from agent_hub.device.features import CAPACITY_MOVE, MODEL_ACCESS_ORDER, PROGRAM_RECORDS, SUBAGENT_RETRY
 from agent_hub.models import access, limits
-from agent_hub.scheduler import settings
-from agent_hub.subscriptions import shared
+from agent_hub.scheduler import load, settings
+from agent_hub.sessions import child_retry
+from agent_hub.subscriptions import shared, summary, verdict
+from agent_hub.usage import binding
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import T0, _current, _decide, _log, _refused
 from tests.platform.hub.models.test_admin_private_access import (
@@ -38,7 +40,18 @@ from tests.platform.hub.models.test_admin_private_access import (
     _reviewer_decision,
 )
 from tests.platform.hub.models.test_pinned import _desk, _order, _record
-from tests.platform.hub.models.test_review_child import ASTRA, CODEX, FABLE, _accepted, _main
+from tests.platform.hub.models.test_review2_fallback import _linked
+from tests.platform.hub.models.test_review_child import (
+    ASTRA,
+    CODEX,
+    CODEX_RUNTIME,
+    FABLE,
+    _accepted,
+    _attempts_of,
+    _features,
+    _kept_with_parent,
+    _main,
+)
 from tests.platform.hub.models.test_review_child_org import (
     KIND,
     _again,
@@ -78,14 +91,21 @@ def _announce(keys: Keys, *devices: Any) -> None:
         )
 
 
-def _mark(keys: Keys, record: str, kind: str = limits.EXHAUSTED, until: timedelta | None = timedelta(hours=1)) -> None:
-    """A limit the hub keeps under the record's ID, from a minute ago until `until` from now (None: no known end)."""
+def _mark(
+    keys: Keys,
+    record: str,
+    kind: str = limits.EXHAUSTED,
+    until: timedelta | None = timedelta(hours=1),
+    model: str | None = None,
+) -> None:
+    """A limit the hub keeps under the record's ID, from a minute ago until `until` from now (None: no known end);
+    `model`: the model a limit of the kind `limits.REFUSED_MODEL` names."""
     now = _desk(keys).hub.clock()
     keys.execute(
-        "INSERT INTO hub.access_limit (id, access_key, kind, at, until, org_id, session_id, device_id, created_at)"
-        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
-        new_id(), record, kind, now - timedelta(minutes=1), None if until is None else now + until, _desk(keys).org,
-        new_id(), keys.device.id, now,
+        "INSERT INTO hub.access_limit (id, access_key, kind, model, at, until, org_id, session_id, device_id,"
+        " created_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+        new_id(), record, kind, model, now - timedelta(minutes=1), None if until is None else now + until,
+        _desk(keys).org, new_id(), keys.device.id, now,
     )  # fmt: skip
 
 
@@ -110,6 +130,13 @@ def _needs_login(keys: Keys, record: str, cause: str = "token_refused") -> None:
         " WHERE id = %s",
         cause, now, now, keys.device.id, record,
     )  # fmt: skip
+
+
+def _waits(keys: Keys, session: str, record: str) -> None:
+    """The session's order waits for `record` until exactly the end of its limit, moved by the session's own offset."""
+    [(until,)] = keys.rows("SELECT until FROM hub.access_limit WHERE access_key = %s", record)
+    wait = {"until": format_time(until + access.offset(session)), "dfx_choice": False}
+    assert _current(keys, session)[1:5] == ("subscription", "shared", record, wait)
 
 
 def _reasons(keys: Keys) -> list[str]:
@@ -278,9 +305,59 @@ def test_a_session_on_a_device_without_the_feature_waits_for_the_primary_record(
     _further(keys)
     _mark(keys, primary)
     _again(keys, session)
-    current = _current(keys, session)
-    assert current[3] == primary or current[4] is not None  # never the further one
+    _waits(keys, session, primary)  # never the further one, which is free
     assert _log(keys, session)[-1][8] == []
+
+
+@pytest.mark.parametrize("opens", [True, False])
+def test_the_next_attempt_of_a_refused_reviewer_needs_the_feature_for_a_further_record(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, opens: bool
+) -> None:
+    """A device refuses the reviewer for lack of capacity after the primary record was used up: its next attempt goes
+    only to a device that opens the further one and runs on it there; without one it falls back with `no_device` at
+    once instead of starting without an access. The sweep of the waiting attempts filters the same way."""
+    session, ops, primary, further = _reviewers(keys, monkeypatch, announced=False)
+    [(task,)] = keys.rows("SELECT task_id::text FROM hub.session WHERE id = %s", session)
+    child = _child(keys, ops, session)
+    _kept_with_parent(keys, child)
+    desk, features = _desk(keys), (MODEL_ACCESS_ORDER, CAPACITY_MOVE, SUBAGENT_RETRY, CODEX_RUNTIME)
+    _features(keys, keys.device, *features, PROGRAM_RECORDS)  # the parent's device takes no attempt
+    _features(keys, keys.issuer, *features, *([PROGRAM_RECORDS] if opens else []))
+    _mark(keys, primary)
+    keys.bill.scene.sessions[child] = (task, desk.wg)
+    desk.walk(child, "vm_assigning")
+    desk.transition(child, "failed", "capacity_exhausted")
+    [(attempt, device)] = _attempts_of(keys, child)
+    assert device == keys.issuer.id
+    if not opens:
+        assert _model(keys, attempt) == (None, FABLE)
+        assert _reasons(keys) == [review2_fallback.NO_DEVICE]
+        return
+    assert _model(keys, attempt) == (CODEX, ASTRA)
+    assert _order(keys, attempt)[:3] == ("subscription", "shared", further)
+    assert _reasons(keys) == []
+
+    def swept() -> tuple[list[str], list[str]]:
+        now = keys.hub.clock()
+        with keys.hub.pool.connection() as connection:
+            found = load.inputs(
+                connection,
+                UUID(desk.wg),
+                now,
+                binding.online_window(),
+                owner=UUID(keys.bill.scene.writer.id),
+                task=UUID(task),
+            ).candidates
+            waiting = child_retry.waiting(connection, attempt)
+            assert waiting is not None
+            off = child_retry.candidates(connection, attempt, found, now)
+            on = child_retry.waiting_candidates(connection, waiting, found, now)
+        assert off is not None
+        return [item.device_id for item in off], [item.device_id for item in on]
+
+    assert swept() == ([keys.issuer.id], [keys.issuer.id])
+    _features(keys, keys.issuer, *features)
+    assert swept() == ([], [])
 
 
 # --- the choice among the records ---
@@ -384,13 +461,29 @@ def test_with_every_record_used_up_the_owners_own_login_serves_and_then_the_earl
     _mark(keys, primary, until=timedelta(hours=5))
     _mark(keys, further, until=timedelta(hours=2))
     _again(keys, session)
-    current = _current(keys, session)
-    assert current[4] is not None
-    [(until,)] = keys.rows("SELECT until FROM hub.access_limit WHERE access_key = %s", further)
-    assert format_time(until) in json.dumps(current[4], default=str) or current[3] == further
+    _waits(keys, session, further)
     _record(keys, keys.bill.scene.writer.id, KIND)
     _again(keys, session)
     assert _order(keys, session)[:2] == ("subscription", "own")
+
+
+def test_the_log_tells_a_record_that_refuses_the_model_from_a_used_up_one(keys: Keys) -> None:
+    """The words of the first program (`candidates`): `refuses_model` until the refusal's time has passed, `used_up`
+    once the record is used up as well."""
+    session, primary, further = _sessions(keys)
+    keys.execute(
+        "UPDATE hub.task SET model_id = %s WHERE id = (SELECT task_id FROM hub.session WHERE id = %s)", ASTRA, session
+    )
+    _mark(keys, primary, limits.REFUSED_MODEL, model=ASTRA)
+    [(until,)] = keys.rows("SELECT until FROM hub.access_limit WHERE access_key = %s", primary)
+    _again(keys, session)
+    assert _order(keys, session)[:3] == ("subscription", "shared", further)
+    logged = {item["key"]: (item["reason"], item["until"]) for item in _log(keys, session)[-1][8]}
+    assert logged == {primary: (access.REFUSES_MODEL, format_time(until)), further: (None, None)}
+    _mark(keys, primary)
+    _mark(keys, further)
+    _again(keys, session)
+    assert [item["reason"] for item in _log(keys, session)[-1][8]] == [access.USED_UP, access.USED_UP]
 
 
 def test_the_marks_of_the_familys_key_count_for_the_primary_record_alone(keys: Keys) -> None:
@@ -416,7 +509,63 @@ def test_a_member_sees_every_record_of_the_organization(keys: Keys) -> None:
     primary, further = _org_record(keys), _further(keys)
     with keys.hub.pool.connection() as connection:
         found = shared.usable_by(connection, UUID(keys.bill.scene.reader.id), None)
-    assert [str(item.id) for item in found if item.family == "openai"] == [primary, further]
+    assert [(str(item.id), item.opened) for item in found if item.family == "openai"] == [
+        (primary, True),
+        (further, False),
+    ]
+
+
+def test_a_list_shows_a_record_no_device_opens_as_not_usable(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The database holds the record, so "My subscriptions" and its summary list it; while no device of the
+    organization runs sessions on it, it is not usable and names no release, whatever its reading says."""
+    primary, further = _org_record(keys), _further(keys)
+    _reading(keys, further, 20)
+
+    def verified(_connection: Any, pairs: Any, *_args: Any, **_kinds: Any) -> dict[Any, str]:
+        return {pair[0]: verdict.VERIFIED for pair in pairs}
+
+    monkeypatch.setattr(verdict, "of_records", verified)
+
+    def states() -> tuple[Any, Any, Any, Any]:
+        response = keys.bill.scene.reader.browser.get("/v1/me/subscriptions")
+        assert response.status_code == 200, response.text
+        listed = {row["id"]: row for row in response.json()["shared"]}
+        with keys.hub.pool.connection() as connection:
+            usable = shared.usable_by(connection, UUID(keys.bill.scene.reader.id), None)
+            rows = summary.shared_rows(connection, usable, keys.hub.clock(), None)
+        shown = {row.key: None if row.usage is None else row.usage.state for row in rows}
+        return listed[primary]["state"], listed[further]["state"], shown[primary], shown[further]
+
+    closed = {"usable": False, "binding": "five_hour", "release": None}
+    assert states() == (None, closed, None, "exhausted")
+    _announce(keys, keys.device)
+    assert states() == (None, {**closed, "usable": True}, None, "usable")
+
+
+def test_a_task_with_a_further_record_alone_starts_the_preferred_model_only_once_a_device_opens_it(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What the hub names before a reviewer is asked for (`review2_fallback`: the device state, the tasks and the pull
+    requests) is what the request then decides, with and without a device that opens the record."""
+    session, ops, primary, _further_id = _reviewers(keys, monkeypatch, announced=False)
+    keys.execute("DELETE FROM hub.credential WHERE id = %s", primary)
+    [(task,)] = keys.rows("SELECT task_id::text FROM hub.session WHERE id = %s", session)
+    repo = _linked(keys, task)
+
+    def named() -> tuple[Any, Any, Any]:
+        with keys.hub.pool.connection() as connection:
+            return (
+                review2_fallback.task_models(connection, [task]),
+                review2_fallback.of_tasks_and_models(connection, [task])[1],
+                review2_fallback.unstartable_pulls(connection, [(repo, 7)]),
+            )
+
+    assert named() == ({task: {ASTRA: FABLE}}, {task: {ASTRA: FABLE}}, {(repo, 7): FABLE})
+    assert _model(keys, _child(keys, ops, session)) == (None, FABLE)
+    assert _reasons(keys) == [review2_fallback.CREDENTIAL]
+    _announce(keys, keys.issuer)
+    assert named() == ({}, {}, {})
+    assert _model(keys, _child(keys, ops, session)) == (CODEX, ASTRA)
 
 
 def test_the_model_picker_offers_a_further_record_once_a_device_opens_it(keys: Keys) -> None:

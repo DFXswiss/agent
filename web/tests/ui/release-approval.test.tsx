@@ -767,7 +767,7 @@ describe('what the action offers instead', () => {
     await waitFor(() =>
       expect(screen.getByTestId('release.approve.failed')).toHaveAttribute('data-code', 'unavailable'),
     );
-    made.t.client.on(`GET /v1/workgroups/${made.t.wg}/release-approvals`, () => ({ requests: [] }));
+    made.t.client.on(`GET /v1/workgroups/${made.t.wg}/release-approvals`, () => ({ requests: [], target: null }));
     fireEvent.click(screen.getByTestId('release.approve.retry'));
     await waitFor(() => expect(flow()).toHaveAttribute('data-view', 'ready'));
   });

@@ -2163,6 +2163,11 @@ class Estate:
                     *(target, new_id(), org, wg, request, fingerprint, writer.id, now),
                 ),
             ),
+            (
+                "INSERT INTO hub.deploy_attention (target_id, user_id, org_id, wg_id, request, not_after, since)"
+                " VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                (target, writer.id, org, wg, request, now + timedelta(hours=1), now),
+            ),
         ]
 
     def _kept(self) -> None:

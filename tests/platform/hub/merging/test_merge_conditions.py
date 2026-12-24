@@ -11,7 +11,7 @@ the form of its contract.
 from __future__ import annotations
 
 from collections.abc import Iterator
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import jsonschema
@@ -19,10 +19,12 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub.automerge import review_columns
+from agent_hub.automerge.conditions import Conditions
 from agent_hub.crypto.ids import uuid7
 from agent_hub.mergepolicy import engine, tree
+from agent_hub.merging import conditions, policy
 from tests.platform.hub.contexts.support import Checkpoints, error
-from tests.platform.hub.merging.support import HEAD, pull, repo_id, set_pull, switch_on
+from tests.platform.hub.merging.support import HEAD, open_order, pull, repo_id, set_pull, switch_on
 from tests.platform.hub.sessions.test_question_rule import _registry
 
 NUMBER = 42
@@ -30,6 +32,15 @@ NEW_HEAD = "d" * 40
 RESPONSE = "https://agent.dfx.swiss/contracts/api/workgroup-merge-conditions.response.json"
 WORDS = {"checks": "success", "merge_method": "squash", "review1": "clean", "review2": "clean", "guard": "success",
          "migrations": "untouched", "not_eligible": "tests"}  # fmt: skip
+
+
+@pytest.fixture(autouse=True)
+def handed_over(checkpoints: Checkpoints) -> Iterator[None]:
+    """The hub hands merges to its executor, as in production; set after the hub's start, which reads its own."""
+    policy.set_hand_over(True)
+    yield
+    policy.set_hand_over(False)
+    policy.configure()
 
 
 def path(checkpoints: Checkpoints, number: int = NUMBER, wg: str | None = None, name: str = "DFXswiss/agent") -> str:
@@ -47,11 +58,10 @@ def decided(checkpoints: Checkpoints, stored: dict[str, Any], *, blockers: tuple
     desk, now = checkpoints.outbox.desk, checkpoints.outbox.hub.clock()
     desk.execute(
         "INSERT INTO hub.core_pull_decision (repo_id, number, org_id, head_sha, assessed_sha, verdict, blockers,"
-        " rule_version, assessed_at, facts_built_at, rules) VALUES (%s, %s, %s, %s, %s, 'wait', %s, %s, %s, %s, %s)"
-        " ON CONFLICT (repo_id, number) DO UPDATE SET rules = EXCLUDED.rules, blockers = EXCLUDED.blockers",
-        repo_id(checkpoints),
-        NUMBER,
-        desk.org,
+        " rule_version, assessed_at, facts_built_at, rules, source_changed_at) SELECT p.repo_id, p.number, p.org_id,"
+        " %s, %s, 'wait', %s, %s, %s, %s, %s, p.changed_at FROM hub.core_pull p WHERE p.repo_id = %s AND p.number = %s"
+        " ON CONFLICT (repo_id, number) DO UPDATE SET rules = EXCLUDED.rules, blockers = EXCLUDED.blockers,"
+        " source_changed_at = EXCLUDED.source_changed_at",
         HEAD,
         HEAD,
         list(blockers),
@@ -59,6 +69,8 @@ def decided(checkpoints: Checkpoints, stored: dict[str, Any], *, blockers: tuple
         now,
         now,
         Jsonb(stored),
+        repo_id(checkpoints),
+        NUMBER,
     )
 
 
@@ -276,6 +288,92 @@ def test_a_new_head_takes_every_outcome_of_the_decision_away(checkpoints: Checkp
     assert entry(found, "review1_given")["state"] == "unknown"
     assert entry(found, "review1_given")["link"] is None, "the record is of the older commit"
     assert entry(found, "same_commit")["state"] == "running"
+
+
+def test_a_check_that_turns_red_after_the_decision_is_shown_red_at_once(checkpoints: Checkpoints) -> None:
+    """The decision passed the checks; the reader then writes a red one. Until the hub decides again, neither the
+    checks nor the hub's point is met (red on the old state: the red check read as ignored, the point as met)."""
+    pull(checkpoints, NUMBER)
+    check(checkpoints, "tests", 101)
+    facts(checkpoints)
+    decided(checkpoints, rules())
+    assert entry(read(checkpoints), "checks")["state"] == "met"
+    later = datetime.now(UTC) + timedelta(days=2)  # the rows of the pull request carry the real time
+    checkpoints.outbox.desk.execute(
+        "UPDATE hub.core_check SET conclusion = 'failure', read_at = %s WHERE repo_id = %s AND name = 'tests'",
+        later,
+        repo_id(checkpoints),
+    )
+    set_pull(checkpoints, NUMBER, changed_at=later)
+    found = read(checkpoints)
+    assert entry(found, "check", "tests")["found"]["code"] == "check_failed"
+    assert entry(found, "checks")["state"] == "open"
+    assert entry(found, "all_checks")["found"]["code"] == "facts_waiting"
+    assert entry(found, "fresh_facts")["state"] == "running"
+
+
+def test_a_hub_that_cannot_merge_now_says_so(checkpoints: Checkpoints) -> None:
+    pull(checkpoints, NUMBER)
+    facts(checkpoints)
+    decided(checkpoints, rules())
+    assert entry(read(checkpoints), "assessor")["state"] == "met"
+    policy.set_hand_over(True, writable=frozenset)  # no installation can write for the organization
+    found = entry(read(checkpoints), "assessor")
+    assert (found["state"], found["found"]["code"]) == ("open", "executor_unavailable")
+    policy.set_hand_over(False)
+    assert entry(read(checkpoints), "assessor")["state"] == "open"
+
+
+def test_a_persons_merge_order_covers_a_change_in_no_class(checkpoints: Checkpoints) -> None:
+    pull(checkpoints, NUMBER, task=_task_of_the_writer(checkpoints))
+    facts(checkpoints)
+    decided(checkpoints, rules(not_eligible=("fail", "no_class")))
+    assert entry(read(checkpoints), "change_class")["state"] == "open"
+    open_order(checkpoints)
+    found = entry(read(checkpoints), "change_class")
+    assert (found["state"], found["found"]["code"]) == ("met", "class_ordered")
+
+
+def _task_of_the_writer(checkpoints: Checkpoints) -> str:
+    """A task the writer owns, whose order `open_order` keeps."""
+    task, _session = checkpoints.outbox.session()
+    checkpoints.outbox.desk.execute(
+        "UPDATE hub.task SET owner_id = %s WHERE id = %s", checkpoints.scene.writer.id, task
+    )
+    return str(task)
+
+
+def test_the_extra_conditions_of_several_links_count_at_their_strictest() -> None:
+    found = conditions.strictest(
+        [
+            {"github_approvals": 1, "checks": ["tests", "lint"], "quiet_minutes": 30},
+            {"github_approvals": 2, "checks": ["lint", "types"], "quiet_minutes": 5},
+            None,
+        ]
+    )
+    assert (found.github_approvals, found.checks, found.quiet_minutes) == (2, ("tests", "lint", "types"), 30)
+    assert conditions.strictest([]) == Conditions()
+
+
+@pytest.mark.parametrize(
+    ("names", "read_checks", "conclusion", "state"),
+    [
+        ((), True, "success", "none"),
+        (("tests",), False, "success", "failure"),
+        (("tests",), True, "success", "success"),
+        (("tests",), True, "failure", "failure"),
+        (("deploy",), True, "success", "success"),
+    ],
+)
+def test_the_checks_a_link_names_are_read_from_the_kept_rows(
+    names: tuple[str, ...], read_checks: bool, conclusion: str, state: str
+) -> None:
+    at = datetime(2026, 12, 24, tzinfo=UTC)
+    kept = (
+        tree.Check("check_run", "tests", "CI", "completed", conclusion, 1, at),
+        tree.Check("status", "deploy", "", "completed", "success", 2, at),
+    )
+    assert conditions._named_state(names, read_checks, kept) == state
 
 
 def test_the_freeze_and_a_merge_into_the_same_base_hold_the_point_of_the_hub(checkpoints: Checkpoints) -> None:
