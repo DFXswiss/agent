@@ -852,7 +852,7 @@ def test_the_todos_of_a_task_and_of_a_pull_request_by_page(writer: psycopg.Conne
     # the page reads the run of each to-do's review record with it (#2413); a to-do without a record has none
     assert {todo.run for todo in page.rows} == {None}
     assert [(todo.record, todo.run) for todo in rest.rows] == [(stored.record.id, 2)] * 2
-    # a read of one to-do or of the pull request's to-dos reads no run, and no answer of a to-do names it
+    # a read of the pull request's to-dos reads no run, and no answer of a to-do names it
     assert {todo.run for todo in store.todos_of_pull(writer, scene.org, scene.repo, NUMBER).rows} == {None}
     assert "run" not in rest.rows[0].api()
     left = store.todos_of_pull(writer, scene.org, scene.repo, NUMBER)

@@ -369,7 +369,7 @@ def test_the_tasks_list_names_the_run_of_each_review_record_and_a_sessions_list_
     field (its contract is the guest's)."""
     task, session = ops.session()
     repo = _repo(ops)
-    stored = []
+    stored: list[store.Stored] = []
     with ops.hub.app.state.hub.pool.connection() as connection:
         for run in (1, 2):
             new = NewRecord(
