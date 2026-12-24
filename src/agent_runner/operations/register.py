@@ -74,7 +74,9 @@ steps 4-5; 04-crypto.md sections 4.10 and 5.12; ADR-012).
   (`github.ready_target.registration`), only towards a hub with `limits.api` 9 or more (`ready_targets`,
   `ready_target.hub_takes`). The hub decides Ready from its own facts and writes it itself; it answers
   `{accepted: true}` (`Decision.ready_target`, kept with the checks: the executor writes nothing) or the reason of its
-  refusal (`Decision.ready_refused`).
+  refusal (`Decision.ready_refused`). Outside the core repositories the target also names the facts the pre-check read
+  at GitHub (`outside`, `github.ready_outside`), and an accepted answer may name this device as the writer with the
+  head (`Decision.ready_device`): the executor then writes the Ready at exactly that head.
 - `review_record` (pull request records): for a `review.verdict` that passed the local checks and names the parameter
   `record`, the review's clear facts (`review_record.field`), only towards a hub with `limits.api` 12 or more
   (`review_records`, `review_record.hub_takes`). The hub checks and stores the record itself (check H3f); it answers
@@ -220,6 +222,9 @@ class Decision:
     ready_target: bool = False
     """`github.update_pull_request` (WP-29b of ADR-1932): the hub accepted the Ready its registration asked for and
     marks the draft ready itself; the executor writes nothing (`github.ready_target.carried_out`)."""
+    ready_device: str | None = None
+    """The head of an accepted Ready the hub answered this device to write itself (`writer` `device`, outside the core
+    repositories: `github.ready_target.parse_device`); the executor writes it at exactly that head."""
     ready_refused: str | None = None
     """A refusal of the Ready by check H3e: the hub's reason (`ready_target: {refused}`), whose sentence the session
     reads (`github.ready_target.message`)."""
@@ -774,6 +779,7 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
             mac_booking=booked,
             dispatch_pull=dispatch_pull.parse(data.get(dispatch_pull.DATA)),
             ready_target=ready_target.parse(data.get(ready_target.DATA)),
+            ready_device=ready_target.parse_device(data.get(ready_target.DATA)),
             review_record=recorded,
             record_refused=unrecorded,
             pull_page=pull_page.parse(data.get(pull_page.DATA)),

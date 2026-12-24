@@ -250,15 +250,47 @@
         },
         "ready_target": {
           "type": "object",
-          "description": "github.update_pull_request (WP-29b of ADR-1932), only to a registration whose ready_target wanted a draft out of draft: the hub accepted the Ready and its own writer marks the draft ready (agent_hub.prflow.ready); the device writes nothing. Without it (a hub below limits.api 9) the device refuses the update with rights_denied and ready_rule=hub_outdated",
+          "description": "github.update_pull_request (WP-29b of ADR-1932), only to a registration whose ready_target wanted a draft out of draft: the hub accepted the Ready and its own writer marks the draft ready (agent_hub.prflow.ready); the device writes nothing. With writer device and head_sha (contracts/changes/PULL-RECORDS-OUTSIDE-READY.md, a pull request outside the core repositories while pull_records_all_repositories is on): the hub accepted the Ready from its records and the device's facts, and the session's device writes it itself, only while the pull request's head is exactly head_sha. Without it (a hub below limits.api 9) the device refuses the update with rights_denied and ready_rule=hub_outdated",
           "properties": {
             "accepted": {
               "type": "boolean",
               "const": true
+            },
+            "writer": {
+              "type": "string",
+              "const": "device"
+            },
+            "head_sha": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"
             }
           },
           "required": [
             "accepted"
+          ],
+          "anyOf": [
+            {
+              "required": [
+                "writer",
+                "head_sha"
+              ]
+            },
+            {
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "writer"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "head_sha"
+                    ]
+                  }
+                ]
+              }
+            }
           ],
           "additionalProperties": false
         },
@@ -476,7 +508,7 @@
         },
         "ready_target": {
           "type": "object",
-          "description": "github.update_pull_request rejected rights_denied by check H3e (WP-29b of ADR-1932), also on a repetition: the reason, so the session reads ready_rule=<reason> - not_own (the link tag is no link of the session's task, or the hub's own tie of exactly that tag - hub.pr_involvement and hub.core_pull_task - is missing or names another repository or number), not_coordinated (the hub keeps no facts of the repository), not_open, stale_head (the head moved since the pre-check), facts_unavailable (no fresh facts of exactly the head, the reader's row names no draft, or a person's hold that did not read yet), draft_hold (a person's convert_to_draft newer than a person's Ready, ADR-1905; who asks is no condition and lifecycle.auto_ready of the trusted .github/pr-guard.json refuses nothing), review_unreadable (the approval policy did not load when the hub built the facts, so no Review 2 model was decided), review1_missing, review2_defects, review2_missing (also a Review 2 without the model the hub decided), hub_writer_unavailable (the hub's writer cannot write for the organization now), replayed (a repetition the facts would pass now: the refusal stands)",
+          "description": "github.update_pull_request rejected rights_denied by check H3e (WP-29b of ADR-1932), also on a repetition: the reason, so the session reads ready_rule=<reason> - not_own (the link tag is no link of the session's task, or the hub's own tie of exactly that tag - hub.pr_involvement and hub.core_pull_task - is missing or names another repository or number), not_coordinated (the hub keeps no facts of the repository), not_open, stale_head (the head moved since the pre-check), facts_unavailable (no fresh facts of exactly the head, the reader's row names no draft, or a person's hold that did not read yet), draft_hold (a person's convert_to_draft newer than a person's Ready, ADR-1905; who asks is no condition and lifecycle.auto_ready of the trusted .github/pr-guard.json refuses nothing), review_unreadable (the approval policy did not load when the hub built the facts, so no Review 2 model was decided), review1_missing, review2_defects, review2_missing (also a Review 2 without the model the hub decided), hub_writer_unavailable (the hub's writer cannot write for the organization now), replayed (a repetition the facts would pass now: the refusal stands). Outside the core repositories while pull_records_all_repositories is on (contracts/changes/PULL-RECORDS-OUTSIDE-READY.md) also guard_sets_ready (the trusted .github/pr-guard.json sets lifecycle.auto_ready, so the A38 guard keeps Ready), merge_blockers (the row counts open merge blockers of the head), checks_not_green (the head's checks are not success), conflict (GitHub cannot merge it) and mergeability_unknown (GitHub has not computed it yet); there not_own names a row of another task, review1_missing and review2_missing a missing record of the head without a merge blocker, and facts_unavailable facts the device did not name or could not read",
           "properties": {
             "refused": {
               "type": "string",
@@ -492,6 +524,11 @@
                 "review2_defects",
                 "review2_missing",
                 "hub_writer_unavailable",
+                "guard_sets_ready",
+                "merge_blockers",
+                "checks_not_green",
+                "conflict",
+                "mergeability_unknown",
                 "replayed"
               ]
             }

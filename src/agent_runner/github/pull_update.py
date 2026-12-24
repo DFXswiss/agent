@@ -30,7 +30,13 @@ rights profile, approving is no operation at all.
    draft ready moments later (`agent_hub.prflow.ready`), so the result still shows the draft; without the hub's
    acceptance (an older hub) the update is `rights_denied` with `ready_rule=hub_outdated` (`ready`,
    `ready_target.carried_out`), checked right after step 1, so nothing of the update is written then. The GitHub
-   client refuses every Ready write of a runner anyway (`ready_shapes`).
+   client refuses every Ready write of a runner anyway (`ready_shapes`). Outside the core repositories the hub answers
+   this device to write the Ready it accepted at exactly one head (`ready_target.parse_device`,
+   docs/platform/pull-request-records.md): step 1 must read that head (else `rights_denied` with
+   `ready_rule=stale_head` before any write), and after the other writes `write_ready` sends GraphQL
+   `markPullRequestReadyForReview` (`TO_READY`) under the one permit `ready_shapes.device_ready`; an answer with
+   another head is put back to draft at once (`TO_DRAFT`) and the update is `rights_denied` with
+   `ready_rule=stale_head`.
 5. `{number, url, title, state, draft, labels}` after the change from the writes' own answers, `GET
    /repos/{r}/pulls/{n}` again only where an answer does not name its part (below; a title beyond 1024 characters is
    cut, labels outside the contract are left out; the result has no `truncated`).
@@ -65,7 +71,7 @@ import re
 from typing import Any
 from urllib.parse import quote
 
-from agent_runner.github import hubpull, labeller, ops, pull_page, ready_rule, ready_target
+from agent_runner.github import hubpull, labeller, ops, pull_page, ready_rule, ready_shapes, ready_target
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.github.issues import label_names
 from agent_runner.github.label_names import has_ci, is_ci, names
@@ -78,6 +84,12 @@ GATE = "ci-after-review-1.yml"
 NODE_ID_RE = ready_rule.NODE_ID_RE
 TEXT_FIELDS = ("title", "body")
 TO_DRAFT = "mutation($id: ID!) { convertPullRequestToDraft(input: {pullRequestId: $id}) { pullRequest { isDraft } } }"
+TO_READY = (
+    "mutation($id: ID!) { markPullRequestReadyForReview(input: {pullRequestId: $id})"
+    " { pullRequest { isDraft headRefOid } } }"
+)
+"""The Ready the hub accepted for this device outside the core repositories (`write_ready`), sent only inside
+`ready_shapes.device_ready`."""
 
 
 def result_of(pull: dict[str, Any]) -> dict[str, Any]:
@@ -106,8 +118,9 @@ async def update_pull_request(ctx: OperationContext, client: GitHubClient) -> di
     held = await hubpull.facts(ctx, repo, number) if hub_may_answer(ctx, client) else None
     current = held if held is not None else ops.obj((await client.request("GET", path)).data)
     after: dict[str, Any] | None = None
+    head: str | None = None
     if params.get("draft") is False and ops.flag(current.get("draft")):
-        ready(ctx)  # before any write: without the hub's acceptance nothing of the update is written
+        head = ready(ctx, current)  # before any write: without the hub's acceptance nothing of the update is written
     texts = {name: params[name] for name in TEXT_FIELDS if name in params}
     prefix = pull_page.kept(getattr(ctx.operation, "checked", None))
     if "body" in texts and prefix is not None:
@@ -116,16 +129,17 @@ async def update_pull_request(ctx: OperationContext, client: GitHubClient) -> di
     if texts:
         after = ops.obj((await client.request("PATCH", path, body=texts)).data)  # the whole pull request
     if "labels" not in params:
-        return await _rest(ctx, client, repo, number, current, labels=None, after=after)
+        return await _rest(ctx, client, repo, number, current, labels=None, after=after, device_head=head)
     wanted, held_labels = list(params["labels"]), current.get("labels")
     if client.company_app is not None or ctx.data.get(labeller.MAY_LABEL) is True:
         labelled = (await client.request("PATCH", f"/repos/{repo}/issues/{number}", body={"labels": wanted})).data
         by = (client, client.company_app or labeller.AUTHOR)
-        return await _rest(ctx, client, repo, number, current, labels=by, after=_labelled(after, labelled))
+        labelled_after = _labelled(after, labelled)
+        return await _rest(ctx, client, repo, number, current, labels=by, after=labelled_after, device_head=head)
     added, removed = difference(wanted, held_labels)
     if not added and not removed:  # the account may not label, and the labels stay as they are: nothing is written
         ctx.context.log.write(f"runner.github labels operation_id={ctx.operation.id} pr={number} unchanged=true\n")
-        return await _rest(ctx, client, repo, number, current, labels=None, after=after)
+        return await _rest(ctx, client, repo, number, current, labels=None, after=after, device_head=head)
     adds_ci = any(is_ci(name) for name in added)
     writes = order(added, removed)
     async with labeller.labeller(ctx, client, repo, LABELS_STEP, gate=adds_ci) as (writer, who):
@@ -136,7 +150,8 @@ async def update_pull_request(ctx: OperationContext, client: GitHubClient) -> di
                 marks = [f"{mark}{label}" for mark, label in writes]
                 raise labeller.refused(f"Label {name}", who, error, (marks[:done], marks[done:])) from None
             after = _listed(after, answered)
-        return await _rest(ctx, client, repo, number, current, labels=(writer, who) if adds_ci else None, after=after)
+        by_writer = (writer, who) if adds_ci else None
+        return await _rest(ctx, client, repo, number, current, labels=by_writer, after=after, device_head=head)
 
 
 def hub_may_answer(ctx: OperationContext, client: GitHubClient) -> bool:
@@ -231,14 +246,19 @@ async def _rest(
     *,
     labels: tuple[GitHubClient, str] | None,
     after: dict[str, Any] | None = None,
+    device_head: str | None = None,
 ) -> dict[str, Any]:
     """Steps 4 to 6 (module docstring); `labels`: the writer of the labels and who it is, which also starts the gate;
     `after`: the pull request as GitHub's own answers to the writes leave it (ADR-2032 pull request B), else - and when
-    the gate needs a default branch they do not name - step 5 reads it at GitHub."""
+    the gate needs a default branch they do not name - step 5 reads it at GitHub; `device_head`: the head of a Ready
+    the hub accepted for this device (`ready`), which `write_ready` writes."""
     params, path = ctx.params, f"/repos/{repo}/pulls/{number}"
     if params.get("draft") is True and not ops.flag(current.get("draft")):
         drafted = await client.graphql(TO_DRAFT, {"id": ops.text(current.get("node_id"), NODE_ID_RE)})
         after = None if after is None else _drafted(after, drafted)
+    if device_head is not None:
+        readied = await write_ready(ctx, client, current, device_head)
+        after = None if after is None else _drafted(after, readied, "markPullRequestReadyForReview")
     gate = labels is not None and has_ci(params["labels"]) and not has_ci(current.get("labels"))
     if after is None or (gate and not _gate_base(after)):
         after = ops.obj((await client.request("GET", path)).data)
@@ -247,23 +267,55 @@ async def _rest(
     return result_of(after)
 
 
-def _drafted(after: dict[str, Any], answer: dict[str, Any]) -> dict[str, Any] | None:
-    """`after` with the draft state `convertPullRequestToDraft` answered; None - step 5 reads GitHub - without one."""
-    found = answer.get("convertPullRequestToDraft")
+def _drafted(
+    after: dict[str, Any], answer: dict[str, Any], mutation: str = "convertPullRequestToDraft"
+) -> dict[str, Any] | None:
+    """`after` with the draft state the draft mutation answered (`convertPullRequestToDraft`, or
+    `markPullRequestReadyForReview` of `write_ready`); None - step 5 reads GitHub - without one."""
+    found = answer.get(mutation)
     pull = found.get("pullRequest") if isinstance(found, dict) else None
     draft = pull.get("isDraft") if isinstance(pull, dict) else None
     return {**after, "draft": draft} if type(draft) is bool else None
 
 
-def ready(ctx: OperationContext) -> None:
+def ready(ctx: OperationContext, current: dict[str, Any]) -> str | None:
     """Step 4 for `draft: false` on a draft (module docstring): the device writes nothing - the hub decided Ready at
     the registration and its own writer marks the pull request ready (`ready_target.carried_out`, WP-29b of ADR-1932);
-    without the hub's acceptance `rights_denied` with `ready_rule=hub_outdated` and the log line `ready_refused`."""
+    without the hub's acceptance `rights_denied` with `ready_rule=hub_outdated` and the log line `ready_refused`. The
+    head the hub accepted the Ready for this device outside the core repositories, which `write_ready` writes later;
+    `rights_denied` with `ready_rule=stale_head` when step 1 read another head (nothing of the update is written)."""
     try:
-        ready_target.carried_out(getattr(ctx.operation, "checked", None))
+        head = ready_target.carried_out(getattr(ctx.operation, "checked", None))
     except OperationFailed:
         ops.ready_refused(ctx, "hub_outdated")
         raise
+    read = ops.obj(current.get("head")).get("sha")
+    if head is not None and (not isinstance(read, str) or read.lower() != head):
+        ops.ready_refused(ctx, "stale_head")
+        raise OperationFailed("rights_denied", message=ready_target.message("stale_head"))
+    return head
+
+
+async def write_ready(
+    ctx: OperationContext, client: GitHubClient, current: dict[str, Any], head: str
+) -> dict[str, Any]:
+    """Step 4 of a Ready the hub accepted for this device outside the core repositories (module docstring): GraphQL
+    `markPullRequestReadyForReview` of the node id under the one permit of `ready_shapes.device_ready`, and GitHub's
+    answer. When the answer names another head than the accepted one (a push between step 1 and the write), the
+    pull request goes back to draft at once (`TO_DRAFT`, ADR-1298: no unreviewed head leaves draft) and the update is
+    `rights_denied` with `ready_rule=stale_head`."""
+    node = ops.text(current.get("node_id"), NODE_ID_RE)
+    with ready_shapes.device_ready(ready_shapes.device_permit(getattr(ctx.operation, "checked", None), node)):
+        answer = await client.graphql(TO_READY, {"id": node})
+    found = answer.get("markPullRequestReadyForReview")
+    pull = found.get("pullRequest") if isinstance(found, dict) else None
+    written = pull.get("headRefOid") if isinstance(pull, dict) else None
+    if not isinstance(written, str) or written.lower() != head:
+        await client.graphql(TO_DRAFT, {"id": node})
+        ops.ready_refused(ctx, "stale_head")
+        raise OperationFailed("rights_denied", message=ready_target.message("stale_head"))
+    ctx.context.log.write(f"runner.github ready operation_id={ctx.operation.id} pr={ctx.params.get('number')}\n")
+    return answer
 
 
 async def start_gate(ctx: OperationContext, client: GitHubClient, repo: str, number: int, pull: dict[str, Any]) -> None:

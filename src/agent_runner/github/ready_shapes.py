@@ -2,8 +2,9 @@
 no GitHub.
 
 The owner's order of 2026-12-15 after DFXswiss/agent#1290: "sicherstellen, dass sowas nie wieder passiert". No path of
-a runner marks a pull request ready: the hub decides Ready and writes it (WP-29b of ADR-1932). Three places use this
-module:
+a runner marks a pull request ready on its own: the hub decides Ready and writes it (WP-29b of ADR-1932), and only
+outside the core repositories does it answer the session's device to write the Ready it decided ("The Ready of the
+session's device"). Three places use this module:
 
 - the GitHub client (`client.GitHubClient.request`), for every write request (`refusal`): the backstop of every path
   of the runner, also those without a pre-check (a background job, a future executor). It raises
@@ -27,8 +28,8 @@ module:
 
 **The allowlist of mutations** (`mutation_refusal`, `ALLOWED_MUTATIONS`): a deny list of names misses the next
 mutation that opens or readies a pull request, so the client sends a GraphQL mutation only when every top-level field
-of every mutation of its document is one the runner itself sends (`convertPullRequestToDraft`,
-`markPullRequestReadyForReview`, the latter under the permit above), read by a lexer and parser of the GraphQL
+of every mutation of its document is one the runner itself sends (`convertPullRequestToDraft`; and
+`markPullRequestReadyForReview` only inside `device_ready`, below), read by a lexer and parser of the GraphQL
 specification (`graphql_fields.mutation_fields`: comments and strings are no fields, an alias is read through). A
 document it cannot classify (a fragment spread at the top of a mutation, a text that does not lex, anything out of form)
 is refused. It judges only writes to a GraphQL endpoint (`graphql_path`: a path whose last segment in any decoded
@@ -72,8 +73,16 @@ URL, with this one function.
 marks a pull request ready (`agent_hub.operations.readying`, `agent_hub.prflow.ready`) -, so nothing sets a permit for a
 GraphQL Ready or a REST update any more, and both are always refused: this module is only the backstop that no path of
 a runner writes Ready. A GraphQL write would pass only when it names at least one id and every id it names is
-permitted; a REST update only when its `pull_key` is permitted; a REST create only under the release permit below, the
-one permit that is still set.
+permitted; a REST update only when its `pull_key` is permitted; a REST create only under the release permit below. The
+one exception of a Ready follows.
+
+**The Ready of the session's device** (`device_permit`, `device_ready`): outside the core repositories the hub keeps no
+writer of the organization's App, so when it accepts a Ready there from its records it answers the session's device to
+write it at exactly one head (`{accepted: true, writer: "device", head_sha}`, `ready_target.parse_device`,
+docs/platform/pull-request-records.md). `device_permit` gives a sealed `DevicePermit` only from the operation's
+`checked` that keeps that answer (`ready_target.carried_out`), for the pull request's node id; `device_ready` then
+lets exactly `markPullRequestReadyForReview` of that node id through in its block (`DEVICE_MUTATIONS`, `PERMIT`), and
+nothing else of the rules above. `pull_update.write_ready` is the one caller (a test keeps it so).
 
 **The release pull requests** (`release_permit`, `release_create`): the CI controller opens the release pull requests
 of a repository's release rules (its configured `releases`, e.g. `develop` -> `staging`, `staging` -> `main`;
@@ -107,6 +116,9 @@ ALLOWED_MUTATIONS = frozenset({"convertPullRequestToDraft"})
 """The GraphQL mutations the runner itself sends (module docstring, "The allowlist of mutations"): `TO_DRAFT`
 (`pull_update.py`). `markPullRequestReadyForReview` is no longer one: since WP-29b of ADR-1932 only the hub writes
 Ready (`agent_hub.prflow.ready`)."""
+DEVICE_MUTATIONS = frozenset({"markPullRequestReadyForReview"})
+"""The mutation the runner sends only inside `device_ready` (module docstring, "The Ready of the session's device"):
+the one Ready the hub accepted for this device outside the core repositories (`pull_update.write_ready`)."""
 WEB_MUTATIONS = ALLOWED_MUTATIONS
 """The mutations a `web.request` to a GitHub GraphQL endpoint (`github_graphql`) may name: never one that leaves
 draft."""
@@ -127,6 +139,9 @@ LITERAL_RE = re.compile(r'"((?:[^"\\]|\\.)*)"')
 _SPACE = re.compile(r"\s+")
 PERMIT: ContextVar[frozenset[str]] = ContextVar("github_ready_permit", default=frozenset())
 """The pull requests the running block may take out of draft (module docstring, "The permit")."""
+DEVICE_READY: ContextVar[bool] = ContextVar("github_device_ready", default=False)
+"""The running block is `device_ready`: `mutation_refusal` lets `DEVICE_MUTATIONS` through, for the node id of its
+permit only (`refusal`)."""
 MESSAGE = (
     "ready_rule=ready_not_permitted: A runner never takes a pull request out of draft: the hub decides Ready from a"
     " valid Review 1 and a clean Review 2 comment of exactly its current head and marks it ready itself"
@@ -247,8 +262,9 @@ def mutation_refusal(method: str, path: str, body: object, *, reads: bool = Fals
     found = queries(body)
     if found is None:
         return MESSAGE
+    allowed = ALLOWED_MUTATIONS | DEVICE_MUTATIONS if DEVICE_READY.get() and not reads else ALLOWED_MUTATIONS
     for text in found:
-        if (not reads or _MUTATION_WORD in text.casefold()) and unallowed(text, ALLOWED_MUTATIONS):
+        if (not reads or _MUTATION_WORD in text.casefold()) and unallowed(text, allowed):
             return MESSAGE
     return None
 
@@ -357,6 +373,46 @@ def release_create(found: ReleasePermit) -> Iterator[None]:
     try:
         yield
     finally:
+        PERMIT.reset(token)
+
+
+_DEVICE_SEAL = object()
+
+
+@dataclass(frozen=True)
+class DevicePermit:
+    """What `device_permit` returns for a Ready the hub accepted for this device (`device_ready`)."""
+
+    node_id: str
+    head_sha: str
+    seal: object = field(default=None, repr=False, compare=False)
+
+
+def device_permit(checked: Mapping[str, Any] | None, node_id: str) -> DevicePermit:
+    """The permit of the one Ready the hub accepted for the session's device outside the core repositories (module
+    docstring, "The Ready of the session's device"): only from the operation's `checked` that keeps the hub's answer
+    with the writer `device` and the head (`ready_target.carried_out`), for the pull request's node id; `ValueError`
+    for any other."""
+    from agent_runner.github import ready_target  # noqa: PLC0415 - the client imports this module early
+
+    head = ready_target.carried_out(checked)
+    if head is None or not isinstance(node_id, str) or not node_id:
+        raise ValueError("a device permit is only for a Ready the hub accepted for this device")
+    return DevicePermit(node_id, head, _DEVICE_SEAL)
+
+
+@contextmanager
+def device_ready(found: DevicePermit) -> Iterator[None]:
+    """Let the GitHub client send exactly `markPullRequestReadyForReview` of the node id of `found` in the block
+    (module docstring, "The Ready of the session's device"); `ValueError` for a permit `device_permit` did not
+    return."""
+    if not isinstance(found, DevicePermit) or found.seal is not _DEVICE_SEAL:
+        raise ValueError("a device permit comes only from ready_shapes.device_permit")
+    token, allowed = PERMIT.set(frozenset({found.node_id})), DEVICE_READY.set(True)
+    try:
+        yield
+    finally:
+        DEVICE_READY.reset(allowed)
         PERMIT.reset(token)
 
 

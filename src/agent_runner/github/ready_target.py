@@ -6,8 +6,9 @@ runner, sie lassen eine lim vm laufen". When a pull request may leave draft is t
 (`agent_hub.operations.readying`, check H3e of the registration), made from its own facts of exactly the head - a link
 of the session's own task, no person's draft hold, Review 1 and a clean Review 2 of the head with the Review 2 model
 the hub decided - and the hub's own writer marks it ready (`agent_hub.prflow.ready`). This device decides nothing about
-Ready and writes no Ready: the GitHub client refuses every write that would take a pull request out of draft
-(`ready_shapes`, no permit is ever set for it).
+Ready and writes no Ready of a core repository: the GitHub client refuses every write that would take a pull request
+out of draft (`ready_shapes`) except the one Ready the hub accepted for this device outside the core repositories
+(below).
 
 - `facts_of(params, pull, client)`: the pre-check of `github.update_pull_request` (`text_gate.ready_checked`) names the
   target in its data (`DATA`): `wanted` false for an update without `draft` false or of a pull request that is no
@@ -25,6 +26,13 @@ Ready and writes no Ready: the GitHub client refuses every write that would take
   answer kept with the checks under `DATA`), then the device writes nothing - the hub marks it ready; without that
   answer (a hub older than `HUB_API`, which decided nothing) `rights_denied` with `ready_rule=hub_outdated`, and
   nothing is written either. The device never falls back on a rule of its own.
+
+Outside the core repositories (docs/platform/pull-request-records.md, "Light checks, Ready and the prompts outside the
+core repositories"): the hub keeps no reader there and no writer of the organization's App, so the pre-check names the
+facts it read at GitHub beside the target (`OUTSIDE`, `github.ready_outside`), and an accepted answer names the
+session's device as the writer and the head the hub decided for (`{accepted: true, writer: "device", head_sha}`,
+`parse_device`). Only then `carried_out` returns that head, and `pull_update.ready` writes the Ready itself, under the
+one permit of `ready_shapes.device_ready` and only while the pull request's head is still exactly that head.
 """
 
 from __future__ import annotations
@@ -46,6 +54,11 @@ HUB_API = 9
 POINTER = "/params/draft"
 REASON_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 """The form of a reason of the hub's refusal (`parse_refused`)."""
+OUTSIDE = "outside"
+"""The key of the facts of a pull request outside the core repositories in the target (`github.ready_outside`)."""
+WRITER = "device"
+"""The writer the hub names when the session's device writes the Ready it accepted (`parse_device`): a pull request
+outside the core repositories (`ready_outside`)."""
 
 
 def hub_takes(desired: Mapping[str, Any] | None) -> bool:
@@ -109,6 +122,9 @@ def registration(found: object, *, workgroup_key: bytes, epoch: int) -> dict[str
     actor = found.get("actor")
     if isinstance(actor, Mapping):
         target["actor"] = {"id": int(actor["id"]), "login": str(actor["login"])}
+    outside = found.get(OUTSIDE)
+    if isinstance(outside, Mapping):
+        target[OUTSIDE] = dict(outside)  # the facts of `github.ready_outside`, read in the pre-check
     return target
 
 
@@ -142,6 +158,16 @@ REFUSED_SENTENCES: Mapping[str, str] = {
         "The hub cannot write to this organization's repositories now (no pull request writer is registered for it),"
         " so it marks nothing ready; ask a person with human.question and the reason missing_access."
     ),
+    "guard_sets_ready": (
+        "The trusted .github/pr-guard.json of this repository lets the A38 guard set Ready (lifecycle.auto_ready), so"
+        " the guard marks the pull request ready, not the hub."
+    ),
+    "merge_blockers": (
+        "The hub's records name open merge blockers of this head; fix them and record the reviews again before Ready."
+    ),
+    "checks_not_green": "The checks of this head are not green yet; ask again once they all passed.",
+    "conflict": "The pull request has a conflict with its base; resolve it first.",
+    "mergeability_unknown": "GitHub has not computed whether this pull request merges yet; ask again in a minute.",
     "replayed": "The hub refused this request before; read the pull request again and ask anew.",
     "hub_outdated": (
         "The hub does not decide Ready yet (it is older than the runner): the device never marks a pull request ready"
@@ -165,12 +191,28 @@ def message(reason: str | None) -> str:
 
 
 def parse(value: object) -> bool:
-    """The hub accepted the Ready (`{accepted: true}`); False when the answer names none, `ValueError` otherwise."""
+    """The hub accepted the Ready (`{accepted: true}`, or with `writer` `device` and `head_sha`, `parse_device`); False
+    when the answer names none, `ValueError` otherwise."""
     if value is None:
         return False
-    if not isinstance(value, Mapping) or set(value) != {"accepted"} or value["accepted"] is not True:
+    if not isinstance(value, Mapping) or value.get("accepted") is not True:
         raise ValueError("decision")
+    if set(value) != {"accepted"}:
+        parse_device(value)
     return True
+
+
+def parse_device(value: object) -> str | None:
+    """The head of an accepted Ready the session's device writes itself (`{accepted: true, writer: "device",
+    head_sha}`, outside the core repositories); None for every other answer, `ValueError` for an accepted answer with
+    another shape."""
+    if not isinstance(value, Mapping) or set(value) == {"accepted"} or "refused" in value:
+        return None
+    head = value.get("head_sha")
+    shaped = set(value) == {"accepted", "writer", "head_sha"} and value.get("writer") == WRITER
+    if not shaped or value.get("accepted") is not True or not isinstance(head, str) or not ops.SHA_RE.fullmatch(head):
+        raise ValueError("decision")
+    return head.lower()
 
 
 def parse_refused(value: object) -> str | None:
@@ -183,8 +225,20 @@ def parse_refused(value: object) -> str | None:
     return reason
 
 
-def carried_out(checked: Mapping[str, Any] | None) -> None:
-    """For `draft` false on a draft (module docstring): the hub accepted, so nothing is written here; else
-    `rights_denied` with `ready_rule=hub_outdated`."""
-    if (checked or {}).get(DATA) is not True:
-        raise OperationFailed("rights_denied", message=message("hub_outdated"))
+def kept(device_head: str | None) -> object:
+    """What the operation's `checked` keeps under `DATA` once the hub accepted (`pipeline`): True when the hub writes
+    the Ready, the writer and the head when the session's device writes it (`parse_device`)."""
+    return True if device_head is None else {"writer": WRITER, "head_sha": device_head}
+
+
+def carried_out(checked: Mapping[str, Any] | None) -> str | None:
+    """For `draft` false on a draft (module docstring): the hub accepted and writes it, so nothing is written here
+    (None); the hub accepted it for the session's device, so the executor writes it at exactly the head returned
+    (`pull_update.ready`); else `rights_denied` with `ready_rule=hub_outdated`."""
+    found = (checked or {}).get(DATA)
+    if found is True:
+        return None
+    head = found.get("head_sha") if isinstance(found, Mapping) and found.get("writer") == WRITER else None
+    if isinstance(head, str) and ops.SHA_RE.fullmatch(head):
+        return head
+    raise OperationFailed("rights_denied", message=message("hub_outdated"))

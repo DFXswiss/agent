@@ -351,22 +351,31 @@ def new_pull_draft(request: PrecheckRequest) -> None:
 async def ready_checked(request: PrecheckRequest) -> dict[str, Any]:
     """The target of a Ready for the hub (`ready_target`, WP-29b of ADR-1932) of every `github.update_pull_request`:
     `wanted` false without `draft` false, else the pull request as GitHub answers it - `wanted` true with its head for
-    a draft. Nothing is refused here: the hub decides Ready from its own facts (`agent_hub.operations.readying`). A read
-    that fails is `upstream_error`, as the rest of the gate; empty for every other type."""
+    a draft. Nothing is refused here: the hub decides Ready from its own facts (`agent_hub.operations.readying`).
+    Outside the core repositories the facts the hub cannot read itself are named beside it (`ready_outside.facts`). A
+    read that fails is `upstream_error`, as the rest of the gate; empty for every other type."""
+    from agent_runner.github import ready_outside  # noqa: PLC0415 - it imports the readers of merge and auto-merge
+
     if request.operation.type != ready_target.TYPE:
         return {}
     if request.params.get("draft") is not False:
         return {ready_target.DATA: {"wanted": False}}
+    outside: dict[str, Any] | None = None
     try:
         async with ops.identity_client(request.context, request.operation, identity.current().data()) as client:
             pull = await _pull_of(client, request)
             actor = ready_target.actor_of(client)
+            found = ready_target.facts_of(request.params, pull)
+            if found["wanted"] and pull is not None:
+                outside = await ready_outside.facts(request.context, client, str(found["repo"]), pull)
     except ops.NotConnected:
         raise CheckFailed("github_not_connected", message=ops.NOT_CONNECTED) from None
     except GitHubError:
         raise CheckFailed("upstream_error", message=READY_UNREADABLE) from None
-    found = ready_target.facts_of(request.params, pull)
-    return {ready_target.DATA: found if actor is None or not found["wanted"] else {**found, "actor": actor}}
+    if not found["wanted"]:
+        return {ready_target.DATA: found}
+    named = found if actor is None else {**found, "actor": actor}
+    return {ready_target.DATA: named if outside is None else {**named, ready_target.OUTSIDE: outside}}
 
 
 async def checked(request: PrecheckRequest) -> PrecheckResult:

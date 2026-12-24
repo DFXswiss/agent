@@ -148,8 +148,15 @@ def test_the_executor_writes_no_ready(store_dsn: str, github: GitHub) -> None:
 def test_the_hubs_acceptance_is_carried_out_by_writing_nothing() -> None:
     """(c) `ready_target.carried_out`: the hub's acceptance lets the executor go on without a write; anything else is
     `ready_rule=hub_outdated`."""
-    ready_target.carried_out({ready_target.DATA: True})
-    for checked in (None, {}, {ready_target.DATA: "yes"}, {ready_target.DATA: {"accepted": True}}):
+    assert ready_target.carried_out({ready_target.DATA: True}) is None
+    for checked in (
+        None,
+        {},
+        {ready_target.DATA: "yes"},
+        {ready_target.DATA: {"accepted": True}},
+        {ready_target.DATA: {"writer": "hub", "head_sha": "a" * 40}},
+        {ready_target.DATA: {"writer": "device", "head_sha": "not-a-sha"}},
+    ):
         with pytest.raises(OperationFailed) as failed:
             ready_target.carried_out(checked)
         assert failed.value.code == "rights_denied"
@@ -982,7 +989,8 @@ def test_the_client_sends_only_the_mutations_of_the_allowlist() -> None:
 
 def test_the_allowlist_names_every_mutation_the_runner_sends() -> None:
     """Every text constant of the runner that is a GraphQL mutation names only allowed fields, and the allowlist names
-    nothing the runner does not send (`label_names.UNREADABLE` is a stand-in body that is judged, never sent)."""
+    nothing the runner does not send (`label_names.UNREADABLE` is a stand-in body that is judged, never sent); the Ready
+    of the session's device outside the core repositories is the one mutation sent only under `device_ready`."""
     import ast  # noqa: PLC0415
 
     sent: set[str] = set()
@@ -995,7 +1003,7 @@ def test_the_allowlist_names_every_mutation_the_runner_sends() -> None:
                 found = graphql_fields.mutation_fields(text)
                 assert found is not None, f"{path}: {text}"
                 sent.update(found)
-    assert sent == ready_shapes.ALLOWED_MUTATIONS
+    assert sent == ready_shapes.ALLOWED_MUTATIONS | ready_shapes.DEVICE_MUTATIONS
 
 
 def test_a_web_request_to_github_graphql_names_no_mutation_off_the_allowlist() -> None:

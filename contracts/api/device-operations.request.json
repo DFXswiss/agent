@@ -367,6 +367,104 @@
                     "tag"
                   ],
                   "additionalProperties": false
+                },
+                "outside": {
+                  "type": "object",
+                  "description": "contracts/changes/PULL-RECORDS-OUTSIDE-READY.md: only for a pull request of a repository the organization does not list at all, while the hub names ready_outside in GET /v1/device/core-repos (with all_repositories, its switch pull_records_all_repositories): the facts the device read at GitHub in its pre-check, never a decision - open, the state of the checks of the head as github.get_checks reports it, mergeable as GitHub answers it (null: not computed yet), the draft events of the timeline newest first (null: the timeline did not read or holds more than 30) and lifecycle.auto_ready of the trusted .github/pr-guard.json of the default branch (false without the file or the key, null: it did not read). The hub decides Ready from its row of hub.pull_record_pull, its review records and these facts (agent_hub.records.outside_ready); a hub without this change refuses the unknown field with params_invalid, so the runner names it only toward a hub that names ready_outside",
+                  "properties": {
+                    "open": {
+                      "type": "boolean"
+                    },
+                    "checks": {
+                      "type": "string",
+                      "enum": [
+                        "success",
+                        "pending",
+                        "failure",
+                        "none"
+                      ]
+                    },
+                    "mergeable": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "draft_events": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "array",
+                          "maxItems": 30,
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "event": {
+                                "type": "string",
+                                "enum": [
+                                  "ready_for_review",
+                                  "convert_to_draft"
+                                ]
+                              },
+                              "actor_type": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "pattern": "^[A-Za-z]{1,32}$"
+                              },
+                              "actor_id": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 1,
+                                "maximum": 9007199254740992
+                              },
+                              "login": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "pattern": "^[A-Za-z0-9-]{1,39}(\\[bot\\])?$"
+                              },
+                              "at": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?Z$"
+                              }
+                            },
+                            "required": [
+                              "event",
+                              "actor_type",
+                              "actor_id",
+                              "login",
+                              "at"
+                            ],
+                            "additionalProperties": false
+                          }
+                        }
+                      ]
+                    },
+                    "auto_ready": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "open",
+                    "checks",
+                    "mergeable",
+                    "draft_events",
+                    "auto_ready"
+                  ],
+                  "additionalProperties": false
                 }
               },
               "required": [

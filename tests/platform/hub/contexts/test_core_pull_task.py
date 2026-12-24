@@ -140,8 +140,9 @@ def clone(ops: Ops, task: str, prefix: str) -> str:
 def test_the_hub_names_its_core_repositories_to_the_devices_of_the_organization(ops: Ops, core_org: CoreOrg) -> None:
     client = ops.fleet.client(ops.device)
     # the test hub has every switch on: `all_repositories` of `pull_records_all_repositories` names itself to every
-    # device (with the switch off the field is absent: tests/platform/hub/contexts/test_records_outside.py)
-    every = {"all_repositories": True}
+    # device (with the switch off the field is absent: tests/platform/hub/contexts/test_records_outside.py), and with it
+    # `ready_outside`, the facts of a Ready outside the list the hub takes (`agent_hub.records.outside_ready`)
+    every = {"all_repositories": True, "ready_outside": True}
     nothing: dict[str, Any] = {"org_id": None, "repositories": [], **every}
     assert error(client.get("/v1/device/core-repos")) == (200, nothing)  # no organization configured
     repo(ops, "example-org/zeta")

@@ -48,6 +48,15 @@ order; ADR-1191: indexed statements of one pull request, no GitHub call in the r
 - the hub cannot write for the organization now (`writes_for`: the organization has no available writer of the
   coordinator role, `prflow.live.WRITER`, ADR-1759 section 7): `hub_writer_unavailable`.
 
+Outside the core repositories (docs/platform/pull-request-records.md, "Light checks, Ready and the prompts outside the
+core repositories"): while the switch `pull_records_all_repositories` is on, a pull request of a repository the
+organization does not list at all whose row the hub keeps (`hub.pull_record_pull`) is decided from that row, its
+review records and the facts the device read at GitHub (`ready_target.outside`, `agent_hub.records.outside_ready`),
+instead of `not_coordinated`; its reasons are those of that module. An accepted one records no intent: the hub answers
+the device to write the Ready at exactly the row's head (`ready_target: {accepted: true, writer: "device", head_sha}`,
+`device_field`), because the hub's own writer never writes outside the list. With the switch off, for a listed
+repository and for a pull request without a row, the answer stays `not_coordinated` as before.
+
 A refusal is `rejected` with `CODE` (`rights_denied`, a code every runner knows) and answers its reason
 (`ready_target: {refused}`), so the session reads `ready_rule=<reason>`. An accepted one records one `ready` intent of
 the mode `hub` in `hub.core_pull_intent` (`record`, key `plan.intent_key` of the pull request, the head, `ready` and the
@@ -77,6 +86,7 @@ from agent_hub.merging.executor import LEASE_SECONDS
 from agent_hub.prflow import live, plan
 from agent_hub.prflow import store as pull_store
 from agent_hub.prflow.facts import FactsAssessor
+from agent_hub.records import outside_ready
 
 Connection = psycopg.Connection[Any]
 TYPE = "github.update_pull_request"
@@ -105,9 +115,13 @@ REASONS = (
     "review2_defects",
     "review2_missing",
     "hub_writer_unavailable",
+    *outside_ready.REASONS,
     "replayed",
 )
-"""Every reason of a refusal (module docstring), in the order they are checked; `replayed` only for a repetition."""
+"""Every reason of a refusal (module docstring), in the order they are checked; `replayed` only for a repetition. The
+reasons of a pull request outside the core repositories come from `agent_hub.records.outside_ready`."""
+DEVICE = outside_ready.DEVICE
+"""The writer of an accepted Ready outside the core repositories (`device_field`)."""
 REPLAYED = "replayed"
 OWNING_ROLES = ("created", "adopted", "pushed", "rebased", "resolved_conflicts", "asked")
 """The roles by which a task works on a pull request, as H3d takes them (`agent_hub.merging.requests.OWNING_ROLES`;
@@ -217,12 +231,15 @@ class ReadyFacts(Strict):
     number: Annotated[int, Field(ge=1, le=2**31 - 1)] | None = None
     head_sha: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{40}([0-9a-f]{24})?$")] | None = None
     pull: ReadyPull | None = None
+    outside: outside_ready.ReadyOutside | None = None
+    """The facts the device read at GitHub for a pull request outside the core repositories (module docstring), only
+    with `wanted` true; absent from an older runner and for a listed repository."""
 
     def complete(self) -> bool:
         """`wanted` names every field of the target; `wanted` false names none."""
         named = (self.repo, self.number, self.head_sha, self.pull)
         if not self.wanted:
-            return self.actor is None and all(part is None for part in named)
+            return self.actor is None and self.outside is None and all(part is None for part in named)
         return all(part is not None for part in named)
 
     def own(self) -> int | None:
@@ -244,6 +261,9 @@ class Decision:
     (`MARK`), so a Ready that ends without the write is told and wanted again like auto-merge's own (`failed`)."""
     own: int | None = None
     """The account the session acts as (`ReadyFacts.actor`), kept with the intent for the job's revalidation."""
+    writer: str | None = None
+    """`DEVICE` for an accepted Ready outside the core repositories: the session's device writes it at `head_sha`
+    (`device_field`); None where the hub's own writer does (`record`)."""
 
 
 def refusal_of(  # noqa: PLR0911 - one rule, its codes in their order
@@ -639,10 +659,13 @@ def decide(  # noqa: PLR0911 - one check, its answers in their order (the refusa
     task_id: UUID,
     announced: Callable[[], bool] = lambda: False,
     version: Callable[[], int | None] = lambda: None,
+    switches: Any = None,
 ) -> Decision | None:
     """The decision of check H3e (module docstring), None for every other type, for a registration that wants no Ready
     and for one without `ready_target` from a device that did not announce `READY_HUB` (`announced`, read only then)
-    whose runner is of version `policy.GATE_WORK_MINIMUM` or later (`version`, read only then; None: unknown)."""
+    whose runner is of version `policy.GATE_WORK_MINIMUM` or later (`version`, read only then; None: unknown).
+    `switches` are the hub's features: a pull request outside the core repositories is decided only while
+    `pull_records_all_repositories` is on (`outside_decision`; None: off)."""
     if operation_type != TYPE or (facts is not None and not facts.wanted):
         return None
     if facts is None or not facts.complete():
@@ -660,7 +683,9 @@ def decide(  # noqa: PLR0911 - one check, its answers in their order (the refusa
         # the hub ties pull requests to tasks only in coordinated repositories (`hub.core_pull_task`): a pull request
         # in a repository the hub does not keep is `not_coordinated`, one in a coordinated repository `not_own`
         coordinated = connection.execute(COORDINATED, (org, repo)).fetchone() is not None
-        return Decision(code=CODE, reason="not_own" if coordinated else "not_coordinated")
+        if coordinated:
+            return Decision(code=CODE, reason="not_own")
+        return outside_decision(connection, facts, org=org, task_id=task_id, switches=switches)
     pull = pull_store.read_pull(connection, owned[0], number)
     if pull is not None and not _same(pull, org, repo, number):
         # refused before any fact of the pull request is read (the assessor never runs for a target not the task's)
@@ -669,6 +694,39 @@ def decide(  # noqa: PLR0911 - one check, its answers in their order (the refusa
     if reason is not None or pull is None:
         return Decision(code=CODE, reason=reason or "not_coordinated")
     return Decision(pull=pull, head_sha=head_sha, task=task_id, own=facts.own())
+
+
+def outside_decision(connection: Connection, facts: ReadyFacts, *, org: UUID, task_id: UUID, switches: Any) -> Decision:
+    """The decision of a pull request in a repository the hub does not coordinate (module docstring): from the row the
+    hub keeps outside the core repositories, its review records and the device's facts (`outside_ready`), while the
+    switch is on; `not_coordinated` as before without such a row."""
+    repo, number, head_sha = cast(tuple[str, int, str], (facts.repo, facts.number, facts.head_sha))
+    row = outside_ready.kept(connection, org, repo, number, switches)
+    if row is None:
+        return Decision(code=CODE, reason="not_coordinated")
+    found = outside_ready.reason(row, facts.outside, head_sha=head_sha, task=task_id, own=facts.own())
+    if found is not None:
+        return Decision(code=CODE, reason=found)
+    return Decision(head_sha=head_sha, task=task_id, own=facts.own(), writer=DEVICE)
+
+
+def device_field(decision: Decision | None) -> dict[str, Any]:
+    """The field of an accepted Ready the session's device writes (`{"ready_target": {"accepted": true, "writer":
+    "device", "head_sha": <head>}}`, module docstring), empty for every other decision."""
+    if decision is None or decision.writer != DEVICE or decision.code is not None or decision.head_sha is None:
+        return {}
+    return {FIELD: {"accepted": True, "writer": DEVICE, "head_sha": decision.head_sha}}
+
+
+def replayed_device(connection: Connection, facts: ReadyFacts | None, *, org: UUID, switches: Any) -> bool:
+    """A repeated registration whose Ready was accepted for the session's device (`device_field`): it named the facts
+    of a pull request outside the core repositories, and the hub still keeps its row there (`outside_ready.kept`), so
+    the repetition answers the device again; the device writes only at the head it names."""
+    if facts is None or not facts.wanted or facts.outside is None or facts.repo is None or facts.number is None:
+        return False
+    if connection.execute(COORDINATED, (org, facts.repo)).fetchone() is not None:
+        return False
+    return outside_ready.kept(connection, org, facts.repo, facts.number, switches) is not None
 
 
 def _same(pull: pull_store.Pull, org: UUID, repo: str, number: int) -> bool:
@@ -870,11 +928,14 @@ def failed(
     return failed_many(connection, [head], now)[head]
 
 
-def answer(operation_type: str, facts: ReadyFacts | None) -> dict[str, Any]:
+def answer(operation_type: str, facts: ReadyFacts | None, *, device: bool = False) -> dict[str, Any]:
     """The field of an accepted answer of a registration that wanted Ready (`{"ready_target": {"accepted": true}}`),
-    empty otherwise."""
+    empty otherwise; with `device` (a repetition of a Ready the session's device writes, `replayed_device`) the
+    writer and the head as `device_field` names them."""
     if operation_type != TYPE or facts is None or not facts.wanted:
         return {}
+    if device and facts.head_sha is not None:
+        return {FIELD: {"accepted": True, "writer": DEVICE, "head_sha": facts.head_sha}}
     return {FIELD: {"accepted": True}}
 
 
@@ -894,13 +955,14 @@ def replayed_reason(
     org: UUID,
     wg_id: UUID,
     task_id: UUID,
+    switches: Any = None,
 ) -> Decision | None:
     """The reason of a repeated registration H3e refused (`rejected` with `CODE` for a registration that wanted
     Ready): the facts as they are now give it; when they would pass now it is `REPLAYED` - a refusal is never turned
     into an acceptance by a repetition. None for every other registration."""
     if operation_type != TYPE or facts is None or not facts.wanted or stored != ("rejected", CODE):
         return None
-    found = decide(connection, operation_type, facts, org=org, wg_id=wg_id, task_id=task_id)
+    found = decide(connection, operation_type, facts, org=org, wg_id=wg_id, task_id=task_id, switches=switches)
     if found is not None and found.reason is not None:
         return found
     return Decision(code=CODE, reason=REPLAYED)

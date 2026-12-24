@@ -88,8 +88,9 @@ def device_list(
     `all_repositories` (switch `pull_records_all_repositories` with `pull_records`, `agent_hub.records.outside`): the
     answer adds `all_repositories: true` for every device, so the device names `pull {repo, number, head_sha}` also for
     the creation of and the push to a pull request outside that list; without it the field is absent, as an older hub
-    answers."""
-    extra: dict[str, Any] = {"all_repositories": True} if all_repositories else {}
+    answers. With it the answer also names `ready_outside: true`: the hub takes the device's facts of a Ready outside
+    that list (`ready_target.outside`, `agent_hub.records.outside_ready`), so the device reads them only then."""
+    extra: dict[str, Any] = {"all_repositories": True, "ready_outside": True} if all_repositories else {}
     org = None if core_org is None else view.org(core_org)
     if org is None or not org.wgs:
         return {"org_id": None, "repositories": [], **extra}

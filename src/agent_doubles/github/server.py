@@ -2043,7 +2043,12 @@ class _Handler(DoubleHandler):
         if pull.state != "open":
             return 200, graphql_error(mutation, "UNPROCESSABLE", "Pull request is closed"), []
         pull.draft, pull.updated = mutation == "convertPullRequestToDraft", self.double.world.stamp()
-        return 200, {"data": {mutation: {"pullRequest": {"isDraft": pull.draft}}}}, []
+        answer: dict[str, Any] = {"isDraft": pull.draft}
+        if (
+            isinstance(query, str) and "headRefOid" in query
+        ):  # the device's Ready outside the core repositories asks for the head it readied
+            answer["headRefOid"] = repo.head_of(pull) or ""
+        return 200, {"data": {mutation: {"pullRequest": answer}}}, []
 
     def _mutation_refusal(self, call: Call, repo: Repo) -> str | None:
         """The GraphQL error type of a draft mutation the token may not run on `repo` (``NOT_FOUND`` where it does not

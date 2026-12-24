@@ -82,7 +82,8 @@ def overview(ops: Ops) -> None:
 
 def test_the_hub_asks_every_device_for_the_heads(ops: Ops) -> None:
     answer = error(ops.fleet.client(ops.device).get("/v1/device/core-repos"))
-    assert answer == (200, {"org_id": None, "repositories": [], "all_repositories": True})
+    every = {"all_repositories": True, "ready_outside": True}
+    assert answer == (200, {"org_id": None, "repositories": [], **every})
 
 
 def test_a_creation_and_a_push_keep_the_row_of_the_pull_request(ops: Ops) -> None:

@@ -247,7 +247,9 @@ def _answered(op: Operation, decision: register.Decision) -> dict[str, Any]:
     if decision.dispatch_pull is not None and op.type == dispatch_facts.TYPE:
         kept[dispatch_facts.DATA] = decision.dispatch_pull
     if decision.ready_target and op.type == ready_target.TYPE:
-        kept[ready_target.DATA] = True  # the hub marks the draft ready itself (WP-29b of ADR-1932)
+        # the hub marks the draft ready itself (WP-29b of ADR-1932), or - outside the core repositories - it answered
+        # this device to write it at exactly the head it names (`ready_target.parse_device`)
+        kept[ready_target.DATA] = ready_target.kept(decision.ready_device)
     if decision.pull_page is not None and op.type in pull_page.TYPES:
         kept[pull_page.DATA] = decision.pull_page  # PR-2279: the executor puts the page address first in the text
     if op.type == review_record.TYPE:

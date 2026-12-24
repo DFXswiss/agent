@@ -712,7 +712,8 @@ def _replay(
     )
     body.update(dispatch.refused_field(refused))
     if decision[0] == "accepted":
-        body.update(readying.answer(request.type, request.ready_target))
+        device = readying.replayed_device(connection, request.ready_target, org=session.org_id, switches=switches)
+        body.update(readying.answer(request.type, request.ready_target, device=device))
         # PR-2279: the page address as the facts give it now
         body.update(
             pullpage.answer(
@@ -727,6 +728,7 @@ def _replay(
         org=session.org_id,
         wg_id=session.wg_id,
         task_id=session.task_id,
+        switches=switches,
     )
     # H3f: exactly what the registration decided, kept with its audit row (`review_records.outcome`)
     body.update(readying.refused_field(readied) | review_records.field(audited[1]))
@@ -1258,7 +1260,7 @@ def _device_facts(
     the refusal and the answer (ADR-1191)."""
     announced, running = features_and_version(connection, parent.device_id)
     decided = _review_fallback(connection, request, task, parent, now=now, announced=announced)
-    readied = _ready_decision(connection, decided, task, announced, running)
+    readied = _ready_decision(connection, decided, task, announced, running, switches=switches)
     recorded = review_records.decide(
         connection,
         decided.type,
@@ -1591,6 +1593,8 @@ def _answer_work(
         # H3e (WP-29b): the hub's own writer marks the draft ready (`agent_hub.prflow.ready`); the device writes nothing
         if readying.record(connection, decided.readied, decided.operation, now):
             outcome.body.update(readying.answer(request.type, request.ready_target))
+        # outside the core repositories the session's device writes the Ready the hub accepted (no intent)
+        outcome.body.update(readying.device_field(decided.readied))
         # H3f: the review record and its findings (nothing compares it with a review comment) and, with
         # `records_decide`, its review row and columns (the answer's field is `review_records.field` of the outcome)
         review_records.record(connection, decided.recorded, switches=switches, now=now, effects=outcome.effects)
@@ -1614,12 +1618,15 @@ def _ready_decision(
     task: TaskRow,
     features: frozenset[str],
     running: int | None,
+    *,
+    switches: Switches = OFF,
 ) -> readying.Decision | None:
     """H3e (WP-29b of ADR-1932, ADR-1191): Ready decided once from the hub's own facts, reused for the refusal and the
     answer; only for a registration that passed the local checks (a local rejection names no target). Whether the
     device announced `ready.hub` and its runner version (`running`, which refuses a runner below
     `policy.GATE_WORK_MINIMUM`, `readying.refuses_below_gate_work`) come from the one read of the device of the
-    registration (`features`, `features_and_version`, ADR-1191 section 6), no statement of their own."""
+    registration (`features`, `features_and_version`, ADR-1191 section 6), no statement of their own; `switches`
+    decide a pull request outside the core repositories (`readying.outside_decision`)."""
     if request.local_check != "passed":
         return None
     return readying.decide(
@@ -1631,6 +1638,7 @@ def _ready_decision(
         task_id=task.id,
         announced=lambda: readying.FEATURE in features,
         version=lambda: running,
+        switches=switches,
     )
 
 
