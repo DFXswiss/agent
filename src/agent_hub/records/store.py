@@ -24,14 +24,15 @@ Writes
   `task_todo` finding opens one to-do of `todo_task` (origin `review`), or opens the done to-do it names again; with
   no `todo_task` it opens none, and a `todo_task` of another organization is `not_found`.
   `core_pull.open_blockers` becomes the merge blockers of the review records of runs 1 and 2 at the pull request's
-  current head when the record is of that head, `core_pull.todos_left` grows by the to-dos it opened; since the pull
-  request's row is held before the record is written, a second record of the pull request waits and then reads the
-  first. Lock order as every writer of `hub.task` and `hub.core_pull`: the task's
-  row, then the pull request's row. The row of `hub.core_review` with the record as its source and the review columns
-  of `hub.core_pull` are written by `decide_review` while the switch `records_decide` is on. A local CI record carries
-  the facts of its run (`CiFacts`, migration `20261223200500_pull_record_local_ci`) in the columns of its row and has
-  no findings; a second one of the same session and run at the head (`ran_at`) is `conflict` with the reason
-  `local_ci_recorded` (`INSERT_LOCAL_CI`, `pull_record_local_ci`), and it changes no count of the pull request.
+  current head when the record is of that head, `core_pull.todos_left` grows by the new to-dos it opened (a reopened
+  one stays counted at the pull request that first left it, its origin); since the pull request's row is held before
+  the record is written, a second record of the pull request waits and then reads the first. Lock order as every
+  writer of `hub.task` and `hub.core_pull`: the task's row, then the pull request's row. The row of `hub.core_review`
+  with the record as its source and the review columns of `hub.core_pull` are written by `decide_review` while the
+  switch `records_decide` is on. A local CI record carries the facts of its run (`CiFacts`, migration
+  `20261223200500_pull_record_local_ci`) in the columns of its row and has no findings; a second one of the same
+  session and run at the head (`ran_at`) is `conflict` with the reason `local_ci_recorded` (`INSERT_LOCAL_CI`,
+  `pull_record_local_ci`), and it changes no count of the pull request.
 - `decide_review` (switch `records_decide`, docs/platform/pull-request-records.md, "What follows a record instead of a
   comment"): the review record `insert_record` just stored decides, in the caller's transaction right after that call,
   which holds the pull request's row already - only in a repository whose Ready, CI and merge the hub decides, a
