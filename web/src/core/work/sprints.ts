@@ -18,11 +18,14 @@ import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import type { ScopeEvents } from '../store/slices/events';
 import { isTaskRow, putTasks, type TaskRow } from '../store/slices/tasks';
+import type { OwnType } from '../store/slices/work';
 import { changeOrgEvent, newestByRef, readKindToStart, refLocked } from '../tasks/org-events';
 import type { TasksContext } from '../tasks/pull';
 import { putFields } from '../tasks/tickets';
 import { boardOf, type Board } from './board';
 import { SPRINT_PROFILE } from './kinds';
+import type { WorkRow } from './naming';
+import { levelOf } from './parents';
 import { putListReaders } from './reader';
 import {
   healthOf,
@@ -323,15 +326,30 @@ export async function loadSprint(context: TasksContext, org: string, sprint: str
   return sprintAnswer(await context.client.request('GET', sprintPath(org, sprint)));
 }
 
+/** Whether the hub moves `row` only with its parent (`agent_hub.workplan.task_fields.settle`): a sub-task with a parent
+ *  follows its parent's sprint; `own` is its own type where it has one (an own type not read yet counts as standard). */
+export function followsParent(row: TaskRow, own: OwnType | null): boolean {
+  const parent = (row as WorkRow).parent_id;
+  return typeof parent === 'string' && parent !== '' && levelOf(row, own) === 'subtask';
+}
+
 /** Why the hub refused an act on sprints, where the shared reading (`dnd.ts`, `refusalOf`) has no words for it: a
- *  sprint at its capacity (`413 quota_exceeded`, scope `sprint`), a sub-task that follows its parent (`400` at
- *  `/sprint_id`), the board's active sprint (`409 sprint_active`); null for every other answer. */
-export function sprintRefusal(error: unknown): 'capacity' | 'parent' | 'active' | 'state' | null {
+ *  sprint at its capacity (`413 quota_exceeded`, scope `sprint`), the board's active sprint (`409 sprint_active`), a
+ *  sprint that changed meanwhile (`409 state`), and a sprint the task may not enter (`400` at `/sprint_id`). The hub
+ *  answers the last one alike for a sub-task that follows its parent and for a sprint that no longer takes tasks
+ *  (completed or archived meanwhile, `_check` of `task_fields`), so `follows` - whether the task is a sub-task with a
+ *  parent (`followsParent`) - tells them apart: `parent` or `closed`. Null for every other answer. */
+export function sprintRefusal(
+  error: unknown,
+  follows = false,
+): 'capacity' | 'parent' | 'closed' | 'active' | 'state' | null {
   if (!(error instanceof HubError)) return null;
   const detail = isRecord(error.detail) ? error.detail : {};
   // the bound of a board's sprints (scope `board`) has its own words where it can happen: "Create sprint" stays off
   if (error.code === 'quota_exceeded' && isRecord(detail.quota) && detail.quota.scope === 'sprint') return 'capacity';
-  if (error.status === 400 && Array.isArray(detail.pointers) && detail.pointers.includes('/sprint_id')) return 'parent';
+  if (error.status === 400 && Array.isArray(detail.pointers) && detail.pointers.includes('/sprint_id')) {
+    return follows ? 'parent' : 'closed';
+  }
   if (error.code === 'conflict' && detail.reason === 'sprint_active') return 'active';
   if (error.code === 'conflict' && detail.reason === 'state') return 'state';
   return null;

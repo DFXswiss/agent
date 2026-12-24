@@ -193,8 +193,9 @@ export function SprintHealthPanel({
   );
 }
 
-/** The board's choice of a sprint (`?sprint=`; none: the hub shows the active sprint): the board's open sprints by
- *  name, and the sprint of the address where it is another one (a closed sprint a link names). */
+/** The board's choice of a sprint (`?sprint=`; none: the hub shows the active sprint): "Active sprint" once, the
+ *  board's planned sprints by name, and the sprint of the address where it is another one (a closed sprint a link
+ *  names); an address that names the active sprint shows "Active sprint" chosen. */
 export function SprintChoice({
   sprints,
   chosen,
@@ -208,7 +209,10 @@ export function SprintChoice({
 }) {
   const { t } = useI18n();
   const id = useId();
-  const known = chosen === null || sprints.some((sprint) => sprint.id === chosen);
+  const active = sprints.find((sprint) => sprint.state === 'active')?.id ?? null;
+  const planned = sprints.filter((sprint) => sprint.state !== 'active');
+  const value = chosen === active ? '' : (chosen ?? '');
+  const known = value === '' || planned.some((sprint) => sprint.id === value);
   return (
     <div className="flex min-w-0 flex-col gap-1">
       <label htmlFor={id} className="text-xs font-medium text-theme-text-muted">
@@ -217,17 +221,17 @@ export function SprintChoice({
       <select
         id={id}
         className="min-h-11 min-w-0 max-w-full rounded border border-theme-border bg-theme-surface px-2 text-sm text-theme-text focus-visible:outline focus-visible:outline-2 focus-visible:outline-theme-focus md:min-h-9"
-        value={chosen ?? ''}
+        value={value}
         onChange={(event) => onChange(event.target.value === '' ? null : event.target.value)}
         data-testid="board.sprint.choice"
       >
         <option value="">{t('backlog.choice.active')}</option>
-        {sprints.map((sprint) => (
+        {planned.map((sprint) => (
           <option key={sprint.id} value={sprint.id}>
             {`${name(sprint)} (${t(`backlog.state.${sprint.state}`)})`}
           </option>
         ))}
-        {!known && <option value={chosen}>{t('backlog.choice.other')}</option>}
+        {!known && <option value={value}>{t('backlog.choice.other')}</option>}
       </select>
     </div>
   );

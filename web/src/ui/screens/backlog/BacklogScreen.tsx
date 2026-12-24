@@ -15,11 +15,13 @@
 // - **Planning** (a member of the organization, D-906-2) - "Create sprint" (a name and a goal, both optional: the hub
 //   numbers the sprint, the name is sealed), "Start sprint" (its days) while the board has no active sprint, "Complete
 //   sprint" (its open tasks to a planned sprint or the backlog; the page says how many the hub moved) and "Archive" of a
-//   planned sprint (its tasks go to the backlog; nothing is deleted, E-66).
+//   planned sprint (its tasks go to the backlog; nothing is deleted, E-66). A dialog that saw a refusal or a lost answer
+//   has the backlog read again when it closes, so the sprint shows the state the hub holds now.
 // - **Moving a task** (a writer of the task's workgroup): the shared drag and drop of WM-06 - the handle or "Move to …"
 //   plans a task into a sprint or the backlog (one write of its fields), the arrows move it up or down (its rank). The
 //   task holds its drop place with the pending mark until the hub answered, then the backlog is read again; a refusal
-//   stands beside the task in words (a full sprint, a sub-task that follows its parent).
+//   stands beside the task in words (a full sprint, a sub-task that follows its parent, a sprint that no longer takes
+//   tasks).
 // - "Show all" leads to the full list of a part (`BacklogPartScreen.tsx`).
 //
 // The view belongs to work management, as the shell (`WORK_ROUTE`); with the switch off the address is no page.
@@ -34,6 +36,7 @@ import { type Board, isRankTarget, rankOf, rankTarget, scrumBoard } from '../../
 import { rankTask, selectRowsOf } from '../../../core/work/children';
 import { isPending, refusalOf } from '../../../core/work/dnd';
 import { taskWords } from '../../../core/work/label';
+import { ownTypeId } from '../../../core/work/naming';
 import {
   archiveSprint,
   type Backlog,
@@ -42,6 +45,7 @@ import {
   checkedSprintName,
   completeSprint,
   createSprint,
+  followsParent,
   loadBacklog,
   planTask,
   pointsOf,
@@ -54,6 +58,7 @@ import {
   startSprint,
   writeSprintProfile,
 } from '../../../core/work/sprints';
+import { selectOwnType } from '../../../core/work/types';
 import { Page, PageHead } from '../../calm/Page';
 import { ReadState, StaleFailure } from '../../calm/ReadState';
 import { useStore } from '../../hooks/useStore';
@@ -200,6 +205,9 @@ function TopicBacklog() {
 type Dialog =
   { readonly kind: 'create' } | { readonly kind: 'start' | 'complete' | 'archive'; readonly sprint: Sprint };
 
+/** How a dialog closes: with the words of its act, or null (cancelled); `stale` when it saw a refusal or a lost answer. */
+type CloseDialog = (done: string | null, stale?: boolean) => void;
+
 function BacklogBody({ board, boards }: { readonly board: Board; readonly boards: readonly Board[] }) {
   const { org, topic } = useTopicView();
   const { t } = useI18n();
@@ -223,12 +231,12 @@ function BacklogBody({ board, boards }: { readonly board: Board; readonly boards
   const boardLink =
     `/o/${encodeURIComponent(org)}/topics/${encodeURIComponent(topic)}/board` +
     (boardSearch === null || boardSearch === '' ? '' : `?board=${encodeURIComponent(boardSearch)}`);
-  const closeWith = (words: string | null) => {
+  // a dialog closes with the words of its act, or without (cancelled); one that saw a refusal or a lost answer has the
+  // backlog read again, so the sprint shows the state the hub holds now (another person or tab may have acted first)
+  const closeWith: CloseDialog = (words, stale = false) => {
     setDialog(null);
-    if (words !== null) {
-      setDone(words);
-      void main.reload();
-    }
+    if (words !== null) setDone(words);
+    if (words !== null || stale) void main.reload();
   };
   return (
     <div
@@ -302,7 +310,12 @@ function BacklogBody({ board, boards }: { readonly board: Board; readonly boards
         />
       )}
       {dialog?.kind === 'archive' && (
-        <ArchiveDialog sprint={dialog.sprint} name={names.name(dialog.sprint)} onClose={closeWith} />
+        <ArchiveDialog
+          sprint={dialog.sprint}
+          name={names.name(dialog.sprint)}
+          count={sprints.find((item) => item.sprint.id === dialog.sprint.id)?.count ?? 0}
+          onClose={closeWith}
+        />
       )}
     </div>
   );
@@ -373,6 +386,9 @@ function Planning({
     if (rest.some((item) => item.sprint.id === sprint)) setFurther(sprint);
     setToggled((was) => new Map(was).set(sprint, true));
   };
+  // whether the task of the newest planning follows its parent: the hub refuses a sprint alike for a sub-task that
+  // follows its parent and for a sprint that no longer takes tasks, and the task tells them apart (`sprintRefusal`)
+  const follows = useRef(false);
   const drag = useDragDrop({
     targets,
     itemName: words,
@@ -385,22 +401,27 @@ function Planning({
         if (isRankTarget(to)) {
           await rankTask(app.tasks, task, rankOf(to));
         } else {
-          const row = app.store.getState().tasks.tasks[task];
+          const state = app.store.getState();
+          const row = state.tasks.tasks[task];
           if (row === undefined) throw new HubError('not_found', 404);
+          const own = ownTypeId(row);
+          follows.current = followsParent(row, own === null ? null : selectOwnType(org, own)(state));
           await planTask(app.tasks, row, to === BACKLOG ? null : to);
         }
       } finally {
-        // the backlog read again: the hub counts the sprints and the backlog anew
+        // the backlog read again: the hub counts the sprints and the backlog anew, a closed sprint is gone from it
         await reload();
       }
     },
     refusal: {
       of: (error) => {
-        const own = sprintRefusal(error);
-        return own === 'capacity' || own === 'parent' ? { reason: own, conditions: [] } : refusalOf(error);
+        const own = sprintRefusal(error, follows.current);
+        return own === 'capacity' || own === 'parent' || own === 'closed'
+          ? { reason: own, conditions: [] }
+          : refusalOf(error);
       },
       text: (reason, conditions, item, target) =>
-        reason === 'capacity' || reason === 'parent'
+        reason === 'capacity' || reason === 'parent' || reason === 'closed'
           ? t(`backlog.refused.${reason}`, { task: item, target })
           : refusalText(t, reason, conditions, item, target),
     },
@@ -879,13 +900,16 @@ function Item({
 
 // --- the dialogs of the planning ---
 
-/** The failure of an act on a sprint in words: the hub's refusals the page knows, else the reason of the answer. */
+/** The failure of an act on a sprint in words: the hub's refusals of the acts the page knows (a full sprint, an active
+ *  one, a sprint that changed meanwhile), else the reason of the answer. */
 function useActFailure(): (error: unknown) => string {
   const { t } = useI18n();
   const reason = useReason();
   return (error) => {
     const own = sprintRefusal(error);
-    return own !== null ? t(`backlog.act.${own}`) : t('backlog.act.failed', { reason: reason(sendErrorCode(error)) });
+    return own === 'capacity' || own === 'active' || own === 'state'
+      ? t(`backlog.act.${own}`)
+      : t('backlog.act.failed', { reason: reason(sendErrorCode(error)) });
   };
 }
 
@@ -984,7 +1008,7 @@ function DialogShell({
 
 /** "Create sprint": a planned sprint under an ID chosen once (a save repeated after a lost answer is the same sprint),
  *  then its sealed name and goal where one is given. */
-function CreateDialog({ board, onClose }: { readonly board: Board; readonly onClose: (done: string | null) => void }) {
+function CreateDialog({ board, onClose }: { readonly board: Board; readonly onClose: CloseDialog }) {
   const { org } = useTopicView();
   const { app } = useAppEnv();
   const { t } = useI18n();
@@ -1035,7 +1059,7 @@ function CreateDialog({ board, onClose }: { readonly board: Board; readonly onCl
       busy={busy}
       failure={failure}
       primary={t('backlog.create')}
-      onCancel={() => onClose(stored === null ? null : t('backlog.done.created-unnamed'))}
+      onCancel={() => onClose(stored === null ? null : t('backlog.done.created-unnamed'), failure !== null)}
       onSubmit={() => void save()}
     >
       <Field
@@ -1076,7 +1100,8 @@ function CreateDialog({ board, onClose }: { readonly board: Board; readonly onCl
 const dayAfter = (day: string, days: number): string =>
   new Date(Date.parse(`${day}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
 
-/** "Start sprint": its first and last day (two weeks from today, as proposed). */
+/** "Start sprint": its first and last day (two weeks from today, as proposed). The days are UTC days, as the hub keeps
+ *  them, so "today" is the UTC day, and the dialog says so. */
 function StartDialog({
   sprint,
   name,
@@ -1084,7 +1109,7 @@ function StartDialog({
 }: {
   readonly sprint: Sprint;
   readonly name: string;
-  readonly onClose: (done: string | null) => void;
+  readonly onClose: CloseDialog;
 }) {
   const { org } = useTopicView();
   const { app } = useAppEnv();
@@ -1118,9 +1143,12 @@ function StartDialog({
       busy={busy}
       failure={failure}
       primary={t('backlog.sprint.start')}
-      onCancel={() => onClose(null)}
+      onCancel={() => onClose(null, failure !== null)}
       onSubmit={() => void save()}
     >
+      <p className="text-sm text-theme-text-body" data-testid="backlog.start.utc">
+        {t('backlog.start.utc', { today })}
+      </p>
       <Field id={`${id}-start`} label={t('backlog.start.first')}>
         <input
           id={`${id}-start`}
@@ -1163,7 +1191,7 @@ function CompleteDialog({
   readonly sprint: Sprint;
   readonly name: (sprint: Pick<Sprint, 'id' | 'number'>) => string;
   readonly planned: readonly Sprint[];
-  readonly onClose: (done: string | null) => void;
+  readonly onClose: CloseDialog;
 }) {
   const { org } = useTopicView();
   const { app } = useAppEnv();
@@ -1200,7 +1228,7 @@ function CompleteDialog({
       busy={busy}
       failure={failure}
       primary={t('backlog.sprint.complete')}
-      onCancel={() => onClose(null)}
+      onCancel={() => onClose(null, failure !== null)}
       onSubmit={() => void save()}
     >
       <p className="text-sm text-theme-text-body">{t('backlog.complete.intro')}</p>
@@ -1225,15 +1253,20 @@ function CompleteDialog({
   );
 }
 
-/** "Archive" of a planned sprint: its tasks go to the backlog; the sprint stays, archived (E-66). */
+/** "Archive" of a planned sprint: its tasks go to the backlog; the sprint stays, archived (E-66). The hub answers a
+ *  repetition - after a lost answer, or when another person archived it first - unchanged, with no task moved: the
+ *  page then says that the sprint is archived and its tasks are in the backlog, without a count it no longer knows. */
 function ArchiveDialog({
   sprint,
   name,
+  count,
   onClose,
 }: {
   readonly sprint: Sprint;
   readonly name: string;
-  readonly onClose: (done: string | null) => void;
+  /** The hub's count of the sprint's tasks as the backlog showed it. */
+  readonly count: number;
+  readonly onClose: CloseDialog;
 }) {
   const { org } = useTopicView();
   const { app } = useAppEnv();
@@ -1241,13 +1274,21 @@ function ArchiveDialog({
   const failureOf = useActFailure();
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  // an earlier send of this dialog whose answer was lost: the hub may have archived the sprint already
+  const [doubt, setDoubt] = useState(false);
   const save = async () => {
     setBusy(true);
     setFailure(null);
     try {
       const done = await archiveSprint(app.tasks, org, sprint.id);
-      onClose(t('backlog.done.archived', { sprint: name, backlog: taskCount(t, locale, done.toBacklog) }));
+      const repeated = done.toBacklog === 0 && (doubt || count > 0);
+      onClose(
+        repeated
+          ? t('backlog.done.archived-already', { sprint: name })
+          : t('backlog.done.archived', { sprint: name, backlog: taskCount(t, locale, done.toBacklog) }),
+      );
     } catch (error) {
+      if (!(error instanceof HubError)) setDoubt(true);
       setFailure(failureOf(error));
       setBusy(false);
     }
@@ -1259,7 +1300,7 @@ function ArchiveDialog({
       busy={busy}
       failure={failure}
       primary={t('backlog.sprint.archive')}
-      onCancel={() => onClose(null)}
+      onCancel={() => onClose(null, failure !== null)}
       onSubmit={() => void save()}
     >
       <p className="text-sm text-theme-text-body">{t('backlog.archive.intro')}</p>

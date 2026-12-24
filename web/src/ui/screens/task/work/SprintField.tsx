@@ -6,16 +6,19 @@
 //   row holds; the client computes no figure of its own.
 // - **A change** (a writer): "Change" opens a small form: the sprint - the open sprints of the Scrum boards of the
 //   task's topic, read when the form opens (`GET …/topics/{topic}/boards`, then `loadOpenSprints` per Scrum board), and
-//   "Backlog" - and the points (a whole number from 0 to 999, empty for none). An epic takes no sprint, so its form has
+//   "Backlog" - and the points (a whole number from 0 to 999, empty for none); where it offers no sprint it says why (no
+//   topic, no Scrum board, or no planned or active sprint on its Scrum boards). An epic takes no sprint, so its form has
 //   the points alone. "Save" sends what changed in one write of the task's fields (`sprint_id`, `points`), which the hub
-//   judges - a full sprint, a sub-task that follows its parent - and answers with the row; the form says points it would
-//   refuse before it sends anything, the write waits with the pending mark, the refusal is said in words with
-//   "Dismiss", and the focus goes back to "Change" (`useFieldWrite`). "Cancel" and Escape close the form.
+//   judges - a full sprint, a sub-task that follows its parent, a sprint that no longer takes tasks (completed or
+//   archived meanwhile; the form reads the open sprints anew when it opens again) - and answers with the row; the form
+//   says points it would refuse before it sends anything, the write waits with the pending mark, the refusal is said in
+//   words with "Dismiss", and the focus goes back to "Change" (`useFieldWrite`). "Cancel" and Escape close the form.
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from 'react';
 import { sendErrorCode } from '../../../../core/tasks/send';
 import { loadBoards, scrumBoard } from '../../../../core/work/board';
 import { ownTypeId, typeLabel } from '../../../../core/work/naming';
 import {
+  followsParent,
   loadOpenSprints,
   loadSprint,
   pointsOf,
@@ -59,7 +62,8 @@ function useRowSprint(org: string, sprint: string | null): Sprint | null {
  *  (`tasks/CaptureWork.tsx`). */
 export type Choices =
   | { readonly status: 'loading' }
-  | { readonly status: 'ready'; readonly sprints: readonly Sprint[] }
+  /** `scrum`: the Scrum boards of the topic, so the form says why it offers no sprint (none, or none open on them). */
+  | { readonly status: 'ready'; readonly sprints: readonly Sprint[]; readonly scrum: number }
   | { readonly status: 'error'; readonly code: string };
 
 export function useSprintChoices(org: string, topic: string | null, asked: boolean): Choices {
@@ -74,7 +78,7 @@ export function useSprintChoices(org: string, topic: string | null, asked: boole
       .then(async (found) => {
         const boards = found.boards.filter(scrumBoard);
         const lists = await Promise.all(boards.map((board) => loadOpenSprints(app.tasks, org, board.id)));
-        if (live) setRead({ key, choices: { status: 'ready', sprints: lists.flat() } });
+        if (live) setRead({ key, choices: { status: 'ready', sprints: lists.flat(), scrum: boards.length } });
       })
       .catch((failure: unknown) => {
         if (live) setRead({ key, choices: { status: 'error', code: sendErrorCode(failure) } });
@@ -87,8 +91,19 @@ export function useSprintChoices(org: string, topic: string | null, asked: boole
   return read !== null && read.key === key ? read.choices : LOADING;
 }
 
-const NO_CHOICES: Choices = { status: 'ready', sprints: [] };
+const NO_CHOICES: Choices = { status: 'ready', sprints: [], scrum: 0 };
 const LOADING: Choices = { status: 'loading' };
+
+/** Why the form offers no sprint: the task has no topic, its topic has no Scrum board, or its Scrum boards have no
+ *  planned or active sprint. */
+const noSprintKey = (topic: string | null, scrum: number): string =>
+  topic === null
+    ? 'backlog.field.no-topic'
+    : scrum === 0
+      ? 'backlog.field.no-board'
+      : scrum === 1
+        ? 'backlog.field.no-sprint'
+        : 'backlog.field.no-sprint.many';
 
 export function SprintSection({ row, writer }: DetailSectionProps) {
   const { t, locale, error } = useI18n();
@@ -134,6 +149,14 @@ export function SprintSection({ row, writer }: DetailSectionProps) {
     const words = epic
       ? pointsWords
       : t('backlog.field.words', { sprint: sprintName(nextSprint, known), points: pointsWords });
+    // the points are checked before the write, so a refused write of a sprint is about the sprint: the hub answers alike
+    // for a sub-task that follows its parent and for a sprint that no longer takes tasks, and the task tells them apart
+    const refusedSprint =
+      'sprint_id' in fields
+        ? followsParent(row, own)
+          ? 'backlog.field.refused.parent'
+          : 'backlog.field.refused.closed'
+        : 'backlog.field.refused.invalid';
     void write(
       fields,
       {
@@ -142,7 +165,7 @@ export function SprintSection({ row, writer }: DetailSectionProps) {
         refused: (found) =>
           refusedText(t, found, task, words, 'field', {
             quota: 'backlog.field.refused.capacity',
-            invalid: 'backlog.field.refused.invalid',
+            invalid: refusedSprint,
           }),
       },
       () => button.current,
@@ -251,7 +274,7 @@ export function SprintSection({ row, writer }: DetailSectionProps) {
             )}
             {!epic && choices.status === 'ready' && options.length === 0 && (
               <p className="text-sm text-theme-text-muted" data-testid="task.sprint.none">
-                {t('backlog.field.no-board')}
+                {t(noSprintKey(row.topic_id ?? null, choices.scrum))}
               </p>
             )}
             {invalid ? (

@@ -132,7 +132,13 @@ function PartList({ sprint }: { readonly sprint: string | null }) {
     if (boardsFailed !== null || boardId === null) return;
     let live = true;
     loadBacklogTasks(app.tasks, org, boardId, { sprint, cursor: cursor.at, limit: BACKLOG_PAGE }).then(
-      (page) => live && setRead((was) => ({ status: 'ready', ids: [...was.ids, ...page.ids], next: page.next })),
+      // a task ranked anew between two pages may stand on both: it stays once, at its first place
+      (page) =>
+        live &&
+        setRead((was) => {
+          const held = new Set(was.ids);
+          return { status: 'ready', ids: [...was.ids, ...page.ids.filter((id) => !held.has(id))], next: page.next };
+        }),
       // the cursor stays the one that failed: "Load more" (or "Try again" before the first page) reads it again
       (failure: unknown) =>
         live && setRead((was) => ({ ...was, status: 'error', code: sendErrorCode(failure), next: cursor.at })),
