@@ -155,8 +155,12 @@ It replaces the Review 2 condition of decision 1 and of [ADR-2294](2294-three-cl
   Its findings are repaired at once in one follow-up pull request.
 - **Unchanged.**
   Merges into `staging` and `main`, and every other repository, keep their conditions.
-  A conflict, a red or missing light check and a protected path ([ADR-695](695-auto-merge-per-task-and-pull-request.md) section 4) hold a merge as before.
+  A conflict and a red or missing light check hold a merge as before.
+  A pull request that changes a protected path ([ADR-695](695-auto-merge-per-task-and-pull-request.md) section 4) is still merged by a person, never by the platform on its own.
   The 100 ms rule ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md)) holds as before.
 - **The platform's own gates are stricter than this rule.**
-  The hub's merge executor, its stored decision and auto-merge, the approval gate (`agent/approval`) and the Ready rule ([ADR-1298](1298-no-ready-before-review-1-and-review-2.md)) still ask for a clean Review 2.
-  A merge without one is therefore made outside the platform and leaves the obligation of decision 4, which keeps the task open until Review 2 exists and the fix of a defect it found is merged.
+  The hub's merge executor, its stored decision and auto-merge, the approval gate (`agent/approval`) and the Ready rule ([ADR-1298](1298-no-ready-before-review-1-and-review-2.md)) still ask for a clean Review 2; at the approval gate only the owner's Review 2 waiver lifts a missing one.
+  A merge without one is therefore made outside the platform and leaves the obligation of decision 4 on the responsible task, which stays open until Review 2 exists and the fix of a defect it found is merged.
+- **Leaving draft.**
+  The pull request stays a draft until the condition above holds.
+  Whoever then merges it outside the platform takes it out of draft on GitHub right before the merge, since GitHub merges no draft; every other way out of draft keeps the Ready rule.
