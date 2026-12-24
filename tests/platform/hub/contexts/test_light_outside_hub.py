@@ -24,7 +24,7 @@ import pytest
 from agent_hub import features, github_access
 from agent_hub.operations import limits
 from agent_hub.pulls import reader
-from agent_hub.records import outside_light, outside_read, outside_ready
+from agent_hub.records import outside_light, outside_read, outside_ready, outside_write
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.contexts.test_ready_outside_hub import (
     ANSWER,
@@ -90,10 +90,12 @@ class Provider:
         return SimpleNamespace(client=client)
 
 
-def started(ops: Ops, provider: Provider | None, *, seconds: float = 0.0) -> dict[str, int]:
-    """One pass of the job `records.outside_light` with `provider` as the process's provider."""
+def started(ops: Ops, provider: Provider | None, *, seconds: float = 0.0, known: bool = True) -> dict[str, int]:
+    """One pass of the job `records.outside_light` with `provider` as the process's provider; `known` whether GitHub
+    has named the installation's repositories yet."""
     found: Any = provider
     scope: Any = Installation(ops.desk.org)  # stands for `github_access.Scope`
+    scope.known = known
     writer = outside_light.Dispatches(lambda: scope, lambda: found)
     return outside_light.run_pass(ops.hub.pool, ops.hub.clock() + timedelta(seconds=seconds), writer)
 
@@ -145,6 +147,28 @@ def test_the_job_waits_for_a_fresh_read_and_the_provider_of_the_organization(ops
     assert started(ops, None) == {"wait": 1}
     assert started(ops, Provider("another-org", Client())) == {"wait": 1}
     assert lights(ops) == [(HEAD, None)]
+
+
+def test_the_job_waits_for_the_first_read_and_a_known_scope(ops: Ops) -> None:
+    kept(ops, review2=False)  # marked, not read yet (no state)
+    client = Client()
+    assert started(ops, Provider(ops.desk.org, client)) == {"wait": 1}
+    assert lights(ops) == [(HEAD, None)]
+    read(ops, STARTABLE)
+    assert started(ops, Provider(ops.desk.org, client), known=False) == {"wait": 1}  # right after a start of the hub
+    assert client.sent == []
+    assert started(ops, Provider(ops.desk.org, client)) == {"done": 1}
+
+
+def test_a_claim_a_stopped_hub_left_is_settled_after_a_while(ops: Ops) -> None:
+    marked(ops)
+    ops.desk.execute("UPDATE hub.pull_record_pull SET light_outcome = 'claimed'")
+    client = Client()
+    assert started(ops, Provider(ops.desk.org, client)) == {}  # a claim of just now may still be sending
+    stuck = outside_write.STUCK.total_seconds() + 1
+    assert started(ops, Provider(ops.desk.org, client), seconds=stuck) == {outside_light.UNSETTLED: 1}
+    assert client.sent == []
+    assert lights(ops) == [(HEAD, outside_light.UNSETTLED)]
 
 
 @pytest.mark.parametrize(
@@ -207,6 +231,25 @@ def test_the_read_outside_shares_the_readers_rate_guard(monkeypatch: pytest.Monk
     finally:
         found.loop.close()
     assert (cast(Any, client) is made, made.guard is shared) == (on, on)
+
+
+def test_the_read_outside_takes_the_readers_guard_once_the_readers_client_exists(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    own = object()
+    made = SimpleNamespace(guard=own)
+    monkeypatch.setattr(github_access, "client_for", lambda _config, *, outside: made if outside else None)
+    found = reader.Reader(app=None)
+    context = SimpleNamespace(config=SimpleNamespace(features=features.Switches("local", frozenset(features.FEATURES))))
+    try:
+        assert cast(Any, found._outside(context)) is made
+        assert made.guard is own  # no reader's guard to share yet
+        shared = object()
+        found.app = cast(Any, SimpleNamespace(guard=shared))
+        assert cast(Any, found._outside(context)) is made
+    finally:
+        found.loop.close()
+    assert made.guard is shared
 
 
 @pytest.mark.parametrize("switches", [HUB_OFF], ids=["hub-off"])

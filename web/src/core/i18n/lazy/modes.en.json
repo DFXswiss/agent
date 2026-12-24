@@ -11,6 +11,7 @@
   "way.web": "in the web",
   "way.tool": "with the agent tool",
   "way.sentence": "from the instruction",
+  "way.hub": "automatically by the hub, for the task's pull requests",
   "way.inherited": "passed on from task #{number}",
   "way.inherited.unknown": "passed on from another task",
   "way.inherited.key": "passed on from task {key}",

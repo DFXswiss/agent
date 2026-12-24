@@ -55,7 +55,7 @@ from agent_hub.auth.keys import (
     ed25519_verifier,
     session_verifier,
 )
-from agent_hub.automerge import review_columns
+from agent_hub.automerge import review_columns, selfmerge
 from agent_hub.automerge.rules import policy
 from agent_hub.config import HubConfig, load_config
 from agent_hub.db.migrate import OWNER_VARIABLE, WRITER_VARIABLE, run_migrate
@@ -988,6 +988,9 @@ def start_hub(
     options.setdefault("resolvers", keys.resolvers())
     options.setdefault("run_jobs", False)
     app = create_app(config, pool=pool, clock=clock, **options)
+    # the process switch `hub_self_merge` is off in every test hub: the suites state the rules of a link one by one, the
+    # class among them; a test of the switch pins it on itself (`tests/platform/hub/automerge/test_selfmerge.py`)
+    selfmerge._BOUND[0] = False
     _LIVE_BINDINGS.append(review_columns.records())
     _LIVE_IMAGES.append(scheduler_occupancy.counting_images())
     try:

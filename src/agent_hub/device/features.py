@@ -262,10 +262,12 @@ PROGRAM_RECORDS = "model.program_records"
 """The runner keeps the subscriptions of the second agent program an organization holds by their record ID, renews and
 opens each of them (ADR-1882, "One organization holds several subscriptions of the second program"). An older runner
 keeps one per organization, the primary one, so the hub judges and orders a further record only for a session on a
-device that announced this (`agent_hub.models.access.org_program_steps`), counts one for a view or a reviewer only
-while a device of the organization did (`agent_hub.subscriptions.shared.takes_further`), and places a reviewer that
-needs one only there (`agent_hub.operations.placement.device_for`). No runner announces it yet: the runner's part of
-ADR-1882 does."""
+device that announced this (`agent_hub.models.access.org_program_steps`). While no device of the organization did
+(`agent_hub.subscriptions.shared.taking_further`), it counts none for a reviewer, for the question whether a task can
+start the preferred Review 2 model or for the model picker, and the lists of subscriptions show it as not usable. A
+reviewer that needs one, and its next attempt after a refusal, goes only to such a device
+(`agent_hub.operations.placement.device_for`, `agent_hub.sessions.child_retry`). No runner announces it yet: the
+runner's part of ADR-1882 does."""
 WORK_PLACED = "work.placed"
 """The runner holds a work VM the hub placed on another device and serves one placed on itself (ML-18 of
 docs/platform/runner-host-inventory.md, second part; `agent_runner.workvm.remote`): as the source it takes the answer

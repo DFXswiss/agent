@@ -23,6 +23,7 @@ when a code has no place or its entry is missing in a tree.
 from __future__ import annotations
 
 import hashlib
+import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
@@ -120,6 +121,7 @@ PLACES: Mapping[str, str] = {
     "grant_revoked": "last_attempt",
     "order_ended": "last_attempt",
     "github_refused": "last_attempt",
+    "not_found": "last_attempt",
     "attempts_exhausted": "last_attempt",
     "cancelled": "last_attempt",
     "refused": "last_attempt",
@@ -134,6 +136,7 @@ ATTEMPT_REASONS = frozenset(
         "grant_revoked",
         "order_ended",
         "github_refused",
+        "not_found",
         "attempts_exhausted",
         "read_failed",
         "cancelled",
@@ -244,6 +247,12 @@ class Source:
     decided_head: str | None = None
     decision_blockers: tuple[str, ...] = ()
     policy_current: bool = False
+    outdated: bool = False
+    """The pull request or a check of its head or of GitHub's merge commit changed after the stored decision read them.
+    What it says of the checks and of the conflict may be old, so no entry that rests on them is met by it alone until
+    the hub decided again (`Tree.awaited`)."""
+    executor_ready: bool = True
+    """The hub can hand a merge of the organization to its executor now (`agent_hub.merging.policy`)."""
     facts_at: datetime | None = None
     assessed_at: datetime | None = None
     checks_read: bool = False
@@ -316,10 +325,12 @@ def stored(found: Assessment, inputs: Inputs, head_sha: str) -> dict[str, Any]:
             word = inputs.release_gate
         rules.append([rule.code, rule.outcome, word])
     if found.stage == FEATURE and facts is not None:
-        # the class is the authorization of the feature stage, not one of its rules (`assess`)
+        # the class is the authorization of the feature stage, not one of its rules (`assess`); while the hub merges
+        # every finished pull request by itself it holds nothing (`Conditions.self_merge`)
         holds = classed(facts)
         word = facts.change_class if holds else class_reason(facts)
-        rules.append(["not_eligible", "pass" if holds else "fail", word])
+        lifted = "not_applicable" if inputs.conditions.self_merge is True else "fail"
+        rules.append(["not_eligible", "pass" if holds else lifted, word])
     return {"head": head_sha, "stage": found.stage, "authorization": found.authorization, "rules": rules}
 
 
@@ -338,7 +349,8 @@ FOUND: frozenset[str] = frozenset(
         "head_allowed", "head_not_allowed",
         "no_conflict", "conflict", "conflict_unjudged", "method_merge", "method_squash", "no_method",
         "text_ok", "text_broken",
-        "review_clean", "review_blocked", "review_missing", "reviews_not_asked", "no_blockers", "blockers",
+        "review_clean", "review_blocked", "review_missing", "review_follows", "review_found",
+        "reviews_not_asked", "no_blockers", "blockers", "blockers_after",
         "harm_build", "harm_regression", "harm_security", "harm_data", "harm_money", "harm_rule", "harm_false_rule",
         "verdict_ok", "verdict_by_reviews", "verdict_failed", "verdict_pending", "verdict_missing",
         "no_changes_requested", "changes_requested",
@@ -356,7 +368,8 @@ FOUND: frozenset[str] = frozenset(
         "switch_on", "switch_off", "account_set", "account_missing", "not_set_off", "set_off",
         "quiet_over", "quiet_waits",
         "not_frozen", "frozen", "facts_fresh", "facts_waiting", "same_commit", "new_commit", "policy_current",
-        "policy_changed", "assessor_ready", "assessor_unavailable", "assessor_failed", "base_idle", "base_busy",
+        "policy_changed", "assessor_ready", "assessor_unavailable", "assessor_failed", "executor_unavailable",
+        "base_idle", "base_busy",
         "no_failed_attempt", "attempt_failed", "approval_given", "approval_missing",
     }
 )  # fmt: skip
@@ -424,6 +437,13 @@ class Tree:
             kind or PLACES[code], state, found, values=values or {}, read_at=self.source.facts_at, link=link
         )  # fmt: skip
 
+    def awaited(self, node: Node) -> Node:
+        """`node`, an entry of a rule that rests on checks or on GitHub's answer; not met while the decision is
+        outdated: the hub reads again what it rests on."""
+        if self.source.outdated and node.state == MET:
+            return replace(node, state=RUNNING, found="facts_waiting")
+        return node
+
     # ---- the points
 
     def ready(self) -> Node:
@@ -455,6 +475,11 @@ class Tree:
         clean = self.rule("not_mergeable", "no_conflict", "conflict", values=base, link=PULL)
         if clean.state == OPEN and self.source.mergeable != "conflict":
             clean = Node(clean.kind, UNKNOWN, "conflict_unjudged", values=base, read_at=clean.read_at, link=PULL)
+        elif self.source.outdated and clean.state == MET and self.source.mergeable == "conflict":
+            # the row of the pull request is newer than the decision and names the conflict itself
+            clean = replace(clean, state=OPEN, found="conflict", read_at=self.source.pull_read_at)
+        elif self.source.mergeable != "clean":
+            clean = self.awaited(clean)
         methods = {method: f"method_{method}" for method in METHODS}
         return group("conflict", [clean, self.rule("merge_method", "method_merge", "no_method", words=methods)])
 
@@ -465,6 +490,9 @@ class Tree:
         link = self.record(run)
         words = {"clean": "review_clean", "defects": "review_blocked"}
         given = self.rule(f"review{run}", "review_clean", "review_missing", words=words, link=link)
+        if given.state == NOT_NEEDED:  # it follows the merge (`Conditions.review2_after`)
+            blocked = given.found == "review_blocked"
+            given = replace(given, found="review_found" if blocked else "review_follows")
         found = [given]
         if "merge_blockers" in self.rules or "review1" not in self.rules:  # not while its switch leaves the rule out
             found.append(self.blockers(run))
@@ -482,6 +510,11 @@ class Tree:
         """The merge blockers the record of `run` names. The decision counts those of both runs in one rule; a failing
         one is open at the run whose record names a blocker."""
         kind, link = f"review{run}_blockers", self.record(run)
+        if run == 2 and self.rules.get("review2", ("", None))[0] == "not_applicable":
+            # Review 2 follows the merge: what it names is repaired afterwards and holds nothing
+            after = sum(review.blockers for review in self.source.reviews if review.run == run)
+            found = "blockers_after" if after else "review_follows"
+            return Node(kind, NOT_NEEDED, found, values={"count": after}, read_at=self.source.facts_at, link=link)
         state = self.rule("merge_blockers", "no_blockers", "blockers", kind=kind, link=link)
         record = next((review for review in self.source.reviews if review.run == run), None)
         if state.state in (MET, UNKNOWN) and (record is None or record.blockers == 0):
@@ -507,7 +540,7 @@ class Tree:
         }
         found = self.rule("guard", "verdict_ok", "verdict_failed", words=words, link=PULL)
         if found.found != "verdict_by_reviews":
-            return found
+            return self.awaited(found)
         # the repository has no guard of its own: the hub counts both reviews itself
         return Node(found.kind, NOT_NEEDED, found.found, read_at=found.read_at, link=PULL)
 
@@ -530,10 +563,16 @@ class Tree:
             "missing": "checks_none",
         }
         overall = self.rule(code, "checks_green", "checks_failed", words=words, link=CHECKS_TAB)
+        judged = self.source.checks if overall.state == MET else ()
+        if self.source.outdated and overall.state in DONE:
+            # something changed since: the rule's word is of before, and it excuses no check written after its facts
+            overall = replace(overall, state=RUNNING, found="facts_waiting")
+            until = self.source.facts_at
+            judged = tuple(check for check in judged if until is not None and check.read_at <= until)
         missing = self.not_started()
         alone = check_nodes(
             self.source.checks,
-            passed=overall.state == MET,
+            judged=judged,
             now=self.source.now,
             details=self.source.details,
             missing=missing,
@@ -570,7 +609,7 @@ class Tree:
                 OPEN,
                 "not_started_step" if waits else reason,
                 key=_slug("not_started", "", name),
-                name=name,
+                name=MATRIX_VALUE.sub("…", name),
                 read_at=source.facts_at,
                 link=CHECKS_TAB,
             )
@@ -581,7 +620,8 @@ class Tree:
 
     def gate(self) -> Node:
         words = {"none": "gate_none", "pending": "gate_pending", "missing": "gate_missing", "failure": "gate_failed"}
-        return self.rule("release_gate", "gate_passed", "gate_failed", words=words, link=CHECKS_TAB)
+        found = self.rule("release_gate", "gate_passed", "gate_failed", words=words, link=CHECKS_TAB)
+        return found if found.found == "gate_none" else self.awaited(found)
 
     def migrations(self) -> Node:
         words = {
@@ -592,7 +632,7 @@ class Tree:
         }
         found = self.rule("migrations", "migrations_ok", "migrations_failed", words=words, link=FILES)
         if found.found != "migrations_untouched":
-            return found
+            return self.awaited(found)
         return Node(found.kind, NOT_NEEDED, found.found, read_at=found.read_at, link=FILES)
 
     def files(self) -> Node:
@@ -608,6 +648,8 @@ class Tree:
             "no_class": "class_none",
         }
         found = self.rule("not_eligible", "class_tests", "class_unproven", words=words, link=FILES)
+        if found.state == NOT_NEEDED and self.rules["not_eligible"][1] not in words:
+            found = replace(found, found="class_unproven")  # a class that does not hold is still told
         if found.state == OPEN and self.source.ordered:
             return Node(found.kind, MET, "class_ordered", read_at=self.source.now)
         return found
@@ -710,7 +752,7 @@ class Tree:
 
     def hub(self) -> Node:
         source = self.source
-        fresh = self.current and "facts" not in self.rules and bool(self.rules)
+        fresh = self.current and "facts" not in self.rules and bool(self.rules) and not source.outdated
         return group(
             "hub",
             [
@@ -739,6 +781,8 @@ class Tree:
             return Node("assessor", OPEN, "assessor_unavailable", read_at=source.assessed_at)
         if "assessment_failed" in blockers or "decision_contradictory" in blockers:
             return Node("assessor", OPEN, "assessor_failed", read_at=source.assessed_at)
+        if not source.executor_ready:
+            return Node("assessor", OPEN, "executor_unavailable", read_at=source.now)
         return Node("assessor", MET, "assessor_ready", read_at=source.assessed_at)
 
     def last_attempt(self) -> Node:
@@ -750,7 +794,8 @@ class Tree:
         return Node("last_attempt", MET, "no_failed_attempt", read_at=self.source.now)
 
     def approval(self) -> Node:
-        """The word of a person every merge into a release base needs: a request a person started for this commit."""
+        """The word of a person every merge into `main` needs: a request a person started for this commit. A release
+        into `staging` needs none (contracts/changes/HUB-MERGE-REQUESTS.md)."""
         attempt = self.source.attempt
         given = (
             attempt is not None
@@ -797,8 +842,9 @@ class Tree:
                 self.files(),
                 self.workgroup(),
                 self.hub(),
-                self.approval(),
             ]
+            if self.stage == MAIN:
+                points.append(self.approval())
         return tuple(points)
 
 
@@ -850,6 +896,8 @@ def _check_state(check: Check, *, passed: bool) -> tuple[str, str]:
     }.get(str(check.conclusion), "check_failed")
 
 
+MATRIX_VALUE = re.compile(r"\$\{\{.*?\}\}")
+"""The value a workflow fills in when a matrix job starts, shown as `…` while the job has no run."""
 GOING = ("check_running", "check_queued")
 """How the findings of a check begin that has a run on its way."""
 ORDER = (OPEN, RUNNING, MET, NOT_NEEDED)
@@ -897,15 +945,18 @@ def _progress(check: Check, now: datetime) -> tuple[str, dict[str, str | int]]:
 def check_nodes(
     found: Sequence[Check],
     *,
-    passed: bool,
+    judged: Sequence[Check],
     now: datetime,
     details: Details | None = None,
     missing: Sequence[Node] = (),
 ) -> list[Node]:
     """Every check of the head and of GitHub's merge commit, open and running ones first, with the required ones that
-    never started (`missing`). A check of both commits is one entry with the worse state."""
+    never started (`missing`). A check of both commits is one entry with the worse state. `judged` are those the
+    passed rule of all checks read: one of them that did not pass is not needed."""
     entries: dict[str, Node] = {node.key: node for node in missing}
+    excused = frozenset(judged)
     for check in found:
+        passed = check in excused
         if _no_check(check, details, passed=passed):
             continue
         state, word = _check_state(check, passed=passed)
