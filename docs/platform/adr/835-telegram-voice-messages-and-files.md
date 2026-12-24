@@ -300,8 +300,8 @@ The options before the owner:
   update, so the owner's later texts wait behind it: 5 failed calls, not the 60 passes of other holds
   (`inbound.MAX_HOLDS`).
   Another answer of the guest in between starts the count anew; a failed download in between
-  (any kind, also `unreachable`) hands nothing over and keeps the count; a restart forgets it, and then the 60 passes
-  still bound the holds.
+  (any kind, also `unreachable`) hands nothing over and keeps the count; a restart forgets it, and after 60 passes
+  the message is kept with a word to its chat (ADR-706 §4, amendment of 2026-12-24).
   These hand-overs are spaced by the voice hold's 30 s (`inbound.VOICE_HOLD_S`, a wait without a
   budget, `inbound._hold_voice`), as are the holds after a refusal that keeps the update (`not_found`, another
   `state_conflict`) and after an outcome nobody can tell, not the 5 s of other holds, so up to 20 MiB are not

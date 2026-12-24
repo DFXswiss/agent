@@ -68,13 +68,13 @@ offers it again):
 
 - **kept** (ADR-706 section 4, amendment of 2026-12-24): a message the orchestrator cannot take is never dropped for
   it. Its offset stays unconfirmed, so Telegram holds the message and this device only its row; the chat is told once
-  that it is kept and why (`_park`, `_tell`: `texts.NOT_RUNNING`, `NOT_CONNECTED`, `NOT_APPROVED`, `FIRST_MESSAGE` with
-  the page's link, `RECONNECTING`, or `KEPT` after `MAX_HOLDS` silent passes), it is offered again every
-  `bridge.IDLE_S` and handed over as soon as the orchestrator can take it - also a new session of it, with the same
-  event ID, so once. Messages behind it are kept in order (`_keep_behind`, `texts.KEPT`); what the bridge answers itself
-  is answered meanwhile. The bounds: the message's age (`KEPT_MAX_S`, then `texts.NOT_KEPT`), `client.UPDATE_LIMIT`
-  messages told at a time (`texts.KEPT_LAST` says so on the last; Telegram holds the others), Telegram's own size of a
-  message. "Kept" below means this.
+  that it is kept and why (`_park`, `_tell`: `texts.NOT_RUNNING`, `NOT_CONNECTED`, `NOT_APPROVED`, `FIRST_MESSAGE` or
+  `NO_CREDIT` with the page's link, `RECONNECTING`, or `KEPT` after `MAX_HOLDS` silent passes), it is offered again
+  every `bridge.IDLE_S` and handed over as soon as the orchestrator can take it - also a new session of it, with the
+  same event ID, so once. Messages behind it are kept in order (`_keep_behind`, `texts.KEPT`); what the bridge answers
+  itself is answered meanwhile. The bounds: the message's age (`KEPT_MAX_S`, then `texts.NOT_KEPT`),
+  `client.UPDATE_LIMIT` messages told at a time (`texts.KEPT_LAST` says so on the last; Telegram holds the others),
+  Telegram's own size of a message. "Kept" below means this.
 - **prompt**: the orchestrator's session (`telegram_poll.session_id`) ended - stopped, failed, stopping, no longer known
   on this device -: kept with the "not running" text, nothing is started; running with its orchestrator revoked
   (`runner.orchestrator` `ended`): kept with `texts.NOT_CONNECTED`, only its owner connects it again. Paused or
@@ -403,6 +403,7 @@ OUTCOMES = {
     texts.NOT_CONNECTED: "not_connected",
     texts.NOT_APPROVED: "not_approved",
     texts.FIRST_MESSAGE: "first_message",
+    texts.NO_CREDIT: "no_credit",
     texts.RECONNECTING: "reconnecting",
     texts.KEPT: "kept",
     texts.KEPT_LAST: "kept_last",
@@ -439,7 +440,10 @@ class Behind:
     """An update that waits behind a kept one (`handle`)."""
 
     told: tuple[str, ...]
-    """The words the chat of the kept one got (`store.Update.told`)."""
+    """The words the chat of the kept one got (`store.Update.told`), the newest last."""
+    chats: dict[int, set[str]]
+    """The words each chat got in this walk (`chats_told`, added to by `_keep_behind`): a chat of another linked account
+    gets the reason itself."""
     last: bool
     """Whether it is the last update the bridge sees until the kept one is settled (`client.UPDATE_LIMIT`)."""
 
@@ -917,8 +921,8 @@ async def send_fixed(
     (a `429`, or the pause of one, which raises before any request) - nothing was delivered, and the caller keeps the
     text for a later pass; `DROPPED` for any other failure, which is not tried again (a timeout or a server error may
     have delivered it; a `403` counts a blocked chat). Every failure is logged; a `401` raises `Revoked`. With
-    `reply_to` the text replies to that message of the chat (`client.send_message`). A text that sends the owner to the
-    page "Orchestrator" goes with its link at the address of the hub this device is enrolled at (`texts.with_page`)."""
+    `reply_to` the text replies to that message of the chat (`client.send_message`). A text that sends the owner to a
+    page goes with its link at the address of the hub this device is enrolled at (`texts.with_page`)."""
     sync = runtime(context)
     address = None if sync is None else sync.client.origin.base_url
     try:
@@ -1153,21 +1157,26 @@ async def _not_ready(
     pairing that expired, a live pairing that is not this device's, or one that waits for the owner's approval - gets
     its fixed text at once, is kept and is not resumed for it; one whose connection runs (keys on their way, a confirmed
     pairing whose handover comes), or whose answer did not come, is kept with that reason in the log (a paused one is
-    resumed); a pairing the hub names `active` for the row goes on to the hand-over. A paused session
-    (`deliver.RESUMABLE`) is resumed as `prompts.deliver` resumes one (`_resume`); the update is kept meanwhile."""
+    resumed); a pairing the hub names `active` for the row goes on to the hand-over. A revoked one
+    (`runner.orchestrator` ended) gets `texts.NOT_CONNECTED`, also while the session is paused. A paused session
+    (`deliver.RESUMABLE`) is resumed as `prompts.deliver` resumes one (`_resume`); the update is kept meanwhile. One
+    whose organization has no credit left gets `texts.NO_CREDIT` at once and is not resumed (`pause.no_credit`)."""
     if current.state == TERMINAL and pairing is None:
         return await _first_prompt(item, current)
     if (pairing is None or pairing.state == REGISTERED) and current.state in RESUMABLE | RUNNING:
         judged, pairing = await _judged(item, current, pairing)
         if judged is not None:
             return judged
-    if current.state in RESUMABLE:
+    revoked = pairing is not None and pairing.state not in orchestrator_store.RELAYING
+    if revoked and current.state in RESUMABLE | RUNNING:  # only its owner connects it again; no session is woken for it
+        return await _unconnected(item, texts.NOT_CONNECTED, "pairing_revoked")
+    paused = current.state in RESUMABLE
+    if paused and pause.no_credit(deliverer.env, current):  # waiting alone does not end it: the chat gets the reason
+        return await _unconnected(item, texts.NO_CREDIT, pause.REASON)
+    if paused:
         await _resume(item, deliverer)
+    if paused or current.state not in RUNNING or pairing is None:  # or starting (one without a row was asked above)
         return await _hold(item, reason=f"session_{current.state}")
-    if current.state not in RUNNING or pairing is None:  # starting (a running one without a row was asked above)
-        return await _hold(item, reason=f"session_{current.state}")
-    if pairing.state not in orchestrator_store.RELAYING:  # the orchestrator was revoked while the session goes on
-        return await _unconnected(item, texts.NOT_CONNECTED, "pairing_revoked")  # only its owner connects it again
     return None
 
 
@@ -1357,16 +1366,41 @@ async def _told(item: _Item, word: str, *, sent: bool) -> None:
 
 async def _keep_behind(item: _Item, behind: Behind) -> bool:
     """Keep a message that waits behind a kept one (`handle`): never handed over before it, told once that it is kept,
-    and with the reasons the first one's chat got (`Behind.told`), so the same one is not told again for each."""
+    and with the reasons the first one's chat got (`Behind.told`), so the same one is not told again for each. A chat of
+    another linked account that got no such reason yet gets the newest one, with its link, instead of the "kept" text:
+    it says that the message is kept as well."""
     quiet = {OUTCOMES[text] for text in QUIET}
     reasons = [word for word in behind.told if word not in quiet]
-    if item.kept is None or not set(reasons) <= set(item.told):
+    chat = behind.chats.setdefault(item.verdict.chat_id, set())
+    missing = [word for word in reasons if word not in chat and word not in item.told]
+    words = [word for word in reasons if word not in missing[-1:]]
+    if missing:
+        words.append(OUTCOMES[texts.KEPT])
+    if item.kept is None or not set(words) <= set(item.told):
         async with session(item.context.pool) as conn:
-            await store.park(conn, item.owner, item.update_id, told=reasons)
+            await store.park(conn, item.owner, item.update_id, told=words)
     _kept_line(item, "behind_kept")
-    if not quiet & set(item.told):
+    if missing:
+        await _tell(replace(item, told=()), next(text for text, word in OUTCOMES.items() if word == missing[-1]))
+    elif not quiet & set(item.told):
         await _tell(replace(item, told=()), texts.KEPT_LAST if behind.last else texts.KEPT)
+    chat.update(reasons)
     return False
+
+
+async def _verdict_now(
+    context: Any, poll: Poll, bot: Bot, update: Mapping[str, Any], members: Sequence[Mapping[str, Any]]
+) -> Verdict:
+    """The verdict of an update, also of a vote or a press (`_answered`)."""
+    answer = await _answered(context, poll, bot, update)
+    return classify(update, bot, members) if answer is None else _verdict(answer)
+
+
+async def chats_told(
+    context: Any, poll: Poll, bot: Bot, update: Mapping[str, Any], told: Sequence[str]
+) -> dict[int, set[str]]:
+    """`Behind.chats` at the start of a walk: the chat of the kept update with the words it got."""
+    return {(await _verdict_now(context, poll, bot, update, ())).chat_id: set(told)}
 
 
 async def tell_last(
@@ -1386,8 +1420,7 @@ async def tell_last(
         found = await store.update(conn, owner, update_id)
     if found is None or found.kept is None or OUTCOMES[texts.KEPT_LAST] in found.told:
         return
-    answer = await _answered(context, poll, bot, update)
-    verdict = classify(update, bot, members) if answer is None else _verdict(answer)
+    verdict = await _verdict_now(context, poll, bot, update, members)
     if _for_orchestrator(verdict):
         await _tell(_Item(context, poll, client, update_id, found.attempts, verdict, ""), texts.KEPT_LAST)
 
