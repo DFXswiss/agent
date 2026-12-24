@@ -716,6 +716,7 @@ The platform never writes an allowed-signers list: a retired key's line is remov
     `review` is the caller's sealed device request `github.release_review` (§4.10, ADR-1821 section 7): the approval that orders the merge stores it and releases it to the central executor in the same transaction (`hub.release_review`); every other approval ignores it, and a `review` the hub refuses (the codes of `POST /v1/device-requests`) refuses the whole approval.
     `github_approval` `{state, reason, at}` is the state of that GitHub approval: `waiting`, `given`, or `refused` with the central executor's outcome or `review_unanswered`; null when the approval that ordered the present merge request released none.
     The merge request waits for that approval, or one given at GitHub by hand, `queued` with the reason `github_approval_pending` for at most 30 minutes (2 more once it is given, also while the hub's facts of the head are built anew); a conflict, a red required check or another protection refuses it at once.
+    While the hub's facts of the release itself are missing (none, older than 180 seconds, or no merge GitHub computed yet) and nothing else refuses it, it waits within the same limit with the reason `facts_pending`.
     Facts that did not come in that time refuse it with `review_facts_missing`, and a rule of `main` whose type the hub does not know with `rule_` and the type.
     The first approval that counts creates in the same transaction the one merge request of origin `release` (`ordered`), and an approval again after such a refusal the next one; audit `pr.release_approval {event, pull, state, reason, count}`; read audit `read.workgroup.release_approvals`
 - Endpoint: `GET /v1/orgs/{org}/merge-freeze` / `PUT /v1/orgs/{org}/merge-freeze` **(ADR-1660, only while the switch `merge_requests` is on)**
@@ -3778,6 +3779,7 @@ transaction; the client seals it to the preferred device of the purpose `release
 It goes to a valid central executor only (`403 device_not_assigned` for any other device, `409 conflict` `central_unavailable` without one), whose runner announced `github.release_review` (`409 peer_outdated` with `detail.devices` otherwise).
 A device that is no valid central executor any more neither fetches nor answers it (`404 not_found`), and a runner that is none answers it `failed` `forbidden`.
 Before every write the central executor asks the hub (`POST /v1/device/requests/{id}/release-review`), and it reads nothing at GitHub.
+It writes only when the `release` of that answer is the SHA-256 of the text in the body.
 The central executor answers once, `done` with the `outcome` and `final`, and posts the same outcome beside the sealed response
 (`outcome` of `POST /v1/device/requests/{id}/responses`), since the hub cannot open it.
 The hub keeps it in `hub.release_review`; `given` moves the pull request's `changed_at`, so its facts are read anew.
@@ -5514,10 +5516,12 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     the hub never stores it: it relays the newest one per request in the unlogged `hub.request_picture` (an older or equal frame is answered and dropped) until the next response after that frame's `verify`, the request's end or, at the latest, the next `requests.expire` pass after its expiry; no audit row, no stream frame (the `verify` response that follows tells the browsers)
 - Endpoint: `POST /v1/device/requests/{id}/release-review` **(ADR-1821 section 7)**
   - Right: device addressed, a valid central executor (`404 not_found` otherwise), an active request of the kind `github.release_review` (`403 forbidden` otherwise)
-  - Request → Response: `{}` → `{state, reason, approved, no_access}`: whether it may write the GitHub approval now, judged from the hub's database alone
+  - Request → Response: `{}` → `{state, reason, release, approved, no_access}`: whether it may write the GitHub approval now, judged from the hub's database alone
     - `state` `write`: one write, recorded in `hub.release_review.written_at` before the answer
     - `state` `wait`: `reason` `facts_missing` (no facts of the pull request, or older than 180 seconds) or `unconfirmed` (an earlier write for the same commit, and no facts whose read began more than 60 seconds after it)
-    - `state` `ended`: `reason` `expired`, `not_open`, `stale_head`, `stale_base` or `replaced`; nothing is written any more
+    - `state` `ended`: `reason` `expired`, `not_open`, `stale_head`, `stale_base`, `replaced` or `exhausted` (the request had its 3 writes, `hub.release_review.writes`, and facts read after the last one are kept); nothing is written any more
+    - `release`: the request ID of the release text whose passkey approval the hub verified (`hub.release_request.request_id`, the lower-case hex SHA-256 of the text), null only with `replaced`;
+      the central executor writes only when it equals the hash of the text in the sealed body, which the hub cannot open, and ends `review_invalid` otherwise
     - `approved` and `no_access`: the GitHub account IDs whose newest opinion approves exactly the released commit, those that may push to the repository and those that may not; no audit row of its own
 - Endpoint: `PUT /v1/device/contexts/{object}/chunks/{index}`
   - Right: device:session

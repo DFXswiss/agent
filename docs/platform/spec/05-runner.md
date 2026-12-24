@@ -4391,8 +4391,10 @@ Only a central executor carries it out (E-62): a device no valid central certifi
 The central executor refuses a request that an agent or a session signed, parses the release text strictly (`github.release_text`), verifies the passkey SSHSIG over exactly this text for the RP ID and origin of its own `hub_url` (`crypto.deploysig.sshsig`, a checked copy of the hub's module) and checks the expiry.
 It opens the person's `github` record; a GitHub App's record and the operator's account are never used.
 It then asks the hub every 10 seconds, for at most 10 minutes, whether it may write (`POST /v1/device/requests/{id}/release-review`, [03-api.md](03-api.md) §6.1), and compares the approvals the hub keeps with the account of the record.
-Only when the hub lets it, it submits one review `APPROVE` with that head as `commit_id`, its only request to GitHub; the answer to the question is used for 10 seconds and the write ends after 30.
-The hub's facts confirm the review; after an unclear answer it writes again only when the hub lets it, at most 3 times in all, and after an answer that names the review as made never.
+Every answer before a write must name the SHA-256 of the text in the body as `release`; another, a missing or a malformed value ends the request `review_invalid` without a write, so the pull request and the commit written are those of the release whose passkey approval the hub verified.
+Only when the hub lets it, it submits one review `APPROVE` with that head as `commit_id`, its only request to GitHub; the answer to the question is used for 10 seconds and the write ends after 30, the opening of the record included.
+The hub's facts confirm the review; after an unclear answer it writes again only when the hub lets it, which bounds the writes to 3, and after an answer that names the review as made never.
+Such a review is `given`, whatever the hub answers afterwards, except for an account that may not push (`review_no_access`).
 It answers `done` with the outcome, which it also posts beside the sealed response; its slot at the runner is the release text (at the hub the release request), and every runner of the release announces the feature `github.release_review`, which the hub uses only for a central executor.
 
 ### 11.2 `claude.login` – setup-token relay (default)

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/device-request-release-review.response.json",
   "title": "POST /v1/device/requests/{id}/release-review response",
-  "description": "What the central executor may do now for its github.release_review (03-api.md section 6.1, ADR-1821 section 7, rule E-93), judged from the hub's database alone. state write: one write of the review, recorded before this answer; wait: nothing now, reason facts_missing (no facts, or older than 180 seconds) or unconfirmed (an earlier write for the same commit, and no facts read later than 60 seconds after it), ask again; ended: no review any more, reason expired, not_open, stale_head, stale_base or replaced. approved holds the GitHub account IDs whose newest opinion approves exactly the released commit, no_access those among them that may not push to the repository, whose approval GitHub does not count.",
+  "description": "What the central executor may do now for its github.release_review (03-api.md section 6.1, ADR-1821 section 7, rule E-93), judged from the hub's database alone. state write: one write of the review, recorded before this answer; wait: nothing now, reason facts_missing (no facts, or older than 180 seconds) or unconfirmed (an earlier write for the same commit, and no facts read later than 60 seconds after it), ask again; ended: no review any more, reason expired, not_open, stale_head, stale_base, replaced or exhausted (the request had its 3 writes, and facts read after the last one are kept). release is the ID of the release request whose passkey approval the hub verified, the lower-case hex SHA-256 of its text: the central executor writes only when it equals the hash of the text in its sealed body, and a missing or another value ends the request review_invalid; null only with replaced. approved holds the GitHub account IDs whose newest opinion approves exactly the released commit, no_access those among them that may not push to the repository, whose approval GitHub does not count.",
   "type": "object",
   "properties": {
     "state": {
@@ -22,8 +22,21 @@
         "not_open",
         "stale_head",
         "stale_base",
-        "replaced"
+        "replaced",
+        "exhausted"
       ]
+    },
+    "release": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "the request ID of the approved release text"
     },
     "approved": {
       "type": "array",
@@ -51,6 +64,7 @@
   "required": [
     "state",
     "reason",
+    "release",
     "approved",
     "no_access"
   ],

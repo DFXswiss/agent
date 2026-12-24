@@ -126,10 +126,15 @@ class Release:
         return error(client.post(f"/v1/device/requests/{request_id}/responses", json=body))
 
     def ask(self, envelope: Any, device: Actor | None = None) -> tuple[int, Any]:
-        """The central executor's question whether it may write (`POST .../release-review`)."""
+        """The central executor's question whether it may write (`POST .../release-review`), without the `release` every
+        answer names: the ID of the approved text, so the executor writes for no other one."""
         ident = envelope["header"]["id"]
         client = self.checkpoints.client(device or self.device)
-        return error(client.post(f"/v1/device/requests/{ident}/release-review", json={}))
+        status, body = error(client.post(f"/v1/device/requests/{ident}/release-review", json={}))
+        if status == 200:
+            wanted = None if body["reason"] == "replaced" else text.request_id(self.text)
+            assert body.pop("release") == wanted
+        return status, body
 
     def shown(self) -> Any:
         params = {"repo": "DFXswiss/agent", "number": 1830}
@@ -603,6 +608,115 @@ def test_the_hub_lets_one_write_happen_and_judges_from_its_own_facts(checkpoints
     assert release.ask(envelope) == says("wait", "unconfirmed", [101, 102])
     assert release.answer(envelope, "given") == (200, {})
     assert release.ask(envelope) == (403, {"error": "forbidden"})
+
+
+def test_the_hub_bounds_the_writes_of_a_request(checkpoints: Checkpoints, required: int) -> None:
+    """Also an approval that comes late is still named; the release approved again counts anew."""
+    release = Release(checkpoints)
+    envelope = release.ordered(required)
+    for _ in range(review.MAX_WRITES):
+        assert release.ask(envelope) == says("write")
+        assert release.ask(envelope) == says("wait", "unconfirmed")
+        release.hub.clock.advance(SETTLED)
+        facts(checkpoints)
+    assert release.ask(envelope) == says("ended", "exhausted")
+    facts(checkpoints, approved=[101])
+    assert release.ask(envelope) == says("ended", "exhausted", [101])
+    assert release.desk.rows("SELECT writes FROM hub.release_review") == [(review.MAX_WRITES,)]
+    assert release.answer(envelope, "review_unreachable") == (200, {})
+    assert release.run(Engine(refuse=MISSING), Writer())[:2] == ("refused", "review_unreachable")
+    release.hub.clock.advance(1)
+    facts(checkpoints)
+    again = release.sealed()
+    assert release.approve(again)[1]["state"] == "ordered"
+    assert release.ask(again) == says("write")
+    assert release.desk.rows("SELECT writes FROM hub.release_review") == [(1,)]
+
+
+def _unseen(release: Release, why: str) -> None:
+    """The hub does not know the facts of the release: too old, or no merge GitHub computed."""
+    if why == "old":
+        release.hub.clock.advance(181)
+    else:
+        facts(release.checkpoints, parents=None)
+
+
+UNSEEN = pytest.mark.parametrize("why", ["old", "no merge"])
+
+
+@UNSEEN
+def test_missing_facts_of_the_release_are_waited_for(checkpoints: Checkpoints, required: int, why: str) -> None:
+    """Red on the old state: the request ended `release_stale`, which nobody can approve again."""
+    release = Release(checkpoints)
+    envelope = release.ordered(required)
+    _unseen(release, why)
+    engine, writer = Engine(), Writer()
+    assert release.run(engine, writer) == ("queued", policy.FACTS_PENDING, 0)
+    assert release.answer(envelope, "given") == (200, {})
+    github_facts(checkpoints)
+    for _ in range(2):  # looked at, never assessed again, never written
+        assert release.run(engine, writer, after=STEP) == ("queued", policy.FACTS_PENDING, 0)
+    assert (len(engine.assessed), writer.calls) == (1, [])
+    facts(checkpoints)
+    assert release.run(engine, writer, after=STEP) == ("merged", None, 0)
+    assert len(writer.calls) == 1
+
+
+@UNSEEN
+def test_facts_of_the_release_that_never_come_end_it_renewable(
+    checkpoints: Checkpoints, required: int, why: str
+) -> None:
+    release = Release(checkpoints)
+    release.ordered(required)
+    _unseen(release, why)
+    engine, writer = Engine(refuse=MISSING), Writer()
+    assert release.run(engine, writer) == ("queued", policy.FACTS_PENDING, 0)
+    release.hub.clock.advance(executor.REVIEW_WAIT_SECONDS)
+    _unseen(release, why)
+    assert release.run(engine, writer) == ("refused", review.FACTS_MISSING, 0)
+    assert writer.calls == []
+    facts(checkpoints)
+    assert release.approve(release.sealed())[1]["state"] == "ordered"
+
+
+@UNSEEN
+@pytest.mark.parametrize(
+    "moved", [{"main": "1" * 40}, {"head": "1" * 40}, {"tree": "1" * 40}, {"parents": ("1" * 40, HEAD)}]
+)
+def test_a_release_that_moved_while_its_facts_were_missing_is_stale(
+    checkpoints: Checkpoints, required: int, why: str, moved: dict[str, Any]
+) -> None:
+    release = Release(checkpoints)
+    release.ordered(required)
+    _unseen(release, why)
+    writer = Writer()
+    assert release.run(Engine(), writer) == ("queued", policy.FACTS_PENDING, 0)
+    github_facts(checkpoints)
+    facts(checkpoints, **moved)
+    assert release.run(Engine(), writer, after=STEP) == ("refused", "release_stale", 0)
+    assert writer.calls == []
+
+
+@UNSEEN
+def test_missing_facts_hold_no_request_another_reason_refuses(
+    checkpoints: Checkpoints, required: int, why: str
+) -> None:
+    release = Release(checkpoints)
+    envelope = release.ordered(required)
+    _unseen(release, why)
+    assert release.answer(envelope, "review_no_access") == (200, {})
+    assert release.run(Engine(refuse=MISSING), Writer()) == ("refused", "review_no_access", 0)
+    assert release.approve(release.sealed())[0] == 409  # not without the facts
+    release.hub.clock.advance(1)
+    facts(checkpoints)
+    assert release.approve(release.sealed())[1]["state"] == "ordered"
+    _unseen(release, why)
+    release.desk.execute("UPDATE hub.merge_request SET policy_version = %s", VERSION)
+    executor.run_pass(
+        release.hub.pool, release.hub.clock, assessor=Engine(refuse=("checks_not_green",)), writer=Writer()
+    )
+    found = release.desk.rows("SELECT state, reason FROM hub.merge_request ORDER BY created_at DESC LIMIT 1")
+    assert found == [("refused", "checks_not_green")]
 
 
 def test_facts_read_too_early_do_not_show_that_a_write_failed(checkpoints: Checkpoints, required: int) -> None:

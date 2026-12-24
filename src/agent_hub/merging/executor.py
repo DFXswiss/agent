@@ -24,7 +24,9 @@
   again over its text, with its sealed signature entry delivered to the device's mailbox by its approving person,
   else `release_unapproved`; not expired, else `release_expired`; its head, base and merge tree still the hub's facts
   and no closure, merge or other head the reader recorded since the request was created, also when reverted since
-  (`agent_hub.release.facts.moved_since`), else `release_stale` - never written.
+  (`agent_hub.release.facts.moved_since`), else `release_stale` - never written. Facts of the release the hub does
+  not have right now (none, too old, or no merge GitHub computed) are no such change: the request waits for them
+  as for the facts of its head (`release_gate.FACTS_MISSING`, below), unless the assessment refuses it anyway.
 - **Facts pending** (incident of 2026-12-22): an assessment that cannot judge the head because the hub has no fresh
   facts of it yet (`policy.FACTS_PENDING`) refuses nothing - no fact of the head failed. The request goes back to
   `queued` without an attempt, with the reason `facts_pending`, and is looked at in the executor's passes, at least
@@ -120,6 +122,8 @@ WAITS = frozenset({policy.FACTS_PENDING, policy.REVIEW_PENDING})
 """The reasons a queued request is only looked at for (`_still_pending`), each with a limit of its own."""
 REVIEW_FAILS = frozenset({policy.APPROVALS_MISSING, policy.NOT_MERGEABLE})
 """What fails while only the GitHub approval of a release is missing (`_review_wait`)."""
+UNSETTLED = frozenset({policy.REVIEW_PENDING, release_review.UNANSWERED, policy.APPROVALS_MISSING})
+"""What `_review_wait` says while no definite answer about the review is known (`_release_held`)."""
 ENQUEUED = "enqueued"
 """The reason of a request the writer put into its base's merge queue (ADR-1471, `enqueued_at`): it waits `queued`
 without an attempt (module docstring, "In the merge queue")."""
@@ -297,14 +301,14 @@ def revalidate(connection: Connection, row: tuple[Any, ...], now: datetime, asse
     reason = _authority(connection, row, now) or (
         release_gate.check_merge(connection, row, now) if released else _facts(connection, row)
     )
-    if reason is not None:
+    if reason not in (None, release_gate.FACTS_MISSING):
         return reason
     current = assessor.version(connection, row[REPO], row[BASE])
     if current is None:
         return "assessment_unavailable"
     if row[VERSION] != current:
         return "policy_changed"
-    return None
+    return reason  # missing facts of a release come last: only they are waited for (`_cleared`)
 
 
 def _settle(
@@ -390,7 +394,8 @@ def _still_pending(connection: Connection, row: tuple[Any, ...], now: datetime) 
     are judged as the assessment judges them (`hubfacts.fresh` with `records`): facts of a build without the switch that
     may carry what a review comment decided keep the request waiting for the next build. A release request that waits
     for its GitHub approval (`policy.REVIEW_PENDING`) keeps the same rules with its own limit (`_review_limit`) and is
-    claimed once that approval may have changed (`_review_moved`)."""
+    claimed once that approval may have changed (`_review_moved`); one that waits for facts also waits for those of
+    the release itself (`release_gate.unseen`)."""
     from agent_hub.automerge import hubfacts, review_columns  # noqa: PLC0415 - auto-merge imports the merging area
 
     if row[REASON] not in WAITS or row[CANCEL]:
@@ -409,7 +414,7 @@ def _still_pending(connection: Connection, row: tuple[Any, ...], now: datetime) 
     if row[REASON] == policy.REVIEW_PENDING:
         review = release_review.of_merge(connection, row[ID])
         return not _review_moved(row, review, found[5] if fresh else None)
-    return not fresh
+    return not fresh or (row[ORIGIN] == release_text.ORIGIN and release_gate.unseen(connection, row, now))
 
 
 def _review_limit(review: release_review.Review) -> int:
@@ -517,16 +522,25 @@ def _facts_pending(connection: Connection, assessment: Assessment, row: tuple[An
     return cast(datetime, row[CREATED]) > now - timedelta(seconds=_facts_limit(connection, row))
 
 
-def _release_held(connection: Connection, row: tuple[Any, ...], assessment: Assessment, now: datetime) -> str | None:
+def _release_held(
+    connection: Connection, row: tuple[Any, ...], assessment: Assessment, now: datetime, *, unseen: bool
+) -> str | None:
     """What holds or ends a release request beside its assessment: `_review_wait`; a head whose facts never came
     (`_facts_pending`) ends with a definite failure of the review, else `review_facts_missing`, after which the same
-    release may be approved again. None for every other request."""
+    release may be approved again. With `unseen` the facts of the release itself are missing
+    (`release_gate.FACTS_MISSING`): where the request would be written or go on waiting, it waits for them, within
+    the same limit (`_facts_limit`), and then ends `review_facts_missing` too; what refuses it anyway still does at
+    once. None for every other request."""
     if row[ORIGIN] != release_text.ORIGIN:
         return None
-    if not _unjudged(assessment):
-        return _review_wait(connection, row, assessment, now)
-    outcome = release_review.of_merge(connection, row[ID]).outcome
-    return outcome if outcome in release_review.FAILURES else release_review.FACTS_MISSING
+    if _unjudged(assessment):
+        outcome = release_review.of_merge(connection, row[ID]).outcome
+        return outcome if outcome in release_review.FAILURES else release_review.FACTS_MISSING
+    held = _review_wait(connection, row, assessment, now)
+    if not unseen or not (_passes(assessment, pinned(row)) if held is None else held in UNSETTLED):
+        return held
+    waits = cast(datetime, row[CREATED]) > now - timedelta(seconds=_facts_limit(connection, row))
+    return policy.FACTS_PENDING if waits else release_review.FACTS_MISSING
 
 
 def _review_wait(connection: Connection, row: tuple[Any, ...], assessment: Assessment, now: datetime) -> str | None:
@@ -582,7 +596,8 @@ def _cleared(
     """Revalidate the claimed request in one transaction and settle it when a check fails; None when the write may
     follow. With `assessment` (the second check, right before the write) the lease must still hold, a failed assessment
     ends it after every other check (`assessment_failed` is the last reason, ADR-1660 section 4), and the lease is
-    renewed for the write."""
+    renewed for the write. Missing facts of a release (`release_gate.FACTS_MISSING`) never let the write follow: the
+    first check leaves them to the second, which waits for them once nothing else refuses (`_release_held`)."""
     with pool.connection() as connection, connection.transaction():
         now = clock()
         fresh = _fresh(connection, row)
@@ -590,11 +605,16 @@ def _cleared(
             return "lost"  # the lease ran out: another pass may hold the request; this one writes nothing
         reason = revalidate(connection, fresh, now, assessor)
         reasons: tuple[str, ...] = ()
+        unseen = reason == release_gate.FACTS_MISSING
+        if unseen:
+            reason = None
         if reason is None and assessment is not None and _facts_pending(connection, assessment, fresh, now):
             _wait_queued(connection, fresh, now, policy.FACTS_PENDING)
             return policy.FACTS_PENDING
-        held = None if reason is not None or assessment is None else _release_held(connection, fresh, assessment, now)
-        if held == policy.REVIEW_PENDING:
+        held = None
+        if reason is None and assessment is not None:
+            held = _release_held(connection, fresh, assessment, now, unseen=unseen)
+        if held is not None and held in WAITS:
             _wait_queued(connection, fresh, now, held)
             return held
         named = held is not None and held.startswith(release_hold.RULE)  # the assessment refuses, the rule names why

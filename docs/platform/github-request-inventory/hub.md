@@ -228,6 +228,8 @@ One row per distinct call site: one endpoint in one function.
 | H-95 | src/agent_platform/githubapp.py | `_installations` | REST | `GET /app/installations/{id}` or `GET /app/installations?per_page=100` | Same command | Once per named installation, else one list page | App JWT of the company App | Installations stored with the record | Immediate |
 | H-96 | src/agent_platform/prwho.py | `github_author` | REST | `GET /repos/{o}/{r}/pulls/{n}` | Person: command `pr who`, only when no platform session made the pull | Once per command | No credential, limit per address | Author login in the answer | Immediate |
 | H-97 | src/agent_hub/records/outside_read.py | `_read` | GraphQL | `outside_read.QUERY` (note 15) | `pulls.read` pass, switch `pull_records_outside_hub` | ≤ 5 rows per pass, ≤ 360 per hour (note 15) | Reader guard, GraphQL points (note 1) | The row's read in `hub.pull_record_pull` | 60 s busy, 30 min quiet |
+| H-98 | src/agent_hub/automerge/release_hold.py | `_blocked` | REST | `GET …/rules/branches/main?per_page=100&page=` | Facts build of the release pull request into `main` of DFXswiss/agent while GitHub answers `blocked` (#2486) | Once per such build × pages ≤ `RULE_PAGES` 10 | Reader, core bucket, 304 free (note 1) | Fact `review_hold`: whether the missing review alone holds the merge | Minutes |
+| H-99 | src/agent_hub/automerge/release_hold.py | `_blocked` | REST | `GET …/pulls/{n}/reviews?per_page=100&page=` | The same build, only once its approvals reach what the rules require (#2486) | Once per such build × pages ≤ 10 | Reader, core bucket, 304 free (note 1) | Fact `review_hold`: whether the newest approval is younger than `SETTLE_SECONDS` 120 s | Seconds after a review |
 
 Notes:
 
@@ -315,7 +317,7 @@ Notes:
 | `FILE_PAGES`, `CHECK_PAGES`, `WORKFLOW_PAGES`, `PAGE` | `automerge/hubfacts.py` | 30, 10, 10, 100 | Page bounds of H-16, H-22, H-24 |
 | `COMMENT_PAGES`, `FILE_PAGES` | `automerge/rules/guard.py` | 20, 30 | H-32 to H-34 |
 | `STATUS_PAGES`, `APPROVAL_PAGES` | `automerge/rules/policy.py` | 100, 10 | H-21, H-20 |
-| `RULE_PAGES` | `mergepolicy/inputs.py` | 10 | H-55 |
+| `RULE_PAGES` | `mergepolicy/inputs.py` | 10 | H-55, H-98 |
 | `READS`, `WORKFLOW_PAGES` | `coordinator/checks.py` | 10, 10 | H-25, H-26 |
 | `PASS_SECONDS`, `PER_PASS` | `coordinator/carry.py` | 30.0 s, 5 | H-57 to H-60 |
 | `PASS_SECONDS`, `TAKE`, `RECHECK`, `HORIZON` | `glance/check.py` | 150 s, 5, 30 min, 90 days | H-12 |
@@ -615,6 +617,8 @@ The packages are those of ADR-2032 section 9; `-` means the row stays unchanged.
 | H-95 | `b` | `installation`, `installation_target` | The read; not planned: a person's command | - |
 | H-96 | `a` | `pull_request` `opened` (the author) | The read; not planned: a person's command | - |
 | H-97 | `b` | `pull_request`, `check_suite`, `status`, `push` to the default branch | The read on its interval until the mirror serves those facts | S6 |
+| H-98 | `c-event` | `repository_ruleset`, `branch_protection_rule`, `branch_protection_configuration` | The kept read of H-53 | S6 |
+| H-99 | `a` | `pull_request_review` | The kept reviews of H-43 | S8 |
 
 Notes to the verdicts:
 

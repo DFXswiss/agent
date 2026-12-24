@@ -13,7 +13,8 @@ Decision: [ADR-1821](../../docs/platform/adr/1821-one-step-production-release-of
 
 - `POST /v1/workgroups/{wg}/release-approvals` takes the optional `review`, a sealed device request envelope of the kind; only the approval that orders the merge releases it, in the same transaction.
 - `POST /v1/device/requests/{id}/responses` takes the optional `outcome`, only with the final response to that kind.
-- New route `POST /v1/device/requests/{id}/release-review` (`device-request-release-review.{request,response}.json`): the central executor asks whether it may write the review now; the hub answers `write`, `wait` or `ended` from its own database, with the GitHub accounts whose approval of the released commit it keeps.
+- New route `POST /v1/device/requests/{id}/release-review` (`device-request-release-review.{request,response}.json`): the central executor asks whether it may write the review now; the hub answers `write`, `wait` or `ended` from its own database, with the GitHub accounts whose approval of the released commit it keeps and with `release`, the ID (SHA-256) of the approved release text.
+  The central executor writes only when `release` equals the hash of the text in its sealed body.
 - `release_approval_request` gains the optional `github_approval` `{state, reason, at}` (null without a `review`).
 - `GET /v1/me/devices` gains the purpose and the capability `release_review`, served by central executors only that announced the feature `github.release_review`; no runner device is named, neither of the platform nor of an organization.
 - A `review` sealed to any other device is refused `403 device_not_assigned`, and `409 conflict` with the reason `central_unavailable` while no valid central executor exists.

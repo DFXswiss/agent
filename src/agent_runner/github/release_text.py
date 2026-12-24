@@ -4,6 +4,7 @@ test holds the two to the same texts), and nothing of it taken from anywhere els
 
 from __future__ import annotations
 
+import hashlib
 import re
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -51,8 +52,10 @@ PULL_MAX = 2_147_483_647
 
 @dataclass(frozen=True)
 class Release:
-    """What the device acts on: the pull request, `main` and the head it merges, the end of the approval's validity."""
+    """What the device acts on: the pull request, `main` and the head it merges, the end of the approval's validity, and
+    the ID of the release request, the lower-case hex SHA-256 of the text (`agent_hub.release.text.request_id`)."""
 
+    request_id: str
     pull: int
     base: str
     head: str
@@ -91,4 +94,10 @@ def parse(text: str) -> Release | None:
     issued, not_after = _time(values["issued"]), _time(values["not-after"])
     if issued is None or not_after is None or not timedelta(0) < not_after - issued <= MAX_VALIDITY:
         return None
-    return Release(pull=int(values["pull"]), base=values["base"], head=values["head"], not_after=not_after)
+    return Release(
+        request_id=hashlib.sha256(text.encode("ascii")).hexdigest(),
+        pull=int(values["pull"]),
+        base=values["base"],
+        head=values["head"],
+        not_after=not_after,
+    )

@@ -13,7 +13,8 @@
 -- the new device request and merge request; the row history keeps the earlier ones.
 --
 -- `written_at` is the time the hub last let the central executor write the review: it is set before the write, and
--- another write follows only once facts read after it show that no review came of it (rule E-93, point 8).
+-- another write follows only once facts read after it show that no review came of it (rule E-93, point 8). `writes`
+-- counts them for the present device request, so the hub bounds them.
 --
 -- `release_fact` keeps in addition the GitHub accounts whose newest opinion approves exactly `head_sha`: `approved_by`
 -- those that may push to the repository, `approved_no_access` the others, whose approval GitHub does not count. NULL is
@@ -45,6 +46,7 @@ CREATE TABLE hub.release_review (
                                   'review_facts_missing')),
   outcome_at        timestamptz,
   written_at        timestamptz,
+  writes            smallint    NOT NULL DEFAULT 0 CHECK (writes BETWEEN 0 AND 100),
   created_at        timestamptz NOT NULL,
   CHECK ((outcome IS NULL) = (outcome_at IS NULL))
 );

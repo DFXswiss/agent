@@ -15,7 +15,9 @@
   kept facts; the first difference to a release text is the refusal: `not_open` (no such open pull request from
   `staging` into `main`), `stale_head` (another head), `facts_missing` (no facts, or none read within `MAX_AGE`),
   `stale_base` (`main` moved), `stale_tree` (GitHub's merge is not exactly `[base, head]` with the text's tree). A
-  missing or stale fact refuses, never waits.
+  missing or stale fact refuses the approval, never waits. `judge` tells a merge GitHub has not computed
+  (`no_merge`) apart from another one: for the merge executor both kinds of missing facts (`UNSEEN`) are a wait
+  (`release.gate.check_merge`).
 - **Measured** (ADR-1914 section 2a): every answer of the reader goes into the hub's meter
   (`agent_hub.github_budgets.hub_meter`, lane `read`), and an answer of GitHub's rate limit is a held read, a recorded
   defect, not only a `read_error` that later shows as `facts_missing`.
@@ -44,6 +46,10 @@ Connection = psycopg.Connection[Any]
 LOG = logging.getLogger("agent_hub.release")
 MAX_AGE = timedelta(seconds=180)
 """Facts older than this refuse (`facts_missing`): the job reads every `jobs.INTERVAL_SECONDS` (30 s)."""
+NO_MERGE = "no_merge"
+"""GitHub has computed no merge of the pull request, or none is kept (`judge`)."""
+UNSEEN = frozenset({"facts_missing", NO_MERGE})
+"""What `judge` answers while the hub does not know the facts: nothing it read differs from the release text."""
 PULLS_PER_PASS = 20
 """The most open release pull requests one pass reads (there is one per organization in practice)."""
 _OPEN = (
@@ -114,7 +120,14 @@ class FactError(Exception):
 
 
 def check(connection: Connection, org: UUID, release: Release, now: datetime) -> str | None:
-    """The first difference between the release text and the hub's facts (module docstring), None when they agree."""
+    """The first difference between the release text and the hub's facts (module docstring), None when they agree; a
+    merge GitHub has not computed is `stale_tree`."""
+    found = judge(connection, org, release, now)
+    return "stale_tree" if found == NO_MERGE else found
+
+
+def judge(connection: Connection, org: UUID, release: Release, now: datetime) -> str | None:
+    """`check`, with `NO_MERGE` told apart from another merge."""
     row = connection.execute(CHECK, {"org": org, "repo": REPO, "number": release.pull}).fetchone()
     if row is None:
         return "not_open"
@@ -125,7 +138,8 @@ def check(connection: Connection, org: UUID, release: Release, now: datetime) ->
         ("facts_missing", read_at is None or read_at < now - MAX_AGE or head is None),
         ("stale_head", head != release.head),
         ("stale_base", main != release.base),
-        ("stale_tree", merge is None or (first, second) != (release.base, release.head) or tree != release.tree),
+        (NO_MERGE, merge is None),
+        ("stale_tree", (first, second) != (release.base, release.head) or tree != release.tree),
     )
     return next((reason for reason, differs in checks if differs), None)
 

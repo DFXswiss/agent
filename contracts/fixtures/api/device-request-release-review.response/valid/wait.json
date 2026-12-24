@@ -1,6 +1,7 @@
 {
   "state": "wait",
   "reason": "unconfirmed",
+  "release": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
   "approved": [
     101
   ],

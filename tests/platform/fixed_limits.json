@@ -2821,6 +2821,9 @@
   "src/agent_hub/release/facts.py": {
    "MAX_AGE": "time"
   },
+  "src/agent_hub/release/review.py": {
+   "MAX_WRITES": "retry"
+  },
   "src/agent_hub/release/text.py": {
    "MAX_BYTES": "size",
    "MAX_VALIDITY": "time",

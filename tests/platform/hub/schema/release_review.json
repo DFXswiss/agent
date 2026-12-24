@@ -10,6 +10,7 @@
     ["outcome", "text"],
     ["outcome_at", "timestamp with time zone"],
     ["written_at", "timestamp with time zone"],
+    ["writes", "smallint"],
     ["created_at", "timestamp with time zone"]
   ],
   "closed": [
@@ -21,7 +22,7 @@
       "the GitHub approval a release approval orders (ADR-1821 section 7, migration 20261224102037_release_review)"
     ],
     "writer": [
-      "its outcome set once, `written_at` with every write let through, never deleted (E-66, migration 20261224102037_release_review)"
+      "its outcome set once, `written_at` and `writes` with every write let through, never deleted (E-66, migration 20261224102037_release_review)"
     ]
   }
 }
