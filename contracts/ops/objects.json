@@ -3357,6 +3357,17 @@
               "type": "null"
             }
           ]
+        },
+        "text_event_id": {
+          "description": "The ID of the event task.todo the task's creation stored as the text of a to-do of origin order (a column of the to-do's row), null for every other origin; absent from a hub before it, whose readers then show no text of such a to-do",
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [

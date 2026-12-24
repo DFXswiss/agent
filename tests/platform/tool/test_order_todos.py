@@ -2,8 +2,8 @@
 `task create --todo` and `task capture --todo` while the hub's switch `task_todos` is on (the texts sealed on this
 computer as the `task.todo` events of the new task, sent as `todos` in their order and named in the answer) and off
 (refused before anything is written; without the option the request of before), the limit of 20 and the text limits
-checked before any request, a repeated send naming the same events, and `todo list` reading a to-do of an order by its
-`created_by` and the earliest event."""
+checked before any request, a repeated send naming the same events, and `todo list` reading a to-do of an order only
+from the event its `text_event_id` names."""
 
 from __future__ import annotations
 
@@ -279,28 +279,31 @@ def test_the_second_send_without_a_default_mode_keeps_the_events(tool: Tool, on:
 # --- todo list reads a to-do of an order ---
 
 
-def test_list_reads_a_todo_of_an_order_by_its_creator_and_the_earliest_event(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Origin `order`: only a `task.todo` of its `created_by` counts, and of those the earliest, also when it is locked,
-    holds no text or does not open; a person's to-do keeps the newest."""
+def test_list_reads_a_todo_of_an_order_only_from_the_event_its_creation_stored(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Origin `order`: only the event `text_event_id` names counts, opened, with the to-do's `ref` and its
+    `created_by` as author - also when it is locked, holds no text or does not open, never a later event of the same
+    author and to-do; a hub that names no event gives no text; a person's to-do keeps the newest."""
     org, wg, task = uuid7(), uuid7(), uuid7()
     creator, other = uuid7(), uuid7()
-    first, foreign, locked, empty, unread, person = (uuid7() for _ in range(6))
+    first, forged, locked, empty, unread, unnamed, person = (uuid7() for _ in range(7))
+    named = {ref: uuid7() for ref in (first, forged, locked, empty, unread)}
 
-    def stored(ref: str, author: str, *, opens: bool = True, **opened: Any) -> dict[str, Any]:
-        header = {"id": uuid7(), "ref": ref, "task": task, "kind": todos.KIND, "author": author}
+    def stored(ref: str, author: str, *, event: str | None = None, opens: bool = True, **opened: Any) -> dict[str, Any]:
+        header = {"id": event or uuid7(), "ref": ref, "task": task, "kind": todos.KIND, "author": author}
         return {"event": {"header": header}, "opened": {**header, **opened} if opens else None}
 
     items = [
-        stored(unread, creator, opens=False),  # the creation's text event, which does not verify here
+        stored(unread, creator, event=named[unread], opens=False),  # the creation's text, which does not open here
         stored(unread, creator, body={"text": "a later event of the same author and to-do"}),
-        stored(foreign, other, body={"text": "not the creator's"}),
-        stored(first, creator, body={"text": "the creation's"}),
+        stored(first, creator, event=named[first], body={"text": "the creation's"}),
         stored(first, creator, body={"text": "later, same author"}),
-        stored(foreign, creator, body={"text": "the creator's"}),
-        stored(locked, creator, locked=True),
+        stored(forged, other, event=named[forged], body={"text": "the named event by another author"}),
+        stored(forged, creator, body={"text": "the creator's, but not the named event"}),
+        stored(locked, creator, event=named[locked], locked=True),
         stored(locked, creator, body={"text": "after the locked one"}),
-        stored(empty, creator, body="no text object"),
+        stored(empty, creator, event=named[empty], body="no text object"),
         stored(empty, creator, body={"text": "after the empty one"}),
+        stored(unnamed, creator, body={"text": "a hub that names no event"}),
         stored(person, other, body={"text": "older"}),
         stored(person, creator, body={"text": "newer"}),
     ]
@@ -318,18 +321,21 @@ def test_list_reads_a_todo_of_an_order_by_its_creator_and_the_earliest_event(mon
 
     row = {"org_id": org, "wg_id": wg, "task_id": task}
     order = [
-        {"id": ref, "origin": todos.ORDER, "created_by": creator} for ref in (first, foreign, locked, empty, unread)
+        {"id": ref, "origin": todos.ORDER, "created_by": creator, "text_event_id": event}
+        for ref, event in named.items()
     ]
-    listed = [*order, {"id": person, "origin": "person", "created_by": other}]
+    without = {"id": unnamed, "origin": todos.ORDER, "created_by": creator}  # a hub before the field
+    listed = [*order, without, {"id": person, "origin": "person", "created_by": other, "text_event_id": None}]
     found = todos._texts(Account(), row, listed)  # type: ignore[arg-type]
     assert found == {
         first: {"text": "the creation's", "text_state": "available"},
-        foreign: {"text": "the creator's", "text_state": "available"},
+        forged: {"text": None, "text_state": "none"},
         locked: {"text": None, "text_state": "locked"},
         empty: {"text": None, "text_state": "none"},
         unread: {"text": None, "text_state": "none"},
         person: {"text": "newer", "text_state": "available"},
     }
-    # a to-do of an order without its creator reads no text
-    unknown = [{"id": first, "origin": todos.ORDER, "created_by": None}]
-    assert todos._texts(Account(), row, unknown) == {}  # type: ignore[arg-type]
+    # a to-do of an order without its creator reads no text, also from the named event
+    unknown = [{"id": first, "origin": todos.ORDER, "created_by": None, "text_event_id": named[first]}]
+    without_creator = todos._texts(Account(), row, unknown)  # type: ignore[arg-type]
+    assert without_creator == {first: {"text": None, "text_state": "none"}}

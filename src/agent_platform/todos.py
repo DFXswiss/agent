@@ -13,10 +13,11 @@ person may.
   for the whole page and opens, for each to-do of the page by its `ref`, the newest verified one of its own kind; a
   text that cannot be read is null with `text_state` `locked` (a key the user does not hold) or `none` (no readable
   event). A to-do of origin `order` (its task's creation named it, `task create --todo`, DFXswiss/agent#2402) is read
-  like a person's, but only the earliest stored `task.todo` of its `created_by` counts, the author who signed the
-  creation: the event the creation stored as its text (`text_event_id`); when that one does not open, the text is
-  unavailable, never the one of a later event. `pull` names the to-dos a pull request left
-  without their texts: they belong to tasks of several workgroups; `todo list --task` opens them.
+  like a person's, but only from the event the creation stored as its text, which the hub names with the to-do
+  (`text_event_id`), with the to-do's `ref` and its `created_by` (the author who signed the creation) as author; when
+  that event does not open, or the hub names none, the text is unavailable, never the one of another event. `pull`
+  names the to-dos a pull request left without their texts: they belong to tasks of several workgroups; `todo list
+  --task` opens them.
 - **Done and dropped.** `done` names the pull request (`<owner>/<name>#<n>`, a pull request of the task in a listed
   and coordinated core repository of the organization) and its head as the hub knows it; `drop` names the caller as
   the one who dropped it. The rows stay at the hub.
@@ -131,13 +132,19 @@ def _header(item: object) -> dict[str, Any]:
     return header if isinstance(header, dict) else {}
 
 
-def _order_candidate(todo: dict[str, Any], header: dict[str, Any], task: str) -> bool:
-    """Whether a stored item is a candidate for the text of the to-do of an order `todo` (DFXswiss/agent#2402): a
-    `task.todo` of the task whose header names the to-do's `created_by`, the author who signed the task's creation, as
-    its author. The earliest candidate is the event the creation stored as its text (`text_event_id`)."""
-    created_by = todo.get("created_by")
-    stored = (header.get("kind"), header.get("task"), header.get("author"))
-    return isinstance(created_by, str) and stored == (KIND, task, created_by)
+def _named_event(todo: dict[str, Any], header: dict[str, Any]) -> bool:
+    """Whether a stored item is the event the creation of the to-do of an order `todo` stored as its text
+    (DFXswiss/agent#2402): its header's `id` is the to-do's `text_event_id`, which the hub answers with every to-do
+    (DFXswiss/agent#2412); without that field no item is."""
+    named = todo.get("text_event_id")
+    return isinstance(named, str) and header.get("id") == named
+
+
+def _order_event(todo: dict[str, Any], event: dict[str, Any]) -> bool:
+    """Whether the opened event is the text of the to-do of an order `todo`: the named event itself, written by the
+    to-do's `created_by`, the author who signed the task's creation."""
+    named = (todo.get("text_event_id"), todo.get("created_by"))
+    return isinstance(named[1], str) and (event.get("id"), event.get("author")) == named
 
 
 def _text_state(event: dict[str, Any], ref: str, session: bool) -> dict[str, Any] | None:
@@ -154,9 +161,10 @@ def _texts(account: Account, row: dict[str, Any], todos: list[dict[str, Any]]) -
     read per to-do. The read goes page by page (`reader.scope_pages`, `reader.PAGE` events a page, ascending), and each
     page is passed over before the next is asked for, so only the to-dos' results are kept, never the task's other
     events; only the events whose `ref` is a to-do of the page are opened, each must be of its to-do's own kind, and
-    the newest verified event decides. For a to-do of an order the earliest candidate of its `created_by`
-    (`_order_candidate`) is held before it is opened and alone decides: when it does not open or verify, or is locked
-    or holds no text, the text is unavailable, never the one of a later event."""
+    the newest verified event decides. For a to-do of an order only the event its `text_event_id` names decides
+    (`_named_event`), held before it is opened, and only with the to-do's `ref` and its `created_by` as author
+    (`_order_event`): when it does not open or verify, is locked or holds no text, or the hub named no event, the text
+    is unavailable, never the one of another event."""
     org, wg, task = str(row["org_id"]), str(row["wg_id"]), str(row["task_id"])
     wanted = {str(todo["id"]): todo for todo in todos}
     ring = account.keys(org)
@@ -171,16 +179,16 @@ def _texts(account: Account, row: dict[str, Any], todos: list[dict[str, Any]]) -
         todo = wanted[ref]
         order = todo.get("origin") == ORDER
         if order:
-            if not _order_candidate(todo, header, task):
+            if not _named_event(todo, header):
                 continue
             held.add(ref)
-            found[ref] = {"text": None, "text_state": "none"}  # the earliest candidate decides, also unread
+            found[ref] = {"text": None, "text_state": "none"}  # the named event decides, also unread
         session = todo.get("origin") == "session"
         event = open_item(account, org, (WG, wg), item, ring=ring)
         opened = (event.get("ref"), event.get("task"), event.get("kind")) if event is not None else None
         if event is None or opened != (ref, task, TEXT_KINDS[session]):
             continue
-        if order and event.get("author") != todo["created_by"]:
+        if order and not _order_event(todo, event):
             continue
         state = _text_state(event, ref, session)
         if state is not None:
