@@ -217,16 +217,18 @@ The step logs show when a target ended, not how long it took (`--output-sync=tar
 ### Decision
 
 1. The work of the longest tests is reduced where a measurement names it, with every assertion kept and no test removed, skipped or split.
-2. `test_hygiene.py`: the scan runs a pattern only on a text that holds a literal part of it, computes one name digest per candidate of a text instead of two per token, and remembers up to 400 000 candidates it showed to be no name.
-   `reference_findings` keeps the scan without these steps in the test file, and the tests compare the two.
-3. `test_prerequisites.py` parses the hub and the runner once for its three tests instead of three times, and `test_agent_person_parity.py` parses and walks a module once for its two rules instead of twice.
-4. `hub/outbox/test_cut_transition_schema.py` no longer discovers the handler chains before and after each of its 690 tests: they compare a body model with a contract schema and read no chain.
-5. No limit, no job, no trigger, no worker count and no budget sum changes, and the workflow file is unchanged.
+2. The hygiene scan and `test_prerequisites.py` are decisions 6 and 7 of the first amendment above.
+3. `test_agent_person_parity.py` parses and walks a module once for its two rules instead of twice.
+4. `test_guide_source.py` walks the tree once for its two scans instead of twice and splits only a text that holds the name of a former copy into lines; a test shows that every pattern of a former path ends with that name.
+5. `hub/outbox/test_cut_transition_schema.py` no longer discovers the handler chains before and after each of its 690 tests: they compare a body model with a contract schema and read no chain.
+6. `test_fixed_limits.py` and `migrations/test_positions.py` stay as they are: four fifths of their time is parsing the modules of the hub, the runner and the guest once, and no shortcut around a parse is exact.
+7. The table `tests/platform/shard_seconds` gets the measured proportions of the files of the light list, so the four processes start the files that are longest now first; the sum of their seconds in the table stays what it was, so the plan of the heavy suites keeps its shard counts.
+8. No limit, no job, no trigger, no worker count and no budget sum changes, and the workflow file is unchanged.
 
 ### Consequences
 
 - The push run does less work in its tests; by how much on GitHub's runner is read from the first push runs after the merge.
-- The goal of 180 s for the job is not reached by these steps alone: they remove between a tenth and a sixth of the work of the tests.
+- The goal of 180 s for the job is not reached by these steps alone.
 - What is left is spread over many tests: on one idle processor no single test but the hygiene scan takes more than 7 s.
 
 ### Alternatives
