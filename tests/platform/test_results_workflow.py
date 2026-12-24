@@ -537,6 +537,8 @@ def open_pull(
     (tools / "gh").chmod(0o755)
     env = {
         "PATH": f"{tools}{os.pathsep}{os.environ.get('PATH', '/usr/bin:/bin')}",
+        # as the runner images set it: a character may have several bytes
+        "LANG": "C.UTF-8",
         "CALLS": str(cwd / "calls"),
         "PULLS": str(cwd / "pulls"),
         "DELETED": str(deleted),
@@ -738,17 +740,63 @@ def test_the_check_takes_the_file_of_the_repository_and_any_other_columns(tmp_pa
 @pytest.mark.parametrize(
     ("verdict", "shown"),
     [
-        ("Heavy tests: 1 failed: test_a_b (2), c\nmore", "Heavy tests: 1 failed: test_a_b (2), c"),
-        ("x` #12 @someone <b> [a](//b) **c** \\ é\x1b", "x 12 someone b a(//b) c  "),
-        ("a\0b\x85", "ab"),
-        ("a" * 5000, "a" * 140),
-        ("`#@\n", "none"),
-        ("", "none"),
+        (f"{MESSAGE}\n".encode(), MESSAGE),
+        (b"Heavy tests: 1 failed: test_a_b (2), c\nmore", "Heavy tests: 1 failed: test_a_b (2), c"),
+        ("x` #12 @someone <b> [a](//b) **c** \\ é\x1b".encode(), "x 12 someone b a(//b) c  "),
+        (b"  a line without an end ", "  a line without an end "),
+        (b"a\0b\xc2\x85", "ab"),
+        # no UTF-8
+        (b"a\xff\xc3b\xe2\x82c\n", "abc"),
+        (b"a" * 5000, "a" * 140),
+        # the 140 are counted after the other characters are gone
+        (b"#" * 500 + b"a" * 200, "a" * 140),
+        # nothing after the first 1000 bytes is read, whatever these are
+        (b"#" * 999 + b"ab", "a"),
+        ("é".encode() * 499 + b"abc", "ab"),
+        (b"\0" * 999 + b"ab", "a"),
+        (b"\nmore\n", "none"),
+        (b"`#@\n", "none"),
+        (b"", "none"),
+    ],
+    ids=[
+        "one-line",
+        "several-lines",
+        "markup",
+        "no-line-end",
+        "nul-and-control",
+        "no-utf-8",
+        "long",
+        "long-after-others",
+        "byte-1000",
+        "byte-1000-in-two",
+        "byte-1000-nul",
+        "empty-first-line",
+        "nothing-allowed",
+        "empty-file",
     ],
 )
-def test_the_verdict_reaches_the_text_as_plain_characters_in_bounds(tmp_path: Path, verdict: str, shown: str) -> None:
-    hand_over(tmp_path, verdict=verdict.encode())
+def test_the_verdict_reaches_the_text_as_plain_characters_in_bounds(tmp_path: Path, verdict: bytes, shown: str) -> None:
+    hand_over(tmp_path, verdict=verdict)
     done = open_pull(tmp_path, [[]])
     assert done.returncode == 0, done.stderr
+    assert done.stderr == ""
     text = (tmp_path / "body.md").read_text(encoding="utf-8")
     assert f"- Verdict of the heavy results check: `{shown}`\n" in text
+
+
+def test_a_verdict_that_cannot_be_read_fails_the_step_before_it_writes(tmp_path: Path) -> None:
+    hand_over(tmp_path)
+    (tmp_path / "entered" / "verdict.txt").unlink()
+    done = open_pull(tmp_path, [[]])
+    assert done.returncode == 1
+    assert "verdict.txt" in done.stderr
+    assert not (tmp_path / "calls").exists()
+
+
+def test_no_pipe_of_the_workflow_has_a_reader_that_ends_early() -> None:
+    """Under `pipefail` a writer whose reader ended first fails the step with 141, now and then."""
+    early = re.compile(r"\|\s*(\w+=\S*\s+)*(head\b|grep\s+-\w*[qm])")
+    assert early.search("a | LC_ALL=C head -n 1")
+    assert early.search("a | grep -Eq b")
+    steps = [one for job in load(NAME)["jobs"].values() for one in job.get("steps", [])]
+    assert [one["name"] for one in steps if early.search(one.get("run", ""))] == []
