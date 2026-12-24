@@ -23,7 +23,9 @@ the checks run on the head's code, and the merge gate requires each of them (ste
   (on M6 xlarge is 12 cores, on M5 16; the controller hands the name to the runner, `Check.size`) and the controller
   logs a deprecation notice for it (`deprecated`, `ci.definition_deprecated`); `size` next to `cpus`, or another name,
   is `vm_size_invalid`.
-- `timeout_seconds`: 60-21600 (default 3600), measured on the host.
+- `timeout_seconds`: 60-5280 (default 3600), measured on the host. 5280 is the work time of the check's VM: 90 minutes
+  from its allocation less 60 s for the output and 60 s for the deletion (ADR-1849); a larger value makes the document
+  invalid with a status that names the limit (`TIMEOUT_TOO_LONG`), never a check cut short.
 - `kind`: `light` or `heavy` (default `heavy`, the safe choice; the CI start rule of ADR-889). Light is format, lint,
   types, build and unit tests without a service, database, browser or Docker build, normally under about five
   minutes; everything else is heavy. The controller starts a head's light checks by itself while its pull request is
@@ -54,7 +56,9 @@ MAX_BYTES = 65536
 NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}")
 CWD = re.compile(r"[A-Za-z0-9._/-]{1,255}")
 COMMAND_MAX = 4096
-TIMEOUT_DEFAULT, TIMEOUT_MIN, TIMEOUT_MAX = 3600, 60, 21600
+TIMEOUT_DEFAULT, TIMEOUT_MIN, TIMEOUT_MAX = 3600, 60, 5280
+TIMEOUT_TOO_LONG = "timeout_seconds above 5280, the work time of a CI VM (ADR-1849)"
+"""The reason of a definition whose check asks for more than `TIMEOUT_MAX` (its status keeps 140 characters)."""
 RESERVED = frozenset({"ci", "approval"})
 """Names no check takes: `agent/ci` is the aggregate of a head's checks (`aggregate.CONTEXT`); `agent/approval` is the
 approval gate's verdict, posted through the same App (ADR-871 section 2): a check of the pull request's code must never
@@ -69,9 +73,13 @@ class DefinitionError(Exception):
     pointer and, for a refused VM size, the code and the short reason (a status keeps 140 characters); `message` is the
     whole refusal of `vm_size` for the log."""
 
-    def __init__(self, pointer: str, refused: CpusInvalid | None = None) -> None:
+    def __init__(self, pointer: str, refused: CpusInvalid | None = None, reason: str | None = None) -> None:
         text = f"{PATH} invalid at {pointer or '/'}"
-        super().__init__(text if refused is None else f"{text}: {refused.code}, {refused.reason}")
+        if refused is not None:
+            text = f"{text}: {refused.code}, {refused.reason}"
+        elif reason is not None:
+            text = f"{text}: {reason}"
+        super().__init__(text)
         self.pointer = pointer
         self.code = None if refused is None else refused.code
         self.message = None if refused is None else refused.message
@@ -131,8 +139,10 @@ def _check(data: object, pointer: str, vm_class: str | None = None) -> Check:
         raise DefinitionError(f"{pointer}/command")
     cpus = _cpus(data, pointer, vm_class)
     timeout = data.get("timeout_seconds", TIMEOUT_DEFAULT)
-    if not isinstance(timeout, int) or isinstance(timeout, bool) or not TIMEOUT_MIN <= timeout <= TIMEOUT_MAX:
+    if not isinstance(timeout, int) or isinstance(timeout, bool) or timeout < TIMEOUT_MIN:
         raise DefinitionError(f"{pointer}/timeout_seconds")
+    if timeout > TIMEOUT_MAX:
+        raise DefinitionError(f"{pointer}/timeout_seconds", reason=TIMEOUT_TOO_LONG)
     cwd = data.get("cwd", ".")
     if not isinstance(cwd, str) or CWD.fullmatch(cwd) is None or cwd.startswith("/") or ".." in cwd.split("/"):
         raise DefinitionError(f"{pointer}/cwd")
