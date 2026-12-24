@@ -67,6 +67,7 @@ from agent_hub.automerge.rules.review import models_named
 from agent_hub.db.pool import transaction
 from agent_hub.features import COORDINATOR_REVIEW_CARRY, RECORDS_DECIDE
 from agent_hub.modes import store as modes
+from agent_hub.pulls import review_source
 from agent_hub.pulls.a38_reviews import ReviewError, parse_review_block
 from agent_hub.pulls.github_app import GitHubApp, GitHubAppError
 from agent_hub.sessions.taskstate import TaskRow
@@ -100,9 +101,14 @@ RECORD_CANDIDATES = (
 `records_decide` is on (module docstring, "Candidates"; docs/platform/pull-request-records.md, "What follows a record
 instead of a comment"): the records of the pull request by `pull_record_by_pull`, each review row by
 `core_review_record`. No comment is a candidate then, also none from before the activation."""
-OWN = "SELECT DISTINCT run FROM hub.core_review WHERE repo_id = %s AND number = %s AND head_sha = %s"
-"""The review runs that have a review of the head itself: a comment, or while `records_decide` is on a row with a
-review record as its source; either way nothing is carried onto a head that has its own review of that run."""
+OWN = {
+    records: "SELECT DISTINCT run FROM hub.core_review v WHERE repo_id = %s AND number = %s AND head_sha = %s"
+    f" AND {review_source.row(records)}"
+    for records in (False, True)
+}
+"""The review runs that have a review of the head itself, by the switch `records_decide` (`review_source.row`): a row
+with a review record as its source while on, a comment while off; nothing is carried onto a head that has its own
+review of that run, and a row of the other source is history that counts for nothing."""
 TASK_PULL = (
     "SELECT tm.task_id, tm.driver_state, x.full_name, x.repo_id, x.number, x.head_sha, x.base, x.author,"
     " t.org_id FROM hub.task_mode tm JOIN hub.task t ON t.id = tm.task_id JOIN LATERAL (SELECT r.full_name, p.repo_id,"
@@ -239,7 +245,7 @@ def due(
     for row in rows:
         task_id, state, repo, repo_id, number, head, base, author, org_id = row
         judged = State.of(state)
-        own = {int(run[0]) for run in connection.execute(OWN, (repo_id, number, head)).fetchall()}
+        own = {int(run[0]) for run in connection.execute(OWN[records], (repo_id, number, head)).fetchall()}
         found_runs = candidates(connection, repo_id, number, head, author, records=records)
         runs = tuple(
             candidate

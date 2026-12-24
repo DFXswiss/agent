@@ -53,8 +53,9 @@ that pull request (`store.own_creation`, CI-02 D-12), it is `skipped`: the creat
 
 A push or rebase names a branch, not a pull request: the pull request is the one an operation of the same task on
 this device names with that head (`store.pull_of_branch`: opened, read or merged into; the newest; outside the core
-repositories while the hub keeps them the newest at or before the push or rebase, else the first after it). While none
-does, the operation
+repositories while the hub keeps them the newest at or before the push or rebase, else the first after it, and never
+one the store knows closed by then, `store.OPEN_NOW`, so a branch name used again after its pull request was
+closed waits for the new pull request instead of giving the closed one its head). While none does, the operation
 waits (a push usually comes before the pull request is opened) - at most `RESOLVE_WINDOW` after it was made. Only then
 an operation of another task counts, the one nearest in time to the push (a branch name used again for another pull
 request never takes a new task's push); without one it is `skipped`. A back-filled push older than the window is
@@ -132,11 +133,14 @@ async def target(env: ContextEnv, touch: Touch, core: Core) -> tuple[str, int | 
         others = env.now() - touch.created_at > RESOLVE_WINDOW
         timed = core[2] and not _core_repo(core, touch, repo)
         async with env.sessions.transaction() as conn:
+            # outside, a pull request closed before the push never takes its head (a branch name used again)
             number = await store.pull_of_branch(
-                conn, touch.task_id, repo, branch, at=touch.created_at, others=False, timed=timed
+                conn, touch.task_id, repo, branch, at=touch.created_at, others=False, timed=timed, open_only=timed
             )
             if number is None and others:
-                number = await store.pull_of_branch(conn, touch.task_id, repo, branch, at=touch.created_at, others=True)
+                number = await store.pull_of_branch(
+                    conn, touch.task_id, repo, branch, at=touch.created_at, others=True, open_only=timed
+                )
         return repo, number, role
     else:
         repo, number = _text(params.get("repo")), _number(params.get("number"))

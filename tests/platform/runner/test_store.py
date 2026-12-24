@@ -373,6 +373,16 @@ TABLES = {
         "priority",
         "handed_at",
         "hold_until",
+        # 20261223213040_platform_prompt_refused (#2335): the guest refused the prompt; the notice an early stop's
+        # continuation answers, bound until the hub took its outcome, the hub's time of a refused report, and the
+        # guest's confirmation of the registration and the identity of its newest attempt (Review 2 at 25f020d)
+        "refused_at",
+        "notice_id",
+        "notice_covers",
+        "notice_turn",
+        "notice_not_before",
+        "notice_registered_vm",
+        "notice_attempt",
     ],
     # 0041 (FIX-02): turns a retryable model error ended and that the platform continues
     "turn_retry": [
@@ -411,6 +421,9 @@ TABLES = {
     # 20261223165530_session_turn (#2310): the number of prompts a main session's guest accepted, the turn identity of
     # `session.stopped_early` and of the early-stop continuation's hand-over
     "session_turn": ["session_id", "turn", "updated_at"],
+    # 20261223203015_session_question_attempt (#2335): the starts of a main session the runner prepared and its guest
+    # has not acknowledged yet, each with the question rule it handed and the form of acknowledgement it expects
+    "session_question_attempt": ["attempt_id", "session_id", "reasons", "ack_form", "created_at"],
     # 0054 (HOT-53): what became of the pull requests of this device's tasks and the hub's answer for their task
     "pr_outcome": [
         "operation_id",

@@ -246,6 +246,9 @@ class RecordFacts(Strict):
     passes: Annotated[int, Field(ge=1, le=lists.MAX_PASSES)]
     models: Annotated[list[_MODEL], Field(min_length=1, max_length=lists.MAX_LANES)]
     findings: Annotated[list[GivenFinding], Field(max_length=MAX_GIVEN_FINDINGS)]
+    automerge_class: lists.AutomergeClass | None = None
+    """The auto-merge class the review confirms, only from a runner toward a hub of `limits.api` 14 or later; None for
+    none. A class outside the closed list is a malformed registration."""
 
     def new_record(
         self, *, org: UUID, wg: UUID, repo: UUID, session: UUID, task: UUID, at: datetime, todos: bool = False
@@ -267,6 +270,7 @@ class RecordFacts(Strict):
             passes=self.passes,
             models=tuple(self.models),
             findings=review.given(self.given_findings(), on=todos),
+            automerge_class=self.automerge_class,
         )
 
     def given_findings(self) -> tuple[store.Finding, ...]:

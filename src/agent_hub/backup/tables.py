@@ -752,6 +752,11 @@ EXCLUDED: Mapping[str, str] = {
         "the platform-wide feed of GitHub's deliveries (ADR-798 A1.3), no org's data: devices read it from its current"
         " end, and a missed delivery is covered by the slow fallback poll"
     ),
+    "subscription_address_head": (
+        "the current row of subscription_address per record and organization (migration"
+        " 20261224090137_subscription_address_head), derived: the insert trigger of subscription_address fills it"
+        " again from the restored rows"
+    ),
     "github_delivery_count": (
         "hub-wide counters of received and refused GitHub deliveries per day, and of stored ones whose hand-off"
         " failed by event (handoff_failed): no org's data"

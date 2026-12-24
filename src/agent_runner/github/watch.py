@@ -1178,7 +1178,8 @@ async def _hub_retell(deliverer: Any, session: LocalSession, link: Link, found: 
 
 async def _hub_text(deliverer: Any, session: LocalSession, link: Link, hub: HubPull, found: Found) -> None:
     """Step 10 for a link with the hub's state while the hub asks for it (`HubPull.text_due`): the pull request read at
-    GitHub with the task's identity (`_scope`), its title and text judged and reported with the hub's mark
+    GitHub with the task's identity (`_scope`), from the round's query (`run_once` names the link to the batch, ADR-809
+    section 3) and with REST only as its fallback, its title and text judged and reported with the hub's mark
     (`Found.text_mark`). A skip of the identity, a low quota, no connection or a failed read ends only this step: the
     state of the link stays the hub's, and the hub asks again."""
     env: SessionEnv = deliverer.env
@@ -1892,8 +1893,9 @@ async def run_once(deliverer: Any) -> int:
 
     batch = pullbatch.Batch()  # one GraphQL query per repository and key for the round's reads (ADR-809 section 3)
     for link in links:
-        # the hub decides the state of a covered link: the round reads none of it (step 2)
-        if _reads_github(link, kept.core_repos):
+        # the hub decides the state of a covered link: the round reads none of it (step 2), only its title and text
+        # while the hub asks for them (`_hub_text`, step 10), from the same query
+        if _reads_github(link, kept.core_repos) or (link.hub is not None and link.hub.text_due):
             batch.want(link.repo, link.number)
     kept.rules_asked = set()
     with pullbatch.running(batch):
