@@ -220,7 +220,10 @@ def test_the_statement_of_the_switch_off_is_the_one_from_before_and_the_switched
     assert len(columns.split(",")) == decide.REVIEWS
     assert "review" not in columns
     assert "open_blockers" not in decide._ROW + decide._ROW_RECORDED
-    assert "pull_record" not in decide._ROW + decide._ROW_RECORDED
+    # the switch-off statement reads no record; the switched one reads them only through the review columns, which test
+    # a review record of exactly the head (`review_columns._RECORD_OF_HEAD`, the visual carry `_CARRIED`)
+    assert "pull_record" not in decide._ROW
+    assert "pull_record" not in decide._ROW_RECORDED.replace(review_columns.COLUMNS, "")
     assert "merge_freeze" not in decide._ROW + decide._ROW_BLOCKERS
     assert "decision_revision" not in decide._ROW + decide._ROW_BLOCKERS
     assert columns + ", " + review_columns.COLUMNS + FREEZE + " FROM " + frozen(rest) == decide._ROW_RECORDED
