@@ -244,10 +244,10 @@ def limit_and_remaining(window: Sequence[Word]) -> tuple[int, int]:
 
 def goes_by_own(own: Word, limit: int, remaining: int, now: float) -> bool:
     """Whether a daemon's scheduler goes by its own word `own` rather than by a view of the hub with `limit` and
-    `remaining`, as `agent_runner.github.quota.Budget.current` decides (quota.py:499-513) when the view has just
-    arrived (nothing spent since): its own word counts while its window has not ended and its limit is not 0 (:501),
-    and the view's figures win only when they show more used, or as much with a higher limit (:510-513). A test pins
-    both against one table of cases (`tests/platform/hub/test_github_budgets_one_window.py`)."""
+    `remaining`, as `agent_runner.github.quota.Budget.current` decides when the view has just arrived (nothing spent
+    since): its own word counts while its window has not ended and its limit is not 0 (its condition on the own word),
+    and the view's figures win only when they show more used, or as much with a higher limit (its comparison of the
+    two). A test pins both against one table of cases (`tests/platform/hub/test_github_budgets_one_window.py`)."""
     if own.limit <= 0 or own.reset <= now:
         return False
     used, mine = limit - remaining, own.limit - own.remaining

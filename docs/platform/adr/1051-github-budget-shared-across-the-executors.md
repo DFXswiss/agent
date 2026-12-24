@@ -411,20 +411,21 @@ Tests: `tests/platform/hub/test_github_budgets_view.py` (the floor and its figur
 
 ### Addendum of 2026-12-24: the answer to a daemon is the view of the window it goes by
 
-Recorded on 2026-12-24 for the DFX App installation's `core` budget (limit 7 850, about 3 000 writes an hour): from 01:03 to 01:20 UTC up to 87 reads a minute were held with 3 691 down to 2 408 left, and the holds stopped at the end of the window at 01:20.
-They came in bursts with gaps: 0 or 3 in the minutes 01:08, 01:11, 01:13 and 01:14, and 38 to 87 in the minutes between.
-The hub's table of windows holds ends around 00:20, 00:58, 01:20, 01:58 and 02:20.
-`hub.github_budget_word` read at 01:25 held three devices in the window to 01:58:07 (7 587 left at 01:01:39, 6 656 at 01:20:13 and 6 475 at 01:23:02), one device in the window to 01:20:04 (3 855 at 01:02:15) and eight in the window to 02:20:05 (7 273 to 7 812 left).
-So words of the window to 01:58:07 kept arriving between 01:01 and 01:23, and what was left in it fell from 7 587 to 6 475 while the window to 02:20 had more than 7 200 left: two budgets both in use is what the data suggests, and it is not proven.
-At 01:53 all twelve devices stood in the window to 02:20, and since 01:25 no read was held.
-Not recorded: how often the newest word changed its window per minute, and which floor held each request (`hub.github_budget_report` was empty, and `hub.github_budget_count` does not tell the read floor from the fair share).
-Why a word of the window to 01:58:07 that keeps arriving alternates as the newest: a device's row keeps the word of the later reset (`store.WORD_UPSERT`, `store.py:100-108`), and within that reset the later `seen` (`store.py:106-107`), while a word of an earlier window changes none of its figures.
+Recorded on 2026-12-24 for the DFX App installation's `core` budget (limit 7 850): from 01:03 to 01:20 UTC up to 87 reads a minute were held with 3 691 down to 2 408 left, and the holds stopped at the end of the window at 01:20.
+Recorded: they came in bursts with gaps, 0 or 3 in the minutes 01:08, 01:11, 01:13 and 01:14 and 38 to 87 in the minutes between, and the hour from 01:00 counted 970 held reads, all between 01:03 and 01:20.
+Recorded: the hub's table of windows held ends around 00:20, 00:58, 01:20, 01:58 and 02:20.
+Recorded: `hub.github_budget_word` read at 01:25 held three devices in the window to 01:58:07 (7 587 left at 01:01:39, 6 656 at 01:20:13 and 6 475 at 01:23:02), one device in the window to 01:20:04 (3 855 at 01:02:15) and the other eight in the window to 02:20:05 (7 273 to 7 812 left).
+Recorded: at 01:53 all twelve devices stood in the window to 02:20, since 01:25 no read was held, and in the devices' logs no single hold between 01:02 and 01:20 lasted longer than 65 s, many of them repeated.
+Recorded: `hub.github_budget_report` was empty, and `hub.github_budget_count` does not separate the read floor from the fair share.
+Not recorded: the write rate of that night, how often the newest word changed its window per minute, and which floor held each request.
+Derived: words of the window to 01:58:07 kept arriving between 01:01 and 01:23 and what was left in it fell from 7 587 to 6 475, while the window to 02:20 had more than 7 200 left, so two budgets both in use is what the data suggests; it is not proven.
+Derived from the code, why a word of the window to 01:58:07 that keeps arriving alternates as the newest: a device's row keeps the word of the later reset (`store.WORD_UPSERT`, `store.py:100-108`), and within that reset the later `seen` (`store.py:106-107`), while a word of an earlier window changes none of its figures.
 So each new answer of the window to 01:58:07 to such a device moves its row's `seen`, and the view goes by that window (`view.window_of`, `view.py:224`) until a device of the window to 01:20 reports a later answer, and then the other way round.
-A daemon compares its own word with the view and goes by the one that shows more used (`quota.Budget.current`): with its own 3 691 of the window to 01:20 against 7 587 of the other window, its own.
-Whenever the newest word at the hub was of the window to 01:58:07, such a daemon was answered that window's floors, and their read floor, the write reserve until 01:58:07, was about 3 870 at 01:03 and about 2 925 at 01:18, above what was left.
-The write reserve of its own window until 01:20 was about 1 465 at 01:03 and lower later, below every remaining recorded.
-The change fits the measurements: holds in bursts with gaps, as a newest word that changes its window gives, and none after the window to 01:20 ended.
-The fair share did not hold them: it needs the share left below the share of the window left to the earlier end (`quota.Budget.behind` and `left`, `quota.py:576-585`, `:512`, `:649`), and at least 2 408 of 7 850 (31 %) was left while at most 28 % of the window to 01:20 was left (28 % at 01:03, 3 % at 01:18).
+A daemon goes by the one of its own word and the view that shows more used (`quota.Budget.current`), so with its own 3 691 of the window to 01:20 against 7 587 of the other window it goes by its own.
+Derived, assuming about 3 000 writes an hour, the rate measured on 2026-12-22 (the addenda of 2026-12-22 above) and not recorded for that night: whenever the newest word at the hub was of the window to 01:58:07, such a daemon was answered that window's read floor, about 3 870 at 01:03 and about 2 925 at 01:18, above what was left.
+Derived under the same assumption: the write reserve of its own window until 01:20:04 was about 1 470 at 01:03 and lower later, below every remaining recorded.
+The change fits the measurements, as a derivation: holds in bursts with gaps, as a newest word that changes its window gives, and none after the window to 01:20 ended.
+Derived: the fair share did not hold them, since it needs the share left below the share of the window left to the earlier end (`quota.Budget.behind` and `quota.Budget.left`, with the earlier reset of `quota.Budget.current`), and at least 2 408 of 7 850 (31 %) was left while at most 28 % of the window to 01:20 was left (28 % at 01:03, 3 % at 01:18).
 Decision: per identity and resource, the hub answers each reporting daemon the view of the window that daemon's scheduler goes by (`view.window_for`).
 The rule is the daemon's own, in one function of the hub (`view.goes_by_own`, the mirror of `quota.Budget.current` with nothing spent since the view): its own word counts while its window has not ended and its limit is not 0, and the newest window's view wins only when it shows more used, or as much with a higher limit.
 When the daemon goes by its own word of another window, the answer is that window's view: the most used any daemon named in it (its own word counted too), its sessions, its floors and the floors that follow its reset; otherwise the newest word's window as before.
@@ -436,14 +437,15 @@ The store runs the same statements either way, and no contract, lane, rate or fl
 - A new word that shows less used than the answer is no mismatch: the daemon goes by the answer.
 - A daemon's word of an ended window or with limit 0 gives the newest word's window; an old reading of a window that has not ended still counts, as for the daemon.
 - A write never waits, and the read floor stays the write reserve, now of the window the daemon spends from.
-- The daemon takes the earlier of the two resets (`quota.Budget.current`, `quota.py:512`), so when its own word is in the earlier window and shows less used, it goes by the newer window's view but times a wait by its own earlier reset; the wait then only ends sooner, the read floor is unchanged, and this addendum does not change that behaviour.
+- The daemon takes the earlier of the two resets (`quota.Budget.current`), so when its own word is in the earlier window and shows less used, it goes by the newer window's view but times a wait by its own earlier reset; the wait then only ends sooner, the read floor is unchanged, and this addendum does not change that behaviour.
 
 The daemon logs which floor held a request, at most once per budget, floor and minute: the line `runner.github_budgets floor_held` with the floor's kind (`read`, `fair`, `background`), the remaining, the floor, the limit and the ends of its own window and of the hub's view (`quota.Budget.held_facts`, written by `budgets.held_lines` with each report).
 That line needs a runner rollout; the change of the answer itself is the hub's alone.
 The longest hold a report names (`longest_read` of `hub.github_budget_count` and `hub.github_budget_hour`) is the largest planned wait of one hold, never a sum (`GREATEST` in `store.MINUTE_UPSERT` and `store.HOUR_UPSERT`).
 A daemon's scheduler plans a hold at most until its view runs out or for `quota.OWN_FLOOR_RECHECK_S` (`quota.Budget.recheck`).
 A planned wait to the reset comes from GitHub's own 0 (`client.py:648-651`) or GitHub's refusal with its wait (`client.py:930-931`) on a daemon, or from the hub's own clients, which note the time to the moment their guard waits for (`dfx_app/provider.py:474`, `pulls/github_app.py:607`, into `hub.github_budget_hour`).
-Which of them named the 997 s that was reported is not recorded, so this addendum changes none of them.
+Recorded is only that the reported longest wait was up to 997 s and that it equals the time to the end of a window; if it was planned to the reset at 01:20:04, it began at about 01:03:27, and its start is not recorded.
+Which of the paths above named it is not recorded either, so this addendum changes none of them.
 
 Open: whether GitHub's two resets of one installation are two buckets or two readings of one bucket; the data suggests two budgets in use, and neither the code nor GitHub's documentation shows it.
 Tests: `tests/platform/hub/test_github_budgets_one_window.py` uses the recorded limit, remainders and resets and sets the order of `seen` per case, as the two cases the data shows: the newest word in another window than the daemon's own, and the newest word in its own window.

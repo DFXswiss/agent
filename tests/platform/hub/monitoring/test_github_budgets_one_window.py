@@ -42,13 +42,13 @@ def test_each_executor_gets_the_view_of_its_own_window_and_the_platform_the_newe
     watch.desk.online(second)
     newest = budget(7587, now + 3307, now - 1, SESSION_B)  # the window to 01:58:07, seen last in this case
     assert watch.fleet.client(second).post(PATH, json={"budgets": [newest]}).status_code == 200
-    older = budget(3691, now + 1020, now - 10, SESSION_A)  # the window to 01:20, which shows more used
+    older = budget(3691, now + 1024, now - 10, SESSION_A)  # the window to 01:20:04, which shows more used
     answer = watch.fleet.client(first).post(PATH, json={"budgets": [older]})
     assert answer.status_code == 200, answer.text
     [core] = answer.json()["budgets"]
-    assert (core["reset"], core["remaining"], core["sessions"]) == (now + 1020, 3691, 1)
+    assert (core["reset"], core["remaining"], core["sessions"]) == (now + 1024, 3691, 1)
     rates = {"write": 0.0, "read": 0.0, "background": 0.0}  # nothing counted
-    reset = float(now + 1020)
+    reset = float(now + 1024)
     assert core["floors"] == view.floors(7850, reset, rates, watch.now().timestamp())
     assert core["following"] == view.floors(7850, reset + 3600, rates, reset)
     again = watch.fleet.client(second).post(PATH, json={"budgets": [newest]})

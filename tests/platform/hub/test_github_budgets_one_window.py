@@ -1,13 +1,14 @@
 """U-HUB ADR-1051 addendum of 2026-12-24: the answer to a daemon is the view of the window its own scheduler goes by.
 
 Recorded on 2026-12-24 (the DFX App installation, `core`, limit 7 850): from 01:03 to 01:20 UTC reads were held with
-3 691 down to 2 408 left, while three devices got words of the window to 01:58:07 (one with 7 587 left at 01:01:39)
-and the others went by the window to 01:20. The figures here are the recorded limit, remainders and resets and about
-3 000 writes an hour; the order of `seen` is set per case, as the two cases the data shows: the newest word in another
-window than the daemon's own (`B` seen last) and the newest word in its own window (`older`). Which word was the newest
-at each hold is not recorded. Red on the old state: the answer carried the floors of the newest word's window, whatever
-window the daemon goes by. The daemon's scheduler (`agent_runner.github.quota.Budget`) is the one the runner runs, so
-the hub's rule and the daemon's cannot drift apart unseen.
+3 691 down to 2 408 left; at 01:25 three devices stood in the window to 01:58:07 (one with 7 587 left at 01:01:39),
+one in the window to 01:20:04 and eight in the window to 02:20:05. The figures here are the recorded limit,
+remainders and resets; the write rate (`WRITES`, about 3 000 an hour, measured on 2026-12-22) is an assumption, not
+recorded for that night. The order of `seen` is set per case, as the two cases the data shows: the newest word in
+another window than the daemon's own (`B` seen last) and the newest word in its own window (`older`). Which word was
+the newest at each hold is not recorded. Red on the old state: the answer carried the floors of the newest word's
+window, whatever window the daemon goes by. The daemon's scheduler (`agent_runner.github.quota.Budget`) is the one the
+runner runs, so the hub's rule and the daemon's cannot drift apart unseen.
 """
 
 from __future__ import annotations
@@ -21,12 +22,12 @@ DFX = 7850
 IDENTITY, RESOURCE = "installation:189561978", "core"
 NOW = 3_000_000.0
 """As 01:03:00 UTC."""
-A_RESET = NOW + 1020
-"""As 01:20:00."""
+A_RESET = NOW + 1024
+"""As 01:20:04, the recorded end of that window."""
 B_RESET = NOW + 3307
 """As 01:58:07."""
 WRITES = [view.Count(NOW - 3540, {"write": 2950})]
-"""About 3 000 writes an hour: 2 950 in the 59 minutes the counts cover."""
+"""An assumed write rate of 3 000 an hour (2 950 in the 59 minutes the counts cover), measured on 2026-12-22."""
 
 
 def word(device: str, remaining: int, reset: float, seen: float, *, limit: int = DFX) -> view.Word:
@@ -34,7 +35,7 @@ def word(device: str, remaining: int, reset: float, seen: float, *, limit: int =
 
 
 A = word("a", 3691, A_RESET, NOW - 10)
-"""A word of the window to 01:20 with the 3 691 left at 01:03; `seen` set for these cases."""
+"""A word of the window to 01:20:04 with the 3 691 left when the holds began; `seen` set for these cases."""
 B = word("b", 7587, B_RESET, NOW - 1)
 """A word of the window to 01:58:07 with 7 587 left, seen last in these cases (the newest word in the other window)."""
 
@@ -104,7 +105,7 @@ def test_the_daemon_of_the_older_window_gets_the_view_and_the_floors_of_its_own_
     assert found.rates["write"] == 3000.0
     assert found.floors == view.floors(DFX, A_RESET, found.rates, NOW, background_spent=0)
     assert found.following == view.floors(DFX, A_RESET + view.HOUR_S, found.rates, A_RESET, background_spent=0)
-    assert 1460 <= found.floors["read"] <= 1470  # about 1 465: the margin and the writes until 01:20
+    assert 1465 <= found.floors["read"] <= 1475  # about 1 470: the margin and the assumed writes until 01:20:04
     assert found.remaining > found.floors["read"]
     assert merged([A, B], B).reset == B_RESET  # the daemon of the newest window: as before
 
@@ -115,7 +116,7 @@ def test_with_the_answer_of_its_own_window_the_daemon_holds_no_read_above_that_w
     assert answered.current(NOW) == (DFX, 3691, A_RESET)
     assert answered.hold("read", None, NOW) is None
     assert answered.hold("write", None, NOW) is None
-    low = word("a", 1400, A_RESET, NOW - 10)  # below that window's write reserve of about 1 465
+    low = word("a", 1400, A_RESET, NOW - 10)  # below that window's write reserve of about 1 470
     below = daemon(low, merged([low, B], low))
     held = below.hold("read", None, NOW)
     assert held is not None

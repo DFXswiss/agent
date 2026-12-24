@@ -16,7 +16,8 @@ from agent_runner.github.client import RateGate
 
 NOW = 3_000_000.0
 """The start of a minute."""
-OWN_RESET, VIEW_RESET = NOW + 1020, NOW + 3307
+OWN_RESET, VIEW_RESET = NOW + 1024, NOW + 3307
+"""As 01:20:04 and 01:58:07, the recorded ends of the two windows."""
 KEY = "installation:189561978"
 PREFIX = "runner.github_budgets floor_held identity=installation:189561978 resource=core"
 
