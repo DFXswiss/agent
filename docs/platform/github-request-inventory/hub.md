@@ -390,7 +390,7 @@ Symbols:
 - B: the facts builds per hour.
 
 From the code, B is at least 12 × D (`REBUILD_S` 300) plus one per recorded change of a due pull.
-B is at most 172,800 (`URGENT_PER_PASS` 24 + `PER_PASS` 24 × 3,600 passes); a pass that builds takes far longer than a second, so the time of the builds bounds B long before.
+B is at most 18,000 (`PER_PASS` 5 × 3,600 passes).
 Amended on 2026-12-24 (#2576): B is 12 × the due pulls that can be merged as they are plus 7.5 × those that cannot (`REBUILD_UNMERGEABLE_S` 480), plus one per recorded change.
 At most `CONCURRENT` 4 builds read at once, so at most 4 of their requests are in flight.
 

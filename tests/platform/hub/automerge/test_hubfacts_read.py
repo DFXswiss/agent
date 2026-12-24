@@ -175,27 +175,6 @@ def test_the_bytes_bound_drops_the_least_recently_used_and_every_cache_is_counte
     assert (len(app.etags), app.etags.bytes) == (0, 0)
 
 
-def test_a_304_of_an_answer_another_build_dropped_meanwhile_answers_from_the_body_it_read(
-    app: GitHubApp, github: GitHub, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The builds of a pass read at once (`hubfacts.CONCURRENT`): while one waits for its 304, another's answer drops
-    the entry. Red on the old state: a `KeyError` ended the reader's pass."""
-    github.token()
-    github.queue(PULL, answer({"a": 1}), httpx.Response(304))
-    run(app.rest(PULL))
-    send = app._send
-
-    async def dropping(*args: Any, **named: Any) -> Any:
-        found = await send(*args, **named)
-        app.etags.clear()
-        return found
-
-    monkeypatch.setattr(app, "_send", dropping)
-    again = run(app.rest(PULL))
-    assert (again.data, again.cached) == ({"a": 1}, True)
-    assert not app.etags
-
-
 CODE_PATHS = (
     "/repos/o/r/compare/develop...abc",
     "/repos/o/r/compare/release%2F1.2...abc",

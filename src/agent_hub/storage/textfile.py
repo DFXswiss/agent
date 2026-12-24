@@ -99,8 +99,6 @@ The alert rule `agent-hub-pulls-read-slow` fires while the p95 of a route of the
 for 10 minutes (ADR-1137 section 7; the histogram of `agent_hub.pulls.metrics`, cumulative in the hub process).
 The alert rule `agent-hub-pulls-read-failing` fires while the pull reader fails more than 5 times within 15 minutes, for
 15 minutes (ADR-1316 P5; the counter `agent_hub.pulls.metrics.READ_FAILURES`, cumulative in the hub process).
-The alert rule `agent-hub-pull-facts-late` fires while the oldest change of an open head waits more than 120 s for its
-facts of auto-merge, for 5 minutes (incident of 2026-12-24; the gauge of `agent_hub.pulls.metrics.FACTS`).
 
 The alert rules `agent-hub-request-over-budget`, `agent-hub-open-call-over-budget` and `agent-hub-statement-over-budget`
 fire per route, and per statement shape and owner of a request, while the longest of the last 15 minutes is above

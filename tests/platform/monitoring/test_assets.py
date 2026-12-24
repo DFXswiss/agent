@@ -184,7 +184,6 @@ SPEC_RULES = {
     "agent-hub-database-per-task": "30m",  # HOT-37
     "agent-hub-pulls-read-slow": "10m",  # ADR-1137 section 7: the p95 of a read route above 100 ms
     "agent-hub-pulls-read-failing": "15m",  # ADR-1316 P5: more than 5 failed reads of the pull reader in 15 minutes
-    "agent-hub-pull-facts-late": "5m",  # incident of 2026-12-24: a changed head without its facts of auto-merge
     "agent-hub-database-growth": "60m",  # task 01a2699c: a day's growth above the runbook's expected rate
     "agent-hub-data-volume-warning": "10m",  # ADR-111 addendum 2026-12-07
     "agent-hub-data-volume-critical": "5m",  # ADR-111 addendum 2026-12-07
