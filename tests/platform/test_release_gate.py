@@ -33,7 +33,7 @@ import pytest
 import yaml
 
 from tests.platform import dispatch_status
-from tests.platform.test_heavy_results_check import ROWS, B, Repository
+from tests.platform.test_heavy_results_check import GROUP, ROWS, Repository
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github" / "workflows"
@@ -337,11 +337,11 @@ VALID_UNTIL = in_hours(40)
 def heavy_passed(hours: float | None = None) -> dict[str, Any]:
     """The heavy results check passed; its oldest run gets too old in `hours` (default: at `VALID_UNTIL`)."""
     valid_until = VALID_UNTIL if hours is None else in_hours(hours)
-    message = f"All 5 heavy tests passed within 72 h; valid until {valid_until}"
+    message = f"All 5 heavy test runs passed within 72 h; valid until {valid_until}"
     return {"code": 0, "verdict": {"verdict": "passed", "message": message}}
 
 
-def heavy_failed(message: str = "Heavy tests: 1 failed: test_one") -> dict[str, Any]:
+def heavy_failed(message: str = "Heavy test runs: 1 failed: unit/one") -> dict[str, Any]:
     return {"code": 1, "verdict": {"verdict": "failed", "message": message}}
 
 
@@ -360,7 +360,7 @@ def staging_pull(**changes: Any) -> dict[str, Any]:
 
 def staging_status(state: str = "success", hours: float | None = 40, **changes: str) -> dict[str, str]:
     """The status `heavy results check` on the head of the release pull request develop -> staging."""
-    text = "Heavy tests: 1 failed: test_one" if hours is None else heavy_passed(hours)["verdict"]["message"]
+    text = "Heavy test runs: 1 failed: unit/one" if hours is None else heavy_passed(hours)["verdict"]["message"]
     return {"sha": OTHER, "context": STAGING_CONTEXT, "state": state, "description": text, "target_url": "x", **changes}
 
 
@@ -793,9 +793,9 @@ client (`npm ci` and
 
 
 def test_a_release_requires_every_job_of_the_web_suite_that_holds_the_moved_static_checks() -> None:
-    """Each job of platform-web.yml has a required row in the result file (`jobs` of the definition), runs the moved
-    checks and is called by an ordered run (`heavy-results.yml`), so every check that left the automatic push run of
-    `static` passed on develop within 72 hours before a release (ADR-1998, ADR-2559)."""
+    """Each job of platform-web.yml has a required row in the result file (a run of the definition with a `job`),
+    runs the moved checks and is called by an ordered run (`heavy-results.yml`), so every check that left the automatic
+    push run of `static` passed on develop within 72 hours before a release (ADR-1998, ADR-2559)."""
     workflow = yaml.safe_load((WORKFLOWS / "platform-web.yml").read_text(encoding="utf-8"))
     jobs = {job.get("name", key): job for key, job in workflow["jobs"].items()}
     key_of = {job.get("name", key): key for key, job in workflow["jobs"].items()}
@@ -837,11 +837,13 @@ def test_a_release_requires_every_job_of_the_web_suite_that_holds_the_moved_stat
 
 
 def required_jobs(workflow: str) -> list[str]:
-    """The jobs of a heavy suite with a row of their own in the result file."""
+    """The jobs of a heavy suite that are a run of their own, so each has a row in the result file."""
     definition = json.loads((ROOT / "tests" / "platform" / "heavy-suites.json").read_text(encoding="utf-8"))
-    [suite] = [suite for suite in definition["suites"] if suite["workflow"] == workflow]
-    jobs: list[str] = suite["jobs"]
-    return jobs
+    [suite] = [suite["name"] for suite in definition["suites"] if suite["workflow"] == workflow]
+    used = {run["kind"] for run in definition["runs"]}
+    return [
+        kind["job"] for kind in definition["kinds"] if kind["suite"] == suite and kind["job"] and kind["name"] in used
+    ]
 
 
 def _launcher_steps(job: dict[str, Any]) -> list[dict[str, Any]]:
@@ -1049,7 +1051,7 @@ EVENTS_OF_THE_GATE = ["pull_request", "issue_comment", "workflow_run", "schedule
 def test_red_results_hold_the_gate_and_start_nothing(tmp_path: Path, event: str) -> None:
     """ADR-2559: the gate starts no heavy suite, on no event and not as a fallback; it reads the results at the head,
     and without fresh passes the merge stays held. No request besides its own statuses is sent."""
-    text = "Heavy tests: 3 too old, 1 not in the file: test_one"
+    text = "Heavy test runs: 3 too old, 1 not in the file: unit/one"
     choices: tuple[list[dict[str, Any]] | None, ...] = (None, [])
     for pulls in choices:
         run = run_release_gate(
@@ -1107,7 +1109,7 @@ def test_a_check_that_breaks_never_passes(tmp_path: Path, heavy: dict[str, Any])
     [
         {**heavy_passed(), "code": 1},
         {"code": 0, "verdict": heavy_failed()["verdict"]},
-        {"code": 0, "verdict": {"verdict": "passed", "message": "All 5 heavy tests passed within 72 h"}},
+        {"code": 0, "verdict": {"verdict": "passed", "message": "All 5 heavy test runs passed within 72 h"}},
         {"code": 0, "verdict": {"verdict": "passed", "message": "All passed; valid until 2026-02-30T09:00:00Z"}},
         heavy_passed(-0.01),
         heavy_passed(-1),
@@ -1122,7 +1124,7 @@ def test_a_green_gate_turns_red_once_the_results_are_too_old(tmp_path: Path) -> 
     """The next judgement of the same head, here the schedule's, replaces the older `success`."""
     first = run_release_gate(tmp_path, heavy=heavy_passed(0.1))
     assert first.final() == "success"
-    text = "Heavy tests: 5 too old: test_one"
+    text = "Heavy test runs: 5 too old: unit/one"
     later = run_release_gate(tmp_path / "later", heavy=heavy_failed(text), existing=_existing(first), event="schedule")
     assert later.final() == "failure"
     assert later.description() == f"{HEAVY}: {text}"
@@ -1167,15 +1169,15 @@ def test_the_report_of_red_results_is_in_the_summary(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("hours", "row", "state", "text"),
     [
-        (1, None, "success", "All 5 heavy tests passed within 72 h"),
-        (1, "1.000,4,fail", "failure", "1 failed: test_two"),
-        (1, "", "failure", "1 without a result: test_two"),
-        (72, "1.000,4,pass", "failure", "1 too old: test_two"),
-        (71.9, "1.000,4,pass", "success", "All 5 heavy tests passed within 72 h"),
-        (-1, "1.000,4,pass", "failure", "1 run in the future: test_two"),
-        (1, "missing", "failure", "1 not in the file: test_two"),
+        (1, None, "success", "All 5 heavy test runs passed within 72 h"),
+        (1, "1.000,4,fail", "failure", "1 failed: unit/group"),
+        (1, "0,0,,", "failure", "1 never ran: unit/group"),
+        (72, "1.000,4,pass", "failure", "1 too old: unit/group"),
+        (71.9, "1.000,4,pass", "success", "All 5 heavy test runs passed within 72 h"),
+        (-1, "1.000,4,pass", "failure", "1 run in the future: unit/group"),
+        (1, "missing", "failure", "1 not in the file: unit/group"),
     ],
-    ids=["fresh", "failed", "skipped", "72-hours", "just-below-72-hours", "future", "missing"],
+    ids=["fresh", "failed", "never-ran", "72-hours", "just-below-72-hours", "future", "missing"],
 )
 def test_the_gate_with_the_real_check_on_a_real_commit(
     tmp_path: Path, hours: float, row: str | None, state: str, text: str
@@ -1184,11 +1186,11 @@ def test_the_gate_with_the_real_check_on_a_real_commit(
     source = Repository(tmp_path / "DFXswiss" / "agent.git", tmp_path)
     run_at = f"{datetime.now(UTC) - timedelta(hours=hours):%Y-%m-%dT%H:%M:%SZ}"
     fresh = in_hours(-1)
-    source.rows = {name: f"{fresh},1.000,4,pass" if run != ",,," else run for name, run in ROWS.items()}
+    source.rows = dict.fromkeys(ROWS, f"{fresh},1.000,4,pass")
     if row == "missing":
-        del source.rows[B]
+        del source.rows[GROUP]
     elif row is not None:
-        source.rows[B] = f"{run_at},{row or '1.000,4,'}"
+        source.rows[GROUP] = row if row == "0,0,," else f"{run_at},{row}"
     head = source.commit()
     runs, jobs = green_runs(head)
     run = run_release_gate(

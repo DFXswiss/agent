@@ -146,9 +146,9 @@ CONTROL_PINS = {
 runner or job fails until the owner's rule covers it and the pin is updated here."""
 CONTROL_SCRIPTS = {
     "scripts/release-ancestry.sh": "4c4beee89914e9cf149ad5b603d83dfab8402876c178db0bc32a364779b54d6c",
-    "scripts/heavy_results_check.py": "9c3e24728ba9d67b9a14df2b2b282f92541eaf6d7d0f51dd05a2428b9a70db21",
-    "scripts/heavy_tests.py": "b85a0b100343e6f1986469298954067f7d10b193fc95a351cc451409d7a7f5b4",
-    "scripts/last_test_results.py": "f29fbf130c6c6f869c495ab52f2505f6f3eb84c421c701e82a5dec277a6d6328",
+    "scripts/heavy_results_check.py": "2555b83475f96a520792fe423afc1a531d7c35ace78d12fec69deb145f19e933",
+    "scripts/heavy_tests.py": "b46d9f86de5eae9be6753b619e102c5fc720f0b4ee1f8665c0ab7bb3138a7038",
+    "scripts/last_test_results.py": "3c3060d1871519168d72b9b6e775d271acbd1adf5ce9e0bdb6526bae292e1912",
 }
 """SHA-256 of every repository script a control job runs, and of every script such a script names (Review 2 of #895):
 the pin of `CONTROL_PINS` covers the workflow file, not the script a control job runs from the pull request's head, so

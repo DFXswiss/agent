@@ -564,7 +564,7 @@ For these tests:
 ### The coverage floor
 
 CI measures line and branch coverage of `src/agent_cli` with `coverage` on every manual run of `.github/workflows/test.yml` (ADR-863: the suite runs only on an explicit manual start; settings under `[tool.coverage]` in `pyproject.toml`).
-The workflow `heavy-results.yml`, which a person starts, also runs it with the same coverage gate, and the release into `main` needs its result ([ADR-2559](docs/platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
+The workflow `heavy-results.yml`, which a person starts, also runs it with the same coverage gate.
 A pull request never has the suite run for its coverage: what it runs says [`images/harness/RULES.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures), and the next manual run of the suite judges the floor.
 Runs of the same code have measured totals 0.01 apart (86.18 and 86.19), so the floor keeps a margin of 0.1: the floor value of a measured total is that total minus 0.1, rounded down to one decimal.
 `fail_under` holds that floor value.
@@ -709,27 +709,18 @@ The runbook `docs/platform/runbooks/ci-controller.md` describes it.
   - Start by hand: `gh workflow run platform-hub-volume.yml -f ref=<branch, tag or commit>` (Actions -> platform-hub-volume -> Run workflow)
   - What sets it apart: It posts no commit status; its results are required like those of every other suite.
 
-[`tests/platform/heavy-suites.json`](tests/platform/heavy-suites.json) is the one definition of these suites.
-It says which rows of `docs/platform/test-results.csv` belong to which suite, how the tests are found in the source, and which tests no suite can run, each with its reason.
-It also names the jobs whose result no test holds, such as the web build and the coverage gates; each has a row `job::<suite>/<job>` of its own.
-`tests/platform/test_heavy_results_check.py` fails when this list, the workflows, `.agent/ci.json` or another test names other suites.
-It also fails when the workflow of a suite is missing in the hub's list of workflows started by hand (`src/agent_hub/prflow/triggers.py`); that list names other workflows as well.
-`python3 -I scripts/heavy_results_check.py` reads the result file and says which heavy tests have no fresh pass and what to do.
-It starts no test.
-
-#### The two lists and their checks
-
-What a pull request tests and measures, and what the release into `main` needs, says [`images/harness/RULES.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures) alone; [ADR-2559](docs/platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md) records the decision.
+Which heavy tests a pull request or a release needs, how they run and where their results go says ["What a pull request tests and measures"](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures) alone.
 What exists only here:
 
-- The lists are `docs/platform/test-results.csv` (heavy tests) and `docs/platform/measurements/response-times.csv` (endpoints of the hub).
-- `python3 -I scripts/heavy_results_check.py` names the heavy tests that are due, and `scripts/last_test_results.py` enters rows from the reports of a run; a row `job::` it takes only from the complete list of jobs of a run of `heavy-results`.
-- For `staging` -> `main` the release gate judges the heavy tests as its item `heavy results`; it does not judge the response times yet, and no light check compares the rows with what a pull request touches yet.
+- [`tests/platform/heavy-suites.json`](tests/platform/heavy-suites.json) defines the suites and the heavy test runs, `docs/platform/test-results.csv` holds one row per run ([ADR-2663](docs/platform/adr/2663-one-row-per-heavy-test-run.md)).
+- `python3 -I scripts/heavy_results_check.py` names the runs that are due; `python3 scripts/heavy_tests.py` names all runs, and with the name of one it prints the commands that start it.
+- `scripts/last_test_results.py` enters the reports of real runs; three runs are a job of `platform-web`, and their rows come only from the list of jobs of a run of `heavy-results`.
+- `gh workflow run heavy-results.yml`, started by a person, runs all heavy suites on the newest commit of develop, or with `-f commit=<full SHA>` on that one, and opens a draft pull request with their rows.
+- The release gate reads the rows for `staging` -> `main` as its item `heavy results`; it does not judge the response times yet.
 - `gh workflow run platform-heavy-results-check.yml`, started by a person on develop, posts the status `heavy results check` on the head of `develop` -> `staging`; it informs and is required nowhere.
-- `gh workflow run heavy-results.yml`, started by a person, runs all heavy suites on the newest commit of develop, or with `-f commit=<full SHA>` on that commit of develop, and opens one draft pull request with their rows; no command runs only the due tests yet.
-  At most 12 hosted jobs of one run go at the same time, which `tests/platform/test_results_workflow.py` computes from the workflow files; one suite started alone takes up to 11 (`platform-runner`, `platform-web-e2e`), 5 (`test`), 3 (`platform-web`), 2 (`platform-guest-linux`) or 1 (`platform-hub-volume`).
-- A green status can outlive its limit between two judgements ([ADR-2559](docs/platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md) point 14), so whoever merges compares its time with the clock; a dispatch of the release gate on `main` judges at once.
-- The row of a removed test goes with `scripts/last_test_results.py --prune`; a test no suite can run stands under `skipped` in `tests/platform/heavy-suites.json` with its reason.
+- A green status can outlive its limit between two judgements ([ADR-2559](docs/platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md) point 14), so whoever merges compares its time with the clock.
+- A new test file belongs to the run whose path fits it best, and the light checks fail when none does; a test no suite can run stands under `skipped` with its reason.
+- `tests/platform/test_heavy_results_check.py` fails when this list, the workflows, `.agent/ci.json` or another test names other suites, or when the workflow of a suite is missing in the hub's list of workflows started by hand (`src/agent_hub/prflow/triggers.py`).
 
 ### Default CI budget
 
@@ -942,6 +933,8 @@ A pull request that changes any other file must not claim `none — docs only`.
 Details go in `<details>`.
 
 The language of the title, the details and every other text of a pull request follows the one language rule of this file ("Public repository" at the top); the `DE:` block above is one of its named exceptions.
+
+The pull request of `heavy-results.yml` has no session and carries the first eight characters of the tested commit in the place of the session id; every other rule of this section holds for it.
 
 Exempt: the release pull requests of the release automation (`develop` -> `staging` and `staging` -> `main`, from this repository's own branch, opened by the release bot).
 

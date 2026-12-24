@@ -6,6 +6,7 @@ It amends [ADR-863](863-heavy-suites-only-by-manual-start.md), [ADR-889](889-one
 It amends [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md) and [ADR-1998](1998-only-light-checks-run-automatically-on-a-push.md): the checks no push runs reach a release through the results of the heavy tests.
 It amends [ADR-1929](1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md): `DFXswiss/agent` never gets the controller entry that starts heavy checks by itself.
 It amends [ADR-2111](2111-dispatched-runs-report-a-commit-status.md): the release suites and their statuses on the release pull request are gone, and a dispatched run posts the status `heavy results check`.
+Its points 4 to 9 are amended by [ADR-2663](2663-one-row-per-heavy-test-run.md): the result file holds one row per heavy test run, no longer one per test.
 Changed by the [amendment of 2026-12-24](#amendment-of-2026-12-24-the-working-rule-stands-in-one-place): the working rule stands in [`images/harness/RULES.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures) alone, and the sentences of this decision that restated or contradicted it are replaced.
 
 - [KONZEPT](../KONZEPT.md): [E-54](../KONZEPT.md#e-54), [E-59](../KONZEPT.md#e-59)
@@ -40,24 +41,29 @@ Changed by the [amendment of 2026-12-24](#amendment-of-2026-12-24-the-working-ru
 
 3. `tests/platform/heavy-suites.json` is the one definition of the heavy suites; every other list is compared with it by a test.
 4. `docs/platform/test-results.csv` holds one row per test function, and one row `job::<suite>/<job>` per required job whose result no test holds, such as the web build and the coverage gates.
+   Changed by [ADR-2663](2663-one-row-per-heavy-test-run.md): one row per heavy test run, and no row for the coverage gates of the pytest and browser suites.
 5. A heavy test in the source without a row fails the check, and so does a row without a test in the source.
    So a new, renamed or removed test never passes unseen.
+   Changed by [ADR-2663](2663-one-row-per-heavy-test-run.md): the same holds for a run without a row, a row without a run and a test in no run.
 6. A test no suite can run is listed in the definition with its reason, and the report of the check shows it every time.
    Every other skipped test counts as not passed.
    A test that no heavy suite runs is listed there under `outside` with its reason, and the report names it too.
-   Its row needs no fresh pass: it counts only when it failed, when its result has another form or when the source does not hold its test any more.
+   Changed by [ADR-2663](2663-one-row-per-heavy-test-run.md): such a test has no row.
 7. Results enter the file only through `scripts/last_test_results.py`, from the reports of a real run.
    An ordered run of all suites writes the rows of every suite anew: a test without a report is entered without a result, never with an older pass.
    Its result pull request changes only that file and names the tested commit and the run; a person merges it.
+   Changed by [ADR-2663](2663-one-row-per-heavy-test-run.md): a run with a failed test is entered as failed, and one without the report of each of its tests without a result.
 8. Results may also be handed in piece by piece (owner's decision), through the same script, which merges them row by row, the newer run first.
    What the script takes today: the reports of pytest, Vitest, Playwright and Go, for a test with cases together with the list of its cases.
    A row `job::` it takes only from the complete list of jobs of one run of `heavy-results`; single job rows need a change of the script, which is later work.
+   Changed by [ADR-2663](2663-one-row-per-heavy-test-run.md): the script takes no report of Go, and a new test in an existing run needs no row of its own.
 
 ### The heavy results check
 
 9. `scripts/heavy_results_check.py` reads the result file and the source of the tests at the exact head of the release pull request.
    It ends 0 (passed), 1 (not passed) or 2 (not judged), and only 0 is green.
    It fails on a heavy test that failed, is missing, was skipped, lies in the future, or whose last run is 72 hours old or older at the moment of judging.
+   Changed by [ADR-2663](2663-one-row-per-heavy-test-run.md): it judges the heavy test runs in place of the single tests.
 10. The limit is exactly 72 hours, for the moment of judging: every heavy test needs a pass whose run is younger than that (owner's decision).
     There is no reserve before it, neither in the check nor in the gate, and a definition that names one is refused.
     A green verdict names the time at which its oldest run gets 72 hours old; every judgement from then on is red.
@@ -169,5 +175,5 @@ Not built yet, each in a pull request of its own:
 
 - The release gate does not judge the response times.
 - No light check compares the rows with what a pull request touches, so until then the author and both reviews see to it.
-- No command runs only what is due: `scripts/heavy_results_check.py` names it, and `heavy-results.yml` runs all suites at once.
-- `scripts/last_test_results.py` takes a row `job::` only from the complete list of jobs of a run of `heavy-results`.
+- No command starts what is due: `scripts/heavy_results_check.py` names it, `scripts/heavy_tests.py` prints the commands of one run, and `heavy-results.yml` runs all suites at once.
+- The rows of the three runs that are a job of `platform-web` come only from the list of jobs of a run of `heavy-results`.

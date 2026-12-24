@@ -347,7 +347,7 @@ WORKFLOWS: dict[str, dict[str, str]] = {
     "ci-cancel-test.yml": {**OFF, "digest": "95cb2e89e49a3c80"},
     "ci-cancel.yml": {**OFF, "digest": "80147968f4a4355d"},
     # every heavy suite on one commit of develop, by hand only
-    "heavy-results.yml": {**OFF, "digest": "c1e7b9ac5a7266b5"},
+    "heavy-results.yml": {**OFF, "digest": "b8ca6e803e720cff"},
     "platform-guest-linux.yml": {**SUITE, "digest": "b6118241afadf437"},
     # the heavy results check of the release pull request develop -> staging: by hand only (ADR-2559)
     "platform-heavy-results-check.yml": {**OFF, "digest": "ebae5afee27fc93c"},
