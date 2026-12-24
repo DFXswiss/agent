@@ -21,7 +21,9 @@
   with `cpu_job_busy_ratio` (the busy share of its job limit, vCPUs - 1). `purpose` (`work`, `test_run`, `ci`, by
   the VM's scope) only while the hub takes it (`report_vm_purpose`, ADR-1836 section 4); then every work VM but a
   login VM whose deletion the runner confirmed since the previous round gets one more sample of state `deleted` with
-  its sizes only (`agent_runner.metrics.workvm._ended`, task 01a297b9).
+  its sizes only (`agent_runner.metrics.workvm._ended`, task 01a297b9). `assignment` (role, image, whether a job runs,
+  the CI check of a CI VM; `metrics.workvm.assignment_of`) only while the hub takes it (`report_vm_assignment`,
+  contracts/changes/FLEET-ASSIGNMENT.md).
 - session: cgroup CPU delta, `memory.current` / `memory.max`, workspace bytes (no limit), model response / request
   bytes as received / sent, seconds since created; `reachable` = the guest reported it; `state` = the session state.
 
@@ -238,6 +240,7 @@ def samples_of(snapshot: Snapshot, device_id: str, sessions: Iterable[SessionEnt
                 disk_host_probe=entry.disk_host_probe,
                 **entry.disk.fields(),
                 **({} if entry.purpose is None else {"purpose": entry.purpose}),
+                **({} if entry.assignment is None else {"assignment": entry.assignment}),
             )
         )
     found.extend(_session(entry, ts) for entry in sessions)

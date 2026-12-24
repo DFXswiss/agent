@@ -29,10 +29,11 @@ from uuid import UUID
 
 import psycopg
 import pytest
+from psycopg.types.json import Jsonb
 
 from agent_hub.crypto.ids import uuid7
 from agent_hub.evaluation import decide
-from agent_hub.mergepolicy import engine
+from agent_hub.mergepolicy import engine, tree
 from tests.platform.hub.conftest import FixedClock, HubDatabase
 from tests.platform.hub.quiet import quiet
 
@@ -45,6 +46,15 @@ CLOSED = 20_000
 ENDED_LIVE = 2_000
 """Closed pull requests whose decision is still live: more than the job ends in all timed calls together."""
 ORG = UUID("01930000-0000-7000-8000-000000000002")
+RULES = Jsonb(
+    {
+        "head": "a" * 40,
+        "stage": tree.FEATURE,
+        "authorization": "person_order",
+        "rules": [[code, "fail", "missing"] for code in (*tree.FEATURE_RULES, "not_eligible")],
+    }
+)
+"""The outcome of every rule of a feature branch, as a decision keeps them (`tree.stored`)."""
 
 
 def _seed(owner: psycopg.Connection[Any], clock: FixedClock) -> UUID:
@@ -169,9 +179,9 @@ def _writes(
             with writer.transaction():
                 params = (repo, number, ORG, found[2], None, next(verdicts), ["facts"], engine.VERSION, at, found[7])
                 if read is None:
-                    written.append(writer.execute(decide._WRITE, (*params, changed)).rowcount)
+                    written.append(writer.execute(decide._WRITE, (*params, changed, RULES)).rowcount)
                 else:
-                    guarded = (*params, changed, read, repo_read)
+                    guarded = (*params, changed, read, repo_read, RULES)
                     written.append(writer.execute(decide._WRITE_GUARDED, guarded).rowcount)
 
         return write

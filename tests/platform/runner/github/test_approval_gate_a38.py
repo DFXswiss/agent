@@ -461,8 +461,9 @@ def test_the_shipped_policy_judges_a38_inline_for_this_repository_without_the_gu
     assert SHIPPED.a38_for(REPO) == (True, True)  # phase 3: the gate judges A38 alone
     assert REPO in SHIPPED.a38_guard_removed
     assert SHIPPED.rule == PHASE_3.rule
-    # the six adopters whose guard the owner retired on 2026-12-18 are in phase 3 as well; any other stays on the guard
+    # the adopters whose guard workflows are retired are in phase 3 as well; any other stays on the guard
     assert SHIPPED.a38_for("DFXswiss/app") == (True, True)
+    assert SHIPPED.a38_for("DFXswiss/agent-core") == (True, True)
     assert SHIPPED.a38_for("DFXswiss/other") == (False, False)
 
 

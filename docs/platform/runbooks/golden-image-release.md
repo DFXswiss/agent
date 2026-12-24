@@ -51,6 +51,53 @@ build by hand on a platform device makes that device's record wrong: remove the 
    host of the legacy path without it (its login browser exists: `claude=installed_<V>`); only a stripped host stays
    without (`claude=absent`).
 
+## Images built once by the hub's order (ADR-2020 D-2020-8, ML-05)
+
+The build on every device above is today's state, which [ADR-2020](../adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) D-2020-8 removes.
+The target: the hub orders one build per kind and commit, a build VM on any eligible runner device builds it, a central executor keeps it, and every device fetches it by its address and SHA-256, so a new pinned program needs a new image and no update of the devices.
+Part 1 (the hub's side, switch `central_images` in `src/agent_hub/features.json`) is built; part 2 (the build VM's command, the executor's image store on its archive channel and the runner's fetch by digest) is not, so nothing below changes a device yet.
+
+Release order of part 1, the hub alone:
+
+1. Deploy the hub; the migration `20261223114500_vm_images` adds three empty tables - `hub.vm_image_build`, `hub.vm_image` and `hub.vm_image_executor` - and the indexes `launcher_order_image_delete` and `launcher_order_image_start` on `hub.launcher_order`.
+   `hub.vm_image_executor` is a projection the job `images.loop` writes.
+   In each pass the job verifies the central executors that keep images (a valid central certificate by the verified platform log, the feature `central.images`), records at most 32 of them with the time of that verification and drops the rest.
+   Every request reads only that record, the executors verified within the last 90 seconds, so no request verifies a certificate or the platform log itself.
+   Check: `agent-hub platform images --key-file <root key> --hub <hub>` answers `no image and no build` once the switch is on, and `404` while it is off.
+   Way back: the previous hub; it never names the three tables, the two indexes serve no statement of it, and its occupancy and disk reservations count no image build.
+2. With the switch on, `agent_hub.scheduler.occupancy.counts` runs one statement more (`IMAGE_BUILDS`); with it off, none.
+   All twelve request paths that count the occupancy have their own timing scenes with the switch off and on, listed in `contracts/changes/ML-05.md` and `tests/platform/hub/images/occupancy_switch.py`.
+   The entries V2, V7, V17, V23, V25, V33, V42, V48, M54, M71 and M-PR2142 of `docs/platform/hub-call-inventory` name their scenes; `PUT /v1/tasks/{task}/placement` has no entry, and its scene asserts every call within 100 ms, as the other four new scenes do.
+   None of these scenes has run: the tests marked `timing` run only in the heavy suite platform-runner, which the owner decided is not started, so their values are not measured.
+   The jobs that count it are no calls, as ADR-1191 section 3 says.
+3. Switch `central_images` on in one environment (one line of `features.json`).
+   Check: the hub's log names no `images.loop` line while nothing is ordered.
+   Way back: the same line off.
+   While it is off the routes are absent, the job runs nothing and nothing is counted or placed; the rows stay.
+   Switched on again, the job's loss check reaches every live build in turn and ends or places again what went stale meanwhile.
+4. Order a build only after part 2 is released: `agent-hub platform image-build --key-file <root key> --hub <hub> --kind golden --commit <sha> --task <fixed task>`.
+   Until a device announces `vm.image_build` and an executor `central.images`, the build waits `waiting`, which `images` shows.
+   Prerequisite: a device that builds reports complete measured disk figures in its capacity (`disk_container_free_mib` with its growth, each volume's free space with its growth, and the time `disk_measured_s`).
+   The hub tells three cases apart (`ranked_device` in `agent_hub.centralbuilds.store`, `capacity.disk.judge`, `scheduler.diskroom.IMAGE_RESERVED_SQL`).
+   No measured disk figure at all (none, or only the legacy room `workvm_disk_room_mib`): the device takes no build.
+   When the job's pass places a build on no device and at least one device the placement would judge (online, `vm.image_build` announced, its class offers the build's size) is of this case, the hub logs `images.placement unmeasured build=<id> devices=<count>` once per pass.
+   `images` then shows the build as `waiting (unmeasured_disk)`, also in place of an earlier reason such as `executor_lost`, and the next pass without such a device clears that reason.
+   A build a device refused is the exception: it keeps `waiting (refused)`, and the same log line is written for it each pass.
+   Every device that refused the build stays out only within the central builds' hold of a refusal, each counted from its own refusal (`hub.vm_image_build.refused` and `refused_at`), which no later pass moves: another eligible device takes the build at once, and a refusing device takes it again once its hold ended, also when it is the only eligible device (`contracts/changes/ML-05.md`).
+   A device that holds an open grant of a start, or whose reported free RAM (`memory_free_mib`) does not cover the build VM beside everything the hub booked there, takes no build either; a runner that reports no free RAM takes none.
+   With the switch on, a placed build's RAM counts for every other admission of RAM on its device (work starts, placed runs, placed work VMs, moves, children) until a heartbeat after the build VM started.
+   Incomplete pairs (a volume's free space without its growth or the other way round, or the work volume's pair without the container's): the disk is judged `later`, so the device takes no build, but it is not counted as unmeasured.
+   The build then keeps the reason it waited with before (none for a new build, else for example `refused` or `executor_lost`), only `unmeasured_disk` is cleared, and the hub logs nothing about it.
+   Complete pairs without `disk_measured_s`: the device is judged by its figures less the hub's reservations, as a measured one, and takes a build when it has room.
+   A promise the placement made stays whole on its device while the build is live: a build whose VM has not started always, and a started one until a heartbeat with complete figures and a `disk_measured_s` at least 60 seconds after its start; in none of the three cases is it released.
+   In the first two cases that promise also blocks every other admission by disk on the device - no work start (it waits with the reason `disk`), placed work VM, placed run or session placement - until it reports complete figures again; in the third case they are admitted by its figures less the whole promise.
+   Recovery: repair the disk measurement of the runners that should build (`agent_runner.vm.diskfit` measures it), and the next pass of the job places the build.
+   An archive channel is usable only when it meets the four conditions of `agent_hub.images.store.usable_channel`, listed once in `contracts/changes/ML-05.md`: the form of an address, no query or fragment, a host to fetch from, and room for the complete address of an image.
+   An executor whose reported channel is not usable serves no images: the hub logs `images.address unusable executor=<id> channel_length=<n> bound=2048` once per change of the channel (what a change is: `contracts/changes/ML-05.md`), places no build with it and sends its live builds back to waiting (`executor_lost`); recovery: the executor reports a usable channel.
+   An executor that never reported a channel serves no images in the same way - no build is placed with it, its live builds go back to waiting with `executor_lost` - but the hub logs no warning for it; recovery: the executor reports its channel (its setting `ARCHIVE_URL`).
+   An executor of part 2 sends a `stored` report again after `503 unavailable` with `Retry-After` (the kind's publications were held).
+   A device of part 2 sends its `built` report of the same attempt again after `503 unavailable` with `Retry-After` (its launcher queue lock was held, or a delete of the image's digest was queued for it).
+
 ## The first golden with a boot key (ADR-538 step P3, part 1)
 
 The release that brings the guest change `ADR-538-P3-boot-key` changes `src/agent_guest/` and `images/provision/`,

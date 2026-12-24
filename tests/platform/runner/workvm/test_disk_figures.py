@@ -364,7 +364,7 @@ def link(answer: dict[str, Any]) -> service.HubLink:
 
 
 def test_the_hubs_impossible_ends_the_start_with_its_message() -> None:
-    message = "A work VM of 8 cores needs 120 GiB of disk, which no device this session may use can ever hold."
+    message = "A VM of 8 cores needs 120 GiB of disk, which no device this session may use can ever hold."
     with pytest.raises(OperationFailed) as caught:
         asyncio.run(link({"state": "impossible", "reason": "disk", "message": message}).start_request({}))
     assert (caught.value.code, caught.value.retryable, caught.value.message) == ("workvm_unavailable", False, message)
