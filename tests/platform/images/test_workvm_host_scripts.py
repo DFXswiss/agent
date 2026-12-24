@@ -10,6 +10,7 @@ import os
 import re
 import socket
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -41,6 +42,26 @@ def test_parses_is_executable_and_never_touches_the_main_ruleset(script: Path) -
 BUSY = "pfctl: DIOCGETRULE: Resource busy"
 
 
+def _cut_listing(pfctl: str, reads: int) -> str:
+    """A script that runs `cut_listing` of the rehearsal with `pfctl` as the body of a stand-in; `$1` is the log
+    directory, where `calls` keeps the arguments of every call."""
+    text = REHEARSAL.read_text(encoding="utf-8")
+    start = text.index("cut_listing() {")
+    function = text[start : text.index("\n}\n", start) + 3]
+    return f"""set -u
+log=$1
+turn=0
+report() {{ echo "$1 $2 $3"; }}
+pfctl() {{
+  echo "$*" >>"$log/calls"
+  case "$*" in *-sr*) ;; *) return 0 ;; esac
+{pfctl}
+}}
+{function}
+cut_listing {reads}
+"""
+
+
 @pytest.mark.parametrize(
     ("listed", "error", "result", "detail"),
     [
@@ -56,26 +77,15 @@ def test_rehearsal_checks_how_pfctl_reports_a_cut_listing(
 ) -> None:
     """`cut_listing` with a pfctl that cuts every second listing after `listed` rules, as a load does. The runner
     recognises a cut only by the error text: a short listing without it fails, and so does a run without any cut."""
-    text = REHEARSAL.read_text(encoding="utf-8")
-    start = text.index("cut_listing() {")
-    function = text[start : text.index("\n}\n", start) + 3]
-    script = f"""set -u
-log=$1
-turn=0
-report() {{ echo "$1 $2 $3"; }}
-pfctl() {{
-  echo "$*" >>"$log/calls"
-  case "$*" in *-sr*) ;; *) return 0 ;; esac
-  echo "No ALTQ support in kernel" >&2
+    script = _cut_listing(
+        f"""  echo "No ALTQ support in kernel" >&2
   if [ ! -e "$log/first" ]; then : >"$log/first"; cat "$log/cut-rules.txt"; return 0; fi
   turn=$((turn + 1))
   if [ $((turn % 2)) = 1 ]; then cat "$log/cut-rules.txt"; return 0; fi
   head -n {listed} "$log/cut-rules.txt"
-  [ -z "{error}" ] || echo "{error}" >&2
-}}
-{function}
-cut_listing 50
-"""
+  [ -z "{error}" ] || echo "{error}" >&2""",
+        reads=50,
+    )
     done = subprocess.run(
         ["/bin/sh", "-c", script, "rehearsal", str(tmp_path)], capture_output=True, text=True, timeout=60, check=False
     )
@@ -84,6 +94,40 @@ cut_listing 50
     calls = (tmp_path / "calls").read_text(encoding="utf-8").splitlines()
     assert all("-a agent-workvm-cut-probe " in call for call in calls)  # never the main ruleset nor a child of Apple's
     assert calls[-1] == "-q -a agent-workvm-cut-probe -F all"  # nothing is left behind, and no load comes after it
+
+
+def test_rehearsal_fails_when_the_scratch_anchor_was_not_loaded(tmp_path: Path) -> None:
+    done = subprocess.run(
+        ["/bin/sh", "-c", _cut_listing("  return 0", reads=50), "rehearsal", str(tmp_path)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert (done.returncode, done.stdout, done.stderr) == (0, "cut_listing fail scratch anchor not loaded\n", "")
+
+
+def test_the_loads_end_with_a_rehearsal_that_dies(tmp_path: Path) -> None:
+    """Nothing may keep loading pf rules on the device once the rehearsal is gone, also when it was killed."""
+    script = _cut_listing('  cat "$log/cut-rules.txt"', reads=1_000_000)
+    calls = tmp_path / "calls"
+    rehearsal = subprocess.Popen(["/bin/sh", "-c", script, "rehearsal", str(tmp_path)], stdout=subprocess.DEVNULL)
+    deadline = time.monotonic() + 30
+    try:
+        while not calls.exists() or calls.read_text(encoding="utf-8").count(" -f ") < 5:
+            assert time.monotonic() < deadline, "no loads"
+            time.sleep(0.01)
+        rehearsal.kill()
+        rehearsal.wait(timeout=30)
+        size = -1
+        while size != calls.stat().st_size:  # a running loop writes thousands of lines in this time
+            assert time.monotonic() < deadline, "the loads go on without the rehearsal"
+            size = calls.stat().st_size
+            time.sleep(0.5)
+    finally:
+        (tmp_path / "cut-stop").touch()  # ends the loop also when the test failed
+        rehearsal.kill()
+        rehearsal.wait(timeout=30)
 
 
 def test_rehearsal_provokes_the_cut_before_it_saves_the_anchors() -> None:

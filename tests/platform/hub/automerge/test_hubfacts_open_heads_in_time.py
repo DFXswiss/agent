@@ -1,0 +1,228 @@
+"""The replay of the late facts of 2026-12-24 (`hubfacts.build_due` through the reader's pass, a real PostgreSQL).
+
+Production 6b468e96 at 12:24 UTC: the facts of backend#7173 and #7174 were built 10:55, an hour before their change at
+11:52; those of agent#2561, #2567 and #2569 never. The reader built at most two pull requests of the first ranks and
+then five more per pass, one after another, and the five-minute rebuilds of the finished pull requests that merely
+aged came before every other change (`hubfacts._RANK`): with dozens of finished pull requests open, their rebuilds
+filled every pass, the first of them aged again before the last was built, and a head that changed - or had no facts
+yet - never got its turn.
+
+The replay: 41 finished pull requests whose facts aged, one open pull request never built and two whose head changed.
+GitHub is a stand-in (`build`), which takes `BUILD_S` of the hub's time; the reader's own reads of a pass take `READS_S`
+(the reconciliation and the queued reads, left out here). The time of each build follows from the order and the number
+of builds that read at once, as the pass ran them. Red on the old state: the changed heads were built after more than
+ten minutes (the bound is `hubfacts.LATE_S`, two minutes), the facts of the finished ones grew older than `MAX_AGE_S`
+while they waited, and one build read at a time."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import math
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from typing import Any, cast
+
+import pytest
+
+from agent_hub.automerge import hubfacts
+from agent_hub.pulls import metrics
+from tests.platform.hub.automerge import support
+from tests.platform.hub.automerge.test_hubfacts_lifecycle import HEAD, Scene, scene
+from tests.platform.hub.automerge.test_merge_inputs_lifecycle import FINISHED, _kept, _many, _row
+from tests.platform.hub.conftest import FIXED_NOW
+
+__all__ = ["scene"]
+
+BUILD_S = 20.0
+"""The hub's time of one build (the incident of 2026-12-22 measured about two builds a minute before the memo of
+`AppRead`; 20 seconds is the slower side of it since)."""
+READS_S = 30.0
+"""The reader's own reads of a pass between its two calls of `build_due`."""
+FINISHED_OPEN = 41
+"""The finished pull requests open beside the changed ones (the queue of 2026-12-24 that the hub could not merge)."""
+PASSES = 12
+LATE_S = 120
+"""The bound of the order of 2026-12-24: the facts of an open head at most two minutes after its last change
+(`hubfacts.LATE_S`)."""
+
+
+@dataclass
+class Replay:
+    """The stand-in build and the hub's time of each build of a pass (module docstring)."""
+
+    scene: Scene
+    phase: str = ""
+    started: dict[str, list[int]] = field(default_factory=lambda: {"urgent": [], "after": []})
+    flying: int = 0
+    most: dict[str, int] = field(default_factory=lambda: {"urgent": 0, "after": 0})
+    finished_at: dict[int, datetime] = field(default_factory=dict)
+    changes: dict[int, datetime] = field(default_factory=dict)
+    lags: dict[int, float] = field(default_factory=dict)
+    inject: tuple[int, int] | None = None
+    """(the pass, the number) of a change written while the builds after the reads run (`build`): in the first pass from
+    that one on that rebuilds anything."""
+    passes: int = 0
+    peak: int = 0
+    """The most builds that read at once in any pass."""
+    pass_start: datetime = FIXED_NOW
+    """The hub's time the current pass started (`run`)."""
+
+    async def build(self, _read: Any, _repo: str, number: int, **_named: Any) -> hubfacts.Built:
+        self.started[self.phase].append(number)
+        self.flying += 1
+        self.most[self.phase] = max(self.most[self.phase], self.flying)
+        self.peak = max(self.peak, self.flying)
+        if self.inject is not None and self.inject[0] <= self.passes and self.phase == "after":
+            injected, self.inject = self.inject[1], None
+            self.change(injected, self.start_of("after"))
+        for _ in range(3):  # the builds of a pass read at once, as far as `build_due` lets them
+            await asyncio.sleep(0)
+        self.flying -= 1
+        return hubfacts.Built(HEAD, "develop", {}, hubfacts.Checked(True))
+
+    def change(self, number: int, at: datetime) -> None:
+        """A change of the pull request's row at `at` (after its kept build's `source_read_at`)."""
+        self.scene.desk.execute(
+            "UPDATE hub.core_pull SET changed_at = %s WHERE repo_id = %s AND number = %s",
+            at,
+            str(self.scene.repo.id),
+            number,
+        )
+        self.changes[number] = at
+
+    def rounds(self, phase: str) -> int:
+        return math.ceil(len(self.started[phase]) / max(1, self.most[phase]))
+
+    def start_of(self, phase: str) -> datetime:
+        """The hub's time a phase of the current pass starts."""
+        start = self.pass_start
+        if phase == "after":
+            start += timedelta(seconds=self.rounds("urgent") * BUILD_S + READS_S)
+        return start
+
+    def run(self) -> None:
+        """One pass of the reader; afterwards the hub's clock stands at its end."""
+        self.pass_start = self.scene.desk.hub.clock()
+        self.started = {"urgent": [], "after": []}
+        self.most = {"urgent": 0, "after": 0}
+        self.scene.reader.loop.run_until_complete(self.scene.reader._pass(self.scene.context))
+        for phase in ("urgent", "after"):
+            begin = self.start_of(phase)
+            width = max(1, self.most[phase])
+            for index, number in enumerate(self.started[phase]):
+                done = begin + timedelta(seconds=(index // width + 1) * BUILD_S)
+                self.finished_at[number] = done
+                changed = self.changes.pop(number, None)
+                if changed is not None:
+                    self.lags[number] = (done - changed).total_seconds()
+        length = self.rounds("urgent") * BUILD_S + READS_S + self.rounds("after") * BUILD_S
+        self.scene.desk.hub.clock.advance(max(1.0, length))
+        self.passes += 1
+
+    def oldest_facts_s(self) -> float:
+        """The age of the oldest kept facts of an open pull request now."""
+        [(found,)] = self.scene.desk.rows(
+            "SELECT EXTRACT(EPOCH FROM %s - min(f.built_at)) FROM hub.core_pull_facts f",
+            self.scene.desk.hub.clock(),
+        )
+        return float(found)
+
+
+@pytest.fixture
+def replay(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> Replay:
+    """The pull requests of the replay (module docstring), the stand-in build and the phases of the pass."""
+    getattr(hubfacts, "_LOOKED", {}).clear()  # the measurement of what waits starts anew (`hubfacts.look`)
+    found = Replay(scene)
+    _many(scene, FINISHED_OPEN + 2)
+    # the hub's time after the seeded rows' times, so every change of the replay is later than them
+    [(seeded,)] = scene.desk.rows("SELECT max(GREATEST(read_at, changed_at)) FROM hub.core_pull")
+    ahead = (seeded - scene.desk.hub.clock()).total_seconds()
+    if ahead > 0:
+        scene.desk.hub.clock.advance(ahead + 60)
+    now = scene.desk.hub.clock()
+    finished = [support.NUMBER, *(support.NUMBER + n for n in range(1, FINISHED_OPEN))]
+    for number in finished:
+        _row(scene, number, **FINISHED)
+        _kept(scene, number, built=now - timedelta(minutes=6), changed=False)
+    never = support.NUMBER + FINISHED_OPEN  # agent#2561: open, no facts at all
+    found.change(never, now)
+    for number in (support.NUMBER + FINISHED_OPEN + 1, support.NUMBER + FINISHED_OPEN + 2):  # backend#7173, #7174
+        _row(scene, number, draft=False, ci="success", mergeable="clean")
+        _kept(scene, number, built=now - timedelta(minutes=1), changed=True)
+        found.change(number, now)
+    original = hubfacts.build_due
+
+    async def phased(context: Any, app: Any, org_of: Any, *, urgent: bool = False) -> int:
+        found.phase = "urgent" if urgent else "after"
+        return await original(context, app, org_of, urgent=urgent)
+
+    monkeypatch.setattr(hubfacts, "build_due", phased)
+    monkeypatch.setattr(hubfacts, "build", found.build)
+    return found
+
+
+def test_the_heads_that_changed_are_built_within_two_minutes_beside_many_finished_ones(replay: Replay) -> None:
+    """The changed heads and the head without facts are built in the first pass, before any rebuild of facts that merely
+    aged; a change written while the rebuilds run is the next build; and over twelve passes the rebuilds keep the facts
+    of every finished pull request within `MAX_AGE_S`, so its decision never lacks them."""
+    changed = sorted(replay.changes)
+    replay.inject = (3, support.NUMBER + 5)  # a review record of a finished head while the third pass rebuilds
+    oldest = 0.0
+    for _ in range(PASSES):
+        replay.run()
+        oldest = max(oldest, replay.oldest_facts_s())
+    late = {number: lag for number, lag in replay.lags.items() if lag > LATE_S}
+    assert late == {}, replay.lags
+    assert sorted(replay.lags) == sorted([*changed, support.NUMBER + 5]), replay.lags  # every change was built
+    assert oldest <= hubfacts.MAX_AGE_S, oldest
+    assert replay.peak == hubfacts.CONCURRENT
+    assert hubfacts.LATE_S == LATE_S
+
+
+def test_every_change_comes_before_every_rebuild_of_facts_that_merely_aged(replay: Replay) -> None:
+    """The order of one pass: the builds of the first call (`urgent`) are exactly the changes, the oldest build first;
+    the rebuilds come only after them, `CONCURRENT` at a time."""
+    changed = set(replay.changes)
+    replay.run()
+    assert set(replay.started["urgent"]) == changed
+    assert not changed & set(replay.started["after"])
+    assert len(replay.started["after"]) == hubfacts.PER_PASS
+    assert replay.most == {"urgent": min(len(changed), hubfacts.CONCURRENT), "after": hubfacts.CONCURRENT}
+
+
+def test_a_late_head_is_measured_and_named_as_an_error(replay: Replay, caplog: pytest.LogCaptureFixture) -> None:
+    """A head whose change waits longer than `LATE_S` (here: three minutes, the reader held meanwhile) is named in an
+    error of the reader's measurement (`look`), the gauges show how many wait and how long the oldest, and its build
+    counts as late."""
+    replay.scene.desk.hub.clock.advance(180)
+    before = _value(metrics.FACTS.lines(), metrics.FACTS_LATE)
+    with caplog.at_level(logging.ERROR, logger="agent_hub.automerge"):
+        replay.run()
+    lines = metrics.FACTS.lines()
+    assert _value(lines, metrics.FACTS_WAITING) == 3
+    assert _value(lines, metrics.FACTS_WAIT) == 180
+    assert _value(lines, metrics.FACTS_LATE) - before == 3
+    errors = [record.getMessage() for record in caplog.records if record.levelno == logging.ERROR]
+    assert errors[0].startswith("pulls.facts late: 3 open heads wait for their facts, the oldest change 180 s ago")
+    assert f"invented-org/invented-core#{support.NUMBER + FINISHED_OPEN} 180 s" in errors[0]
+    replay.run()  # built: nothing waits any more at the next measurement
+    replay.scene.desk.hub.clock.advance(hubfacts.WAITING_EVERY_S)
+    replay.run()
+    assert _value(metrics.FACTS.lines(), metrics.FACTS_WAITING) == 0
+
+
+def test_while_the_guard_is_slow_one_build_reads_at_a_time_and_only_changes_are_built(replay: Replay) -> None:
+    """Fewer than `SLOW_BELOW` points remain (the guard's reconciliation stretches to 300 seconds): the builds of a pass
+    are the changes alone, one after another; the rebuilds of facts that merely aged wait for the budget."""
+    guard = cast(Any, replay.scene.reader.app).guard
+    setattr(guard, "reconcile_seconds", lambda _at: 300)  # noqa: B010 - the stand-in's guard
+    changed = set(replay.changes)
+    replay.run()
+    assert set(replay.started["urgent"]) == changed
+    assert replay.started["after"] == []
+    assert replay.most["urgent"] == 1
+
+
+def _value(lines: list[str], name: str) -> float:
+    return float(next(line for line in lines if line.startswith(f"{name} ")).split()[1])

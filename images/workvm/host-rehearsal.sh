@@ -15,8 +15,8 @@
 #   --no-service-restart  skip the restart of the client's system service (step 6)
 #   --vm NAME             also run the continuous prober inside this running work VM of the rehearsal slot
 #
-# Steps: 1 save the state, and check how pfctl reports a listing cut off by a load (`cut_listing`); 2 arm the timer; 3 `workvm install --plan`, then `install` with one slot; 4 check (main
-# ruleset unchanged, client anchor still hooked, our anchor hooked before it, watcher state, `firewall check`,
+# Steps: 1 save the state, and check how pfctl reports a listing cut off by a load (`cut_listing`); 2 arm the timer;
+# 3 `workvm install --plan`, then `install` with one slot; 4 check (main ruleset unchanged, client anchor still hooked, our anchor hooked before it, watcher state, `firewall check`,
 # `egress-check.sh` for the slot); 5 disconnect and reconnect the client, checking fail-closed and recovery; 6 restart
 # the client's service and check again; 7 `workvm uninstall` and compare with the saved state. One line per check
 # `check=<name> result=pass|fail detail=...`; exit 0 only when every check passed. Environment: AGENT_RUNNER (default
@@ -117,8 +117,8 @@ wait_connected() { # seconds
 }
 slot_internet() { sudo -n -u "$account" curl -s -m 10 https://cloudflare.com/cdn-cgi/trace 2>/dev/null | sed -n 's/^ip=//p'; }
 main_rules() { pfctl -sr 2>/dev/null | grep -v '^anchor "com.cloudflare'; }
-# A load during `pfctl -sr` cuts the listing off. The runner reads such a listing again only when pfctl says so on
-# stderr (`firewall.py`); a short listing without that text would cost every work VM of the device. Here the cut is
+# A load during `pfctl -sr` cuts the listing off. Only pfctl's error on stderr tells such a listing from a wrong
+# filter, which costs every work VM of the device (DFXswiss/agent#2591). Here the cut is
 # provoked in a scratch anchor no ruleset refers to, so pf never evaluates its rules: one loop loads it, the other
 # lists it until 20 listings were cut. Every short listing must carry the text.
 cut_listing() { # number of listings at most
