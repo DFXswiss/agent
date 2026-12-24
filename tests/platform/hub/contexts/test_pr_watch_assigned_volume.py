@@ -25,6 +25,10 @@ tracing) runs each statement `EXECUTIONS` times on one connection with JIT on, a
 defaults (custom plans, then the generic one) and with `plan_cache_mode = force_generic_plan`: every single execution
 below 100 ms, and the plan neither compiled (no `JIT`) nor scanning `hub.pr_involvement`. It prints the plans with
 their buffers, of the statement of before too.
+
+`test_every_execution_of_the_auto_fix_read_stays_below_100_ms` holds auto-fix's read of the same page (#2497,
+`autofix.store._FIXING`: the orders of the page's watching tasks with their turns, one statement) to the bound on that
+seed with the orders and session turns of `FIXES`.
 """
 
 from __future__ import annotations
@@ -36,6 +40,7 @@ from uuid import UUID
 import psycopg
 import pytest
 
+from agent_hub.autofix import store as autofix_store
 from agent_hub.contexts import watch as hub_watch
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
@@ -206,6 +211,38 @@ def seeded(migrated_db: HubDatabase) -> tuple[list[UUID], UUID, UUID]:
     return wgs, found[0], found[1]
 
 
+FIXES = """
+INSERT INTO hub.session_transition (session_id, seq, state, reason, at, received_at)
+SELECT s.id, q, CASE WHEN q % 2 = 1 THEN 'working' ELSE 'idle' END, CASE WHEN q % 2 = 1 THEN 'platform_prompt' END,
+  timestamptz '2026-12-23 09:00' + make_interval(mins => q), timestamptz '2026-12-23 09:00' + make_interval(mins => q)
+FROM hub.session s, generate_series(1, 20) q;
+INSERT INTO hub.pr_fix (id, pull_id, org_id, task_id, head_sha, base_sha, base_ref, state, session_id, ordered_at,
+  handed_at, taken_at)
+SELECT md5('fix-' || n)::uuid, md5('cp-' || n)::uuid, md5('org')::uuid, md5('task-' || n)::uuid,
+  substr(md5('h' || n) || md5('h' || n), 1, 40), substr(md5('b') || md5('b'), 1, 40), 'develop', 'taken',
+  md5('s-' || n || '-2')::uuid, timestamptz '2026-12-23 08:00',
+  CASE WHEN n % 30 = 0 THEN timestamptz '2026-12-23 09:21' ELSE timestamptz '2026-12-23 09:05' END,
+  timestamptz '2026-12-23 09:06'
+FROM generate_series(0, 3999) n WHERE n % 15 = 0;
+INSERT INTO hub.pr_fix (id, pull_id, org_id, task_id, head_sha, base_sha, base_ref, state, session_id, ordered_at)
+SELECT md5('fix-o-' || n)::uuid, md5('cp-' || (n + 1))::uuid, md5('org')::uuid, md5('task-' || n)::uuid,
+  substr(md5('h' || n) || md5('h' || n), 1, 40), substr(md5('c') || md5('c'), 1, 40), 'develop', 'ordered',
+  md5('s-' || n || '-2')::uuid, timestamptz '2026-12-23 08:00'
+FROM generate_series(0, 3999) n WHERE n % 25 = 0;
+INSERT INTO hub.pr_fix (id, pull_id, org_id, task_id, head_sha, base_sha, base_ref, state, session_id, ordered_at,
+  handed_at, taken_at, settled_at)
+SELECT md5('fix-s-' || n)::uuid, md5('cp-' || (n + 2))::uuid, md5('org')::uuid, md5('task-' || (n % 4000))::uuid,
+  substr(md5('h' || n) || md5('h' || n), 1, 40), substr(md5('d' || n) || md5('d'), 1, 40), 'develop', 'taken',
+  md5('s-' || (n % 4000) || '-2')::uuid, timestamptz '2026-12-22 08:00', timestamptz '2026-12-22 08:01',
+  timestamptz '2026-12-22 08:02', timestamptz '2026-12-22 09:00'
+FROM generate_series(0, 1999) n
+"""
+"""The auto-fix orders on top of `SEED` (`autofix.store._FIXING`): 20 transitions per session (400,000 rows, a platform
+turn every other one); a taken order for every 15th task, its turn still running (handed after its session's last
+platform turn) for every 30th and ended but not settled for the others; an `ordered` one for every 25th; and 2,000
+settled orders the read never reads (`pr_fix_task_unsettled`)."""
+
+
 def _parameters(wgs: list[UUID], device: UUID, limit: int) -> dict[str, Any]:
     return {"wgs": wgs, "device": device, "max": limit}
 
@@ -266,4 +303,52 @@ def test_every_execution_of_the_assignment_stays_below_100_ms_without_jit(
                 label = f"{name}, plan_cache_mode = {mode}"
                 print(f"ms per execution, {label}:", [round(value, 1) for value in took])
                 over[label] = [round(value, 1) for value in took if value >= BOUND_MS]
+    assert not any(over.values()), over
+
+
+@pytest.fixture
+def fixed(migrated_db: HubDatabase, seeded: tuple[list[UUID], UUID, UUID]) -> tuple[list[UUID], UUID, UUID]:
+    """`FIXES` on `seeded`, as marked fixture setup, then its vacuum, analyze and checkpoint (`quiet`)."""
+    with statement_budget.fixture_setup("fixed"):
+        with migrated_db.admin(autocommit=False) as admin, admin.transaction():
+            admin.execute("SET LOCAL session_replication_role = replica")
+            for statement in FIXES.split(";"):
+                admin.execute(statement)
+    quiet(migrated_db, "hub.session_transition", "hub.pr_fix")
+    return seeded
+
+
+@pytest.mark.timing
+def test_every_execution_of_the_auto_fix_read_stays_below_100_ms(
+    migrated_db: HubDatabase, fixed: tuple[list[UUID], UUID, UUID]
+) -> None:
+    """The auto-fix read of every pr-watch read (`autofix.store._FIXING`, #2497) for the watching tasks of the measured
+    device's page of `ASSIGNED_MAX` links, with `FIXES` on the seed: one statement whatever the number of links and
+    orders, every single execution below 100 ms with the hub's defaults and with `force_generic_plan`, reading the orders
+    through `pr_fix_task_unsettled` and the turns through the transitions' primary key."""
+    wgs, measured, _other = fixed
+    with migrated_db.connect(migrated_db.writer_role, autocommit=True) as connection:
+        rows = connection.execute(
+            hub_watch._ASSIGNED_ENDS, _parameters(wgs, measured, hub_watch.ASSIGNED_MAX)
+        ).fetchall()
+        parameters = {**autofix_store._TURN_PARAMETERS, "tasks": sorted({row[4] for row in rows})}
+        connection.execute("SET jit = on")
+        plan = _plan(connection, autofix_store._FIXING, parameters)
+        print(f"\n_FIXING:\n{plan}")
+        assert "pr_fix_task_unsettled" in plan, plan
+        assert "Seq Scan on session_transition" not in plan, plan
+        over: dict[str, list[float]] = {}
+        for mode in ("auto", "force_generic_plan"):
+            connection.execute(f"SET plan_cache_mode = {mode}")
+            took: list[float] = []
+            for _ in range(EXECUTIONS):
+                started = time.perf_counter()
+                found = connection.execute(autofix_store._FIXING, parameters, prepare=True).fetchall()
+                took.append((time.perf_counter() - started) * 1000)
+            print(f"ms per execution, _FIXING, plan_cache_mode = {mode}:", [round(value, 1) for value in took])
+            over[mode] = [round(value, 1) for value in took if value >= BOUND_MS]
+    # the seed reaches every branch of the read: open orders, taken ones whose turn runs, and taken ones whose turn
+    # ended (not read), each for some of the page's tasks
+    open_or_running = {task for task, _pull in found}
+    assert open_or_running and open_or_running < set(parameters["tasks"]), len(open_or_running)
     assert not any(over.values()), over
