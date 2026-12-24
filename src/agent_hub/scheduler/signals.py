@@ -17,7 +17,8 @@ themselves, as the tasks routes do. Its subscriber `on_waiting` queues the workg
 per workgroup below, so a request and the signals of the same workgroup share one pending pass. `sessions.model_retry`
 (`owner_id`) is the signal of a credential write that left attempts of the owner's tasks beyond the ones it created
 itself (`sessions.model_retry.IN_REQUEST`) and marked (`hub.model_retry_due`): the worker creates them
-(`continue_later`, one pending entry per owner), then places them. Signals carry
+(`continue_later`, one pending entry per owner, at most `RETRY_BATCH` tasks per entry; the owner is signalled again
+while more remain), then places them. Signals carry
 identifiers only and no app context: like the reconcile hints of the device area, the subscribers read with the pool
 of a bound hub context (bound by the tasks routes and by the job `scheduler.reschedule`, `agent_hub.scheduler.jobs`)
 and send nothing before one is bound - the job's sweep places those sessions at its next run. A subscriber only queues

@@ -3,7 +3,10 @@
     ["owner_id", "uuid"],
     ["written_at", "timestamp with time zone"],
     ["done_at", "timestamp with time zone"],
-    ["writes", "bigint"]
+    ["writes", "bigint"],
+    ["after_at", "timestamp with time zone"],
+    ["after_id", "uuid"],
+    ["raised", "boolean"]
   ],
   "indexes": [
     "(owner_id) WHERE (done_at IS NULL)"
@@ -17,7 +20,8 @@
       "the open mark of a model credential write that left tasks of its owner for after its answer (ADR-2431, migration",
       "20261224160512_model_retry_due): one row per owner, overwritten by every such write and marked done by the",
       "scheduler's worker or the job scheduler.reschedule; writes counts the writes, so a write during their pass keeps",
-      "the row open"
+      "the row open; after_at and after_id are the (state_at, id) of the last task a pass of the row handled, the cursor",
+      "of its next bounded pass, and raised keeps the row open for a pass from the start; every such write resets them"
     ],
     "indexes": [
       "the open marks by owner, the job's bounded batch from its cursor (model_retry_due_open)"

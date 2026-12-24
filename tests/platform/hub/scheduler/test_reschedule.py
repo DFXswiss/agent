@@ -18,8 +18,13 @@ from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.scheduler.core import NoPlacement, Placement
 from agent_hub.sessions import model_retry, transitions
 from agent_hub.stream.publish import MemoryPublisher
+from tests.platform.hub.failover.test_keyless import EPOCH, _check, _wrap
+from tests.platform.hub.failover.test_outdated import _monitor_on
+from tests.platform.hub.failover.test_sweep import two
 from tests.platform.hub.orgs.support import World
 from tests.platform.hub.tasks.support import CAPACITY, Desk, hints
+
+__all__ = ["two"]
 
 
 def test_candidates_come_from_assignments_presence_capacity_and_vms(desk: Desk) -> None:
@@ -257,6 +262,62 @@ def test_registrations_are_discovered() -> None:
     names = [job.name for job in check_jobs(concat_sequences(JOBS))]
     assert "scheduler.reschedule" in names
     assert jobs.JOBS[0].interval_seconds == 15.0
+
+
+def _waiting_monitor(desk: Desk, epoch: int) -> tuple[str, str]:
+    """A monitor task whose main session waits for a device, with a published check sealed under `epoch`; both devices
+    online afterwards, the scene's device with the lower score."""
+    desk.offline(desk.scene.device)
+    desk.offline(desk.scene.other_device)
+    task, session = desk.started()
+    assert desk.session(session)["device_id"] is None
+    _monitor_on(desk, task, check_version=1)
+    _check(desk, task, session, epoch)
+    desk.online(desk.scene.device, load=(10, 20))
+    desk.online(desk.scene.other_device, load=(60, 20))
+    return task, session
+
+
+def _decided(desk: Desk, task: str) -> str:
+    """The device `load.decide` gives a new session of the task now."""
+    online = desk.hub.app.state.hub.config.device_online_seconds
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        decision = load.decide(
+            connection,
+            desk.wg,
+            desk.hub.clock(),
+            online,
+            owner=desk.scene.writer.id,
+            task=task,
+            model=load.task_model(connection, task),
+        )
+    assert isinstance(decision, Placement)
+    return decision.device_id
+
+
+def test_the_worker_places_a_monitor_only_where_its_check_s_epochs_are_held(two: Desk) -> None:
+    """Finding 2 of Review 1 at 30a48f7 (ADR-940 section 5, ADR-2431): the worker's placement of a waiting monitor
+    session (`reschedule._one`, `load.with_monitor_keys`) passes over the device without the wrap of its check's
+    epoch, although that device has the lower score and is `load.decide`'s choice without the rule, and places it on
+    the device that holds the epoch. While no device holds it, the worker places it where `load.decide` places a new
+    session of the task (the monitor never waits for a device that may never come)."""
+    low, high = two.scene.device, two.scene.other_device
+    context = two.hub.app.state.hub
+    scheduler_signals.bind(context)
+    task, session = _waiting_monitor(two, EPOCH)
+    assert _decided(two, task) == low.id  # nobody holds the epoch: the lower score
+    _wrap(two, high)
+    assert _decided(two, task) == high.id
+    scheduler_signals.on_workgroup(UUID(two.wg))
+    scheduler_signals.wait()
+    assert two.session(session)["device_id"] == high.id
+    # a monitor whose check's epoch no device holds: where `load.decide` places a new session of it
+    other_task, other = _waiting_monitor(two, EPOCH + 1)
+    expected = _decided(two, other_task)
+    scheduler_signals.on_workgroup(UUID(two.wg))
+    scheduler_signals.wait()
+    assert two.session(other)["device_id"] == expected
+    assert two.task(other_task)["state"] == "starting"
 
 
 def test_placements_are_booked_on_the_candidates(desk: Desk) -> None:

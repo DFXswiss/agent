@@ -15,7 +15,11 @@
 --   `done_at` is NULL. A write that left nothing marks an open row done in its own transaction (it continued every task
 --   the row named). The worker and the job mark a row done only when every task was continued or refused by the rules
 --   and `writes` is still the one they read, so a write during their pass keeps it open. Never deleted (KONZEPT E-66);
---   no grant holds DELETE.
+--   no grant holds DELETE. A pass continues at most `model_retry.RETRY_BATCH` tasks: `after_at` and `after_id` are the
+--   `(state_at, id)` of the last task the pass of this row handled (the start, `-infinity` and the zero UUID, until
+--   then), so the next pass - the worker's next entry for the owner, or the job - reads the tasks after it, also when
+--   the rules refused every task before it; `raised` says a pass of this row passed over a task whose attempt raised, so
+--   the row stays open and its next pass begins at the start again. Every write that leaves tasks resets all three.
 -- - `model_retry_due_open`: the open rows by owner, the job's bounded batch from its cursor; done rows are not in it,
 --   so the job's read does not grow with the history.
 --
@@ -25,7 +29,10 @@ CREATE TABLE hub.model_retry_due (
   owner_id    uuid        PRIMARY KEY,
   written_at  timestamptz NOT NULL,
   done_at     timestamptz,
-  writes      bigint      NOT NULL DEFAULT 0 CHECK (writes >= 0)
+  writes      bigint      NOT NULL DEFAULT 0 CHECK (writes >= 0),
+  after_at    timestamptz NOT NULL DEFAULT '-infinity',
+  after_id    uuid        NOT NULL DEFAULT '00000000-0000-0000-0000-000000000000',
+  raised      boolean     NOT NULL DEFAULT false
 );
 
 CREATE INDEX model_retry_due_open ON hub.model_retry_due (owner_id) WHERE done_at IS NULL;

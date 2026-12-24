@@ -19,14 +19,15 @@ by itself; nobody repeats the instruction.
   failed tasks. When a further task waits, it marks the write in its own transaction (`hub.model_retry_due`, hub
   migration `20261224160512_model_retry_due`: the owner, the write's time) and signals `core.RETRY_SIGNAL`; the
   worker creates the rest right after the answer (`continue_later`, one task per transaction, the same rules; a task
-  whose attempt fails is logged and passed over). A write that leaves nothing marks an open row of the owner done.
+  whose attempt fails is logged and passed over), at most `RETRY_BATCH` tasks per pass from the mark's cursor and the
+  owner queued again while more remain. A write that leaves nothing marks an open row of the owner done.
 - `catch_up(context)`, run by the job `scheduler.reschedule` every 15 s, makes that rest durable: the worker's queue
   lives in memory, so a hub process that ends before it ran, or a task that failed there, would leave the task
   `failed`. The job reads at most `CATCH_UP_BATCH` open marks and continues each owner as the worker does. Only a
   credential write that left tasks writes a mark: a key rotation, an org-owned subscription moving to a user or the
   re-seal of an org's key moves the credential's `updated_at` but writes none, so none of them starts an attempt.
-- The worker and the job mark a row done once every task it names was continued or refused by the rules, and only
-  while no write came during their pass (`writes`); the row is never deleted (KONZEPT E-66).
+- The worker and the job mark a row done once no task remains after its cursor, no pass of it raised and no write
+  came during their pass (`writes`); the row is never deleted (KONZEPT E-66).
 - All take the advisory lock of the owner (`lock_owner`) before any task lock, so a credential written in the same
   moment as the failure is seen by one of them.
 - `planned(connection, task, session_id, now)` runs in the transaction that stores the failure: a model credential
@@ -57,20 +58,29 @@ MODEL_KINDS = ("claude_subscription", "anthropic_api_key")
 """Credential kinds that give a session model access (05-runner.md section 10.1)."""
 
 _FAILED = (
-    "SELECT t.id, s.id FROM hub.task t CROSS JOIN LATERAL (SELECT id, state, state_reason, created_at FROM hub.session"
+    " FROM hub.task t CROSS JOIN LATERAL (SELECT id, state, state_reason, created_at FROM hub.session"
     " WHERE task_id = t.id AND depth = 0 ORDER BY created_at DESC, id DESC LIMIT 1) s"
     " WHERE t.owner_id = %s AND t.state = 'failed' AND t.state_reason = 'model_access_unavailable'"
     " AND s.state = 'failed' AND s.state_reason = 'model_access_unavailable'"
 )
-FAILED_SQL = _FAILED + " ORDER BY t.state_at, t.id LIMIT %s"
+FAILED_SQL = "SELECT t.id, s.id" + _FAILED + " ORDER BY t.state_at, t.id LIMIT %s"
 """The owner's tasks whose newest main session failed for want of model access, oldest failure first, at most the
 limit: the credential write reads `IN_REQUEST + 1` of them. It names the state and the reason as constants, so even a
 prepared statement's generic plan takes them in order from the partial index `task_model_access_failed` (hub migration
 `20261224160513_task_model_access_failed`) and stops at the limit, whatever the owner's other tasks."""
-DUE_SQL = _FAILED + " AND s.created_at < %s ORDER BY t.state_at, t.id"
-"""The owner's tasks whose newest main session failed for want of model access before the marked write
-(`written_at`), from the same index: an attempt created after the write that failed again for the same reason waits
-for the next write."""
+DUE_SQL = (
+    "SELECT t.id, s.id, t.state_at, s.created_at" + _FAILED + " AND (t.state_at, t.id) >"
+    " ((SELECT m.after_at FROM hub.model_retry_due m WHERE m.owner_id = %s),"
+    " (SELECT m.after_id FROM hub.model_retry_due m WHERE m.owner_id = %s)) ORDER BY t.state_at, t.id LIMIT %s"
+)
+"""The owner's tasks waiting for model access after the cursor of the owner's mark (`after_at`, `after_id`: the last
+task a pass of the mark handled; the start until then), oldest failure first, at most the limit (`RETRY_BATCH + 1`),
+from the same index: the cursor is read by the statement itself (its start, `-infinity`, is no Python time) and the
+row comparison is the index's own order, so the read starts at the cursor and stops at the limit, however many tasks of
+the owner wait or were refused before it. Each row names its newest main session's creation time: a session created
+after the marked write (`written_at`) is an attempt that failed again for the same reason and waits for the next write;
+the pass passes over it (`continue_later`) instead of the read filtering it, so no read goes through more rows than
+its limit."""
 
 
 OWNER_LOCK = 742180110
@@ -116,15 +126,30 @@ answer (`continue_later`)."""
 MARK_SQL = (
     "INSERT INTO hub.model_retry_due (owner_id, written_at) VALUES (%s, %s) ON CONFLICT (owner_id) DO UPDATE"
     " SET written_at = GREATEST(hub.model_retry_due.written_at, EXCLUDED.written_at), done_at = NULL,"
-    " writes = hub.model_retry_due.writes + 1"
+    " writes = hub.model_retry_due.writes + 1, after_at = DEFAULT, after_id = DEFAULT, raised = DEFAULT"
 )
 """The mark of a credential write that left tasks (`after_credential`): the newest write's time, open, one more
-write."""
+write, its cursor at the start and nothing raised."""
 DONE_SQL = "UPDATE hub.model_retry_due SET done_at = %s WHERE owner_id = %s AND done_at IS NULL"
 """A credential write that left nothing continued every task an open mark of its owner named."""
 OPEN_SQL = "SELECT written_at, writes FROM hub.model_retry_due WHERE owner_id = %s AND done_at IS NULL"
-DRAINED_SQL = DONE_SQL + " AND writes = %s"
-"""The worker or the job continued every task of the mark it read, and no write came during its pass."""
+ADVANCE_SQL = (
+    "UPDATE hub.model_retry_due SET after_at = %s, after_id = %s, raised = raised OR %s"
+    " WHERE owner_id = %s AND done_at IS NULL AND writes = %s"
+)
+"""A pass handled `RETRY_BATCH` tasks and more remain: the cursor moves past the last one, and a task whose attempt
+raised keeps the mark open; nothing changes when a write came during the pass (it reset the cursor itself)."""
+DRAINED_SQL = (
+    "UPDATE hub.model_retry_due SET done_at = CASE WHEN raised OR %s THEN NULL ELSE %s END, after_at = DEFAULT,"
+    " after_id = DEFAULT, raised = DEFAULT WHERE owner_id = %s AND done_at IS NULL AND writes = %s"
+)
+"""A pass found no task after its cursor, and no write came during it: the mark is done when no pass of it raised;
+otherwise it stays open with its cursor at the start, so the job's next pass continues the tasks that raised."""
+RETRY_BATCH = 20
+"""The most tasks one pass of the worker or the job continues for an owner (`continue_later`), as `CATCH_UP_BATCH` and
+`agent_hub.sessions.jobs.BATCH`: a pass reads at most `RETRY_BATCH + 1` of the owner's due tasks from the mark's
+cursor, so neither its read nor its statements grow with the owner's due or refused tasks, and the scheduler's one
+thread runs the placements and other work queued meanwhile before the owner's next pass."""
 
 
 def _continue(connection: Connection, owner: UUID, now: datetime, effects: Effects, bound: int) -> tuple[int, bool]:
@@ -183,22 +208,37 @@ def _attempt(context: Any, owner: UUID, task_id: UUID, session_id: UUID) -> int 
 
 
 def continue_later(context: Any, owner: UUID) -> int:
-    """The attempts a credential write left for after its answer (`after_credential`): when the owner's mark is open,
-    the owner's tasks whose newest main session failed for want of model access before the marked write, read once,
-    each continued in a transaction of its own (`_attempt`), so no transaction holds the tasks of many attempts and a
-    task whose attempt fails is logged and passed over. The mark is done once every task was continued or refused and
-    no write came meanwhile (under the owner's lock); a failed task keeps it open for the job's `catch_up`, as does a
-    hub process that ended before this ran. The number created."""
+    """One bounded pass over the attempts a credential write left for after its answer (`after_credential`): when the
+    owner's mark is open, at most `RETRY_BATCH` of the owner's tasks waiting for model access after the mark's cursor
+    (`DUE_SQL`), each whose newest main session failed before the marked write continued in a transaction of its own
+    (`_attempt`), so no transaction holds the tasks of many attempts and a task whose attempt fails is logged and passed
+    over. Under the owner's lock, and only while no write came meanwhile (`writes`): when more remain, the cursor moves
+    past the last task read and the owner is signalled again (`core.RETRY_SIGNAL`), so the scheduler's worker runs the
+    next pass after the work queued meanwhile; otherwise the mark is done unless a pass of it raised, which leaves it
+    open from the start for the job's `catch_up`, as does a hub process that ended before this ran. The number
+    created."""
     with transaction(context.pool) as connection:
         mark = connection.execute(OPEN_SQL, (owner,)).fetchone()
-        found = [] if mark is None else connection.execute(DUE_SQL, (owner, mark[0])).fetchall()
+        found = [] if mark is None else connection.execute(DUE_SQL, (owner, owner, owner, RETRY_BATCH + 1)).fetchall()
     if mark is None:
         return 0
-    results = [_attempt(context, owner, task_id, session_id) for task_id, session_id in found]
-    if None not in results:
-        with transaction(context.pool) as connection:
-            lock_owner(connection, owner)
-            connection.execute(DRAINED_SQL, (context.clock(), owner, mark[1]))
+    written, writes = mark
+    batch = found[:RETRY_BATCH]
+    # an attempt created after the marked write that failed again waits for the next write (module docstring)
+    results = [_attempt(context, owner, task, session) for task, session, _at, created in batch if created < written]
+    raised = None in results
+    more = len(found) > RETRY_BATCH
+    with transaction(context.pool) as connection:
+        lock_owner(connection, owner)
+        if more:
+            last, _session, last_at, _created = batch[-1]
+            connection.execute(ADVANCE_SQL, (last_at, last, raised, owner, writes))
+        else:
+            connection.execute(DRAINED_SQL, (raised, context.clock(), owner, writes))
+    if more:
+        effects = Effects()
+        effects.signal(RETRY_SIGNAL, owner_id=owner)
+        effects.flush()
     return sum(result or 0 for result in results)
 
 
@@ -224,10 +264,11 @@ def catch_up(context: Any) -> int:
     release), or a task whose attempt failed there, leaves its task `failed`. The write's mark (`hub.model_retry_due`)
     keeps them: each pass reads at most `CATCH_UP_BATCH` open marks after the cursor, in the order of their owners (the
     cursor lives in the process; after the last mark it begins again, as `sessions.jobs.route_starts_pass`), so an
-    owner whose task keeps failing never keeps the others waiting, and continues each owner as the worker does
-    (`continue_later`). Nothing else starts an attempt here: a credential whose `updated_at` moved without a write that
-    left tasks (a key rotation, an org-owned subscription moving to a user, the re-seal of an org's key) wrote no mark.
-    Run by the job `scheduler.reschedule` every 15 s. The number created."""
+    owner whose task keeps failing never keeps the others waiting, and runs one pass of each owner as the worker does
+    (`continue_later`: at most `RETRY_BATCH` tasks from the mark's cursor; while more remain it queues the owner on the
+    worker, and the job's next run continues it as well). Nothing else starts an attempt here: a credential whose
+    `updated_at` moved without a write that left tasks (a key rotation, an org-owned subscription moving to a user, the
+    re-seal of an org's key) wrote no mark. Run by the job `scheduler.reschedule` every 15 s. The number created."""
     with transaction(context.pool) as connection:
         found = connection.execute(CATCH_UP_SQL, (_Cursor.last, CATCH_UP_BATCH)).fetchall()
     _Cursor.last = UUID(str(found[-1][0])) if len(found) == CATCH_UP_BATCH else _FIRST

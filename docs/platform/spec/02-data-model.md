@@ -1364,11 +1364,13 @@ audit row.
     its metadata stays in `row_history` (E-66, §2.10) and `ct` is never kept, except for a `personal_rules` record (the user's own text, kept sealed); nothing reads the kept row, so the record stays unusable
   - Index `credential_owner_kinds` (`owner_id`, `kind`) (rule E-87, hub migration `20261217172331_quota_push_indexes`): an owner's subscription records by kind, which the election of the polling device joins (`agent_hub.usage.polling._ELIGIBLE_OWNERS`), not every stored record.
 - Table: `model_retry_due` **(new, [ADR-2431](../adr/2431-multi-session-routes-place-after-the-answer.md))**
-  - Columns: `owner_id` PK (a user, or an organization whose subscription was written), `written_at`, `done_at` NULL, `writes` bigint DEFAULT 0; writer grants SELECT, INSERT, UPDATE (no DELETE)
+  - Columns: `owner_id` PK (a user, or an organization whose subscription was written), `written_at`, `done_at` NULL, `writes` bigint DEFAULT 0, `after_at` DEFAULT `-infinity`, `after_id` DEFAULT the zero UUID, `raised` boolean DEFAULT false; writer grants SELECT, INSERT, UPDATE (no DELETE).
+    `after_at` and `after_id` are the `(state_at, id)` of the last task a pass of the row handled, the cursor of its next pass; `raised`: a pass of the row passed over a task whose attempt raised.
   - Keys: index (`owner_id`) WHERE `done_at` IS NULL (`model_retry_due_open`)
   - Notes: since hub migration `20261224160512_model_retry_due`: the open mark of a model credential write that left tasks of its owner that failed `model_access_unavailable` for after its answer (ADR-079 §4 as amended by ADR-2431), one row per owner.
     The write (`agent_hub.sessions.model_retry.after_credential`) continues at most five such tasks itself and, under the owner's advisory lock in its own transaction, upserts the row exactly when a further task waits (`written_at` the newest write, `writes` one higher, `done_at` NULL); a write that leaves none marks an open row done.
-    The scheduler's worker (`continue_later`) and the job `scheduler.reschedule` (`catch_up`, at most 20 open rows per pass from the partial index) continue the owner's tasks whose newest main session failed before `written_at`, and set `done_at` only when every task was continued or refused and `writes` is still the one they read.
+    The scheduler's worker (`continue_later`) and the job `scheduler.reschedule` (`catch_up`, at most 20 open rows per pass from the partial index) continue the owner's tasks whose newest main session failed before `written_at`, at most 20 per pass from the cursor (the worker queues the owner again while more remain).
+    They set `done_at` only when no task remains after the cursor, no pass of the row raised and `writes` is still the one they read; a write that leaves tasks resets the cursor and `raised`.
     No other write of a credential (a key rotation, an org-owned subscription moving to a user, the re-seal of an org's key) writes it.
     Never deleted (E-66).
 - Table: `github_default`
