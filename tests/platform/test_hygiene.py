@@ -97,6 +97,35 @@ TOKEN_RE = re.compile(
 )
 
 
+# What a text must hold for a pattern above to match at all. The scan reads every file of the platform (about 27 000
+# files and 147 MB on 2026-12-24, 30 s of one core and the longest test of the light check), and nearly none of them
+# holds any of these, so `text_findings` asks for them first and runs a pattern only on a text that holds one. Each is
+# a literal part of every alternative of its pattern, so a text without it cannot match: the result is the same
+# (`test_the_marks_change_no_finding` compares with `reference_findings`, the scan without them).
+LOCAL_HOST_MARK = "." + "local"
+TOKEN_MARKS = (
+    *("gh" + letter + "_" for letter in "pousr"),
+    "github" + "_pat_",
+    "sk-" + "ant-",
+    "sk-" + "or-v1-",
+    "AK" + "IA",
+    "-----BEGIN ",
+    "xo" + "x",
+)
+PRAGMA_MARKS = (_COVER, "ignore", "no" + "qa")
+"""Lower case: `PRAGMA_RE` ignores case (`_may_hold_pragma`). Three of its five alternatives end with the second."""
+_FORBIDDEN_NAME_PREFIXES = frozenset(bytes.fromhex(digest) for digest in FORBIDDEN_NAME_DIGESTS)
+"""The digests as bytes: the first 16 bytes of a SHA-256 are its first 32 hex digits."""
+_DIGITS = "0123456789"
+NO_NAMES_KEPT = 400_000
+"""How many candidates the scan remembers as no internal name, so their digest is not computed again in the next
+file: the files share most of their words and pairs of words. Remembered is only what a digest showed to be no name,
+so nothing is ever left out of a finding; the bound keeps the memory of a test worker small (some tens of MiB)."""
+_NO_NAMES: set[str] = set()
+IPV6_MARK = re.compile(r":[0-9A-Fa-f]{0,4}:")
+"""Two colons with at most four hex digits between them: part of every match of `IPV6_RE`, and found much faster."""
+
+
 def _net(first: int, second: int, third: int, prefix: int) -> ipaddress.IPv4Network:
     """Network from octets, so that no address literal appears in this file."""
     return ipaddress.IPv4Network((ipaddress.IPv4Address(bytes((first, second, third, 0))), prefix))
@@ -120,16 +149,49 @@ IPV6_RE = re.compile(r"(?<![\w:.])([0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{0,4}){2,7})(?
 def name_findings(text: str) -> list[str]:
     """Internal names by digest: each word, and each two neighbouring words written together (a name spelled with a
     blank, as in a concept quotation, KOR-38)."""
-    found = []
     words = re.findall(r"[a-z0-9]+", text.lower())
-    for token in set(words) | {first + second for first, second in itertools.pairwise(words)}:
-        for candidate in {token, token.rstrip("0123456789")}:
-            if hashlib.sha256(candidate.encode()).hexdigest()[:32] in FORBIDDEN_NAME_DIGESTS:
+    tokens = set(words) | {first + second for first, second in itertools.pairwise(words)}
+    # Nearly every text names none: one digest per distinct candidate of the whole text says so, instead of two per
+    # token, and a candidate another text already showed to be no name needs none. Only a text that names one is read
+    # token by token, for the same findings as before.
+    unknown = (tokens | {token.rstrip(_DIGITS) for token in tokens}) - _NO_NAMES
+    if not any(_forbidden_name(candidate) for candidate in unknown):
+        if len(_NO_NAMES) < NO_NAMES_KEPT:
+            _NO_NAMES.update(unknown)
+        return []
+    found = []
+    for token in tokens:
+        for candidate in {token, token.rstrip(_DIGITS)}:
+            if _forbidden_name(candidate):
                 found.append(f"internal name (digest of {candidate[:2]}…)")
     return found
 
 
+def _forbidden_name(candidate: str) -> bool:
+    return hashlib.sha256(candidate.encode()).digest()[:16] in _FORBIDDEN_NAME_PREFIXES
+
+
 def address_findings(text: str) -> list[str]:
+    found = []
+    for literal in IPV4_RE.findall(text):
+        try:
+            v4 = ipaddress.IPv4Address(literal)
+        except ValueError:
+            continue
+        if v4 not in ALLOWED_IPV4 and not any(v4 in net for net in ALLOWED_IPV4_NETS):
+            found.append(f"IP address {literal}")
+    for literal in IPV6_RE.findall(text) if IPV6_MARK.search(text) else ():
+        try:
+            v6 = ipaddress.IPv6Address(literal)
+        except ValueError:
+            continue
+        if any(v6 in net for net in FORBIDDEN_IPV6_NETS):
+            found.append(f"IP address {literal}")
+    return found
+
+
+def reference_addresses(text: str) -> list[str]:
+    """`address_findings` without the mark of `IPV6_RE` (`reference_findings`)."""
     found = []
     for literal in IPV4_RE.findall(text):
         try:
@@ -151,6 +213,38 @@ def address_findings(text: str) -> list[str]:
 def text_findings(text: str, *, code: bool) -> list[str]:
     """Every violation in one file's text; `code` enables the coverage-pragma rule."""
     found = name_findings(text) + address_findings(text)
+    checks: list[tuple[re.Pattern[str], str]] = []
+    if LOCAL_HOST_MARK in text:
+        checks.append((LOCAL_HOST_RE, "local host name"))
+    checks += [(HOME_RE, "home path"), (PROFILE_RE, "profile name")]
+    if any(mark in text for mark in TOKEN_MARKS):
+        checks.append((TOKEN_RE, "token pattern"))
+    if code and _may_hold_pragma(text):
+        checks.append((PRAGMA_RE, "coverage or lint exclusion"))
+    for pattern, label in checks:
+        found += [f"{label}: {match.group(0)[:24]}" for match in pattern.finditer(text)]
+    return found
+
+
+def _may_hold_pragma(text: str) -> bool:
+    """Whether `PRAGMA_RE` can match in `text`. The pattern ignores case, and outside ASCII that is more than lower
+    case (a dotless i matches an i), so only an ASCII text is asked for the marks; any other text is always read."""
+    if not text.isascii():
+        return True
+    lowered = text.lower()
+    return any(mark in lowered for mark in PRAGMA_MARKS)
+
+
+def reference_findings(text: str, *, code: bool) -> list[str]:
+    """`text_findings` without the marks and without the short way of `name_findings`: every digest of every token
+    and every pattern on every text, as the scan read each file before. The tests compare the two."""
+    found = []
+    words = re.findall(r"[a-z0-9]+", text.lower())
+    for token in set(words) | {first + second for first, second in itertools.pairwise(words)}:
+        for candidate in {token, token.rstrip("0123456789")}:
+            if hashlib.sha256(candidate.encode()).hexdigest()[:32] in FORBIDDEN_NAME_DIGESTS:
+                found.append(f"internal name (digest of {candidate[:2]}…)")
+    found += reference_addresses(text)
     checks = [(LOCAL_HOST_RE, "local host name"), (HOME_RE, "home path"), (PROFILE_RE, "profile name")]
     checks.append((TOKEN_RE, "token pattern"))
     if code:
@@ -245,52 +339,59 @@ def test_scan_sees_the_platform_files() -> None:
 DOT = "."
 
 
-@pytest.mark.parametrize(
-    "sample",
-    [
-        "# " + _COVER + ": no cover",
-        "# " + _COVER + " no cover",
-        "#" + _COVER + ":nocover",
-        "# " + _COVER.upper() + ": NO BRANCH",
-        "/* istanbul" + " ignore next */",
-        "/* v8" + " ignore next */",
-        "x = 1  # type" + ": ignore",
-        "x = 1  # no" + "qa",
-    ],
+PRAGMAS = (
+    "# " + _COVER + ": no cover",
+    "# " + _COVER + " no cover",
+    "#" + _COVER + ":nocover",
+    "# " + _COVER.upper() + ": NO BRANCH",
+    "/* istanbul" + " ignore next */",
+    "/* v8" + " ignore next */",
+    "x = 1  # type" + ": ignore",
+    "x = 1  # no" + "qa",
 )
+
+
+@pytest.mark.parametrize("sample", PRAGMAS)
 def test_pragmas_are_found_in_code_only(sample: str) -> None:
     assert text_findings(sample, code=True)
     assert text_findings(sample, code=False) == []
 
 
-@pytest.mark.parametrize("sample", ["x = 1  # type" + ": ignore[attr-defined]", "x = 1  # no" + "qa: E501"])
+SPECIFIC_IGNORES = ("x = 1  # type" + ": ignore[attr-defined]", "x = 1  # no" + "qa: E501")
+
+
+@pytest.mark.parametrize("sample", SPECIFIC_IGNORES)
 def test_specific_ignores_are_allowed(sample: str) -> None:
     assert text_findings(sample, code=True) == []
 
 
-@pytest.mark.parametrize(
-    "sample",
-    [
-        "ssh runner" + DOT + "local",
-        "10" + DOT + "1.2.3",
-        "192" + DOT + "168.1.20",
-        "172" + DOT + "20.0.1",
-        "169" + DOT + "254.1.1",
-        "100" + DOT + "64.0.9",
-        "8" + DOT + "8.4.4",
-        "fd" + "12:3456::1",
-        "fe" + "80::1%en0",
-        "/" + "Users/someone/x",
-        "claude" + "-abo2",
-        "gh" + "p_" + "a" * 24,
-        "github" + "_pat_" + "b" * 24,
-        "sk-" + "ant-" + "c" * 24,
-        "sk-" + "or-v1-" + "d" * 24,
-        "AK" + "IA" + "ABCDEFGHIJKLMNOP",
-        "-----BEGIN " + "OPENSSH PRIVATE KEY-----",
-        "xox" + "b-" + "1" * 12,
-    ],
+TOKENS = (
+    *("gh" + letter + "_" + "a" * 24 for letter in "pousr"),
+    "github" + "_pat_" + "b" * 24,
+    "sk-" + "ant-" + "c" * 24,
+    "sk-" + "or-v1-" + "d" * 24,
+    "AK" + "IA" + "ABCDEFGHIJKLMNOP",
+    "-----BEGIN " + "OPENSSH PRIVATE KEY-----",
+    *("xox" + letter + "-" + "1" * 12 for letter in "abposr"),
 )
+"""A match of every alternative of `TOKEN_RE`, with every letter its two classes allow."""
+VIOLATIONS = (
+    "ssh runner" + DOT + "local",
+    "10" + DOT + "1.2.3",
+    "192" + DOT + "168.1.20",
+    "172" + DOT + "20.0.1",
+    "169" + DOT + "254.1.1",
+    "100" + DOT + "64.0.9",
+    "8" + DOT + "8.4.4",
+    "fd" + "12:3456::1",
+    "fe" + "80::1%en0",
+    "/" + "Users/someone/x",
+    "claude" + "-abo2",
+    *TOKENS,
+)
+
+
+@pytest.mark.parametrize("sample", VIOLATIONS)
 def test_violations_are_found(sample: str) -> None:
     assert text_findings(sample, code=False)
 
@@ -305,25 +406,93 @@ def test_names_are_matched_by_digest() -> None:
     assert name_findings("".join(chr(c) for c in (100, 102, 120, 32, 115, 116, 117, 102, 102)))  # two words
 
 
-@pytest.mark.parametrize(
-    "sample",
-    [
-        "127.0.0.1:8788",
-        "0.0.0.0",
-        "192.0.2.10 and 198.51.100.7 and 203.0.113.9 (RFC 5737)",
-        "2001:db8::1 (RFC 3849)",
-        "::1 and 127.0.0.53",
-        "1.1.1.1:443 (attack-suite egress probe)",
-        "12:30:45.123 and std::vector and ::7700",
-        "localhost and example.localhost",
-        "~/.local/share/agent-runner",
-        "version 1.2.3",
-        "999.1.1.1",
-        "runner device, hub device",
-    ],
+ALLOWED_TEXTS = (
+    "127.0.0.1:8788",
+    "0.0.0.0",
+    "192.0.2.10 and 198.51.100.7 and 203.0.113.9 (RFC 5737)",
+    "2001:db8::1 (RFC 3849)",
+    "::1 and 127.0.0.53",
+    "1.1.1.1:443 (attack-suite egress probe)",
+    "12:30:45.123 and std::vector and ::7700",
+    "localhost and example.localhost",
+    "~/.local/share/agent-runner",
+    "version 1.2.3",
+    "999.1.1.1",
+    "runner device, hub device",
 )
+
+
+@pytest.mark.parametrize("sample", ALLOWED_TEXTS)
 def test_allowed_texts(sample: str) -> None:
     assert text_findings(sample, code=True) == []
+
+
+NAMES = tuple(
+    "".join(chr(c) for c in points)
+    for points in (
+        (100, 102, 120, 53, 48, 48),
+        (100, 102, 120, 112, 114, 100, 49),
+        (68, 70, 88, 32, 53, 48, 48),
+        (100, 102, 120, 32, 115, 116, 117, 102, 102),
+    )
+)
+"""The names of `test_names_are_matched_by_digest`, spelled by code point."""
+DOTLESS = chr(0x131)
+"""A dotless i: under `re.IGNORECASE` it matches an i, and `str.lower` leaves it as it is."""
+SAMPLES = (
+    *PRAGMAS,
+    *SPECIFIC_IGNORES,
+    *VIOLATIONS,
+    *ALLOWED_TEXTS,
+    *NAMES,
+    *(sample.upper() for sample in (*PRAGMAS, *VIOLATIONS, *NAMES)),
+    *(sample.replace("i", DOTLESS) for sample in PRAGMAS),
+    *(sample + " ü" for sample in (*PRAGMAS, *SPECIFIC_IGNORES)),
+    "\n".join((*PRAGMAS, *VIOLATIONS, *NAMES, *ALLOWED_TEXTS)),
+    " ".join(NAMES) + " " + NAMES[0] + "7 " + NAMES[0],
+    "",
+)
+"""Every sample of the tests above, alone, in upper case, outside ASCII and all in one text."""
+
+
+@pytest.mark.parametrize("code", [True, False])
+def test_the_marks_change_no_finding(code: bool) -> None:
+    """The scan asks a text for the marks of a pattern before it runs the pattern, and for one digest per candidate
+    before it reads the tokens. Both only leave out work that finds nothing: on every sample, and on some files of
+    this directory as the scan reads them, the findings are those of `reference_findings`, which does neither."""
+    for sample in SAMPLES:
+        assert sorted(text_findings(sample, code=code)) == sorted(reference_findings(sample, code=code)), sample
+    assert any(reference_findings(sample, code=code) for sample in SAMPLES)
+    for path in sorted(Path(__file__).parent.glob("*.py"))[:12]:
+        text = path.read_text(encoding="utf-8")
+        assert text_findings(text, code=code) == reference_findings(text, code=code) == [], path.name
+
+
+def test_every_pattern_with_marks_has_a_sample_that_needs_them(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Mutation: without any one mark, a sample of the pattern is no longer found, so the test above sees a mark
+    that is missing. Every mark is needed by a sample, and every sample of a pattern holds one."""
+    module = globals()
+    token_marks, pragma_marks = TOKEN_MARKS, PRAGMA_MARKS
+    for mark in token_marks:
+        needing = [sample for sample in TOKENS if mark in sample]
+        assert needing, mark
+        monkeypatch.setitem(module, "TOKEN_MARKS", tuple(other for other in token_marks if other != mark))
+        assert all(text_findings(sample, code=False) == [] for sample in needing), mark
+        assert all(reference_findings(sample, code=False) for sample in needing), mark
+        monkeypatch.undo()
+    assert all(any(mark in sample for mark in token_marks) for sample in TOKENS)
+    for mark in pragma_marks:
+        needing = [sample for sample in PRAGMAS if mark in sample.lower()]
+        assert needing, mark
+        monkeypatch.setitem(module, "PRAGMA_MARKS", tuple(other for other in pragma_marks if other != mark))
+        lost = [sample for sample in needing if text_findings(sample, code=True) == []]
+        assert lost, mark
+        assert all(reference_findings(sample, code=True) for sample in lost), mark
+        monkeypatch.undo()
+    host = VIOLATIONS[0]
+    monkeypatch.setitem(module, "LOCAL_HOST_MARK", "no such text")
+    assert text_findings(host, code=False) == []
+    assert reference_findings(host, code=False)
 
 
 def test_scan_reports_and_skips(tmp_path: Path) -> None:

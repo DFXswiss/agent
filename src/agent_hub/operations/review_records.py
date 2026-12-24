@@ -112,10 +112,9 @@ with the session's task, the decision reads its facts before the row and a row t
 `errors.busy`. An accepted record names the row (`NewRecord.outside`), and its counts go into the row in the same
 transaction (`store.insert_record`). The record decides nothing of Ready, CI or merge there: `record` calls no
 `store.decide_review` and sends no frame `pulls`, which carries the core pull requests only. This step lands in two
-pull requests: the switch stays off until the second, #2399 (the prompts of the sessions), is merged and the owner has
-decided the hub's access to those repositories or that the step goes without it, so until then a review stays a
-comment; only where the switch is on before then, on a test hub, a review is also stored as a record beside its
-comment. While the switch is off such a repository answers `not_core` as before.
+pull requests, the second being #2399 (the prompts of the sessions); the owner decided that it goes first without the
+hub's own access to those repositories, so a person marks Ready and merges there, and the hub's own way follows later
+behind a switch of its own. While the switch is off such a repository answers `not_core` as before.
 
 The decision keeps what H3f decided (`outcome`): `accepted` for a stored record, else its reason, in the detail
 `review_record` of the registration's audit row (`agent_hub.operations.steps.audit_step`, absent when H3f decided
@@ -717,10 +716,9 @@ def record(
     if found.outside:
         # outside the core repositories (`pull_records_all_repositories`) the review is stored as a record only: no
         # decision of the hub (`store.decide_review` coordinates nothing there) and no frame - `pulls` carries the
-        # core pull requests only, and the page of such a pull request reads its records anew. This step lands in two
-        # pull requests; the switch stays off until the second, #2399, is merged and the owner has decided the hub's
-        # access to those repositories or that the step goes without it; while it is on before then, on a test hub,
-        # the review is still posted as a comment as well
+        # core pull requests only, and the page of such a pull request reads its records anew. By the owner's decision
+        # the step goes first without the hub's own access to those repositories: a person marks Ready and merges
+        # there, and the hub's own way follows later behind a switch of its own
         return
     # the record decides (switch `records_decide`, a listed coordinated repository): the row of `hub.core_review` with
     # the record as its source and the review columns of `hub.core_pull`, in this transaction; off it writes nothing

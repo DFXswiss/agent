@@ -49,8 +49,8 @@ def test_every_gate_of_an_answer_has_its_older_form() -> None:
     """`answer_for` applies the older form of every gate in one table (`older_forms`), the size codes among them."""
     gates = [feature for feature, _form in guest_features.older_forms()]
     # with OUTDATED, MAC_BOOKING, READABLE, MERGE_REQUESTS, HUB_PULL_STATE, RUN_LIFETIME (#1849) and QUESTION_RULE
-    # (#2194)
-    assert len(gates) == len(set(map(repr, gates))) == 21
+    # (#2194), and RUN_FILES (#2488)
+    assert len(gates) == len(set(map(repr, gates))) == 22
     assert (guest_features.VM_CPUS, guest_features.without_size_codes) in guest_features.older_forms()
 
 

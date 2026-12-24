@@ -126,9 +126,15 @@ def test_the_history_triggers_equal_the_catalog(owner: Connection) -> None:
         for sel_kind, _ in kept.sel:
             assert sel_kind.startswith("=") or sel_kind in {*RESOLVED_KINDS, *SEL_KINDS}, (table, sel_kind)
             assert sel_kind != "none", table  # `none` is the trigger's own result, never a table's choice
-    # `hub` only where a table names it: the hub-wide tables
+    # `hub` only where a table names it: the hub-wide tables (the community, ADR-069; the images of the VMs, ML-05)
     hub_wide = {table for table, found in HISTORY.items() for kept in found for kind, _ in kept.sel if kind == "hub"}
-    assert hub_wide == {"community_member", "community_moderator", "community_request"}
+    assert hub_wide == {
+        "community_member",
+        "community_moderator",
+        "community_request",
+        "vm_image_build",
+        "vm_image",
+    }
     assert history.trigger_names()["credential"] == ("credential_history_rules", "credential_history")
     # only the credential records run before the change (their cascade children name their owner through them)
     assert {table for table, found in HISTORY.items() for kept in found if kept.timing != "AFTER"} == {"credential"}
@@ -1004,7 +1010,8 @@ def test_the_bump_columns_are_a_seventh_argument_only_where_a_table_has_some() -
         # (20261219170459_release_approvals)
         "release_fact",
         # the pull requests outside the core repositories: overwritten by the next registration and by a stored review
-        # record; a write that changes nothing but `updated_at` keeps nothing (20261223213000_pull_record_pull)
+        # record; a write that changes nothing but `updated_at` keeps nothing (20261223213000_pull_record_pull), nor one
+        # that changes nothing but the time of the hub's read (`read_at`, 20261224101011_pull_record_pull_hub)
         "pull_record_pull",
     }
 

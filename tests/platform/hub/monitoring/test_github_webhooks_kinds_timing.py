@@ -245,11 +245,13 @@ def test_the_webhook_route_keeps_its_statements_and_time_with_the_hook_kinds(
         per_request[name] = sum(made.values()) / count
         print("statements per request", name, per_request[name], {text: n / count for text, n in made.items()})
     print("plan", app_bindings, plan(owner, store.BOUND_LOCK, (APP_ID, BOUND)))
+    # the hooks are read in autocommit and the raw delivery is stored with its count in one statement
+    # (`routes._verified`, `store.store_received`): no transaction of its own for the read, no count statement
     assert per_request == {
-        "owner hook, its owner": 10,
-        "app hook, a bound installation": 10,
-        "app hook, an unbound installation": 9,
-        "forged, 1 MiB": 8,
+        "owner hook, its owner": 7,
+        "app hook, a bound installation": 7,
+        "app hook, an unbound installation": 7,
+        "forged, 1 MiB": 6,
     }
     within(found, ROUTE, durations)
 

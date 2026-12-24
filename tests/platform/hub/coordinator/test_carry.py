@@ -564,11 +564,14 @@ def test_a_judgement_is_kept_only_at_its_head_and_once_per_run(ops: Ops) -> None
     assert value[store.OTHERS] == older  # Review 1 of #1958: the other pull requests' states stay
 
 
-def _record(ops: Ops, ids: tuple[str, str, str], run: int, head: str, *, blockers: int, at: datetime) -> str:
+def _record(
+    ops: Ops, ids: tuple[str, str, str], run: int, head: str, *, blockers: int, at: datetime, row: bool = True
+) -> str:
     """A review record of `head` (its task and session of `ids`, with the repository) with its review row, as
     `agent_hub.records.store.decide_review` writes it while `records_decide` is on; the record's ID. As there, the
     review row names the model only for Review 2 and marks it read (constraints `core_review_model`,
-    `core_review_model_read` of `20261221172108_core_review_model`)."""
+    `core_review_model_read` of `20261221172108_core_review_model`). Without `row`, the record alone, as one stored
+    while the switch was off."""
     task, session, repo = ids
     record = str(uuid7())
     ops.desk.execute(
@@ -587,6 +590,8 @@ def _record(ops: Ops, ids: tuple[str, str, str], run: int, head: str, *, blocker
         run,
         blockers,
     )
+    if not row:
+        return record
     ops.desk.execute(
         "INSERT INTO hub.core_review (id, org_id, repo_id, number, record_id, run, head_sha, result, defects, model,"
         " model_read, author, at, read_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, true, 'dev-one', %s, %s)",
@@ -630,6 +635,19 @@ def test_with_the_records_deciding_a_judgement_of_a_comment_is_judged_again_from
         assert carry.due(connection, records=True) == ([], store.FIRST)
         assert carry.carried_runs(connection, UUID(repo), NUMBER) == frozenset({1, 2})
     assert _state(ops, task).carry == tuple(judged)
+
+
+def test_a_newest_record_without_its_review_row_leaves_its_run_without_a_candidate(ops: Ops) -> None:
+    """Review 2 of #2429: a record stored while `records_decide` was off has no review row. As the newest record of
+    its run on another head it names no result, so the run has no candidate, and the older clean record with its row
+    does not carry over in its place; the other run keeps its candidate."""
+    task, session, repo, now = _observed(ops)
+    ids = (task, session, repo)
+    clean = {run: _record(ops, ids, run, OLD, blockers=0, at=now - timedelta(minutes=2)) for run in (1, 2)}
+    _record(ops, ids, 1, "e" * 40, blockers=1, at=now - timedelta(minutes=1), row=False)
+    with ops.hub.pool.connection() as connection:
+        found = carry.candidates(connection, UUID(repo), NUMBER, HEAD, "dev-one", records=True)
+    assert {run: candidate.record_id for run, candidate in found.items()} == {2: UUID(clean[2])}
 
 
 def replace_outcome(found: machine.Carry) -> machine.Carry:

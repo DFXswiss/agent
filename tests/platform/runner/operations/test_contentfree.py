@@ -450,3 +450,30 @@ def test_a_page_is_stored_without_its_content_and_answered_marked() -> None:
     stored = contentfree.result("host.applescript", {**output, "duration_ms": 3, "stdout_bytes": 40, "stderr_bytes": 0})
     assert SECRET not in json.dumps(stored)
     assert contentfree.answer("host.applescript", stored)["stdout"] == ""
+
+
+def test_the_result_files_of_a_run_are_stored_as_counts() -> None:
+    """ADR-2488: the hub keeps counts, no path and no hash; an answer from the stored form names both lists empty."""
+    entry = {"path": "out/a", "bytes": 1, "sha256": "0" * 64}
+    counts = {"count": 1, "bytes": 1, "missing_count": 1, "reason": None, "kept_until": "2026-12-25T09:30:00.000Z"}
+    given = {"run_id": "tr-0123456789ab", "present": False, "count": 0, "missing_count": 0, "reason": None}
+    result = {
+        "run_id": "tr-0123456789ac",
+        "state": "passed",
+        "exit_code": 0,
+        "duration_ms": 1,
+        "ready_ms": 1,
+        "summary": None,
+        "log": None,
+        "tail": "out/a",
+        "reason": None,
+        "files": {**counts, "entries": [entry], "missing": ["gone"]},
+        "files_from": [given],
+    }
+    contract("result_test_run").check(result)
+    stored = contentfree.result("test.run", result)
+    contract("stored_result_test_run").check(stored)
+    assert (stored["files"], stored["files_from"]) == (counts, [given])
+    answered = contentfree.answer("test.run", stored)
+    contract("result_test_run").check(answered)
+    assert (answered["files"]["entries"], answered["files"]["missing"]) == ([], [])
