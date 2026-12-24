@@ -32,8 +32,8 @@ from agent_cli.a38_head_class import (
     diff_of,
     imports_of,
     python_imports,
-    scope_of,
     reviewed_class,
+    scope_of,
     script_imports,
     start_text,
 )
