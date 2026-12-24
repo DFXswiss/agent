@@ -1,5 +1,5 @@
 // The release approval keys of the signed-in person (ADR-849 section 5, 03-api.md section 4.1b): the dedicated approval
-// passkeys whose two signatures release production, enrolled inline in the release flow on the existing API
+// passkeys whose signature releases production, enrolled inline in the release flow on the existing API
 // `/v1/me/approval-passkeys`.
 //
 // - `loadApprovalKeys`: `GET /v1/me/approval-passkeys`, checked strictly; every key with its allowed-signers line and
@@ -10,8 +10,8 @@
 //   `register/finish`. The hub's creation options are checked before the authenticator is asked: ES256 only, a resident
 //   key and user verification required, no extension (an approval key never has PRF), the purpose as the user's name,
 //   a user handle of its own, this origin's RP ID.
-// - `releaseKeyCount`: how many distinct keys count towards the two a release needs (0/2, 1/2, 2/2): distinct
-//   fingerprints, so the same key is never counted twice. The same person may hold both keys.
+// - `releaseKeyCount`: how many distinct keys count towards the ones an approval page needs (a release one, a deploy
+//   request of ADR-849 two): distinct fingerprints, so the same key is never counted twice.
 //
 // Nothing here signs: an approval is a separate ceremony over the release request, never an enrollment or a sign-in.
 import { freshAssertion } from '../account/proof';
@@ -26,8 +26,8 @@ import { parseTime } from '../encoding/time';
 import { attestationJson } from '../passkey/response';
 import { ES256, TIMEOUT_MS } from '../passkey/options';
 
-/** The keys a release needs: exactly two valid approvals by two distinct allowlisted keys. */
-export const REQUIRED_KEYS = 2;
+/** The approvals by distinct allowlisted keys a release needs (ADR-1821 section 4; the hub's `gate.REQUIRED`). */
+export const REQUIRED_KEYS = 1;
 /** The one release the one-step flow serves (the owner's narrow rule): the same-repository release of this repository
  *  from `staging` into `main`. Every other repository and base keeps its own way. */
 export const RELEASE_REPO = 'dfxswiss/agent';
@@ -124,9 +124,9 @@ export async function loadApprovalKeys(request: SignedRequest): Promise<Approval
   return approvalKeysOf(await request('GET', '/v1/me/approval-passkeys'));
 }
 
-/** How many distinct keys count towards the `REQUIRED_KEYS` of a release (at most that number). */
-export function releaseKeyCount(keys: readonly ApprovalKey[]): number {
-  return Math.min(new Set(keys.map((key) => key.fingerprint)).size, REQUIRED_KEYS);
+/** How many distinct keys count towards the `needed` ones (at most that number). */
+export function releaseKeyCount(keys: readonly ApprovalKey[], needed: number = REQUIRED_KEYS): number {
+  return Math.min(new Set(keys.map((key) => key.fingerprint)).size, needed);
 }
 
 function descriptor(value: unknown): PublicKeyCredentialDescriptor {

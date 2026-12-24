@@ -10,7 +10,8 @@ the watchdog measures a placed `requested` session, `agent_hub.failover.watchdog
 with the scores of all candidates (`Placement.detail`, ADR-819 section 11), and the hub decides the model access of the
 placed session in the same transaction (`agent_hub.models.access.decide_placed`, ADR-818 section 1: the access order,
 the decision log and the log line `access.chosen`); without one the session waits (`device_id` NULL) and the task
-stays `scheduling` with the scheduler's reason - when that reason becomes `load_unknown` the line
+stays `scheduling` with the scheduler's reason (none for a session a request leaves for the scheduler's worker right
+after its answer, `agent_hub.scheduler.core.AFTER_ANSWER`, ADR-2431) - when that reason becomes `load_unknown` the line
 `scheduler.waiting session= reason=load_unknown not_eligible=` names the devices without a measurement, once per
 change of the reason. Both end with the `session` frame and the task derivation.
 The frame of a newly created main session also carries the task's `task_usage`
@@ -68,7 +69,8 @@ def place(
         # the hub decides the model access of the session it places (ADR-818 section 1)
         access.decide_placed(connection, session_id, now, trigger=access.START, effects=effects)
     else:
-        reason = decision.reason
+        # a session left for the scheduler's worker waits without a reason until the worker decides (`AFTER_ANSWER`)
+        reason = decision.reason or None
         if reason == LOAD_UNKNOWN and task.state_reason != reason:
             # once per change of the reason: the devices without a load measurement are named (ADR-819 section 11)
             LOG.info("scheduler.waiting session=%s reason=%s %s", session_id, reason, decision.detail)

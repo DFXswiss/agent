@@ -1,0 +1,35 @@
+{
+  "columns": [
+    ["topic_id", "uuid"],
+    ["org_id", "uuid"],
+    ["statuses", "ARRAY"],
+    ["requested_by", "uuid"],
+    ["requested_at", "timestamp with time zone"],
+    ["state", "text"],
+    ["attempts", "integer"],
+    ["next_at", "timestamp with time zone"],
+    ["finished_at", "timestamp with time zone"],
+    ["reason", "text"],
+    ["moved", "bigint"],
+    ["generation", "bigint"],
+    ["cursor_status", "uuid"],
+    ["cursor", "uuid"],
+    ["skipped", "ARRAY"],
+    ["swept", "uuid"],
+    ["noted_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["org_id", "topic_id"],
+  "indexes": [
+    "(next_at, topic_id) WHERE (state = 'running'::text)"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the move of a topic's tasks that a change of its workflow or an archive left to the job workflows.moves, one",
+      "row per topic (inventory V-PR2190-b, migration 20261223205700_topic_move)"
+    ],
+    "indexes": [
+      "inventory V-PR2190-b, migration 20261223205700_topic_move: the running moves in the order the job takes them"
+    ]
+  }
+}

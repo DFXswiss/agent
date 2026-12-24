@@ -29,6 +29,7 @@ The request bodies are closed (`extra="forbid"`, strict types): an unknown field
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from collections.abc import Callable
 from datetime import datetime
@@ -58,6 +59,7 @@ from agent_hub.orgs import logs as org_logs
 from agent_hub.platform import enrollments, fleet, invites, pause, retire, vm_class
 from agent_hub.platform import log as platform_log
 from agent_hub.scheduler import waiting as scheduler_waiting
+from agent_hub.sessions import work_cap
 from agent_hub.stream.publish import Audience, close_keys, publish
 from agent_hub.workgroups.routes import path_id
 
@@ -294,26 +296,31 @@ async def revoke_invite(id: str, body: EmptyRequest, context: Context, principal
     return {}
 
 
-_FLEET_RUNNING: dict[asyncio.AbstractEventLoop, asyncio.Task[bytes]] = {}
+FleetAnswer = tuple[bytes, list[dict[str, Any]]]
+"""The shared answer of the fleet, encoded, and the org's own part of its CI checks (`fleet.ci_pulls_for`)."""
+_FLEET_RUNNING: dict[asyncio.AbstractEventLoop, asyncio.Task[FleetAnswer]] = {}
 """The computation of the fleet's answer that runs now, per event loop (`get_fleet`); an entry leaves when its
 computation ends (`_fleet_ended`), so neither the answer nor the loop is kept after it."""
 
 
-def _fleet_ended(loop: asyncio.AbstractEventLoop, task: asyncio.Task[bytes]) -> None:
+def _fleet_ended(loop: asyncio.AbstractEventLoop, task: asyncio.Task[FleetAnswer]) -> None:
     """Forget the computation of `loop` once it ended, unless a newer one took its place already."""
     if _FLEET_RUNNING.get(loop) is task:
         del _FLEET_RUNNING[loop]
 
 
-async def _fleet_overview(context: HubContext, now: datetime, online: int) -> bytes:
+async def _fleet_overview(context: HubContext, now: datetime, online: int, cap: int | None = None) -> FleetAnswer:
     """The answer of `agent_hub.platform.fleet.overview`, encoded (`fleet.encode`, as FastAPI would write it), read in
     two steps on at most two pooled connections at once (rule E-87): the work VMs (the largest read, which selects the
-    listed devices itself, `fleet.of_devices`) beside the listed devices and then their agent VMs, each side in a
-    transaction of its own, so the database reads both at the same time while the hub turns the rows into the answer;
-    each side also reads the orgs its rows name (`fleet.org_rows`), and the device side the devices' waiting work
-    starts; then, in one worker step and without a connection, `fleet.assemble` and the encoding - a connection only
-    for the summary of a cut list or an org the sides did not ask for. Every statement sees the data committed when it
-    starts (READ COMMITTED), as in one transaction, so the answer is the one `overview` gives."""
+    listed devices itself, `fleet.of_devices`) with their assignments and the pull requests of their CI checks beside
+    the listed devices and then their agent VMs, each side in a transaction of its own, so the database reads both at
+    the same time while the hub turns the rows into the answer; each side also reads the orgs its rows name
+    (`fleet.org_rows`), and the device side the devices' waiting work starts and VM queues; then, in one worker step
+    and without a connection, `fleet.assemble` and the encoding - a connection only for the summary of a cut list or
+    an org the sides did not ask for. Every statement sees the data committed when it starts (READ COMMITTED), as in
+    one transaction, so the answer is the one `overview` gives. `cap`: the hub's cap of the ordinary work VMs now. The
+    org's own part of the CI checks (`fleet.CI_PULLS`) leaves the shared answer: each reader gets its own orgs'
+    (`get_fleet`)."""
 
     # each side reads the central executors' hosts itself (`fleet.central_hosts`, one small read), so neither waits for
     # the other; such a host is in no list or total (`fleet`, "Runner devices only")
@@ -323,13 +330,15 @@ async def _fleet_overview(context: HubContext, now: datetime, online: int) -> by
         ids = [device["device_id"] for device in listed[0]]
         agent = fleet.agent_vms(connection, ids)
         refs = [*fleet.device_refs(listed[0]), *(vm["org_id"] for vm in agent[0])]
-        return hidden, listed, agent, starts.waiting(connection, ids, now), fleet.org_rows(connection, refs)
+        # the devices' VM start queues, by their keys (FLEET-ASSIGNMENT `vm_queue`)
+        queued = (starts.waiting(connection, ids, now), fleet.vm_queues(connection, ids, now))
+        return hidden, listed, agent, queued, fleet.org_rows(connection, refs)
 
     def work_side(connection: Any) -> tuple[Any, Any]:
         work = fleet.work_vms(connection, None, now, fleet.central_hosts(connection))
         return work, fleet.org_rows(connection, (vm["org_id"] for vm in work[0]))
 
-    (hidden, listed, agent, waits, device_orgs), (work, work_orgs) = await asyncio.gather(
+    (hidden, listed, agent, (waits, queues), device_orgs), (work, work_orgs) = await asyncio.gather(
         in_transaction(context, device_side), in_transaction(context, work_side)
     )
     vms = ([*agent[0], *work[0]], agent[1] or work[1])
@@ -338,7 +347,7 @@ async def _fleet_overview(context: HubContext, now: datetime, online: int) -> by
         with transaction(context.pool) as connection:
             return work_on(connection)
 
-    def answer() -> bytes:
+    def answer() -> FleetAnswer:
         body = fleet.assemble(
             read,
             now,
@@ -346,19 +355,32 @@ async def _fleet_overview(context: HubContext, now: datetime, online: int) -> by
             listed_devices=listed,
             listed_vms=vms,
             waits=waits,
+            queues=queues,
             orgs={**work_orgs, **device_orgs},
             hidden=hidden,
+            work_cap=cap,
         )
         # the hub's own starts, counted from the memory of the process (agent_hub.health.restarts, no statement)
         body["hub_starts"] = restarts.STATE.served(now)
-        return fleet.encode(body)
+        pulls = body.pop(fleet.CI_PULLS)
+        return fleet.encode(body), pulls
 
     return await asyncio.to_thread(answer)
 
 
-async def _fleet_answer(context: HubContext) -> bytes:
-    """The fleet's answer (`_fleet_overview`)."""
-    return await _fleet_overview(context, context.clock(), context.config.device_online_seconds)
+async def _fleet_answer(context: HubContext) -> FleetAnswer:
+    """The fleet's answer (`_fleet_overview`), with the hub's cap of the ordinary work VMs now (null while
+    `work_vm_one_core` is off): the restriction a VM shows."""
+    cap = work_cap.work_max_cpus(context.config.features)
+    return await _fleet_overview(context, context.clock(), context.config.device_online_seconds, cap)
+
+
+def _with_pulls(shared: bytes, pulls: list[dict[str, Any]]) -> bytes:
+    """The shared answer (a JSON object) with the reader's own `ci_pulls` as its last member, written into its last
+    brace: the large shared part is never encoded again per reader."""
+    own = json.dumps(pulls, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
+    # one copy of the shared part (a view of it, not a slice)
+    return b"".join((memoryview(shared)[:-1], b',"', fleet.CI_PULLS.encode(), b'":', own, b"}"))
 
 
 @router.get("/v1/platform/fleet", auth="browser", right="platform:admin", read_resource="platform.fleet")
@@ -368,16 +390,23 @@ async def get_fleet(context: Context, principal: CurrentPrincipal) -> Response:
     and encoding the whole platform again side by side (ADR-1191 section 7, identical work at the same time). A request
     that arrives after a computation ended starts a new one: a request that joins gets an answer read at most one
     computation before it arrived, and nothing is kept after a computation (no copy that can differ from the
-    database)."""
+    database). The head, repository and pull request of a CI check go only to a reader who is an active member of the
+    check's org (`fleet.ci_pulls_for`, read with the right in one transaction): never to another platform admin."""
     user = user_of(principal)
-    await in_transaction(context, lambda c: fleet.require_admin(c, user))
+
+    def admitted(connection: Any) -> list[str]:
+        fleet.require_admin(connection, user)
+        return fleet.reader_orgs(connection, user)
+
+    orgs = await in_transaction(context, admitted)
     loop = asyncio.get_running_loop()
     running = _FLEET_RUNNING.get(loop)
     if running is None or running.done():
         running = _FLEET_RUNNING[loop] = loop.create_task(_fleet_answer(context))
         running.add_done_callback(lambda task: _fleet_ended(loop, task))
     # shielded: a caller that leaves does not cancel the answer the others wait for
-    return Response(await asyncio.shield(running), media_type="application/json")
+    shared, pulls = await asyncio.shield(running)
+    return Response(_with_pulls(shared, fleet.ci_pulls_for(pulls, orgs)), media_type="application/json")
 
 
 @router.put("/v1/platform/devices/{device}/pause", auth="browser", right="platform:operator")

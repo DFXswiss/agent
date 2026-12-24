@@ -29,7 +29,7 @@ from typing import Any
 
 import pytest
 
-from agent_hub.github_budgets import store, view
+from agent_hub.github_budgets import routes, store, view
 from agent_hub.http.timing import LOGGER
 from agent_hub.models import dfx
 from agent_hub.webhooks.deliveries import EVENTS
@@ -234,7 +234,7 @@ def test_the_route_reads_no_more_with_more_budgets(
     apps = [{"slug": "dfx-agent", "events": ["push"]}, {"slug": "full", "events": sorted(EVENTS)}]
     owners = [{"owner": "dfx-org", "open": 3}]
     figures: dict[int, tuple[int, int]] = {}
-    for count in (1, 6, 20):
+    for count in (1, 6, 20, routes.MAX_BUDGETS):  # up to the contract's maximum, the figure V65 names
         budgets = [item(watch, 4000, identity=f"account:{count}{n}", sessions=[SESSION_A]) for n in range(count)]
         body = {"budgets": budgets, "apps": apps, "owners": owners}
         _statements(caplog, watch, body)  # the first report of these budgets: its kept report and write log

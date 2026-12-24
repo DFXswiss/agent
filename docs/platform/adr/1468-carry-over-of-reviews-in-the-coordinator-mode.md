@@ -82,6 +82,7 @@ The decision, as the task's order states it:
 - The machine therefore keeps a carried Review 1 only while the light checks of the head have a run, or for 15 minutes (`LIGHT_WAIT`) after the judgement.
 - After that the head gets its own Review 1 (`own_review1`), whose comment starts its light checks as today.
 - The light checks on push of the mode (item 5 of the same owner order, the ADR-902 amendment for the mode) make the carried Review 1 hold without that fallback.
+  Since the amendment of 2026-12-24 to [ADR-1478](1478-coordinator-light-checks-on-push.md) that start is no exception any more and runs only while the switch `coordinator_light_on_push` is on; while it is off, the fallback above applies.
 - After a carried Review 1, Review 2's job names no label: before a Review 1 comment of the head only a person adds `ci` (ADR-983), and the label would start nothing without that comment.
 - A private repository carries nothing: its full suite and local CI report (ADR-655) start only after a Review 1 comment of the head (`agent a38 run` is held until then, and the guard refuses a report without it), so such a head keeps today's two review runs, and the full suite runs on it as before.
 - In a public repository the checks of the head on GitHub are the suite, and they run on the new head as for every head.

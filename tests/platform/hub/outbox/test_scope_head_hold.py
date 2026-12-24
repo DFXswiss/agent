@@ -194,6 +194,40 @@ def test_a_run_named_with_two_tasks_in_one_push_keeps_its_first_task(outbox: Out
     assert stored == [(task,)]
 
 
+def test_a_session_event_with_an_empty_session_or_task_is_read_one_by_one_and_refused_alone(
+    outbox: Outbox, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`check_header` takes an empty `session` and `task` (`uuid_or_empty`), so a session event may name none: the
+    call's one read of the sessions (`_Facts`) leaves such a header out (`_as_uuid`), and its session is read one by
+    one with the statement of before (`store.session_device`). That statement refuses the empty text as no UUID, a
+    refusal of the item's content (`DATA_REFUSALS`): the item alone is rejected, the others of the push are stored."""
+    task, session = outbox.session()
+    asked: list[tuple[object, object]] = []
+    one_by_one = store.session_device
+
+    def counted(connection: Any, header: Any) -> str | None:
+        asked.append((header["session"], header["task"]))
+        return one_by_one(connection, header)
+
+    monkeypatch.setattr(store, "session_device", counted)
+    kind = "session.output"
+    good = [outbox.scene.session_event(outbox.device, session) for _ in range(2)]
+    no_session = outbox.scene.wg_event(outbox.device, kind, task=task, session="")
+    no_task = outbox.scene.wg_event(outbox.device, kind, task="", session=session)
+    items = [outbox.event(seq, event) for seq, event in enumerate((good[0], no_session, no_task, good[1]), start=1)]
+    assert outbox.statuses(*items) == [
+        (1, "ok", None),
+        (2, "rejected", "request_invalid"),
+        (3, "rejected", "request_invalid"),
+        (4, "ok", None),
+    ]
+    # the call's one read took the two good events; the two others were read one by one, in the batch and again in
+    # the one-by-one pass of the push after the batch was refused
+    assert set(asked) == {("", task), (session, "")}
+    rows = outbox.desk.rows("SELECT id::text FROM hub.event WHERE scope_id = %s ORDER BY scope_seq", outbox.desk.wg)
+    assert rows == [(event["header"]["id"],) for event in good]
+
+
 def test_a_concurrent_identical_event_gives_its_seq_back_and_the_new_ones_follow_without_a_gap(
     outbox: Outbox,
 ) -> None:

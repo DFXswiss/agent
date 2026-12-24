@@ -19,15 +19,22 @@
     ["ready_operation", "uuid"],
     ["ready_actor", "bigint"],
     ["ready_at", "timestamp with time zone"],
-    ["ready_outcome", "text"]
+    ["ready_outcome", "text"],
+    ["light_head", "text"],
+    ["light_at", "timestamp with time zone"],
+    ["light_outcome", "text"],
+    ["read_due_at", "timestamp with time zone"]
   ],
   "unique": [
     "org_id, repo, number"
   ],
   "indexes": [
     "(org_id, repo, head_sha)",
-    "(org_id, read_at NULLS FIRST, id) WHERE ((state IS NULL) OR (state = 'open'::text) OR (head_at > read_at))",
-    "(ready_at, id) WHERE ((ready_head IS NOT NULL) AND (ready_outcome IS NULL))"
+    "(org_id, read_due_at NULLS FIRST, id) WHERE ((state IS NULL) OR (state = 'open'::text))",
+    "(org_id, read_at, id) WHERE ((updated_at > read_at) OR (head_at > read_at))",
+    "(ready_at, id) WHERE ((ready_head IS NOT NULL) AND (ready_outcome IS NULL))",
+    "(ready_at, id) WHERE (ready_outcome = 'compare'::text)",
+    "(light_at, id) WHERE ((light_head IS NOT NULL) AND (light_outcome IS NULL))"
   ],
   "defaults": [
     ["open_blockers", "0"],
@@ -45,19 +52,26 @@
       "(docs/platform/pull-request-records.md, \"Order of the work\", last step; migration 20261223213000_pull_record_pull);",
       "behind the switch pull_records_outside_hub the hub's own read of it (state, facts, read_at) and the Ready it",
       "accepted and its writer's outcome (ready_head, ready_operation, ready_actor, ready_at, ready_outcome), migration",
-      "20261224101011_pull_record_pull_hub"
+      "20261224101011_pull_record_pull_hub, and the start of its light checks a clean Review 1 record asked for with its",
+      "outcome (light_head, light_at, light_outcome) and the time the hub's last read named for the next one",
+      "(read_due_at), migration 20261224111500_pull_record_pull_light"
     ],
     "indexes": [
-      "the rows the reader pass reads, of one organization, the oldest read first (pull_record_pull_due), and the",
-      "accepted Readies that wait for the job records.outside_write (pull_record_pull_ready_due)"
+      "the rows the reader pass reads, of one organization: open or unread whose time named by the last read has come",
+      "(pull_record_pull_due, made anew on read_due_at by 20261224111500_pull_record_pull_light) and those changed after",
+      "their last read (pull_record_pull_changed); the accepted Readies that wait for the job records.outside_write",
+      "(pull_record_pull_ready_due) and those GitHub answered without their head, waiting for its comparison with a later",
+      "read (pull_record_pull_compare); the starts of the light checks that wait for the job records.outside_light",
+      "(pull_record_pull_light_due)"
     ],
     "plaintext_allowed": [
       "the repository as owner/name in lower case, in the clear by the owner's order of 2026-12-23: the last step of the",
       "concept keeps repository and number in clear for every pull request a task creates, pushes to or rebases"
     ],
     "writer": [
-      "overwritten by the next registration, by a stored review record, by the hub's read and by its Ready writer, never",
-      "deleted (E-66, migrations 20261223213000_pull_record_pull and 20261224101011_pull_record_pull_hub)"
+      "overwritten by the next registration, by a stored review record, by the hub's read, by its Ready writer and by",
+      "its start of the light checks, never deleted (E-66, migrations 20261223213000_pull_record_pull,",
+      "20261224101011_pull_record_pull_hub and 20261224111500_pull_record_pull_light)"
     ]
   }
 }
