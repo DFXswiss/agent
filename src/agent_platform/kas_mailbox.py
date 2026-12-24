@@ -3,8 +3,9 @@ of the mail provider (ADR-418; 11-agent-access.md section 8.4; ADR-100 section 1
 
 Only the user's own identity runs it (`vnc.human_only`, reason `owner_only`): it replaces passwords at the provider.
 
-Whose KAS login and subscriptions (ADR-418 as amended on 2026-12-23): while the hub's switch `org_kas` is on the KAS
-login is the organization's (`agent_platform.orgkas`; `--org`, else the caller's only team organization), every active
+Whose KAS login and subscriptions (ADR-418 as amended on 2026-12-23): while the hub's switches `org_kas` and
+`org_subscriptions` are both on (`orgkas.org_kas_on`; "the switch" below means both) the KAS login is the
+organization's (`agent_platform.orgkas`; `--org`, else the caller's only team organization), every active
 admin runs the command alike, and the candidates are the organization's subscriptions only, each opened with the
 organization's key; their mailboxes are stored and checked as the organization's (the check names it). A further
 subscription of the user's own is no candidate then (`--id` of one is `invalid_argument` `kas_not_org`): the owner
@@ -80,7 +81,7 @@ next call to the hub failed (point 3 there). Everything else of its path with th
    stored: `password_replaced` true; on the organization's path also when the record changed owner, got a mailbox or
    names another address meanwhile - `error_reason` `owner_changed`, `mailbox_present` or `address_changed`; the
    write is pinned to the organization, never to a new owner; run the command again for this subscription; while the
-   switch `org_kas` is off none of these checks exists, as before),
+   switch is off none of these checks exists, as before),
    `check_failed` (the device could
    not sign in: `valid` false, or the request's `failure`) or `check_unfinished` (no answer within `--wait`;
    `request_id` names the check). A failure never stops the next subscription.
@@ -420,7 +421,7 @@ def _take_over(
     meanwhile is `store_failed` with `password_replaced` true, since the provider's password was replaced already).
     The second check and every attempt of the write also compare the record's address with the matched one, ignoring
     case: a login that replaced it meanwhile is `candidate_changed` before the provider's password changes and
-    `store_failed` (`address_changed`, `password_replaced` true) after it. Without `org` (the switch `org_kas` off) the
+    `store_failed` (`address_changed`, `password_replaced` true) after it. Without `org` (the switch off) the
     takeover is the one of before: no second check, no pinned owner, no comparison of the address."""
     if org is not None:
         stopped = _still_candidate(account, entry, org)
@@ -463,10 +464,10 @@ def _take_over(
 
 
 def _org(account: Account, args: Any) -> tuple[str | None, dict[str, Any] | None]:
-    """The organization whose KAS login and subscriptions the command takes while the switch `org_kas` is on, with the
-    profile read to find it (`orgkas.resolve`), None while it is off (the user's own as before; `--org` is then
-    refused). `--org` is checked before the switch is read, and that read is already of the organization it names
-    (`orgkas.scope`)."""
+    """The organization whose KAS login and subscriptions the command takes while the hub's switches `org_kas` and
+    `org_subscriptions` are both on (`orgkas.org_kas_on`), with the profile read to find it (`orgkas.resolve`), None
+    while either is off (the user's own as before; `--org` is then refused). `--org` is checked before the switches
+    are read, and that read is already of the organization it names (`orgkas.scope`)."""
     named = orgkas.named_org(args)
     with orgkas.scope(named):
         on = orgkas.org_kas_on(account)

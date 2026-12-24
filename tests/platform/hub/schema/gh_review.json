@@ -1,0 +1,30 @@
+{
+  "columns": [
+    ["id", "bigint"],
+    ["owner", "text"],
+    ["repository_id", "bigint"],
+    ["number", "integer"],
+    ["author_id", "bigint"],
+    ["author_login", "text"],
+    ["state", "text"],
+    ["commit_id", "text"],
+    ["fact_digest", "bytea"],
+    ["seq", "bigint"],
+    ["as_of", "timestamp with time zone"],
+    ["written_at", "timestamp with time zone"],
+    ["source", "text"]
+  ],
+  "primary_key": ["id", "owner"],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": [
+      "an ordinary review of a pull request as the newest stored delivery names it, its text no column (ADR-2032 S3b, #2258,",
+      "migration 20261223234000_github_mirror_reviews)"
+    ],
+    "primary_key": ["one row per GitHub review ID and owner whose hook spoke for it (ADR-2032 S3b)"],
+    "writer": [
+      "a fact is replaced by its newer one; the rows are deleted only by the projector's rebuild of the class projection, which",
+      "replays them from github_delivery_raw (ghmirror/rebuild.py; migration 20261223234000_github_mirror_reviews)"
+    ]
+  }
+}
