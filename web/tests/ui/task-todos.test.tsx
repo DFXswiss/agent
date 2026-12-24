@@ -19,6 +19,8 @@ import {
   NUMBER,
   pullAnswer,
   putTodoText,
+  R1,
+  R2,
   REPO,
   reviewTodo,
   TASK,
@@ -110,6 +112,34 @@ describe('the list', () => {
     expect(within(row).queryByTestId('todos.origin.pull')).toBeNull();
     expect(within(row).getByTestId('todos.origin.number')).toHaveTextContent('Pull request #7');
     expect(within(row).getByTestId('todos.done_by')).toHaveTextContent(`Done by Pull request #${NUMBER}`);
+  });
+
+  it("names a review's to-do by its run, finding and class with the link to its pull request (#2413)", async () => {
+    const t = await taskWorld();
+    const later = reviewTodo(TODO2, 2, { record_id: R2, finding_position: 5 });
+    t.client.on(TODOS, () => ({ ...todosAnswer([reviewTodo(TODO1, 1), later], 2), review_runs: { [R1]: 2 } }));
+    feature(t, true);
+    show(t);
+    const rows = await screen.findAllByTestId('todos.row');
+    expect(within(rows[0]!).getByTestId('todos.finding')).toHaveTextContent('Review 2 · finding 2 · Task to-do');
+    expect(within(rows[0]!).getByTestId('todos.finding.pull')).toHaveAttribute(
+      'href',
+      `/github/${REPO}/pull/${NUMBER}`,
+    );
+    expect(within(rows[0]!).queryByTestId('todos.sealed')).toBeNull();
+    // a record without a run in the answer (an older hub): the finding without the run
+    expect(within(rows[1]!).getByTestId('todos.finding')).toHaveTextContent('Review finding 5 · Task to-do');
+  });
+
+  it("names a review's to-do in German, and without a link when the hub names no repository", async () => {
+    const t = await taskWorld();
+    const outside = reviewTodo(TODO1, 1, { pull: { repo: null, number: 7 } });
+    t.client.on(TODOS, () => ({ ...todosAnswer([outside], 1), review_runs: { [R1]: 1 } }));
+    feature(t, true);
+    show(t, true, 'de');
+    const row = await screen.findByTestId('todos.row');
+    expect(within(row).getByTestId('todos.finding')).toHaveTextContent('Review 1 · Fund 2 · To-do des Tasks');
+    expect(within(row).queryByTestId('todos.finding.pull')).toBeNull();
   });
 
   it('shows the count of open to-dos the hub keeps, not a count of the loaded rows', async () => {

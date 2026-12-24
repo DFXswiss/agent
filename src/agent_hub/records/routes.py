@@ -3,7 +3,8 @@ the feature `task_todos`: while it is off the route does not exist (`404 not_fou
 
 | Route | Right | |
 |---|---|---|
-| `GET /v1/tasks/{task}/todos?after` | `task:read` | → `{todos, next_after, open_todos}`, 50 by position |
+| `GET /v1/tasks/{task}/todos?after` | `task:read` | → `{todos, next_after, open_todos, review_runs}`, 50 by
+  position, with the run of each review record of the page (#2413) |
 | `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/todos?before` | `org:member` | → `{todos, next_before}`, the
   to-dos the pull request left, newest first, 50 a page |
 | `POST /v1/tasks/{task}/todos` | `task:write` | `{todo_id}` → `{todo, open_todos}`, a person's to-do (origin
@@ -173,7 +174,7 @@ async def get_task_todos(
     position = parse_count(after, 0, 0, POSITION_MAX)
 
     def work(connection: Any) -> dict[str, Any]:
-        return operations.listed(connection, _member_task(connection, user, task_id), position)
+        return operations.listed(connection, _member_task(connection, user, task_id), position, runs=True)
 
     return await asyncio.to_thread(_run, context, work)
 
