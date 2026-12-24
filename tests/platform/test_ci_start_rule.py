@@ -7860,7 +7860,8 @@ def run_web_static(
     """Runs the part `web_static` of the step's `run` text alone, as `part` calls it, in a shallow clone (one commit,
     as actions/checkout makes it, with a local branch of the same name) of the branch `branch`, whose last two commits
     change `changed` and then `docs/b.md`, for a run on `ref` (without it, on that branch). `tag` is a tag of the head
-    in the clone. `moved` is a file develop changes after the branch left it, `unrelated` gives the branch a history without a merge base,
+    in the clone. `moved` is a file develop changes after the branch left it, `unrelated` gives the branch a history
+    without a merge base,
     `origin` False makes the fetch fail, `diff_error` makes `git diff` fail with exit 128, and a command whose call
     holds `fail` ends with 7. Returns whether every web check was called (False: only the Python checks of the E2E
     harness) and the part's exit code. What it printed is left in the file `stdout`."""
