@@ -3,11 +3,11 @@ comment" and "Order of the work", step "The record decides"; switch `records_dec
 `agent_hub.records.store` decides - in the transaction that stores it, `store.decide_review` writes its row of
 `hub.core_review`, the review columns and the derived ones of `hub.core_pull` with their change rows
 (`agent_hub.pulls.records`) and records the dispatch of the light checks of a clean Review 1 as the flow's intent
-(`agent_hub.prflow.jobs.plan_record` and `record_planned`); the job `evaluation.decide` decides again in its next cycle, which assesses every
-open pull request anyway, by the review columns while the switch is on; the reader sets nothing from a parsed review
-comment then (`agent_hub.pulls.store.write_pull`). Only in a listed coordinated repository; switch off, everything is
-as before: the record decides nothing and the comment decides. Every statement reads by a key or one index range
-(ADR-1191)."""
+(`agent_hub.prflow.jobs.plan_record` and `record_planned`); the job `evaluation.decide` decides again in its next
+cycle, which assesses every open pull request anyway, by the review columns while the switch is on; the reader sets
+nothing from a parsed review comment then (`agent_hub.pulls.store.write_pull`). Only in a listed coordinated
+repository; switch off, everything is as before: the record decides nothing and the comment decides. Every statement
+reads by a key or one index range (ADR-1191)."""
 
 from __future__ import annotations
 
@@ -156,8 +156,11 @@ def test_a_clean_review_1_record_sets_the_review_facts_once(writer: psycopg.Conn
 
 
 def test_a_review_1_with_a_merge_blocker_has_defects_and_starts_no_check(
-    writer: psycopg.Connection[Any], scene: Scene
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], scene: Scene, chained: None
 ) -> None:
+    """With the facts and the chain under which a clean Review 1 records its dispatch
+    (`test_a_clean_review_1_record_records_the_dispatch_of_the_light_checks`), only the merge blocker keeps it out."""
+    facts_of(owner, scene)
     stored, _decided = decide(writer, review(scene, Finding("merge_blocker", "security"), Finding("task_todo")), FLOW)
     assert recorded(writer, scene) == []
     assert reviews(writer, scene) == [(1, HEAD, "defects", 1, None, None, "dev-one", None, stored.record.id)]

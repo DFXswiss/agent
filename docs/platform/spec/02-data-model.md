@@ -1664,7 +1664,10 @@ audit row.
     `changed_files` NULL and `changed_files_head` NULL (both or neither, migration `20261222223012_core_pull_changed_files`, ADR-1417 addendum of 2026-12-22: GitHub's `changedFiles` of the reader's read of the pull request and the head SHA of that answer; the coordinator reads a head without change only while the count is 0 for exactly the row's `head_sha`),
     `open_blockers`, `todos_left` and `contained_open_todos` integer default 0, each CHECK >= 0 (migration `20261223134000_pull_records`, [pull request records](../pull-request-records.md)):
     the merge blockers of the review records of runs 1 and 2 at the current head
-    (the sum of both records' counts: a finding has no identity across records, so a blocker both runs name counts twice; the merge condition `merge_blockers` does not read this column but counts the same sum over the review records at exactly the head it assesses (`agent_hub.mergepolicy.engine.HEAD_BLOCKERS`, ADR-2294 point 5) and reads only whether that sum is above 0, unknown while that head has no review record), the to-dos the pull request's records opened, and for a release pull request the open to-dos of the tasks it contains;
+    (the sum of both records' counts: a finding has no identity across records, so a blocker both runs name counts twice;
+    the merge condition `merge_blockers` does not read this column but counts the same sum over the review records at exactly the head it assesses
+    (`agent_hub.mergepolicy.engine.HEAD_BLOCKERS`, ADR-2294 point 5) and reads only whether that sum is above 0, unknown while that head has no review record),
+    the to-dos the pull request's records opened, and for a release pull request the open to-dos of the tasks it contains;
     each changed in the transaction that changes what it counts (`agent_hub.records.store`; the last by a job of the part that builds it), 0 for every existing row;
     `open_blockers` is written only for a record at the current head and is not reset when the head moves, since no decision reads it
     (the merge condition counts at the assessed head, as above, and the Agent API serves the merge blockers of the review records at the current head instead, `agent_hub.records.store.pull_extension`),

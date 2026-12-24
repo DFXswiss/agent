@@ -447,18 +447,18 @@ comments. On, the review facts of such a pull request (the rows of `hub.core_rev
 (`agent_hub.pulls.store.Context.records_decide`), and the transaction that stores a review record writes them
 (`agent_hub.records.store.decide_review`) and, for a Review 1 without a merge blocker, records the dispatch of the
 head's light checks as an intent of the hub's flow (`agent_hub.prflow.jobs.plan_record` and `record_planned`, called
-by `decide_review`, while `hub_pr_orchestration` is on). Every assessment by the kept facts takes Review 1 and Review 2 from the review columns, not from the comments the
-facts were built from (`agent_hub.automerge.review_columns`): the flow's passes (`prflow.facts`), the stored decision
-(`evaluation.decide`, recomputed by the job's next cycle, which assesses every open pull request of such a repository
-anyway), the merge executor's assessor (`mergepolicy.engine`) and auto-merge's decision of a task link
-(`automerge.store` through `hubfacts.facts_of`); only a review of exactly the head counts, and only while a review
-record of that head carries it (a comment without a record counts for nothing, rows of comments parsed before stay as
-history), and no Review 2 is waived for a merge (ADR-1153). The claim of the one review comment of a head
-(ADR-1145) is not written for a pull request of such a repository: the uniqueness of the review record takes its place
-(`agent_hub.operations.reviews.claim`). The workflow that listens for the comment stays. Never turn it on before the
-registration of review records (the operation that stores them and calls `decide_review`) is merged: until then no
-record is written, while the reader already stops parsing review comments and the claim stops, so no review would
-count. Off, every path is as before: the comments decide."""
+by `decide_review`, while `hub_pr_orchestration` is on). Every assessment by the kept facts takes Review 1 and Review 2
+from the review columns, not from the comments the facts were built from (`agent_hub.automerge.review_columns`): the
+flow's passes (`prflow.facts`), the stored decision (`evaluation.decide`, recomputed by the job's next cycle, which
+assesses every open pull request of such a repository anyway), the merge executor's assessor (`mergepolicy.engine`)
+and auto-merge's decision of a task link (`automerge.store` through `hubfacts.facts_of`); only a review of exactly the
+head counts, and only while a review record of that head carries it (a comment without a record counts for nothing,
+rows of comments parsed before stay as history), and no Review 2 is waived for a merge (ADR-1153). The claim of the
+one review comment of a head (ADR-1145) is not written for a pull request of such a repository: the uniqueness of the
+review record takes its place (`agent_hub.operations.reviews.claim`). The workflow that listens for the comment stays.
+Never turn it on before the registration of review records (the operation that stores them and calls `decide_review`)
+is merged: until then no record is written, while the reader already stops parsing review comments and the claim
+stops, so no review would count. Off, every path is as before: the comments decide."""
 PULL_RECORDS_ALL_REPOSITORIES = "pull_records_all_repositories"
 """The records of the pull requests outside the core repositories (docs/platform/pull-request-records.md, "Order of the
 work", last step; `agent_hub.records.outside`). It acts only while `pull_records` is on as well. On, the hub names
