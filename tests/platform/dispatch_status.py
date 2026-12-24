@@ -134,7 +134,7 @@ job `check`, which starts after the parts (ADR-1998, amendment on runners of the
 `running since HH:MM UTC` and adds `usually about N min`, the median of the last ten successful dispatched runs of the
 workflow, rounded, at least 1 (the workflow's file from `GITHUB_WORKFLOW_REF` up to its first `@`, so a branch name with
 `@` keeps it); `success` reads `passed in M:SS`; without a read start both say only `running` or `passed`, never a time
-they could not read. `failure` names the part `FAILED_PART` the job `check` wrote, fixed words (`failed: web checks`),
+they could not read. `failure` names the part `FAILED_PART` the job `check` wrote, fixed words (`failed: <part>`),
 else the first failed step of this job (`failed: <step>`, the attempt's job whose ID is `OWN_JOB`, GitHub's
 `job.check_run_id` of this job, not a match by runner or name), never a step of another job; `cancelled` reads
 `cancelled by a newer commit` when the tip of the branch (`BRANCH`, the run's `github.ref_name`) is no longer the head,
@@ -149,7 +149,7 @@ the workflow's last runs, `checks: read` for the annotations of the run's jobs, 
 platform-pr-check that posts no status has `PART_PERMISSIONS`."""
 
 PART_PERMISSIONS = {"contents": "read"}
-"""The job permissions of the parts `web` and `build` of platform-pr-check: they read the checkout and post nothing."""
+"""The job permissions of the part `web` of platform-pr-check: it reads the checkout and posts nothing."""
 
 LIGHT_START_JOBS = {"platform-pr-check.yml": "platform", "platform-static.yml": "static"}
 """The job of each light workflow that posts `pending` in its second step: in platform-pr-check the part `platform`,

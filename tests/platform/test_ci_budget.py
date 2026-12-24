@@ -44,7 +44,7 @@ WARN_SECONDS = 420
 net."""
 MARGIN_SECONDS = 60
 """The margin the run's share keeps below what the other automatic work of its event leaves of the budget."""
-PARTS = {"platform": "platform tests", "web": "web checks", "build": "release build"}
+PARTS = {"platform": "platform tests", "web": "web checks and release build"}
 """The parts of platform-pr-check, each a job on a runner of its own, by ID and name; no name is a required check's or
 starts with `check`, `static` or a required name and ` / ` (ADR-2111 point 6, the hub's `check_matches`)."""
 FINAL = "check"
@@ -53,8 +53,27 @@ BUDGET_STEP = "The running time of this run against its share of the CI budget"
 """The step of the job `check` that sums the running time of the jobs of its run and warns above the run's share."""
 
 ESTIMATE = "estimate"
-"""A figure no run has measured yet: the parts `web` and `build` on a push start, decide that the run does not need
-their work and end within seconds; 15 s each until the first push run after the merge measures them."""
+"""A figure no run has measured yet, each with its basis in `ESTIMATES`; the first run after the merge measures it and
+replaces it."""
+PUSH_ESTIMATE = 15
+"""The part `web` on a push: it starts, decides that the run does not need its work and ends within seconds."""
+WEB_ESTIMATE: tuple[tuple[str, int, str], ...] = (
+    ("the longest job `web checks` on a runner of its own", 169, "51618189195"),
+    ("the longest job `release build` on a runner of its own, with the launcher check", 153, "51644832146"),
+    ("less the launcher check, which no automatic job runs any more", -88, "51592347768"),
+    ("less the setup of the second runner: job start, set up, checkout, Python, pip, Node", -32, "51644832146"),
+)
+"""The part `web` of a pull request update, which runs the web checks and then the release build checks on one runner:
+the two jobs it replaces, each at its longest measurement on a runner of its own, less what left them, each with the
+run that measured it. The launcher check counts with the smaller of its two measurements (88 s, not 120 s), the guard of
+its build with 0 s (no run measured it alone), and the second `npm ci` the release build no longer runs with 0 s, so the
+estimate errs on the long side. The setup is the smaller figure of the two jobs of run 51644832146 (4 s start, 1 s set
+up, 12 s checkout, 3 s Python, 11 s pip, 1 s Node)."""
+ESTIMATES: dict[tuple[str, tuple[str, str]], int] = {
+    ("pull_request", (CHECK, "web")): sum(seconds for _what, seconds, _run in WEB_ESTIMATE),
+    **{(event, (CHECK, "web")): PUSH_ESTIMATE for event in ("develop", "staging", "main")},
+}
+"""Every estimate of `INVENTORY` by event and job, with its figure; no other figure is an estimate."""
 SKIPPED = "skipped"
 """A run whose job its condition skips (or a canceller, whose job takes no runner): 0 s."""
 INVENTORY: dict[str, dict[tuple[str, str], tuple[int, str]]] = {
@@ -62,19 +81,19 @@ INVENTORY: dict[str, dict[tuple[str, str], tuple[int, str]]] = {
     "pull_request": {
         (CANCEL, "cancel"): (0, SKIPPED),
         (REVIEW, "dispatch"): (13, "51537943037"),
-        (CHECK, "platform"): (172, "51618189195"),
-        (CHECK, "web"): (169, "51618189195"),
-        (CHECK, "build"): (126, "51618189195"),
-        (CHECK, "check"): (4, "51618189195"),
+        # with the step scripts/due_tests.py check of develop
+        (CHECK, "platform"): (252, "51644832146"),
+        (CHECK, "web"): (202, ESTIMATE),
+        (CHECK, "check"): (6, "51644832146"),
         (STATIC, "static"): (106, "51635833622"),
         # the Review 1 comment and the dispatched runs start it; its condition skips it
         (GATE, "gate"): (0, SKIPPED),
     },
-    # the one job `check` of a push before the split did exactly the work of the part `platform`
+    # the one job `check` of a push before the split did exactly the work of the part `platform`, with the step
+    # scripts/due_tests.py check
     "develop": {
-        (CHECK, "platform"): (264, "51632220904"),
-        (CHECK, "web"): (15, ESTIMATE),
-        (CHECK, "build"): (15, ESTIMATE),
+        (CHECK, "platform"): (265, "51646842928"),
+        (CHECK, "web"): (PUSH_ESTIMATE, ESTIMATE),
         (CHECK, "check"): (4, "51629369440"),
         (STATIC, "static"): (109, "51639683775"),
         (OPEN, "create-release-pr"): (10, "51635180184"),
@@ -83,10 +102,11 @@ INVENTORY: dict[str, dict[tuple[str, str], tuple[int, str]]] = {
         # the push runs of the light workflows start it; its condition skips every branch but staging
         (GATE, "gate"): (0, SKIPPED),
     },
+    # staging and main hold the step scripts/due_tests.py check only after the next release: a push run there measures
+    # it then and replaces its figure
     "staging": {
         (CHECK, "platform"): (250, "51611509571"),
-        (CHECK, "web"): (15, ESTIMATE),
-        (CHECK, "build"): (15, ESTIMATE),
+        (CHECK, "web"): (PUSH_ESTIMATE, ESTIMATE),
         (CHECK, "check"): (4, "51629369440"),
         (STATIC, "static"): (109, "51639683775"),
         (OPEN, "create-release-pr"): (10, "51635180184"),
@@ -98,8 +118,7 @@ INVENTORY: dict[str, dict[tuple[str, str], tuple[int, str]]] = {
     },
     "main": {
         (CHECK, "platform"): (151, "51613397607"),
-        (CHECK, "web"): (15, ESTIMATE),
-        (CHECK, "build"): (15, ESTIMATE),
+        (CHECK, "web"): (PUSH_ESTIMATE, ESTIMATE),
         (CHECK, "check"): (4, "51629369440"),
         (STATIC, "static"): (109, "51639683775"),
         (GATE, "gate"): (0, SKIPPED),
@@ -107,27 +126,28 @@ INVENTORY: dict[str, dict[tuple[str, str], tuple[int, str]]] = {
 }
 """Every automatic job of every event with its longest measured running time in seconds and the run that measured it
 (the running time of the job on GitHub's run page, without queue time and without GitHub's rounding to a whole billed
-minute). A longer measurement replaces its figure; a total above `BUDGET_SECONDS` is no reason to raise a figure: work
-beyond the budget moves to the manual suites (CONTRIBUTING.md)."""
-SUMS = {"pull_request": 590, "develop": 446, "staging": 464, "main": 294}
+minute), or an estimate of `ESTIMATES`. A longer measurement replaces its figure; a total above `BUDGET_SECONDS` is no
+reason to lower an estimate or to raise the budget: work beyond the budget moves to the manual suites
+(CONTRIBUTING.md)."""
+SUMS = {"pull_request": 579, "develop": 432, "staging": 449, "main": 279}
 """The sum of each event, as the pull request text and CONTRIBUTING.md name it."""
 PUSHES = ("develop", "staging", "main")
 DISPATCHED = (CHECK, STATIC)
 """The workflows the gate `ci-after-review-1.yml` dispatches after the Review 1 comment of a head (ADR-1921)."""
 
 MEASURED: dict[str, tuple[tuple[str, int, str], ...]] = {
-    "platform": (("platform tests", 321, "51580358544"), ("platform tests", 286, "51592347768")),
-    "web": (("web part", 334, "51592347768"), ("web part", 331, "51579094277")),
-    "build": (
-        ("launcher check", 120, "51547383463"),
-        ("launcher check", 88, "51592347768"),
-        ("release build checks", 111, "51547383463"),
+    "platform": (("platform tests", 252, "51644832146"), ("platform tests", 172, "51618189195")),
+    "web": (
+        ("web checks", 169, "51618189195"),
+        ("web checks", 120, "51644832146"),
+        ("release build with the launcher check", 153, "51644832146"),
+        ("release build with the launcher check", 126, "51618189195"),
     ),
 }
-"""The longest times measured on GitHub's runners per part, each with its run, while the parts still shared one job
-(seconds of the part itself): the platform tests took 321 s, the web part 334 s; the launcher check 120 s and the
-release build checks 111 s, which now run one after the other in the job `build`. They show how far each part stays
-below its warning and its safety net; the budget is the sum per event of `INVENTORY`."""
+"""The longest running times of the jobs measured on runners of their own, each with its run: the platform tests took
+252 s; the web checks 169 s and the release build with the launcher check 153 s, which the part `web` replaces. Summed
+with the launcher check and the second setup still in them, they show how far each part stays below its warning and its
+safety net; the budget is the sum per event of `INVENTORY`."""
 
 
 @pytest.fixture(scope="module")
@@ -164,11 +184,11 @@ def test_the_safety_net_lies_far_above_every_measured_healthy_run() -> None:
 
 
 def test_the_parts_run_on_runners_of_their_own_and_the_last_job_decides(files: dict[str, Any]) -> None:
-    """At most three part jobs at once (the organization has 20 concurrent jobs), none waits for another, and the job
-    `check` starts after all of them, so a run holds at most three runners."""
+    """Two part jobs at once (the organization has 20 concurrent jobs), none waits for another, and the job `check`
+    starts after both, so a run holds at most two runners at once."""
     jobs = files[CHECK]["jobs"]
     assert list(jobs) == [*PARTS, FINAL]
-    assert len(PARTS) <= 3
+    assert len(PARTS) == 2
     for job_name, name in PARTS.items():
         assert jobs[job_name]["name"] == name
         assert "needs" not in jobs[job_name]
@@ -182,7 +202,7 @@ def test_the_parts_run_on_runners_of_their_own_and_the_last_job_decides(files: d
 
 def test_each_part_says_its_time_and_warns_over_seven_minutes(files: dict[str, Any]) -> None:
     """Each part notes its start right after the checkout and says its time last; over `WARN_SECONDS` it warns. The
-    parts `web` and `build` run both steps only where the run needs their work (their deciding step `need`)."""
+    part `web` runs both steps only where the run needs its work (its deciding step `need`)."""
     for job_name, name in PARTS.items():
         steps = files[CHECK]["jobs"][job_name]["steps"]
         start = {"name": "The start of this part", "run": 'echo "PART_START=$(date -u +%s)" >> "$GITHUB_ENV"'}
@@ -229,18 +249,38 @@ def test_the_budget_test_sees_an_event_over_the_budget() -> None:
 
 
 def test_every_figure_names_its_run() -> None:
-    """A figure is a run's measurement; an estimate only for the parts without work on a push, a skipped job 0 s."""
+    """A figure is a run's measurement; an estimate only where `ESTIMATES` names it with its figure; a skipped job
+    0 s."""
+    estimated = set()
     for event, jobs in INVENTORY.items():
         for key, (seconds, run) in jobs.items():
             if run == SKIPPED:
                 assert seconds == 0, (event, key)
             elif run == ESTIMATE:
-                assert event in PUSHES, (event, key)
-                assert key in {(CHECK, "web"), (CHECK, "build")}, (event, key)
-                assert seconds == 15, (event, key)
+                assert ESTIMATES[(event, key)] == seconds, (event, key)
+                estimated.add((event, key))
             else:
                 assert run.isdigit(), (event, key)
                 assert seconds > 0, (event, key)
+    assert estimated == set(ESTIMATES)
+
+
+def test_the_estimate_of_the_part_web_follows_from_its_measurements() -> None:
+    """The estimate of the part `web` of a pull request update is the sum of its basis, each line a measurement of a
+    run: the two jobs it replaces, at most what left them taken off (the launcher check at its smaller measurement,
+    the setup of the second runner), nothing for what no run measured."""
+    assert all(run.isdigit() for _what, _seconds, run in WEB_ESTIMATE)
+    added = [seconds for _what, seconds, _run in WEB_ESTIMATE if seconds > 0]
+    taken = [seconds for _what, seconds, _run in WEB_ESTIMATE if seconds < 0]
+    assert added == [169, 153]
+    assert taken == [-88, -32]
+    # the launcher check took 88 s and 120 s on its runner: the smaller one is taken off, so the estimate errs long
+    assert -taken[0] == min(took for _piece, took, _run in MEASURED_LAUNCHER)
+    assert INVENTORY["pull_request"][(CHECK, "web")] == (202, ESTIMATE)
+
+
+MEASURED_LAUNCHER = (("launcher check", 120, "51547383463"), ("launcher check", 88, "51592347768"))
+"""The check of the launcher, measured while it still ran automatically; no automatic job runs it any more."""
 
 
 def _matches(patterns: list[str], branch: str) -> bool:

@@ -87,7 +87,8 @@ def release_gate_workflows(tables: tuple[str, ...] = GATE_TABLES) -> dict[str, s
 def job_names(workflow: str) -> list[str]:
     """The check-run names of the jobs of `workflow` that no other job of it needs: a job's `name`, else its key. A
     needed job is a part of the job that needs it, which fails when the part did not pass (in platform-pr-check the
-    parts `platform tests`, `web checks` and `release build` of the job `check`, ADR-1998, amendment of 2026-12-24)."""
+    parts `platform tests` and `web checks and release build` of the job `check`, ADR-1998, amendment on runners of
+    their own)."""
     jobs = _workflow(workflow)["jobs"]
     needed: set[str] = set()
     for job in jobs.values():
@@ -270,7 +271,7 @@ def _run_steps(steps: list[dict[str, Any]], event: str, ref: str, work: Path) ->
 
 STEP_OUTPUT = re.compile(r"steps\.(\w+)\.outputs\.(\w+) == '(\w+)'")
 """The one form of step condition the model reads: an output an earlier step of the job wrote (the deciding step `need`
-of the parts `web` and `build`)."""
+of the part `web`)."""
 
 
 def step_runs(condition: Any, outputs: dict[str, dict[str, str]]) -> bool:
@@ -327,19 +328,19 @@ def ran(workflow: str, event: str, ref: str, tmp_path: Path) -> set[str]:
 @pytest.mark.parametrize(
     ("event", "ref", "runs"),
     [
-        ("push", "refs/heads/develop", {"platform", "web", "build"}),
-        ("push", "refs/heads/staging", {"platform", "web", "build"}),
-        ("workflow_dispatch", "refs/heads/staging", {"platform", "web", "build"}),
-        ("workflow_dispatch", "refs/heads/main", {"platform", "web", "build"}),
-        ("workflow_dispatch", "refs/heads/feature", {"platform", "web", "build"}),
-        ("merge_group", "refs/heads/gh-readonly-queue/develop/pr-1-abc", {"platform", "web", "build"}),
+        ("push", "refs/heads/develop", {"platform", "web"}),
+        ("push", "refs/heads/staging", {"platform", "web"}),
+        ("workflow_dispatch", "refs/heads/staging", {"platform", "web"}),
+        ("workflow_dispatch", "refs/heads/main", {"platform", "web"}),
+        ("workflow_dispatch", "refs/heads/feature", {"platform", "web"}),
+        ("merge_group", "refs/heads/gh-readonly-queue/develop/pr-1-abc", {"platform", "web"}),
         ("merge_group", "refs/heads/gh-readonly-queue/main/pr-1-abc", set()),
         ("push", "refs/heads/feature", set()),
     ],
 )
 def test_the_model_reads_the_conditions_of_the_parts(event: str, ref: str, runs: set[str]) -> None:
-    """The conditions as the model reads them: every part runs on every run the light gate admits; whether `web` and
-    `build` do their work they decide in a step (a push and a dispatch on staging end them green within seconds)."""
+    """The conditions as the model reads them: every part runs on every run the light gate admits; whether `web` does
+    its work it decides in a step (a push and a dispatch on staging end it green within seconds)."""
     jobs = _workflow("platform-pr-check.yml")["jobs"]
     assert {key for key, job in jobs.items() if "needs" not in job and job_runs(job.get("if"), event, ref)} == runs
 
@@ -412,20 +413,23 @@ def test_a_feature_dispatch_and_a_queue_run_cover_every_check_a_push_runs(
     pushed = _checks_of("push", f"refs/heads/{branch}", tmp_path)
     assert {"platform-lint", "platform-types", "scripts/light_consistency.py platform"} <= pushed
     # Only light checks run automatically (ADR-1998): the web and E2E static checks, the web consistency and UI tests
-    # and the release build check of the web client left the push run, and so did the check of the launcher (amendment
-    # of 2026-12-24); an ordered run of the heavy suites runs them (ADR-2559).
+    # and the release build check of the web client left the push run; a heavy suite started by hand runs them
+    # (ADR-2559).
     moved = {
         "platform-static-web",
         "scripts/light_consistency.py web",
         "scripts/light_consistency.py ui",
         "platform-web-check",
-        "launcher-check",
     }
     assert pushed & moved == set()
     dispatched = _checks_of(event, ref, tmp_path)
     assert pushed - dispatched == set()
-    # a feature pull request keeps them in the job `check`
+    # a feature pull request keeps them in its part `web`
     assert moved <= dispatched
+    # the check of the launcher and the guard of its build left every automatic run (ADR-1998, amendment on runners of
+    # their own): the job `e2e static` of platform-web.yml, started by hand, runs them
+    launcher = {"launcher-check", "scripts/light_consistency.py launcher"}
+    assert (pushed | dispatched) & launcher == set()
 
 
 @pytest.mark.parametrize(("branch", "every_part"), [("develop", True), ("staging", False), ("main", True)])
@@ -435,12 +439,12 @@ def test_a_dispatch_on_staging_runs_what_its_push_runs_and_one_on_develop_or_mai
     """ADR-1998, amendment of 2026-12-24: a person's dispatch on staging runs exactly the checks the push run of
     staging runs, since the release gate requires the jobs of platform-web.yml at that head
     (tests/platform/test_release_gate.py). No gate requires them at a head of develop or main, so a dispatch there
-    still runs the web checks, the release build check and the launcher check."""
+    still runs the web checks and the release build check."""
     ref = f"refs/heads/{branch}"
     pushed = _checks_of("push", ref, tmp_path)
     dispatched = _checks_of("workflow_dispatch", ref, tmp_path)
     assert pushed <= dispatched
-    more = {"platform-static-web", "platform-web-check", "launcher-check"}
+    more = {"platform-static-web", "platform-web-check"}
     assert dispatched - pushed >= more if every_part else dispatched == pushed
 
 

@@ -13,7 +13,7 @@ develop, each part on a runner of its own (ADR-1998, amendment on runners of the
 - `platform`: the listed pytest paths or node IDs of `tests/platform`, with the configuration of the suite
   (`tests/platform/pytest.ini`) and four workers; run it in a checkout without `web/node_modules`, since the hygiene
   scan walks `web/` and skips `node_modules` only after reading its tree (the part `platform` runs no `npm ci`; the
-  parts `web` and `build` run it in their own checkouts).
+  part `web` runs it in its own checkout).
 - `web`: the listed Vitest files of `web/tests` in the project `node` (no jsdom), after `npm ci` in `web/`.
 - `ui`: both selected jsdom tests; a dispatch on a feature branch runs them only when the branch changed `web/`
   against develop or the comparison fails, every other run runs both (`ui_tests`). The part `web` runs `web` and
@@ -21,8 +21,9 @@ develop, each part on a runner of its own (ADR-1998, amendment on runners of the
   neither (ADR-1998). The job `vitest` of platform-web.yml runs every Vitest file, and the release into main needs
   its fresh result (ADR-2559).
 - `launcher`: the one guard of `tests/platform/launcher` that reads the launcher's build (`LAUNCHER_GUARD`), alone.
-  The part `build` runs it right after `make launcher-check` wrote that build in its own checkout; the part
-  `platform` skips that guard in its tests (`LAUNCHER_CHECK=skipped`), so it waits for no build.
+  The job `e2e static` of platform-web.yml, a heavy suite started by hand, runs it right after `make launcher-check`
+  wrote that build; no light job builds the launcher (ADR-1998, amendment on runners of their own), so the part
+  `platform` skips that guard in its tests (`LAUNCHER_CHECK=skipped`) and waits for no build.
 
 Every listed file must exist (a renamed test would otherwise drop out of the run unnoticed); the exit code is the one of
 the test run, 2 for a missing file, a wrong argument or an unfit environment. `tests/platform/test_light_consistency.py`
@@ -79,7 +80,7 @@ LAUNCHER_GUARD = (
     "tests/platform/launcher/test_no_directory_lookup.py::test_the_built_binary_imports_no_directory_function"
 )
 """The one guard that reads the launcher's build. `launcher` runs it alone, right after `make launcher-check` wrote
-the build (the part `build` of platform-pr-check); the part `platform` skips it in its tests (`LAUNCHER_CHECK`)."""
+the build (the job `e2e static` of platform-web.yml); the part `platform` skips it in its tests (`LAUNCHER_CHECK`)."""
 LAUNCHER_SKIP = "LAUNCHER_CHECK"
 """The variable by which the job tells its platform tests to skip that guard; `launcher` runs the guard without it."""
 INSTALL = 'python3 -m pip install -e ".[platform,platform-test]"'

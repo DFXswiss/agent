@@ -34,7 +34,7 @@ HEAD = "a" * 40
 COMMIT = "c" * 40
 
 JOBS = {
-    "platform-pr-check.yml": ["platform", "web", "build", "check"],
+    "platform-pr-check.yml": ["platform", "web", "check"],
     "platform-static.yml": ["static"],
     "test.yml": ["shard", "timing", "pytest", "cancelled"],
     "platform-runner.yml": ["plan", "runner", "realhub", "timing", "guest-linux", "combine", "cancelled"],
@@ -572,10 +572,14 @@ def test_a_start_that_was_not_read_gives_no_time(tmp_path: Path, result: str, wo
 def test_the_failed_part_the_job_check_names_comes_first(tmp_path: Path) -> None:
     """The job `check` of platform-pr-check names the part that failed (`FAILED_PART`, fixed words); the step then
     reads no failed step."""
-    env = {"RESULT": "failure", "FAILED_PART": "web checks", "FAKE_PART": "Every part that had to run passed"}
+    env = {
+        "RESULT": "failure",
+        "FAILED_PART": "web checks and release build",
+        "FAKE_PART": "Every part that had to run passed",
+    }
     code, calls, _output = run_light(tmp_path, env)
     assert code == 0
-    assert "-f description=failed: web checks -f" in _posted(calls)[0]
+    assert "-f description=failed: web checks and release build -f" in _posted(calls)[0]
     assert [call for call in calls if call.startswith("read ")] == [
         "read repos/DFXswiss/agent/actions/runs/42/attempts/1/jobs"
     ]

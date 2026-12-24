@@ -355,7 +355,7 @@ WORKFLOWS: dict[str, dict[str, str]] = {
     "platform-heavy-results-check.yml": {**OFF, "digest": "ebae5afee27fc93c"},
     # the volume run of the hub (ADR-1191 section 7): by hand only
     "platform-hub-volume.yml": {**OFF, "digest": "ecba9412e5040103"},
-    "platform-pr-check.yml": {**_cells("push", "push", "push + PR after Review 1"), "digest": "7f5838d710c0df9d"},
+    "platform-pr-check.yml": {**_cells("push", "push", "push + PR after Review 1"), "digest": "2824c69bfa3a2391"},
     "platform-release-gate.yml": {
         **_cells("release PR", NONE, "schedule + comment + CI run"),
         "digest": "f108ef764b671dc8",

@@ -130,7 +130,7 @@ def test_a_light_check_has_no_pull_request_trigger_of_an_ordinary_pull_request(n
     assert on["push"]["branches"] == ["develop", "staging", "main"]
     assert on["workflow_dispatch"]["inputs"]["head"]["required"] is True
     assert on["merge_group"] == {"types": ["checks_requested"], "branches": ["develop"]}
-    # every job (in platform-pr-check its three parts and the job `check` after them): the first step runs for every
+    # every job (in platform-pr-check its two parts and the job `check` after them): the first step runs for every
     # event of the job and compares event, branch and head in bash, with case
     for job in workflow(name)["jobs"].values():
         assert job["steps"][0]["if"] == (
@@ -147,9 +147,9 @@ def test_the_required_check_runs_for_every_reviewed_pull_request_and_push() -> N
     # checks a reviewed pull request once more on its merge result (ADR-1458)
     assert set(triggers(REQUIRED)) == {"push", "workflow_dispatch", "merge_group"}
     assert triggers(REQUIRED)["push"] == {"branches": ["develop", "staging", "main"]}
-    # its three parts run on runners of their own; the job `check` after them is the one required check (ADR-1998,
+    # its two parts run on runners of their own; the job `check` after them is the one required check (ADR-1998,
     # amendment of 2026-12-24)
-    assert list(workflow(REQUIRED)["jobs"]) == ["platform", "web", "build", "check"]
+    assert list(workflow(REQUIRED)["jobs"]) == ["platform", "web", "check"]
     gate = (WORKFLOWS / "ci-after-review-1.yml").read_text(encoding="utf-8")
     for name in (REQUIRED, *FAST):  # dispatched for every pull request, whatever it changes (ADR-1921)
         assert f'"{name}": None' in gate

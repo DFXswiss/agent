@@ -155,13 +155,13 @@ The light jobs keep the commit status, and the trial steps were removed before r
 
 ## Amendment (2026-12-24): one status for the parts of platform-pr-check
 
-[ADR-1998](1998-only-light-checks-run-automatically-on-a-push.md) (amendment on runners of their own) splits `platform-pr-check` into the parts `platform`, `web` and `build`, each a job on its own runner, and the job `check` after them.
+[ADR-1998](1998-only-light-checks-run-automatically-on-a-push.md) (amendment on runners of their own) splits `platform-pr-check` into the parts `platform` and `web` (`web checks and release build`), each a job on its own runner, and the job `check` after them.
 This amendment changes decision 1 and the amendment of 2026-12-24 above for that workflow only; `platform-static` keeps its one job.
 
 1. The context stays one, `platform-pr-check / check (workflow_dispatch)`, so the hub, the branch rules, the guard and the gate read it unchanged.
 2. The part `platform`, which runs on every event, posts `pending` in its second step, right after its head check and before its checkout.
    The job `check` posts the result in its last step, after the head check and its verdict over the parts.
-   The parts `web` and `build` post nothing and hold only `contents: read`; the two jobs that post keep `actions: read`, `checks: read`, `contents: read` and `statuses: write`.
+   The part `web` posts nothing and holds only `contents: read`; the two jobs that post keep `actions: read`, `checks: read`, `contents: read` and `statuses: write`.
    Every job of the workflow starts with the head check of ADR-902.
 3. The result of the last step is `cancelled` when a part was cancelled, by a newer commit or by its time limit, and else the job's own result.
    The check run of the job `check` cannot say the same: a step ends `success` or `failure`, never `cancelled`, and the job `check` must not be green without its parts, so its verdict fails and the check run concludes `failure`.

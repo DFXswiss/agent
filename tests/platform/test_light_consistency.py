@@ -6,10 +6,10 @@ the light checks of every pull request: every test of
 `tests/platform/light-consistency.json` through `scripts/light_consistency.py`. These tests keep the list, the script
 and the job in step: the list is exactly `LISTED` (a test leaves the light job only together with a change of this
 file), every listed test exists, the job runs both suites after its fail-closed first step, and the script runs exactly
-the listed tests. The parts of the check run on runners of their own (the platform tests, the web checks, and the
-launcher check with the release build checks), and the job `check` after them is green only when every part that had
-to run is green: `run_step` runs the steps of the parts and `run_verdict` the verdict of `check` with stand-ins, so a
-part whose exit code a step lost, or a missing part that `check` took for green, fails here.
+the listed tests. The parts of the check run on runners of their own (the platform tests, and the web checks with the
+release build checks), and the job `check` after them is green only when every part that had to run is green:
+`run_step` runs the steps of the parts and `run_verdict` the verdict of `check` with stand-ins, so a part whose exit
+code a step lost, or a missing part that `check` took for green, fails here.
 """
 
 from __future__ import annotations
@@ -231,29 +231,27 @@ STAY = {
 
 RUN = {suite: f"python3 -I scripts/light_consistency.py {suite}" for suite in TOOL.SUITES}
 """The step of the job `check` that runs the consistency tests of each suite."""
-PARTS = {"platform": "platform tests", "web": "web checks", "build": "release build"}
+PARTS = {"platform": "platform tests", "web": "web checks and release build"}
 """The parts of platform-pr-check, each a job on a runner of its own (ADR-1998, amendment on runners of their own), by
 ID and name; the job `check` after them is the required check."""
 STEPS = {
     "platform": "The fast consistency tests of the platform",
-    "web": "The static checks of the web client and the E2E harness",
-    "build": "The check of the launcher and the release build checks of the web client",
+    "web": "The web checks and the release build checks of the web client",
 }
-"""The step of each part that runs its checks. tests/platform/test_ci_start_rule.py pins the scripts of the web and
-the build step."""
+"""The step of each part that runs its checks. tests/platform/test_ci_start_rule.py pins the script of the web step."""
 VERDICT = "Every part that had to run passed"
 """The step of the job `check` that reads the results of the parts and fails unless every part passed: every part runs
 on every run and decides itself whether the run needs its work (`NEED`)."""
 NEED = "Whether this run needs this part"
-"""The second step of the parts `web` and `build`, right after the head check: it writes `needed=yes` or `needed=no`
-to `GITHUB_OUTPUT`, and every later step of the part runs only on `yes` (`NEED_CONDITION`), so the job ends `success`
+"""The second step of the part `web`, right after the head check: it writes `needed=yes` or `needed=no` to
+`GITHUB_OUTPUT`, and every later step of the part runs only on `yes` (`NEED_CONDITION`), so the job ends `success`
 where the run does not need its work and never stands skipped: the release gate judges every job of the run."""
 NEED_CONDITION = "steps.need.outputs.needed == 'yes'"
 TITLES = {
-    "launcher": "The check of the launcher (ADR-2020)",
+    "web": "The static checks of the web client and the E2E harness",
     "build": "The release build checks of the web client",
 }
-"""The group of the build step's output that holds the output of each of its two parts."""
+"""The group of the web step's output that holds the output of each of its two checks, in this order."""
 STAND_IN = """#!/bin/sh
 echo "{name} $*"
 if [ -n "$FAIL" ]; then case "{name} $*" in *"$FAIL"*) exit 7 ;; esac; fi
@@ -359,8 +357,9 @@ def test_the_light_jobs_run_every_listed_test() -> None:
             assert install < node < own, name
             assert steps[node] == {"uses": node_action, **decided, "with": {"node-version-file": "web/.nvmrc"}}
     platform = pr_job("platform")["steps"]
-    # the platform tests never read the launcher's build: the part `build` runs that guard itself, right after its
-    # launcher check (`scripts/light_consistency.py launcher`, `run_launcher`)
+    # the platform tests never read the launcher's build: no light job builds the launcher, and the job `e2e static`
+    # of platform-web.yml, started by hand, runs that guard right after its launcher check
+    # (`scripts/light_consistency.py launcher`, `run_launcher`)
     assert platform[step_index(platform, name=STEPS["platform"])] == {
         "name": STEPS["platform"],
         "env": {"LAUNCHER_CHECK": "skipped"},
@@ -370,22 +369,23 @@ def test_the_light_jobs_run_every_listed_test() -> None:
     start = lines.index("npm ci --prefix web \\")
     ui = "python3 -I scripts/light_consistency.py ui"
     assert lines[start + 1 : start + 3] == [f"&& {RUN['web']} \\", f"&& {ui} \\"]
-    lines = [line.strip() for line in step_run("build").splitlines()]
-    # the launcher check and then the guard that reads its build, as the last command of the part
-    guard = lines.index("make launcher-check && python3 -I scripts/light_consistency.py launcher")
-    assert lines[guard + 1] == "}"
-    assert lines.index("launcher() {") < guard
-    assert "}" not in lines[lines.index("launcher() {") : guard]
+    # the release build checks after the web checks, on the node_modules the web checks installed
+    assert lines.index("web_static() {") < lines.index("web_build() {")
+    assert "cd web && npm run build:check" in lines
     assert "make platform-web-check" in lines
-    # the build step is the one place of the launcher check, and nothing tells it to skip the guard of its build
+    # no job of the light check runs the launcher check or the guard of its build (ADR-1998, amendment on runners of
+    # their own)
     found = [
         (name, step.get("name"))
         for name in (*PARTS, "check")
         for step in pr_job(name)["steps"]
-        if "launcher-check" in str(step.get("run"))
+        if "launcher-check" in str(step.get("run")) or "light_consistency.py launcher" in str(step.get("run"))
     ]
-    assert found == [("build", STEPS["build"])]
-    assert "LAUNCHER_CHECK" not in yaml.safe_dump(pr_job("build"))
+    assert found == []
+    web_suite = yaml.safe_load(WORKFLOW.with_name("platform-web.yml").read_text("utf-8"))["jobs"]
+    e2e = [str(step.get("run")) for step in web_suite["e2e-static"]["steps"]]
+    guard = e2e.index("make launcher-check") + 1
+    assert e2e[guard] == "python3 -I scripts/light_consistency.py launcher"
     static = yaml.safe_load(WORKFLOW.with_name("platform-static.yml").read_text("utf-8"))["jobs"]["static"]["steps"]
     assert "light_consistency" not in yaml.safe_dump(static)
     vitest = yaml.safe_load(WORKFLOW.with_name("platform-web.yml").read_text("utf-8"))["jobs"]["vitest"]["steps"]
@@ -466,83 +466,73 @@ WEB_OUTPUT = (
     "python3 -I scripts/light_consistency.py ui\n"
     "make -j4 --output-sync=target PYTHON=python3 platform-static-web\n"
 )
-"""What the stand-ins print for the web part when every command passes. The part has its runner to itself, so nothing
+"""What the stand-ins print for the web checks when every command passes. The part has its runner to itself, so nothing
 steps back with `nice` any more."""
-LAUNCHER_OUTPUT = "make launcher-check\npython3 -I scripts/light_consistency.py launcher\n"
-"""What the stand-ins print for the launcher part of a dispatch: the check, then the guard that reads its build.
-`git` fails, so the comparison with develop skips nothing."""
-LAUNCHER_EQUAL = "the branch changes nothing the launcher check reads: no launcher check needed\n"
-"""What the launcher part of a feature dispatch prints when the branch changes nothing its check reads."""
 WEB_EQUAL = (
     "the branch changes nothing the web checks read: only the Python checks of the E2E harness run\n"
     "make --output-sync=target PYTHON=python3 platform-static-e2e-py\n"
 )
-"""What the web part of a feature dispatch prints when the branch changes nothing its checks read (ADR-2546)."""
+"""What the web checks of a feature dispatch print when the branch changes nothing they read (ADR-2546)."""
 BUILD_EQUAL = "the branch changes nothing the release build reads: no release build check needed\n"
-"""What the release build part of a feature dispatch prints in the same case."""
+"""What the release build checks of a feature dispatch print in the same case."""
 GIT_EQUAL = '#!/bin/sh\nif [ "$1" = merge-base ]; then echo a1b2c3d; fi\nexit 0\n'
 """A `git` whose fetch succeeds, that names a merge base and whose `diff --quiet` finds no difference."""
 BUILD_OUTPUT = "make platform-web-check\n"
-"""What the stand-in prints for the release build part: `git` fails, so the comparison with develop skips nothing."""
+"""What the stand-in prints for the release build checks where no web checks installed the web client's packages:
+`git` fails, so the comparison with develop skips nothing."""
+BUILD_REUSED = "npm run build:check\n"
+"""What the stand-in prints for the release build checks where the web checks installed the packages: the build in
+`web/` on those `node_modules`, with no second `npm ci`."""
 
 
 @pytest.mark.parametrize("event", ["workflow_dispatch", "merge_group"])
-def test_the_web_part_runs_the_web_checks(tmp_path: Path, event: str) -> None:
+def test_the_web_part_runs_the_web_checks_and_then_the_release_build(tmp_path: Path, event: str) -> None:
     done = run_step(tmp_path, "web", event=event)
     assert done.returncode == 0, done.stdout + done.stderr
-    assert done.stdout == WEB_OUTPUT
-
-
-@pytest.mark.parametrize(
-    ("fail", "ran"),
-    [
-        ("npm ci", 1),
-        ("light_consistency.py web", 2),
-        ("light_consistency.py ui", 3),
-        ("platform-static-web", 4),
-    ],
-)
-def test_a_failing_web_check_fails_the_web_part(tmp_path: Path, fail: str, ran: int) -> None:
-    """The commands of the web part are joined with `&&`: the first that fails ends the part with its code."""
-    done = run_step(tmp_path, "web", event="workflow_dispatch", fail=fail)
-    assert done.returncode == 7, done.stdout + done.stderr
-    assert done.stdout == "".join(WEB_OUTPUT.splitlines(keepends=True)[:ran])
-
-
-@pytest.mark.parametrize("event", ["workflow_dispatch", "merge_group"])
-def test_the_build_part_runs_the_launcher_check_and_then_the_release_build(tmp_path: Path, event: str) -> None:
-    done = run_step(tmp_path, "build", event=event)
-    assert done.returncode == 0, done.stdout + done.stderr
-    assert groups_of(done.stdout) == {TITLES["launcher"]: LAUNCHER_OUTPUT, TITLES["build"]: BUILD_OUTPUT}
+    assert groups_of(done.stdout) == {TITLES["web"]: WEB_OUTPUT, TITLES["build"]: BUILD_OUTPUT}
+    assert list(groups_of(done.stdout)) == [TITLES["web"], TITLES["build"]]
     assert errors_of(done.stdout) == []
+
+
+def test_the_release_build_reuses_the_packages_the_web_checks_installed(tmp_path: Path) -> None:
+    """With `web/node_modules` in place (the `npm ci` of the web checks), the release build checks run
+    `npm run build:check` in `web/` and install nothing again; the stand-in prints its working directory."""
+    npm = '#!/bin/sh\necho "npm $*"\nif [ "$1" = ci ]; then mkdir -p web/node_modules; fi\n'
+    done = run_step(tmp_path, "web", event="workflow_dispatch", stand_ins={"npm": npm})
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert groups_of(done.stdout) == {TITLES["web"]: WEB_OUTPUT, TITLES["build"]: BUILD_REUSED}
 
 
 @pytest.mark.parametrize(
     ("fail", "part", "groups"),
     [
-        ("launcher-check", "launcher", {"launcher": "make launcher-check\n", "build": BUILD_OUTPUT}),
-        # the guard of the launcher's build, which the part runs after the check
-        ("light_consistency.py launcher", "launcher", {"launcher": LAUNCHER_OUTPUT, "build": BUILD_OUTPUT}),
-        ("platform-web-check", "build", {"launcher": LAUNCHER_OUTPUT, "build": BUILD_OUTPUT}),
+        ("npm ci", "web", {"web": "npm ci --prefix web\n", "build": BUILD_OUTPUT}),
+        ("light_consistency.py web", "web", {"web": "".join(WEB_OUTPUT.splitlines(keepends=True)[:2])}),
+        ("light_consistency.py ui", "web", {"web": "".join(WEB_OUTPUT.splitlines(keepends=True)[:3])}),
+        ("platform-static-web", "web", {"web": WEB_OUTPUT}),
+        ("platform-web-check", "build", {"web": WEB_OUTPUT, "build": BUILD_OUTPUT}),
     ],
 )
-def test_a_failing_part_of_the_build_fails_it_and_the_other_part_still_runs(
+def test_a_failing_check_of_the_web_part_fails_it_and_the_other_check_still_runs(
     tmp_path: Path, fail: str, part: str, groups: dict[str, str]
 ) -> None:
-    """No exit code is lost: the step fails and names the part that failed, and the other part still ran."""
-    done = run_step(tmp_path, "build", event="workflow_dispatch", fail=fail)
+    """The commands of the web checks are joined with `&&`: the first that fails ends them with its code. No exit code
+    is lost: the step fails and names the check that failed, and the other check still ran."""
+    done = run_step(tmp_path, "web", event="workflow_dispatch", fail=fail)
     assert done.returncode == 1, done.stdout + done.stderr
-    assert groups_of(done.stdout) == {TITLES[name]: text for name, text in groups.items()}
+    expected = {TITLES[name]: text for name, text in groups.items()}
+    expected.setdefault(TITLES["build"], BUILD_OUTPUT)
+    assert groups_of(done.stdout) == expected
     assert errors_of(done.stdout) == [f"::error title={TITLES[part]}::exit code 7; see the group of this name"]
 
 
 @pytest.mark.parametrize(("old", "new"), [('exit "$failed"', "exit 0"), ("|| code=$?", "|| code=0")])
-def test_the_build_tests_catch_a_swallowed_exit_code(tmp_path: Path, old: str, new: str) -> None:
-    """Mutation: a step that drops a part's exit code, or its own, passes with a failing part, which the test above
+def test_the_web_tests_catch_a_swallowed_exit_code(tmp_path: Path, old: str, new: str) -> None:
+    """Mutation: a step that drops a check's exit code, or its own, passes with a failing check, which the test above
     refuses."""
-    run = step_run("build")
+    run = step_run("web")
     assert run.count(old) == 1
-    done = run_step(tmp_path, "build", event="workflow_dispatch", fail="platform-web-check", run=run.replace(old, new))
+    done = run_step(tmp_path, "web", event="workflow_dispatch", fail="platform-web-check", run=run.replace(old, new))
     assert done.returncode == 0, done.stdout + done.stderr
 
 
@@ -562,35 +552,33 @@ def test_the_build_tests_catch_a_swallowed_exit_code(tmp_path: Path, old: str, n
 def test_only_a_feature_dispatch_that_changes_nothing_it_reads_skips_the_web_and_build_checks(
     tmp_path: Path, event: str, ref: str, skipped: bool
 ) -> None:
-    """With a `git` that finds no change of the branch, only a dispatch on a feature branch skips the launcher check
-    and the release build, says so in one line each and passes - also with a launcher check that would fail - and its
-    web part runs only the Python checks of the E2E harness. The merge queue and a dispatch on develop or main never
-    compare and run everything. (The stand-in `git` of the other tests fails: a comparison that is impossible runs the
-    checks.)"""
-    done = run_step(tmp_path / "build", "build", event=event, ref=ref, stand_ins={"git": GIT_EQUAL})
+    """With a `git` that finds no change of the branch, only a dispatch on a feature branch skips the release build,
+    says so in one line and passes - also with a release build that would fail - and its web checks run only the
+    Python checks of the E2E harness. The merge queue and a dispatch on develop or main never compare and run
+    everything. (The stand-in `git` of the other tests fails: a comparison that is impossible runs the checks.)"""
+    done = run_step(tmp_path / "web", "web", event=event, ref=ref, stand_ins={"git": GIT_EQUAL})
     assert done.returncode == 0, done.stdout
     assert groups_of(done.stdout) == {
-        TITLES["launcher"]: LAUNCHER_EQUAL if skipped else LAUNCHER_OUTPUT,
+        TITLES["web"]: WEB_EQUAL if skipped else WEB_OUTPUT,
         TITLES["build"]: BUILD_EQUAL if skipped else BUILD_OUTPUT,
     }
-    web = run_step(tmp_path / "web", "web", event=event, ref=ref, stand_ins={"git": GIT_EQUAL})
-    assert web.returncode == 0, web.stdout
-    assert web.stdout == (WEB_EQUAL if skipped else WEB_OUTPUT)
-    red = run_step(tmp_path / "red", "build", event=event, ref=ref, fail="launcher-check", stand_ins={"git": GIT_EQUAL})
+    red = run_step(
+        tmp_path / "red", "web", event=event, ref=ref, fail="platform-web-check", stand_ins={"git": GIT_EQUAL}
+    )
     assert red.returncode == (0 if skipped else 1), red.stdout
 
 
 def run_verdict(
-    tmp_path: Path, results: tuple[str, str, str], run: str | None = None
+    tmp_path: Path, results: tuple[str, str], run: str | None = None
 ) -> tuple[subprocess.CompletedProcess[str], str]:
-    """Runs the step `VERDICT` of the job `check` with the results of the parts `platform`, `web` and `build` as its
-    env gives them; the result and what it wrote to `GITHUB_ENV`."""
+    """Runs the step `VERDICT` of the job `check` with the results of the parts `platform` and `web` as its env gives
+    them; the result and what it wrote to `GITHUB_ENV`."""
     script = tmp_path / "verdict.sh"
     script.write_text(verdict_run() if run is None else run, encoding="utf-8")
     github_env = tmp_path / "github_env"
     github_env.write_text("", encoding="utf-8")
-    platform, web, build = results
-    env = {**os.environ, "PLATFORM": platform, "WEB": web, "BUILD": build, "GITHUB_ENV": str(github_env)}
+    platform, web = results
+    env = {**os.environ, "PLATFORM": platform, "WEB": web, "GITHUB_ENV": str(github_env)}
     done = subprocess.run(
         ["bash", "-e", str(script)], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=WAIT, check=False
     )
@@ -601,31 +589,31 @@ DISPATCH = "workflow_dispatch"
 FEATURE = "refs/heads/feature"
 QUEUE = "refs/heads/gh-readonly-queue/develop/pr-7-abc"
 STAGING = "refs/heads/staging"
-GREEN = ("success", "success", "success")
-SKIPPED = ("success", "skipped", "skipped")
+GREEN = ("success", "success")
+SKIPPED = ("success", "skipped")
+WEB = "web checks and release build"
 
 
 @pytest.mark.parametrize(
     ("results", "failed"),
     [
-        # every part passed: on a push and a dispatch on staging the parts `web` and `build` end green at once
+        # every part passed: on a push and a dispatch on staging the part `web` ends green at once
         (GREEN, ""),
         # a skipped part is missing: no part stands skipped, since the release gate judges every job of the run
-        (SKIPPED, "web checks"),
-        (("success", "success", "skipped"), "release build"),
-        (("skipped", "success", "success"), "platform tests"),
+        (SKIPPED, WEB),
+        (("skipped", "success"), "platform tests"),
         # a part that has no result, failed or was cancelled
-        (("success", "success", ""), "release build"),
-        (("failure", "success", "success"), "platform tests"),
-        (("success", "cancelled", "failure"), "web checks"),
-        (("success", "success", "cancelled"), "release build"),
-        (("cancelled", "skipped", "skipped"), "platform tests"),
+        (("success", ""), WEB),
+        (("failure", "success"), "platform tests"),
+        (("success", "cancelled"), WEB),
+        (("success", "failure"), WEB),
+        (("cancelled", "skipped"), "platform tests"),
         # a result that is no word of GitHub's is missing; it is never run as a command
-        (("success", "$(touch x)", "success"), "web checks"),
+        (("success", "$(touch x)"), WEB),
     ],
 )
 def test_the_job_check_is_green_only_when_every_part_is_green(
-    tmp_path: Path, results: tuple[str, str, str], failed: str
+    tmp_path: Path, results: tuple[str, str], failed: str
 ) -> None:
     """The required check: a part that is missing, skipped, failed or cancelled makes it red, and the first such part
     goes to `GITHUB_ENV` for the description of the commit status (`failed: <part>`)."""
@@ -638,7 +626,7 @@ def test_the_job_check_is_green_only_when_every_part_is_green(
     if failed:
         assert errors[0].startswith(f"::error title={failed}::")
     if results == SKIPPED:
-        assert "web checks: missing\n" in done.stdout
+        assert f"{WEB}: missing\n" in done.stdout
 
 
 CANCELLED_ERROR = (
@@ -652,18 +640,18 @@ says what the commit status says (ADR-2111, amendment of 2026-12-24)."""
 @pytest.mark.parametrize(
     ("results", "errors"),
     [
-        (("success", "cancelled", "success"), [f"::error title=web checks::{CANCELLED_ERROR}"]),
+        (("success", "cancelled"), [f"::error title={WEB}::{CANCELLED_ERROR}"]),
         (
-            ("cancelled", "success", "failure"),
+            ("cancelled", "failure"),
             [
                 f"::error title=platform tests::{CANCELLED_ERROR}",
-                "::error title=release build::failure, but this run needs it green",
+                f"::error title={WEB}::failure, but this run needs it green",
             ],
         ),
     ],
 )
 def test_a_cancelled_part_is_named_cancelled_and_keeps_the_check_red(
-    tmp_path: Path, results: tuple[str, str, str], errors: list[str]
+    tmp_path: Path, results: tuple[str, str], errors: list[str]
 ) -> None:
     """A cancelled part is no failed part: the verdict names it cancelled, the step still fails (the check run is never
     green without its parts), and the part goes to `FAILED_PART` like a failed one."""
@@ -683,15 +671,13 @@ def test_a_cancelled_part_is_named_cancelled_and_keeps_the_check_red(
             SKIPPED,
         ),
         # a part is not judged
-        ('verdict "web checks" "$WEB"\n', "", ("success", "failure", "success")),
-        ('verdict "release build" "$BUILD"\n', "", ("success", "success", "cancelled")),
+        (f'verdict "{WEB}" "$WEB"\n', "", ("success", "failure")),
+        ('verdict "platform tests" "$PLATFORM"\n', "", ("cancelled", "success")),
         # a failed part does not fail the step
         ("  exit 1\n", "  exit 0\n", SKIPPED),
     ],
 )
-def test_the_verdict_tests_catch_a_wider_rule(
-    tmp_path: Path, old: str, new: str, results: tuple[str, str, str]
-) -> None:
+def test_the_verdict_tests_catch_a_wider_rule(tmp_path: Path, old: str, new: str, results: tuple[str, str]) -> None:
     """Mutation: each change makes a run pass that the test above refuses."""
     script = verdict_run()
     assert script.count(old) == 1
@@ -763,19 +749,17 @@ def test_the_decision_tests_catch_a_changed_rule(tmp_path: Path, old: str, new: 
     assert mutated != kept
 
 
-def test_both_parts_decide_alike_and_every_later_step_follows_the_decision() -> None:
-    """The parts `web` and `build` have the same deciding step, with its values only through env, and every step after
-    it runs only on `needed=yes`; nothing of the part runs before it but the head check."""
-    assert need_step("web") == need_step("build")
+def test_the_web_part_decides_and_every_later_step_follows_the_decision() -> None:
+    """The part `web` has the deciding step, with its values only through env, and every step after it runs only on
+    `needed=yes`; nothing of the part runs before it but the head check."""
     step = need_step("web")
     assert step["id"] == "need"
     assert step["env"] == {"EVENT": "${{ github.event_name }}", "REF": "${{ github.ref }}"}
     assert set(step) == {"name", "id", "env", "run"}
     assert "${{" not in step["run"]
-    for name in ("web", "build"):
-        later = pr_job(name)["steps"][2:]
-        assert later, name
-        assert [item.get("if") for item in later] == [NEED_CONDITION] * len(later), name
+    later = pr_job("web")["steps"][2:]
+    assert later
+    assert [item.get("if") for item in later] == [NEED_CONDITION] * len(later)
 
 
 def test_the_job_check_reads_each_part_through_env_and_runs_after_all_of_them() -> None:
@@ -795,7 +779,6 @@ def test_the_job_check_reads_each_part_through_env_and_runs_after_all_of_them() 
     assert steps[1]["env"] == {
         "PLATFORM": "${{ needs.platform.result }}",
         "WEB": "${{ needs.web.result }}",
-        "BUILD": "${{ needs.build.result }}",
     }
     assert set(steps[1]) == {"name", "env", "run"}
     assert "${{" not in steps[1]["run"]
@@ -1002,8 +985,7 @@ def test_the_light_job_stays_light() -> None:
         for step in job["steps"]
         for found in re.findall(r"scripts/[\w./-]+", str(step.get("run") or ""))
     }
-    # `scripts/launcher` is no call: the launcher part names it among the paths it compares with develop
-    assert scripts == {"scripts/check_markdown.py", "scripts/light_consistency.py", "scripts/launcher"}
+    assert scripts == {"scripts/check_markdown.py", "scripts/light_consistency.py"}
 
 
 def test_the_script_runs_exactly_the_listed_tests() -> None:
