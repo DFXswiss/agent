@@ -230,6 +230,7 @@ def completed(
     rows: Sequence[Sequence[Any]],
     head: str,
     facts: dict[str, Any],
+    *,
     gate: object,
     required: Sequence[str],
 ) -> tuple[Check, ...]:
@@ -313,7 +314,7 @@ def read(connection: Connection, org: UUID, number: int, now: datetime) -> Found
     failing = engine.failing(found)
     kept = cast(dict[str, Any], row[4])
     gate = kept[KEY].get("release_gate") if isinstance(kept.get(KEY), dict) else None
-    items = completed(items, rows, head, kept, gate, () if known is None else known.required)
+    items = completed(items, rows, head, kept, gate=gate, required=() if known is None else known.required)
     state = _judged(items, kept, gate, failing)
     method = found.provenance.get("merge_method")
     return Found(

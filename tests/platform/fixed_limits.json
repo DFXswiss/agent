@@ -2768,7 +2768,7 @@
    "PAGE_MAX": "page"
   },
   "src/agent_hub/release/exception.py": {
-   "MAX_RED": "answer"
+   "MAX_OPEN": "answer"
   },
   "src/agent_hub/release/facts.py": {
    "MAX_AGE": "time"

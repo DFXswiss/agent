@@ -429,7 +429,7 @@ def collect(context: Any) -> int:
             permitted = [(org, number) for org, number in pulls if scope.permits(org, REPO)]
             run = PROCESS.loop.run_until_complete
             read = run_pass(context.pool, context.clock, app, permitted, run)
-            rules.run_pass(context.pool, context.clock, app.guard, AppRead(app, context.clock), permitted, run)
+            rules.run_pass(context.pool, context.clock, app.guard, AppRead(app, context.clock), permitted, run=run)
         finally:
             connection.execute("SELECT pg_advisory_unlock(%s)", (LOCK_KEY,))
     if read:

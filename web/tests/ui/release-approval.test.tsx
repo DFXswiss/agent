@@ -688,16 +688,23 @@ describe('a read that began before the approval was stored', () => {
     const print = await fingerprint(skKeyBlob(b64uDecode(made.keys[0]!.point), RP));
     inApp(made.t, made.auth.credentials, null);
     await waitFor(() => expect(flow()).toHaveAttribute('data-view', 'ready'));
-    // a further key is registered: the page reads again, and the hub's answer from before the approval is slow
+    // a further key is registered: the page and its rollout steps read again, and the hub's answers from before the
+    // approval are slow
     const route = `GET /v1/workgroups/${made.t.wg}/release-approvals`;
     const current = made.t.client.routes.get(route)!;
-    let late: ((value: unknown) => void) | null = null;
-    made.t.client.on(route, () => new Promise((resolve) => (late = resolve)));
+    const late: ((value: unknown) => void)[] = [];
+    made.t.client.on(
+      route,
+      () =>
+        new Promise((resolve) => {
+          late.push(resolve);
+        }),
+    );
     vi.mocked(enrollApprovalKey).mockResolvedValueOnce(undefined as never);
     fireEvent.click(screen.getByTestId('release.approve.keys.toggle'));
     fireEvent.click(await screen.findByTestId('release.keys.further'));
     fireEvent.click(screen.getByTestId('release.keys.create'));
-    await waitFor(() => expect(late).not.toBeNull());
+    await waitFor(() => expect(late).toHaveLength(2));
     made.t.client.on(route, current);
     made.hub.approve = () => {
       const given = answer(requestId, [{ fingerprint: print, person_id: made.t.me.id }], 'ordered');
@@ -707,7 +714,7 @@ describe('a read that began before the approval was stored', () => {
     fireEvent.click(screen.getByTestId('release.approve.give'));
     await waitFor(() => expect(screen.getByTestId('release.approve.count')).toHaveAttribute('data-state', 'ordered'));
     const reads = made.t.client.of(route).length;
-    await act(async () => late!({ requests: [] }));
+    await act(async () => late.forEach((resolve) => resolve({ requests: [] })));
     expect(screen.getByTestId('release.approve.count')).toHaveAttribute('data-state', 'ordered');
     expect(screen.queryByTestId('release.approve.give')).toBeNull();
     await waitFor(() => expect(made.t.client.of(route).length).toBeGreaterThan(reads));

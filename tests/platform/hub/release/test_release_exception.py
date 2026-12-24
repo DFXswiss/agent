@@ -331,11 +331,11 @@ def test_a_running_check_is_excepted_by_its_name(release: Release) -> None:
     assert release.stored()[0][4][-1] == {"name": "platform / e2e", "state": "running"}
 
 
-def test_a_missing_check_is_excepted_by_its_name(release: Release) -> None:
+def test_a_missing_check_is_excepted_by_its_name(release: Release, owner: psycopg.Connection[Any]) -> None:
     """Red without the change: `checks_missing`, stricter than GitHub. The release gate and a check of the trusted
     lifecycle never ran, and a workflow of it still runs."""
     checkpoints = release.checkpoints
-    checkpoints.outbox.desk.execute("DELETE FROM hub.core_check WHERE name = 'release gate'")
+    owner.execute("DELETE FROM hub.core_check WHERE name = 'release gate'")
     pull_facts(checkpoints, gate="missing", checks="failure", red_checks=True)
     assert release.page()["checks_state"] == "missing"
     assert release.reason(release.give()) == "checks_missing"
@@ -514,9 +514,11 @@ def test_an_exception_whose_check_turned_green_still_holds_for_the_others(releas
     assert [row[0] for row in release.run()[1]] == ["merged"]
 
 
-def test_the_executor_merges_with_missing_and_running_checks_excepted(release: Release) -> None:
+def test_the_executor_merges_with_missing_and_running_checks_excepted(
+    release: Release, owner: psycopg.Connection[Any]
+) -> None:
     checkpoints = release.checkpoints
-    checkpoints.outbox.desk.execute("DELETE FROM hub.core_check WHERE name = 'release gate'")
+    owner.execute("DELETE FROM hub.core_check WHERE name = 'release gate'")
     check(checkpoints, "e2e", None, status="queued", id=9)
     pull_facts(checkpoints, gate="missing", checks="failure", red_checks=True)
     release.order(("platform / unit", "release gate", "platform / e2e"))

@@ -135,7 +135,7 @@ def test_rules_out_of_form_are_no_answer() -> None:
 def once(checkpoints: Checkpoints, github: GitHub, guard: str = "ok") -> int:
     hub, org = checkpoints.outbox.hub, UUID(str(checkpoints.outbox.desk.org))
     state = SimpleNamespace(state=lambda _now: guard)
-    return rules.run_pass(hub.pool, hub.clock, state, github, [(org, NUMBER)], asyncio.run)
+    return rules.run_pass(hub.pool, hub.clock, state, github, [(org, NUMBER)], run=asyncio.run)
 
 
 def kept(checkpoints: Checkpoints) -> rules.Rules | None:
@@ -172,7 +172,7 @@ def test_nothing_is_asked_with_a_low_budget_or_without_a_release(checkpoints: Ch
     github, hub = GitHub([], OPEN), checkpoints.outbox.hub
     assert once(checkpoints, github, guard="slow") == 0
     free = SimpleNamespace(state=lambda _now: "ok")
-    assert rules.run_pass(hub.pool, hub.clock, free, github, [], asyncio.run) == 0
+    assert rules.run_pass(hub.pool, hub.clock, free, github, [], run=asyncio.run) == 0
     assert github.asked == []
 
 

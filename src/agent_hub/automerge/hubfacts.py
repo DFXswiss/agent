@@ -870,9 +870,8 @@ async def build(
         "base_excluded": base_ref in _listed(config.get("a38"), "exclude", ()),
         "base_release_rule": rule_bases is None or base_ref in rule_bases,
         "mergeable": pull.get("mergeable") is True and pull.get("mergeable_state") == "clean",
+        **_named(**{UNSTABLE: pull.get("mergeable") is True and pull.get("mergeable_state") == UNSTABLE}),
     }
-    if pull.get("mergeable") is True and pull.get("mergeable_state") == UNSTABLE:
-        facts[UNSTABLE] = True
     if facts["fork"]:  # ADR-1661 step 5: what the approval of a fork's held runs needs beyond auto-merge's facts
         facts[FORK_APPROVAL] = fork_approval(config, pull, changed, base_ref=base_ref, default=default)
     # the guard's reader counts a Review 2 of any model while the policy does not load (`rules.guard._model`): the

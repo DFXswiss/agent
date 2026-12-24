@@ -117,6 +117,7 @@ def run_pass(
     guard: Any,
     github: Any,
     pulls: Sequence[tuple[UUID, int]],
+    *,
     run: Callable[[Any], tuple[str, ...]],
 ) -> int:
     """Read the rules once and keep them for every release pull request of `pulls`; the number kept. Nothing is asked

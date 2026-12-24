@@ -481,6 +481,7 @@ def _cleared(
     row: tuple[Any, ...],
     assessor: Assessor,
     assessment: Assessment | None,
+    *,
     assessed: Assessment | None = None,
 ) -> str | None:
     """Revalidate the claimed request in one transaction and settle it when a check fails; None when the write may
@@ -707,7 +708,7 @@ def _run(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], assess
         return stopped
     assessed = assessor.assess(request)
     assessment = _with_exception(pool, clock, request, assessed)
-    stopped = _cleared(pool, clock, row, assessor, assessment, assessed)
+    stopped = _cleared(pool, clock, row, assessor, assessment, assessed=assessed)
     if stopped is not None:
         return stopped
     try:
