@@ -91,14 +91,21 @@ def _announce(keys: Keys, *devices: Any) -> None:
         )
 
 
-def _mark(keys: Keys, record: str, kind: str = limits.EXHAUSTED, until: timedelta | None = timedelta(hours=1)) -> None:
-    """A limit the hub keeps under the record's ID, from a minute ago until `until` from now (None: no known end)."""
+def _mark(
+    keys: Keys,
+    record: str,
+    kind: str = limits.EXHAUSTED,
+    until: timedelta | None = timedelta(hours=1),
+    model: str | None = None,
+) -> None:
+    """A limit the hub keeps under the record's ID, from a minute ago until `until` from now (None: no known end);
+    `model`: the model a limit of the kind `limits.REFUSED_MODEL` names."""
     now = _desk(keys).hub.clock()
     keys.execute(
-        "INSERT INTO hub.access_limit (id, access_key, kind, at, until, org_id, session_id, device_id, created_at)"
-        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
-        new_id(), record, kind, now - timedelta(minutes=1), None if until is None else now + until, _desk(keys).org,
-        new_id(), keys.device.id, now,
+        "INSERT INTO hub.access_limit (id, access_key, kind, model, at, until, org_id, session_id, device_id,"
+        " created_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+        new_id(), record, kind, model, now - timedelta(minutes=1), None if until is None else now + until,
+        _desk(keys).org, new_id(), keys.device.id, now,
     )  # fmt: skip
 
 
@@ -467,8 +474,7 @@ def test_the_log_tells_a_record_that_refuses_the_model_from_a_used_up_one(keys: 
     with keys.hub.pool.connection() as connection:
         facts = access.facts_of(connection, session, now, keys.hub.config.platform_root_key)
     assert facts is not None
-    _mark(keys, primary, limits.REFUSED_MODEL)
-    keys.execute("UPDATE hub.access_limit SET model = %s WHERE access_key = %s", facts.model, primary)
+    _mark(keys, primary, limits.REFUSED_MODEL, model=facts.model)
     [(until,)] = keys.rows("SELECT until FROM hub.access_limit WHERE access_key = %s", primary)
     _again(keys, session)
     assert _order(keys, session)[:3] == ("subscription", "shared", further)

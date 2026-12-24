@@ -258,7 +258,9 @@ def test_the_reviewers_access_follows_the_access_walk(  # noqa: PLR0917 - the pa
     access walk would take (`access._program_order`: the organization's, then the owner's own) is free and the owner
     holds no API key of it; a free own subscription keeps the preferred model."""
     from agent_hub.models import access, limits  # noqa: PLC0415
+    from agent_hub.subscriptions import shared  # noqa: PLC0415
 
+    monkeypatch.setattr(shared, "org_further", lambda *_: ())
     org, owner, record = UUID(int=11), UUID(int=12), UUID(int=13)
     seen: list[Any] = []
 

@@ -146,6 +146,43 @@ def _records(keys: Keys) -> str:
     return str(free)
 
 
+@pytest.fixture
+def alone(keys: Keys, free: str, migrated_db: HubDatabase) -> str:
+    """The organization holds its 200 further records alone and the writer no own subscription of the family, so nothing
+    but a further record can serve; `free`."""
+    with statement_budget.fixture_setup("alone"):
+        keys.execute(
+            "DELETE FROM hub.credential WHERE kind = 'openai_subscription' AND is_primary"
+            " AND owner_id = ANY(%s::uuid[])",
+            [_desk(keys).org, keys.bill.scene.writer.id],
+        )
+        quiet(migrated_db, "hub.credential")
+    return free
+
+
+@pytest.fixture
+def fleet(keys: Keys, alone: str, migrated_db: HubDatabase) -> None:
+    """`DEVICES` devices assigned to each of `WORKGROUPS` workgroups of the organization, none of which announced the
+    feature."""
+    with statement_budget.fixture_setup("fleet"):
+        _load(
+            keys, _FLEET, org=_desk(keys).org, now=keys.hub.clock(), devices=DEVICES, workgroups=WORKGROUPS,
+            device=keys.device.id, feature=PROGRAM_RECORDS,
+        )  # fmt: skip
+        quiet(migrated_db, "hub.wg_device", "hub.wg", "hub.device", "hub.org_member", "hub.principal")
+
+
+def _own_used_up(keys: Keys) -> None:
+    """The writer's own subscription of the family, which the walk takes after the organization's, is used up."""
+    now = keys.hub.clock()
+    keys.execute(
+        "INSERT INTO hub.access_limit (id, access_key, kind, reason, at, until, org_id, session_id, device_id,"
+        " created_at) VALUES (%s, %s, 'exhausted', 'retry_after', %s, %s, %s, %s, %s, %s)",
+        new_id(), limits.own_key(keys.bill.scene.writer.id, "openai"), now - timedelta(minutes=1),
+        now + timedelta(days=4), _desk(keys).org, new_id(), keys.device.id, now,
+    )  # fmt: skip
+
+
 def _report(figures: dict[str, list[float]]) -> None:
     for name, found in figures.items():
         print(f"\nE-87 {name}: {max(found) * 1000:.1f} ms; every call ms {[round(value * 1000, 1) for value in found]}")
@@ -181,15 +218,18 @@ def test_the_decision_over_201_program_records_answers_within_100_ms(keys: Keys,
 
     figures = {"access.decide (201 records)": _slowest(again), "org_program_steps (201 records)": _slowest(steps)}
     assert _current(keys, session)[1:4] == ("subscription", "shared", free)
-    # every record is used up: the decision reads the same and waits for the earliest release
+    # every record is used up, and so is the owner's own subscription: the decision reads the same and waits
     keys.execute("UPDATE hub.access_limit SET ended_at = NULL WHERE access_key = %s", free)
+    _own_used_up(keys)
     figures["access.decide (201 records, all used up)"] = _slowest(again)
-    assert _current(keys, session)[4] is not None
+    waiting = _current(keys, session)
+    assert waiting[1:3] == ("subscription", "shared")
+    assert waiting[4] is not None and waiting[4]["until"] is not None
     _report(figures)
 
 
 def test_the_reviewer_and_the_model_picker_of_a_private_organization_answer_within_100_ms(
-    keys: Keys, free: str, monkeypatch: pytest.MonkeyPatch
+    keys: Keys, alone: str, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """ADR-1907: the private organization of an admin holds no record of its own, so its reviewer and its model picker
     read the organization's (`shared.ADMIN_FURTHER`, `choice._further_record`) - without a primary one, with 180
@@ -198,7 +238,6 @@ def test_the_reviewer_and_the_model_picker_of_a_private_organization_answer_with
     _obeying(keys, RUNTIME, PROGRAM_RECORDS)
     org, writer = _desk(keys).org, keys.bill.scene.writer.id
     private, _record, session = _scene(keys)
-    keys.execute("DELETE FROM hub.credential WHERE owner_id = %s AND kind = 'openai_subscription' AND is_primary", org)
     [(task,)] = keys.rows("SELECT task_id::text FROM hub.session WHERE id = %s", session)
     found: list[Any] = []
 
@@ -229,12 +268,17 @@ def test_the_reviewer_and_the_model_picker_of_a_private_organization_answer_with
     assert found[:TRIES] == [True] * TRIES
     assert all(isinstance(item, Fallback) for item in found[TRIES : 2 * TRIES])
     assert found[2 * TRIES :] == [False] * TRIES
-    # one release of the scene and 179 records: exactly the bound
-    keys.execute(
-        "DELETE FROM hub.credential WHERE id IN (SELECT id FROM hub.credential WHERE owner_id = %s"
-        " AND kind = 'openai_subscription' AND id <> %s LIMIT %s)",
-        org, free, RECORDS + 1 - ADMIN_PRIVATE_LIMIT,
-    )  # fmt: skip
+    # no release of the first program and 180 records: exactly the bound
+    with migrated_db.admin() as admin:
+        admin.execute("DELETE FROM hub.subscription_use WHERE orgs ? %s", (org,))
+        admin.execute(
+            "DELETE FROM hub.credential WHERE id IN (SELECT id FROM hub.credential WHERE owner_id = %s"
+            " AND kind = 'openai_subscription' AND id <> %s LIMIT %s)",
+            (org, alone, RECORDS - ADMIN_PRIVATE_LIMIT),
+        )
+    with keys.hub.pool.connection() as connection:
+        served = {private: shared.admin_orgs(connection, private, writer, on=True, devices=False)}
+        assert shared.candidates_of(connection, served) == {private: ADMIN_PRIVATE_LIMIT}
     found.clear()
     figures["review_child.decide (private organization, 180 candidates)"] = _slowest(decide)
     figures["GET /v1/orgs/{org}/models (private organization, 180 candidates)"] = _slowest(
@@ -246,24 +290,19 @@ def test_the_reviewer_and_the_model_picker_of_a_private_organization_answer_with
 
 
 def test_the_question_whether_a_device_opens_further_records_answers_within_100_ms(
-    keys: Keys, free: str, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+    keys: Keys, fleet: None, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`shared.TAKES_FURTHER` over 60,000 assignments of the organization, while no device announced the feature - every
     deployment before the runner's part, where the statement finds nothing to stop at - and once every one did; and the
     calls that ask it for an organization with 200 further records no device opens."""
     _accepted(monkeypatch, accepted=True)
-    desk, now = _desk(keys), keys.hub.clock()
+    desk = _desk(keys)
     _pooled(keys)
     _obeying(keys, CAPACITY_MOVE, RUNTIME)
     task, session = desk.started()
     desk.walk(session, "vm_assigning", "prompt_delivering", "working")
     keys.bill.scene.sessions[session] = (task, desk.wg)
     _other_device(keys, MODEL_ACCESS_ORDER)
-    fleet = {"devices": DEVICES, "workgroups": WORKGROUPS, "device": keys.device.id, "feature": PROGRAM_RECORDS}
-    _load(keys, _FLEET, org=desk.org, now=now, **fleet)
-    primary = "DELETE FROM hub.credential WHERE owner_id = %s AND kind = 'openai_subscription' AND is_primary"
-    keys.execute(primary, desk.org)
-    quiet(migrated_db, "hub.wg_device", "hub.wg", "hub.device", "hub.org_member", "hub.principal", "hub.credential")
     asked: list[bool] = []
     ops, review = keys.bill.meter.ops, {"child_model": ASTRA, "child_profile": "review"}
 
@@ -293,7 +332,8 @@ def test_the_question_whether_a_device_opens_further_records_answers_within_100_
     }
     assert asked == [False] * TRIES
     assert keys.rows("SELECT DISTINCT reason FROM hub.review2_fallback WHERE task_id = %s", task) == [("credential",)]
-    keys.execute("UPDATE hub.device SET features = array_append(features, %s)", PROGRAM_RECORDS)
+    with migrated_db.admin() as admin:
+        admin.execute("UPDATE hub.device SET features = array_append(features, %s)", (PROGRAM_RECORDS,))
     quiet(migrated_db, "hub.device")
     asked.clear()
     figures["takes_further (60,000 assignments, every device)"] = _slowest(ask)
@@ -350,13 +390,7 @@ def test_the_requests_of_a_review_2_over_201_program_records_answer_within_100_m
     figures["GET /v1/me/subscriptions/summary (201 records)"] = _slowest(lambda: read("/v1/me/subscriptions/summary"))
     # now every record is used up, and so is the owner's own subscription, which the walk would take next
     keys.execute("UPDATE hub.access_limit SET ended_at = NULL WHERE access_key = %s", free)
-    now = keys.hub.clock()
-    keys.execute(
-        "INSERT INTO hub.access_limit (id, access_key, kind, reason, at, until, org_id, session_id, device_id,"
-        " created_at) VALUES (%s, %s, 'exhausted', 'retry_after', %s, %s, %s, %s, %s, %s)",
-        new_id(), limits.own_key(keys.bill.scene.writer.id, "openai"), now - timedelta(minutes=1),
-        now + timedelta(days=3), desk.org, new_id(), keys.device.id, now,
-    )  # fmt: skip
+    _own_used_up(keys)
     figures["POST /v1/device/operations subagent.request (201 records, fallback)"] = _slowest(register)
     assert keys.rows("SELECT DISTINCT reason FROM hub.review2_fallback WHERE task_id = %s", task) == [("quota",)]
     hub = _at_hub(caplog)
