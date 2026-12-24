@@ -384,6 +384,13 @@ class NewTask:
     captured: bool
 
 
+def _lock_hosted(connection: Connection, user: UUID, *, orchestrator: bool) -> None:
+    """The creation of the user's hosted orchestrator takes the user's pairing lock before every lock of
+    `append_events` and before the global audit lock (`hosted.lock_new`); any other task takes none."""
+    if orchestrator:
+        hosted.lock_new(connection, user)
+
+
 def _profile_snapshot(
     connection: Connection, new: NewTask, checked: analysis_request.Analysis | None, *, orchestrator: bool
 ) -> Jsonb | None:
@@ -600,6 +607,7 @@ def create_task(
                     connection, user, task_id, wg_id, events, given=given, todos=todos, todo_ids=todo_ids
                 )
             )
+        _lock_hosted(connection, user, orchestrator=orchestrator)
         # checked against the hub's time only for a new task: a late retry still gets the stored answer
         checked = None if analysis is None else analysis_request.parse(analysis, now)
         check_model(context.config.model_catalog, model_id)
