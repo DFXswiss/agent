@@ -516,7 +516,7 @@ describe('one approval', () => {
       expect(renewable(at('refused', reason))).toBe(true);
       expect(counted(signed, at('refused', reason))).toBe(false);
     }
-    for (const other of [at('refused', 'checks_not_green'), at('refused', null), at('queued', 'approvals_missing')]) {
+    for (const other of [at('refused', 'branch_protected'), at('refused', null), at('queued', 'approvals_missing')]) {
       expect(renewable(other)).toBe(false);
       expect(counted(signed, other)).toBe(true);
     }

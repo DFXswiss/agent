@@ -347,6 +347,16 @@ def test_no_two_jobs_start_together() -> None:
     assert no_offsets(found) == dict.fromkeys(offsets, 0.0)
 
 
+def test_the_places_of_the_start_window_are_all_used() -> None:
+    """Jobs fill the window of 5 s place by place, `OFFSET_STEP_SECONDS` apart, before any gap is cut below a step: 66
+    equal jobs keep the bound of two first passes within 150 ms. Halving the widest gap cut one to 39 ms at the 66th,
+    and with the hub's jobs of several intervals to 62 ms at the 90th."""
+    offsets = spread_offsets([Job(f"test.place.n{number}", 60, lambda _context: None) for number in range(66)])
+    starts = sorted(offsets.values())
+    assert min(later - earlier for earlier, later in itertools.pairwise(starts)) >= 0.075
+    assert max(sum(1 for later in starts if start <= later < start + 0.15) for start in starts) == 2
+
+
 def test_the_first_pass_waits_its_offset() -> None:
     """The first pass waits `initial_delay_seconds` and the job's offset; the passes after it the interval alone."""
     starts: list[float] = []
