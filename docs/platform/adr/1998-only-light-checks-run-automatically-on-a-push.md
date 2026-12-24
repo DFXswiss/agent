@@ -16,7 +16,8 @@ Every sentence below on the release suites or on a required run at the release h
   The push run of `check` keeps the JSON, Markdown and platform consistency checks and sets up no Node.
   The default CI budget of 10 runner-minutes per push stays unchanged, and `static` keeps 3 minutes on every long-lived branch.
   Changed by the amendment of 2026-12-24 on the job limits (below): `static` has 2 minutes on every event, and the push run of `check` has the minute.
-  Changed by the amendment of 2026-12-24 on runners of their own (below): the parts of `platform-pr-check` run as jobs on runners of their own, every light job has a time limit of 10 minutes as a safety net against a hung job, and the default CI budget of 10 runner-minutes in total per push or pull request update is held by the measured running time of all automatic jobs (`tests/platform/test_ci_budget.py`).
+  Changed by the amendment of 2026-12-24 on runners of their own (below): the parts of `platform-pr-check` run as jobs on runners of their own, and every light job has a time limit of 10 minutes as a safety net against a hung job.
+  The default CI budget of 10 runner-minutes in total per push or pull request update stays and is held by the measured running time of all automatic jobs (`tests/platform/test_ci_budget.py`).
 
 (Numbered after its pull request, `adr/README.md`.)
 

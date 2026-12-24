@@ -235,10 +235,12 @@ def test_every_figure_names_its_run() -> None:
             if run == SKIPPED:
                 assert seconds == 0, (event, key)
             elif run == ESTIMATE:
-                assert event in PUSHES and key in {(CHECK, "web"), (CHECK, "build")}, (event, key)
+                assert event in PUSHES, (event, key)
+                assert key in {(CHECK, "web"), (CHECK, "build")}, (event, key)
                 assert seconds == 15, (event, key)
             else:
-                assert run.isdigit() and seconds > 0, (event, key)
+                assert run.isdigit(), (event, key)
+                assert seconds > 0, (event, key)
 
 
 def _matches(patterns: list[str], branch: str) -> bool:
