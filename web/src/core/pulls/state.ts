@@ -118,7 +118,7 @@ const figureFields = ({ counts, stalePeople, openPeople = null }: ListFigures) =
 });
 
 /** The list that holds only the figures of a workgroup's whole open list, for every person (the one page "Pull
- *  Requests" reads them for its filter of the responsible person, whoever is chosen; PULLS-ONE-PAGE). */
+ *  Requests" reads them for its numbers per person, while no person is chosen; PULLS-ONE-PAGE). */
 export const figuresKey = (wg: string, age: string | null = null): string =>
   age === null ? `${wg} figures` : `${wg} figures ${age}`;
 
