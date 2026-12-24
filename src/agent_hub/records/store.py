@@ -58,6 +58,23 @@ Writes
   `add_todo` takes the to-do's ID from its caller when it names one (`todo_id`: the operation of a session's
   `task.todo_add`, or the ID a person's client chose for the sealed text); an ID that exists already is `conflict`
   (reason `todo_exists`) and nothing is written.
+- `add_order_todos`: the to-dos of origin `order` of a task its creation writes, in the transaction of `POST /v1/tasks`
+  (switch `task_todos`, `agent_hub.tasks.service.create_task`): at most `MAX_ORDER_TODOS`, positions 1 to n, three
+  statements (the task's organization, its count, the to-dos in one statement of several rows), each with the ID of
+  its text's event (`text_event_id`) and the creation's signing author as `created_by`; an ID that exists already is
+  `conflict` (reason `todo_exists`). `order_todos` reads them back by position with their text's event for a
+  repetition of the creation (one range of `task_todo_item_position`).
+- The count of a release pull request (switch `task_todos`, `agent_hub.records.contained`): every write that changes a
+  task's count of open to-dos - `insert_record` when its findings open or reopen to-dos, `add_todo`, `finish_todo`,
+  `drop_todo` and `reopen_todo` - queues the repositories the task has a link in as its last statement
+  (`contained.TASK`), after the task's row and the pull request's row, when its caller passes `count_contained` (the
+  switch on); without it, not one statement more. `add_order_todos` queues nothing: it writes the to-dos of a task
+  that its caller's transaction creates, and no link names that task yet (a row of `hub.core_pull_task` names a task
+  that exists: `agent_hub.pulls.tasks.link_operation`, `link_title`), so `contained.TASK` would find no repository.
+  The task's later link of a merged pull request queues its repository - a device's link at the end of
+  `agent_hub.contexts.involvement.register` (`contexts/involvement.py:274`), a title link at the end of the pull
+  request's writer (`pulls/store.py:788`, `pulls/handoff.py:488`) - and a linked pull request that merges later
+  reaches the count through its new stage row (`glance/check.py:292`).
 
 Reads (`PAGE` rows a page, keyset pagination)
 - `record` by its ID; `records_of_pull` newest first; `head_records` the review record of each run and the newest
@@ -99,7 +116,7 @@ from uuid import UUID
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
-from agent_hub.records import lists
+from agent_hub.records import contained, lists
 
 MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}")
 """A model number of a lane, as `hub.core_review.model`."""
@@ -204,8 +221,10 @@ PULL_COUNTS: LiteralString = (
 )
 """The counts of the pull request whose row `LOCK_PULL` holds (key `core_pull_repo_id_number_key`; each run one probe
 of `pull_record_review`, read in this statement's snapshot, taken after the lock). `open_blockers` is the sum of the
-two records' counts: a finding has no identity across records, so a blocker both runs name counts twice, and the merge
-condition `merge_blockers` reads only whether it is above 0."""
+two records' counts: a finding has no identity across records, so a blocker both runs name counts twice. The merge
+condition `merge_blockers` does not read it: it counts the same sum over the review records at exactly the head it
+assesses (`agent_hub.mergepolicy.engine.HEAD_BLOCKERS`, ADR-2294 point 5), reads only whether that sum is above 0, and
+is unknown while that head has no review record."""
 OUTSIDE_COUNTS: LiteralString = (
     "UPDATE hub.pull_record_pull p SET open_blockers = CASE WHEN p.head_sha = %(head)s THEN"
     " COALESCE((SELECT r.blockers FROM hub.pull_record r WHERE r.pull_id = p.id AND r.head_sha = p.head_sha"
@@ -222,6 +241,21 @@ INSERT_TODO: LiteralString = (
     " %(now)s, 'open', %(now)s) ON CONFLICT (id) DO NOTHING RETURNING " + TODO_COLUMNS
 )
 """The new to-do; nothing for an ID that exists already (primary key), which the caller refuses (`todo_exists`)."""
+INSERT_ORDER_TODOS: LiteralString = (
+    "INSERT INTO hub.task_todo_item (id, org_id, wg_id, task_id, position, origin, created_by, created_at, state,"
+    " state_at, text_event_id) SELECT u.id, %(org)s, %(wg)s, %(task)s, u.position, 'order', %(by)s, %(now)s, 'open',"
+    " %(now)s, u.event FROM unnest(%(ids)s::uuid[], %(positions)s::integer[], %(events)s::uuid[])"
+    " AS u(id, position, event) ON CONFLICT (id) DO NOTHING RETURNING id"
+)
+"""The to-dos of origin `order` of a task the caller creates, positions 1 to n, each with the ID of its text's event
+(`add_order_todos`; at most `lists.MAX_ORDER_TODOS` rows, each one probe of the primary key and of
+`task_todo_item_position`); nothing for an ID that exists already, which the caller refuses (`todo_exists`)."""
+ORDER_TODOS: LiteralString = (
+    "SELECT id, text_event_id FROM hub.task_todo_item WHERE task_id = %s AND position <= %s AND origin = 'order'"
+    " ORDER BY position"
+)
+"""The to-dos of origin `order` of a task by position with their text's event (`order_todos`): written only by its
+creation at positions 1 to n, so one range of `task_todo_item_position` of at most `lists.MAX_ORDER_TODOS` rows."""
 FINISH: LiteralString = (
     "UPDATE hub.task_todo_item SET state = 'done', state_at = %(now)s, done_repo_id = %(repo)s,"
     " done_pull_id = %(pull)s, done_number = %(number)s, done_head_sha = %(head)s, done_session_id = %(session)s,"
@@ -657,8 +691,11 @@ def _reopen_done(connection: Any, org: UUID, task: UUID, todos: list[UUID], now:
         raise _refuse("conflict", "todo_state")
 
 
-def insert_record(connection: Any, new: NewRecord, *, todo_task: UUID | None = None) -> Stored:
-    """Store a record with its findings and the to-dos they open (module docstring)."""
+def insert_record(
+    connection: Any, new: NewRecord, *, todo_task: UUID | None = None, count_contained: bool = False
+) -> Stored:
+    """Store a record with its findings and the to-dos they open (module docstring); with `count_contained` (switch
+    `task_todos`) a record whose findings open or reopen to-dos queues the count of the release pull requests last."""
     _check(new)
     counts = {name: sum(1 for finding in new.findings if finding.cls == name) for name in lists.FINDING_CLASSES}
     review = new.kind == "review"
@@ -751,6 +788,8 @@ def insert_record(connection: Any, new: NewRecord, *, todo_task: UUID | None = N
                 OUTSIDE_COUNTS if new.outside else PULL_COUNTS,
                 {"head": new.head, "opened": len(opening), "repo": new.repo, "number": new.number, "now": new.at},
             )
+        if count_contained and todo_task is not None and todo_findings:
+            contained.queue_task(connection, todo_task, new.at)  # last: after the task's and the pull request's rows
     record = Record(
         id=record_id,
         org=new.org,
@@ -781,11 +820,13 @@ def add_todo(
     session: UUID | None = None,
     by: UUID | None = None,
     todo_id: UUID | None = None,
+    count_contained: bool = False,
 ) -> Todo:
     """A new open to-do at the end of the list of the task of the organization (`order`, `person` with `by`, `session`
     with `session`; a `review` to-do comes only from `insert_record`); a task of another organization is
     `not_found`. `todo_id` is the to-do's ID when the caller names one (module docstring), an ID that exists already is
-    `conflict` (reason `todo_exists`)."""
+    `conflict` (reason `todo_exists`). `count_contained` (switch `task_todos`): the count of the release pull requests
+    is queued last (module docstring)."""
     if origin not in lists.TODO_ORIGINS or origin == "review":
         raise _refuse("params_invalid", "origin")
     if (origin == "person" and by is None) or (origin == "session" and session is None):
@@ -809,7 +850,46 @@ def add_todo(
         ).fetchone()
         if row is None:
             raise _refuse("conflict", "todo_exists")
+        if count_contained:
+            contained.queue_task(connection, task, now)
     return _todo(row)
+
+
+def add_order_todos(
+    connection: Any, org: UUID, task: UUID, todos: Sequence[tuple[UUID, UUID]], *, by: UUID, now: datetime
+) -> None:
+    """The to-dos of origin `order` of the task `task` of the organization, which the caller creates in its transaction
+    (`POST /v1/tasks`, `agent_hub.tasks.service.create_task`): positions 1 to n in the order of `todos`, each pair the
+    to-do's ID and the ID of the event `task.todo` the creation stored as its text (`text_event_id`), written by `by`,
+    the signing author of the creation and of every one of its events (the person, or the person's agent with its own
+    identity), and the task's count, in three statements (the task's organization, its count, the to-dos). The task
+    has no to-do yet, so the positions start at 1 without a read of the highest one. At most `MAX_ORDER_TODOS`
+    (`params_invalid` with the reason `order_todos_limit` beyond, before anything is written); an ID that exists already
+    is `conflict` (reason `todo_exists`) and nothing stays written. It queues no count of a release pull request: the
+    new task has no link yet, and its later link queues one (module docstring, the count of a release pull request)."""
+    if not todos or len(todos) > lists.MAX_ORDER_TODOS:
+        raise _refuse("params_invalid", "order_todos_limit")
+    with connection.transaction():
+        wg = _count_open(connection, org, task, len(todos))
+        params = {
+            "org": org,
+            "wg": wg,
+            "task": task,
+            "by": by,
+            "now": now,
+            "ids": [todo for todo, _ in todos],
+            "positions": list(range(1, len(todos) + 1)),
+            "events": [event for _, event in todos],
+        }
+        if len(connection.execute(INSERT_ORDER_TODOS, params).fetchall()) != len(todos):
+            raise _refuse("conflict", "todo_exists")
+
+
+def order_todos(connection: Any, task: UUID) -> list[tuple[UUID, UUID]]:
+    """The to-dos of origin `order` of a task by position, each with the ID of its text's event (`ORDER_TODOS`, at most
+    `MAX_ORDER_TODOS` rows): what a repetition of its creation is compared with."""
+    rows = connection.execute(ORDER_TODOS, (task, lists.MAX_ORDER_TODOS)).fetchall()
+    return [(row[0], row[1]) for row in rows]
 
 
 def _todo_of(connection: Any, org: UUID, task: UUID, todo: UUID) -> None:
@@ -829,9 +909,11 @@ def _close(
     params: dict[str, Any],
     repo: UUID | None = None,
     pull: UUID | None = None,
+    count_contained: bool = False,
 ) -> Todo:
     """An open to-do done or dropped and the task's count, the task's row first; a done to-do names a repository of
-    the organization, or a row of `hub.pull_record_pull` of the organization (`pull`)."""
+    the organization, or a row of `hub.pull_record_pull` of the organization (`pull`). `count_contained` (switch
+    `task_todos`): the count of the release pull requests is queued last (module docstring)."""
     with connection.transaction():
         _todo_of(connection, org, task, todo)
         if repo is not None:
@@ -843,6 +925,8 @@ def _close(
         row = connection.execute(statement, {**params, "todo": todo}).fetchone()
         if row is None:
             raise _refuse("conflict", "todo_state")
+        if count_contained:
+            contained.queue_task(connection, task, params["now"])
     return _todo(row)
 
 
@@ -859,6 +943,7 @@ def finish_todo(
     session: UUID | None = None,
     by: UUID | None = None,
     pull: UUID | None = None,
+    count_contained: bool = False,
 ) -> Todo:
     """An open to-do done by the pull request `number` of `repo` at `head` - or, outside the core repositories, by the
     pull request of the row `pull` of `hub.pull_record_pull` (`repo` None) -, marked by a session or a person."""
@@ -866,15 +951,30 @@ def finish_todo(
     if (session is None and by is None) or number <= 0 or SHA_RE.fullmatch(head) is None or not named:
         raise _refuse("params_invalid", "done")
     params = {"now": now, "repo": repo, "pull": pull, "number": number, "head": head, "session": session, "by": by}
-    return _close(connection, org, task, todo, statement=FINISH, params=params, repo=repo, pull=pull)
+    return _close(
+        connection,
+        org,
+        task,
+        todo,
+        statement=FINISH,
+        params=params,
+        repo=repo,
+        pull=pull,
+        count_contained=count_contained,
+    )
 
 
-def drop_todo(connection: Any, org: UUID, task: UUID, todo: UUID, *, by: UUID, now: datetime) -> Todo:
+def drop_todo(
+    connection: Any, org: UUID, task: UUID, todo: UUID, *, by: UUID, now: datetime, count_contained: bool = False
+) -> Todo:
     """An open to-do dropped by the person `by`."""
-    return _close(connection, org, task, todo, statement=DROP, params={"now": now, "by": by})
+    params = {"now": now, "by": by}
+    return _close(connection, org, task, todo, statement=DROP, params=params, count_contained=count_contained)
 
 
-def reopen_todo(connection: Any, org: UUID, task: UUID, todo: UUID, *, now: datetime) -> Todo:
+def reopen_todo(
+    connection: Any, org: UUID, task: UUID, todo: UUID, *, now: datetime, count_contained: bool = False
+) -> Todo:
     """A done or dropped to-do open again, within the task's limit of open to-dos."""
     with connection.transaction():
         _todo_of(connection, org, task, todo)
@@ -882,18 +982,18 @@ def reopen_todo(connection: Any, org: UUID, task: UUID, todo: UUID, *, now: date
         row = connection.execute(REOPEN, {"now": now, "todo": todo}).fetchone()
         if row is None:
             raise _refuse("conflict", "todo_state")
+        if count_contained:
+            contained.queue_task(connection, task, now)
     return _todo(row)
 
 
 @dataclass(frozen=True)
 class Decided:
-    """What `decide_review` did: whether it wrote the review row, whether the review columns of the pull request changed
-    (the caller sends the frame `pulls` after its commit), and what became of the dispatch of the light checks
-    (`prflow.jobs.on_record`; `off` while the switch is off, `outside` for a repository the hub does not coordinate)."""
+    """What `decide_review` did: whether the review columns of the pull request changed (the caller sends the frame
+    `pulls` after its commit). The dispatch of the light checks of a clean Review 1 is planned and recorded inside it
+    (`prflow.jobs.plan_record` and `prflow.jobs.record_planned`); its outcome is no part of the answer."""
 
-    written: bool
     changed: bool
-    dispatch: str
 
 
 def decide_review(connection: Any, stored: Stored, *, switches: Any, now: datetime) -> Decided:
@@ -907,9 +1007,9 @@ def decide_review(connection: Any, stored: Stored, *, switches: Any, now: dateti
 
     record = stored.record
     if record.kind != "review" or record.counts is None or not switches.enabled(RECORDS_DECIDE):
-        return Decided(False, False, "off")
+        return Decided(False)
     if connection.execute(COORDINATED, (record.repo, record.org)).fetchone() is None:
-        return Decided(False, False, "outside")
+        return Decided(False)
     blockers = record.counts["merge_blocker"]
     run = int(record.run or 0)
     models = set(record.models or ())
@@ -940,12 +1040,11 @@ def decide_review(connection: Any, stored: Stored, *, switches: Any, now: dateti
             },
         ).fetchone()
         if row is None:
-            return Decided(False, False, "known")
+            return Decided(False)
         changed = kept.write_reviews(connection, record.repo, record.number, now)
-        dispatch = "not_clean"
         if planned is not None:
-            dispatch = flow.record_planned(connection, planned, switches=switches, now=now)
-    return Decided(True, changed, dispatch)
+            flow.record_planned(connection, planned, switches=switches, now=now)
+    return Decided(changed)
 
 
 # ----------------------------------------------------------------------------------------------------------- reads

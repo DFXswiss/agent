@@ -4372,7 +4372,7 @@ covers that.
   - Where: `src/agent_runner/config.py` `check_platform`, `_container_image`, `CONTAINER_HOST_REFUSED`, `Config.container_host` (setting `LOGIN_CONTAINER_IMAGE`); `src/agent_runner/login/container.py` `ready`, `Proxy`, `DOCKER_TIMEOUT_S`, `READY_TIMEOUT_S`, `READY_POLL_S`, `PROBE_TIMEOUT_S`, `DIAL_FRESH_S`, `HEAD_TIMEOUT_S`, `CONNECT_TIMEOUT_S`, `MAX_TUNNELS`, `MAX_DIALED`, `MAX_BRIDGE_WAITING`
   - Decides: only the central executor's own Linux aarch64 host runs the runner outside macOS, and only with `LOGIN_SANDBOX=container`; there it runs no VM, reports no VM capacity and refuses the VM and operator secret settings, and each login's browser runs in a container of its own.
     A physical necessity of ADR-820 section 3: only the host knows its own system and engine, and a nested login VM cannot run inside a VM.
-    The container's proxy takes HTTPS only to the fixed sign-in hosts `SIGNIN_HOSTS` and to public addresses only, and Docker is only the service account's own rootless engine (`check_account`, `trusted_socket`); fixed boundaries, nothing is chosen.
+    The container's proxy takes HTTPS only to the fixed sign-in hosts `SIGNIN_HOSTS` and the fixed hosts the sign-in pages embed (`proxy_host`), and to public addresses only, and Docker is only the service account's own rootless engine (`check_account`, `trusted_socket`); fixed boundaries, nothing is chosen.
     The time limits bound one Docker call, one start or one proxy request, never a choice of the device.
     No runner device runs it.
   - Package: -
@@ -5647,6 +5647,8 @@ covers that.
   - Items: RG-02
 - Module: `src/agent_runner/github/review_once.py`
   - Items: none - reads the facts of a pull request's review comments at GitHub for the hub, which decides (ADR-1145); refuses no repetition itself, only a review block the A38 guard does not read, with the guard's reason
+- Module: `src/agent_runner/github/review_records.py`
+  - Items: none - reads the hub's review facts of a head (pull request records, switch `records_decide`, `agent_hub.pulls.device_reviews`), which decide whether the records or the comments count; a read that fails counts no review, so the place that asked holds
 - Module: `src/agent_runner/github/review_rule.py`
   - Items: RG-02
 - Module: `src/agent_runner/github/revoke.py`

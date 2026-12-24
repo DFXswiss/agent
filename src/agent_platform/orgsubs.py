@@ -170,8 +170,16 @@ def _renewal_due(body: dict[str, Any], now: float) -> float | None:
 
 def _own_program(account: Account) -> tuple[str, int, dict[str, Any]] | None:
     """`(record ID, version, body)` of the caller's own subscription login of the second program, opened with its
-    `CK` after the check of its author (a device the verified logs entitle to the caller's `CK` logged it in,
-    `credentials.author_key`); None without one."""
+    `CK` after the check of its author (`_own_program_record`); None without one."""
+    found = _own_program_record(account)
+    return None if found is None else (found[0], found[1], found[3])
+
+
+def _own_program_record(account: Account) -> tuple[str, int, str, dict[str, Any]] | None:
+    """`(record ID, version, signature, body)` of the caller's own subscription login of the second program, opened
+    with its `CK` after the check of its author (a device the verified logs entitle to the caller's `CK` logged it in,
+    `credentials.author_key`); the signature (`sig`) of the stored record binds a write of its address
+    (`subaddresses`). None without one."""
     from agent_platform import credentials  # noqa: PLC0415 - credentials imports the device requests of this tool
 
     try:
@@ -180,7 +188,7 @@ def _own_program(account: Account) -> tuple[str, int, dict[str, Any]] | None:
         if error.fields.get("hub_error") == "not_found":
             return None
         raise
-    record = answer.get("record")
+    record: Any = answer.get("record")
     header = record.get("header") if isinstance(record, dict) else None
     if not isinstance(header, dict) or (header.get("owner"), header.get("kind")) != (account.user_id, PROGRAM_KIND):
         raise subscriptions.Unverifiable("header_invalid")
@@ -197,7 +205,7 @@ def _own_program(account: Account) -> tuple[str, int, dict[str, Any]] | None:
         raise subscriptions.Unverifiable(error.code) from None
     if not isinstance(opened, dict):
         raise subscriptions.Unverifiable("params_invalid")
-    return str(checked["id"]), int(str(checked["version"])), opened
+    return str(checked["id"]), int(str(checked["version"])), str(record["sig"]), opened
 
 
 def _program_rows(answer: dict[str, Any]) -> list[dict[str, Any]]:

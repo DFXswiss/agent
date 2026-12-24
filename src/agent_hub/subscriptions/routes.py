@@ -69,6 +69,7 @@ from agent_hub.agents.scope import session_paired
 from agent_hub.credentials import notices, records, renewal
 from agent_hub.credentials.eligibility import holds, is_org, writes_for
 from agent_hub.credentials.routes import user_author
+from agent_hub.crypto.encoding import b64u_decode
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
 from agent_hub.features import MULTI_AGENT, ORG_SUBSCRIPTIONS, URGENCY_QUOTA_PAUSE, WORKSPACE_USAGE
@@ -402,6 +403,8 @@ async def delete_subscription(context: Context, principal: CurrentPrincipal, id:
         change = records.delete_identity(
             connection, identity, actor=actor, now=now, root_key=context.config.platform_root_key
         )
+        # ADR-1892 section 6c: the addresses end with the record, so one created again under its ID shows none of them
+        addresses.clear_for_login(connection, record_id, now)
         account = account_change(connection, user, "credential_changed", now, target=KIND)
         _decide_again(connection, effects, identity.owner.id, record_id, now)
         return change, account, identity.owner.id
@@ -414,18 +417,21 @@ async def delete_subscription(context: Context, principal: CurrentPrincipal, id:
 
 class AddressBody(BaseModel):
     """One address of `PUT /v1/subscriptions/{id}/addresses`: sealed for the members of `org_id` under the current
-    epoch of its scope key (04-crypto.md section 4.4d)."""
+    epoch of its scope key (04-crypto.md section 4.4d), or `sealed` null when the opened version names no address."""
 
     model_config = ConfigDict(extra="forbid")
     org_id: Uuid
     epoch: Annotated[int, Field(strict=True, ge=1, le=2**31 - 1)]
-    sealed: Annotated[str, Field(min_length=496, max_length=496, pattern="^[A-Za-z0-9_-]+$")]
+    sealed: Annotated[str, Field(min_length=496, max_length=496, pattern="^[A-Za-z0-9_-]+$")] | None
 
 
 class AddressesBody(BaseModel):
-    """Body of `PUT /v1/subscriptions/{id}/addresses` (ADR-1892 section 6c)."""
+    """Body of `PUT /v1/subscriptions/{id}/addresses` (ADR-1892 section 6c): the version of the signed header and the
+    signature (`sig`) of the record the writer opened, and its addresses."""
 
     model_config = ConfigDict(extra="forbid")
+    version: Annotated[int, Field(strict=True, ge=1, le=2**31 - 1)]
+    sig: Annotated[str, Field(pattern="^[A-Za-z0-9_-]{85}[AQgw]$")]
     addresses: list[AddressBody] = Field(min_length=1, max_length=addresses.MAX_WRITE)
 
 
@@ -435,10 +441,13 @@ async def put_subscription_addresses(
 ) -> dict[str, Any]:
     """The addresses of a subscription record sealed for the members of its organizations (`addresses.write`, ADR-1892
     section 6c): the owner's client for a person's own record, an active admin's client for a record of the
-    organization; every other caller `404 not_found`. Appends one row per address in one statement."""
+    organization; every other caller `404 not_found`; a stored record other than the opened one (another version, or
+    the same version of a record created again) `409 version_conflict`. Appends one row per address in one
+    statement."""
     user, record_id, now = user_id(principal), _path(id), context.clock()
     items = [(item.org_id, item.epoch, item.sealed) for item in body.addresses]
-    written = await _in_transaction(context, lambda c: addresses.write(c, record_id, user, items, now))
+    opened = addresses.Opened(body.version, b64u_decode(body.sig))
+    written = await _in_transaction(context, lambda c: addresses.write(c, record_id, user, opened, items, now=now))
     return {"written": written}
 
 

@@ -79,6 +79,7 @@ from agent_hub.github_access import IN_EFFECT
 from agent_hub.pulls import derive, tasks
 from agent_hub.pulls.queue import QUEUE, DirtyQueue, Key
 from agent_hub.pulls.sync import new_id
+from agent_hub.records import contained
 from agent_hub.webhooks import store
 from agent_hub.webhooks.deliveries import repo_of
 
@@ -450,10 +451,22 @@ def store_pull(
         _change(connection, repo, number, kind_of, old=was, new=now_is, seq=seq, now=now)
 
 
-def write_pull(connection: Any, repo: Repo, number: int, *, fields: Mapping[str, Any], seq: int, now: datetime) -> bool:
+def write_pull(
+    connection: Any,
+    repo: Repo,
+    number: int,
+    *,
+    fields: Mapping[str, Any],
+    seq: int,
+    now: datetime,
+    count_contained: bool = False,
+) -> bool:
     """The fast path of a `pull_request` payload (module docstring); False when the stored row is newer. A new pull
     request or a changed title writes the title's task link in the same transaction (`tasks.link_title`); the
-    repository's claim lock is taken before the row's (`tasks.lock_claims`)."""
+    repository's claim lock is taken before the row's (`tasks.lock_claims`). With `count_contained` (switch
+    `task_todos` on) a write that makes a release pull request new or changes its state, base or head, or that links a
+    merged pull request to a task by its title, queues the count of the repository's release pull requests at its end
+    (`agent_hub.records.contained`)."""
     tasks.lock_claims(connection, repo.id, org_id=repo.org_id, title=fields["title"])
     found = _pulls(connection, repo, "number = %s", (number,))
     old = found[0] if found else None
@@ -466,8 +479,13 @@ def write_pull(connection: Any, repo: Repo, number: int, *, fields: Mapping[str,
     if old is not None and (moved or old["base"] != fields["base"]):
         values["mergeable_current"] = False
     store_pull(connection, repo, number, old, values=values, seq=seq, now=now)
+    linked = None
     if old is None or old["title"] != fields["title"]:
-        tasks.link_title(connection, org_id=repo.org_id, pull=(repo.id, number), title=fields["title"], now=now)
+        linked = tasks.link_title(
+            connection, org_id=repo.org_id, pull=(repo.id, number), title=fields["title"], now=now
+        )
+    if count_contained and contained.moves_count(old, fields, linked=linked is not None):
+        contained.queue_repo(connection, repo.id, now)  # last: after the pull request's row and its links
     return True
 
 
@@ -576,7 +594,7 @@ def _open_with_head(connection: Any, repo: Repo, head_sha: str) -> list[int]:
 @dataclass(frozen=True)
 class Hand:
     """One delivery handed to one listed repository: the transaction, the repository, the event, its payload, its
-    `seq` and the hub's time."""
+    `seq`, the hub's time and the switch `task_todos` (`write_pull`, `count_contained`)."""
 
     connection: Any
     repo: Repo
@@ -584,6 +602,7 @@ class Hand:
     payload: Mapping[str, Any]
     seq: int
     now: datetime
+    count_contained: bool = False
 
 
 Handler = Callable[[Hand], list[Read]]
@@ -595,7 +614,15 @@ def _pull_request(hand: Hand) -> list[Read]:
         return []
     fields = pull_fields(hand.payload)
     if fields is not None:
-        write_pull(hand.connection, hand.repo, number, fields=fields, seq=hand.seq, now=hand.now)
+        write_pull(
+            hand.connection,
+            hand.repo,
+            number,
+            fields=fields,
+            seq=hand.seq,
+            now=hand.now,
+            count_contained=hand.count_contained,
+        )
     return [Read(Key.pull(hand.repo.id, number), "pull_request")]
 
 
@@ -683,24 +710,40 @@ HANDLERS: dict[str, Handler] = {
 """The events handed to the reader (module docstring); `workflow_run` and `ping` are not."""
 
 
-def hand_off(connection: Any, event: str, payload: Mapping[str, Any], seq: int, now: datetime) -> list[Read]:
+def hand_off(
+    connection: Any,
+    event: str,
+    payload: Mapping[str, Any],
+    seq: int,
+    now: datetime,
+    *,
+    count_contained: bool = False,
+) -> list[Read]:
     """Write what the delivery `seq` of `event` carries for every listed core repository it names, in the caller's
-    transaction; the reads to queue after the commit (module docstring)."""
+    transaction; the reads to queue after the commit (module docstring). `count_contained` as of `write_pull`."""
     handler = HANDLERS.get(event)
     full_name = repo_of(payload)
     if handler is None or full_name is None:
         return []
     reads: list[Read] = []
     for repo in listed_repos(connection, full_name):
-        reads.extend(handler(Hand(connection, repo, event, payload, seq, now)))
+        reads.extend(handler(Hand(connection, repo, event, payload, seq, now, count_contained)))
     return reads
 
 
-def hand_off_safely(connection: Any, event: str, payload: Mapping[str, Any], seq: int, now: datetime) -> list[Read]:
+def hand_off_safely(
+    connection: Any,
+    event: str,
+    payload: Mapping[str, Any],
+    seq: int,
+    now: datetime,
+    *,
+    count_contained: bool = False,
+) -> list[Read]:
     """`hand_off` in a savepoint: any error rolls back the hand-off only, is logged and counted (module docstring)."""
     try:
         with connection.transaction():
-            return hand_off(connection, event, payload, seq, now)
+            return hand_off(connection, event, payload, seq, now, count_contained=count_contained)
     except Exception as exc:  # whatever fails, the delivery is stored all the same
         LOG.warning(
             "pulls.handoff event=%s seq=%d failed (%s); the reconciliation reads it", event, seq, type(exc).__name__

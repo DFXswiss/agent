@@ -436,6 +436,7 @@ AUDIT_ACTIONS = frozenset(
         "read.org.pulls_auto_fix",  # ADR-1088 section 13
         "read.device.core_repos",
         "read.device.core_pull",  # ADR-1417 amendment of 2026-12-21
+        "read.device.core_reviews",  # pull request records, `agent_hub.pulls.device_reviews`
         "read.device.attachment.chunk",
         "read.workgroup.attachment.chunk",
         "attachment.stored",
