@@ -206,6 +206,31 @@ def test_a_failing_reschedule_is_logged(
     assert "could not be re-scheduled" in caplog.text
 
 
+def test_a_failing_signal_entry_is_logged_and_the_drain_goes_on(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Review 2 of #2046 at 47552016, finding 1: an entry whose work raises is logged as `scheduler.signal_failed`,
+    the drain runs the next entry, and it ends with nothing pending and no drain left."""
+    ran: list[tuple[str, tuple[Any, ...]]] = []
+
+    def run(where: str, params: tuple[Any, ...]) -> None:
+        if where == reschedule.BY_DEVICE:
+            raise RuntimeError("signal work broken")
+        ran.append((where, params))
+
+    device, wg = UUID(int=1), UUID(int=2)
+    monkeypatch.setitem(scheduler_signals._context, "hub", object())
+    monkeypatch.setattr(scheduler_signals, "run", run)
+    with caplog.at_level(logging.ERROR, logger="agent_hub.scheduler"):
+        scheduler_signals.on_device("device.presence", {"device_id": device})
+        scheduler_signals.on_workgroup(wg)
+        scheduler_signals.wait()
+    assert "scheduler.signal_failed work=run" in caplog.text
+    assert ran == [(reschedule.BY_WG, (wg,))]
+    assert not scheduler_signals._pending
+    assert not scheduler_signals._drain
+
+
 def test_registrations_are_discovered() -> None:
     subscribers = dict(discover(SIGNAL_SUBSCRIBERS))["scheduler"]
     assert set(subscribers) == {

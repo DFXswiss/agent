@@ -32,12 +32,14 @@ A refused wrap is ignored, audited (`runner.inbound_rejected`, source `wrap`) an
 verified the entry that entitles it. The step then first refreshes the platform log and the acting orgs' logs from
 the hub (once per run, as the inbox's L10 refresh) and checks the wrap again; only a wrap still refused against the
 hub's current logs is audited. While the logs cannot be refreshed the wrap is neither stored nor audited but tried
-again later, and judged against the verified copy alone after `REFRESH_TRIES` such reconcile runs. A refusal of this
-kind holds only for the verified log state it was judged against (`_position`), for a `cred` wrap also only for the
-newest epoch of its owner the device held then (the bound of step 3): the wrap is checked again whenever the logs
-advanced or that epoch rose (the owner's newer wrap came in a later answer), without a second audit
+again later (its slot is named on the run, `Run.wraps_unsure`, so the inbox does not take the slot for one the hub
+has no wrap of), and judged against the verified copy alone after `REFRESH_TRIES` such reconcile runs.
+A refusal of this kind holds only for the verified log state it was judged against (`_position`), for a `cred` wrap
+also only for the newest epoch of its owner the device held then (the bound of step 3): the wrap is checked again
+whenever the logs advanced or that epoch rose (the owner's newer wrap came in a later answer), without a second audit
 (decisions/HOT-04.md, replacing decisions/SCN-08.md items 3 and 4). A new key wakes the outbox push, whose scope queue
-may be waiting for exactly that key (ADR-047).
+may be waiting for exactly that key (ADR-047), and the inbox pull, whose scope may be held for it (`inbox.pull`,
+`keys_stored`).
 """
 
 from __future__ import annotations
@@ -330,6 +332,8 @@ async def sync_wraps(run: Run, *, counting: bool = False, lent: AsyncConnection[
                         # the logs could not all be refreshed: judged against the copy only after REFRESH_TRIES runs
                         unsure = not refreshed and _log_dependent(book, wrap, again)
                         if unsure and not (counting and _out_of_tries(book, fingerprint)):
+                            # not judged now: the hub may hold this slot's key (the inbox keeps it open, `inbox.pull`)
+                            run.wraps_unsure.add(_slot(wrap))
                             continue
                         raise
             except Pending:
@@ -354,6 +358,9 @@ async def sync_wraps(run: Run, *, counting: bool = False, lent: AsyncConnection[
                 stored += 1
     if stored:
         run.sync.pusher.notify()
+        from agent_runner.inbox.pull import keys_stored  # noqa: PLC0415 - the inbox imports this step
+
+        keys_stored(run.context)
     return stored
 
 

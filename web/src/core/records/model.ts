@@ -47,6 +47,48 @@ export type TodoState = (typeof TODO_STATES)[number];
 export const VERDICTS = ['merge', 'person', 'wait', 'blocked', 'unknown', 'ended'] as const;
 export type Verdict = (typeof VERDICTS)[number];
 
+/** Every code the hub writes into the blockers of the stored decision (`hub.core_pull_decision.blockers`): the gates and
+ *  failures of `agent_hub.evaluation.decide`, then the rules of `agent_hub.mergepolicy.assess.SOURCES` in its order. Each
+ *  has words of its own (`records.decision.blocker.<code>`); `tests/platform/hub/evaluation/test_page_words.py` fails when
+ *  the hub knows a code this list or a language does not. */
+export const DECISION_BLOCKERS = [
+  'frozen',
+  'assessment_unavailable',
+  'assessment_failed',
+  'decision_contradictory',
+  'closed',
+  'draft',
+  'fork',
+  'release_base',
+  'base_not_allowed',
+  'draft_hold',
+  'guard',
+  'review1',
+  'review2',
+  'checks',
+  'migrations',
+  'not_mergeable',
+  'changes_requested',
+  'pr_text',
+  'merge_criteria',
+  'protected_path',
+  'merge_method',
+  'approvals',
+  'named_checks',
+  'quiet_time',
+  'release_head',
+  'release_reviews',
+  'release_gate',
+  'checks_without_ci',
+  'stage',
+  'facts',
+  'merge_blockers',
+] as const;
+
+/** The key of a blocker's words; a code without words of its own is shown with its code (`{code}`). */
+export const blockerWords = (code: string): string =>
+  `records.decision.blocker.${among(DECISION_BLOCKERS, code) ? code : 'other'}`;
+
 /** Rows of one page (`agent_hub.records.lists.PAGE`), findings of one record (`MAX_FINDINGS`), lanes of a review
  *  (`MAX_LANES`) and complete passes (`MAX_PASSES`). */
 export const PAGE = 50;

@@ -109,7 +109,8 @@
         "timeout_seconds": {
           "type": "integer",
           "minimum": 60,
-          "maximum": 21600
+          "maximum": 5280,
+          "description": "ADR-1849: at most the work time of the build's VM (90 minutes less 60 s for the output and 60 s for the deletion); a larger one is refused (build_rule_invalid), never cut"
         },
         "max_bytes": {
           "type": "integer",
@@ -166,7 +167,8 @@
         "timeout_seconds": {
           "type": "integer",
           "minimum": 60,
-          "maximum": 21600
+          "maximum": 5280,
+          "description": "ADR-1849: at most the work time of the build's VM (90 minutes less 60 s for the output and 60 s for the deletion); a larger one is refused (build_rule_invalid), never cut"
         },
         "max_bytes": {
           "type": "integer",
