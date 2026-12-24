@@ -57,3 +57,23 @@ def test_each_executor_gets_the_view_of_its_own_window_and_the_platform_the_newe
     assert (other["reset"], other["remaining"], other["sessions"]) == (now + 3307, 7587, 1)
     [shown] = admin(watch).browser.get(VIEW).json()["budgets"]
     assert (shown["remaining"], shown["sessions"], shown["devices"]) == (7587, 1, 2)
+
+
+def test_an_executor_s_word_counts_in_its_window_while_its_device_s_row_holds_another_reporter_s(watch: Watch) -> None:
+    """Review 2 of #2416, finding 2: the device's row keeps the later window its other reporter named, another device
+    makes the earlier window the newest, and the reporting executor's word of that window shows the most used. Red on
+    the old state: the answer carried the other device's 3 691, not the executor's 1 400."""
+    first, now = watch.shared, int(watch.now().timestamp())
+    second, _ = watch.fleet.platform_device()
+    watch.desk.online(second)
+    later = budget(7000, now + 3307, now - 30, SESSION_B)  # the first device's other reporter, the later window
+    assert watch.fleet.client(first).post(PATH, json={"budgets": [later]}).status_code == 200
+    newest = budget(3691, now + 1024, now - 1, SESSION_A)  # the other device, the newest word, the earlier window
+    assert watch.fleet.client(second).post(PATH, json={"budgets": [newest]}).status_code == 200
+    own = budget(1400, now + 1024, now - 20, SESSION_A)  # the first device's reporting executor, the earlier window
+    answer = watch.fleet.client(first).post(PATH, json={"budgets": [own]})
+    assert answer.status_code == 200, answer.text
+    [core] = answer.json()["budgets"]
+    assert (core["reset"], core["remaining"]) == (now + 1024, 1400)
+    [shown] = admin(watch).browser.get(VIEW).json()["budgets"]
+    assert (shown["remaining"], shown["devices"]) == (3691, 2)  # the platform's view: the stored words alone

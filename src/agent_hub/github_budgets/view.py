@@ -18,7 +18,7 @@ in the window. The rates per lane are the requests counted by all daemons in the
 
 **The answer to a daemon** (`window_for`): the view of the window its own scheduler goes by. A daemon compares its own
 word with the hub's view and goes by the one that shows more used (`goes_by_own`, as
-`agent_runner.github.quota.Budget.current`); when that is its own word of another window than the newest one, the hub
+`agent_runner.github.quota.Budget.basis`); when that is its own word of another window than the newest one, the hub
 answers the view of that window - its most used, its sessions, its floors and the floors that follow it - so the
 remaining the daemon compares and the floors it compares it with come from one window. Every other reader of the view
 (the platform's view, the monitoring) goes by the newest word's window.
@@ -244,7 +244,7 @@ def limit_and_remaining(window: Sequence[Word]) -> tuple[int, int]:
 
 def goes_by_own(own: Word, limit: int, remaining: int, now: float) -> bool:
     """Whether a daemon's scheduler goes by its own word `own` rather than by a view of the hub with `limit` and
-    `remaining`, as `agent_runner.github.quota.Budget.current` decides when the view has just arrived (nothing spent
+    `remaining`, as `agent_runner.github.quota.Budget.basis` decides when the view has just arrived (nothing spent
     since): its own word counts while its window has not ended and its limit is not 0 (its condition on the own word),
     and the view's figures win only when they show more used, or as much with a higher limit (its comparison of the
     two). A test pins both against one table of cases (`tests/platform/hub/test_github_budgets_one_window.py`)."""
@@ -293,8 +293,8 @@ def merge(
     if reset is None:
         return None
     window = [item for item in current if item.reset == reset]
-    if own is not None and own.reset == reset and reset != window_of(current):
-        window.append(own)  # the hub may keep a later word of the device's other reporter as its row
+    if own is not None and own.reset == reset and own.limit > 0:
+        window.append(own)  # always counted in its window: the device's row may hold its other reporter's later word
     limit, remaining = limit_and_remaining(window)
     measured = rates(counts, now)
     start = reset - HOUR_S

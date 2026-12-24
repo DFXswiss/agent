@@ -16,7 +16,7 @@ without an answer that verifies may have been counted and gives nothing back (`U
 
 **The answer** (`take`): the hub's view of each budget across every daemon - limit, remaining, reset, sessions, the
 floors of its lanes and, from a hub that names it, the floor of the fair share (`fair`) - kept on the budget
-(`quota.Shared`) for `valid_for` seconds. The scheduler goes by it (`quota.Budget.current`, `quota.Budget.floors`). A
+(`quota.Shared`) for `valid_for` seconds. The scheduler goes by it (`quota.Budget.basis`). A
 hub that does not answer, refuses (`403`: an organization's own device; the view is the platform's) or answers
 something else changes nothing: once the last view has run out the daemon goes by GitHub's word to it alone, and no
 request ever waits for the hub. After a `403` the hub is not asked again for `events.REFUSED_S`

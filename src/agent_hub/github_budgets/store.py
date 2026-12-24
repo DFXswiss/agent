@@ -747,10 +747,8 @@ def views(
             for row in rows
         ]
         mine = None if own is None else own.get((identity, resource))
-        live = [item for item in listed if item.reset > wall]
-        reset = view.window_of(live) if live else None  # the window the view goes by, its sessions
-        if mine is not None:  # the window the daemon's scheduler goes by (`view.window_for`, as `view.merge` takes it)
-            reset = view.window_for(listed, wall, mine)
+        # the window of the view and of its sessions: the one `view.merge` takes, of the same fresh words
+        reset = view.window_for(listed, wall, mine)
         sessions = 0
         if reset is not None:
             row = connection.execute(

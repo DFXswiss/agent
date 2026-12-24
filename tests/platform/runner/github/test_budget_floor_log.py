@@ -24,7 +24,8 @@ PREFIX = "runner.github_budgets floor_held identity=installation:189561978 resou
 
 def held_budget() -> quota.Budget:
     """The daemon's own word of the window to 01:20 (3 691 of 7 850 left) and a view of the window to 01:58:07 whose
-    floors are above it."""
+    floors are above it: the own word shows more used, so it meets the view's floors of a window from its start
+    (`following`, `quota.Budget.basis`)."""
     shared = quota.Shared(
         limit=7850,
         remaining=7587,
@@ -33,6 +34,7 @@ def held_budget() -> quota.Budget:
         floors={"read": 3870, "background": 4000},
         low=False,
         until=NOW + 120,
+        following={"read": 3870, "background": 4000},
     )
     return quota.Budget(limit=7850, remaining=3691, reset=OWN_RESET, seen=NOW - 10, shared=shared)
 
@@ -78,5 +80,17 @@ def test_each_floor_has_its_own_line_and_a_write_or_an_admitted_read_none() -> N
 def test_without_a_view_the_daemon_s_own_floor_is_named_and_no_view_end() -> None:
     budget = quota.Budget(limit=7850, remaining=1000, reset=OWN_RESET, seen=NOW - 10)  # below 15 % of the limit
     assert budget.hold("read", None, NOW) is not None
-    facts = f"kind=read remaining=1000 floor=1177 limit=7850 own_reset={int(OWN_RESET)} view_reset=none"
+    facts = f"kind=read remaining=1000 floor=1178 limit=7850 own_reset={int(OWN_RESET)} view_reset=none"
     assert logged(budget) == [f"{PREFIX} {facts}"]
+
+
+def test_the_logged_floor_is_one_the_logged_remaining_is_below() -> None:
+    """Review 2 of #2416: 15 % of 7 850 is 1 177.5, so 1 177 is held; the floor was cut to 1 177 in the line, which
+    does not hold the remaining. Red on the state before: `floor=1177`."""
+    held = quota.Budget(limit=7850, remaining=1177, reset=OWN_RESET, seen=NOW - 10)
+    assert held.hold("read", None, NOW) is not None
+    facts = f"kind=read remaining=1177 floor=1178 limit=7850 own_reset={int(OWN_RESET)} view_reset=none"
+    assert logged(held) == [f"{PREFIX} {facts}"]
+    admitted = quota.Budget(limit=7850, remaining=1178, reset=OWN_RESET, seen=NOW - 10)
+    assert admitted.hold("read", None, NOW) is None
+    assert logged(admitted) == []

@@ -16,7 +16,7 @@ from __future__ import annotations
 import pytest
 
 from agent_hub.github_budgets import view
-from agent_runner.github import quota
+from agent_runner.github import budgets, quota
 
 DFX = 7850
 IDENTITY, RESOURCE = "installation:189561978", "core"
@@ -46,19 +46,29 @@ def merged(words: list[view.Word], own: view.Word | None) -> view.View:
     return found
 
 
+def keep(budget: quota.Budget, found: view.View, at: float = NOW) -> quota.Budget:
+    """The daemon keeps the hub's answer `found` at `at` as the runner keeps it (`agent_runner.github.budgets.take`)."""
+    taken = budgets.Taken(IDENTITY, RESOURCE, IDENTITY, budget, {}, {}, {})
+    assert len(budgets.take([taken], {"valid_for": view.VALID_FOR_S, "budgets": [found.answer()]}, at)) == 1
+    return budget
+
+
 def daemon(own: view.Word, found: view.View) -> quota.Budget:
-    """A daemon whose own word is `own` and which keeps the answer `found` (`agent_runner.github.budgets.take`)."""
-    shared = quota.Shared(
-        limit=found.limit,
-        remaining=found.remaining,
-        reset=float(int(found.reset)),
-        sessions=found.sessions,
-        floors=dict(found.floors),
-        low=found.low,
-        until=NOW + view.VALID_FOR_S,
-        following=dict(found.following),
-    )
-    return quota.Budget(limit=own.limit, remaining=own.remaining, reset=own.reset, seen=own.seen, shared=shared)
+    """A daemon whose own word is `own` and which keeps the answer `found`."""
+    return keep(quota.Budget(limit=own.limit, remaining=own.remaining, reset=own.reset, seen=own.seen), found)
+
+
+def heard(budget: quota.Budget, remaining: int, reset: float, at: float) -> view.Word:
+    """GitHub's next answer to the daemon of device `a`, noted on its budget as the client notes it
+    (`agent_runner.github.client.GitHubClient._note_limit`); the word its next report names."""
+    budget.limit, budget.remaining, budget.reset, budget.seen = DFX, remaining, reset, at
+    budget.opened(reset)
+    return word("a", remaining, reset, at)
+
+
+def reserve(reset: float) -> int:
+    """The hub's read floor, the write reserve, of the window that ends at `reset` at `NOW`."""
+    return view.floors(DFX, reset, view.rates(WRITES, NOW), NOW)["read"]
 
 
 CASES: list[tuple[tuple[int, int, float], tuple[int, int]]] = [
@@ -155,12 +165,81 @@ def test_an_ended_own_word_gives_the_newest_window_and_an_old_reading_of_an_open
     assert view.window_for([A, B], NOW) == view.window_of([A, B]) == B_RESET  # without a daemon's word: as before
 
 
-def test_a_new_word_after_the_answer_meets_the_floors_of_another_window_only_while_that_view_holds() -> None:
+def test_a_new_word_after_the_answer_meets_the_highest_floors_of_the_view_only_while_that_view_holds() -> None:
     moved = daemon(B, merged([A, B], A))  # answered for the window to 01:20, then GitHub names its later window
     assert moved.current(NOW + 5) == (DFX, 3691, A_RESET)  # it goes by the answer: one window
     assert moved.hold("read", None, NOW + 5) is None
-    switched = daemon(A, merged([A, B], B))  # answered for the window to 01:58:07, then GitHub names the earlier one
+    answered = merged([A, B], B)
+    switched = daemon(A, answered)  # answered for the window to 01:58:07, then GitHub names the earlier one
+    found = switched.basis(NOW + 5)
+    assert found is not None
+    assert (found.remaining, found.reset) == (3691, A_RESET)  # its own word, of its own window
+    assert found.floors["read"] == answered.following["read"]  # no floor of that window yet: the highest
     held = switched.hold("read", None, NOW + 5)
     assert held is not None
     assert held <= view.VALID_FOR_S - 5  # at most until that view runs out
     assert switched.hold("read", None, NOW + view.VALID_FOR_S + 1) is None  # then by its own word and floors
+
+
+def test_a_later_word_of_another_window_never_admits_a_read_below_that_window_s_write_reserve() -> None:
+    """Review 2 of #2416, finding 1: answered for the window to 01:20:04 (read floor about 1 470), the daemon hears
+    3 600 left in the window to 01:58:07, whose write reserve is about 3 870, before its next report. Red on the state
+    before: the read went on the floor of the answered window."""
+    budget = daemon(A, merged([A, B], A))
+    later = heard(budget, 3600, B_RESET, NOW + 1)
+    found = budget.basis(NOW + 2)
+    assert found is not None
+    assert (found.remaining, found.reset) == (3600, B_RESET)  # the remaining and the reset of one window
+    assert found.floors["read"] >= reserve(B_RESET) > 3600  # no floor of its window yet: at least its write reserve
+    held = budget.hold("read", None, NOW + 2)
+    assert held is not None
+    assert held <= view.VALID_FOR_S - 2  # at most until the answered view runs out
+    assert budget.hold("write", None, NOW + 2) is None  # a write never waits
+    keep(budget, merged([later, B], later), NOW + 10)  # the next answer: the view of the window to 01:58:07
+    after = budget.basis(NOW + 11)
+    assert after is not None
+    assert (after.remaining, after.reset, after.floors["read"]) == (3600, B_RESET, reserve(B_RESET))
+    assert budget.hold("read", None, NOW + 11) is not None  # below that window's write reserve: still held
+
+
+def test_switching_back_and_forth_keeps_the_remaining_and_the_floors_of_one_window() -> None:
+    """Words of both windows alternate on one daemon, each answered by the hub in turn: at every step the floors
+    belong to the window of the remaining, or are the view's highest (`following`), and a read goes only at or above
+    the write reserve of the window of its remaining; a write always goes. Red on the state before at the second step:
+    3 600 in the window to 01:58:07 went on the floor of the window to 01:20:04."""
+    budget = daemon(A, merged([A, B], A))
+    row = A  # the device's row at the hub: the word of the later reset (`store.WORD_UPSERT`)
+    steps = [(3600, B_RESET, True), (3500, A_RESET, True), (3400, B_RESET, True), (3300, A_RESET, True)]
+    for index, (remaining, reset, held) in enumerate(steps, start=1):
+        at = NOW + 10 * index
+        mine = heard(budget, remaining, reset, at)
+        found = budget.basis(at + 1)
+        assert found is not None
+        assert (found.remaining, found.reset) == (remaining, reset), index
+        shared = budget.shared
+        assert shared is not None
+        assert found.floors["read"] == (shared.floors if shared.reset == reset else shared.following)["read"], index
+        assert found.floors["read"] >= reserve(reset), index  # never below that window's write reserve
+        assert (budget.hold("read", None, at + 1) is not None) == held, index
+        assert budget.hold("write", None, at + 1) is None, index
+        row = mine if mine.reset >= row.reset else row
+        answered = merged([row, B], mine)
+        assert answered.reset == reset, index  # the next answer is the view of the window of its word
+        keep(budget, answered, at + 5)
+        again = budget.basis(at + 6)
+        assert again is not None
+        assert (again.remaining, again.reset, again.floors["read"]) == (remaining, reset, reserve(reset)), index
+        assert (budget.hold("read", None, at + 6) is None) == (remaining >= reserve(reset)), index
+
+
+def test_the_daemon_s_word_counts_in_its_window_while_the_device_s_row_holds_its_other_reporter_s() -> None:
+    """Review 2 of #2416, finding 2: the device's row keeps the later window of its other reporter, another device
+    makes the earlier window the newest, and the reporting daemon's word of that window shows the most used. Red on the
+    state before: the answer carried the other device's 3 691, not the daemon's 1 400."""
+    row = word("a", 7000, B_RESET, NOW - 30)  # the device's other reporter, in the later window
+    other = word("c", 3691, A_RESET, NOW - 1)  # another device, the newest word, in the earlier window
+    own = word("a", 1400, A_RESET, NOW - 20)  # the reporting daemon's word of the earlier window
+    found = merged([row, other], own)
+    assert (found.reset, found.remaining) == (A_RESET, 1400)
+    assert daemon(own, found).hold("read", None, NOW) is not None  # below that window's write reserve
+    assert merged([row, other], None).remaining == 3691  # every other reader: as before
