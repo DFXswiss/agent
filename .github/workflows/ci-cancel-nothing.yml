@@ -1,6 +1,7 @@
-# The workflow every job of ci-cancel.yml calls (ADR-957): it does nothing. Its one job is skipped by `if: false`, so it
-# takes no runner, and its name is no required check. A job that calls it holds the concurrency group of its target for
-# the moment the call lasts, which is what cancels the target's older run. It runs only when called.
+# The end of the canceller chain of ci-cancel.yml (ADR-957, addendum "One canceller row"): it does nothing. Its one job
+# is skipped by `if: false`, so it takes no runner, and its name is no required check. Each link of the chain holds the
+# concurrency group of its target for the moment its call lasts, which is what cancels the target's older run; this job
+# is the one check a canceller run lists. It runs only when called.
 name: ci cancel nothing
 
 on:

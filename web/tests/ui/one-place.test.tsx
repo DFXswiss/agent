@@ -854,6 +854,16 @@ const SUB_PAGES: Readonly<
     landing: '/o/:org/topics/:topic',
     module: 'src/ui/screens/timeline/TimelineAllScreen.tsx',
   },
+  // every card of one column of a topic's status board, and every lane of its swimlane (WM-20): the board - the view
+  // `board` of the topic's shell (`screens/board/topic-views.ts`), a child of this route - shows the first ten of each
+  '/o/:org/topics/:topic/board/columns/:column': {
+    landing: '/o/:org/topics/:topic',
+    module: 'src/ui/screens/board/BoardColumnScreen.tsx',
+  },
+  '/o/:org/topics/:topic/board/lanes': {
+    landing: '/o/:org/topics/:topic',
+    module: 'src/ui/screens/board/BoardLanesScreen.tsx',
+  },
   // every type a topic's list names, the hidden ones too (WM-19b): the settings - the view `settings` of the topic's
   // shell (`screens/topic-settings/topic-views.ts`), a child of this route - show the first ten
   '/o/:org/topics/:topic/settings/types': {

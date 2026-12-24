@@ -746,6 +746,10 @@
       "group": "read"
     },
     {
+      "action": "read.platform.images",
+      "group": "read"
+    },
+    {
       "action": "read.device.central_secrets",
       "group": "read"
     },
@@ -1175,6 +1179,10 @@
     },
     {
       "action": "read.device.guest_links",
+      "group": "read"
+    },
+    {
+      "action": "read.device.images",
       "group": "read"
     },
     {
