@@ -127,7 +127,8 @@ Their storage bound is of the kind `entity`: one row per organization and releas
 - The decision reads one statement for the organization's further subscriptions and the limits' one read, instead of the release rule, the verdicts and four reads, and it checks no signature and verifies no log for a row that matches, warm or right after a restart.
 - A write of a subscription record writes its rows in the same transaction; a write that releases a subscription to many organizations writes one row per organization and mode with a list.
 - A write of a subscription record takes the rebuild of the lists it moves in its own transaction; a log entry, an epoch and a rotation leave it to the notification worker right after their answer, with the job as the backstop (section 2).
-- The first decision of an organization and mode without a list and every decision right after a rotation of the hub's key before the job's first pass judge the candidates in the request, as before this decision; at 1,000 candidates such a request is over 100 ms, a recorded known violation (V7).
+- The first decision of an organization and mode without a list and a decision inside the window after a write, before the notification worker rebuilt the moved lists, judge the candidates in the request, as before this decision; at 1,000 candidates such a request took 89 to 280 ms, a recorded known violation (V7).
+- Since the job's first pass runs before the hub serves (`at_start`), a start, also one after a rotation of the hub's key, opens no such window; the pass delays the start by its time (170 to 215 ms at 1,000 candidates).
 - A database writer without the hub's environment can still remove or change rows; the decision then judges those candidates through the current path, so the worst effect is time, never a forged verdict.
 - The figures before and after, the method and the restart the timing test uses are in the hub call inventory (V7, V33) and the pull request.
 

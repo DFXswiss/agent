@@ -15,18 +15,20 @@ right after such a restart before the job has run, when the decision checks ever
 client measures it at 100 ms or more (`BOUND`, 0.1 s): strict, every single request, no retry, no percentile. A listed
 call and state is a known violation: it is measured in every run like the others, its figures and its count over the
 bound are printed (`E-87 known violation ...`), and it decides no verdict. With the prepared candidate lists of #1963
-(ADR-1963) the decision reads no signature and verifies no log for a row that holds, so the state before the job
-`subscriptions.warm_signatures` holds as well (0 of 18 in three runs of both items on 067193a, slowest 90.1 ms):
-it is no longer listed. Single requests warm and after a restart were still over the bound on 067193a (the
-inventory entries hold the figures), so the rows list both calls in those two states: `POST /v1/tasks` as V7 and
-`POST /v1/device/operations` (`subagent.request`) as V33 of `docs/platform/hub-call-inventory.md`, with the `COMMIT`
-of the decision as statement A12 there (the statement budget still judges it).
+(ADR-1963) the decision reads no signature and verifies no log for a row that holds. The state before the job
+`subscriptions.warm_signatures` held on 067193a (0 of 18 in three runs of both items, slowest 90.1 ms), but on d8db758
+every `POST /v1/tasks` of that state was over the bound again (6 of 6, 109.4 to 120.0 ms by the hub, against 228.1 to
+234.8 ms on develop 4be2ae3 in turn on the same VM), so its row is listed again. Single requests warm and after a restart were
+still over the bound (the inventory entries hold the figures), so the rows list both calls in those two states:
+`POST /v1/tasks` as V7 and `POST /v1/device/operations` (`subagent.request`) as V33 of
+`docs/platform/hub-call-inventory.md`, with the `COMMIT` of the decision as statement A12 there (the statement budget
+still judges it).
 
 These rows repair nothing: they record an open priority 1 defect, not solved, listed by the owner's
 decisions on #1942 (option D of 2026-12-21; of 2026-12-22: "the overruns the owner accepted with option D are listed
 as measured, recorded known violations and stay an open priority 1 defect with its own follow-up; never call them
 solved and raise no limit"). Its follow-up is #1963 (option C: the candidate lists prepared in the background,
-ADR-1191 section 4), which removed the rows of the state before the job and repairs the others partially.
+ADR-1191 section 4), which repairs them partially.
 Each row names the inventory entry of its call and evidence of a run that
 showed the call over 100 ms in that state (`<date>, <head>, <k> of <n> <state> ...`), and that entry's text holds the
 evidence word for word: `tests/platform/test_access_candidates_known_over.py` (a light consistency test) fails on a
@@ -112,6 +114,11 @@ KNOWN_OVER: dict[tuple[str, str], Known] = {
         "V7",
         "2026-12-22, 067193a, 4 of 120 after a restart and the job (the hub or the client at 100 ms or more, three"
         " runs of both items; slowest 162.9 ms)",
+    ),
+    ("POST /v1/tasks", "after a restart before the job"): Known(
+        "V7",
+        "2026-12-24, d8db758, 6 of 6 after a restart before the job (the hub or the client at 100 ms or more, one run"
+        " of both items; slowest 124.1 ms)",
     ),
     ("POST /v1/device/operations", "warm"): Known(
         "V33",
