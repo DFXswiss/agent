@@ -4,9 +4,12 @@ commit, no ref update; the merge commit is `github.commit` with `merge: true`.
 
 Pre-check (after the identity resolution of ADR-078; no dedupe slot - every call prepares anew):
 
-1. `GET /repos/{r}` (access: `access.repository`, then where a write goes: `fork.route`, as `access.writable`);
-   `GET /repos/{r}/pulls/{n}` (`404` -> `not_found`): open and not merged (else `merge_unsupported`); the head in
-   the same repository or in the fork the writes of the acting identity go to (`fork.route`, HOT-33) with a head
+1. `GET /repos/{r}` (access: `access.repository`); `GET /repos/{r}/pulls/{n}` (`404` -> `not_found`): open and not
+   merged (else `merge_unsupported`); then where a write goes (`fork.route`, as `access.writable`). The head in the
+   same repository needs an identity that writes the repository itself, not only through its fork (`writes_here`):
+   without a choice the resolution takes such a one and the pre-check runs again with it, else `repo_read_only` with
+   the next step (`identity.WriterNeeded`, #2596); the merge commit and its push act with the identity of the
+   preparation. Or the head in the fork the writes of the acting identity go to (`fork.route`, HOT-33) with a head
    this task created (`results.own_commits`, the bound of
    `github.rebase`): the merge commit of `github.commit` and the push then go to that fork branch, which the pull
    request is updated on; a head in any other repository (another account's fork, a deleted one) or a fork head the
@@ -44,8 +47,8 @@ line names the request.
 
 Executor (HOT-43; no slot, nothing waits for a place: everything before the import within `LIMIT_S` seconds, else
 `timeout` with the workspace unchanged - a started import is never cut off; one log line per phase, `Progress`): the
-trees of the merge base, the head and the base tip (`GET /git/trees/{sha}?recursive=1` of each commit, `commit_tree`; a
-truncated listing is `size_exceeded`), merged by `merge3.merge_entries`. The contents
+trees of the merge base, the head and the base tip (`GET /git/trees/{sha}?recursive=1` of each commit,
+`commit_listing`; a truncated listing is `size_exceeded`), merged by `merge3.merge_entries`. The contents
 the result needs - every regular file of the result outside protected names, and the three versions of every file
 changed on both sides - come first from the pre-check's export of the workspace (kept in the operation's scratch
 directory, already checked against the manifest), then, while more than `BLOB_READS_CHEAP` are missing, from the
@@ -94,6 +97,7 @@ from agent_runner.github import (
     checkout,
     fork,
     gitobj,
+    identity,
     merge3,
     merge_prep,
     ops,
@@ -148,6 +152,9 @@ NO_HISTORY = "The head and the base of the pull request have no common history."
 MISSING_BASE = "The base branch of the pull request does not exist."
 TOO_MANY_BLOBS = "The merge needs more single file reads than allowed."
 TREE_TOO_LARGE = "A tree of the merge is too large to list."
+LISTING_QUERY = {"recursive": "1"}
+"""The query of a recursive listing of a commit's tree (`commit_listing`), also of the one `github.commit` keeps of its
+own commit (`commit.own_listing`)."""
 WHAT_TO_DO = (
     " Commit and push them first, then call github.merge_base again. Call it with discard: true only after the person"
     " agreed to drop them: ask with human.approval and the reason reserved_approval (ADR-084, ADR-2194)."
@@ -246,6 +253,17 @@ async def _pull(github: GitHubClient, repo: str, number: int) -> dict[str, Any]:
     return found
 
 
+async def writes_here(github: GitHubClient, repo: str, info: Mapping[str, Any], number: int) -> None:
+    """A head in the repository itself (module docstring, step 1): the acting identity writes the repository, not only
+    through its fork (`fork.route`), else `identity.WriterNeeded`. The merge commit of `github.commit`, which asks the
+    same (`commit._merge_here`), would otherwise be built in that fork, and never reach the pull request."""
+    if fork.app_writes_itself(github) or fork.may_push(info):
+        return
+    login = await fork.login(github)
+    values = {"login": login, "rights": fork.rights(info), "number": str(number)}
+    raise identity.WriterNeeded(fork.read_only(github, repo, "head_here", **values))
+
+
 async def _own_fork(request: PrecheckRequest, routed: Mapping[str, Any] | None, pull: Mapping[str, str]) -> None:
     """A head in a fork (module docstring, step 1): the fork the writes of the acting identity go to (`fork.route`)
     and a head this task created (`results.own_commits`, as `github.rebase` bounds it); `merge_unsupported` else."""
@@ -291,21 +309,41 @@ async def _merge_base(github: GitHubClient, repo: str, base: str, head: str) -> 
     return ops.text(ops.obj(ops.obj(answer.data).get("merge_base_commit")).get("sha"), ops.SHA_RE)
 
 
-async def commit_tree(github: GitHubClient, repo: str, commit: str, fmt: str) -> tuple[str, dict[str, Any]]:
-    """The root tree of `commit` and GitHub's recursive listing of it, in one request: `GET
-    /repos/{r}/git/trees/{commit}?recursive=1` (GitHub's trees API resolves a commit to its root tree and names that
-    tree in the answer's `sha`, so no `GET /git/commits/{commit}` comes before it; ADR-2032). The answer is kept by the
-    response cache like every answer of an object named by its SHA. A tree ID of another format than `fmt`, or one
-    that is the commit's own ID (a tree and a commit never share an ID, so such an answer names no tree), is an invalid
-    answer (`upstream_error`): nothing is written on it. Another tree of the same format passes here, so no caller
-    takes the `sha` as a commit's tree unchecked: `commit._parent_files` requires the tree the listed entries make
-    (`gitobj.listing_root`), and every posted tree is compared with the local one (`commit.upload_tree`)."""
-    answer = await github.request("GET", f"/repos/{repo}/git/trees/{commit}", params={"recursive": "1"})
+async def commit_listing(github: GitHubClient, repo: str, commit: str, fmt: str) -> tuple[str, dict[str, Any]]:
+    """The ID GitHub's answer names and its recursive listing of `commit`'s tree, in one request: `GET
+    /repos/{r}/git/trees/{commit}?recursive=1`. Asked with a commit, GitHub lists the commit's root tree and names the
+    **commit** in the answer's `sha`, not the tree (seen on 2026-12-24); the entries are the tree's. The answer is kept
+    by the response cache like every answer of an object named by its SHA. An ID of another format than `fmt` is an
+    invalid answer (`upstream_error`)."""
+    answer = await github.request("GET", f"/repos/{repo}/git/trees/{commit}", params=LISTING_QUERY)
     listing = ops.obj(answer.data)
-    tree = ops.text(listing.get("sha"), ops.SHA_RE)
-    if gitobj.object_format(tree) != fmt or tree == commit.lower():
+    named = ops.text(listing.get("sha"), ops.SHA_RE)
+    if gitobj.object_format(named) != fmt:
         raise ops.invalid()
-    return tree, listing
+    return named, listing
+
+
+async def commit_tree(github: GitHubClient, repo: str, commit: str, fmt: str) -> str:
+    """The root tree of `commit`: the one the entries of its listing make (`commit_listing`, `listing_tree`). A listing
+    GitHub cut is `size_exceeded`, without another request: no caller can use it."""
+    named, listing = await commit_listing(github, repo, commit, fmt)
+    items = listed_entries(listing)
+    if items is None:
+        raise OperationFailed("size_exceeded", message=TREE_TOO_LARGE)
+    return await listing_tree(named, items, commit, fmt)
+
+
+async def listing_tree(named: str, items: list[Any], commit: str, fmt: str) -> str:
+    """The tree the complete listing `items` of `commit` makes, every subtree as listed (`gitobj.listing_root`, in the
+    `bulkio` pool). Entries that make none are an invalid answer (`upstream_error`), and so is an answer that names
+    (`named`) neither the commit, as GitHub does, nor that tree."""
+    try:
+        root = await bulkio.run(gitobj.listing_root, items, fmt)
+    except ValueError:
+        raise ops.invalid() from None
+    if named not in {commit.lower(), root}:
+        raise ops.invalid()
+    return root
 
 
 def listed_entries(listing: Mapping[str, Any]) -> list[Any] | None:
@@ -328,7 +366,7 @@ async def tree_files(github: GitHubClient, repo: str, commit: str, fmt: str | No
         fmt = gitobj.object_format(commit)
     elif gitobj.object_format(commit) != fmt:
         raise ops.invalid()
-    _tree, listing = await commit_tree(github, repo, commit, fmt)
+    _named, listing = await commit_listing(github, repo, commit, fmt)
     items = listed_entries(listing)
     if items is None:
         raise OperationFailed("size_exceeded", message=TREE_TOO_LARGE)
@@ -499,12 +537,15 @@ async def _protect(request: PrecheckRequest, github: GitHubClient, repo: str, pu
 async def check(request: PrecheckRequest) -> PrecheckResult:
     repo, number = str(request.params["repo"]), int(request.params["number"])
     async with access.client(request) as github:
-        # `access.writable` in two parts, so a failure of `GET /repos/{r}` names that request (module docstring)
+        # `access.writable` in two parts, so a failure of `GET /repos/{r}` names that request (module docstring), and
+        # the head's place is known before the way of a write
         async with _named(request, github, "GET", f"/repos/{repo}"):
             info = await access.repository(github, repo)
-        routed = await fork.route(github, repo, info)
         async with _named(request, github, "GET", f"/repos/{repo}/pulls/{number}"):
             pull = await _pull(github, repo, number)
+        if "fork" not in pull:
+            await writes_here(github, repo, info, number)
+        routed = await fork.route(github, repo, info)
         if "fork" in pull:
             await _own_fork(request, routed, pull)
         if protected(pull["head_ref"], request.settings.protected_branches):

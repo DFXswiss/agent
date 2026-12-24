@@ -145,7 +145,7 @@ def pytest_runtest_call(item: pytest.Item) -> Iterator[None]:
     (CONTRIBUTING, "Tests marked `timing`"): its call runs without the tracer of `coverage run`, which goes on with the
     next test. Both suites run these tests in a job of their own: the legacy suite without coverage (`test.yml`), the
     platform suite one at a time under `coverage run` (`platform-runner.yml`, job `timing`, `-n 0`), never next to the
-    four xdist workers of a shard, whose load decided their bounds (run 49555973701).
+    other xdist workers of a shard, whose load decided their bounds (run 49555973701).
 
     Its call also starts with the objects that the tests before it left in this worker frozen (`gc.freeze`): the
     collector then scans only what the test itself makes, as a process of its own would, instead of the heap of
@@ -203,6 +203,22 @@ def github_access_fresh() -> Iterator[None]:
     yield
     hub_binding.unbind()
     github_access.reset()
+
+
+@pytest.fixture(autouse=True)
+def hub_facts_fresh() -> Iterator[None]:
+    """Every test starts without the settled answers of the facts builds and without what a reader measured waiting
+    (`agent_hub.automerge.hubfacts.reset`): a build of one test must not answer another's read from its stand-in. Only
+    where a test imported the module already, so no other test imports it for this."""
+    _reset_hub_facts()
+    yield
+    _reset_hub_facts()
+
+
+def _reset_hub_facts() -> None:
+    module = sys.modules.get("agent_hub.automerge.hubfacts")
+    if module is not None:
+        module.reset()
 
 
 @pytest.fixture(autouse=True)

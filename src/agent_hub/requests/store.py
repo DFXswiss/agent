@@ -30,11 +30,10 @@ authorization code typed during `claude.login`). Rules:
   (`agent_hub.github.routes`);
 - a `telegram.link` (the user links a Telegram account to the bot of its hosted orchestrator) is sent by the user or the
   user's own agent (also the hosted orchestrator's agent for its user, ADR-1528) and only to the
-  device of the newest main session of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator`
-  `orchestrator`, also when closed; `agent_hub.agents.hosted.newest_main_device`; any other device is `403
-  device_not_assigned`); its slot is the
-  user, so a new link replaces the open one; it lives 10 minutes (`TTL_BY_KIND`) and lets the device write the user's
-  `telegram_bot` record (`CREDENTIAL_KINDS`);
+  device of the newest main session of the user's hosted orchestrator that has one (ADR-763, `GET
+  /v1/me/orchestrator` `orchestrator`, also when closed; `agent_hub.agents.hosted.newest_main_device`; any other
+  device is `403 device_not_assigned`); its slot is the user, so a new link replaces the open one; it lives 10
+  minutes (`TTL_BY_KIND`) and lets the device write the user's `telegram_bot` record (`CREDENTIAL_KINDS`);
 - a `program.login` (the second agent program's subscription login) goes only to a device that announced
   `login.program` - its runner handles the kind and the program's login command is there (`409 peer_outdated` with
   that device otherwise, a central executor included);
@@ -334,8 +333,11 @@ def audit_state(
     )
 
 
-def end_chain(connection: Connection, root: UUID, state: str, *, now: datetime, actor: Actor) -> list[RequestRow]:
-    """Close every active request of a chain with `state`; the closed requests."""
+def end_chain(
+    connection: Connection, root: UUID, state: str, *, now: datetime, actor: Actor, error_code: str | None = None
+) -> list[RequestRow]:
+    """Close every active request of a chain with `state` (and `error_code` in their audit rows): every row is locked,
+    root first, before the first audit row; the closed requests."""
     rows = [
         _row(record)
         for record in connection.execute(
@@ -346,7 +348,7 @@ def end_chain(connection: Connection, root: UUID, state: str, *, now: datetime, 
         )
     ]
     for row in rows:
-        _set_state(connection, row, state, now=now, actor=actor)
+        _set_state(connection, row, state, now=now, actor=actor, error_code=error_code)
     return rows
 
 
@@ -355,15 +357,22 @@ def expire_due(connection: Connection, now: datetime, *, user_id: UUID | None = 
 
     A follow-up is created after its root and expires after it, so a due request always closes its whole chain."""
     closed = 0
-    while True:
-        record = connection.execute(
-            f"SELECT {_COLUMNS} FROM hub.device_request WHERE state IN ('pending', 'delivered') AND expires_at <= %s"
-            " AND (%s::uuid IS NULL OR user_id = %s) ORDER BY expires_at, id LIMIT 1 FOR UPDATE",
-            (now, user_id, user_id),
-        ).fetchone()
-        if record is None:
-            return closed
-        closed += len(end_chain(connection, _row(record).root, EXPIRED, now=now, actor=HUB))
+    while (count := expire_next(connection, now, user_id=user_id)) is not None:
+        closed += count
+    return closed
+
+
+def expire_next(connection: Connection, now: datetime, *, user_id: UUID | None = None) -> int | None:
+    """Close the chain of the next active request past its expiry (of one user, or all): the number closed, None when
+    no request is due. The job `requests.expire` closes each chain in a transaction of its own (`requests.jobs`)."""
+    record = connection.execute(
+        f"SELECT {_COLUMNS} FROM hub.device_request WHERE state IN ('pending', 'delivered') AND expires_at <= %s"
+        " AND (%s::uuid IS NULL OR user_id = %s) ORDER BY expires_at, id LIMIT 1 FOR UPDATE",
+        (now, user_id, user_id),
+    ).fetchone()
+    if record is None:
+        return None
+    return len(end_chain(connection, _row(record).root, EXPIRED, now=now, actor=HUB))
 
 
 def serves(connection: Connection, device_id: UUID, row: RequestRow, root_key: bytes) -> bool:
@@ -389,21 +398,44 @@ def org_device(connection: Connection, device_id: UUID, org: UUID, kind: str, ro
     return holds(connection, device_id, org, root_key)
 
 
-def fail_ineligible(connection: Connection, now: datetime, root_key: bytes = b"") -> int:
-    """Fail the active requests whose device no longer serves them (`serves`); the number failed."""
-    failed = 0
-    rows = [
+def active_requests(connection: Connection) -> list[RequestRow]:
+    """The active requests, oldest first, read without a lock."""
+    return [
         _row(record)
         for record in connection.execute(
-            f"SELECT {_COLUMNS} FROM hub.device_request WHERE state IN ('pending', 'delivered')"
-            " ORDER BY created_at, id FOR UPDATE"
+            f"SELECT {_COLUMNS} FROM hub.device_request WHERE state IN ('pending', 'delivered') ORDER BY created_at, id"
         )
     ]
-    for row in rows:
-        if not serves(connection, row.device_id, row, root_key):
-            _set_state(connection, row, FAILED, now=now, actor=HUB, error_code="device_not_assigned")
-            failed += 1
-    return failed
+
+
+def fail_request(connection: Connection, request_id: UUID, now: datetime) -> int:
+    """Fail a request whose device no longer serves it (`device_not_assigned`), decided before (`serves`); only what is
+    still active - a request that expired or ended since keeps its state; the number failed. A root fails with its
+    active follow-ups at once (`end_chain`: every row of the chain locked, root first, before the first audit row), so
+    no follow-up outlives its failed root, as when a single transaction failed them all (Review 2 of #2419). The root
+    is locked first in a statement of its own and the chain read in the next one: a statement that waited on the root
+    keeps its snapshot, so a follow-up whose creator held the root (`_check_follows`) and committed meanwhile would be
+    missed, and none can be admitted once the root is held. A follow-up is locked after its root (the lock order of
+    `end_chain`, as `_addressed`) and fails alone: its root's device still served the root when the job decided."""
+    found = load(connection, request_id)
+    if found is None:
+        return 0
+    load(connection, found.root, lock=True)
+    if not found.follows:
+        return len(end_chain(connection, found.id, FAILED, now=now, actor=HUB, error_code="device_not_assigned"))
+    row = load(connection, request_id, lock=True)
+    if row is None or row.state not in ACTIVE:
+        return 0
+    _set_state(connection, row, FAILED, now=now, actor=HUB, error_code="device_not_assigned")
+    return 1
+
+
+def fail_ineligible(connection: Connection, now: datetime, root_key: bytes = b"") -> int:
+    """Fail the active requests whose device no longer serves them (`serves`, then `fail_request`) in the caller's
+    transaction; the number failed, a root's follow-ups counted with it. The job `requests.expire` takes the same steps,
+    each in a transaction of its own (`requests.jobs`)."""
+    decided = [row.id for row in active_requests(connection) if not serves(connection, row.device_id, row, root_key)]
+    return sum(fail_request(connection, request_id, now) for request_id in decided)
 
 
 def _lock_user(connection: Connection, user_id: UUID) -> None:
@@ -458,6 +490,43 @@ def _owner_of(connection: Connection, row: RequestRow, owner_id: UUID) -> bool:
     return org == owner_id and rights.can(connection, row.user_id, rights.ORG_ADMIN, org_id=org)
 
 
+_BINDINGS = "SELECT credential_id FROM hub.device_request WHERE id = %s AND kind = %s"
+"""The binding a `program.login` holds in its own row (the hub of #2325 and the previous hub code write it there), read
+without a lock by the request's primary key; no row for a request of another kind (`bind_record`)."""
+_BIND = (
+    "INSERT INTO hub.request_binding (request_id, credential_id) VALUES (%s, %s) ON CONFLICT (request_id) DO NOTHING"
+)
+"""The binding of `bind_record` in `hub.request_binding`; a request bound already keeps its row."""
+
+
+def bind_record(connection: Connection, request_id: UUID, record_id: str) -> bool:
+    """Bind a `program.login` request to the record its first stored write named, in the write's transaction (the
+    migration `20261223200001_transfer_login_replay_order`): False when the request is bound to another record
+    already. A repeat of the login's write after its answer was lost - and after a transfer moved that record to
+    another owner meanwhile - can then never create a second record of the same login under the former owner: the
+    repeat that read the former owner's empty slot names a new record ID and is refused (ADR-1882 amendment). A request
+    of another kind binds nothing (True).
+
+    The binding lives outside the request's row (`hub.request_binding`, the migration
+    `20261224005232_request_binding`), and the request is read without a lock, as `authorizes_write` reads it: the
+    write holds the audit lock here (`records.put_record`), and a device's response, the expiry, a new request and the
+    job `requests.expire` lock request rows and then take the audit lock, so a write that waited for a request row
+    would close a cycle. Two writes of one request are serialized by the owner's lock (`records.lock_owner`), which
+    each takes first, before any other lock; the primary key refuses a second binding anyway (`ON CONFLICT DO
+    NOTHING`). A binding the hub of #2325 or the previous hub code wrote into the request's row
+    (`hub.device_request.credential_id`, kept for the roll-out and a rollback) is honoured as well: the write is refused
+    when its record differs from any binding."""
+    found = connection.execute(_BINDINGS, (request_id, PROGRAM_LOGIN)).fetchone()
+    if found is None:
+        return True
+    connection.execute(_BIND, (request_id, UUID(record_id)))
+    bound = connection.execute(
+        "SELECT credential_id FROM hub.request_binding WHERE request_id = %s", (request_id,)
+    ).fetchone()
+    bindings = {str(item) for item in (found[0], cast(tuple[Any], bound)[0]) if item is not None}
+    return bindings == {str(UUID(record_id))}
+
+
 def request_org(connection: Connection, request_id: UUID) -> UUID | None:
     """The organization a request names (`github.connect` for a company identity), None for a user's request."""
     row = connection.execute("SELECT (SELECT org_id FROM hub.device_request WHERE id = %s)", (request_id,)).fetchone()
@@ -499,11 +568,11 @@ def _checked_header(
 
 def _telegram_slot(connection: Connection, user_id: UUID, device_id: UUID) -> UUID:
     """The slot of a `telegram.link` (the user: one open link per user) after its rule: only to the device of the newest
-    main session of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when
-    closed), where its Telegram channel runs (`403 device_not_assigned`
-    for any other device, as for a device that cannot serve the user). The sender is the user or the user's own agent
-    as for every request, also the hosted orchestrator's agent for its user (ADR-1528). A device whose runner has not
-    announced the Telegram bridge (`agent_hub.device.features.TELEGRAM`) is `409 peer_outdated` with that device: its
+    main session with a device of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`,
+    also when closed), where its Telegram channel runs (`403 device_not_assigned` for any other device, as for a
+    device that cannot serve the user). The sender is the user or the user's own agent as for every request, also the
+    hosted orchestrator's agent for its user (ADR-1528). A device whose runner has not announced the Telegram bridge
+    (`agent_hub.device.features.TELEGRAM`) is `409 peer_outdated` with that device: its
     runner would answer the link `upstream_error` at once and never read the bot (production 2026-12-10, devices left
     on an older runner after the hub's release)."""
     if hosted.newest_main_device(connection, user_id) != device_id:
@@ -867,7 +936,7 @@ def authorizes_write(
 ) -> bool:
     """A device may write the owner's credential of `kind` only while answering an active request of the owner
     addressed to it whose kind produces that credential (`CREDENTIAL_KINDS`); for a `telegram.link` only while the
-    device is still the device of the newest main session of the owner's hosted orchestrator
+    device is still the device of the newest main session with a device of the owner's hosted orchestrator
     (`hosted.newest_main_device`, as `_telegram_slot` checks it at the request) - the device only, not the session, so a
     device the orchestrator moved away from writes nothing more.
 

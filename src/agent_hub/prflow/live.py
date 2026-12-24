@@ -8,7 +8,10 @@ mode `live` within `LIVE_WINDOW` and without any row in `hub.core_pull_intent_ru
 intents got an outcome, at most `PAGES` pages, so intents deferred for want of an assessment (step 1) never starve
 newer ones. An intent recorded in the mode `shadow` is never carried out: the shadow job records `live` only while
 `hub_pr_live` is on and the pull request's own organization has a writer (`jobs.sweep`, `OrgWriters.writer_of`), so a
-head planned before keeps its shadow record and is written from its next change.
+head planned before keeps its shadow record and is written from its next change. The one exception is the start of the
+light checks while the review records decide (`plan.hub_starts`): it is always recorded `live`, and the job
+`prflow.dispatch` alone carries it out, through this module's claim (`_one`) and without `hub_pr_live`; this job's
+pending read leaves it out (`_PENDING`), so it runs at most once and only through the role `coordinator`.
 
 Which repositories the hub may write to is the decision of each organization, never of this module (the owner's
 clarification of 2026-12-19): the hub writes only through the writer its start registered for the intent's own
@@ -29,8 +32,10 @@ Each intent is carried out at most once:
    pull request left or a closed pull request, is `stale` the other way round, once the pull request is open at that
    head again. A `ready`, `draft_hold`, `ci_dispatch`, `ci_recover`, `ci_rerun` or `ci_approve` is decided on the
    assessment of the head, so the job asks the assessor (`jobs.ASSESSOR`, the hub's own facts) again (`RECHECK`):
-   Ready needs `ready_allowed`, a draft hold a hold, a dispatch or recovery a clean Review 1 and missing light checks,
-   a re-run failed light checks, the approval of a fork's held runs `fork_approval_allowed`. An
+   Ready needs `ready_allowed`, a draft hold a hold, a dispatch or recovery a clean Review 1 and missing light checks
+   (the second start after a time limit, a recovery with the detail `reason` = `plan.TIME_LIMIT`, needs light checks
+   that only their time limit ended instead, `_time_limited`), a re-run failed light checks, the
+   approval of a fork's held runs `fork_approval_allowed`. An
    assessment of exactly the head that refuses makes the intent `stale`; without one (the facts are not fresh, the
    assessor failed or answered another head) nothing is recorded and the intent is tried again by the next pass,
    until `LIVE_WINDOW` ends (`deferred`). A stale intent is recorded at once; any other is claimed (`claimed`), and
@@ -82,7 +87,7 @@ from agent_hub.jobs import Job
 from . import store
 from .assessors import Assessor
 from .facts import FactsAssessor
-from .plan import CONTEXT, WRITES, Assessment
+from .plan import CONTEXT, TIME_LIMIT, WRITES, Assessment
 
 LOG = logging.getLogger("agent_hub.prflow")
 ORG_REFUSED = "org_not_authorized"
@@ -114,6 +119,16 @@ def _light_missing(assessment: Assessment) -> bool:
     return assessment.review1 == "clean" and assessment.light == "missing"
 
 
+def _time_limited(assessment: Assessment) -> bool:
+    return assessment.review1 == "clean" and assessment.light == "failed" and assessment.light_timed_out
+
+
+def restarts(kind: str, detail: Mapping[str, Any]) -> bool:
+    """The intent is the second start of a light run that only its time limit ended (`plan.TIME_LIMIT`). It and the
+    recovery of a lost start never stand for each other, so a head gets one start for one reason (`_time_limited`)."""
+    return kind == "ci_recover" and detail.get("reason") == TIME_LIMIT
+
+
 RECHECK: Mapping[str, Callable[[Assessment], bool]] = {
     "ready": lambda assessment: assessment.ready_allowed,
     "draft_hold": lambda assessment: bool(assessment.holds),
@@ -123,7 +138,7 @@ RECHECK: Mapping[str, Callable[[Assessment], bool]] = {
     "ci_approve": lambda assessment: assessment.fork_approval_allowed,
 }
 """The writes decided on the assessment of the head, and what the assessment must still say right before the write
-(module docstring, step 1)."""
+(module docstring, step 1); the second start after a time limit has a check of its own (`restarts`)."""
 
 PAGES = 10
 """The most pages of `LIVE_LIMIT` pending intents one pass reads, so deferred intents never starve newer ones for a
@@ -133,10 +148,13 @@ _PENDING = (
     "SELECT i.org_id, i.repo_id, i.number, i.head_sha, i.kind, i.key, i.detail, i.recorded_at, i.id"
     " FROM hub.core_pull_intent i"
     " WHERE i.recorded_at > %s AND (i.recorded_at, i.id) > (%s, %s) AND i.kind = ANY(%s) AND i.mode = 'live'"
+    " AND (i.detail ->> 'records') IS DISTINCT FROM 'true'"
     " AND NOT EXISTS (SELECT 1 FROM hub.core_pull_intent_run r WHERE r.org_id = i.org_id AND r.key = i.key)"
     " ORDER BY i.recorded_at, i.id LIMIT %s"
 )
-"""The next page of pending intents after a position (`recorded_at`, `id`) of the pass."""
+"""The next page of pending intents after a position (`recorded_at`, `id`) of the pass; never a start of the light
+checks marked while the review records decide (`plan.RECORDS`), which only `prflow.dispatch` carries out, so this job
+cannot claim it first with its own writer (Review 2 of #2441)."""
 _RAN = "SELECT 1 FROM hub.core_pull_intent_run WHERE org_id = %s AND key = %s LIMIT 1"
 _RUN = (
     "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at) VALUES (%s, %s, %s, %s, %s)"
@@ -156,7 +174,8 @@ class WriteRefused(Exception):
 class Write:
     """One recorded intent to carry out: the repository, the number, the head branch and the head it is for, and the
     organization the repository belongs to (None: no organization, which no `OrgWriters` writes for) and the base the
-    reader's row names at the revalidation (`base`; only an approval reads it)."""
+    reader's row names at the revalidation (`base`; an approval reads it, and the dispatch of a light workflow that
+    takes it, `_inputs`)."""
 
     repo: str
     number: int
@@ -252,6 +271,11 @@ _NOT_WAITING = 403
 """GitHub's answer to the approval of a run that no longer waits (also of one that may not be approved): the run is
 read again to tell them apart (`GitHubWriter._released`)."""
 _PER_PAGE = 100
+PLATFORM_CI = "platform_ci"
+"""The refusal of a start or re-run of GitHub workflows of a repository whose light checks the platform runs itself
+(`light.PLATFORM`): the CI controller starts them on the Review 1 record, and no runner takes its GitHub jobs."""
+PLATFORM_KINDS = frozenset({"ci_dispatch", "ci_recover", "ci_rerun"})
+"""The writes that start a workflow again (`GitHubWriter.write`); a cancellation or approval starts none."""
 
 
 _LIFECYCLE = frozenset({"reopened", "base_ref_changed", "base_ref_force_pushed"})
@@ -289,8 +313,9 @@ def _held(run: Mapping[str, Any]) -> bool:
 
 class GitHubWriter:
     """The writer over the agent's App installation (module docstring). `light` names the light workflow files of
-    each repository (`owner/name` in lower case) that a dispatch starts with the inputs `head` and `pr`, as the CI gate
-    of ADR-902 dispatches them, and the only runs a re-run starts again; a repository it does not name refuses both
+    each repository (`owner/name` in lower case) that a dispatch starts with the inputs `head` and `pr` (and `base`
+    where the workflow takes it, `_inputs`), as the CI gate of ADR-902 dispatches them, and the only runs a re-run
+    starts again; a repository it does not name refuses both
     (`no_light_workflows`). An approval (`ci_approve`) first reads the pull request: it must be open at exactly the
     write's head and branch (`head_moved`) and base (`base_moved`), name its fork (`no_head_repo`), and be the only
     open pull request of that fork's branch (`head_shared`); then it approves every initial `pull_request` run GitHub
@@ -358,8 +383,13 @@ class GitHubWriter:
             "ci_approve": self._approve,
         }
         # The planner no longer emits these intents for a manual retry. Refuse older queued writes too.
-        if write.kind in {"ci_rerun", "ci_recover"} and light.manual_retry(write.repo):
+        # The one retry that is the hub's: the second start of a run that only its time limit ended (`TIME_LIMIT`).
+        manual = light.manual_retry(write.repo) and not restarts(write.kind, write.detail)
+        if write.kind in {"ci_rerun", "ci_recover"} and manual:
             raise WriteRefused("manual_retry")
+        # nor for a repository whose light checks the platform runs itself: no GitHub workflow of it is started
+        if write.kind in PLATFORM_KINDS and light.platform_runs(write.repo):
+            raise WriteRefused(PLATFORM_CI)
         handler = handlers.get(write.kind)
         if handler is None:
             raise WriteRefused("unknown_kind")
@@ -525,14 +555,25 @@ class GitHubWriter:
 
     def _dispatch(self, write: Write) -> None:
         files = self._files(write)
-        body: dict[str, Any] = {"ref": write.head_ref, "inputs": {"head": write.head_sha, "pr": str(write.number)}}
-        self._each((f"/repos/{write.repo}/actions/workflows/{name}/dispatches", body) for name in files)
+        self._each((f"/repos/{write.repo}/actions/workflows/{name}/dispatches", _inputs(write, name)) for name in files)
 
 
-def _allowed(connection: Any, pull: store.Pull, kind: str, assessor: Assessor) -> bool | None:
+def _inputs(write: Write, name: str) -> dict[str, Any]:
+    """The dispatch of the light workflow `name` for `write`: on the head branch with the inputs `head` and `pr`, and
+    `base` - the base the reader's row names at the revalidation (`Write.base`) - where the workflow takes it as its
+    repository's gate passes it (`light.takes_base`: DFXswiss/app's `pr.yml` otherwise runs its whole suite)."""
+    inputs = {"head": write.head_sha, "pr": str(write.number)}
+    if write.base and light.takes_base(write.repo, name):
+        inputs["base"] = write.base
+    return {"ref": write.head_ref, "inputs": inputs}
+
+
+def _allowed(
+    connection: Any, pull: store.Pull, kind: str, detail: Mapping[str, Any], assessor: Assessor
+) -> bool | None:
     """The assessment of the head still allows a write decided on it (`RECHECK`); any other write is allowed. None
     without an assessment of exactly the head: the assessor answered none or another head, or failed."""
-    check = RECHECK.get(kind)
+    check = _time_limited if restarts(kind, detail) else RECHECK.get(kind)
     if check is None:
         return True
     try:
@@ -562,7 +603,7 @@ def _revalidated(connection: Any, row: Sequence[Any], assessor: Assessor) -> Wri
     # a cancellation is for a head the pull request left or a closed one: stale once it is open at that head again
     if at_head == (kind == "ci_cancel"):
         return "stale"
-    allowed = _allowed(connection, pull, str(kind), assessor)
+    allowed = _allowed(connection, pull, str(kind), dict(detail), assessor)
     if allowed is None:
         return DEFERRED
     if not allowed:

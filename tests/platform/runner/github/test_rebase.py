@@ -166,11 +166,13 @@ class Git:
         )
 
     def _listing(self, sha: str) -> httpx.Response:
-        # a commit is resolved to its root tree, which the answer names (as GitHub's trees API does, ADR-2032)
+        # a commit is resolved to its root tree; the answer lists it and names the commit (as GitHub's trees API does)
         tree = self.commits[sha]["tree"] if sha in self.commits else sha
         files = self.trees[tree]
         items = [{"path": path, "mode": mode, "type": "blob", "sha": blob} for path, (mode, blob) in files.items()]
-        return httpx.Response(200, json={"sha": tree, "tree": items, "truncated": False})
+        roots = gitobj.trees(files)
+        items += [{"path": path, "mode": "040000", "type": "tree", "sha": made} for path, made in roots.items() if path]
+        return httpx.Response(200, json={"sha": sha, "tree": items, "truncated": False})
 
     def _new_tree(self, body: dict[str, Any]) -> httpx.Response:
         if self.inline_refused and any("content" in entry for entry in body["tree"]):

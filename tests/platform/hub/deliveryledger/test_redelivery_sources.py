@@ -210,10 +210,12 @@ def test_a_refusal_after_the_call_started_and_before_its_admission_sends_nothing
 
 
 def test_a_redelivery_is_not_admitted_while_another_holds_the_provider_s_lock() -> None:
-    """While another thread holds the provider's lock (a verification or a mint), the request is not admitted and
-    nothing leaves (`provider_busy`); once the lock is free it is sent."""
+    """While another thread holds the provider's lock - a verification or a token mint during its GitHub requests, or
+    briefly any other use of the provider - neither the redelivery nor the address read is admitted and nothing
+    leaves (`provider_busy`); once the lock is free both are sent."""
     github = GitHub()
     github.answers[("POST", "/app/hook/deliveries/12/attempts")] = (202, {}, {})
+    github.answers[("GET", "/app/hook/config")] = (200, {"url": HOOK_URL}, {})
     made = provider(github, installation.key())
     made.verify()
     hook = sources.ProviderHook(made)
@@ -231,12 +233,16 @@ def test_a_redelivery_is_not_admitted_while_another_holds_the_provider_s_lock() 
     try:
         with pytest.raises(listing.Failed) as busy:
             hook.redeliver(12)
+        with pytest.raises(listing.Failed) as busy_address:
+            hook.address()
     finally:
         release.set()
         holder.join()
-    assert busy.value.code == "provider_busy"
+    assert (busy.value.code, busy_address.value.code) == ("provider_busy", "provider_busy")
+    assert busy.value.code in redelivery.UNSENT_CODES  # the address read records no read (`redelivery._ours_until`)
     assert len(github.calls) == sent
     assert hook.redeliver(12) == listing.Answered(202)
+    assert hook.address() == HOOK_URL
 
 
 def test_a_provider_never_verified_sends_no_redelivery() -> None:

@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
+from agent_runner.inbox import pull
+from agent_runner.inbox.pull import Inbox
 from agent_runner.reconcile import connect, hints, tasks
 from agent_runner.reconcile.engine import PERIOD_S, Engine, Run, describe, engine_for
 from agent_runner.reconcile.reconcile import STEPS
@@ -196,6 +198,27 @@ def test_hints_and_connect_hook_drive_the_engine(rig: Rig) -> None:
             assert engine.runs == 1
             assert (connect.HOOKS[0].phase, connect.HOOKS[0].name) == ("reconcile", "reconcile")
             assert [spec.name for spec in tasks.TASKS] == ["reconcile"]
+
+    asyncio.run(body())
+
+
+def test_the_reconcile_hint_also_wakes_the_inbox(rig: Rig) -> None:
+    """ADR-1191: the hub sends `reconcile {}` also for hints of the device it lost, which may hold an `events` hint of a
+    consumed kind that a runner of `wait.self_pull` never gets again: the hint wakes the inbox's pull besides the
+    engine; the other hints of the engine leave the inbox alone."""
+
+    async def body() -> None:
+        async with rig.env(standard_world()) as env:
+            use_engine(env)
+            inbox = Inbox(env.context, [])
+            env.context.inbox = inbox
+            await hints.HANDLERS["reconcile"](env.context, {"type": "reconcile"})
+            assert inbox.trigger.is_set()
+            for kind in ("log", "wraps", "session.start"):
+                inbox.trigger.clear()
+                await hints.HANDLERS[kind](env.context, {"type": kind})
+                assert not inbox.trigger.is_set()
+            pull.hints_lost(object())  # a daemon without an inbox: nothing to wake
 
     asyncio.run(body())
 

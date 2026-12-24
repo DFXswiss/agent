@@ -8,7 +8,8 @@ or a long back-fill never delays an export -
 - involvement: the operations that touched a pull request (`involvement.round`, ADR-650; after the update also the
   older ones of the store), every `POLL_S`;
 - outcomes: what became of the pull requests of this device's tasks (`outcomes.round`, HOT-53), every
-  `outcomes.ROUND_S`.
+  `outcomes.ROUND_S`, the first after the conflict watch's first assignment since the start, at most one
+  `outcomes.ROUND_S` later (`outcomes.after_first_assignment`).
 
 A failing pass is logged and the next one runs after the poll interval. The task ends at once on a device that is
 not enrolled."""
@@ -65,11 +66,16 @@ async def loop(
     async def pull_outcomes() -> None:
         await outcomes.round(env)
 
+    async def outcome_rounds() -> None:
+        # the first round waits for the conflict watch's first assignment (`outcomes`, "Covered")
+        await outcomes.after_first_assignment(env, stopping, outcome_poll)
+        await _repeat(env, stopping, asyncio.Event(), "outcome_round", pull_outcomes, poll=outcome_poll)
+
     await asyncio.gather(
         _repeat(env, stopping, env.wake, "round", exports, poll=poll),
         _repeat(env, stopping, env.upload_wake, "upload_round", worker.upload_round, poll=poll),
         _repeat(env, stopping, asyncio.Event(), "involvement_round", involved, poll=poll),
-        _repeat(env, stopping, asyncio.Event(), "outcome_round", pull_outcomes, poll=outcome_poll),
+        outcome_rounds(),
     )
 
 

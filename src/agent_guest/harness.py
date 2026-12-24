@@ -130,9 +130,20 @@ GITHUB_NOT_CONNECTED = (
     " platform asks the task owner to connect and then continues it. Do not explain what is missing and do not offer"
     " workarounds."
 )
-RULE_SWITCHES = frozenset({"pull_records", "finding_classes", "task_todos", "records_decide"})
+RULE_SWITCHES = frozenset(
+    {
+        "pull_records",
+        "finding_classes",
+        "task_todos",
+        "records_decide",
+        "pull_records_all_repositories",
+        "hub_self_merge",
+    }
+)
 """The hub's switches the rules file states sentences by (``switched``; docs/platform/pull-request-records.md): the
-runner names those that are on in ``harness.rule_switches``."""
+runner names those that are on in ``harness.rule_switches`` - ``pull_records_all_repositories`` only to a guest with the
+change RECORDS-ALL-RULES, ``hub_self_merge`` (the hub merges by itself, docs/pull-request-lifecycle.md) only to a guest
+with the change SELF-MERGE-RULES (``agent_runner.rules.switches``)."""
 SWITCH_LINE = re.compile(r"<!-- switch: (!?[a-z_]+(?: !?[a-z_]+)*) -->")
 """The line that opens a block of the rules file: its lines hold while every named switch is on and every ``!name`` is
 off."""
@@ -505,13 +516,15 @@ def context_markdown(
     task: tuple[str, str],
     owner: str,
     rights: str,
-    limits: tuple[int | None, int | None, int | None, int | None],
+    limits: tuple[int | None, ...],
     github: str | None = None,
 ) -> str:
     """Block 2 as RUN-04 sends it: ``org=(id, name)``, ``workgroup=(id, name, is_default)``, ``task=(id, title)``,
     ``owner`` display name, ``rights`` (``read``/``write``), ``limits`` = the subagent settings of the platform
-    (depth, running, total, runtime in seconds; 0 = no limit, None = unknown, ADR-088 section 2), ``github`` = the
-    task owner's GitHub login (None: not connected, with the rule to request GitHub operations anyway)."""
+    (depth, running, total, runtime in seconds; 0 = no limit, None = unknown, ADR-088 section 2; then optionally the
+    bounds on a subagent that waits for a device, E-92-V5: the live sessions of its task and the waiting subagents of
+    its parent's device, None or left out when the hub sends none), ``github`` = the task owner's GitHub login (None:
+    not connected, with the rule to request GitHub operations anyway)."""
     wg_id, wg_name, is_default = workgroup
     default = " (default workgroup)" if is_default else ""
     return "\n".join(
@@ -527,12 +540,13 @@ def context_markdown(
     )
 
 
-def subagent_limits(limits: tuple[int | None, int | None, int | None, int | None]) -> str:
-    """The subagent limits in words: ``unknown`` when any is unknown, 0 is no limit."""
-    depth, running, total, runtime = limits
+def subagent_limits(limits: tuple[int | None, ...]) -> str:
+    """The subagent limits in words: ``unknown`` when any of the first four is unknown, 0 is no limit; after them,
+    apart, the bounds on a subagent that waits for a device when the hub sends them (``waiting_bounds``)."""
+    depth, running, total, runtime = limits[:4]
     if depth is None or running is None or total is None or runtime is None:
         return "unknown"
-    return ", ".join(
+    words = ", ".join(
         [
             f"depth {depth}" if depth else "no depth limit",
             f"{running} running at a time" if running else "no limit of running subagents",
@@ -540,6 +554,20 @@ def subagent_limits(limits: tuple[int | None, int | None, int | None, int | None
             f"runtime at most {runtime} s" if runtime else "no runtime limit",
         ]
     )
+    task_live, device_waiting = (*limits[4:], None, None)[:2]
+    waiting = waiting_bounds(task_live, device_waiting)
+    return words if waiting is None else f"{words}; {waiting}"
+
+
+def waiting_bounds(task_live: int | None, device_waiting: int | None) -> str | None:
+    """The admission of a subagent that waits for a device in words (E-92-V5), None when the hub sends neither bound:
+    the live sessions of its task and the subagents that wait for the sessions of its parent's device."""
+    bounds: list[str] = []
+    if task_live is not None:
+        bounds.append(f"{task_live} live sessions of its task")
+    if device_waiting is not None:
+        bounds.append(f"{device_waiting} waiting subagents of its parent's device")
+    return f"a subagent waits for a device only below {' and '.join(bounds)}" if bounds else None
 
 
 def inline(value: str) -> str:

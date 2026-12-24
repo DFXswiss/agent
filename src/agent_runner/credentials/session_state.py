@@ -2,7 +2,8 @@
 ADR-032; HOT-14, ADR-070): `prompt_accepted {prompt_id}` of a main session -> `acting.prompt_accepted` (with the
 one person attached to write into its pane, `terminal.attached.writer`, for a typed turn: ADR-636), of a child
 session (`depth` > 0) -> `acting.instruction_accepted` (the acting user of the instruction's operation, ADR-088
-section 1), `idle` -> `acting.turn_ended`. It runs in the journal page's transaction, so a turn's acting user is set
+section 1), `prompt_refused {prompt_id, attempt}` of a main session -> `acting.prompt_refused` (#2335), `idle` ->
+`acting.turn_ended`. It runs in the journal page's transaction, so a turn's acting user is set
 before any operation request the guest journaled after the prompt is stamped.
 """
 
@@ -25,6 +26,9 @@ async def observe(journal: Any, conn: AsyncConnection[Any], session: LocalSessio
         await acting.prompt_accepted(conn, session.id, prompt_id, typed_by=attached.writer(session.id))
     elif state == "prompt_accepted" and isinstance(prompt_id, str):
         await acting.instruction_accepted(conn, session.id, prompt_id)
+    elif state == "prompt_refused" and isinstance(prompt_id, str) and session.depth == 0:
+        attempt = body.get("attempt")  # the registration it refused (#2335, guest change WORK-THROUGH-HANDOVER)
+        await acting.prompt_refused(conn, session.id, prompt_id, attempt if isinstance(attempt, str) else None)
     elif state == "idle":
         await acting.turn_ended(conn, session.id)
 

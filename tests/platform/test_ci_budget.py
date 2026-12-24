@@ -36,26 +36,19 @@ def standard_minutes(name: str, job: dict[str, Any], *, target: str, manual: boo
     """Read the actual job limits. Fail on an unfamiliar expression instead of guessing its upper bound."""
     value = job["timeout-minutes"]
     if name in (CHECK, STATIC):
-        prefix = r"\$\{\{ github\.event_name == 'workflow_dispatch' && inputs\.extended && (\d+) \|\| "
-        release_branch = target in {"develop", "staging", "main"}
+        pattern = r"\$\{\{ github\.event_name == 'workflow_dispatch' && inputs\.extended && (\d+) \|\| "
         if name == CHECK:
-            prefix += r"github\.event_name == 'push' && github\.ref == 'refs/heads/staging' && (\d+) \|\| "
-            condition = "github.event_name == 'push'"
-        else:
-            condition = (
-                "(github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/staging' || "
-                "github.ref == 'refs/heads/main')"
-            )
-        match = re.fullmatch(prefix + re.escape(condition) + r" && (\d+) \|\| (\d+) \}\}", str(value))
+            pattern += r"github\.event_name == 'push' && github\.ref == 'refs/heads/staging' && (\d+) \|\| "
+            pattern += r"github\.event_name == 'push' && (\d+) \|\| "
+        match = re.fullmatch(pattern + r"(\d+) \}\}", str(value))
         assert match, value
-        extended, *staging, release, ordinary = map(int, match.groups())
+        extended, *push, ordinary = map(int, match.groups())
         assert 0 < extended <= 9
-        assert min(*staging, release, ordinary) > 0
-        if name == CHECK and manual:
+        assert min(*push, ordinary, extended) > 0
+        if name == STATIC or manual or target not in {"develop", "staging", "main"}:
             return ordinary
-        if staging and target == "staging":
-            return staging[0]
-        return release if release_branch else ordinary
+        staging, release = push
+        return staging if target == "staging" else release
     if name == GATE:
         assert value == "${{ github.event_name == 'pull_request' && 1 || 3 }}"
         return 1  # Only the pull_request event belongs to this push.
@@ -100,39 +93,35 @@ def test_budget_counts_parallel_jobs_and_release_updates(files: dict[str, Any]) 
 
 @pytest.mark.parametrize("branch", ["develop", "staging", "main"])
 def test_release_dispatch_without_extended_gets_time_for_the_work_it_runs(files: dict[str, Any], branch: str) -> None:
-    # A dispatch runs the full check and the same light static targets as every other run of `static`.
+    # A dispatch on develop or main runs the full check; one on staging runs what its push run runs (ADR-1998,
+    # amendment of 2026-12-24) and keeps the same limit. `static` runs the same light targets as on every other run.
     assert standard_minutes(CHECK, files[CHECK]["jobs"]["check"], target=branch, manual=True) == 7
-    assert standard_minutes(STATIC, files[STATIC]["jobs"]["static"], target=branch, manual=True) == 3
+    assert standard_minutes(STATIC, files[STATIC]["jobs"]["static"], target=branch, manual=True) == 2
 
 
-STATIC_LIMIT = (
-    "${{ github.event_name == 'workflow_dispatch' && inputs.extended && 9 || "
-    "(github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/staging' || github.ref == 'refs/heads/main') "
-    "&& 3 || 2 }}"
-)
+STATIC_LIMIT = "${{ github.event_name == 'workflow_dispatch' && inputs.extended && 9 || 2 }}"
 STATIC_RUN = "make -j2 --output-sync=target PYTHON=python3 MYPY_WORKERS=2 platform-types platform-lint"
 """The only work of `static` on every event (ADR-1998): Python lint, format, migrations, Markdown and types."""
 
 
 @pytest.mark.parametrize(
-    ("target", "minutes"),
-    [("main", 3), ("develop", 3), ("staging", 3), ("feature", 2), ("merge_group", 2)],
+    ("target", "check"),
+    [("main", 6), ("develop", 6), ("staging", 5), ("feature", 7), ("merge_group", 7)],
 )
-def test_static_limit_per_branch(files: dict[str, Any], target: str, minutes: int) -> None:
-    """`static` keeps 3 minutes on develop, staging and main and 2 on a feature dispatch and in the merge queue, a
-    manual `extended` dispatch 9 (CONTRIBUTING.md, "Default CI budget"). Since only light checks run automatically
-    (owner decision of 2026-12-22, ADR-1998) every run does the same work, about 1.5 minutes on GitHub's runner, so 3
-    minutes leave about half of the limit as headroom on a long-lived branch."""
-    job = files[STATIC]["jobs"]["static"]
-    assert job["timeout-minutes"] == STATIC_LIMIT
-    assert standard_minutes(STATIC, job, target=target) == minutes
-    if target in {"develop", "staging", "main"}:
-        assert minutes + standard_minutes(CHECK, files[CHECK]["jobs"]["check"], target=target) <= LIMIT // 60
+def test_light_limits_per_event(files: dict[str, Any], target: str, check: int) -> None:
+    """`static` has 2 minutes on every event and 9 for a manual `extended` dispatch (CONTRIBUTING.md, "Default CI
+    budget"): every run does the same work (ADR-1998), and the feature runs stay within that limit. The minute it gave
+    up on a push is the one `check` has more there (ADR-1998, amendment of 2026-12-24): the push run of `check` was
+    cancelled at 4 minutes on staging and at 5 on develop and main without a red test."""
+    static = files[STATIC]["jobs"]["static"]
+    assert static["timeout-minutes"] == STATIC_LIMIT
+    assert standard_minutes(STATIC, static, target=target) == 2
+    assert standard_minutes(CHECK, files[CHECK]["jobs"]["check"], target=target) == check
 
 
 def test_the_automatic_static_run_is_light_only(files: dict[str, Any]) -> None:
     """The push run of `static` runs the Python checks alone, with no condition by branch: no `npm ci`, no web or E2E
-    static check, no web consistency or UI test (ADR-1998; they run in platform-web.yml of the release suites)."""
+    static check, no web consistency or UI test (ADR-1998; an ordered run of the heavy suites runs them, ADR-2559)."""
     steps = files[STATIC]["jobs"]["static"]["steps"]
     # the last step posts a dispatched run's result as its commit status and checks nothing (ADR-2111)
     assert steps[-1] == dispatch_status.light_final(STATIC, "static")
@@ -155,7 +144,9 @@ def test_no_unaccounted_automatic_or_heavy_work(files: dict[str, Any]) -> None:
     }
     assert automatic == {CHECK, STATIC, REVIEW, OPEN, SOURCE, GATE}
     assert not ci_workflows.PLATFORM_CI
-    assert set(ci_workflows.triggers(files["platform-release-suites.yml"])) == {"workflow_dispatch"}
+    # neither the run of every heavy suite nor the check of its results costs an event a minute (ADR-2559)
+    for name in ("heavy-results.yml", "platform-heavy-results-check.yml"):
+        assert set(ci_workflows.triggers(files[name])) == {"workflow_dispatch"}, name
     assert files[GATE]["permissions"]["actions"] == "read"
     assert "workflow_run.run_attempt == 1" in files[GATE]["jobs"]["gate"]["if"]
     assert "extended" not in (WORKFLOWS / REVIEW).read_text("utf-8")
@@ -175,7 +166,7 @@ def test_no_unaccounted_automatic_or_heavy_work(files: dict[str, Any]) -> None:
     [
         # develop has no rule file: no ruleset of develop requires a check (the correction of ADR-1921, owner order of
         # 2026-12-21; tests/platform/test_develop_merge_gate.py keeps it so)
-        ("staging", ["check", "static", "release source branch"]),
+        ("staging", ["check", "static", "release source branch", "heavy results check"]),
         ("main", ["check", "static", "release source branch", "release gate"]),
     ],
 )

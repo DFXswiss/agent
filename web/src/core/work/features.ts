@@ -67,8 +67,8 @@ export const taskHandlingOff = (state: StoreState): boolean => !taskHandlingOn(s
 /** The `handle` of every route of the task handling. */
 export const TASK_HANDLING_ROUTE: FeatureHandle = { feature: TASK_HANDLING };
 
-/** Merge requests to the hub, merge grants and the merge freeze (ADR-1660, contracts/changes/HUB-MERGE-REQUESTS.md):
- *  the section "Merge through the hub" of a pull request's page and the section "Merge grants" of a workgroup's
+/** The merges of the hub, merge grants and the merge freeze (ADR-1660, contracts/changes/HUB-MERGE-REQUESTS.md):
+ *  the section "Merge by the hub" of a pull request's page and the section "Merge grants" of a workgroup's
  *  settings; both are hidden while the hub has the switch off, and no new route is behind it. */
 export const MERGE_REQUESTS = 'merge_requests';
 
@@ -211,6 +211,17 @@ export const PULL_RECORDS = 'pull_records';
 /** Whether this hub has the records of a pull request switched on. */
 export const pullRecordsOn = (state: StoreState): boolean => featureOn(state.config.config, PULL_RECORDS);
 
+/** The records of the pull requests outside the core repositories (docs/platform/pull-request-records.md, "Order of the
+ *  work", last step): with `pull_records` on as well, the page of such a pull request shows its head, its counts, its
+ *  records and their findings from `GET …/pulls/{owner}/{name}/{number}/records`, whose first page carries the pull
+ *  request's row (`pull`). Off, the page of such a pull request is as before. */
+export const PULL_RECORDS_ALL_REPOSITORIES = 'pull_records_all_repositories';
+
+/** Whether this hub has the records of the pull requests outside the core repositories switched on: only together with
+ *  `pull_records`, as the hub takes them. */
+export const pullRecordsAllOn = (state: StoreState): boolean =>
+  pullRecordsOn(state) && featureOn(state.config.config, PULL_RECORDS_ALL_REPOSITORIES);
+
 /** The to-do list of a task (docs/platform/pull-request-records.md, "The to-do list of a task"): on, the tab "Details"
  *  of a task shows its to-dos with add, done and drop by the person's rights, and the page of a pull request shows the
  *  to-dos of its task with those it left marked (`ui/records/TodoList.tsx`); the full list of a task is the route
@@ -222,6 +233,15 @@ export const taskTodosOn = (state: StoreState): boolean => featureOn(state.confi
 
 /** The `handle` of the route of the full to-do list of a task. */
 export const TODOS_ROUTE: FeatureHandle = { feature: TASK_TODOS };
+
+/** The subscriptions owned by an organization (ADR-1892): the switch the organization's KAS login needs, since an
+ *  admin's organizations come from it (`adminOrgIds` of `core/subscriptions/orgs.ts`, which also names the switch). */
+export const ORG_SUBSCRIPTIONS_ROUTE: FeatureHandle = { feature: 'org_subscriptions' };
+
+/** The organization's KAS login (ADR-418 as amended on 2026-12-23, `core/credentials/orgkas.ts`, which also names the
+ *  switch): its full list `/subscriptions/access/kas` is a route of `ORG_SUBSCRIPTIONS_ROUTE` whose one child names
+ *  this, so it exists only while both are on (`servedRoutes` of `ui/router.tsx`). */
+export const ORG_KAS_ROUTE: FeatureHandle = { feature: 'org_kas' };
 
 /** The feature a route's `handle` names, null for a route that belongs to none. */
 export function routeFeature(handle: unknown): string | null {

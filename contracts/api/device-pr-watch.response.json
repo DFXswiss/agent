@@ -148,7 +148,7 @@
                 "pattern": "^[0-9a-f]{64}$"
               },
               "ended_at": {
-                "description": "only while the switch rounds_from_hub is on (ADR-2032) and the reader's row is at most FRESH_S (120 s, agent_hub.pulls.device_pull) old (the newer of its read and the repository's last reconciliation), always together with served_until: GitHub's time of the merge of a merged pull request, null for any other state or without such a time; a device's outcome round takes a merge with its time, or the open state, instead of reading the pull request until served_until, and reads a close or an item without served_until itself",
+                "description": "only while the switch rounds_from_hub or pr_outcomes_book is on (ADR-2032) and the reader's row is at most FRESH_S (120 s, agent_hub.pulls.device_pull) old (the newer of its read and the repository's last reconciliation), always together with served_until: GitHub's time of the merge of a merged pull request, null for any other state or without such a time; a device's outcome round takes a merge with its time, or the open state, instead of reading the pull request until served_until, and reads a close or an item without served_until itself",
                 "anyOf": [
                   {
                     "$ref": "../common.json#/$defs/time"
@@ -161,6 +161,21 @@
               "served_until": {
                 "description": "only together with ended_at (ADR-2032): the hub's time until which a device's outcome round may take this state instead of reading the pull request - the time of the reader's row plus FRESH_S; past it, or without it, the device reads GitHub as before",
                 "$ref": "../common.json#/$defs/time"
+              },
+              "covered": {
+                "description": "only while the switch pr_outcomes_book is on (ADR-2032), always true and always together with covered_ended_at: the hub covers the outcome of this link and books it itself, so a device's outcome round reads nothing of it at GitHub - it takes a merge with its time, a close with its time and the open state only until served_until, and otherwise logs that nothing is current and asks the hub again next round; it keeps the link covered while the newest assignment names it covered, and a merge also after the link leaves the assignment",
+                "const": true
+              },
+              "covered_ended_at": {
+                "description": "only together with covered: GitHub's time of the merge of a merged pull request as the reader keeps it, whatever the age of the reader's row (a merge is final), and of the close of a closed one only while the reader's row is at most FRESH_S old, together with served_until (a pull request may be reopened, so an outdated close never counts as ended); null while open, for a close from an outdated row or without such a time",
+                "anyOf": [
+                  {
+                    "$ref": "../common.json#/$defs/time"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [
@@ -235,7 +250,7 @@
       }
     },
     "core_repos": {
-      "description": "ADR-1316 P3: the coordinated core repositories (owner/name, lower case, sorted) as GET /v1/device/core-repos lists them, for a device assigned to a workgroup of the core organization; empty for every other device. A report names a link's pull request (pull) only for an item with core true and a repository of this list",
+      "description": "ADR-1316 P3: the coordinated core repositories (owner/name, lower case, sorted), the coordinated subset of what GET /v1/device/core-repos lists (that list also names the repositories the core organization's installation reaches, ADR-1316 D-2), for a device assigned to a workgroup of the core organization; empty for every other device. A report names a link's pull request (pull) only for an item with core true and a repository of this list",
       "type": "array",
       "items": {
         "type": "string",

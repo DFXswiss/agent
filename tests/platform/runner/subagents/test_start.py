@@ -17,6 +17,7 @@ from agent_runner.sessions.desired import Desired
 from agent_runner.sessions.records import LocalSession
 from agent_runner.sessions.service import SessionService
 from agent_runner.startguard import reconcile
+from agent_runner.subagents import limits as subagent_limits
 from agent_runner.vm import tasks as vm_tasks
 from agent_runner.vm.room import Room
 
@@ -480,6 +481,33 @@ def test_a_denied_request_starts_nothing(rig: Rig) -> None:
         assert "budget" in budget.answer["error"]["message"]
 
     run(rig, body)
+
+
+def test_the_denial_names_the_live_sessions_bound_of_a_task_only_when_the_hub_sends_it() -> None:
+    """`subagent_max_task_live` and `subagent_max_device_waiting` are optional in the section (E-92-V5): a hub that
+    sends one has the sentence name its setting and value; without it neither its setting nor a value is named
+    (Review 2 at eb162196, finding 4)."""
+    section = {"api": 1, "subagent_max_depth": 5, "subagent_max_total": 0, "subagent_max_runtime_seconds": 0}
+    without = subagent_limits.of({"limits": section})
+    with_bound = subagent_limits.of({"limits": {**section, "subagent_max_task_live": 20}})
+    both = subagent_limits.of({"limits": {**section, "subagent_max_task_live": 20, "subagent_max_device_waiting": 100}})
+    assert without is not None
+    assert with_bound is not None
+    assert both is not None
+    assert without.max_task_live is None
+    assert with_bound.max_task_live == 20
+    absent = subagent_limits.denied_message(without)
+    assert "live sessions" not in absent
+    assert "subagent_max_task_live" not in absent
+    assert "subagent_max_device_waiting" not in absent
+    assert "subagent_max_device_waiting" not in subagent_limits.denied_message(None)
+    one = subagent_limits.denied_message(with_bound)
+    assert "settings subagent_max_depth, subagent_max_total, subagent_max_task_live;" in one
+    assert "a subagent waits for a device only below 20 live sessions of its task)" in one
+    assert "subagent_max_device_waiting" not in one
+    named = subagent_limits.denied_message(both)
+    assert "subagent_max_task_live, subagent_max_device_waiting;" in named
+    assert "below 20 live sessions of its task and 100 waiting subagents of its parent's device" in named
 
 
 def test_a_grandchild_is_started_through_the_platform_and_a_third_level_is_refused(rig: Rig) -> None:

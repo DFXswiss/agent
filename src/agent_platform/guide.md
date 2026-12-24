@@ -684,6 +684,13 @@ agent-platform task subtasks-follow --task <task_id> [--wait 60]   # after a mov
 agent-platform task subtasks-follow-retry --task <task_id> [--wait 60]   # a failed follow taken up again by the hub's
 # job, under you (the right to move the task); refused follow_not_failed while it runs or once it is done; a follow
 # failed keys_exhausted fails again until the topic has key numbers for them
+agent-platform topic move --org <org_id> --topic <topic_id> [--wait 60]   # after topic workflow or an archived status:
+# the hub's job moves the topic's tasks to their new statuses - running (moved and pending), done, or failed with its
+# reason (a new change takes it up again); outcome reconciling: nothing it names is left, but the job's round over
+# every topic has not looked at the topic since the change (reconciled false); --wait asks again every second while
+# it runs (at most 600 s); only an admin of the organization reads a move, a member gets none
+agent-platform topic move-retry --org <org_id> --topic <topic_id> [--wait 60]   # a failed move taken up again by the
+# hub's job, under you (admins); refused move_not_failed while it runs or once it is done
 agent-platform task watch --task <task_id>      # you are told of its changes (status, person, urgency, topic)
 agent-platform task unwatch --task <task_id>    # its creator, each assignee and each mentioned person watch by themselves
 agent-platform task watchers --task <task_id> [--limit N] [--before <next_before>]   # who watches, with the hub's total
@@ -738,7 +745,8 @@ agent-platform topic work --org <org_id> --topic <topic_id>           # the work
 agent-platform topic workflow --org <org_id> --topic <topic_id> --workflow <workflow_id>   # or --workflow default
 # --map "<old status>=<new status>" names the status that takes over the tasks of a status of the old workflow
 # names_locked: true where the newest names cannot be opened here - every name is then unknown, not missing
-# moves_pending (workflow save, topic workflow): tasks still wait to be moved by an earlier change; run it again shortly
+# moves_pending (workflow save, topic workflow): tasks still wait to be moved by an earlier change; `topic move --wait`
+# shows when that move is done (measured: 5,000 tasks in 26-47 s, 100,000 in 9-18 minutes), then run it again
 ```
 
 Issue types, the hierarchy and keys (ADR-906 §2, behind the same switch).
@@ -755,6 +763,7 @@ agent-platform type save --org <org_id> --level standard --icon feature --name F
 agent-platform type archive --org <org_id> --type <type_id>           # stays on the tasks that hold it
 agent-platform type unarchive --org <org_id> --type <type_id>
 agent-platform topic types --org <org_id> --topic <topic_id> --offer story,bug,-task   # admins; - hides one; own types by name
+agent-platform topic types --org <org_id> --topic <topic_id> --offer story,bug --expected-version 3   # the version you read; a newer one: version_conflict
 agent-platform topic key --org <org_id> --topic <topic_id> --set SEC  # admins; the old prefix keeps resolving
 agent-platform topic keys-start --org <org_id> --topic <topic_id>     # admins, once; --adopt <field> [--apply]
 agent-platform task hierarchy --task SEC-12 --type subtask --parent SEC-3   # --parent none, --color purple (an epic)
@@ -805,6 +814,19 @@ agent-platform sprint archive --org <org_id> --sprint <sprint_id>      # a plann
 agent-platform sprint unarchive --org <org_id> --sprint <sprint_id>
 # refused with hub_refused/conflict reason sprint_active: the board has an active sprint; complete it first
 # board archive / board save --mode kanban refused with reason sprint_tasks: archive some planned sprints first
+agent-platform report burndown --org <org_id> --sprint <sprint_id>    # per day what is left, and the ideal line
+agent-platform report burnup --org <org_id> --sprint <sprint_id>      # per day the scope and what is done
+agent-platform report velocity --org <org_id> --board <board_id>      # the closed sprints: committed and completed
+agent-platform report flow --org <org_id> --topic <topic_id> --from 2026-11-01 --to 2026-11-30   # tasks per status
+agent-platform report created --org <org_id> --topic <topic_id>       # created against resolved, the last 30 days
+# the tool joins the hub's pages (at most 20): a topic's figures and running sums cover every day read, as one page would
+# a report of more pages answers "complete": false with "continue": the command that reads on from the first day missing
+# each page is its own request and snapshot: a change the hub projects between two pages shows from the later page on,
+# within the lag every page names ("projected_at", "current"); the joined answer names those of the last page
+# "rebuilding": true: the hub's projection is being built (first start, or after agent-hub reports-reset) - no figures,
+#   "complete": false and "continue" the same command to run again later; no figures of earlier pages are joined to it
+# "rebuilding": true that lasts: an operator's agent-hub reports-reset may have stopped half way;
+#   the job then projects nothing and only logs a warning each pass until the operator runs agent-hub reports-reset again
 ```
 
 A sprint holds a bounded number of tasks, so every act on a sprint answers quickly; a refusal names the bound
@@ -815,14 +837,22 @@ the whole organization, run by the hub with the rights of the admin who saved th
 Admins save and archive rules; every member reads them and their runs.
 A rule offers an agent but starts none: the person it offers it to answers the offer and starts the agent with a prompt.
 Names and descriptions of rules are encrypted here.
+A save replaces the version it names (`--expected-version`, the one `automation show` answered; without it the version
+read right before the save): a rule saved since is refused with hub_refused/version_conflict and nothing is written;
+read it again.
+`topic types --offer` takes `--expected-version` the same way.
+`automation switch --state on|off` changes the switch alone and checks no person the rule names again, so a rule that
+names a person who left the organization is switched like any other; the rule keeps the admin who saved it last.
 
 ```sh
 agent-platform automation catalog --org <org_id>              # triggers, actions and the three ready rules
 agent-platform automation save --org <org_id> --template <template> --name "Done when merged"
 agent-platform automation save --org <org_id> --topic <topic_id> --trigger status_changed --action '{"kind":"notify","to":"watchers"}' --name "Tell the watchers"
-agent-platform automation list --org <org_id> --topic <topic_id>   # --archived: the archived rules
+agent-platform automation list --org <org_id> --topic <topic_id>   # --archived: the archived rules; figures: on, off, archived, live (not archived; null from an older hub); full_reason: live or stored
 agent-platform automation show --org <org_id> --rule <rule_id>
-agent-platform automation runs --org <org_id> --rule <rule_id> --workgroup <wg_id>   # the runs on one workgroup's tasks
+agent-platform automation save --org <org_id> --rule <rule_id> --expected-version 2 --trigger task_created --action '{"kind":"offer"}'   # the version show answered
+agent-platform automation runs --org <org_id> --rule <rule_id> --workgroup <wg_id>   # the runs on one workgroup's tasks; total: the hub's count (10001: more than 10000; null from an older hub)
+agent-platform automation switch --org <org_id> --rule <rule_id> --state off   # the switch alone; also a rule naming a person who left
 agent-platform automation archive --org <org_id> --rule <rule_id>
 agent-platform task rule-runs --task SEC-12                   # the runs of rules on a task and their outcomes
 agent-platform task offers --task SEC-12                      # the offers to start an agent on a task
@@ -918,7 +948,10 @@ agent-platform task search --org <org_id> --query "assignee = currentUser() AND 
 #   missing) or fields_locked: true (labels then [])
 # plan: what went to the hub (hub: IDs, codes, numbers and days, never a name or the text) and whether a part was evaluated
 #   here (client); count: the hub's total (source hub), or for a query with a client part the rows matched among
-#   those scanned (source scan, with scanned, locked and complete - never a figure of the hub); locked counts the
+#   those scanned (source scan, with scanned, locked and complete - never a figure of the hub); while the hub counts
+#   the tasks again, count is {"source": "hub", "counting": {"reason": "building"|"marked"}} without a total (an
+#   empty or order-only query): the tasks are listed as read, say that they are being counted, never give a figure,
+#   and ask again shortly; locked counts the
 #   scanned rows passed over because a field the query reads is locked for you: each may belong to the result
 # query_invalid: problem names what is wrong (with position or field); not_evaluable: the query mixes, under OR or
 #   NOT, a sealed field with a predicate only the hub can evaluate - join the two with AND
@@ -1200,9 +1233,10 @@ There, `python3 scripts/check_markdown.py` names every line that breaks the rule
 Sessions run lint, formatting and tests of public and private repositories as test runs (operation `test.run`, each in a
 fresh VM), never in the work VM; the required checks of a public repository's pull request run on GitHub Actions
 (ADR-552).
-The full test suite of a pull request (`agent a38 run`, `agent a38 job`, the platform's CI checks of a
-head) runs only after the defect-free Review 1 comment of that head; the platform holds it until then, and before it a
-session runs only targeted tests of the changed files (ADR-655).
+A test run, a check of `.agent/ci.json` and a central build rule may ask for at most 5280 seconds (`timeout_seconds`): their VM lives 90 minutes from its start, the last 2 minutes kept for the output and the deletion, so a larger value is refused with a message that names the limit, never cut (ADR-1849).
+While the switch `test_run_files` is on, a run can hand over named result files (`files`) and a later run of the same task gets them (`files_from`), for example to combine the coverage of a split suite; the files stay sealed on the session's device and the operation's result shows their counts (ADR-2488).
+The full test suite of a pull request (`agent a38 run`, `agent a38 job`, the platform's CI checks of a head) runs only after Review 1 of that head without a merge blocker; the platform holds it until then, and before it a session runs only targeted tests of the changed files (ADR-655).
+In a listed, coordinated core repository that Review 1 is the record of `review.verdict` the hub stored for the head, and a review comment is refused there; elsewhere, and for a review whose verdict stored no record because of `not_core`, it is the defect-free Review 1 comment of the head.
 The one exception are the CI checks of the release
 pull request a release rule of the repository names (for example `develop` -> `main` from the repository's own
 branch, spec 16 section 18.2): they run under the repository's fixed task without that hold.
@@ -1284,6 +1318,7 @@ agent-platform pr who https://github.com/<owner>/<name>/pull/<n>           # who
 agent-platform pr responsible https://github.com/<owner>/<name>/pull/<n>   # the responsible task (number, title, link) and person (assignee, else who opened it), at once
 agent-platform pr link https://github.com/<owner>/<name>/pull/<n> --task <task_id>
 agent-platform pr unlink https://github.com/<owner>/<name>/pull/<n>        # only links a person made
+agent-platform pr name --wg <wg_id>                    # name the open links' pull requests to the hub, so ended ones leave the list (write access)
 agent-platform pr same --wg <wg_id>                     # count each open pull request once: one linked again after a key rotation is one row with the age of its first open link; --dry-run lists them
 agent-platform pr fix-conflicts https://github.com/<owner>/<name>/pull/<n> # the task's session merges the base in
 agent-platform pr auto-fix <owner>/<name>#<n> off       # or on; without it shown: the platform's own fix order (persons only)
@@ -1294,6 +1329,8 @@ agent-platform wg merge-orders --wg <wg_id> --person <user_id> --repo <owner>/<n
 ```
 
 **Merge requests** (ADR-1660; only while the hub has the switch `merge_requests` on): the hub alone merges.
+While the hub has the switch `hub_self_merge` on, it merges every finished pull request into `develop` by itself and at once, and takes a finished draft nobody works on out of draft first: nobody asks for that merge, and `pr auto-merge ... off` keeps a pull request open.
+The commands below then serve what the hub does not merge by itself, and show what it does.
 A person with a merge grant asks it to merge exactly one head of one pull request; nobody merges on GitHub.
 `merge target` shows the pull request as the hub keeps it, and `merge request` sends only that base and full head.
 Grants and the freeze are set by a merge manager of the organization, a dedicated right an admin gives and ends.
@@ -1336,7 +1373,7 @@ The CI controller takes the start on its next poll, at most once.
 Start heavy checks only on your user's explicit order: an agent acting as a session is refused (`mode_needs_instruction`).
 
 ```
-agent-platform pr ci-start <owner>/<name>#<n> --head <sha> --check <name>   # start the named checks of exactly that head (no --check: every heavy check); --wg <wg_id>
+agent-platform pr ci-start <owner>/<name>#<n> --head <sha> --check <check>  # start the named checks of exactly that head (no --check: every heavy check); --wg <wg_id>
 agent-platform pr ci-starts <owner>/<name>#<n>                              # one page of the starts with their state and reason; --before <start> for older ones
 ```
 
@@ -1398,8 +1435,13 @@ A bug fix or a switched feature declares its class in the pull request's text, i
 `src/agent_hub/features.json`.
 In DFXswiss/app a switch is a camelCase name of `src/config/feature-flags.ts` with the values of
 `src/config/features/stg.json` and `prd.json` (ADR-1276 addendum of 2026-12-21).
-The hub never judges the kind of a change: Review 1 and Review 2 of the head each confirm the class with one line
-`Auto-merge class confirmed: <class>` in their comment, outside the machine block, or report a wrong class as a defect.
+The hub never judges the kind of a change: Review 1 and Review 2 of the head each confirm the class in the field
+`automerge_class` of their record of `review.verdict`, only when the pull request's text declares a class and the
+review confirms it at that head, or report a wrong class as a defect (REVIEW.md, "The declared class of auto-merge").
+Only where the review stays a comment does the run write one line `Auto-merge class confirmed: <class>` into its
+comment instead, outside the machine block.
+While records decide, the hub takes the class only from the counted Review 1 and Review 2 record of exactly the head,
+never from a comment.
 The hub checks only mechanical facts: both confirmations, a test of the class `tests` and a change beside it for a bug
 fix, for a feature the switch exists and no value of `stg` or `prd` changes and it is off there, no CI, deploy,
 dependency or migration file.
@@ -1449,8 +1491,9 @@ was never read).
 `watch` and `untold` are shown as the hub serves them; they decide no state.
 The state of a pull request (`merge_state`, `pull`) comes from the hub alone, never from a device (ADR-1316): the row the hub keeps of every pull request of its organization's core repositories (ADR-1137), read from GitHub by the hub's own reader.
 Every answer says `state_source: hub`, carries the hub's reader as `hub` (`reader` `ok`, `throttled` with `reset_at`, or `not_configured`; the repository's `read_error`) and one `state_line` that names it, for example `state_source: hub, reader: throttled until 2026-12-15T11:00:00.000Z, read at ...`.
-`status_error` names what the hub could not read: `throttled` or `not_configured` (the row is shown as the hub last read it), `not_installed`, `forbidden` or `alias_unmapped` (GitHub's error of the repository), `no_row` (the hub keeps the repository, but no row of that number yet), `not_kept` (the hub does not keep the repository yet).
-The hub reads only the core repositories until decision D-2 of ADR-1316 (every repository its Apps are installed on) is built, and no device reads a repository instead.
+`status_error` names what the hub could not read: `throttled` or `not_configured` (the row is shown as the hub last read it), `not_installed`, `forbidden` or `alias_unmapped` (GitHub's error of the repository), `no_row` (the hub keeps the repository, but no row of that number yet), `not_kept` (the hub keeps no state row of the repository: only the core repositories have one, see below).
+The row behind `merge_state` exists only for the core repositories, and no device reads a repository instead.
+For a closed task's link of any other repository its installation reaches, the hub reads only whether the pull request ended (job `pulls.linked`, the first part of decision D-2 of ADR-1316) and shows that end as the link's `watch`; a link stored before names its pull request to the hub with `agent-platform pr name --wg <wg>`.
 `--fresh` reads nothing more: the hub reads every webhook at once and reconciles every repository every 60 seconds, so the answer is its current row with `pull.read_at` and the note `fresh`.
 A link the platform already knows as merged or closed is not read: its `outcome` (with `outcome_at`, GitHub's time of it) is then the `merge_state`, and `pr fix-conflicts` refuses it with that `reason`.
 `merge_state` is `conflict`, `clean`, `checking` (the hub holds no merge state of GitHub yet: ask again in a few seconds), `closed` or `merged`; `state_current` is false while GitHub computes it again for a new head or base.
@@ -1546,7 +1589,8 @@ else `hub_refused` `task_todos_off` and nothing is sent).
 An open to-do keeps its task from being finished: `task.complete` is refused and the hub does not book the task while
 one is open.
 A session lists, adds and marks done its own task's to-dos with the operations `task.todo_list`, `task.todo_add` and
-`task.todo_done`; a person - and you for your user - does the same here and is the only one who drops a to-do.
+`task.todo_done`; a person - and you for your user - does the same here and is the only one who drops a to-do or opens
+a done or dropped one again.
 `done` takes only a pull request of the task at the head the hub knows (else `hub_refused` with `reason` `pull` or
 `head`); the list is for members of the task's organization.
 
@@ -1555,8 +1599,17 @@ agent-platform todo list --task <task_id>                  # by position with st
 agent-platform todo add --task <task_id> --text "<what is left>"   # the text is sealed as task.todo
 agent-platform todo done --task <task_id> --todo <todo_id> --pr <owner>/<name>#<n> --head <sha>
 agent-platform todo drop --task <task_id> --todo <todo_id>   # only a person; the row stays
+agent-platform todo reopen --task <task_id> --todo <todo_id>   # only a person; a done or dropped to-do is open again
 agent-platform todo pull --org <org_id> --pr <owner>/<name>#<n>   # the to-dos a pull request left, newest first
+agent-platform task create --wg <wg_id> --text - --todo "<first step>" --todo "<second step>"  < prompt.txt   # the task's first to-dos
+agent-platform task capture --wg <wg_id> --title "…" --todo "<first step>"   # the same for a captured task
 ```
+
+`--todo` (repeatable, at most 20, 1-300 characters each, kept in their order) names the first to-dos of a new task.
+Their texts are sealed here and stored with the task in one step, as to-dos of origin `order` written by you.
+More than 20 or a text out of bounds is refused before anything is sent; add further to-dos afterwards with `todo add`.
+While the hub has `task_todos` off the option is refused (`task_todos_off`) and no task is created; without it the request is as before.
+A failed `task create` names its `task_id`: run it again with `--id <task_id>`, and the task its first attempt created, with its to-dos, is the answer.
 
 **Milestones** (ADR-1049; a dated goal - "by Friday the YubiKey login is live" - of an organization or one workgroup,
 with a responsible member; only while the hub has `milestones` switched on, else `hub_refused` `milestones_off` and
@@ -2437,6 +2490,10 @@ agent-platform vnc --task <task_id>   # or --session <session_id>: the screen of
 printf '%s' "$PASSWORD" | agent-platform subscriptions mailbox --id <subscription_id> --mailbox-host imap.example.com --mailbox-user me --mailbox-email me@example.com --mailbox-password-stdin
 agent-platform subscriptions mailbox --id <subscription_id> --check   # or --clear: the single mailbox is used again
 printf '%s' "$KAS_PASSWORD" | agent-platform credentials set-kas --login w0000000   # once: the KAS login of the mail provider
+agent-platform credentials show-kas   # with org_kas and org_subscriptions on: the organization's KAS login (admins; --org <org_id> among several): login, version, last change (never the password; never a session)
+agent-platform credentials reveal-kas   # its password, for your user's own identity only (audited; never a session)
+agent-platform credentials move-kas   # your user's own KAS login from before moves to the organization (no password typed)
+agent-platform credentials delete-kas   # removes the organization's KAS login (never a session)
 agent-platform subscriptions mailbox --from-kas --all-missing --dry-run   # which subscription takes which mail account
 agent-platform subscriptions mailbox --from-kas --all-missing   # REPLACES each matched mailbox password at the provider
 agent-platform subscriptions mailbox --from-kas --id <subscription_id>   # one subscription only
@@ -2485,6 +2542,7 @@ agent-platform passkey add                                       # opens the set
 agent-platform recovery new                                      # a new recovery code, printed once (secret_fields)
 agent-platform release keys                                      # your registered approval keys: fingerprint and allowlist line
 agent-platform release request --wg <wg_id> --pull <n>           # the release's newest proposal, checked, and the hub's approvals
+agent-platform release rollout --wg <wg_id> --pull <n>           # the ordered release's rollout steps as the target signed them
 agent-platform deploy targets --wg=<wg>                          # deploy targets: fingerprints, reader line, people to ask
 agent-platform deploy target-add --wg=<wg> --label=<label> --repository=<owner/name> --target=<gate target> --device-sig="<ssh-ed25519 line>" --device-kem=<b64u> --check
 agent-platform deploy target-ask --wg=<wg> --id=<target> --ask=<person>   # or --nobody; at the version read
@@ -2507,14 +2565,16 @@ window.
 
 Deploy approvals (ADR-849): a deploy target holds only public keys and a record sealed under the workgroup key, never
 a credential or any access to the receiving device; the device itself proposes each production deploy into the
-target's sealed mailbox and deploys once two keys of its own allowed-signers list signed.
+target's sealed mailbox and deploys once as many keys of its own allowed-signers list signed as its own
+configuration asks for: one for the one-step release (ADR-1821), two by default.
 `deploy targets` shows each target's three fingerprints: compare them with the gate installer's output at the device
 before your user relies on the target, and give the device the reader line for its `reader.pub`.
 `deploy target-ask` and `deploy target-retire` change who is asked and retire a target; a retired one stays readable.
 You never sign: an approval is your user's gesture with an approval key, which `release keys` lists and only your
 user registers, in the card "Production release" of the pull requests page (ADR-1821).
-The approval page of a deploy request, `deploy pending`, `deploy sign` and the notification `deploy.attention` of
-ADR-849 are not built yet; say so instead of looking for them.
+`deploy pending` and `deploy sign` of ADR-849 are not built yet; say so instead of looking for them.
+The approval page of a deploy request (`/deploy/<target>/<request ID>`) and the notification `deploy.attention`, which
+tells each person asked once per open request and opens that page, are built.
 The audit names a deploy target only by its ID (`deploy.target`, `deploy.entry`, `deploy.auth_refused`), never its
 label, repository or a text.
 
@@ -2539,7 +2599,7 @@ an hour before `complete_from` and an hour not begun by the hub clock (the end o
 window) have null figures.
 `platform fleet` gives each VM its
 `group` and `memory_share` (its footprint over its RAM), each device `group_counts`, `cpu_share` and `pause` (null, or
-since when, which operator and why it is closed for new sessions: `device pause`), and a `summary` of the whole
+since when, which operator or production release and why it is closed for new sessions: `device pause`), and a `summary` of the whole
 platform counted before the lists are cut.
 Each device's `active` and the summary's `active_sessions` and `active_vms` count only the work its VMs carry now (a fresh sample, an agent VM with an occupying session or a running work VM); pool, stopped, set-aside and stale VMs count in `group_counts` and `vms` only, and `paused` counts the paused devices.
 
@@ -2600,6 +2660,26 @@ it up with `--job`); a new transfer while an earlier job's item is pending is
 login to another organization - then a new transfer releases it.
 When `subscriptions org` answers `rotation_due` (an admin was removed or demoted), an admin runs
 `subscriptions org-rotate --org`.
+It seals every record of the organization again - its KAS login too, and then the answer counts them by kind
+(`kinds`).
+In a session the rotation of an organization that holds its KAS login is refused (`not_in_session`): the hub never
+gives a session that login, so your user rotates.
+A KAS login whose author was an admin who left still opens, only under the newest key epoch (ADR-418 as amended), so it
+does not block the rotation - but only while the current epoch of the organization's key was made by an admin who
+stays; a tool from before blocks on it, which is why `org_kas` is switched on only after every admin's tool is updated.
+A company GitHub account (`github connect --org`) makes a new key epoch without sealing the KAS login again, so while
+the login's author has left, the hub refuses it with `org_rotate_first` and stores nothing: an admin who stays runs
+`agent-platform subscriptions org-rotate --org <org>` first, then connects the account again.
+The admin who makes an epoch (`org-rotate`, or the first `set-kas`, `move-kas` or transfer of a new organization)
+signs every admin's key of it, and those keys count only while that admin is an admin.
+When that admin is removed or demoted, no remaining admin holds the current epoch any more, also one that still holds
+an older epoch: `credentials show-kas`, `reveal-kas`, `set-kas`, `move-kas`, `subscriptions mailbox --from-kas` and
+`subscriptions org-rotate` answer `org_key_missing` (the tool reads its keys once more first, so an epoch an admin who
+stays made meanwhile is used instead), every record of the organization stays closed and the rotation cannot start
+(ADR-1892, open questions); `subscriptions org` lists such a subscription as `unverifiable` `org_key_missing`.
+So the safe order is: before the admin who made the current epoch is removed or demoted, an admin who stays runs
+`agent-platform subscriptions org-rotate --org <org>`, so the new epoch is made by an admin who stays; only then
+remove or demote that admin.
 A member that is no admin sees none of it.
 
 **Own mailboxes from the KAS account.**
@@ -2609,6 +2689,81 @@ When the subscriptions' addresses are mail accounts of one KAS account at the ma
 `subscriptions mailbox --from-kas` sets them up at once, with this tool signed in as your user (an agent identity of its
 own is refused, `owner_only`): your user stores the KAS login once with `credentials set-kas` (password on stdin,
 sealed like every credential; `credentials list` shows the login only).
+On a hub whose `GET /v1/config` names both `org_kas` and `org_subscriptions` on, the KAS login belongs to the
+organization instead (ADR-418 as amended on 2026-12-23; with either switch off everything is as with `org_kas` off,
+and "with `org_kas` on" below means both): an admin stores it once with `credentials set-kas` (password on stdin, sealed under the organization's
+key; `--org <org_id>` names the organization, see below), and every active admin reads it alike -
+`credentials show-kas` shows the login, `credentials reveal-kas` prints the password to sign in to the provider's web
+panel (only with this tool signed in as your user, never as an agent of its own or in a session; each reveal is in the
+organization's audit, never the value), `credentials delete-kas` removes the login it read (`version_conflict` when
+another admin stored one meanwhile: look with `show-kas`, then delete again; `kas_takeover_running` while a
+`--from-kas` run holds it).
+None of it runs in a session: the hub never gives an agent paired to a session the organization's KAS login (`403
+forbidden`, `human_only`), and the tool refuses `show-kas`, `reveal-kas`, `move-kas`, `delete-kas`, `--from-kas` and,
+with `org_kas` on, `set-kas` there (`not_in_session`).
+Before an admin leaves the organization or loses the admin role, an admin who stays runs `agent-platform subscriptions
+org-rotate --org <org>` first (in a new organization the admin's first `set-kas` makes the key's first epoch): if the
+admin who made the current epoch goes first, `show-kas`, `reveal-kas`, `set-kas`, `move-kas`, `--from-kas` and
+`org-rotate` answer `org_key_missing` for every remaining admin and the KAS login opens for nobody (see "Subscriptions
+of an organization" above).
+A KAS login your user stored for itself before stays until it is moved: `credentials list` marks it (`must_move`,
+`next`), the answers of `set-kas`, `show-kas` and `--from-kas` name it (`own_kas`), and `credentials move-kas` moves it to the organization without the password being typed again
+(`org_kas_exists` when the organization holds one already: compare, then delete one of them).
+Only an admin of the organization moves it (for a user who is none, `move-kas` is `kas_not_admin`), and every `next` of
+it, the row's and `own_kas`'s, follows one rule: for an admin `move-kas --org <org>`, for a user who is none an admin's
+`set-kas` and then `credentials delete --kind kas`, in either case after `credentials rotate --force` when a replaced
+agent of your user wrote it.
+With the organization's login `--from-kas` takes the organization's subscriptions only (`--org`, else your only team
+organization); move an own subscription there first (`subscriptions transfer`), else it is `kas_not_org`.
+Without the organization's login it is `org_kas_login_missing`, and `--org` without `--from-kas` is `kas_org_option`.
+Without `--org` the commands take your user's only team organization (whatever its role there), among several the
+only one your user is an admin of, never the private organization; `kas_org_missing` - no team organization,
+`kas_org_ambiguous` - several and an admin of several of them or of none: name the organization with `--org`.
+The other answers of the KAS login:
+`org_kas_missing` - no login stored, or your user is no active admin; `org_kas_off` - the hub's switch is off and the
+login is your user's own as before; `org_owned` - a tool from before tried to store an own login; `kas_unverifiable` -
+your user's own login does not open here, so it was not moved; `kas_resign_first` - a replaced agent of your user wrote
+it: run `agent-platform credentials rotate --force` first, then the move again (`credentials list` names both in this
+order); in a `--from-kas` run `unchanged` `candidate_changed`
+and `failed` `store_failed` (`error_reason` `owner_changed`, `mailbox_present` or `address_changed`) when a transfer,
+another admin or a login that replaced the address came first; `failed` `reread_failed` when the hub did not answer
+the second read of one subscription - nothing was sent for it, the others went on: run the command again for it.
+A `--from-kas` run reserves the organization's KAS login while it changes passwords, so two admins never replace one
+mailbox's password one after the other: `kas_takeover_running` (with `until`) - another run holds it, nothing changed,
+run the command again once it ended (`credentials show-kas --org <org_id>` names it as `takeover`; one that stopped
+without ending frees the login at `until`); `failed` `takeover_lost` - the run checks before every subscription that
+the reservation is still its own, and the login was deleted, stored anew or taken over by another run meanwhile: nothing
+was sent for that subscription or any after it; run the command again.
+`failed` `reservation_check_failed` (with `error` and `hub_error`) - that check or the renewal itself failed (the hub
+did not answer, or the record did not open): the run stopped before that subscription, nothing was sent for it or any
+after it, and the subscriptions before keep their results in the report (`store_failed` included); run the command
+again.
+The run works at the provider with the login it reserved: one another admin replaced or stored anew before the
+reservation is the one it uses.
+The reservation lasts thirty minutes and is extended before a subscription once less than twenty-five are left; the
+computers compare its time with their own clocks, so keep them synchronised.
+A refusal of a command of one organization names it (`org_id`) and puts `--org` with it into every command of its
+`next` (also `kas_refused`, `kas_incomplete` and the `org_key_missing` of `subscriptions org-rotate`): run the
+follow-up exactly so, never without `--org`, which would take another organization of your user.
+On a hub without `org_kas` (or without `org_subscriptions`) nothing of the organization's is stored, moved or shown.
+An organization's KAS login stored while the switch was on stays stored all the same: every rotation seals it again, a
+session gets none of it (and its rotation of that organization stays refused), `github connect --org` answers
+`org_rotate_first` while its author has left, and `subscriptions org` names it.
+Two answers changed whatever the hub's switch says: when an epoch of an organization's key lies above every epoch your
+user holds, `subscriptions org-rotate` answers `org_key_missing` (before: `epoch_stale`, `author_not_writer` or
+`version_conflict`), and `subscriptions org`, `login`, `mailbox`, `rename`, `note`, `logout` and `use` with `--id` and
+`transfer --back` name such a subscription `org_key_missing` (before: `epoch_stale` or `author_not_writer`); and the
+`next` of `not_in_session` names the KAS commands a session refuses.
+With the switch off, `credentials set-kas` and `subscriptions mailbox --from-kas` read the switch after checking their
+arguments (`set-kas` checks the login and password first, so for an invalid one it sends no switch or credential
+request, as before; the account preparation of every writing command runs as before), so a failure
+of that read is their answer (before: the failure of their next call to the hub); `subscriptions
+org-rotate` names the organization only in `org_key_missing` and `not_in_session`; `credentials list` reads the switch
+only when it lists your user's own KAS login and keeps its answer of before when that read fails (with the switch on
+also when its one read of your profile fails); and `subscriptions
+mailbox --org` without `--from-kas` answers `invalid_argument` with `kas_org_option` (before: the parser refused the
+unknown option).
+Every other answer is as before.
 The command lists the provider's mail accounts
 and matches every subscription without an own mailbox by its address, exactly and ignoring case; one that matches no
 mail account, or two, stays `unchanged`, and so does one whose mail account already serves a stored own mailbox
@@ -2662,9 +2817,14 @@ measured row - the use inside them is not measured).
 The reserved capacity is the hub's: the `vcpu` and `memory`
 quantities of `total.equivalent.resources` (vCPU-hours and GiB-hours), a reservation, never use - the web shows them
 once, in the equivalent.
-A VM is N packages of 1 CPU core, 2 GiB RAM and 15 GiB disk: a work VM, the test VM of a test run included, has
-exactly 1 and no larger work VM is offered (owner decision of 2026-12-22, KONZEPT E-97); a record keeps the size its
-VM really had, also one from before that rule.
+A VM is N packages of 1 CPU core, 2 GiB RAM and 15 GiB disk: a work VM has
+exactly 1 and no larger work VM is offered (owner decision of 2026-12-22, KONZEPT E-97).
+The test VM of a test run may have more: counting it in was a wrong reading of the owner's words, corrected on
+2026-12-24.
+A test run without a named number always gets exactly 1 core; it gets more only by an explicit number, in the request
+(`cpus`) or in the repository's resource declaration of the command (`agent-resources`).
+The platform never chooses more on its own, never rounds and never falls back to another number.
+A record keeps the size its VM really had, also one from before that rule.
 A run or VM of the packages names its own `cpus`/`memory_mib`/`disk_gib` and no `size`;
 one written before keeps its old size name (`standard`, `large`, `xlarge`) as history, its `cpus`/`memory_mib` from
 the hub's `sizes`.
@@ -3009,6 +3169,7 @@ contracts/changes/HOME-TOTALS.md): the numbers of the web client's start page an
 `counts` is null while no single request
 can name them (more than 100 workgroups, or more than 100 organizations left out without a workgroup to name instead),
 as the web client's counters wait then.
+`counts` is `{"counting": {"reason": "building" | "marked"}}` while the hub counts those tasks again (contracts/changes/KEPT-COUNTS.md): say that they are being counted, never give a figure for them.
 
 Answer or approve only what your user decided; never decide a business decision for them.
 What follows plainly from
@@ -3054,14 +3215,18 @@ Two main agents may have the same name; the handle tells them apart.
 **Who started whom.**
 One read gives the start tree of every session you may read in an organization: who created each
 task (a person, an agent, or the orchestrator session itself), the task's main session, and every subagent below the
-session that started it, each with its short ID, model, start time and how many it started; also the number of
-sessions per model.
+session that started it, each with its short ID, model, start time and `started`, the rows directly below it (its
+subagents and the main sessions of tasks it created); also the number of sessions per model.
+A creator at the top names the hub's figures of its card: `started` is the number of its distinct tasks (no longer the
+number of rows below it) and `groups` its tasks per group, both null when the hub cut the read or sends no figures.
 No content of a session is part of it.
-A pin puts a task first, for you on every device.
+Pinned tasks come first, the newest pin first (pinning again keeps the time): a pinned task stands first among its
+creator's tasks, and the node at the top that holds it comes first - its creator, or, for a creator inside another
+task's tree, that tree; for you on every device.
 
 ```sh
 agent-platform session starts --org <org_id> [--task <task_id>]      # the tree of the organization, or of one task
-agent-platform task pin --task <task_id>                             # first in your tree, in every browser too
+agent-platform task pin --task <task_id>                             # first among its creator's tasks, newest pin first
 agent-platform task unpin --task <task_id>
 ```
 

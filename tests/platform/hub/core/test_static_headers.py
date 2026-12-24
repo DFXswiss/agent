@@ -305,9 +305,31 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     # timeline of a topic, a view of the topic shell, and its full list (WM-22, #2179: a direct load of either was
     # answered 404), routes of work management as well; and the settings of a topic, a view of the topic shell, and the
     # full list of the types it offers (WM-19b), routes of work management too; and the approval page of a production
-    # deploy request and its sub-page of every approval key (ADR-849 section 7)
-    assert len(SPA_ROUTES) == 119
+    # deploy request and its sub-page of every approval key (ADR-849 section 7); and the automation rules (WM-15a): the
+    # organization's page and its full list, the page of a rule and the full list of its runs, and a topic's view
+    # "Automation" with its full list, routes of work management as well; and the sub-page of every start of checks of a
+    # pull request in one workgroup (its section "Heavy checks"); and the status board of a topic, a view of the topic
+    # shell, with the full list of one of its columns and the list of its lanes (WM-20), routes of work management too;
+    # and the full list of the runs of the rules on a task (WM-15b), a route of work management as well; and the deploy
+    # requests waiting for the reader (ADR-849 section 7); and the full to-do list of a task and the full list of the
+    # organizations' KAS logins (ADR-418): a direct load of either was answered 404
+    assert len(SPA_ROUTES) == 133
+    assert {"/o/{org}/t/{task}/todos", "/subscriptions/access/kas"} <= set(SPA_ROUTES)
+    assert {
+        "/o/{org}/topics/{topic}/board",
+        "/o/{org}/topics/{topic}/board/columns/{column}",
+        "/o/{org}/topics/{topic}/board/lanes",
+    } <= set(SPA_ROUTES)
+    assert {
+        "/o/{org}/settings/automation",
+        "/o/{org}/settings/automation/all",
+        "/o/{org}/settings/automation/rules/{rule}",
+        "/o/{org}/settings/automation/rules/{rule}/runs",
+        "/o/{org}/topics/{topic}/automation",
+        "/o/{org}/topics/{topic}/automation/all",
+    } <= set(SPA_ROUTES)
     assert {"/o/{org}/t/{task}/watchers", "/o/{org}/t/{task}/worklogs"} <= set(SPA_ROUTES)
+    assert "/o/{org}/t/{task}/rule-runs" in SPA_ROUTES
     assert {"/o/{org}/topics", "/o/{org}/topics/all", "/o/{org}/topics/{topic}"} <= set(SPA_ROUTES)
     assert {"/o/{org}/topics/{topic}/timeline", "/o/{org}/topics/{topic}/timeline/all"} <= set(SPA_ROUTES)
     assert {"/o/{org}/topics/{topic}/settings", "/o/{org}/topics/{topic}/settings/types"} <= set(SPA_ROUTES)
@@ -569,6 +591,34 @@ def test_the_pages_of_a_deploy_request_answer_within_100_ms(web: HubHarness, mon
         slowest, p99, median = figures(durations)
         print(f"DEPLOY-APPROVAL {path}: slowest {slowest:.1f} ms, p99 {p99:.1f} ms, median {median:.1f} ms of {CALLS}")
         assert max(durations) < BOUND_SECONDS, path
+
+
+DEPLOYS_PAGE = "/o/0193002d-0000-7000-8000-000000000001/deploys"
+"""The full list of the reader's open deploy requests (ADR-849 section 7) that #1925 added to `SPA_ROUTES`."""
+
+
+@pytest.mark.timing
+def test_the_page_of_the_open_deploy_requests_answers_within_100_ms(
+    web: HubHarness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1191 sections 1, 2 and 6: every request of the page, measured at the hub from the hand-over of the request to
+    the app to the hand-over of its last byte, stays below 100 ms; `WARM` requests first, then `CALLS` measured ones;
+    the figures are printed for the inventory (M-PR1925)."""
+    timer = Timer(web.app.middleware_stack)
+    monkeypatch.setattr(web.app, "middleware_stack", timer)
+    for _ in range(WARM):
+        web.anon.get(DEPLOYS_PAGE)
+    gc.collect()
+    before = len(timer.seen)
+    for _ in range(CALLS):
+        response = web.anon.get(DEPLOYS_PAGE)
+        assert response.status_code == 200
+        assert response.content == INDEX_HTML
+    durations = timer.seen[before:]
+    assert len(durations) == CALLS
+    slowest, p99, median = figures(durations)
+    print(f"DEPLOYS-PAGE {DEPLOYS_PAGE}: slowest {slowest:.1f} ms, p99 {p99:.1f} ms, median {median:.1f} ms of {CALLS}")
+    assert max(durations) < BOUND_SECONDS
 
 
 WORK_STARTS_PAGE = "/platform/fleet/work-starts"

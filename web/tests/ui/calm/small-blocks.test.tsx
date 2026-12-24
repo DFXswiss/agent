@@ -5,7 +5,7 @@ import userEvent from '@testing-library/user-event';
 import { type ReactNode, useEffect, useState } from 'react';
 import { createMemoryRouter, RouterProvider, useNavigate } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Disclosure } from '../../../src/ui/calm/Disclosure';
+import { Disclosure, DisclosureTrigger } from '../../../src/ui/calm/Disclosure';
 import { COPIED_MS, NameWithId } from '../../../src/ui/calm/NameWithId';
 import { StateLabel } from '../../../src/ui/calm/StateLabel';
 import { CLOCK_MS, TimeLabel } from '../../../src/ui/calm/TimeLabel';
@@ -361,7 +361,10 @@ describe('Disclosure', () => {
     expect(block.className).toBe('contents');
     // a button of the row with a full touch target, not a line of its own
     expect(toggle.className).toContain('inline-flex min-h-11 min-w-11');
-    expect(toggle.className).not.toContain('w-full');
+    expect(toggle.classList).not.toContain('w-full');
+    // never wider than the row: a long summary breaks inside it instead of widening the page (ADR-796 C12)
+    expect(toggle.classList).toContain('max-w-full');
+    expect(toggle.querySelector('span.underline')).toHaveClass('min-w-0', '[overflow-wrap:anywhere]');
     expect(toggle).toHaveAttribute('aria-controls', panel.id);
     expect(panel.className).toContain('order-last');
     expect(panel.className).toContain('basis-full');
@@ -416,6 +419,71 @@ describe('Disclosure', () => {
     fireEvent.click(toggle);
     expect(address()).toBe('/page');
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it('offers the toggle alone for a row of a windowed list: controlled by its caller, without a panel', async () => {
+    const user = userEvent.setup();
+    function Row() {
+      const [open, setOpen] = useState(false);
+      return (
+        <DisclosureTrigger
+          open={open}
+          onToggle={() => setOpen(!open)}
+          summary="Waiting"
+          hint="3"
+          testId="list.group"
+          data={{ 'data-group': 'waiting' }}
+        />
+      );
+    }
+    mount(<Row />);
+    const toggle = screen.getByTestId('list.group');
+    expect(toggle.tagName).toBe('BUTTON');
+    expect(toggle).toHaveTextContent(/^Waiting3$/);
+    expect(toggle).toHaveAttribute('data-group', 'waiting');
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(toggle).not.toHaveAttribute('aria-controls');
+    expect(toggle.className).toContain('min-h-11');
+    // the chevron after the summary and the hint
+    expect(toggle.lastElementChild!.tagName.toLowerCase()).toBe('svg');
+    await user.tab();
+    await user.keyboard('{Enter}');
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(toggle.querySelector('svg')!.getAttribute('class')).toContain('rotate-90');
+    expect(document.activeElement).toBe(toggle);
+    mount(<DisclosureTrigger open={false} onToggle={() => undefined} summary="Finished" testId="list.bare" />);
+    expect(screen.getByTestId('list.bare')).toHaveTextContent(/^Finished$/);
+  });
+
+  it('offers the chevron alone for a row whose name stands beside it: named, 44 px, aria-expanded', async () => {
+    const user = userEvent.setup();
+    function Row() {
+      const [open, setOpen] = useState(true);
+      return (
+        <DisclosureTrigger
+          open={open}
+          onToggle={() => setOpen(!open)}
+          label={open ? 'Hide what it started' : 'Show what it started'}
+          testId="list.icon"
+          data={{ 'data-row': 'x' }}
+        />
+      );
+    }
+    mount(<Row />);
+    const toggle = screen.getByTestId('list.icon');
+    expect(toggle.tagName).toBe('BUTTON');
+    expect(toggle).toHaveTextContent(/^$/);
+    expect(toggle).toHaveAttribute('aria-label', 'Hide what it started');
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(toggle).toHaveAttribute('data-row', 'x');
+    expect(toggle).not.toHaveAttribute('aria-controls');
+    expect(toggle.className).toContain('h-11 w-11');
+    expect(toggle.querySelector('svg')!.getAttribute('class')).toContain('rotate-90');
+    await user.tab();
+    await user.keyboard('{Enter}');
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(toggle).toHaveAttribute('aria-label', 'Show what it started');
+    expect(document.activeElement).toBe(toggle);
   });
 });
 

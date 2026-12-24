@@ -533,7 +533,7 @@ Steps (each idempotent):
 6. Prompts: deliver `pending_prompts` (§6.2) after verifying the prompt event (E1–E6, author `wg:write` at `lh` and,
    when the inbox received it, in the verified head); carry out each `interrupt_at` of a working session once (§6.3, CONTROL-DELIVERY).
 7. Requests, pings, credential changes, rotation hints (devices never rotate; they only re-wrap per W2).
-8. Telegram (ADR-706, §17.8; order 75, after `model` of the same order: steps of one order run by name): on the device of the newest main session of a user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed), start, keep or stop the
+8. Telegram (ADR-706, §17.8; order 75, after `model` of the same order: steps of one order run by name): on the device of the newest main session with a device of a user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed), start, keep or stop the
    bridge of its owner's `telegram_bot` record; the polling itself runs outside the reconcile run.
 9. Catch-up (§2.5; order 80).
 
@@ -627,7 +627,17 @@ Steps (each idempotent):
   may no longer read the scope, with audit `runner.alert {alert:"outbox_discarded",value:<items>}`; held items are not
   part of the outbox backlog.
 - Pull: one cursor per scope (`inbox_cursor`), `GET /v1/device/pull` until empty after each `events`/`prompt`
-  hint and every 30 s. The hub leaves out the events of a scope sealed with an epoch below the first one the device
+  hint and every 30 s.
+  A runner that announces `wait.self_pull` gets the `events` hint only for the kinds a device consumes (ADR-1191,
+  `agent_hub.events.notify.HINTED_KINDS`), so it asks for every pull it waits for itself: a wraps run that stored a
+  key (`keys_stored`), a reconcile run whose verified logs give the device a scope its newest pull did not cover
+  (`scopes_added`), a workgroup the device got during a pull, a pull that ended at its round limit while the hub still
+  had more, the hub's `reconcile` hint, which it also sends after hints of the device it lost (`hints_lost`), and a
+  remote subagent's wait for its settled or late request (`_settled`, `_late`) each start a pull at once.
+  A pull of any caller that raised or left a scope blocked by a failing consumer or begin is tried again after 1 s,
+  then after twice the wait before, at most 30 s, until a pull ends without either; a held key or a stopped org does
+  not count.
+  The hub leaves out the events of a scope sealed with an epoch below the first one the device
   held by the verified log (the epochs whose `epoch_holders` include it; lowered to the epochs of the keys of an
   invitation package it accepted and to the oldest epoch of a wrap stored for it): the runner could only skip them (`key_missing`), while an event it opens or waits for (`key_waiting`) is
   always returned.
@@ -2199,7 +2209,9 @@ A row without it gets no line.
   accepted (`succeeded`/`duplicate` with `files_changed` above 0, `pending` without `allow_empty`), is a change of that
   repository; the empty initial commit, a refused, denied or failed commit and a push are not.
   The first change of a
-  repository for which no pull request of the session's task is known to the guest (a `github.create_pull_request` of
+  repository for which no pull request of the session's task is known to the guest (a repository the start's
+  `pull_repos` named - the hub's open core pull requests of the task, guest change `PULL-REPOS`, added by
+  `agent_guest.draftpr.seed` when the guest accepts a create or a resume - or a `github.create_pull_request` of
   the task that `succeeded` or was a `duplicate`, recorded per task in `guest_meta`; the branch does not matter) gets
   the journal record `session.pr_missing {since, at}` once per task and repository, and a main session gets the
   instruction to open the draft now - in the same hook answer, for a commit in the answer of that
@@ -2397,9 +2409,10 @@ the turn now; no content, no sender), for a new registration at once and again a
 An
 `interrupt` ends the turn: the guest types the held prompt `INTERRUPT_SETTLE_SECONDS` (1.5 s) later, and the runner
 wakes its delivery for the next one.
-A credit or model pause interrupts and suspends the session within that time; a
-held prompt whose session stays suspended loses its unused registration without a refusal, and like a held prompt
-after a device restart (`typed` + `suspended`) the runner hands it over again with the resume.
+A credit or model pause interrupts and suspends the session within that time; a held prompt without a turn whose session stays suspended loses its unused registration without a refusal, and like a held prompt after a device restart (`typed` + `suspended`) the runner hands it over again with the resume.
+A held continuation of an early stop (a registration that holds a turn, #2335) is refused `delivery_failed` instead, settled `held` by the runner and handed over anew by the hub's next listing, because the resume never hands a continuation again.
+Each registration of such a continuation carries the runner's identity of its attempt (`attempt`), which the guest names in the row's refusal and acceptance.
+The runner settles the continuation `held` by a refusal only when it names the attempt bound with it or none, so a refusal of an earlier registration never settles one the guest created anew (Review 2 of #2335 at 25f020d, finding 3).
 A `typed` row of a `resuming` session is the one its resume has just handed over and is not handed over again at
 once; such a session stays `resuming` until the guest accepts the prompt, so once the row is `TYPED_RETRY_S` old (the
 database clock, its `updated_at`) it goes back to `registered`, and the runner resumes the session and hands the
@@ -2699,7 +2712,8 @@ Deltas of different subscriptions are not merged.
   KOR-43 (migration `0022_test_runs.sql`): `runner.context_object.kind` (`context`, `log`; since the ADR-080
   addendum of 2026-12-12 no log is sealed and one an older runner sealed is never sent, 13-work-vm.md §12.3),
   `runner.test_run` (one row
-  per test run, 13-work-vm.md §12.2), `runner.workvm` scope `run` and the teardown reasons `run_ended`,
+  per test run, 13-work-vm.md §12.2), `runner.test_run_files` (one row per kept archive of a run's result files,
+  ADR-2488, 13-work-vm.md §12.2c), `runner.workvm` scope `run` and the teardown reasons `run_ended`,
   `credit_exhausted`, `session_paused`.
 - Restore (request amender `contexts.restore`, also for a resume whose VM changed; the session's `vm_id` changes only
   after the guest accepted the create): first the final checkpoint of the session continued (`resume_from`, or the
@@ -2824,7 +2838,7 @@ Deltas of different subscriptions are not merged.
   an operation of the same task that names that head and waits up to two days for one; only then another task's
   operation counts, the one nearest in time to the push.
   Core repositories ([ADR-1137](../adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) §6): a
-  round with due rows first reads `GET /v1/device/core-repos` (the core organization and its repositories), and a
+  round with due rows first reads `GET /v1/device/core-repos` (the core organization, its core repositories and, since ADR-1316 D-2, every repository its installation reaches), and a
   row of an operation of that organization and of a repository on that list (compared in lower case) also carries
   `pull {repo, number}` in the clear; the hub names both, the device decides nothing (E-76).
   A row of another organization never carries `pull`, also for a listed repository: its tag stays opaque (ADR-650).
@@ -2853,6 +2867,12 @@ Deltas of different subscriptions are not merged.
   `POST /v1/device/pr-outcomes`; the hub's answer per
   task (`runner.pr_outcome.task_state`) ends the reports of a completed or closed task.
   With the hub's switch `rounds_from_hub` on (ADR-2032), a due pull request whose merge (with GitHub's time) or open state the hub served to this daemon's conflict watch is taken from there until the hub's `served_until` instead of being read; a close is always read at GitHub.
+  With the hub's switch `pr_outcomes_book` on, a pull request whose link the hub covers (`covered` in the watch's newest assignment) is never read at GitHub: a merge at GitHub's time the hub named, a close at GitHub's time and the open state only until `served_until`, a reopen as the open state again.
+  With nothing current of such a link the round logs `pr_outcome_unread` with the reason `hub_not_current` and asks again next round.
+  A covered link whose assignment names no state of it any more (its reader's state is no longer served) is read as before, unless the hub named its merge: the hub books nothing for it then and takes the device's report again.
+  A covered link the assignment no longer names at all is read as before too, unless the hub named its merge: the hub books its end without the watch's report then.
+  The round logs `pr_outcome_uncovered` with the reason `hub_not_assigned`, `hub_not_serving` or `hub_not_covering` once when such a coverage ends; an assignment that cannot be asked ends none.
+  The first round after a start waits for the watch's first assignment, at most one round, and the review facts of a covered merge take its head and base from the hub; the head, base and rule of the base are read once per merged head.
   A merged one carries its A38 review facts at the merged head (`reviews`, ADR-1153): `unread` until the hub's answer
   asked for them (`read_reviews`) and the device read them with the same identity after that report, both `none` for a
   base whose rule asks no A38 reviews; the hub names the session that gets the instruction of a merge obligation
@@ -3238,10 +3258,11 @@ the feature `model.access_order`.
 - **A hub that sends no orders** (`subscriptions.api` below 6, or an entry without `access`; ADR-818 §7): the runner
   starts, resumes and continues no session on a model access - the session fails with the visible reason
   `access_order_missing` - and a session that already runs keeps what its gateway holds (a bound token file is
-  renewed from the same file while the runner reads a token from it, `model.gateways.bound_target`; a session bound
-  to a further subscription keeps the token its gateway holds while the hub's list still names that subscription
-  for it - the runner opens no record without an order, so it neither renews nor withdraws it - and loses it when
-  the list no longer releases it for the session's organization, ADR-788 §4).
+  renewed from the same file while the runner reads a token from it, `model.gateways.bound_target`; a session whose
+  gateway holds a further subscription - the installed holder, the confirmed stamp or the holder its row keeps, never
+  the binding alone - keeps the token while the hub's list still names that subscription for it, its record is
+  opened without an order only to check its sealed use, and it loses the token when the list no longer releases it
+  for the session's organization, ADR-788 §4).
   There is no silent fallback to a
   resolution of its own.
 
@@ -3249,7 +3270,8 @@ the feature `model.access_order`.
   record of the kind, the further subscription `subscription_id`, the token file `file` of this device, or DFX
   access - after the runner's own check: an own record opens on this device; for a further subscription the
   ordered record is opened (`operator.refresh_shared` opens the ordered records and, only to check their sealed use
-  while a gateway holds their token, the records its live sessions are bound to; it opens no other listed record),
+  while a gateway may hold their token, the records its live sessions are bound to and those a session's row keeps
+  as its installed holder, `operator._installed`; it opens no other listed record),
   its row of
   `subscriptions.shared` names the organization the session is served for, its sealed use allows it, the record
   verifies and its token is current; a token file is the runner's own and readable, and the organization may use the
@@ -3323,12 +3345,15 @@ What stays on the runner is execution, its own check, measurement and reporting:
   The access is reported as `claude_subscription` (`session_transition`, web); only
   the runner log and the textfile metrics show the file.
 - **Further subscriptions** (KOR-69, ADR-090 §3, ADR-788): the entries `sub-<record ID>` of `subscriptions.shared`.
-  Only the records an access order of this device names and the records its live sessions are bound to are fetched
-  and opened; a listed record nobody is ordered onto and no session runs on is never opened.
-  A bound record is
+  Only the records an access order of this device names, the records its live sessions are bound to and the records
+  a session's row keeps as its installed holder (`runner.session.held_holder`, `operator._installed`) are fetched and
+  opened; a listed record nobody is ordered onto, bound to or holds is never opened.
+  A bound or held record is
   opened also without an order (a hub that sends none, a subagent whose order waits without an access): the
-  session's gateway holds its token, and only the opened record says whether its sealed use still allows the
+  session's gateway may hold its token, and only the opened record says whether its sealed use still allows the
   session's organization.
+  A binding is written before a delivery and proves no completed change: what the gateway holds is decided by the
+  installed holder (`model.gateways.holding`), and the binding only adds a record to open.
   The ordered record is used only when its row's `orgs` names an organization the session is
   served for (its own; for the hosted orchestrator one of its owner, `model.hosted.served_for`) and the record's
   **sealed** `use` allows it as well (`orgs` names it, or `pool` while the owner holds the platform role `operator`
@@ -3563,10 +3588,21 @@ Otherwise the runner provisions the direct form:
   A failed delivery of the holder the row names, or while it is empty, keeps the session and the next renewal tries
   again; a failed delivery of another holder and one while the holder is not known are withdrawn
   (`model.gateways._undelivered`).
-  The same holder decides, without a stamp, which owner's record the gateway holds (`model.gateways.installed_owner`):
+  The same holder decides, without a stamp, which owner's record the gateway holds (`model.gateways.Holding.owner`):
   a renewal without an order keeps another owner's record or an unknown one (`KEEP`), an own order opens the own
   record as a start does and is refused when it does not open, and a purge withdraws the session from the owner its
   row names - an unknown holder from a purge of its owner or of its organization.
+  A purge left to a task of its own (one listener inside another session's renewal) that fails before it decided its session stays as that session's obligation (`model.access.Provisions.purges`), because the cache deleted the record already and calls no listener for it again.
+  The next renewal of all sessions decides it under the session's lock before that session's renewal, on the holder installed then, and drops it once decided (`model.gateways.retry_purges`, Review 2 of #2266, finding 9).
+  Such a purge is bound to the record the installed stamp named when it was left (`Stamp.record`), so another record of the same owner, family and kind delivered before the decision is kept (Review 2 of #2375, finding 2).
+  A purge left while the session's lock is held - a delivery of another record may be in flight, and the cache names no record it deleted - is bound to no record and decided on the holder alone (Review 2 of #2375 at 89988fd5, finding 1).
+  A withdrawal that fails - of a purge, a renewal, a reprovisioning, an undelivered change of the holder or `withdraw` - takes the session's withdrawn mark back, so the retry and the renewal still decide the session (`model.gateways._withdraw_marked`, Review 2 of #2375, finding 1).
+  It takes back only a mark it set, and a reprovisioning whose fetch withdrew the session meanwhile withdraws nothing more, as a renewal does (Review 2 of #2375 at 89988fd5, finding 2).
+  The listener decides each session on its own: a decision that fails, also its unlocked check of the holder, is kept as that session's obligation bound to no record, and the next session is still decided or left to its task (`model.gateways.on_purge`, Review 2 of #2375 at f77e22bd, finding 1).
+  A listener that cannot list the sessions keeps the purge for every session, and the next renewal of all sessions gives it to each session it keeps, fail-closed (`model.gateways.ANY_SESSION`).
+  A withdrawal whose guest part went through keeps its store part - the holder `HELD_NONE` when the guest took it, then the pause or failure - as a pending transition from that moment on, before any store write, and keeps the mark until it is stored (`model.access.Provisions.transitions`, Review 2 of #2375 at d796df62, finding 2).
+  The next renewal of all sessions stores it under the session's lock before it decides the kept purges, for every session the purge listener lists, also a `resuming` one, which it does not renew, and also when the gateway holds nothing any more; both writes are safe to repeat (`model.gateways.finish_withdrawal`, Review 2 of #2375 at f77e22bd, finding 2, and at d796df62, finding 1).
+  A new provisioning of the session drops it, so it never reaches a guest provisioned after the withdrawal (`model.ordered._resolved`).
   An unknown holder (NULL: a session provisioned before this change) is withdrawn on a failed delivery as well, and a
   further family's session with it keeps its credential without an order until its next delivery - a one-time limit
   of the roll-out, which ends with the next delivery of each session.
@@ -3582,13 +3618,37 @@ Otherwise the runner provisions the direct form:
   (`model.access.Provisions.proposed`, `model.ordered._resolved`), published as installed once the delivery was
   confirmed and its holder kept, and dropped on every other exit; without a proposed stamp nothing is sent and the start
   fails `model_access_unavailable` (`sessions.start.Starter._provision`).
-  A binding to an entry of the organization's pool proves no delivery (an order writes it before its delivery):
-  without an order the renewal renews the entry the gateway holds - the confirmed stamp's or the one the row keeps -,
-  keeps an unknown holder of a bound session (`KEEP`), and never delivers the bound entry on a guess
-  (`model.gateways._installed_entry`); the bound entry is still tested first (`bound_target`), so an ended release
-  (`ENDED`) or a revoked approval of the operator's subscriptions withdraws that session, whichever holder the guest
-  holds; a purge decides on the installed holder alone, so a matching or unknown holder is
-  withdrawn despite a binding.
+  The proposal lives only for its attempt (`model.access.attempt`): from the resolution through the delivery, every exit of a start, a set-up-again start or a resume - a failure before the guest session exists, a retry, a cancellation - leaves no proposal (Review 2 of #2349, finding 4).
+  A binding to an entry of the organization's pool proves no delivery (an order writes it before its delivery): without an order the renewal renews the entry the gateway holds - the confirmed stamp's or the one the row keeps - and never delivers the bound entry on a guess (`model.gateways.Holding.entry`).
+  The record of a shared entry a session's row keeps as its holder is opened by the pool's refresh whatever the binding says (`model.operator.refresh_shared`), so its sealed use is checked for the session's organization also after its binding was replaced or dropped (Review 2 of #2349, finding 2).
+  A bound session without an order whose holder is not known is withdrawn only for a verified end: an ended release (`ENDED`) or a revoked approval of the bound entry withdraws it for that cause.
+  Otherwise it keeps what it holds (`bound_holder_unknown_kept`), since only an order of the hub or a verified end of a release takes an access away (owner decision on #2371, after Review 2 of #2349, finding 3).
+  A subagent whose order waits tests the entry its gateway holds (the installed one, never the binding) for an ended release; one whose holder is not known tests the entry its binding names, or with only its origin on the pool the end of every release, and otherwise keeps what it holds (`model.gateways._waiting`).
+  A daemon restarted without a pool and without token files makes the pool for the complete list of the desired state, also an empty one, when the session's row holds a shared entry or the store binds a session of unknown holder to one (`model.gateways._pool_evidence`, `model.operator.ensure`), so that list is evaluated against the held entry and never skipped (Review 2 of #2371, finding 1).
+  A session whose row holds an entry of the pool is renewed as one holding that entry whatever its stored access kind says, since a switch in place whose delivery the guest took before the daemon stopped keeps the former kind in `model_access` (`model.gateways.target`, Review 2 of #2371 at 1b197332, finding 1).
+  A session of unknown holder without a binding that was bound to an entry of the pool once (`runner.operator_origin`, which `unbind` keeps) may still hold an entry no check names, because an order that moved it off the pool unbound it and cleared its holder before a delivery that may never have completed (`model.operator.used_pool`, finding 2).
+  It is withdrawn once the pool's complete list releases nothing for its organizations and they may use no token file - a verified end of whatever entry it may hold (`model.operator.Pool.releases_nothing`, `model.gateways._origin_ended`) -, and otherwise keeps what it holds (`pool_holder_unknown_kept`).
+  Without an order a session is renewed by the access kind its gateway holds - the confirmed stamp's, else the kind its row keeps with a known holder - and not by `model_access`, so a switch in place to the API key whose delivery the guest took before `taken` ran keeps the key (`model.gateways._held_session`, Review 2 of #2371 at 24fb8e53, finding 1).
+  A known holder whose kind is not known (a switch of kind whose delivery was not confirmed, a withdrawal the guest took) or that names DFX access on another stored kind is kept without a delivery, and a reprovisioning of such a session withdraws it as `holder_unknown` (`model.gateways._unknown_holding`).
+  A shared record whose new version was opened and verified but whose token expires within the margin is no entry and its token is offered to nobody, yet its verified sealed use stays, so an end of its release for the session's organization withdraws the session (`model.operator.Pool.lapsed`, finding 2).
+  An expired token is never published into the pool, a record whose check fails leaves the pool the moment its check ends, and two refreshes of the shared subscriptions never overlap (`model.operator.Pool.refreshing`, Review 2 of #2371 at 2fa4fcf3, finding 3).
+  A renewal of the owner's own record reuses the stamp the gateway holds only for the same access kind, so an order for the own subscription never keeps the API key of the same version live, nor the reverse (`model.gateways.owner_target`, finding 1).
+  A desired state without a list of shared subscriptions (absent, not empty) is no evidence of an ended release: a session that holds or may hold an entry of the pool keeps it without an order, also on a daemon that cannot make a pool, and never gets the owner's own record in its place (`model.gateways._subscription_target`, `model.gateways._not_served`, finding 2).
+  What the gateway of a session holds - its holder, its access kind, or that either is not known - is answered in one place (`model.gateways.holding`): the confirmed stamp, else the holder and kind the session's row keeps.
+  The target selection, the renewal by the held kind, the reuse of the owner's stamp, the order's checks, a purge and a reprovisioning read only that answer (owner order on #2371 after Review 2 at 2fa4fcf3).
+  A holder that may hold an entry of the pool while the evidence to decide on is missing (no pool can be made, no list of shared subscriptions) is kept without an order: neither replaced by the owner's record nor withdrawn (`pool_unknown_kept`).
+  This holds on a running daemon that keeps its pool as well: an unknown holder that is bound, has only its origin on the pool or waits on an order without an access is kept while the list is absent and while a complete list still releases what it may hold, and only a verified end in a complete list withdraws it (Review 2 of #2371 at aadebc80, finding 1, and the owner's decision on #2371).
+  A live session provisioned before its holder was kept gets it from the runner migration `20261224013500_session_held_holder_backfill`, which runs before the first renewal.
+  It writes `entry:<file name>` for a session bound to an entry of the pool, and `owner:<owner ID>` on its stored kind for every other session of the first program with an owner, the evidence the renewal decided them on before.
+  A session of a further program keeps no known holder and is kept as above (`model.gateways.owner_target`), so no running session is stopped by the upgrade.
+  A filled holder is a guess, because a NULL row may also be one whose change of the holder was cut off by the write-ahead of a delivery (`model.access.before_delivery`), so the migration marks it (`runner.session.held_backfilled`, `model.access.backfilled`).
+  A delivery or a withdrawal the guest took clears the mark, and a failed delivery of a holder still marked withdraws the access (`credential_undelivered`, `model.gateways._same_holder_kept`), as before the holder was kept (Review 1 of #2371 at 4315424a, finding 1).
+  A renewal under an order whose access the gateway already holds by a confirmed stamp still makes the session's row follow that order once - its access kind, label and key - and keeps the order's `seq`, without delivering the credential again (`model.gateways.taken`, finding 2).
+  A shared token is checked for its expiry again where it is handed out (`model.operator.Pool.current`, used by `bound_target` and `ordered.entry`), so a token that lapsed while the refresh read other records is never delivered, while the verified sealed use of its record stays for the release decision (finding 3).
+  A token a renewal of this device hands over carries its end (`expires_at` of the renewal) into the pool under the same rule, so a renewed token that expires within the margin is published to nobody and the verified use of its record stays (`model.operator.renewed`, `model.gateways.hand_over`, Review 2 of #2371 at 016dd173, finding 1).
+  The pool remembers for each record the highest version a hand-over brought (`model.operator.Pool.handed_over`), and no refresh publishes a lower version of that record, whether the handed-over token is usable or not; the verified use stays, and the mark goes once a record of at least that version was verified or a complete list no longer releases the record (Review 2 of #2371 at 3ef3e7ad).
+  The renewal of a bound session and the release test of a waiting subagent read the session's organizations before their refresh and decide on the refreshed pool without an await in between, so they never combine the list of one refresh with the entries of another (`model.gateways.bound_target`, `_release_ended`, Review 2 of #2371 at 3ddfc199, finding 1).
+  A purge decides on the installed holder alone, so a matching or unknown holder is withdrawn despite a binding.
   A withdrawal or a purge that waited for the session's lock reads the session's row again under it
   (`model.gateways._current`): its credential and its stop reach the VM a resume moved the session to meanwhile.
   A resume whose session a withdrawal ended while the guest created its session (its login deleted meanwhile)
@@ -3710,7 +3770,7 @@ gateway or the provider refuses ends the request instead of Claude Code stepping
 `DISABLE_TELEMETRY=1`, `DISABLE_ERROR_REPORTING=1`, `DISABLE_AUTOUPDATER=1`.
 The guest fixes no model ID.
 For `subscription` and `api_key`: `ANTHROPIC_DEFAULT_OPUS_MODEL` and `ANTHROPIC_DEFAULT_SONNET_MODEL` = the hub's
-`decisions.default_models` `{opus, sonnet}` (the catalog's `first_program_defaults`, today `claude-opus-5-5` and
+`decisions.default_models` `{opus, sonnet}` (the catalog's `first_program_defaults`, today `claude-opus-5-6` and
 `claude-sonnet-5-5`; decisions/CLI-355.md decision 9, owner decision of 2026-12-23), for every session of Claude Code:
 a session started without `--model` stays unbound and Claude Code chooses between these two as before; a model passed
 by ID is not touched by them.
@@ -4704,10 +4764,12 @@ The states go back with `POST /v1/device/pr-watch`; notices the hub relays for a
 **The state from the hub's reader** (ADR-1316 P3, 2026-12-21): a link of the core organization of a repository the assignment's `core_repos` lists is covered by the hub's reader of ADR-1137.
 Its report names the pull request in the clear (`pull {repo, number}`);
 once the hub's own records tie that pull request to the link's task (`hub.core_pull_task`), its item carries the hub's state of the link (`pull`) - `merged`, `closed`, `checking` while GitHub's merge state is not computed for the current head and base, else `conflict` or `clean` for exactly that head and base tip, derived by the hub from its reader's row -,
-which the watch reports as it is, with no read of the pull request for its state, no base tip read and no batch query.
+which the watch reports as it is, with no read of the pull request for its state, no base tip read and no batch query for its state.
 A `conflict` of such a link needs no confirmation and no read at all: it is told on exactly the head and base tip the hub names (ADR-1316 P9a).
 The device reads GitHub with the task's identity only while the hub's `text_due` holds (its head, base, base tip or GitHub's `updated_at` moved since the mark of the last judgement): the pull request for its title and text, the base tip, the rule on a new tip and the changed files when the text changed;
 that judgement goes back with the hub's `text_mark`, and a failure of that read changes no state.
+Once the identity is picked and its client exists, that read is named to the round's GraphQL query of that client's key alone (`BackgroundPulls`, ADR-809 §3; `pullbatch.want`), and a link whose identity is ruled out names nothing.
+The pull request is taken from that query only when the query holds it, GitHub had settled its merge state, the answer holds the title, the text and the changed file count, and its author is a user or a bot (`pullbatch.pull` with `text`), else read with REST as before; the base tip comes from the query where it names the base branch.
 A covered link whose item carries no `pull` is `checking` and read nowhere (ADR-1316 section 5, no device fallback), also one whose named pull request the hub's records do not tie to the link's task (the hub names `untied` past the bound; an `unbound` of an older hub is ignored).
 A link the reader does not cover (another organization, a repository it does not read, an older hub without `core_repos`) is read as above.
 A conflict the hub reports as told (`told_key`) is not told again.
@@ -5189,7 +5251,7 @@ Pipeline for every `request_operation`:
     on a difference or a non-retryable refusal the texts as blobs, each content once, and the tree again; then `tree_mismatch`) → `POST /git/commits` (parent as determined);
     a company account's GitHub App (ADR-681 §4) sends only `message` (with the `Co-authored-by` trailers), `tree` and `parents` - no `author`, `committer`, `signature` - so GitHub makes `<slug>[bot]` author and committer and signs it;
     a commit only writes git objects (`contents: write`), also one that changes `.github/workflows/`: `workflows: write` is asked by the push that moves the branch (ADR-681 §2)
-  - The parent's tree is the `sha` of that listing: GitHub's trees API resolves a commit to its root tree (ADR-2032).
+  - The parent's tree is the one the entries of that listing make: asked with a commit, GitHub's trees API lists its root tree and names the commit in the answer's `sha` (ADR-2032).
 - Type: `github.push`
   - Steps: check fast-forward (`GET /repos/{r}/compare/{head}...{sha}` status `ahead`/`identical`) → `PATCH /repos/{r}/git/refs/heads/{branch}` `force:false` or `POST /git/refs` if missing; the push of a merge commit marks its preparation `pushed` (KOR-48);
     with a company account's GitHub App the pre-check compares the branch's head (or the default branch) with the commit and asks for `workflows: write` only when the push brings a change below `.github/workflows/` (ADR-681 §2)
@@ -5197,6 +5259,8 @@ Pipeline for every `request_operation`:
   - Steps: pre-check: `GET /repos/{r}/pulls/{n}` (open, head in the same repository or on the task's own branch of its identity's fork, whose writes go to that fork) → base tip `GET /git/ref/heads/{base}` → merge base `GET /compare/{tip}...{head}` (`up_to_date` when equal) → workspace protection (one export, compared with the head's tree and the stored digest;
     `workspace_dirty`) · executor: the trees of merge base, head and tip (`GET /git/trees/{commit}?recursive=1` each, ADR-2032) → `merge3.merge_entries` → contents from the base's, then the head's tarball, each member checked against its blob SHA (`GET /git/blobs/{sha}` for the rest,
     ≤ 1000) → line merges (diff3 style) → only what differs from the pre-check's export (`files/import?…&replace=true&changes=true`, HOT-52 stage 4; the whole tree when the guest refuses it or there was no export) → merged blobs of protected names `POST /git/blobs` → `runner.merge_prep` (migration `0027_merge_prep`) and `runner.workspace_state`; both pruned after 7 days by `retention`
+    - A head in the repository itself with an identity that may only read it: the pre-check runs once more with the identity that writes the repository (`identity.WriterNeeded`, ADR-078 addendum of 2026-12-24), else `repo_read_only`; the merge commit and its push act with the identity of the preparation (`merge_prep.acted`).
+    - The merge commit of such a head and its push never go to a fork (`commit._merge_here`, `push._merge_here`): when the preparation's identity does not act, their pre-checks ask for the writing identity the same way, before `fork.route`.
     - The contents come from the pre-check's export first, when there is one (`merge_base.fill`).
     - The tarballs are read only while more than 20 contents are missing (`BLOB_READS_CHEAP`), and the rest is read one blob at a time.
 - Type: name rule (ADR-657; `github.vendor_names`)
@@ -5923,12 +5987,20 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
   preference; full, not measured, of an older size or of an older golden, the child gets another VM of the workgroup
   (running with room, restarted, or new).
   That is the choice within its
-  parent's device; the device itself is the hub's (ADR-631 §7, always since ADR-1284): the parent's
-  device while it has room for the child and is not strained, else the least strained device with room, else the parent's device as
-  before; a parent device a platform operator closed for new sessions (ADR-075 addendum 11) counts as offline among
+  parent's device; the device itself is the hub's (ADR-631 §7, always since ADR-1284): while the hub
+  switch `child_anywhere` is off the decision of `placement._beside_parent` (`03-api.md` §4.6.2); a parent device a platform operator closed for new sessions (ADR-075 addendum 11) counts as offline among
   the scheduler's candidates and so has no room; a child in a task's dedicated VM (§3.10) or of a task that holds a dedicated Mac (ADR-325, ADR-631
   addendum 5) always stays with its parent.
-  The preference for the parent's device, the fallback to it and a child that stays with its parent are today's state, open deviations of E-78 (sharpened 2026-12-22) that ML-17 of ADR-2020 ends, never a rule.
+  While the hub switch `child_anywhere` is on (`src/agent_hub/features.json`), the hub instead places the child on the first usable device with room in the one order of every candidate, the parent's device judged like any other (rule E-92, ADR-1774 gap V5).
+  With none, no device is named: the child is accepted as a child on another device that waits (`child_elsewhere`, listed `requested`, with its `reason` to a runner of `subagent.retry`) until the hub places it on a device with room, never its parent's, which starts only children it requested itself.
+  The hub ends such a child `stopped` once its request ended, whether the switch is on or off, and while the switch is on with the reason `capacity_exhausted` once it waited 12 hours (`child_retry.OVERDUE`), well before this runner drops the request's parameters (`KEEP_PARAMS`, a day), so its parent's request fails.
+  When the switch is turned off while such a child waits with its request still open, the hub's 15 s background job ends it `stopped` with the reason `capacity_exhausted` (at most 20 such children per pass, never inside a request): its parent's runner follows it as a child on another device and starts no child it did not request itself, and with the switch off nothing else places it.
+  Where it could never start (the parent's runner has not announced `capacity.move`, or no other active device of the workgroup did that the scheduler could take for the task and that runs the program the task is pinned to), the request is denied with `workvm_unavailable`.
+  Where its task has as many sessions that have not ended as the hub setting `AGENT_HUB_SUBAGENT_MAX_TASK_LIVE` (default 20, a bound per task, ADR-088 section 2), it is denied with `limit_exceeded`, whose sentence names the setting `subagent_max_task_live` (`agent_runner.subagents.limits.denied_message`).
+  It is denied the same way where as many first children of the sessions of the parent's device wait without a device as the hub setting `AGENT_HUB_SUBAGENT_MAX_DEVICE_WAITING` (default 100, at most 1000), whose sentence names `subagent_max_device_waiting`; each setting is named only when the hub sent it.
+  Both reach the session in `get_context.limits` (to a guest with the change `E-92-V5-WAITING-LIMITS`) and in the harness line, apart from the other limits.
+  A review subagent of its own program (ADR-1882) that no device of its program takes now gets its fallback model instead of waiting.
+  The preference for the parent's device and the fallback to it while `child_anywhere` is off, and a child that stays with its parent, are today's state, open deviations of E-78 (sharpened 2026-12-22) that ML-17 of ADR-2020 ends, never a rule.
   A child placed on another device is reached through the hub (a child on another
   device, below).
   Its sandbox is new and its own on any VM (own Unix user and workspace; its instructions, results,
@@ -6558,7 +6630,7 @@ nothing (the residual of ADR-320 §4).
 
 ### 17.8 The hosted orchestrator over Telegram (ADR-706)
 
-The runner of the device that runs the newest main session of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed) carries the orchestrator's
+The runner of the device that runs the newest main session with a device of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed) carries the orchestrator's
 conversation to and from its owner's own Telegram bot.
 It holds the owner's `telegram_bot` record
 (`04-crypto.md` §4.4, read like every credential record, §2.6) and opens the token only in memory.
@@ -6613,7 +6685,7 @@ are closed after it, `telegram.questions`; 02-data-model.md §4), aligned by the
 reconcile step 8 (§2.2) and every 5 s by the daemon task `telegram`; per owner two asyncio tasks, the poller and the
 mirror; no blocking call runs on the runner's event loop and no network wait inside a transaction:
 
-1. Which owners: an owner is served on the device that runs the newest main session of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed) (a
+1. Which owners: an owner is served on the device that runs the newest main session with a device of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed) (a
    main session whose effective profile is the built-in `orchestrator` in the owner's private organization).
    The
    runner holds no order of the owner's hosted orchestrators: the hub names the session.
@@ -6718,14 +6790,16 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      (5) such answers in a row (a failed download between them keeps the count) settle it with "not delivered" ("may not have arrived" after an unknown outcome) - the
      owner's later texts wait behind it -, or `MAX_HOLDS` passes in all after a restart forgot the count; this hold, a refusal
      that keeps the update and an outcome nobody can tell of a voice message are neither downloaded nor handed over
-     again before `inbound.VOICE_HOLD_S` (30 s; the poller waits that long for that update), still within `MAX_HOLDS`;
+     again before `inbound.VOICE_HOLD_S` (30 s; the poller waits that long for that update; a kept one ever more
+     rarely, `inbound._space`); after `MAX_HOLDS` passes it is kept with a word to its chat;
      `state_conflict` with the cause `voice_in_progress` (a former hand-over of it still runs in the guest) keeps the
      update with an unknown outcome, the cause `transcriber_busy` (the guest transcribes another voice message; one
      at a time) without one, and neither downloads nor hands it over again for `inbound.VOICE_HOLD_S` (30 s; the
      poller waits that long), for `inbound.VOICE_HOLD_MAX_S` from the first such refusal since its last hand-over with
      another outcome or since a restart (the guest link's
      `VOICE_TIMEOUT_S` and one more wait) - not ended by `MAX_HOLDS`, though these passes count in the stored
-     `attempts` -, then "may not have arrived", or "not delivered" when no hand-over of it had an unknown outcome; the
+     `attempts` -, then the message is kept like any other the orchestrator cannot take, its chat told so
+     (`texts.KEPT`), and handed over again until it is 23 hours old (`inbound._park`); the
      waits live in the daemon's memory and start anew after a restart, but the update's stored passes end the hold
      after `inbound.MAX_VOICE_HOLDS` (81) passes in all, so a restart never makes it endless; every fixed text of a
      voice message after its download or hand-over that is kept for the bot's pause is owed and goes after the pause
@@ -6817,11 +6891,27 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      whatever the record says by then.
      The notice is recorded (`telegram_notice`) only after Telegram took
      it.
-   - A text of a linked account, by the state of the served session: ended, stopping, no longer known on this device
-     or running with its orchestrator revoked (`runner.orchestrator` `ended`) → the fixed "not running" text (the
+   - **Kept** (ADR-706 §4, amendment of 2026-12-24): a message the orchestrator cannot take is never dropped for it.
+     Its offset stays unconfirmed, so Telegram holds it and the row (`held`, `kept_at`, `told`) names no text; it is
+     offered again every `bridge.IDLE_S` (30 s) and handed over as soon as the orchestrator can take it, also by a new
+     session of it, in order and with the same event ID.
+     The chat is told once per message and reason (`inbound._tell`): the reason's text with the page's link
+     (`texts.VISIT`, `texts.with_page`), `texts.RECONNECTING`, or `texts.KEPT`; logged `kept ... reason=` once per
+     reason.
+     The messages behind it are kept as well (`bridge._behind_kept`, `inbound._keep_behind`); what the bridge answers
+     itself is answered at once.
+     Bounds: the message's age (`inbound.KEPT_MAX_S`, 23 h, by its Telegram `date`; then `texts.NOT_KEPT`, or "may not
+     have arrived" after an unknown outcome) and `client.UPDATE_LIMIT` (20) messages told at a time (the last one
+     `texts.KEPT_LAST`).
+     A kept voice message or file is downloaded again only after about the time it was kept so far (30 s to
+     `VOICE_HOLD_MAX_S`).
+     In the following, a fixed text "at once" means kept with that text.
+   - A text of a linked account, by the state of the served session: ended, stopping or no longer known on this device
+     → the "not running" text; running with its orchestrator revoked (`runner.orchestrator` `ended`) →
+     `texts.NOT_CONNECTED` (the
      bridge never restarts the orchestrator and never pairs an agent); paused (`suspended`, or `resuming` while the
      resumer counts a failed attempt for it, `Resumer.attempts`: a `retry` of any path after the `resuming` transition;
-     after a restart of the daemon that count is gone, and such a text gets "not delivered" after `MAX_HOLDS` passes) → resumed by the existing path (`prompts.resume` under the delivery's
+     after a restart of the daemon that count is gone, and such a text is kept until a prompt delivery resumes the session) → resumed by the existing path (`prompts.resume` under the delivery's
      lock, with the session read again under that lock: resumed only while it is still resumable there
      (`deliver.RESUMABLE`), never a second time after a delivery or a wake resumed it, never while its backoff after a
      `retry` runs (`Deliverer.backoff`, as a prompt delivery backs off), and never while `billing.pause.deferred` holds
@@ -6836,7 +6926,7 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      `pairing` with its ID and state) - only the owner's browser connects an orchestrator (the page "Orchestrator",
      ADR-082 §6), so a main session started without that page has none.
      Where waiting cannot connect it, the chat gets
-     its fixed text at once ("may not have arrived" after an unknown outcome) and the session is not resumed for it
+     its fixed text at once and the session is not resumed for it
      (production 2026-12-11: such a session was woken for every text and each text ended "not delivered" after 60
      silent passes), and `/status` says the same (`inbound._judge`): the hub names neither a request nor a live pairing
      → `texts.NOT_CONNECTED` (reason `orchestrator_not_connected` without a row; `pairing_expired` with one: its
@@ -6855,9 +6945,8 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      When the
      hub named a live pairing that is not the row read before, the row is read again first: a registration whose answer
      came meanwhile writes it only then.
-     Each such text is logged once settled (`not_connected`, `not_approved`,
-     `first_message`, `reconnecting`, with `reason=`; a voice message's or a file's text kept for the bot's pause goes at a later pass
-     as its owed text, which logs that line once it went).
+     A final text of a voice message or a file kept for the bot's pause goes at a later pass
+     as its owed text, which logs its line once it went.
      A session waiting in its terminal (`prompt_delivering` without a prompt on
      its way, KONZEPT E-56: it started without a prompt) → `texts.FIRST_MESSAGE` at once (reason
      `waiting_in_terminal`; `/status` the same): its orchestrator cannot be connected before it runs (§17.1, the hub's
@@ -6881,7 +6970,7 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      `starting` and `waiting` are `orchestrator_starting` (`409 state_conflict` with that
      `detail.cause`): the runner keeps the update (`held`), as for any other `state_conflict`; any other phase is
      `not_orchestrator`: the guest answers `409 state_conflict` with `detail.cause` `not_orchestrator`, and the runner
-     answers the chat with the fixed "not running" text.
+     keeps the text and tells the chat the fixed "not running" text.
      A device
      never authors a prompt (`E3_prompt_by_device`).
    - The guest's answers: the prompt's `{event_id, ...}` → `accepted`; `409 id_conflict` with `detail.cause`
@@ -6893,26 +6982,24 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      asked as above (`inbound._unclaimed`), and where waiting cannot claim it - the row's pairing expired unclaimed, or
      a live pairing that is not the row's - the fixed text goes at once; where the hub names the row's pairing `active`
      with its claim `missing` (`pairing.claim` of the device view: the hub's own measurement that the session's VM lost
-     the claim after a move, which it restores, §17.7) → `texts.RECONNECTING` at once (reason `pairing_claim_missing`, logged
-     `reconnecting`);
+     the claim after a move, which it restores, §17.7) → `texts.RECONNECTING` at once (reason `pairing_claim_missing`);
      an `active` pairing without that measurement (the first connection while the guest still claims, a claim that
      failed in the guest, a hub before the field), any other answer of the hub and any other `409 state_conflict` →
-     `held` and offered again up to the hold limit - the device does not decide that the VM was switched (ADR-820); `400 request_invalid` (no prompt was sent
+     `held` and offered again - the device does not decide that the VM was switched (ADR-820); `400 request_invalid` (no prompt was sent
      and this text never will be) → the fixed text that the message was not delivered; anything else - a timeout, an
      unreachable guest, `503 unavailable` - → `held` and handed over again at the next pass with the same event ID
      (the hub refuses a repeat: `prompt_taken` → `accepted`, so the text arrives at most once but for the residual risk of ADR-706 §4).
      An
      update found `delivering` after a restart of the daemon is handed over again the same way.
      Once any hand-over of an update had
-     an unknown outcome (`unknown` on its row, also one found `delivering`), it is never answered "not running" or
-     "not delivered": an ended or not relaying session, `not_orchestrator` and `request_invalid` settle it `uncertain`
+     an unknown outcome (`unknown` on its row, also one found `delivering`), it never ends "not delivered" or
+     "not passed on": `request_invalid` and its age settle it `uncertain`
      with the fixed "may not have arrived" text and nothing else; an account no longer linked settles it `uncertain`
      with no text, never counted `refused`.
      An update `held` for 60 passes (`inbound.MAX_HOLDS` x `bridge.HOLD_S`,
-     about five minutes) gets the fixed "not delivered" text, or, once any hand-over had an unknown outcome,
-     `uncertain` with the fixed text that the message may not have arrived and should be checked in the web.
+     about five minutes, without a word) is kept with `texts.KEPT`.
      The hold
-     is the serving device's: while the newest main session has no device, no device serves the owner, nothing polls
+     is the serving device's: while no main session of the orchestrator has a device (`hosted.channel`), nothing polls
      and Telegram keeps the update (at most 24 hours, Telegram's own limit) until a device serves it again.
 4. Mirror (`telegram.mirror`, a pass every 2 s): every assistant text message of the served main session
    (`session.output` with text; tool calls and tool results are other kinds and never mirrored) goes at least once to every
@@ -7071,18 +7158,23 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
    mirror's backoff.
 
 The fixed texts (`telegram.texts`) are the only texts the platform itself sends to a chat, each in English, then
-German, in one message, without personal data, a host name or an address: only text and voice messages, pictures and
-files the user sends, and the text of messages the user forwards, reach the orchestrator (edited ones do not;
-`TEXT_ONLY`); the three texts of ADR-908
-for a picture or a file - too large (`ATTACHMENT_TOO_LARGE`), not fetched (`ATTACHMENT_NOT_FETCHED`), not passed on
-(`ATTACHMENT_REFUSED`); the orchestrator is not running - open the page "Orchestrator" in the web client; the
-orchestrator is not connected yet, so the message was not passed on - open the page "Orchestrator" once to connect it
-and send the message again (`NOT_CONNECTED`, §17.8 item 3); the orchestrator's connection waits for the owner's
-approval, so the message was not passed on - open the page "Orchestrator" to approve it and send the message again
-(`NOT_APPROVED`); the orchestrator has started but waits for its first message in the web client - write to it there
-once, open the page "Orchestrator" to connect it and send the message again (`FIRST_MESSAGE`); the end-to-end notice;
-the message
-may not have arrived - check the conversation in the web client; the message was not delivered - send it again later;
+German, in one message, without personal data.
+Only the texts that ask for a visit carry an address: they end with the link of the page "Orchestrator" at the hub's
+address (`VISIT`, `with_page`).
+What reaches the orchestrator: only text and voice messages, pictures and files the user sends, and the text of messages
+the user forwards (edited ones do not; `TEXT_ONLY`).
+Of a picture or a file (ADR-908): too large (`ATTACHMENT_TOO_LARGE`), not fetched (`ATTACHMENT_NOT_FETCHED`), not
+passed on (`ATTACHMENT_REFUSED`).
+Of a message the orchestrator cannot take now (item 3): each says that it is kept for up to 23 hours and passed on by
+itself, none asks to send it again.
+With the link: the orchestrator is not running (`NOT_RUNNING`), is not connected (`NOT_CONNECTED`), its connection waits
+for the owner's approval (`NOT_APPROVED`), or it waits for its first message in the web client (`FIRST_MESSAGE`).
+Without a link: it reconnects after a change of its machine (`RECONNECTING`), it cannot take the message right now
+(`KEPT`), or the same and that later messages are kept without an answer (`KEPT_LAST`).
+After 23 hours: the message was not passed on, with the link (`NOT_KEPT`).
+The others: the end-to-end notice; the message may not have arrived - check the conversation in the web client
+(`MAY_NOT_HAVE_ARRIVED`); the orchestrator cannot process the message in this form - write it as a new text message
+(`NOT_DELIVERED`);
 the gap text of item 4 - some answers could not be delivered here and are in the web client; the link failed -
 request a new code (to the sender of the right code when the record could not be written); and the five texts of
 ADR-835: files and pictures are not accepted yet (`FILES_NOT_YET`, since ADR-908 only from a guest without its

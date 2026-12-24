@@ -32,7 +32,8 @@ The runner's and the relay's check of such an order against their own verified l
 
 ## The organization's own subscription of the second program
 
-The organization's own subscription of the second program (ADR-1882 as amended) is one primary `openai_subscription` record held under the organization's credential key.
+The organization's own subscription of the second program (ADR-1882 as amended) is one primary `openai_subscription` record held under the organization's credential key, and any further ones beside it.
+On a device that announced `model.program_records` a session of P takes the further records of P and of every X as a session of X does, each organization's own in the order of the choice among them (`access._further_steps`, `shared.ADMIN_FURTHER`); they count toward the volume bound of section 7a.
 It is released and opened like the organization's first-program subscriptions: to a session whose device holds the organization's credential key (`access.released_owners`), opened there by its runner (`agent_runner.model.ordered._program_org`).
 Its readers are the decision's step `agent_hub.models.access.org_program_step` (`org_record`), the model picker's `agent_hub.models.choice._family_access` and the opening of the record (the device's `agent_runner.model.ordered._program_org`, the relay's `agent_runner.relay.resolver.ExecutorResolver._organization`).
 They read the session's own organization; for a session of P they also read the organizations X, as the scope above requires.
@@ -69,19 +70,60 @@ They read the session's own organization; for a session of P they also read the 
 - P stays the organization of the decision: `access_decision.org_id`, its DFX access (`platform_step`), its credit and the notices of an outage are P's.
 - The organization's own subscription of the second program (ADR-1882 as amended, the section "The organization's own subscription of the second program" above): a session of P pinned to that program's subscription takes P's own record first (`access.org_program_step`, unchanged).
   Then it takes the record of each X of `admin_served` - the decision's reading with its device conditions - in the order of X's ID, the first free one (`access.org_program_steps`, `admin_program_steps`).
-  The walk is lazy: the records of all X are found in one statement (`ORG_RECORDS`) and their release in one batched `released_owners` call (two statements, `_ELIGIBLE_OWNERS` and `_ORG_OWNERS` of `eligibility.eligible_owners`).
+  The walk is lazy: the records of all X are found in one statement (`shared.ADMIN_RECORDS`, with the volume bound of section 7a) and their release in one batched `released_owners` call (two statements, `_ELIGIBLE_OWNERS` and `_ORG_OWNERS` of `eligibility.eligible_owners`).
   Both are read once per pass of `decide_again` (`Pass.shared`), but a record's own two reads (its limits, its newest reading) are made only up to the first free record; a later record is read only for the reason of a move off it (`Reader.org_program_of`).
   Each record of X is judged exactly as for a session of X: released by the same one rule as P's own record (`access.released_owners`, `_admin_released`: the session's device holds X's credential key), its limits under the record's ID and X's family key, its newest reading; a wait names the earliest release among them.
   The hold of a refused record (`_holds_organization`) and the former access of a move (`Reader._former_program`) judge the very record the order names, P's or an X's (`Reader.org_program`).
   The hold by urgency judges such a session by no figure of the first program's subscriptions, as every session of that program (`figure_org` reads nothing for it).
 - The hosted orchestrator keeps its own rule (`pool_org`); a session that is the hosted orchestrator gets no organizations X on top.
 - The same rule decides the model picker of P (`GET /v1/orgs/{org}/models`, `choice.shared_with`), the default access kind of a workgroup of P (`agent_hub.agents.defaults`), the occasions on which the hub decides again (`agent_hub.models.occasions`: a release or reading of X's record also looks at the waiting sessions of P) and the names an explanation shows (`agent_hub.models.explain`).
-  For the second program's subscription the picker of P counts the records of the organizations X (`choice._family_access`, `access.ORG_RECORDS`), and so does the access of a Review 2 reviewer of a task of P (`agent_hub.agents.review_child._access`), in the walk's order: after P's own record when P holds none or P's is used up, before the owner's own record, an API key or the base model.
+  For the second program's subscription the picker of P counts the records of the organizations X (`choice._family_access`, `shared.admin_records`), and so does the access of a Review 2 reviewer of a task of P (`agent_hub.agents.review_child._access`), in the walk's order: after P's own record when P holds none or P's is used up, before the owner's own record, an API key or the base model.
 - These views have no device; they count an organization X only while at least one device assigned to a workgroup of P (`shared.IN_PRIVATE`) acts in X with an assigned workgroup there and announced `model.admin_private` (`shared.ON_ORG_DEVICE`) - the device condition of the decision for some device of P.
   Such a device must be one the placement could put a session of P on: active, and named by no central certificate (`shared.RUNS_SESSIONS`, as `agent_hub.scheduler.load` places sessions; a central executor runs no session VM).
   So no view promises what no decision can keep: while no device of P can serve X, the picker of P does not offer X's pool, the default of a workgroup of P does not switch to `subscription` because of X, P's quotas and figure count nothing of X, and no occasion of X wakes a session of P.
   The decision itself still asks the session's own device: a device of P that does not serve X while another device of P does gets no order on X's records.
-- Every reader takes the switch from its own configuration and passes it on: a route the request's (`config.features`), a job the job's, the decision the configuration it is bound with (`agent_hub.scheduler.settings`, `Facts.admin_on`), without which no decision is made; so right after a start the views answer by their configuration and no decision is made before the binding.
+- The placement of a new session of P asks the decision's reading for every candidate device at once (#2397, `agent_hub.scheduler.reach.admin_subscriptions`): `shared.admin_orgs_by_device` is `ADMIN_ORGS` with the same `ON_DEVICE` (`shared.on_device`) over all candidates in one statement, with the volume bound of section 7a over each device's set (`shared.withheld_sets`, fail closed).
+  Each candidate then opens what the decision there may take: the releases of P and of the X served on that device, or for the second program's subscription P's own record, the records of those X and the owner's own one.
+  A candidate that opens none is not taken while another usable candidate opens one (`agent_hub.scheduler.reach.lacking`); without such a candidate the candidates stay as they are.
+  So a session of P whose owner holds no own subscription is no longer placed on a device of P only, where its decision finds none of X's accesses (`combination_unavailable`, detail `credential`).
+  The served records are read once for all candidates together: `released_in` with `private` (and for the second program's subscription `shared.admin_records`) reads them over P and the union of the X served on any candidate and holds the volume bound of section 7a over that union.
+  So when each candidate's set is under `ADMIN_PRIVATE_LIMIT` but the union is over it, the placement falls back to P's own releases (fail closed, the former placement), while the decision on a device whose own set is under the bound would serve them; such a session may then be placed as before, on a device where its decision finds no access.
+  The placement reads the switch from the configuration the hub bound (`agent_hub.scheduler.settings.access`), as the decision does, never from the configuration of the route or job that places.
+  Only while the switch is off does the placement make the statements it made before (`load.ORG_OF`).
+  While the switch is on, every session of any organization reads its workgroup's organization with whether it is private (`load.PRIVATE_ORG_OF`, a join with `hub.org`) instead of `ORG_OF`.
+  A session pinned to the second program's subscription in an organization that is not private then makes one statement more than before (`PRIVATE_ORG_OF`, where before the placement stopped after reading the access preference).
+  A session of a private organization on whose candidates the rule serves no X also reads `shared.ADMIN_ORGS_BY_DEVICE` (and the count of `shared.withheld_sets` when that finds a set) before it is judged as before.
+  This placement runs wherever the hub places a new main session, in one of two forms: `load.decide` and `load.choose_reaching` judge the device chosen first and all usable candidates only when it opens none; `load.elsewhere` (through `capacity.room.plan`) judges every usable candidate but the device a task leaves (`load.with_reach`).
+  The routes that run it inside the request (#2397, each named with its entry of the hub-call inventory):
+  - `POST /v1/tasks` (`tasks.service._placed`, V7);
+  - `POST /v1/tasks/{task}/prompts`: the new main session of a follow-up (`_follow_up_placement`), before the locks the room of a task waiting on a short device (`capacity.rebalance.prepare`, `room.plan`) and after the end of a session a move released (`prompts.task_move_plan`, `room.plan`), then the placement like that end (`prompts.moved_to`) (V6);
+  - `PUT /v1/tasks/{task}/model`: the successor of a start taken back from a device without `task.model` (`models.choice.replace_outdated`, V25);
+  - `POST /v1/device/outbox` with a session transition: the attempt after a capacity refusal (`sessions.retry.start`), the successor of an interrupted session (`transitions._continue`) and the next session after an end (`prompts.carry_over`) (V2);
+  - the same route before the locks: the room of a released session's end (`prompts.move_plan`) and of a turn's end with `move_after_turn` (`rebalance.prepare_after_turn`) (V2);
+  - `POST /v1/device/work-start`: the plan of a move the admission weighs (`capacity.starts._move`, `room.plan`, V23);
+  - `POST /v1/me/telegram/test`: the owner's ended orchestrator session placed again (`monitorops.orchestrator.place`, V42).
+  The routes whose sessions the scheduler's worker places right after the answer since #2431 (ADR-2431; the rule is judged on the worker, by the same `load.choose_reaching`, not in the request):
+  - `PUT /v1/me/credentials/{kind}` and `PUT /v1/device/credentials/{owner}/{kind}` with a model credential of a user: the attempt of each of the owner's tasks that failed for want of model access, at most `model_retry.IN_REQUEST` (5) created in the request and the others by `model_retry.continue_later` (`sessions.model_retry`, V48, M54);
+  - `POST /v1/device/pr-watch`: a session started for a conflict, at most `watch.STARTS_PER_REPORT` (5) per report (`contexts.watch._start`, V17);
+  - `PUT /v1/tasks/{task}/placement`: the waiting sessions of the workgroup (the signal `sessions.waiting`, `scheduler.reschedule`, V-PR2431).
+  The jobs that run it (no request path):
+  - `scheduler.jobs.sweep` and `scheduler.signals.run` (`reschedule`), the scheduler's worker among them;
+  - `capacity.balance`, `capacity.rebalance` and `capacity.stuck` (`room.plan`);
+  - `failover.sweep`, `failover.outdated`, `failover.keyless` (`load.monitor_holder`) and `failover.watchdog`;
+  - `sessions.overflow`, `monitor.jobs.sweep` and `heal_orchestrators`;
+  - the coordinator's and the open pulls' steps (`openpulls.store.start_main`) and the auto-fix sweep (`contexts.watch._start`).
+  Measured with the switch on at the volume bound of 180 candidates, with a private-only device online beside a serving one and every placement judging both by the one rule: every request that places one session below 100 ms by the hub's measure.
+  The figures are in the entries named above, in `tests/platform/hub/models/test_admin_private_access_timing.py` and in `tests/platform/hub/models/test_admin_private_placement_timing.py`.
+  A whole placement of such a session took at most 10.6 ms (`load.decide`) and 6.1 ms (`load.elsewhere`) in the first file.
+  Before #2431 a route that placed several sessions in one request (`model_retry.after_credential`, `contexts.watch`, `scheduler.reschedule`) paid a placement per session in the request, as it paid the placement without the switch, and bounded their number only by the report's items (`contexts.watch.ITEMS_MAX`).
+  Driven in the second file on heads of #2397 before #2431 was merged, `PUT /v1/tasks/{task}/placement`, `PUT /v1/me/credentials/{kind}` and `POST /v1/device/pr-watch` crossed 100 ms from about four sessions in one request on; #2431 records those cells (V-PR2431, V48 and V17 of the hub-call inventory).
+  Those figures stay as the state before #2431 (ADR-1191 section 6), the switch off making exactly the statements before #2397; one session per request, slowest of 20 (develop 6b89102 / switch off / switch on): the placement choice 29.3 / 14.9 / 35.3 ms, the credential write 23.5 / 19.2 / 31.0 ms, the conflict report 28.1 / 15.7 / 32.2 ms.
+  The heavy series crossed 100 ms on develop and with the switch off as well (at most 293.3, 259.4 and 1,469.4 ms on develop), so the overrun was older than #2397; in the same run the rule added about 10 to 14 ms per session placed (22.4, 21.1 and 21.1 against 12.6, 6.8 and 7.9 ms).
+  The merged repair is #2431 (ADR-2431): these routes leave every placement to the scheduler's worker right after the answer, the credential write creates at most `model_retry.IN_REQUEST` (5) attempts in the request and the worker the others, and a report starts at most `watch.STARTS_PER_REPORT` (5).
+  Since that merge the second file measures each request by the hub's measure, drains the worker outside the measure and asserts that every waiting session is placed there by the rule, every request and every statement of the worker within 100 ms.
+  On 9049aa0's code (test run tr-c44c600ebce5), slowest request with the switch on / off: the placement choice 25.5 / 12.3 ms, the credential write 38.9 / 78.9 ms (20 failed tasks), the conflict report 81.6 / 91.6 ms (100 items, 5 started); the worker's statements at most 3.6, 16.3 and 5.6 ms with the switch on (V-PR2431, V48, V17).
+- Every reader takes the switch from its own configuration and passes it on: a route the request's (`config.features`), a job the job's, the decision and the placement the configuration the hub bound (`agent_hub.scheduler.settings`, `Facts.admin_on`).
+  Without that binding no decision is made and the placement judges as with the switch off; so right after a start the views answer by their configuration and no decision is made before the binding.
 
 ### 3. The list
 
@@ -142,10 +184,10 @@ They read the session's own organization; for a session of P they also read the 
 - The views read it with `ON_ORG_DEVICE` (the devices of P by the primary key of `hub.org_member`, each probed in X and in `hub.device` by primary key).
 - The usage handler adds one statement of the rule alone (`ADMIN_ORGS` without a device condition), while the switch is on, for every item that names a record, whatever the session's organization.
   It finds organizations only for a session of P; every other session keeps `UPSERT` and `tokens.RECORD`.
-- A session of P pinned to the second program's subscription adds, while the switch is on and `admin_served` names organizations X, one statement for their records (`access.ORG_RECORDS`, probes of the unique index `credential_owner_primary`).
+- A session of P pinned to the second program's subscription adds, while the switch is on and `admin_served` names organizations X, one statement for their records (`shared.ADMIN_RECORDS`, probes of the unique index `credential_owner_primary`, with the count of section 7a), run with the count's settings (`shared.pinned`: three statements).
   Only when an X holds one, it adds the release's read once for all of them (one batched `released_owners` call, two statements) and the two reads of each record's step (its limits, its newest reading) up to the first free record, as for a session of X; in a pass of `decide_again` the records' statement and the release are read once for all sessions.
-  The picker of P adds `ORG_RECORDS` once, only while P holds no record of its own.
-  A Review 2 reviewer's access of a task of P (`review_child._access`) follows the walk's order: P's record first, then, only when P holds none or P's is used up, `ADMIN_ORGS` without a device and one `ORG_RECORDS`.
+  The picker of P adds `ADMIN_RECORDS` once, only while P holds no record of its own.
+  A Review 2 reviewer's access of a task of P (`review_child._access`) follows the walk's order: P's record first, then, only when P holds none or P's is used up, `ADMIN_ORGS` without a device and one `ADMIN_RECORDS`.
   Then each X's record by ID is checked up to the first free one (`review2_fallback.quota_used_up`: its limits and its newest family reading), before the owner's own record, an API key or the base model.
   Figures: `test_the_second_programs_decision_of_the_private_organization_answers_within_100_ms` of the timing test below, 3 organizations X each holding a record, one-core work VM, one run under the `timing` job's command on 2026-12-23.
   The release is real, no stub: the session's device holds each X's key, so the decision reads `released_owners` itself (no relay takes part).
@@ -163,6 +205,7 @@ They read the session's own organization; for a session of P they also read the 
   On the fixes of Review 2 of 7fd5b18 (the count over the retained organizations, the fail-closed read, its pinned plan) the decision took 2.2 to 6.4 ms (an X 4.1 to 6.7 ms), that request 23.4 to 60.2 ms and the preferred reviewer's `subagent.request` 19.4 to 49.8 ms over its four scenes; every one of the run's 383 timed requests stayed below 100 ms.
   On the merge 2f61a93 (develop 993f280) the decision took 1.9 to 5.4 ms (an X 3.8 to 6.8 ms), that request 24.9 to 45.8 ms and the preferred reviewer's `subagent.request` 26.2 to 65.2 ms over its four scenes; every one of the run's 383 timed requests stayed below 100 ms.
   On the merge 192f467 (develop d53cf14) the decision took 1.6 to 4.8 ms (an X 3.4 to 5.4 ms), that request 22.3 to 44.3 ms and the preferred reviewer's `subagent.request` 23.3 to 48.1 ms over its four scenes; of the run's 383 timed requests one went over, 108.4 ms right after a restart before the job (below).
+  On b88a89a (#2370, the read and its count in one statement, section 7a) the decision took 1.9 to 4.3 ms (an X 2.9 to 4.5 ms), that request 17.0 to 32.0 ms and the preferred reviewer's `subagent.request` 18.4 to 33.2 ms over its four scenes; every one of the run's 383 timed requests stayed below 100 ms.
   The preferred reviewer's `subagent.request` of a task of P (`test_a_preferred_reviewer_of_the_private_organization_is_measured`, through the registration route), by the hub's measure of each of 20 requests:
   27.3 to 37.2 ms at 3 admin organizations with the first free, 26.6 to 41.2 ms at 3 and 30.2 to 43.3 ms at 20 with only the last free (every quota checked); none at 100 ms or more ([V33](../hub-call-inventory/V33.md)).
   Each used-up record costs one statement of `quota_used_up` when a stored limit holds, two when only its newest reading shows it used up; at 20 organizations used up by their readings alone the request took 34.3 to 71.7 ms on d6ec799's code, none at 100 ms or more.
@@ -188,6 +231,7 @@ They read the session's own organization; for a session of P they also read the 
   A Review 1 run on ac0e68a took that series at 98.5, 101.0 and 99.2 ms (1 of 3 at 100 ms or more, V7), and a follow-up prompt at 101.3 ms (the client's 104.7 ms, 1 of 20, V6); both are violations until a CI run measures them within the bound, never held.
   The run on the merge 3e0f96b took that series at 76.5, 125.9 and 74.8 ms (1 of 3 at 100 ms or more, V7), a violation until a CI run measures it within the bound, never held.
   The run on the merge 192f467 (develop d53cf14) took that series at 108.4, 76.1 and 78.4 ms (1 of 3 at 100 ms or more, V7), a violation until a CI run measures it within the bound, never held.
+  The run on 6c432ed (#2370) took warm `POST /v1/tasks` at 180 candidates 129.1 to 144.6 ms (20 of 20) and that series at 159.7, 156.8 and 157.0 ms (3 of 3, V7): its bounded release read (section 7a) made the count again for each release it read; violations until a CI run measures them within the bound, never held, and b88a89a counts once (383 of 383 within the bound).
   The run on 9cb74c1 took warm `POST /v1/tasks` at 180 candidates 45.2 to 111.5 ms (5 of 20 at 100 ms or more, V7), a violation until a CI run measures it within the bound, never held; the volume bound's count added 1.2 to 1.3 ms to each of its two reads in such a request.
   The same code on the merge b72965c, with the work VM's PostgreSQL back at its default `max_wal_size`, took that call at 38.4 to 60.4 ms (V7: no statement of the slow requests reached 50 ms, so the work VM, not the code, slowed them).
   V6, V7 and V33 remain violations; 180 candidates is the largest volume at which a served P was measured for them, with these recorded overruns, until the CI timing job (`platform timing N/M` of `platform-runner.yml` on GitHub's runners) measures it, and so the volume bound below.
@@ -209,10 +253,15 @@ They read the session's own organization; for a session of P they also read the 
   `admin_orgs` without one: the model picker, the quotas, the default access kind and the explanation through `serving`, and the Review 2 reviewer's access.
   `admin_orgs_of`: the figure, the job `urgency.sweep` and the occasions; `admin_private_of`: the occasions, each private organization counted over the organizations of the reading without a device.
   So the verdict and the organizations a reading serves are one set: an organization the reading did not retain is neither counted nor served.
-- The read of the records a reading serves holds the bound again itself: the decision (`access._org_reads`), the model picker (`choice.shared_with`), the default access kind (`defaults._pooled`) and the figure (`summary.org_rows`) read the releases of P and its organizations with `released_in(..., private=P)`.
-  That read is a later statement than the count under read committed, so a release committed in between could make it larger; with more than 180 records it fails closed and returns only the releases of P itself (`admin_private_closed` in the log), as while the switch is off.
-  The second program's walk reads at most one record per organization a reading retained (`access.ORG_RECORDS`).
-  So no path serves P more than was measured, also when the releases or the pairs change between the count and the read.
+- The read of the records a reading serves judges the aggregate bound again, in the same statement.
+  The releases: the decision (`access._org_reads`), the model picker (`choice.shared_with`), the default access kind (`defaults._pooled`) and the figure (`summary.org_rows`) read them with `released_in(..., private=P)` (`shared.RELEASED_BOUNDED`).
+  The records of the second program: the decision's walk (`access._admin_records`), the model picker (`choice._admin_record`) and the Review 2 reviewer's access (`review_child._access`) read them with `shared.admin_records` (`shared.ADMIN_RECORDS`).
+  Each of these statements reads the served records together with the count of `shared.CANDIDATES` over P and the organizations it asks, both programs (`shared.COUNTED`), so the verdict and the records it governs come from one snapshot.
+  The hub's request transactions run under read committed and write, so the snapshot is that one statement, not a transaction of repeatable read.
+  The count is a `MATERIALIZED` common table expression of that statement and runs once, however many records it reads.
+  Above 180 the read fails closed (`admin_private_closed` in the log, with what it read): the releases keep only those that serve P itself, each with P as its only organization (`shared._own_only`), and no admin organization's record of the second program is served, as while the switch is off.
+  So whatever is committed between the guard's count and that read - a release, a record of the second program, a pair - no path serves P from a snapshot whose candidates of both programs exceed 180.
+  A session runs on one program, so a decision serves the records of one such statement; the model picker, which shows both programs, reads each from a snapshot within the bound.
 - The count is one statement for the asked private organizations, read at every call like the membership and never kept across calls; in a pass of `decide_again` it is read once per private organization and exact organization set (`Pass.shared`), so a reading that retained other organizations counts again.
   It is made only while the switch is on and the rule names an organization for P.
   Each of its three branches (the named releases, the pool's records, the records of the second program) returns at most 181 records with a `LIMIT` of its own, each use's record probed by the primary key of `hub.credential`, so the rows whose duplicates its `UNION` removes stay at most 543, whatever the volume.
@@ -234,6 +283,9 @@ They read the session's own organization; for a session of P they also read the 
 - The runner and the central relay read no count: they admit only what the hub orders, and the hub orders nothing of a withheld P's admin organizations; their admission check (section 4) is unchanged.
 - P's owner sees the verdict in `GET /v1/orgs/{org}/quotas` (`admin_private {state, bound}`, `served` or `withheld`), named only while the switch is on and the rule names organizations for P.
   A change of P's verdict is logged once per hub process (`admin_private_withheld`, `admin_private_served_again`, with P's ID and the count up to the bound), never once per request.
+  The log follows one organization-level observation: the readings without a device (`admin_orgs` without a device, `admin_orgs_of`, `admin_private_of`), which count one set of organizations for P whatever device asks (`ON_ORG_DEVICE`).
+  The decision's reading with a device counts the organizations of that device, which can differ between the devices of P; it applies its verdict and is never logged (`shared.withheld` with `note` false).
+  So sessions of P on two devices that reach different organizations never make the log alternate while nothing changes, and the verdict the log names is the one the quotas show.
   The compare-and-set of the last verdict is atomic in the process (`shared._NOTED_LOCK`, held for no statement), so concurrent first observations of one verdict log it once.
   Only a count the call read is noted, under a stamp taken when it was asked; a count kept in a pass of `decide_again` is not noted again.
   The stamps order observations by when their counts were asked, not by the snapshots the statements read, so two overlapping counts can log one transient change; the log decides nothing and serves nothing.
@@ -265,7 +317,7 @@ They read the session's own organization; for a session of P they also read the 
   Switching it on in an environment is a one-line change of its own in `src/agent_hub/features.json`.
   The read-only statement below shows an environment's largest private organizations by the same definition as `shared.CANDIDATES`, run against that environment's database: per private organization of the rule (`shared.PAIRS`), the further subscriptions the rule of `shared.released_in` releases for it and its admin organizations.
   It leaves out the device conditions of the decision (`ON_DEVICE`) and counts every record whose use releases the operator's pool, so it counts at least as many as any reading counts, which counts only the organizations it retained (section 7a).
-  It also counts the organizations' own records of the second program a private organization can reach - its own and each admin organization's, at most one each (`access.ORG_RECORDS`) - as candidates of their own; a session pinned to that program reads those and no further subscription, so the sum is an upper bound for either kind of session.
+  It also counts the organizations' own records of the second program a private organization can reach - its own and each admin organization's, at most one each (`shared.ADMIN_RECORDS`) - as candidates of their own; a session pinned to that program reads those and no further subscription, so the sum is an upper bound for either kind of session.
   A row above 180 names a private organization the bound withholds wherever its readings retain all of those organizations; option C (#1963) is the repair that lets such a volume be served.
 
 ```sql
@@ -292,7 +344,6 @@ WITH pairs AS (
   SELECT s.private_org, c.id
   FROM served s
   JOIN hub.credential c ON c.owner_id = s.org AND c.kind = 'openai_subscription' AND c.owner_kind = 'org'
-    AND c.is_primary
 )
 SELECT private_org, count(DISTINCT id) AS candidates
 FROM (SELECT * FROM released UNION ALL SELECT * FROM program) found

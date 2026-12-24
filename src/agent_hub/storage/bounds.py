@@ -64,6 +64,8 @@ GROWING = frozenset(
         "metric_rollup",
         "subscription_sample",
         "operator_sample",
+        "subscription_step",
+        "operator_step",
     }
 )
 """The tables that grow with time, not with use: each needs a `retention` rule."""
@@ -200,6 +202,12 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " kept by decision (E-66); written once by the metrics handler, read by its key (the fleet, the rollup)"
             " and by the rollup pass through the index test_vm_recorded",
         ),
+        "workvm_assignment": (
+            "entity",
+            "one row per work VM and session whose samples named an assignment (20261221090000_workvm_assignment),"
+            " kept by decision (E-66); replaced only by a newer sample of the metrics handler, read by its key for the"
+            " work VMs the fleet lists",
+        ),
         "subscription_sample": (
             "retention",
             "one reading per subscription and 5-minute bucket, 90 days, the newest of each record whatever its age"
@@ -209,6 +217,17 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "retention",
             "one reading per token file and 5-minute bucket, 90 days, the newest of each file a device lists whatever"
             " its age (subscriptions.prune_history); pruned and replaced readings are kept in row_history",
+        ),
+        "subscription_step": (
+            "retention",
+            "one row per record, owner, step length (300, 1800, 7200, 21600 s) and step; each length keeps its range"
+            " and two lead steps (290, 338, 362, 362 steps), the older ones go with the record's next sample and the"
+            " sweep subscriptions.prune_steps (20261224091001_subscription_step)",
+        ),
+        "operator_step": (
+            "retention",
+            "one row per device, token file, step length and step, kept as subscription_step"
+            " (20261224091001_subscription_step)",
         ),
         "ceremony": (
             "retention",
@@ -268,7 +287,12 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row: how far the one-time fill of the membership spans reached, and the orgs it could not fill yet"
             " (at most the orgs of the hub)",
         ),
+        "subscription_step_fill": (
+            "latest",
+            "one row: how far the one-time backfill of the step tables reached (20261224093006_subscription_step_fill)",
+        ),
         "audit_verify": ("latest", "one row: how far the job verified the audit chain"),
+        "topic_move_scan": ("latest", "one row: the topic the round of the job workflows.moves looked at last"),
         "event_audit_cover": ("latest", "one row per scope: how far the audit job summarised"),
         "scope_head": ("latest", "one row per scope: its newest seq"),
         "device_stream": ("latest", "one row per device: its outbox position"),
@@ -313,6 +337,16 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "latest",
             "one row: the job tasks.counts (20261223094944_task_counts_kept)",
         ),
+        "task_count_by": (
+            "latest",
+            "one row per workgroup, dimension, value and key that ever held a task; a count that falls to zero stays "
+            "(20261223162335_task_counts_by)",
+        ),
+        "task_count_by_closed": (
+            "latest",
+            "one row per workgroup, dimension, value, quarter hour with a close and key; the request reads only "
+            "today's (20261223162335_task_counts_by)",
+        ),
         "session_open_count": (
             "latest",
             "one row per workgroup and VM (or none) with open sessions: their folded number, written only by the job"
@@ -326,6 +360,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " 20261222182519_session_active_order)",
         ),
         "task_attention": ("latest", "one row per task: its attention state"),
+        "deploy_attention": (
+            "latest",
+            "one row per deploy target and person asked while it has an open request: its attention record (ADR-849)",
+        ),
         "org_access_totals": (
             "latest",
             "one row per organization whose access page an admin opened: its newest counted totals and the count that"
@@ -348,6 +386,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "record",
             "the sealed addresses of a subscription per organization, appended by a writer only where one is missing"
             " or another and by a person's login with a new account, append-only (ADR-1892 section 6c)",
+        ),
+        "subscription_address_head": (
+            "latest",
+            "the current row of subscription_address per record and organization, kept by its insert trigger"
+            " (ADR-1892 section 6c, 20261224090137_subscription_address_head)",
         ),
         "hosted_orchestrator": (
             "latest",
@@ -409,6 +452,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "latest",
             "one notice per owner and credential, taken from the live table when read (kept in row_history)",
         ),
+        "model_retry_due": (
+            "latest",
+            "one per owner: the newest model credential write that left tasks for after its answer (ADR-2431,"
+            " 20261224160512_model_retry_due)",
+        ),
         "session_ping": ("record", "one per ping of a session, kept with delivered_at once delivered"),
         "notification": ("entity", "one per notification of a person, removed with its subject"),
         # --- entities: grow with use ---
@@ -438,6 +486,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "device_enrollment": ("entity", "one per device enrollment"),
         "device_request": ("entity", "the requests to a user's devices"),
         "device_response": ("entity", "the responses of a request"),
+        "request_binding": ("entity", "at most one per login request whose write was stored: the record it named"),
         "invite": ("entity", "one per invitation"),
         "org": ("entity", "one per organization"),
         "org_member": ("entity", "one per member of an org"),
@@ -469,8 +518,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "issue_type": ("entity", "one per own issue type of an organization, at most 100 (ADR-906 section 2)"),
         "topic_type": ("entity", "one per type a topic lists, at most 105 per topic (ADR-906 section 2)"),
         "topic_key_counter": ("latest", "one row per topic whose keys were started: the next key number"),
+        "topic_type_list": ("latest", "one row per organization and topic with a stored list: the list's version"),
         "task_key": ("entity", "one per key number a task was given in a topic; an ended key is kept (ADR-906)"),
         "task_follow": ("entity", "one per task whose sub-tasks followed its move to another topic (V39); overwritten"),
+        "topic_move": ("entity", "one per topic whose tasks a change of its workflow moved (V-PR2190-b); overwritten"),
         "board": ("entity", "one per board of a topic, at most 50 per topic (ADR-906 section 3)"),
         "board_column": ("entity", "one per column of a board, at most 50 per board (ADR-906 section 3)"),
         "board_column_status": ("entity", "one per status a column showed; an ended row is kept (ADR-906 section 3)"),
@@ -483,6 +534,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         # the pull requests of the core repositories (ADR-1137 section 4): bound by the list of docs/a38.md and by
         # what GitHub holds; an unlisted repository or branch is kept (E-66)
         "core_repo": ("entity", "one per core repository of docs/a38.md and organization, an unlisted one kept (E-66)"),
+        "installation_reach": ("entity", "one per organization with an installation of the hub (ADR-1316 D-2)"),
         "core_branch": ("entity", "one per listed branch of a core repository, an unlisted one kept (E-66)"),
         "core_pull": ("entity", "one per pull request of a core repository, its current state (ADR-1137)"),
         "core_check": ("record", "one per check run or commit status of a head of a core repository (ADR-1137)"),
@@ -500,14 +552,24 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         # the records of a pull request and the to-dos of a task (docs/platform/pull-request-records.md)
         "pull_record": (
             "record",
-            "one per record of a core pull request at a head, at most one review record per run and head, append-only",
+            "one per record of a core pull request at a head, at most one review record per run and head, one local CI"
+            " record per session and run at a head and one release record per type and head, append-only",
         ),
         "pull_finding": ("record", "at most 50 per record of a core pull request, append-only"),
         "task_todo_item": ("entity", "one per to-do of a task, never deleted (E-66); at most 200 open per task"),
+        "pull_record_pull": (
+            "entity",
+            "one per pull request outside the core repositories a task created, pushed to or rebased, per organization",
+        ),
         "core_pull_ignore": ("entity", "one per core pull request a person ignores, an ended one kept (E-66)"),
         "core_pull_overview": ("entity", "at most one per org: its repositories of the open pull request overview"),
         "core_pull_stage": ("entity", "one per merged core pull request and later branch of its flow (TASK-GLANCE)"),
         "core_pull_revert": ("record", "one per core pull request and the pull request that reverted it, append-only"),
+        "release_todos_due": (
+            "latest",
+            "one per core repository: the newest request of the count of its release pull requests (task_todos,"
+            " 20261224090000_release_todos_due)",
+        ),
         "task_watcher": (
             "entity",
             "one per watch of a task by a person, an ended watch kept (E-66); at most 200 open per task (ADR-906)",
@@ -588,6 +650,20 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one per review comment operation the hub accepted (ADR-1145); a released claim stays with its operation",
         ),
         "whiteboard_entry": ("entity", "one per whiteboard entry"),
+        "report_task": ("entity", "one per task the audit names (WM-12, derived from hub.audit)"),
+        "report_topic": (
+            "record",
+            "one per topic, workgroup and quarter hour with a change of its tasks (WM-12, derived from hub.audit): it"
+            " grows with the actions, never with copies",
+        ),
+        "report_sprint_series": (
+            "record",
+            "one per sprint, workgroup and quarter hour with a change of its tasks (WM-12, derived from hub.audit)",
+        ),
+        "report_sprint": ("entity", "one per sprint and workgroup of its tasks (WM-12)"),
+        "report_scope_wg": ("entity", "one per topic or sprint and workgroup of its tasks (WM-12)"),
+        "report_worklog": ("entity", "one per work log booked on a sprint, at most one per row of work_log (WM-12)"),
+        "report_cursor": ("latest", "one row: how far the job reports.project read the audit chain"),
         "credential": ("entity", "one per sealed credential record"),
         "central_credential": (
             "entity",
@@ -612,6 +688,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " it held for the owner's confirmation (stage S2a)",
         ),
         "pr_link": ("entity", "one per pull request of a task"),
+        "pr_link_pull": ("entity", "at most one per pull-request tag of a workgroup epoch (ADR-1316 D-2)"),
         "pr_link_watch": ("entity", "at most one per pull-request link (cascade)"),
         "pr_link_notice": ("entity", "at most one per pull-request link (cascade)"),
         "pr_link_outcome_compare": ("entity", "at most one per pull-request link (cascade, ADR-1316 P8)"),
@@ -619,6 +696,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "pr_link_outcome_compare_day": (
             "record",
             "the changes of the outcome comparison's kinds per UTC day and kind, at most five rows a day (ADR-1316 P8)",
+        ),
+        "pr_link_outcome_booking": ("entity", "at most one per pull-request link (cascade, ADR-1316 P8)"),
+        "pr_link_outcome_report_day": (
+            "record",
+            "the device's items for links the hub booked per UTC day and kind, at most two rows a day (ADR-1316 P8)",
         ),
         "pr_link_auto_merge": ("entity", "at most one per pull-request link (cascade, ADR-695)"),
         "auto_merge_state": ("entity", "at most one per pull-request link (cascade, ADR-695)"),
@@ -715,7 +797,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "entity",
             "one per release text of DFXswiss/agent a person approved, a few per staging head (ADR-1821)",
         ),
-        "release_approval": ("record", "at most two per release request, append-only (ADR-1821)"),
+        "release_approval": ("record", "one per release request, append-only (ADR-1821)"),
         "release_fact": ("latest", "one per open release pull request: GitHub's merge and main's head (ADR-1821)"),
         "pr_involvement": (
             "entity",
@@ -844,18 +926,36 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row per start and per orderly stop of the hub process, a few a day, kept by decision (E-66,"
             " agent_hub.health.restarts), append-only",
         ),
-        # the mirror of ADR-2032 S3a: one row per GitHub object, replaced by its newer fact (the facts of every
-        # repository whose deliveries the hub stores; O-2 decided yes on 2026-12-23)
-        "gh_repo": ("latest", "one row per GitHub repository, replaced by its newer fact (ADR-2032)"),
-        "gh_pull": ("latest", "one row per GitHub pull request, replaced by its newer fact (ADR-2032)"),
-        "gh_label": ("latest", "one row per GitHub label, replaced by its newer fact (ADR-2032)"),
-        "gh_comment": ("latest", "one row per GitHub issue comment, replaced by its newer fact (ADR-2032)"),
-        "gh_a38_review": ("latest", "one row per A38 review comment, following its comment (ADR-2032)"),
-        "gh_check_run": ("latest", "one row per GitHub check run, replaced by its newer fact (ADR-2032 S4)"),
-        "gh_status": ("latest", "one row per GitHub commit status, written once (ADR-2032 S4)"),
+        # the mirror of ADR-2032 S3a: one row per GitHub object and owner whose hook spoke for it (S3b), replaced by its
+        # newer fact (the facts of every repository whose deliveries the hub stores; O-2 decided yes on 2026-12-23)
+        "gh_repo": ("latest", "one row per GitHub repository and bound owner, replaced by its newer fact (ADR-2032)"),
+        "gh_pull": ("latest", "one row per GitHub pull request and bound owner, replaced by its newer fact (ADR-2032)"),
+        "gh_label": ("latest", "one row per GitHub label and bound owner, replaced by its newer fact (ADR-2032)"),
+        "gh_comment": (
+            "latest",
+            "one row per GitHub issue comment and bound owner, replaced by its newer fact (ADR-2032)",
+        ),
+        "gh_a38_review": ("latest", "one row per A38 review comment and bound owner, following its comment (ADR-2032)"),
+        "gh_owner_map": (
+            "entity",
+            "one per GitHub owner an organization asked to map, confirmed or ended once and kept (ADR-2032 S3b, E-66)",
+        ),
+        "gh_check_run": (
+            "latest",
+            "one row per GitHub check run and bound owner, replaced by its newer fact (ADR-2032 S4, S3b)",
+        ),
+        "gh_status": ("latest", "one row per GitHub commit status and bound owner, written once (ADR-2032 S4, S3b)"),
         "gh_workflow_run": (
             "latest",
-            "one row per GitHub Actions run and attempt, replaced by its newer fact (ADR-2032 S4)",
+            "one row per GitHub Actions run, attempt and bound owner, replaced by its newer fact (ADR-2032 S4, S3b)",
+        ),
+        "gh_review": (
+            "latest",
+            "one row per GitHub pull request review and bound owner, replaced by its newer fact (ADR-2032 S3b)",
+        ),
+        "gh_review_thread": (
+            "latest",
+            "one row per GitHub review thread and bound owner, each delivery's fact merged into it (ADR-2032 S3b)",
         ),
         "gh_pull_event": (
             "record",
@@ -1026,12 +1126,40 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " live per ticket; readers load one ticket's placements or the live ones of one target (indexes"
             " work_placement_live, work_placement_target)",
         ),
+        "vm_image_build": (
+            "record",
+            "one per build of an image of the VMs an operator ordered (ADR-2020 D-2020-8, ML-05,"
+            " 20261223114500_vm_images), a few per release; ended once (published, failed or superseded) and never"
+            " deleted (E-66); at most 8 live per device and per executor (the placement's admission); readers load"
+            " the waiting builds tried longest ago (index vm_image_build_waiting), the live builds checked longest ago"
+            " (vm_image_build_live), a device's or an executor's live ones (vm_image_build_device, which the placement"
+            " and, while central_images is on, occupancy.IMAGE_BUILDS read as well, and vm_image_build_executor), the"
+            " newest for the operator (vm_image_build_newest) and an order the newest of its kind"
+            " (vm_image_build_ordinal), each with a fixed bound",
+        ),
+        "vm_image": (
+            "record",
+            "one per published image of the VMs by its SHA-256 (ML-05, 20261223114500_vm_images), the image itself"
+            " kept by a central executor, never here; retired once and never deleted (E-66), at most two of a kind not"
+            " retired; readers load the newest of a kind, the newest retired ones, the newest of all and one image"
+            " by its key for a launcher's report (indexes vm_image_current, vm_image_retired, vm_image_newest, the"
+            " primary key)",
+        ),
+        "vm_image_executor": (
+            "latest",
+            "one per central executor the job images.loop verified as a keeper of images in its last pass (ML-05,"
+            " 20261223114500_vm_images), at most images.store.EXECUTORS_MAX: each pass replaces the time of every"
+            " executor it verified and deletes the others (derived, exempt from row_history); readers load the newest"
+            " verified within the freshness bound (index vm_image_executor_verified) or one executor by its key",
+        ),
         "launcher_order": (
             "record",
             "one per order of the minimal VM launcher to a device (start, stop, delete; ADR-2020 section 4, ML-03,"
             " 20261222201830_launcher_orders), ended once (done, failed or expired by the job launcher.expire) and"
             " never deleted (E-66); grows with the orders, the boot data of a start cleared when it ends; readers load"
-            " the queued orders of one device (index launcher_order_queued)",
+            " the queued orders of one device (index launcher_order_queued) and, for the job images.loop, whether a"
+            " delete of one image of one device ended since a report (index launcher_order_image_delete) and whether"
+            " a start naming that image is queued or ended since (index launcher_order_image_start)",
         ),
         "launcher_report": (
             "latest",
@@ -1041,11 +1169,14 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "guest_link": (
             "record",
-            "one per link of a work VM's guest to the hub (ML-06, 20261223113814_guest_link), made once when its"
-            " device started the VM and never deleted (E-66); grows with the work VMs started while the switch"
-            " guest_hub_link is on; its newest health report is kept in the row and replaced by the next; readers load"
-            " one link by its ID, one code by its hash, the recent links of one device or the links it made lately"
-            " (indexes guest_link_enroll, guest_link_seen, guest_link_made)",
+            "one per link of a work VM's guest to the hub (ML-06, 20261223113814_guest_link), never deleted (E-66):"
+            " made for each code a device asks for a running VM it started, at its start and again while the hub"
+            " names no enrolled link of the VM, at most LINKS_MAX per device within RECENT (the hub's bound) and, as"
+            " the device asks, one per VM within the code's lifetime (ENROLL_TTL); grows with those codes while the"
+            " switch guest_hub_link is on; its newest health report is kept in the row and replaced by the next;"
+            " readers load one link by its ID, one code by its hash, the recent links of one device, the links it made"
+            " lately or the live links of one VM (indexes guest_link_enroll, guest_link_seen, guest_link_made,"
+            " guest_link_vm_enrolled, guest_link_vm_pending)",
         ),
         "ci_handover": (
             "record",

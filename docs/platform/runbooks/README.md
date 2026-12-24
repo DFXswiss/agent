@@ -28,6 +28,8 @@ The cutover to production is a separate plan: [CUTOVER.md](../CUTOVER.md).
 - Runbook: [platform-release.md](platform-release.md)
   - Covers: How a commit reaches the hub and the runner devices of an environment: DEV and STG follow their branch and the merge is the release today (a two-key gate for all environments is planned), production only after one valid approval from an allowlisted key (the hub's release step by step and what a failure of each step means), the release command that brings the devices along,
     the device's side (`runner_update.py`, the switch-over the first release does by itself, drain, way back), the hub's restore point, faults (ADR-758, ADR-618)
+- Runbook: [production-release-without-ssh.md](production-release-without-ssh.md)
+  - Covers: The production release of the hub without SSH (ADR-849): from the merged release pull request through the device's proposal, the approval page and one allowlisted key to the running commit; what an approver needs in order, reading what the device did, known limits, the device side
 - Runbook: [release-gate-trust.md](release-gate-trust.md)
   - Covers: The trusted configuration of the release gate of DFXswiss/agent (ADR-1821): the setting, the files of the device's allowlist, device key and target, their owner and mode, what counts and how an operator changes it
 - Runbook: [hub-operation.md](hub-operation.md)
@@ -48,6 +50,8 @@ The cutover to production is a separate plan: [CUTOVER.md](../CUTOVER.md).
   - Covers: Billing: rollout without stopping anyone, setting credit (command and database), the daily USD/CHF rate, the export for the books, operations check (ADR-062)
 - Runbook: [own-device-release.md](own-device-release.md)
   - Covers: Release key, build, signing and notarisation, publishing the runner package of own devices, update behaviour on the devices (ADR-074)
+- Runbook: [launcher.md](launcher.md)
+  - Covers: The launcher of a runner device: build and signature by the release, its checks, the installation of package ML-08 with the way back, and the stall rehearsal of L10 (ADR-2020)
 - Runbook: [dedicated-mac.md](dedicated-mac.md)
   - Covers: Dedicated Macs: cabling to the controller, the runner's key, the bootstrap package, adding a box, the erase commands (MDM or DFU restore), set-up after a restore, retiring (ADR-325)
 - Runbook: [guest-services-restart.md](guest-services-restart.md)

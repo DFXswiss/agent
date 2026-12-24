@@ -5,7 +5,7 @@
 // devices' part; a user without a subscription, a failed read with "Reload", the loading state and a locked session
 // as on "My subscriptions"; off, the route shows the situation view of before. The tests set the switch themselves
 // (never the shipped value). uPlot is replaced here as in `subscription-history.test.tsx`.
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { Prefs } from '../../src/core/account/prefs';
 import { orgSection, prefsCollapseLocks } from '../../src/core/calm/collapse';
 import { CollapseLocksProvider } from '../../src/ui/calm/collapse';
@@ -362,11 +362,13 @@ describe('the start page of net free', () => {
     await act(() => router.navigate('/subscriptions'));
     expect(await screen.findByTestId('subscriptions.overview.figure.free')).toHaveTextContent(/8,1\s%/);
     // the reads: those of "My subscriptions", the counters of the situation view of before and the hub's counters of
-    // the organization card and the two cards of tasks, no other route of the organization
+    // the organization card and the two cards of tasks, and the reader's open deploy requests (ADR-849 section 7), no
+    // other route of the organization
     const reads = t.client.calls.map((call) => call.target.split('?')[0]!);
     const counts = `/v1/orgs/${t.org}/tasks/counts`;
+    const deploys = `/v1/orgs/${t.org}/deploy-attention`;
     expect(reads.filter((read) => read.startsWith('/v1/orgs/') || read.includes('/attention'))).toEqual(
-      reads.filter((read) => read === ACROSS_PATH || read === counts),
+      reads.filter((read) => read === ACROSS_PATH || read === counts || read === deploys),
     );
     expect(reads).toContain(ACROSS_PATH);
     expect(reads).toContain(counts);
@@ -596,6 +598,98 @@ describe('the card "My tasks" of the start page', () => {
     expect(t.client.calls.some((call) => call.target.includes('mine=1') && call.target.includes('query='))).toBe(false);
     expect(screen.getByTestId('home.card.mine.all')).toHaveAttribute('href', `/o/${t.org}/tasks?mine=1`);
   });
+
+  // KEPT-COUNTS: while the hub counts the tasks again it answers `counting` and no figure; neither a failure nor zero.
+  // The counters ask again after `COUNTING_RETRY_MS` (5 s), on real timers here, as the page's other timers run.
+  /** Every alert of the page but the cards' own task lists (`tasks.error`): this world serves no list of a workgroup,
+   *  so those fail with figures as well; a failure of the counters would be any other alert. */
+  const otherAlerts = () =>
+    screen
+      .queryAllByRole('alert')
+      .filter((node) => node.dataset.testid !== 'tasks.error')
+      .map((node) => `${node.dataset.testid}: ${node.textContent}`);
+  it('says in "Waiting for you" and "My tasks" that the tasks are being counted, no figure, then its figures', async () => {
+    const t = await world();
+    let counting = true;
+    t.client.on(`GET /v1/orgs/${t.org}/tasks/counts`, (_body, target) =>
+      counting ? { counting: { reason: 'building' } } : counts(target.includes('overview=waiting') ? 2 : 5),
+    );
+    start(t);
+    const waiting = await screen.findByTestId('home.card.waiting');
+    const mine = screen.getByTestId('home.card.mine');
+    await waitFor(() => expect(t.client.of(`GET /v1/orgs/${t.org}/tasks/counts`).length).toBeGreaterThan(0));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    // the head without a number says that the tasks are being counted (the one note of the counters, `CountingNote`),
+    // the way to the tasks stays, no failure anywhere on the page
+    expect(within(waiting).queryByTestId('home.card.waiting.count')).toBeNull();
+    expect(within(mine).queryByTestId('home.card.mine.count')).toBeNull();
+    for (const [card, name] of [
+      [waiting, 'waiting'],
+      [mine, 'mine'],
+    ] as const) {
+      const note = within(card).getByTestId(`home.card.${name}.counting`);
+      expect(note).toHaveAttribute('role', 'status');
+      expect(note).toHaveTextContent(/^The tasks are being counted\. The figures appear shortly\.$/);
+    }
+    expect(within(waiting).getByTestId('home.card.waiting.all')).toBeInTheDocument();
+    expect(screen.queryByTestId('tasks.summary.error')).toBeNull();
+    expect(otherAlerts()).toEqual([]);
+    const before = t.client.of(`GET /v1/orgs/${t.org}/tasks/counts`).length;
+    counting = false;
+    await waitFor(() => expect(within(waiting).getByTestId('home.card.waiting.count')).toHaveTextContent(/^2$/), {
+      timeout: 8_000,
+    });
+    expect(within(mine).getByTestId('home.card.mine.count')).toHaveTextContent(/^5$/);
+    expect(screen.queryByTestId('home.card.waiting.counting')).toBeNull();
+    expect(screen.queryByTestId('home.card.mine.counting')).toBeNull();
+    expect(t.client.of(`GET /v1/orgs/${t.org}/tasks/counts`).length).toBeGreaterThan(before);
+    expect(otherAlerts()).toEqual([]);
+  }, 15_000);
+
+  it('shows dashes on the tiles of the organization card and says the tasks are being counted, then its figures', async () => {
+    const t = await world();
+    let counting = true;
+    t.client.on(`GET /v1/orgs/${t.org}/tasks/counts`, () =>
+      counting ? { counting: { reason: 'marked' } } : counts(7),
+    );
+    start(t);
+    const card = await screen.findByTestId('home.org-card');
+    await waitFor(() => expect(t.client.of(`GET /v1/orgs/${t.org}/tasks/counts`).length).toBeGreaterThan(0));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    // every tile a dash without a number, the tiles still switches, and the card says that the tasks are being
+    // counted (the one note of the counters, `CountingNote`); no failure
+    const tiles = within(card).getAllByTestId(/^home\.org-card\.tile\.[a-z]+$/);
+    expect(tiles).toHaveLength(5);
+    for (const tile of tiles) {
+      expect(tile).toHaveAttribute('data-count', '');
+      expect(tile).toHaveTextContent(/–$/);
+    }
+    const note = within(card).getByTestId('home.org-card.counting');
+    expect(note).toHaveAttribute('role', 'status');
+    expect(note).toHaveTextContent(/^The tasks are being counted\. The figures appear shortly\.$/);
+    expect(screen.queryByTestId('tasks.summary.error')).toBeNull();
+    expect(otherAlerts()).toEqual([]);
+    const before = t.client.of(`GET /v1/orgs/${t.org}/tasks/counts`).length;
+    counting = false;
+    await waitFor(
+      () => expect(within(card).getByTestId('home.org-card.tile.done')).toHaveAttribute('data-count', '1'),
+      {
+        timeout: 8_000,
+      },
+    );
+    expect(
+      ['merge', 'waiting', 'working', 'noagent'].map(
+        (name) => within(card).getByTestId(`home.org-card.tile.${name}`).dataset.count,
+      ),
+    ).toEqual(['1', '1', '1', '0']);
+    expect(within(card).queryByTestId('home.org-card.counting')).toBeNull();
+    expect(t.client.of(`GET /v1/orgs/${t.org}/tasks/counts`).length).toBeGreaterThan(before);
+    expect(otherAlerts()).toEqual([]);
+  }, 15_000);
 });
 
 describe('the start page of net free as the owner tidied it up (2026-12-15)', () => {
@@ -750,5 +844,33 @@ describe('the switch of the start page', () => {
     act(() => switchTo(t, true));
     expect(await screen.findByTestId('home.netfree')).toBeInTheDocument();
     expect(screen.queryByTestId('home.screen')).toBeNull();
+  });
+
+  it('shows the open deploy requests of the reader in both states of the switch (ADR-849 section 7)', async () => {
+    const request = 'ab'.repeat(32);
+    const target = '0190f000-0000-7000-8000-0000000000d1';
+    const link = `/deploy/${target}/${request}`;
+    const item = {
+      target,
+      request,
+      category: 'needs_decision',
+      reason: 'approval',
+      ref: `deploy:${target}:${request}`,
+      link,
+      since: '2026-12-21T09:00:00.000Z',
+      not_after: '2099-12-22T09:00:00.000Z',
+    };
+    for (const on of [true, false]) {
+      const t = await world({ on });
+      t.client.on(`GET /v1/orgs/${t.org}/deploy-attention`, () => ({
+        items: [{ ...item, wg: t.wg }],
+        next_before: null,
+      }));
+      start(t);
+      expect(await screen.findByTestId(on ? 'home.netfree' : 'home.screen')).toBeInTheDocument();
+      const row = await screen.findByTestId('home.deploys.list.item');
+      expect(within(row).getByTestId('home.deploys.open')).toHaveAttribute('href', link);
+      cleanup();
+    }
   });
 });

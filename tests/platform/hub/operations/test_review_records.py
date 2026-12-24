@@ -25,15 +25,19 @@ import pytest
 
 from agent_hub import features
 from agent_hub.coordinator import carry, scope
+from agent_hub.coordinator.machine import Found
+from agent_hub.device import features as device_features
 from agent_hub.errors import HubError
 from agent_hub.features import Switches
 from agent_hub.operations import register, review_records, reviews
 from agent_hub.operations.device_state import API
-from agent_hub.pulls import a38_reviews
+from agent_hub.pulls import a38_reviews, handoff
+from agent_hub.pulls import signals as pull_signals
 from agent_hub.pulls import store as pull_store
 from agent_hub.pulls.a38_reviews import Review
 from agent_hub.pulls.graphql import Comment, Pull
-from agent_hub.records import store
+from agent_hub.pulls.queue import DirtyQueue, Item, Key
+from agent_hub.records import lists, store
 from agent_runner.operations import checks, failures
 from agent_runner.operations import review_record as runner_record
 from agent_runner.operations.register import parse_decision
@@ -60,8 +64,12 @@ REVIEW_COLUMNS = (
 """The review columns of #7, which the record writes while `records_decide` is on (`store.decide_review`)."""
 REOPENS = "0193002d-0000-7000-8000-000000000042"
 """A done to-do a finding finds not done (`reopens`)."""
-IN_ADDITION = Switches("dev", frozenset(features.FEATURES) - {features.RECORDS_DECIDE})
-"""Records in addition: `pull_records` on, `records_decide` off - the comment decides."""
+IN_ADDITION = Switches(
+    "dev", frozenset(features.FEATURES) - {features.RECORDS_DECIDE, features.PULL_RECORDS_ALL_REPOSITORIES}
+)
+"""Records in addition: `pull_records` on, `records_decide` off - the comment decides; `pull_records_all_repositories`
+off, so a repository outside the core repositories answers `not_core` as before (its records:
+`tests/platform/hub/contexts/test_records_outside.py`)."""
 RECORDS_OFF = Switches("dev", frozenset(features.FEATURES) - {features.PULL_RECORDS, features.RECORDS_DECIDE})
 """Every feature on but the records: the hub as before this part."""
 in_addition = pytest.mark.parametrize("switches", [IN_ADDITION], ids=["records-in-addition"])
@@ -175,6 +183,23 @@ def findings(ops: Ops) -> list[tuple[Any, ...]]:
     )
 
 
+def todo_rows(ops: Ops, task: str) -> list[tuple[Any, ...]]:
+    """The to-dos of `task` by position: ID, origin, state, the position of the finding that opened it, its number."""
+    return cast(
+        list[tuple[Any, ...]],
+        ops.desk.rows(
+            "SELECT id, origin, state, record_position, number FROM hub.task_todo_item WHERE task_id = %s"
+            " ORDER BY position",
+            task,
+        ),
+    )
+
+
+def open_todos(ops: Ops, task: str) -> int:
+    """The count of open to-dos the hub keeps for `task`."""
+    return int(ops.desk.rows("SELECT open_todos FROM hub.task WHERE id = %s", task)[0][0])
+
+
 def record_reviews(ops: Ops) -> list[tuple[Any, ...]]:
     return cast(
         list[tuple[Any, ...]],
@@ -215,15 +240,18 @@ def test_a_review_record_is_stored_beside_the_comment(ops: Ops) -> None:
     body = verdict(ops, session)
     assert told(ops.register(body).json()) == ACCEPTED
     assert records(ops) == [("review", 1, 2, ["model-a", "model-b"], 1, 1, 1, HEAD)]
+    # `finding_classes` is on: the `task_todo` finding opened a to-do of the responsible task (the session's own)
+    (todo,) = [row[0] for row in todo_rows(ops, task)]
     assert findings(ops) == [
         (1, "merge_blocker", "regression", None),
-        (2, "task_todo", None, None),
+        (2, "task_todo", None, todo),
         (3, "hint", None, None),
     ]
     assert record_reviews(ops) == []
     assert pull_counts(ops) == (0, 0, 1)  # nothing compared; the merge blocker counts
     assert told(ops.register(body).json()) == (*ACCEPTED[:3], True)
     assert len(records(ops)) == 1
+    assert len(todo_rows(ops, task)) == 1
     # the decision keeps what H3f decided, which the repetition answered
     assert audited(ops) == [("operation.accepted", "accepted")]
 
@@ -395,7 +423,7 @@ def test_the_reader_compares_no_comment_with_a_record(ops: Ops, monkeypatch: pyt
     repo = seed(ops, task)
     assert told(ops.register(verdict(ops, session)).json()) == ACCEPTED
     parsed = {"agrees": Review(1, HEAD, "defects", 2), "differs": Review(1, HEAD, "no_defect", 0)}
-    monkeypatch.setattr(a38_reviews, "read_comment_once", parsed.get)
+    monkeypatch.setattr(a38_reviews, "read_comment_once", lambda body, **_: parsed.get(body))
     read_pull(ops, repo, "agrees", "differs")
     assert pull_counts(ops) == (0, 0, 1)
     assert ops.desk.rows("SELECT count(*) FROM hub.core_review WHERE comment_id IS NOT NULL") == [(2,)]
@@ -432,7 +460,7 @@ def read_pull(ops: Ops, repo: UUID, *bodies: str, records_decide: bool = False) 
         checks=(),
         checks_cursor=None,
     )
-    context = pull_store.Context(frozenset(), (), records_decide=records_decide)
+    context = pull_store.Context(frozenset(), records_decide=records_decide)
     with ops.hub.pool.connection() as connection, connection.transaction():
         pull_store.write_pull(connection, kept, pull, context, cause="read", now=now)
 
@@ -475,6 +503,43 @@ def test_with_records_decide_the_record_writes_its_review_row_and_the_review_col
     ]
     assert ops.desk.rows(REVIEW_COLUMNS) == [(1, "defects", HEAD, 1, "no_defect", HEAD)]
     assert ops.desk.rows("SELECT count(*) FROM hub.core_review WHERE comment_id IS NOT NULL") == [(1,)]
+
+
+@pytest.mark.parametrize("switches", [None, IN_ADDITION], ids=["records-decide-on", "records-decide-off"])
+def test_a_record_puts_its_pull_request_into_the_readers_queue_after_its_commit(
+    ops: Ops, switches: Switches | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Cause 2 of #2474 (develop e539dff8a): the record's review row moves the pull request's `changed_at`, which makes
+    the kept facts of the head stale (`hubfacts.fresh`), and nothing on GitHub changes after a record, so the sweep said
+    `assessment_pending` until the reader read the pull request by chance. With `records_decide` on, the accepted
+    record puts the pull request into the central reader's queue after the commit (`pulls.signals.RECORDED`, reason
+    `review`) and nothing more; a repetition writes no row and queues nothing, nor does a record while the comment
+    decides."""
+    monkeypatch.setattr(pull_store, "review2_model", lambda repo, base: None)
+    waiting = DirtyQueue()
+    monkeypatch.setattr(handoff, "QUEUE", waiting)
+    task, session = ops.session()
+    repo = seed(ops, task)
+    first = verdict(ops, session)
+    assert told(ops.register(first).json()) == ACCEPTED
+    queued = [Item(Key.pull(repo, 7), frozenset({"review"}))] if switches is None else []
+    assert waiting.take() == queued
+    for item in queued:
+        waiting.done(item.key)
+    assert told(ops.register(first).json()) == (*ACCEPTED[:3], True)
+    assert waiting.stats() == {"waiting": 0, "reading": 0, "dropped": 0}
+
+
+def test_the_signal_of_a_record_queues_the_pull_request_and_nothing_more(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`pulls.signals.on_recorded`, as `agent_hub.signals` delivers it: the key of the pull request with the reason
+    `review` into the dirty queue (`handoff.enqueue`), in memory, no statement; the signal is the area's subscriber."""
+    waiting = DirtyQueue()
+    monkeypatch.setattr(handoff, "QUEUE", waiting)
+    repo = UUID(str(uuid7()))
+    pull_signals.on_recorded(pull_signals.RECORDED, {"repo_id": repo, "number": 7})
+    pull_signals.on_recorded(pull_signals.RECORDED, {"repo_id": repo, "number": 7})  # coalesced into one read
+    assert waiting.take() == [Item(Key.pull(repo, 7), frozenset({"review"}))]
+    assert dict(pull_signals.SUBSCRIBERS) == {pull_signals.RECORDED: [pull_signals.on_recorded]}
 
 
 @pytest.mark.parametrize("switches", [None, IN_ADDITION], ids=["records-decide-on", "records-decide-off"])
@@ -523,6 +588,42 @@ def test_the_coordinator_scope_names_review_comments_only(ops: Ops, switches: Sw
     ops.desk.execute("UPDATE hub.core_pull SET head_sha = %s WHERE repo_id = %s", NEW, repo)
     with ops.hub.pool.connection() as connection:
         assert carry.candidates(connection, repo, 7, NEW, "dev-one") == {1: carry.Candidate(1, 901, OLD)}
+        assert scope.findings(connection, repo, 7, NEW, earlier) == ()
+
+
+def test_with_the_records_deciding_the_coordinator_reads_the_records_and_no_comment(ops: Ops) -> None:
+    """docs/platform/pull-request-records.md, "With the record deciding" (ADR-1468 and ADR-1476 with the records): a
+    clean Review 1 comment of the author on `OLD` from before the activation, then a clean Review 1 record of `OLD` and
+    a Review 2 record of `HEAD` with a merge blocker. After a push the candidates of the carry-over and of the scope
+    with `records` are the review records - the clean Review 1 record, never the comment - and the scope's findings
+    are the records with merge blockers, Review 2 included, by their clear facts; without `records` both read as
+    before."""
+    task, session = ops.session()
+    repo = seed(ops, task, head=OLD)
+    earlier = ops.hub.clock() - timedelta(hours=1)
+    ops.desk.execute(
+        "INSERT INTO hub.core_review (id, org_id, repo_id, number, comment_id, run, head_sha, result, defects, author,"
+        " at, read_at) VALUES (%s, %s, %s, 7, 901, 1, %s, 'no_defect', 0, 'dev-one', %s, %s)",
+        new_id(),
+        ops.desk.org,
+        repo,
+        OLD,
+        earlier,
+        earlier,
+    )
+    clean = verdict(ops, session, head_sha=OLD, findings=[{"class": "hint"}])
+    assert told(ops.register(clean).json()) == ACCEPTED
+    ops.desk.execute("UPDATE hub.core_pull SET head_sha = %s WHERE repo_id = %s", HEAD, repo)
+    assert told(ops.register(verdict(ops, session, run=2, models=["model-a", "model-a"])).json()) == ACCEPTED
+    ops.desk.execute("UPDATE hub.core_pull SET head_sha = %s WHERE repo_id = %s", NEW, repo)
+    kept: list[tuple[Any, ...]] = ops.desk.rows("SELECT run, id, at FROM hub.pull_record ORDER BY run")
+    (_one, first, at), (_two, second, _at) = kept
+    with ops.hub.pool.connection() as connection:
+        found = carry.candidates(connection, repo, 7, NEW, "dev-one", records=True)
+        assert found == {1: carry.Candidate(1, None, OLD, record_id=first)}
+        assert carry.candidates(connection, repo, 7, NEW, "dev-one") == {1: carry.Candidate(1, 901, OLD)}
+        assert scope.record_findings(connection, repo, 7, NEW, at) == (Found(str(second), 2, HEAD, 1),)
+        assert scope.record_findings(connection, repo, 7, HEAD, at) == ()  # a record of the head is no earlier one
         assert scope.findings(connection, repo, 7, NEW, earlier) == ()
 
 
@@ -591,6 +692,169 @@ def test_the_field_belongs_to_a_verdict_alone(ops: Ops) -> None:
     assert response.json()["error"] == "request_invalid"
 
 
+# ------------------------------------------------------------ to-dos from findings (ADR-2294 point 6, finding_classes)
+
+TODOS_OFF = Switches("dev", IN_ADDITION.on - {features.FINDING_CLASSES})
+"""Records in addition with `finding_classes` off: no finding opens a to-do."""
+todos_off = pytest.mark.parametrize("switches", [TODOS_OFF], ids=["finding-classes-off"])
+TODO_FINDING = [{"class": "task_todo"}]
+
+
+def task_todos(ops: Ops, task: str) -> list[dict[str, Any]]:
+    """The task's to-do list as the page reads it (`GET /v1/tasks/{task}/todos`)."""
+    response = ops.scene.writer.browser.get(f"/v1/tasks/{task}/todos")
+    assert response.status_code == 200, response.text
+    return list(response.json()["todos"])
+
+
+def pull_todos(ops: Ops) -> list[dict[str, Any]]:
+    """The to-dos #7 left, as the pull request's page reads them
+    (`GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/todos`)."""
+    response = ops.scene.writer.browser.get(f"/v1/orgs/{ops.desk.org}/pulls/{REPO}/7/todos")
+    assert response.status_code == 200, response.text
+    return list(response.json()["todos"])
+
+
+def left(ops: Ops, head: str = HEAD) -> int:
+    """The to-dos #7 left, as the pull request's page counts them (`store.pull_extension`, `counts.todos_left`)."""
+    with ops.hub.pool.connection() as connection:
+        found = store.pull_extension(connection, UUID(str(ops.desk.org)), REPO, 7, head=head)
+    return int(found["counts"]["todos_left"])
+
+
+def mark_done(ops: Ops, session: str, todo: str, head: str = HEAD) -> None:
+    """The session marks the to-do done by #7 at `head` (`task.todo_done`)."""
+    fields: dict[str, Any] = {"todo_id": todo, "repo": REPO, "number": 7, "head_sha": head}
+    answer = ops.register({**ops.request(session, "task.todo_done"), "task_todo": fields}).json()
+    assert answer["state"] == "accepted", answer
+
+
+def link(ops: Ops, repo: UUID, task: str, role: str) -> None:
+    """A link of `task` to #7 in `role` (`hub.core_pull_task`)."""
+    ops.desk.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, session_id, operation_id, role, source,"
+        " at) VALUES (%s, %s, %s, 7, %s, NULL, %s, %s, 'operation', now())",
+        new_id(),
+        ops.desk.org,
+        repo,
+        task,
+        new_id(),
+        role,
+    )
+
+
+@in_addition
+def test_a_registered_record_puts_its_todo_on_the_task_list_and_the_pull_page(ops: Ops) -> None:
+    """The registration of an accepted review record opens a to-do of the task responsible for the pull request for its
+    `task_todo` finding: the task's list and the pull request's page show it, with the record and the finding that
+    opened it, and the pull request counts the to-do it left. A repetition opens nothing twice."""
+    task, session = ops.session()
+    seed(ops, task)
+    body = verdict(ops, session, dedupe="one")
+    assert told(ops.register(body).json()) == ACCEPTED
+    listed = task_todos(ops, task)
+    assert [(item["origin"], item["state"], item["finding_position"], item["pull"]) for item in listed] == [
+        ("review", "open", 2, {"repo": REPO, "number": 7})
+    ]
+    assert listed[0]["record_id"] is not None
+    assert [item["id"] for item in pull_todos(ops)] == [listed[0]["id"]]
+    assert [row[3] for row in findings(ops)] == [None, UUID(listed[0]["id"]), None]
+    assert (open_todos(ops, task), left(ops)) == (1, 1)
+    # the same operation, the same verdict under a new operation ID, another record of the run and head
+    assert told(ops.register(body).json()) == (*ACCEPTED[:3], True)
+    assert told(ops.register(verdict(ops, session, dedupe="one")).json()) == DUPLICATE
+    assert told(ops.register(verdict(ops, session, dedupe="two")).json()) == refused("review_recorded")
+    assert [item["id"] for item in task_todos(ops, task)] == [listed[0]["id"]]
+    assert (open_todos(ops, task), left(ops)) == (1, 1)
+
+
+@in_addition
+def test_the_todo_goes_to_the_responsible_task_not_to_the_reviewing_one(ops: Ops) -> None:
+    """A reviewer whose task only reviewed the pull request opens the to-do in the list of the task responsible for
+    it; the reviewer's own list stays empty."""
+    author, _author_session = ops.session()
+    reviewer, session = ops.session()
+    repo = seed(ops, author)
+    link(ops, repo, reviewer, "reviewed")
+    assert told(ops.register(verdict(ops, session, findings=TODO_FINDING)).json()) == ACCEPTED
+    assert [row[1:] for row in todo_rows(ops, author)] == [("review", "open", 1, 7)]
+    assert todo_rows(ops, reviewer) == []
+    assert (open_todos(ops, author), open_todos(ops, reviewer)) == (1, 0)
+
+
+@in_addition
+def test_a_finding_opens_a_done_todo_of_the_responsible_task_again(ops: Ops) -> None:
+    """A `task_todo` finding that names a done to-do of the responsible task opens it again (`reopens`); one that is
+    not done, or of another task, is refused with `finding` before anything is written."""
+    task, session = ops.session()
+    repo = seed(ops, task)
+    assert told(ops.register(verdict(ops, session, findings=TODO_FINDING)).json()) == ACCEPTED
+    ((todo, *_rest),) = todo_rows(ops, task)
+    again = [{"class": "task_todo", "reopens": str(todo)}]
+    # still open: nothing to open again
+    assert told(ops.register(verdict(ops, session, run=2, findings=again)).json()) == refused("finding")
+    mark_done(ops, session, str(todo))
+    assert open_todos(ops, task) == 0
+    assert told(ops.register(verdict(ops, session, run=2, findings=again)).json()) == ACCEPTED
+    assert [row[:3] for row in todo_rows(ops, task)] == [(todo, "review", "open")]
+    assert open_todos(ops, task) == 1
+    assert left(ops) == 1  # a to-do opened again is no new to-do the pull request left
+    assert sorted(str(row[3]) for row in findings(ops)) == [str(todo), str(todo)]
+    # a to-do of another task is no to-do of the responsible task, whatever its state
+    _other, other_session = ops.session()
+    no_fields: dict[str, Any] = {}
+    added = ops.register({**ops.request(other_session, "task.todo_add"), "task_todo": no_fields}).json()
+    assert added["state"] == "accepted", added
+    named = [{"class": "task_todo", "reopens": str(added["todo"]["todo"]["id"])}]
+    ops.desk.execute("UPDATE hub.core_pull SET head_sha = %s WHERE repo_id = %s", NEW, repo)
+    assert told(ops.register(verdict(ops, session, head_sha=NEW, findings=named)).json()) == refused("finding")
+    assert open_todos(ops, task) == 1
+    assert len(records(ops)) == 2
+
+
+@in_addition
+def test_without_a_responsible_task_a_task_todo_finding_opens_nothing(ops: Ops) -> None:
+    """A pull request without a responsible task keeps its `task_todo` findings in the record and opens no to-do; a
+    finding that names a to-do to open again is refused with `finding`, since no task is there to hold it."""
+    task, session = ops.session()
+    repo = seed(ops, None)
+    link(ops, repo, task, "reviewed")  # a link of the reviewer that makes no task responsible
+    assert ops.desk.rows("SELECT responsible_task FROM hub.core_pull WHERE repo_id = %s", repo) == [(None,)]
+    assert told(ops.register(verdict(ops, session)).json()) == ACCEPTED
+    assert [row[3] for row in findings(ops)] == [None, None, None]
+    assert todo_rows(ops, task) == []
+    named = [{"class": "task_todo", "reopens": REOPENS}]
+    assert told(ops.register(verdict(ops, session, run=2, findings=named)).json()) == refused("finding")
+    assert len(records(ops)) == 1
+
+
+@in_addition
+def test_a_full_list_refuses_the_record_before_anything_is_written(ops: Ops) -> None:
+    """The decision refuses a record whose `task_todo` findings would pass the limit of open to-dos
+    (`open_todos_limit`) before anything is written; a record that opens nothing is stored all the same."""
+    task, session = ops.session()
+    seed(ops, task)
+    ops.desk.execute("UPDATE hub.task SET open_todos = %s WHERE id = %s", lists.MAX_OPEN_TODOS, task)
+    assert told(ops.register(verdict(ops, session)).json()) == refused("open_todos_limit")
+    assert (records(ops), findings(ops), todo_rows(ops, task)) == ([], [], [])
+    assert audited(ops) == [("operation.rejected", "open_todos_limit")]
+    assert told(ops.register(verdict(ops, session, findings=[{"class": "hint"}])).json()) == ACCEPTED
+    assert open_todos(ops, task) == lists.MAX_OPEN_TODOS
+
+
+@todos_off
+def test_with_finding_classes_off_no_finding_opens_a_todo(ops: Ops) -> None:
+    """Off, the record is stored as before the switch: its findings without their `reopens`, no to-do, nothing read
+    for them, and a named to-do refuses nothing."""
+    task, session = ops.session()
+    seed(ops, task)
+    named = [{"class": "task_todo"}, {"class": "task_todo", "reopens": REOPENS}]
+    assert told(ops.register(verdict(ops, session, findings=named)).json()) == ACCEPTED
+    assert findings(ops) == [(1, "task_todo", None, None), (2, "task_todo", None, None)]
+    assert todo_rows(ops, task) == []
+    assert open_todos(ops, task) == 0
+
+
 def _refused_enums(node: Any) -> list[list[str]]:
     """Every list of reasons of a `review_record.refused` in the schema."""
     found: list[list[str]] = []
@@ -635,7 +899,7 @@ def test_the_runner_reads_the_answers_of_the_hub(ops: Ops) -> None:
     unrecorded = parse_decision(ops.register(body).json())
     assert (unrecorded.state, unrecorded.review_record, unrecorded.record_refused) == ("accepted", False, "not_kept")
     assert set(runner_record.REFUSED_SENTENCES) == set(review_records.REASONS)
-    assert runner_record.HUB_API == API
+    assert runner_record.HUB_API <= runner_record.HUB_VISUAL < runner_record.HUB_CLASS == API
 
 
 @pytest.mark.parametrize(
@@ -677,7 +941,7 @@ def test_the_reasons_are_those_of_the_contract() -> None:
     audit = CONTRACT.parents[1] / "audit"
     accepted = json.loads((audit / "operation.accepted.json").read_text())["properties"]["review_record"]["enum"]
     rejected = json.loads((audit / "operation.rejected.json").read_text())["properties"]["review_record"]["enum"]
-    assert tuple(accepted) == (review_records.ACCEPTED, *review_records.ACCEPTING)
+    assert tuple(accepted) == (review_records.ACCEPTED, review_records.DECIDES, *review_records.ACCEPTING)
     assert tuple(rejected) == review_records.REFUSING
 
 
@@ -864,10 +1128,22 @@ def comment_facts(link: str) -> dict[str, Any]:
     return {**found, "posted": [], "pull": pull}
 
 
+def ended_detail(ops: Ops, operation: object) -> list[tuple[Any, ...]]:
+    """The `review_ended` detail of the decision's audit row of `operation` (null when the row names none)."""
+    rows: list[tuple[Any, ...]] = ops.desk.rows(
+        "SELECT detail->>'review_ended' FROM hub.audit WHERE target_kind = 'operation' AND target_id = %s"
+        " AND action = 'operation.rejected'",
+        str(operation),
+    )
+    return rows
+
+
 def test_with_records_the_hub_refuses_the_review_comment_and_the_record_replaces_it(ops: Ops) -> None:
     """The test hub's state, `records_decide` on: H3b refuses a review comment of a pull request whose review the record
-    decides with `params_invalid`, recorded like every refusal, and claims nothing; the runner names the neutral reason
-    of the code. A review comment of a pull request the record does not decide passes as before."""
+    decides with `params_invalid`, recorded like every refusal with the detail `review_ended`, and claims nothing. A
+    device that did not announce `review.ended` gets no flag (an older runner's parser refuses every field it does not
+    know), so its runner names the neutral reason of the code. A review comment of a pull request the record does not
+    decide passes as before."""
     task, session = ops.session()
     repo = seed(ops, task)
     linked(ops, task, session, repo, ENDED)
@@ -876,15 +1152,54 @@ def test_with_records_the_hub_refuses_the_review_comment_and_the_record_replaces
     assert response.status_code == 200, response.text
     assert response.json() == {"state": "rejected", "error_code": reviews.ENDED_CODE}
     assert ops.operation(str(body["operation_id"]))[:2] == ("rejected", reviews.ENDED_CODE)
+    assert ended_detail(ops, body["operation_id"]) == [("true",)]
     assert ops.desk.rows("SELECT count(*) FROM hub.review_claim WHERE wg_id = %s", ops.desk.wg) == [(0,)]
     other = ops.request(session, "github.comment", review_once=comment_facts(tag(f"{REPO}#8")))
     assert ops.register(other).json() == {"state": "accepted"}
-    # the runner names the neutral reason of the code: the code and the facts do not tell this end of the comment from
-    # the refusal of a merge signal of the wrong shape (`tests/platform/runner/operations/test_review_record.py`)
     neutral = failures.hub_reason("github.comment", "rejected", reviews.ENDED_CODE)
     assert "review.verdict" not in neutral
-    assert not hasattr(failures, "ended_review")
-    assert not hasattr(failures, "REVIEW_ENDED")
+    assert not hasattr(failures, "ended_review")  # the runner never guesses the end from the code and the facts
+
+
+def announce_ended(ops: Ops) -> None:
+    """The scene's device announces `review.ended` (a runner that reads the flag)."""
+    ops.desk.execute(
+        "UPDATE hub.device SET features = array_append(features, %s) WHERE id = %s",
+        device_features.REVIEW_ENDED,
+        ops.device.id,
+    )
+
+
+@pytest.mark.parametrize("op_type", sorted(reviews.REVIEW_TYPES))
+def test_a_device_that_announced_review_ended_gets_the_flag_also_on_a_repetition(ops: Ops, op_type: str) -> None:
+    """`records_decide` on, a device that announced `review.ended`: the refusal of H3b names `review_ended: true` for
+    `github.comment` and `web.request` alike, and a repetition of the registration answers the same from the audit row;
+    its runner then names `review.verdict` (`failures.REVIEW_ENDED`)."""
+    task, session = ops.session()
+    repo = seed(ops, task)
+    linked(ops, task, session, repo, ENDED)
+    announce_ended(ops)
+    body = ops.request(session, op_type, review_once=comment_facts(ENDED))
+    expected = {"state": "rejected", "error_code": reviews.ENDED_CODE, "review_ended": True}
+    assert ops.register(body).json() == expected
+    assert ops.register(body).json() == {**expected, "replayed": True}
+    assert ended_detail(ops, body["operation_id"]) == [("true",)]
+    assert "review.verdict" in failures.REVIEW_ENDED
+
+
+def test_a_merge_signal_of_the_wrong_shape_names_no_flag(ops: Ops) -> None:
+    """A Review 2 whose merge signal is not in the shape of the switch `finding_classes` (on in the test hub:
+    `blocks_merge` in place of `merge_blockers`, ADR-2294) is refused with the same `params_invalid` and the same kind
+    of facts, also for a pull request whose review the record decides and from a device that announced `review.ended`:
+    no flag and no detail, so the runner keeps the neutral reason."""
+    task, session = ops.session()
+    repo = seed(ops, task)
+    linked(ops, task, session, repo, ENDED)
+    announce_ended(ops)
+    wrong = {**comment_facts(ENDED), "run": "second", "blocks_merge": False}
+    body = ops.request(session, "github.comment", review_once=wrong)
+    assert ops.register(body).json() == {"state": "rejected", "error_code": reviews.OUTDATED_CODE}
+    assert ended_detail(ops, body["operation_id"]) == [(None,)]
 
 
 @in_addition

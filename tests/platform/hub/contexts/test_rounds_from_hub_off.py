@@ -1,28 +1,28 @@
-"""U-HUB-contexts (ADR-2032): with the switch `rounds_from_hub` off, the assignment of `GET /v1/device/pr-watch` is
-exactly as before: it runs the statement of before (`watch._ASSIGNED`, no column of ADR-2032), and the `pull` of an
-item names neither `ended_at` nor `served_until`, so a device's outcome round reads every pull request at GitHub as
-before; the mark of the title and text holds the base tip with the switch on and off (ADR-2032 leaves it
-alone). The switched-on assignment is tested in `test_pr_watch_pull.py` (the test hub's own state)."""
+"""U-HUB-contexts (ADR-2032): with the switches `rounds_from_hub` and `pr_outcomes_book` off, the assignment of
+`GET /v1/device/pr-watch` is exactly as before: it runs the statement of before (`watch._ASSIGNED`, no column of
+ADR-2032), and the `pull` of an item names neither `ended_at` nor `served_until` nor `covered`, so a device's outcome
+round reads every pull request at GitHub as before; the mark of the title and text holds the base tip with the switches
+on and off (ADR-2032 leaves it alone). The switched-on assignment is tested in `test_pr_watch_pull.py` (the test hub's
+own state) and `test_pr_watch_covered.py`."""
 
 from __future__ import annotations
 
 import pytest
 
 from agent_hub.contexts import watch as hub_watch
-from agent_hub.features import AUTO_FIX_CONFLICTS, FEATURES, LOCAL, ROUNDS_FROM_HUB, Switches
+from agent_hub.features import AUTO_FIX_CONFLICTS, FEATURES, LOCAL, PR_OUTCOMES_BOOK, ROUNDS_FROM_HUB, Switches
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.contexts.test_pr_watch import item, report, watched
 from tests.platform.hub.contexts.test_pr_watch_pull import BASE, HEAD, CoreOrg, bound, core_org, named
 
-pytestmark = pytest.mark.parametrize(
-    "switches", [Switches(LOCAL, frozenset(FEATURES) - {AUTO_FIX_CONFLICTS, ROUNDS_FROM_HUB})], ids=["rounds-off"]
-)
+OFF = frozenset(FEATURES) - {AUTO_FIX_CONFLICTS, ROUNDS_FROM_HUB, PR_OUTCOMES_BOOK}
+pytestmark = pytest.mark.parametrize("switches", [Switches(LOCAL, OFF)], ids=["rounds-off"])
 __all__ = ["core_org"]
 
 
 def test_switched_off_the_item_is_as_before(checkpoints: Checkpoints, core_org: CoreOrg) -> None:
     # off, the assignment runs the statement of before: `PULL_COLUMNS` alone, no column of ADR-2032; on, exactly the
-    # two `END_COLUMNS` after them and nothing else
+    # `END_COLUMNS` after them and nothing else
     assert "merged_at" not in hub_watch._ASSIGNED
     assert "GREATEST(cp.read_at" not in hub_watch._ASSIGNED
     assert hub_watch._assignment(hub_watch.PULL_COLUMNS) == hub_watch._ASSIGNED
@@ -45,4 +45,4 @@ def test_switched_off_the_item_is_as_before(checkpoints: Checkpoints, core_org: 
         "UPDATE hub.core_pull SET state = 'merged', merged_at = read_at WHERE repo_id = %s", repo_id
     )
     (entry,) = watched(checkpoints)["items"]
-    assert (entry["pull"]["state"], "ended_at" in entry["pull"]) == ("merged", False)
+    assert (entry["pull"]["state"], "ended_at" in entry["pull"], "covered" in entry["pull"]) == ("merged", False, False)

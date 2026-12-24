@@ -34,6 +34,8 @@
   metric samples.
 - `run_vm_lifetime` (ADR-1849): the hard lifetime of a test or CI VM from its allocation and its windows for the output
   and the deletion (`agent_hub.sessions.run_lifetime.policy`); null while the switch `run_vm_lifetime` is off.
+- `test_run_files` (ADR-2488): the limits of the result files of a test run and how long they are kept
+  (`agent_hub.sessions.run_files.policy`); null while the switch `test_run_files` is off.
 
 - `review2_models` (ADR-1882): the hub's decision of the Review 2 model of every base of the approval policy that names
   a preferred one (`agent_hub.sessions.review2`), which the device's gates take instead of deciding it.
@@ -93,7 +95,12 @@
     nor one whose own session failed `context_overflow` (`context_refused {object_id, reason: "context_overflow"}`,
     ADR-064 section 1a, `start_failures.overflowed`); the task's sessions that failed so are named in
     `overflowed_sessions` whatever is offered or refused (`start_failures.overflowed_sessions`), and the runner
-    restores none of their checkpoints, cached ones included.
+    restores none of their checkpoints, cached ones included;
+  - `pull_repos`, only when there is one, in every state: the repositories (lower-case `owner/name`) in which the task
+    has an open pull request the hub knows (`agent_hub.sessions.pull_repos`: the open pull requests of the core
+    repositories whose responsible task it is, read in one statement driven from the open pull requests), which the
+    runner hands to every start and resume of the session, so a session on a new VM is not told to open a pull request
+    its task has (`agent_guest.draftpr`); runner raise `PR-2444`.
 - per session, only when set: the chosen VM of its task (`vm_id_pref`, ADR-075 section 6, while it is a live VM of the
   workgroup on this device and a platform operator's choice, `agent_hub.scheduler.load.task_pin`, rule E-78; a
   subagent has none) and `task_closed: true` while its task is closed (the runner deletes
@@ -174,14 +181,25 @@ from agent_hub.contexts import start_failures
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.arrays import uuid_array
 from agent_hub.device import decisions, runner_version
-from agent_hub.device.features import SUBAGENT_RETRY, announced
+from agent_hub.device import row as device_row
+from agent_hub.device.features import SUBAGENT_RETRY
 from agent_hub.device.state import Section, StateRequest
 from agent_hub.features import WARM_VM_POOL
 from agent_hub.models import access
 from agent_hub.operations import remote
 from agent_hub.placement import density
 from agent_hub.scheduler import load
-from agent_hub.sessions import controls, prompts, question_rule, review2, run_lifetime, test_rule, work_cap
+from agent_hub.sessions import (
+    controls,
+    prompts,
+    pull_repos,
+    question_rule,
+    review2,
+    run_files,
+    run_lifetime,
+    test_rule,
+    work_cap,
+)
 from agent_hub.sessions.derive import STOPPING, ran_no_agent_sql
 
 LOGS_READ_OUTCOME = "ok"
@@ -241,6 +259,8 @@ class _Mains:
 
 def _mains(request: StateRequest, rows: list[tuple[Any, ...]]) -> _Mains:
     mains = [(str(row[0]), str(row[1])) for row in rows if row[6] == 0]
+    if not mains:  # no main session: every read below is of an empty list (ADR-1191, V1)
+        return _Mains(kept=set(), resumed={}, overflowed={}, offers={})
     resumed = request.connection.execute(
         RESUME_FROM_SQL,
         (uuid_array(session for session, _task in mains), uuid_array(task for _session, task in mains)),
@@ -259,9 +279,10 @@ def _mains(request: StateRequest, rows: list[tuple[Any, ...]]) -> _Mains:
 
 def _interrupts(request: StateRequest, sessions: list[dict[str, Any]]) -> None:
     """`interrupt_at` of each session with an interrupt that has not taken effect (module docstring)."""
-    found = controls.pending_interrupts(
-        request.connection, [item["session_id"] for item in sessions if item["state"] in controls.INTERRUPTIBLE]
-    )
+    interruptible = [item["session_id"] for item in sessions if item["state"] in controls.INTERRUPTIBLE]
+    if not interruptible:  # no session that can take an interrupt: nothing to read
+        return
+    found = controls.pending_interrupts(request.connection, interruptible)
     for item in sessions:
         if item["session_id"] in found:
             item["interrupt_at"] = format_time(found[item["session_id"]])
@@ -288,7 +309,12 @@ def _orders(request: StateRequest, sessions: list[dict[str, Any]]) -> None:
 def _placed(request: StateRequest, sessions: list[dict[str, Any]], below: bool) -> None:
     """`parent_elsewhere` and `child_prompts` of each child whose parent runs on another device (module docstring);
     no `child_prompts` while they are withheld (`agent_hub.device.runner_version.withheld`)."""
-    found = remote.placed(request.connection, [item["session_id"] for item in sessions if item["depth"] > 0])
+    children = [item["session_id"] for item in sessions if item["depth"] > 0]
+    if not children:  # no child here: every read below is of an empty list (ADR-1191, V1)
+        return
+    found = remote.placed(request.connection, children)
+    if not found:  # no child whose parent runs elsewhere
+        return
     running = remote.with_jobs(request.connection, list(found))
     chains = _chains(request, list(found))
     for item in sessions:
@@ -308,7 +334,7 @@ def _chains(request: StateRequest, children: list[str]) -> dict[str, str]:
     """`retry_of` of each child placed here that is the hub's next attempt of a refused child
     (`agent_hub.sessions.child_retry`): the first child of the chain, whose ID the parent's instructions name; only to
     a device that announced `subagent.retry` (an older runner refuses the field)."""
-    if not children or not announced(request.connection, request.device_id, SUBAGENT_RETRY):
+    if not children or not request.announced(SUBAGENT_RETRY):
         return {}
     rows = request.connection.execute(
         "SELECT id::text, retry_of::text FROM hub.session WHERE id = ANY(%s::uuid[]) AND retry_of IS NOT NULL",
@@ -398,50 +424,79 @@ def _entry(request: StateRequest, row: tuple[Any, ...], mains: _Mains) -> dict[s
     return item
 
 
+LIVE_SQL = "SELECT s.id FROM hub.session s WHERE s.device_id = %s AND s.state NOT IN ('stopped', 'failed')"
+"""The device's sessions that have not ended (`provide`, first read), by the partial index `session_device_open`."""
+SESSIONS_SQL = (
+    "SELECT s.id, s.task_id, s.org_id, s.wg_id, s.state, s.parent_session_id, s.depth, s.owner_id,"
+    " COALESCE(u.model_access, 'auto'),"
+    f" COALESCE(s.requested_model, {SETTING_MODEL}, t.model_id, {PARENT_MODEL}, u.model_id),"
+    " (SELECT v.id FROM hub.vm v WHERE v.id = t.placement_vm_id AND v.device_id = s.device_id"
+    " AND v.wg_id = s.wg_id AND v.state <> 'deleted' AND s.depth = 0), s.github_identity, t.github_identity,"
+    " t.state = 'closed', COALESCE(u.fallback_own_to_dfx, false), COALESCE(u.fallback_operator_to_platform, true),"
+    " t.model_consent, s.restore_object, COALESCE(p.vm_per_task, false),"
+    f" {access.REQUIRED_MODEL},"
+    f" CASE {BINDING_OF} END, CASE {BINDING_MODEL_OF} END,"
+    " EXISTS (SELECT 1 FROM hub.log_query q WHERE q.task_id = s.task_id AND (q.outcome IS NULL OR q.outcome = %s)),"
+    " COALESCE(sc.agent_program, (SELECT c.agent_program FROM hub.task_combination c WHERE c.task_id = s.task_id)),"
+    " COALESCE(sc.provider_family,"
+    " (SELECT c.provider_family FROM hub.task_combination c WHERE c.task_id = s.task_id)),"
+    " COALESCE(sc.model_id, t.model_id),"
+    " (SELECT w.session_vm_cpus FROM hub.wg w WHERE w.id = s.wg_id),"
+    f" (SELECT {vm_size.class_sql('dv')} FROM hub.device dv WHERE dv.id = s.device_id)"
+    " FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
+    " LEFT JOIN hub.user_settings u ON u.user_id = s.owner_id"
+    " LEFT JOIN hub.wg_vm_policy p ON p.wg_id = s.wg_id"
+    " LEFT JOIN hub.session_combination sc ON sc.session_id = s.id"
+    " LEFT JOIN hub.session f ON f.id = s.failover_of"
+    " LEFT JOIN hub.session ps ON ps.id = s.parent_session_id AND ps.device_id IS DISTINCT FROM s.device_id"
+    f" AND (t.model_id IS NULL OR t.model_by_role) AND s.requested_model IS NULL AND {SETTING_MODEL} IS NULL"
+    " LEFT JOIN hub.session pf ON pf.id = ps.failover_of"
+    " WHERE s.id = ANY(%s::uuid[]) AND s.device_id = %s AND s.state NOT IN ('stopped', 'failed')"
+    " ORDER BY s.created_at, s.id"
+)
+"""The rows of the device's sessions (`provide`, second read), by the IDs of `LIVE_SQL` (ADR-1191, V1).
+
+Read in one statement over the device's sessions, the planner judged the device's live sessions by its whole history (a
+device that ran 300,000 sessions with one running: about 4,000 rows estimated), and this statement's per-row subqueries
+made that estimate cost enough for a parallel plan and its compilation (JIT), which took 90 to 150 ms for one row. By
+the IDs it knows how many rows it reads. Both reads run in the request's one repeatable-read snapshot
+(`agent_hub.device.routes`), and the second keeps every condition of the first, so the rows are the same."""
+
+
+def _pull_repos(request: StateRequest, mains: list[dict[str, Any]]) -> None:
+    """`pull_repos` of every main session whose task has an open pull request (module docstring): one statement over
+    the open pull requests of the sessions' organizations, whatever the number of sessions (`pull_repos.of_tasks`)."""
+    found = pull_repos.of_tasks(
+        request.connection, {item["org_id"] for item in mains}, {item["task_id"] for item in mains}
+    )
+    for item in mains:
+        repos = found.get(item["task_id"])
+        if repos:
+            item["pull_repos"] = repos  # the guest of a new VM knows the task's open pull requests
+
+
 def provide(request: StateRequest) -> Mapping[str, Any]:
     """The five fields for the device of `request` (module docstring)."""
-    rows = request.connection.execute(
-        "SELECT s.id, s.task_id, s.org_id, s.wg_id, s.state, s.parent_session_id, s.depth, s.owner_id,"
-        " COALESCE(u.model_access, 'auto'),"
-        f" COALESCE(s.requested_model, {SETTING_MODEL}, t.model_id, {PARENT_MODEL}, u.model_id),"
-        " (SELECT v.id FROM hub.vm v WHERE v.id = t.placement_vm_id AND v.device_id = s.device_id"
-        " AND v.wg_id = s.wg_id AND v.state <> 'deleted' AND s.depth = 0), s.github_identity, t.github_identity,"
-        " t.state = 'closed', COALESCE(u.fallback_own_to_dfx, false), COALESCE(u.fallback_operator_to_platform, true),"
-        " t.model_consent, s.restore_object, COALESCE(p.vm_per_task, false),"
-        f" {access.REQUIRED_MODEL},"
-        f" CASE {BINDING_OF} END, CASE {BINDING_MODEL_OF} END,"
-        " EXISTS (SELECT 1 FROM hub.log_query q WHERE q.task_id = s.task_id AND (q.outcome IS NULL OR q.outcome = %s)),"
-        " COALESCE(sc.agent_program, (SELECT c.agent_program FROM hub.task_combination c WHERE c.task_id = s.task_id)),"
-        " COALESCE(sc.provider_family,"
-        " (SELECT c.provider_family FROM hub.task_combination c WHERE c.task_id = s.task_id)),"
-        " COALESCE(sc.model_id, t.model_id),"
-        " (SELECT w.session_vm_cpus FROM hub.wg w WHERE w.id = s.wg_id),"
-        f" (SELECT {vm_size.class_sql('dv')} FROM hub.device dv WHERE dv.id = s.device_id)"
-        " FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
-        " LEFT JOIN hub.user_settings u ON u.user_id = s.owner_id"
-        " LEFT JOIN hub.wg_vm_policy p ON p.wg_id = s.wg_id"
-        " LEFT JOIN hub.session_combination sc ON sc.session_id = s.id"
-        " LEFT JOIN hub.session f ON f.id = s.failover_of"
-        " LEFT JOIN hub.session ps ON ps.id = s.parent_session_id AND ps.device_id IS DISTINCT FROM s.device_id"
-        f" AND (t.model_id IS NULL OR t.model_by_role) AND s.requested_model IS NULL AND {SETTING_MODEL} IS NULL"
-        " LEFT JOIN hub.session pf ON pf.id = ps.failover_of"
-        " WHERE s.device_id = %s AND s.state NOT IN ('stopped', 'failed')"
-        " ORDER BY s.created_at, s.id",
-        (LOGS_READ_OUTCOME, request.device_id),
-    ).fetchall()
+    live = [row[0] for row in request.connection.execute(LIVE_SQL, (request.device_id,)).fetchall()]
+    rows = (
+        request.connection.execute(SESSIONS_SQL, (LOGS_READ_OUTCOME, live, request.device_id)).fetchall()
+        if live
+        else []
+    )
     listed = [row for row in rows if request.view.reads_wg(row[3])]
     mains_read = _mains(request, listed)
     sessions = [_entry(request, row, mains_read) for row in listed]
-    below = runner_version.device_below(request.connection, request.device_id)
+    below = request.runner_below()
     _placed(request, sessions, below)
-    _interrupts(request, sessions)
-    _orders(request, sessions)
+    if sessions:  # without a session every read of these is of an empty list (ADR-1191, V1)
+        _interrupts(request, sessions)
+        _orders(request, sessions)
     # ADR-820 (WP-00): the fields later work packages register per session (`<area>/session_decisions.py:FIELDS`)
     decisions.session_fields(request, sessions)
     mains = [item for item in sessions if item["depth"] == 0]
-    held = _moves(request, mains)
+    held = _moves(request, mains) if mains else set()
     # only the main sessions and prompts of each task from its newest start of the routing on (ADR-1191, KONZEPT E-87)
-    routed = prompts.routing_of(request.connection, [item["session_id"] for item in mains])
+    routed = prompts.routing_of(request.connection, [item["session_id"] for item in mains]) if mains else {}
     pending: list[dict[str, Any]] = []
     delivered: dict[str, list[str]] = {}
     for item in mains:
@@ -459,27 +514,26 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
             }
             for p in found.pending
         )
+    _pull_repos(request, mains)
     ids = [item["event_id"] for item in pending]
-    agent, withdrawn = prompts.via_agent(request.connection, ids), prompts.withdrawing(request.connection, ids)
-    # the requesting device's row exists: the signature gate admitted it
-    device_class = cast(
-        tuple[str | None, Any],
-        request.connection.execute(
-            f"SELECT {vm_size.class_sql('d')}, d.capacity FROM hub.device d WHERE d.id = %s", (request.device_id,)
-        ).fetchone(),
-    )
+    # without a pending prompt neither read can find one (ADR-1191, V1: two statements on an empty list per request)
+    agent: set[str] = prompts.via_agent(request.connection, ids) if ids else set()
+    withdrawn: set[str] = prompts.withdrawing(request.connection, ids) if ids else set()
+    # the requesting device's row exists: the signature gate admitted it; its class (`vm_size.class_sql`, the stored
+    # `vm_class`) and capacity from the row the device state keeps (`agent_hub.device.row`)
+    device = cast(device_row.DeviceRow, request.device())
     # ADR-1872: the hub's order of the device's running session VMs for new sessions, in one statement, only while the
     # device has a session of the hub (no session, no placement)
-    order = density.section(request.connection, request.device_id, request.now, device_class[1]) if sessions else {}
+    order = density.section(request.connection, request.device_id, request.now, device.capacity) if sessions else {}
     # ADR-1882 amendments of 2026-12-23: the tasks of the device whose Review 2 fell back to the base's model, and those
     # that cannot start the preferred model at all - one statement for both, only while the device has a session
     fell_back, task_models = (
         review2.fallbacks_and_task_models(request.connection, [row[1] for row in listed]) if listed else ({}, {})
     )
     return {
-        "vm_class": device_class[0],
+        "vm_class": device.vm_class,
         # rule E-84 point 2 (owner decision of 2026-12-15): the size of a VM request that names none
-        "default_cpus": vm_size.default_cpus(device_class[0]),
+        "default_cpus": vm_size.default_cpus(device.vm_class),
         density.FIELD: order,
         # ADR-1594: the tests the runner sends to a test VM of `test.run` (null while `tests_in_run_vm` is off)
         "test_rule": test_rule.rule(request.config.features),
@@ -491,8 +545,11 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         "work_max_cpus": work_cap.work_max_cpus(request.config.features),
         "work_cap_scopes": work_cap.work_cap_scopes(request.config.features),
         "report_vm_purpose": work_cap.REPORT_VM_PURPOSE,
+        "report_vm_assignment": work_cap.REPORT_VM_ASSIGNMENT,
         # ADR-1849: the hard lifetime of a test or CI VM (null while `run_vm_lifetime` is off)
         "run_vm_lifetime": run_lifetime.policy(request.config.features),
+        # ADR-2488: the result files of a test run (null while `test_run_files` is off)
+        "test_run_files": run_files.policy(request.config.features),
         # ADR-1882: the hub's Review 2 model of every base with a preferred one, for the device's gates
         review2.FIELD: review2.models(),
         review2.FALLBACKS: fell_back,
@@ -519,7 +576,9 @@ SECTION = Section(
         "work_max_cpus",
         "work_cap_scopes",
         "report_vm_purpose",
+        "report_vm_assignment",
         "run_vm_lifetime",
+        "test_run_files",
         review2.FIELD,
         review2.FALLBACKS,
         review2.TASK_MODELS,

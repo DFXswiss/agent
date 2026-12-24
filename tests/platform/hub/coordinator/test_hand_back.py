@@ -35,6 +35,7 @@ from agent_hub.supervision.facts import HEAD_ROLES
 from tests.platform.hub.contexts.test_core_pull_task import CoreOrg, core_org
 from tests.platform.hub.contexts.test_pr_involvement import OTHER, REPO, TAG, ask, done, involve
 from tests.platform.hub.coordinator.test_coordinator import (
+    _another,
     _driver,
     _ended,
     _jobs,
@@ -210,6 +211,8 @@ NEVER: dict[str, str] = {
     "turn_open": "a wait while the session's turn runs",
     "no_change_yet": "a head without change waits for the session's own push (ADR-1417 addendum of #2149)",
     "merge_unknown": "a wait of a pull request the machine drives for GitHub's merge state (addendum of 2026-12-23)",
+    "review_running": "a wait of a pull request the machine drives for a review that runs already (test (a))",
+    **dict.fromkeys(machine.NAMED, "a wait of a pull request the hub leads (addendum of 2026-12-24)"),
     "undelivered": "the reason of a job's own audit row",
     "session_ended": "the reason of a job's own audit row",
 }
@@ -280,7 +283,8 @@ def test_one_hand_back_per_pull_request_the_machine_gives_no_job_for(
     _sweep(ops, now + LATER)
     [job] = _hand_backs(ops)
     assert f"({reason}: {texts.HAND_BACK_REASON[reason]})" in job["text"]
-    assert texts.HAND_BACK_STEPS[1] in job["text"]
+    # every switch on, so the hub keeps pull requests outside the core: step 2 of that state (#2434)
+    assert texts.HAND_BACK_STEP_OUTSIDE in job["text"]
     kept = _driver(ops, task)[store.OTHERS][KEY]
     assert (kept["step"], kept["order"]["kind"], kept["order"]["reason"]) == ("handed_back", "hand_back", reason)
     assert role in [entry[1] for entry in kept["order"]["involved"]]
@@ -340,7 +344,9 @@ def test_a_pull_request_the_machine_drives_is_not_handed_back(ops: Ops, core_org
 def test_a_head_without_change_waits_and_is_never_handed_back(ops: Ops, core_org: CoreOrg) -> None:
     """Round 4 of #2144 (the orchestrator's order on #2149): the task opened a read pull request whose head adds nothing
     to its base, so the machine waits in `observe` with `no_change_yet`; that wait is no outcome without a job: no
-    hand-back, and the guard and the supervision leave the task to the mode."""
+    hand-back. No job continues the session, so its turn rules, the guard and the supervision are those of a task
+    without the mode (Review 1 of #2620: a session that stopped before its first push stood still for good), until the
+    first push with a change."""
     core_org(ops.scene.org)
     task, session = _on(ops)
     assert ops.desk.prompt(ops.scene.writer, task).status_code == 200
@@ -358,8 +364,30 @@ def test_a_head_without_change_waits_and_is_never_handed_back(ops: Ops, core_org
     state = _driver(ops, task)
     assert (state["step"], state["wait_reason"], store.OTHERS in state) == ("observe", "no_change_yet", False)
     assert not _handed_back(ops, task, repo)
-    assert _guard(ops, repo, now + LATER) == openpulls.Step("left", why="working")
+    assert _turns(ops, task) is None
+    assert _supervised(ops, task, now + LATER) == [(NUMBER, True)]
+    assert _guard(ops, repo, now + LATER).kind == "notice"
+    assert [item["session_id"] for item in _pull_notices(ops)] == [session]
+    ops.desk.execute("UPDATE hub.core_pull SET changed_files = 1 WHERE repo_id = %s", repo)  # a head with a change
+    assert _turns(ops, task) == turns.of("coordinator")
     assert _supervised(ops, task, now + LATER) == []
+    assert _pull_notices(ops) == []
+    assert _guard(ops, repo, now + LATER + timedelta(hours=2)) == openpulls.Step("left", why="working")
+
+
+def test_a_pull_request_with_a_change_keeps_the_mode_s_turn_rules_beside_an_empty_one(
+    ops: Ops, core_org: CoreOrg
+) -> None:
+    """The machine's next job for the pull request with a change continues the task, whatever another one holds."""
+    core_org(ops.scene.org)
+    task, session = _on(ops)
+    repo = _repo(ops)
+    _take_part(ops, task, session, "created", PULL)
+    _read(ops, repo)
+    ops.desk.execute("UPDATE hub.core_pull SET changed_files = 0 WHERE repo_id = %s", repo)
+    assert _turns(ops, task) is None
+    _another(ops, task, repo, NUMBER + 1, "e" * 40)
+    assert _turns(ops, task) == turns.of("coordinator")
 
 
 def test_an_undelivered_hand_back_becomes_overdue_once_and_is_told_again(ops: Ops, core_org: CoreOrg) -> None:
@@ -925,3 +953,30 @@ def test_the_hand_back_text_names_the_pull_request_as_far_as_the_hub_can() -> No
         *texts.HAND_BACK_STEPS[1:],
         texts.HAND_BACK_END,
     ]
+
+
+@pytest.mark.parametrize("outside", [False, True])
+def test_the_hand_back_asks_for_the_records_only_while_the_hub_keeps_pull_requests_outside(outside: bool) -> None:
+    """While `agent_hub.records.outside.on` holds, the process step asks for no review comment, Ready or merge outside
+    the core repositories (`texts.HAND_BACK_STEP_OUTSIDE`, #2434) and the step of the records follows it
+    (`texts.HAND_BACK_OUTSIDE`: `not_core` stays a comment, `stale_head` at most twice in all, the merge a person's);
+    with the switch off its text is that of before, word for word."""
+    order = machine.Order(
+        id=UUID(int=8),
+        kind=machine.HAND_BACK,
+        head="",
+        at=datetime(2026, 12, 24, 12, 0, tzinfo=UTC),
+        reason="not_tied",
+        involved=(("0193002d-0000-7000-8000-000000000043", "created"),),
+    )
+    lines = texts.text(order, None, None, outside=outside).splitlines()
+    before = texts.text(order, None, None).splitlines()
+    if not outside:
+        assert lines == before
+        return
+    assert lines[:2] == before[:2]
+    assert lines[2:4] == [texts.HAND_BACK_STEP_OUTSIDE, texts.HAND_BACK_OUTSIDE]
+    assert lines[4:] == before[3:]
+    assert "step 2a holds instead, without a review comment, Ready or merge of yours" in lines[2]
+    for said in ("review_record not_core", "at most twice in all", "github.merge is refused there"):
+        assert said in lines[3], said

@@ -1,5 +1,6 @@
 """U-HUB-records on PostgreSQL (docs/platform/pull-request-records.md, "What a review does with the list"; ADR-2294):
-`agent_hub.records.review.store_review` in both states of the switch `finding_classes` - on, a `task_todo` finding
+`agent_hub.records.review.store_review` in both states of the switch `finding_classes` (with `task_todos` on) - on, a
+`task_todo` finding
 opens a to-do of the task responsible for the pull request (`hub.core_pull.responsible_task`, kept by the database from
 `hub.core_pull_task`) and a finding that names a done to-do opens it again; off, no to-do is opened and nothing is read
 first; a merge blocker without its harm is refused in both states, through the storage functions.
@@ -14,15 +15,18 @@ from uuid import UUID
 import psycopg
 import pytest
 
-from agent_hub.features import FINDING_CLASSES, Switches
+from agent_hub.features import FINDING_CLASSES, TASK_TODOS, Switches
 from agent_hub.records import review as records_review
 from agent_hub.records import store
 from agent_hub.records.store import Finding
 from tests.platform.hub.conftest import uuid7
 from tests.platform.hub.records.test_store import NOW, NUMBER, Scene, counts, make_scene, raises, review, rows
 
-ON = Switches("dev", frozenset({FINDING_CLASSES}))
-OFF = Switches("dev")
+ON = Switches("dev", frozenset({FINDING_CLASSES, TASK_TODOS}))
+"""Findings open to-dos only while both switches are on (`records_review.classes`, ADR-2294 point 6)."""
+OFF = Switches("dev", frozenset({TASK_TODOS}))
+PULLS = 3000
+"""The pull requests of the plan's table, the order of a large core repository."""
 
 
 @pytest.fixture
@@ -166,8 +170,21 @@ def test_a_merge_blocker_without_its_harm_is_refused_in_both_states(
 
 
 def test_the_read_of_the_responsible_task_is_one_probe_of_the_key(
-    writer: psycopg.Connection[Any], scene: Scene
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], scene: Scene
 ) -> None:
+    """At the volume of a core repository: `PULLS` pull requests of the organization in the one repository, so its other
+    indexes that begin with the organization or the repository match many rows. On an almost empty table every index
+    costs the same and the plan says nothing."""
+    writer.execute(
+        "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
+        " created_at, updated_at, merged_at, class, counted, merge_ready, release, read_at, written_by)"
+        " SELECT gen_random_uuid(), %s, %s, %s + n, 'Invented change ' || n, 'dev-one', false,"
+        " CASE WHEN n %% 20 = 0 THEN 'open' ELSE 'merged' END, 'develop', 'feature/' || n, lpad(to_hex(n), 40, '0'),"
+        " %s, %s, CASE WHEN n %% 20 = 0 THEN NULL ELSE %s::timestamptz END, 'waiting', true, false, false, %s,"
+        " 'reconcile' FROM generate_series(1, %s) AS n",
+        (scene.org, scene.repo, NUMBER, NOW, NOW, NOW, NOW, PULLS),
+    )
+    owner.execute("ANALYZE hub.core_pull")
     plan = "\n".join(
         str(row[0])
         for row in writer.execute("EXPLAIN " + records_review.RESPONSIBLE, (scene.repo, NUMBER, scene.org)).fetchall()

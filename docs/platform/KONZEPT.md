@@ -1047,6 +1047,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Nachtrag (Auftrag des Owners vom 2026-12-21, Task „Coordinator mode end to end“):** „Turn the mode on for every task by default“ – für die Arbeitsweise `coordinator`.
   Das ändert den Satz „auch nicht über eine Voreinstellung“ für genau diese eine Arbeitsweise: Solange der Schalter `coordinator_default` an ist (`src/agent_hub/features.json`), ist `coordinator` im Feld „Arbeitsweisen“ einer neuen Aufgabe vorausgewählt, und `task create` des Agentenwerkzeugs nennt sie, ausser mit `--no-coordinator`.
   Gewählt bleibt sie von der Person, die die Aufgabe anlegt: Sie sieht die Vorauswahl und kann sie abwählen, und der Hub schaltet nur ein, was diese Person schickt; von selbst aktiv wird weiterhin keine Arbeitsweise ([ADR-1417](adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md), Nachtrag „The chosen default“; [ADR-098](adr/098-working-modes.md) §§2-3).
+- **Nachtrag (Auftrag des Owners vom 2026-12-24):** Der Hub führt jeden Pull Request selbst vom Veröffentlichen bis zum Merge; keine Person und kein Orchestrator fragt nach einem Schritt.
+  Das ändert den Satz „von selbst aktiv wird weiterhin keine Arbeitsweise“ für genau die Arbeitsweise `coordinator`: Solange der Schalter `hub_leads_pulls` an ist (`src/agent_hub/features.json`), schaltet der Hub sie für die verantwortliche Aufgabe jedes offenen Pull Requests eines Kern-Repositorys ein.
+  Eine Person schaltet sie wie jede Arbeitsweise aus, und dann bleibt sie aus ([ADR-1417](adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md), Nachtrag „The hub leads every pull request“; [ADR-098](adr/098-working-modes.md) §§2-3).
 
 <a id="e-33"></a>
 
@@ -2198,6 +2201,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   der Kommentar `/agent-ci run <Head-SHA>` einer Person mit Schreibrecht); ein neuer Commit bricht die CI des älteren
   sofort ab.
   Ausnahme seit 2026-12-21 (ADR-1929, unten): auf dem Head des Release-Pull-Requests `staging` → `main` startet der CI-Controller die aufwendigen Plattform-Prüfungen selbst.
+  Für `DFXswiss/agent` gilt diese Ausnahme seit 2026-12-24 nicht (ADR-2559, unten).
   Der Halt bis zum Review-1-Kommentar gilt auf der Plattform nur noch für die aufwendigen Prüfungen (durch
   ADR-902 ersetzt).
   Das
@@ -2220,6 +2224,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Aufwendige Prüfungen starten weiter nur von Hand, und ein neuer Commit bricht alles des älteren
   sofort ab.
   Die eine Ausnahme für die Plattform-Prüfungen ist seit 2026-12-21 der Head des Release-Pull-Requests `staging` → `main` (ADR-1929, unten).
+  Für `DFXswiss/agent` gilt sie nicht (ADR-2559, unten).
   Ausgenommen sind nur die vom Bot eröffneten Release-Pull-Requests.
   Zwei Grenzen: Erstens wirken eigene
   Änderungen eines Pull Requests an Workflow-Dateien schon vor dem Review 1 (ein neuer oder geänderter Workflow mit
@@ -2273,6 +2278,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Vor jedem Merge von `staging` → `main` sind auf genau seinem Head jede aufwendige Suite (von
   Hand gestartet), ein Release-Review und das Cloudflare-Security-Review bestanden.
   Die aufwendigen Plattform-Prüfungen des CI-Controllers startet dort seit 2026-12-21 der Controller selbst (ADR-1929, unten).
+  Geändert seit 2026-12-24 für `DFXswiss/agent` (ADR-2559, unten): statt eines Laufs auf genau diesem Head zählen frische Ergebnisse der aufwendigen Tests.
   Keine Regel dieses Abschnitts wird
   dadurch aufgehoben oder abgeschwächt.
 - **Seit 2026-12-15 [ADR-1065](adr/1065-a38-test-and-review-protocol.md)** (Entscheid des Owners, wörtlich: „ja, entfernen, auch für docs“, auf die Frage, ob das Release-Gate aus `DFXswiss/packages` und auch aus `DFXswiss/docs` entfernt wird):
@@ -2282,14 +2288,27 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   In `DFXswiss/agent` startet das Release-Gate jede aufwendige Suite auf dem neuesten Head von `staging` selbst, einmal pro Head, auf GitHub Actions.
   Seit 2026-12-17 (Abschnitt 9) führt der Push nach `staging` die aufwendigen Suiten als aufgerufene Workflows eines Laufs von `release suites` aus, dessen Jobs in den Checks des Release-Pull-Requests stehen; der Start durch das Release-Gate bleibt der Rückfall.
   Der Pflichtlauf des Release-Pull-Requests endet grün, und den Merge nach `main` hält allein der Status `release gate`.
+  Überholt seit 2026-12-24 (ADR-2559, unten): `release suites` ist entfernt, und nichts startet eine aufwendige Suite selbst.
 - **Seit 2026-12-17 [ADR-1478](adr/1478-coordinator-light-checks-on-push.md)** (Entscheid des Owners, wörtlich: „macht das alles sinn? falls ja dann go“):
   ADR-902 ist eng gelockert: eine Aufgabe in der Arbeitsweise `coordinator` startet die leichten Prüfungen ihres eigenen Branches (nie eines Forks) beim Push mit `github.workflow_dispatch`, parallel zu Review 1 und ohne das Label `ci`, solange der Schalter `coordinator_light_on_push` an ist.
   Jeder anderen Aufgabe verweigert der Hub diesen Start (`light_not_coordinated`).
   Die ganze Testsuite und die aufwendigen Prüfungen laufen weiter erst nach dem mängelfreien Review 1, und der CI-Controller hält seine Prüfungen weiter bis dahin an.
+- **Since 2026-12-24 [ADR-1478](adr/1478-coordinator-light-checks-on-push.md) (amendment of 2026-12-24)**: the exception of the point above no longer applies.
+  The light checks of a task in the working mode `coordinator` start only after a Review 1 without a defect, like those of every other task.
+  The code of the start on push runs only while the switch `coordinator_light_on_push` is on.
 - **Seit 2026-12-21 [ADR-1929](adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md)** (Entscheid des Owners vom 2026-12-21, wörtlich aus dem Auftrag: „the CI controller starts ALL heavy checks of the base's `.agent/ci.json` on that head by itself“ und „implement in the controller with tests“):
   Der CI-Controller startet auf dem Head des Release-Pull-Requests `staging` → `main` einer Release-Regel `staging>main` jede aufwendige Prüfung der Basis selbst, einmal pro Head, wie ein Kommentar `/agent-ci run <Head-SHA>`; ein neuer Head ersetzt sie, ein Entwurf ohne das Label `ci` startet keine.
   Die Sätze oben, dass aufwendige Prüfungen der Plattform nur von Hand starten, gelten für jeden anderen Head weiter: `develop` → `staging`, Feature-Pull-Requests, Forks; der Befehl `/agent-ci run` bleibt unverändert, und die GitHub-Workflows von `DFXswiss/agent` behalten ADR-863 und ADR-1065 Abschnitt 11.
   Die Startregel liegt auf Anordnung des Owners im CI-Controller, der heute auf einem Runner-Gerät läuft: eine enge Ausnahme von [E-76](#e-76), die als Teil von EE-02 mit dem Arbeitspaket WP-20 an den Hub wandert.
+  Seit 2026-12-24 nennt der Eintrag von `DFXswiss/agent` diese Release-Regel nie (ADR-2559).
+- **Seit 2026-12-24 [ADR-2559](adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)** (Konzept des Owners vom selben Tag):
+  In `DFXswiss/agent` laufen die aufwendigen Suiten nur auf Anordnung einer Person, auf einem Commit von `develop` (`heavy-results.yml`), und ihre Ergebnisse stehen in `docs/platform/test-results.csv`.
+  Beide Release-Pull-Requests brauchen dort jeden aufwendigen Test als bestanden, mit einem Lauf, der zum Zeitpunkt der Prüfung weniger als 72 Stunden alt ist; ein aufwendiger Lauf auf dem Release-Head entfällt.
+  Für `develop` → `staging` startet eine Person die Prüfung von Hand (Status `heavy results check`); für `staging` → `main` macht sie das Release-Gate selbst.
+  Die Grenze gilt genau, ohne Reserve; ein grüner Status endet mit der ersten Prüfung nach Ablauf der 72 Stunden und kann sie in einer Lücke des Zeitplans von GitHub überdauern (ADR-2559 Punkt 14).
+  Ergebnisse dürfen auch einzeln nachgereicht werden, nur aus echten Läufen.
+  Ohne Anordnung läuft nichts, und nach 72 Stunden ist der Release gesperrt; das ist so gewollt.
+  Release-Review und Cloudflare-Security-Review bleiben Pflicht, und ein Feature-Pull-Request nach `develop` hat keine solche Prüfung.
 
 <a id="e-60"></a>
 
@@ -2327,6 +2346,13 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Nachtrag (Entscheid des Owners vom 2026-12-22):** „diese merge verweigerung darf nicht nochmals passieren, fix das!“, dann zur Regel, dass nur eine Person Merge-Freigaben setzt: „diese regel jetzt entfernen, programmiere selbst!“
   Ein lokal verbundener Agent oder der gehostete Orchestrator setzt und widerruft auf das Wort seiner Person und mit deren Rechten eine Merge-Freigabe in eine Basis, die keine Release-Basis ist, und ernennt und beendet den dafür nötigen Merge-Manager ([ADR-1905](adr/1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md), „Amendment (2026-12-22)“).
   Freigaben in `staging` oder `main`, der Freeze und der Release-Weg bleiben bei der Person; ein Agent als Plattform-Session bleibt abgewiesen (`mode_needs_instruction`).
+- **Nachtrag (Entscheid des Owners vom 2026-12-24):** „der hub muss immer alles sofort mergen wenn die bedingungen erfüllt sind. ich bitte den hub nicht um einen merge. es ist sein job zu mergen“.
+  Der Hub merged jeden fertigen Pull Request in eine erlaubte Basis (`develop`) von selbst und sofort, sobald auf genau seinem Head alle Bedingungen gelten; niemand bittet ihn darum.
+  Die Klassen-Regel vom 2026-12-15 hält einen Merge in eine erlaubte Basis damit nicht mehr zurück; die Klasse bleibt festgehaltene Information, und jede andere Bedingung gilt unverändert ([ADR-1276](adr/1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md), „Amendment (2026-12-24)“).
+  Einen fertigen Entwurf nimmt der Hub selbst aus dem Draft, sobald beide Reviews an seinem Head festgehalten sind und keine Session eines Tasks mehr daran arbeitet; ein neuer Commit beginnt die Bedingungen von vorn.
+  Für Merges in `develop` von DFXswiss/agent genügen dabei Review 1 ohne Merge-Blocker und grüne Prüfungen am selben Head; Review 2 bleibt Pflicht und folgt dem Merge ([ADR-1153](adr/1153-a-merge-never-waives-review-2-or-its-fixes.md), „Amendment (2026-12-24)“).
+  Eine Person hält einen Merge weiter zurück: mit dem Freeze, mit „Aus“ beim Pull Request oder mit dem Draft-Hold.
+  Das gilt, solange der Schalter `hub_self_merge` an ist ([Lebenslauf eines Pull Requests](../pull-request-lifecycle.md), „The hub merges by itself“).
 - **Wortlaut:** „ich will das konzept ändern, in agent soll mann bei einem task bzw bei einem pr definieren können dass
   er automatisch gemerged wird wenn bestimmte bedingungen erfüllt sind. menschen überwachen dann nur noch die releases
   und mergen nur noch releases nach main manuell.“
@@ -3789,6 +3815,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Changed by [E-99](#e-99): in DFX's setting the executor and the single session use `claude-opus-5-6`; the
      orchestrator keeps `claude-fable-5-2`, and a team's own setting stays as it is.
      The release that brings E-99 ships with the former values (`claude-opus-5-5`, [E-99](#e-99) point 4).
+     Since the rollout was carried out on 2026-12-24 (#2367) they use `claude-opus-5-6`.
 - **Wortlaut:** „When a task is created, the person decides between: 1.
   To-do only: just a task, nothing happens. 2.
   Give it to a session: one session works on it directly. 3.
@@ -3832,6 +3859,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Bezug:** Ändert [E-62](#e-62) für diesen einen Zweck: Der Hub hält einen eigenen, nur lesenden Zugang zu GitHub (den Schlüssel einer GitHub App, wie das Leselogin des Log-Speichers nach [ADR-775](adr/775-production-logs-through-the-hub.md)) und sieht die Pull Requests der Core-Repositories im Klartext; kein Runner-Gerät liest oder hält dafür etwas.
   Ändert [E-67](#e-67) für die Core-Repositories: Der Hub speichert den Zustand ihrer Pull Requests, obwohl GitHub ihn hält; Texte (Beschreibung, Kommentare, Diffs, Logs) bleiben nur bei GitHub.
   Ändert die Option A vom 2026-12-09 ([ADR-798](adr/798-github-limit-never-holds-up-work.md) A1.3a) und 04-crypto.md §7 für die Core-Repositories; für jedes andere Repository bleibt alles versiegelt ([E-01](#e-01): die jüngere ausdrückliche Aussage gilt).
+  Geändert durch Entscheid D-2 von [ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md) (entschieden 2026-12-15, gebaut 2026-12-22): Für einen benannten verknüpften Pull Request jedes Repositorys, das die Installation des Hubs erreicht, hält der Hub Repository, Nummer und Zustand im Klartext (`hub.pr_link_pull`).
+  Dazu hält er die Namen der Repositorys, die die Installation erreicht (`hub.installation_reach`, keine Daten eines Pull Requests); Tag und versiegelter Inhalt der Verknüpfung bleiben versiegelt.
   Ändert [A25](#a-25) („die Hub-Anwendung bleibt blind …, bis der Auftraggeber anders entscheidet“) und [§5 Punkt 2](#k-5-b2) für die Core-Repositories (Vermerk dort), ebenso KM-36 in `key-model.md` (der Schlüssel der GitHub App ist eine Ausnahme neben den Datenbank-Zugangsdaten und dem Leselogin des Log-Speichers) und die Zeile von [E-78](#e-78) dort.
   Löst den Leseweg über den zentralen Ausführungsdienst von [ADR-1035](adr/1035-central-repository-overview.md) ab, der nie lief, weil es in keiner Umgebung ein zentrales Zertifikat gibt.
 - **Umsetzung:** offen – [ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) (Entwurf und Aufteilung in Pull Requests).
@@ -3864,7 +3893,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Ergänzung des Auftraggebers vom 2026-12-19, in seinen Worten: „Temporarily restrict ordinary work VMs to exactly 1 vCPU and identify dedicated test and GitHub CI VMs separately in statistics.“
      Und weiter: „Only platform-verified GitHub CI run VMs and explicit, isolated, one-run-only test VMs (test.run) keep normal multi-core sizing subject to existing limits.“
      Solange der Schalter `work_vm_one_core` an ist, hat jede gewöhnliche Arbeits-VM (Task- und Session-VM, die VM eines Subagenten, Browser-VM) genau 1 Kern; die Test-VM eines `test.run` und die VM eines CI-Laufs behalten die Grössen der Tabelle (Pull Request 1836, dort ADR-1836).
-     Geändert durch [E-97](#e-97) (Entscheid des Auftraggebers vom 2026-12-22): Jede Arbeits-VM, auch die Test-VM eines `test.run`, hat genau 1 Kern, und eine grössere wird nirgends angeboten; die Session-VM einer Workgroup und die VM eines CI-Laufs berührt diese Regel nicht, die VM eines CI-Laufs behält ihre Kerne.
+     Geändert durch [E-97](#e-97) (Entscheid des Auftraggebers vom 2026-12-22): Jede Arbeits-VM hat genau 1 Kern, und eine grössere wird nirgends angeboten; die Test-VM eines `test.run` (am 2026-12-24 berichtigt), die Session-VM einer Workgroup und die VM eines CI-Laufs berührt diese Regel nicht, die VM eines CI-Laufs behält ihre Kerne.
   4. **Die grösste passt auf die Mindesthardware.**
      Das grösste Paket, 12 Kerne und 24 GiB, passt auf einen M6 Mac Mini mit 32 GB ([E-79](#e-79) Punkt 2 und 3, [A25](#a-25) Punkt 5).
      Seit Punkt 12 soll die grösste Grösse der Klasse M6 allen RAM bekommen, den das Gerät für VMs hat, und ein ganzes Gerät belegen; damit passt sie auf die Mindesthardware.
@@ -4368,24 +4397,34 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 
 <a id="e-97"></a>
 
-### E-97 – Jede Arbeits-VM hat genau 1 Kern, auch die Test-VM eines test.run
+### E-97 – Jede Arbeits-VM hat genau 1 Kern
 
 - **Datum:** 2026-12-22
 - **Regel:** Jede Arbeits-VM hat genau 1 Kern (2 GiB RAM, in der verkauften Klasse M6 15 GiB Festplatte); zur Laufzeit setzt der Hub das durch, solange der Schalter `work_vm_one_core_all` an ist.
-  Arbeits-VM ist jede VM, die das Gerät für eine Session startet: Task- und Session-VM von `workvm.request`, `workvm_exec` und `workvm_browse`, die VM eines Subagenten, die Browser-VM und die Test-VM eines `test.run`.
+  Arbeits-VM ist die Task- und Session-VM von `workvm.request`, `workvm_exec` und `workvm_browse`, die VM eines Subagenten und die Browser-VM.
+  Die Test-VM eines `test.run` ist keine Arbeits-VM dieser Regel und darf beliebig viele Kerne haben.
+  Ihr Standardwert ist 1 Kern: Ein Testlauf ohne genannte Zahl bekommt immer genau 1 Kern.
+  Mehr bekommt er nur mit einer ausdrücklichen Zahl, in der Anforderung (`cpus`) oder in der Ressourcen-Deklaration des Repositorys für den Befehl (`agent-resources`).
+  Die Plattform wählt nie von sich aus mehr, rundet nie und weicht nie auf eine andere Zahl aus.
+  Gebaut sind dafür die Grössen der Klassentabelle bis zu dem, was das Gerät physisch hat; der RAM wächst nach der Tabelle mit den Kernen.
+  Die Grenze eines Geräts (`decisions.workvm.max_size`, Standard 8) gilt für eine Test-VM nur, wenn ein Mensch sie für dieses eine Gerät gesetzt hat, nie als Standardwert.
   Keine Anforderung, keine Deklaration (`agent-resources`) und keine Einstellung bekommt eine grössere Arbeits-VM; eine grössere Anforderung wird abgelehnt, nie abgerundet ([E-84](#e-84) Punkt 2: keine Rundung, kein Ausweichwert).
   Eine Anforderung von 1 Kern oder ohne Grösse bleibt, wie sie ist.
   Der Hub entscheidet ([E-76](#e-76)): Er nennt die Grenze im Gerätezustand, und seine Zulassung der Arbeits-VM-Starts lehnt einen grösseren Start der Art `work` ab, was immer das Gerät verlangt.
+  Ausgenommen ist ein Start, während die Session auf diesem Gerät einen laufenden `test.run` hat: Er kann dessen Test-VM sein, und die übrigen VMs der Session hält dann der Runner auf 1 Kern.
   Die VM eines CI-Laufs und die Login-VM eines Anbieters sind keine Arbeits-VMs: Diese Regel berührt sie nicht, die VM eines CI-Laufs behält ihre Kerne.
   Eine grössere Arbeits-VM wird nirgends angeboten, unabhängig von den Schaltern: keine Beschreibung eines Werkzeugs, kein Schema, keine Regel der Session, kein Text des Agent-Werkzeugs, keine Fehlermeldung und kein Beispiel nennt eine Arbeits-VM über 1 Kern als erhältlich.
   Der Katalog `contracts/vm/packages.json` trennt dafür das Angebot der Arbeits-VMs (`work_vm`: nur 1 Kern) von der Grössentabelle der Klassen; die Session-VM einer Workgroup, die CI-Läufe und die Geschichte berührt diese Regel nicht.
   Die Eingabe `cpus` einer Arbeits-VM bleibt nur für die Verträglichkeit laufender Sessions bestehen und nimmt allein den Wert 1; gespeicherte Datensätze behalten die Grösse, die ihre VM wirklich hatte ([E-66](#e-66)).
-  Ein Test, der auf 1 Kern und 2 GiB RAM nicht laufen kann, ist ein offener Entscheid des Auftraggebers.
+- **Berichtigung vom 2026-12-24:** Bis dahin zählte diese Regel die Test-VM eines `test.run` zu den Arbeits-VMs.
+  Das war eine falsche Lesart der Worte des Auftraggebers: Sie galten nur den Arbeits-VMs, und #2054 dehnte sie von sich aus auf die Test-VM aus.
+  Sein Wortlaut vom 2026-12-24: „test vm sollen beliegib viele kerne haben dürfen“.
+  Zum Standardwert, am selben Tag: „standardwert ist 1 kern! wenn mehr benötigt wird soll es explizit angegeben werden wieviele benötigt werde“.
 - **Wortlaut:** „das ist ein problem, es sollen nur 1 core arbeits vm erlaubt sein“ (Entscheid des Auftraggebers vom 2026-12-22, auf die Zahlen der Produktion dieses Tages: in 24 Stunden fragten 411 von 2'930 Starts der Art `work` mehr als 1 Kern an).
   Am selben Tag geschärft, in seinen Worten: „es sollen nur 1 core arbeits vm erlaubt sein, grössere arbeits vm dürfen gar nicht angeboten werden“.
-- **Bezug:** Ändert [E-84](#e-84) Punkt 3 und seine Ergänzung vom 2026-12-19: Die Test-VM eines `test.run` behält ihre Grösse nicht mehr, solange der Schalter an ist.
+- **Bezug:** Ändert [E-84](#e-84) Punkt 3; seine Ergänzung vom 2026-12-19 gilt weiter: Die Test-VM eines `test.run` behält die Grössen der Tabelle.
   Ändert [ADR-1836](adr/1836-ordinary-work-vms-have-one-core-test-vms-count-apart.md) und [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md); hält [E-89](#e-89) (die Mindestversion der Runner steigt dafür nicht).
-- **Umsetzung:** gebaut – [ADR-2054](adr/2054-every-work-vm-has-one-core-test-run-included.md), Pull Request #2054: das fehlende Angebot ohne Schalter, die Ablehnung zur Laufzeit beim Hub und für die Deklaration eines `test.run` hinter dem Schalter `work_vm_one_core_all` (`src/agent_hub/features.json`).
+- **Umsetzung:** gebaut – [ADR-2054](adr/2054-every-work-vm-has-one-core-test-run-included.md), Pull Request #2054: das fehlende Angebot ohne Schalter, die Ablehnung zur Laufzeit beim Hub hinter dem Schalter `work_vm_one_core_all` (`src/agent_hub/features.json`); die Berichtigung für die Test-VM ist Pull Request #2481.
 
 <a id="e-98"></a>
 
@@ -4432,10 +4471,11 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Such a failure is the golden's, never the checkpoint's: a checkpoint the session restored is not refused for it, so the platform's next attempt continues the conversation.
   4. **The rollout** ([decisions/CLI-355.md](decisions/CLI-355.md) decision 9, rollout amendment of 2026-12-23).
      The release that brings this rule ships with the former values, the default of point 1 stays `claude-opus-5-5` in it, and a later change sets `claude-opus-5-6`, once every runner device is updated and no VM of an older golden lives.
+     Carried out on 2026-12-24 (#2367): the default of point 1 is `claude-opus-5-6`.
 - **Relation:** Changes [E-82](#e-82) point 3 (DFX's setting of the executor and the single session) and decision 9 of [decisions/CLI-355.md](decisions/CLI-355.md) (its amendment).
   Keeps [E-76](#e-76) (the hub decides; the runner applies the hub's rule to the VM, which only it knows) and [E-89](#e-89) (the minimum runner version does not rise for it, [ADR-1932](adr/1932-the-minimum-runner-version-rises-for-vm-operation-only.md)).
 - **Implementation:** built – pull request #2229 (the amendment to decision 9 in decisions/CLI-355.md and to [ADR-1012](adr/1012-task-handling-to-do-session-or-orchestrator.md)); the release order and the way back are in the amendment to decision 9.
-  Point 4: pull request #2346 (the former values, the rollout amendment to decision 9); the change that sets `claude-opus-5-6` is open.
+  Point 4: pull request #2346 (the former values, the rollout amendment to decision 9); the change that sets `claude-opus-5-6` is pull request #2367.
 
 <a id="regel-pull-request-records"></a>
 
@@ -4474,6 +4514,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Ändert für die Aufrufe dieses Konzepts Abschnitt 6 von [ADR-1191](adr/1191-every-hub-api-call-answers-within-100-ms.md) und [E-87](#e-87): Statt Zahlen bei einem Volumen wie dem der Produktion zeigen die normalen Zeittests des Repositories die 100 ms, einmal vor der Umschaltung; die Grenze selbst bleibt.
   Hält [E-66](#e-66) und [E-67](#e-67).
 - **Umsetzung:** offen – Konzept in [pull-request-records.md](pull-request-records.md).
+  Ausserhalb der Kern-Repositories liest der Hub die Pull Requests selbst und setzt Ready selbst, hinter dem Schalter `pull_records_outside_hub`, aus in jeder Umgebung (#2531, Abschnitt „The hub acts outside the core repositories“); kein Gerät liest oder schreibt dafür GitHub ([E-88](#e-88), [E-93](#e-93)).
+  Den Start ihrer Light-Checks nach einem Review-1-Record ohne Merge-Blocker baut #2549 hinter demselben Schalter; der Merge solcher Pull Requests durch den Hub folgt in einem eigenen Pull Request.
+  Ein Head ohne jeden Check gilt nie als grün: Ready verweigert dann `no_checks`, der Hub setzt weder Ready noch merged er, und eine Person setzt Ready und merged wie bisher (#2549).
+  Den Merge baut #2558 hinter demselben Schalter und nur mit `merge_executor`: der eine Merge-Executor merged solche Pull Requests nach der Regel und den Bedingungen der Kern-Repositories (`assess.assess`, mit `Conditions.self_merge` von #2550), nie in eine Release-Basis.
   Dieser Eintrag trägt keine Kennung `E-NN` (Entscheid des Auftraggebers vom 2026-12-23, [Teil D](#teil-d--pflege) Punkt 1).
 
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
@@ -4806,12 +4850,17 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Geschlossen ist G4: Abschnitt 11a von [11-agent-access.md](spec/11-agent-access.md) und die Zeilen `telegram-unlink` und `telegram-disconnect` von [agent-parity.md](agent-parity.md) beschreiben den gebauten Stand.
     Geschlossen sind G3 (die Inventur der Operationen findet keine offene Lücke), G6 (`tests/platform/hub/agents/test_local_hosted_parity.py` hält die Gleichstellung fest) und die Merge-Steuerung des gehosteten Orchestrators ([ADR-1750](adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) Abschnitt 5).
     G1 ist hinter dem Schalter `step_confirmation` geschlossen (Entscheid vom 2026-12-19 in ADR-1750 Abschnitt 5): jeder Agent eines Nutzers mit Passkey, lokal oder gehostet, macht diese Schritte nur mit der einmaligen Bestätigung der Person per frischer Passkey-Assertion für genau diese Anfrage; ohne den Schalter bleibt der gebaute Stand.
-    Von G1 offen bleiben `recovery new`, `vnc` und die Abo-Optionen `--vnc`, `--click` und `--from-kas` des Werkzeugs.
+    Von G1 offen bleiben `recovery new`, `vnc`, die Befehle des KAS-Zugangs der Organisation
+    (`credentials show-kas`, `reveal-kas`, `move-kas`, `delete-kas`, `set-kas`, solange `org_kas` und `org_subscriptions` beide eingeschaltet sind, und `subscriptions org-rotate` einer Organisation mit KAS-Zugang; ADR-418 in der Fassung vom 2026-12-23: nie an eine Session) und die Abo-Optionen `--vnc`, `--click` und `--from-kas` des Werkzeugs.
   - Schließt: die Lücken G1 bis G7 von [ADR-1750](adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) Abschnitt 4, je mit einer eigenen Änderung, die keine Bestätigung und keinen hardwaregestützten Nachweis abschwächt; `AGENTS.md` ergänzt eine Person
 - Regel / Stelle: [E-92](#e-92) In sich geschlossene VMs und unabhängige Platzierung
   - Gebauter Stand heute (`develop` 0e570ae): Die VMs einer Session hängen an deren Gerät: die Arbeits-VM (ihr Spiegel kommt vom Gerät der Session), die Browser-VM und, solange es nicht stärker belegt ist, der Subagent; eine Arbeits-VM, die dort nicht passt, kommt nur auf ein anderes Gerät, wenn die ganze Session umzieht, sonst bleibt sie auf dem Gerät der Session.
     Den `test.run` platziert der Hub auf dem am wenigsten belasteten geeigneten Gerät ([ADR-1776](adr/1776-placed-test-runs.md)), solange der Schalter `placed_test_runs` an ist; er ist in `dev`, `stg` und `prd` aus, und solange er aus ist, läuft der `test.run` wie bisher auf dem Gerät der Session.
     Ein CI-Check läuft auf dem Gerät seines Controllers, die Zugangsdaten eines Builds kommen aus dem Secrets-Socket eines Geräts, ein Checkpoint über der Grössengrenze des Hubs bleibt auf seinem Gerät, und nur für den `test.run` vergleicht ein Test einen Lauf auf einem Gerät mit einem auf zwei Geräten (`tests/platform/hub/stream/test_run_placed_end_to_end.py`, ohne echte VMs).
+    Nachtrag (ML-17, Lücke V5 teilweise, wieder aufgenommen aus Pull Request #1845, den #2036 zurückgenommen hatte): Solange der Hub-Schalter `child_anywhere` an ist (`src/agent_hub/features.json`), folgt die erste Platzierung eines Subagenten der einen Reihenfolge aller Kandidaten, das Gerät des Elternteils ohne eigenen Vorzug.
+    Bedingung, den Schalter dort einzuschalten, wo er aus ist, ist die Abnahme nach ADR-1774 Abschnitt 6.
+    Ohne geeignetes Gerät mit Platz wartet der Subagent dann ohne Gerät mit Grund oder wird abgelehnt, nie auf einem vollen oder ungeeigneten Gerät; solange der Schalter aus ist, gilt der Stand oben.
+    Offen bleiben ein später platzierter Subagent (nächster Versuch, wartender Subagent) auf dem Gerät des Elternteils (Protokoll des Runners), die geteilte Task-VM einer Testgruppe, der dedizierte Mac und ältere Runner ohne `capacity.move` (ADR-1774 Abschnitt 5, V5).
     Nachtrag (Pull Request #1988, Lücke V5 (d), Abweichung, die der Owner entscheidet): Ein Review-Subagent mit eigenem Programm ([ADR-1882](adr/1882-review-2-prefers-the-accepted-second-program-model.md)) kommt nie auf das Gerät des Elternteils, weil dessen Runner ein behaltenes Kind aus der Antwort der Registrierung startet, die kein Programm nennt.
     Offen, bis die Antwort das Programm unter einem Runner-Feature nennt und der Runner das Kind damit startet.
     Beobachtet am 2026-12-19 (Pull Request #4234 eines DFX-Repositorys): zwei VMs mit je 50 GiB füllten die Quote von 100 GiB des Geräts der Session, frische Test-VMs mit 1 und 2 Kernen passten dort nicht, zwei Starts endeten vor dem Start mit einer Zeitüberschreitung, und eine unabhängige Platzierung gab es nicht.
@@ -5088,6 +5137,9 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     im Hub selbst samt Verlauf erhalten) (`hub` bleibt den Tabellen vorbehalten, die ausdrücklich hubweit sind: Community-Mitglieder, -Moderatoren und -Beitrittsanfragen sowie Plattform-Einladungen und ihre Zeremonien).
     Ergänzt am 2026-12-15: Das Entfernen gespeicherter Ereignis-Inhalte von vor dem 2026-12-14 (`session.tool`, `operation.result`, `workvm.run`, `session.file` über 8192 Byte versiegelt;
     `hub.prune_event_contents`, `agent-hub storage-cleanup --apply --class event-contents-2026-12`, mit Platzhalter in `hub.event_removed`) ist keine offene Abweichung: der Auftraggeber hat es entschieden ([E-66](#e-66), Ergänzung vom 2026-12-15).
+    **Offene Abweichung, wartet auf den Auftraggeber** (vorgeschlagen von WM-12, Pull Request #1834, [ADR-906](adr/906-work-management.md) §7; kein Entscheid des Auftraggebers):
+    `agent-hub reports-reset` löscht die Projektionstabellen der Berichte `report_task`, `report_topic`, `report_sprint_series`, `report_sprint`, `report_scope_wg` und `report_worklog` (`reports/projection.py`, abgeleitet aus `audit`, das nur wächst) und setzt ihren Cursor `report_cursor` zurück; der Job berechnet sie danach aus dem Audit neu.
+    Vorgeschlagen ist, sie unter (d) zu führen; bis der Auftraggeber entscheidet, ist dieses Löschen eine offene Abweichung von [E-66](#e-66), und kein Request und kein Job löscht dort.
     **Speicher:** ohne Löschen wächst die Datenbank (Quellen: ADR-111, `tests/platform/hub/storage/test_measured_sizes.py`); erwartet je Tag (Zeilen = Takt × Anzahl, Bytes = Zeilen × Zeilengrösse aus der Spaltenliste; jede Zahl mit Quelle in ADR-111 §7): `outbox_receipt_removed` etwa 514 000 Zeilen / 98 MB und `metric_sample_removed` etwa 575 000 Zeilen / 242 MB (Messung vom 1. Dezember;
     mit der CPU-Gesundheit von `20261210090918_cpu_health` bis etwa 259 MB), `metric_rollup_removed` ab Tag 90 etwa 28 800 Zeilen / 12 MB, mit der CPU-Gesundheit bis etwa 16 MB (rund 100 Messobjekte × 288 Fünf-Minuten-Fenster), `request_nonce_removed` etwa 0,2 KB je signierte Anfrage, für immer, exportiert mit dem Eigentümer ihres Schlüssels (die Zahl der Anfragen nennt das Repository nicht),
     die Kontext-Archive höchstens etwa 19 GB (0,8 GB/h am 30. November, seither kleiner, ohne Zahl im Repository – das Hauptrisiko); in `row_history` je Session, die den ganzen Tag Anfragen stellt, bis 8 640 Zeilen / 2,9 MB (`usage_counter`, ein Eintrag je 10 s), je Gerät bis 5 760 Zeilen / 2,9 MB (Kapazität, Herzschlag alle 15 s) und bis 115 MB bei voller,

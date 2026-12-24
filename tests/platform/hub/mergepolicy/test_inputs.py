@@ -100,6 +100,38 @@ def test_config_subset_keeps_only_what_the_profile_reads() -> None:
     assert inputs.config_subset({"a38": {"exclude": ["main"]}}) == {"a38": {"exclude": ["main"]}}
 
 
+def test_config_subset_keeps_the_light_workflows_where_the_file_names_them() -> None:
+    """The hub's own start of the light checks while the review records decide reads them (`prflow.dispatch`, #2441);
+    a file without the key keeps the subset as before."""
+    light = [".github/workflows/wallet-api-ci.yml"]
+    lifecycle = {
+        "enabled": True,
+        "auto_ready": True,
+        "required_workflows": [".github/workflows/platform-pr-check.yml"],
+        "ignored_workflows": [],
+        "light_workflows": light,
+    }
+    named = {**CONFIG, "lifecycle": lifecycle}
+    assert inputs.config_subset(named)["lifecycle"] == {
+        "enabled": True,
+        "auto_ready": True,
+        "required_workflows": [".github/workflows/platform-pr-check.yml"],
+        "light_workflows": light,
+    }
+    assert "light_workflows" not in inputs.config_subset(CONFIG)["lifecycle"]
+
+
+def test_config_subset_keeps_the_conditional_workflows_where_the_file_names_one() -> None:
+    """The start of the light checks reads them from facts of an earlier head (`prflow.start`)."""
+    conditional = [{"workflow": ".github/workflows/web.yml", "base_branches": ["develop"], "labels_any": ["web"]}]
+    named = {"lifecycle": {**CONFIG["lifecycle"], "conditional_workflows": conditional}}  # type: ignore[dict-item]
+    assert inputs.config_subset(named)["lifecycle"]["conditional_workflows"] == conditional
+    absent: dict[str, Any]
+    for absent in ({}, {"conditional_workflows": []}):
+        lifecycle: dict[str, Any] = {**CONFIG["lifecycle"], **absent}  # type: ignore[dict-item]
+        assert "conditional_workflows" not in inputs.config_subset({"lifecycle": lifecycle})["lifecycle"]
+
+
 def test_required_contexts_of_every_rule() -> None:
     rules = [
         *GATE_RULES,

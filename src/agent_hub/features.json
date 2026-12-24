@@ -172,8 +172,8 @@
     "coordinator_review_carry": {
       "environments": {
         "dev": true,
-        "stg": false,
-        "prd": false,
+        "stg": true,
+        "prd": true,
         "local": true
       }
     },
@@ -195,10 +195,10 @@
     },
     "coordinator_light_on_push": {
       "environments": {
-        "dev": true,
-        "stg": true,
-        "prd": true,
-        "local": true
+        "dev": false,
+        "stg": false,
+        "prd": false,
+        "local": false
       }
     },
     "open_pull_guard": {
@@ -211,10 +211,10 @@
     },
     "pull_page_link": {
       "environments": {
-        "dev": false,
-        "stg": false,
-        "prd": false,
-        "local": false
+        "dev": true,
+        "stg": true,
+        "prd": true,
+        "local": true
       }
     },
     "pull_supervision": {
@@ -244,8 +244,8 @@
     "work_vm_one_core_all": {
       "environments": {
         "dev": true,
-        "stg": false,
-        "prd": false,
+        "stg": true,
+        "prd": true,
         "local": false
       }
     },
@@ -300,16 +300,24 @@
     "step_confirmation": {
       "environments": {
         "dev": true,
-        "stg": false,
-        "prd": false,
+        "stg": true,
+        "prd": true,
         "local": true
       }
     },
     "run_vm_lifetime": {
       "environments": {
-        "dev": false,
-        "stg": false,
-        "prd": false,
+        "dev": true,
+        "stg": true,
+        "prd": true,
+        "local": true
+      }
+    },
+    "test_run_files": {
+      "environments": {
+        "dev": true,
+        "stg": true,
+        "prd": true,
         "local": false
       }
     },
@@ -347,9 +355,9 @@
     },
     "admin_private_accesses": {
       "environments": {
-        "dev": false,
-        "stg": false,
-        "prd": false,
+        "dev": true,
+        "stg": true,
+        "prd": true,
         "local": true
       }
     },
@@ -364,41 +372,49 @@
     "e93_agent_db_authority": {
       "environments": {
         "dev": true,
-        "stg": false,
-        "prd": false,
+        "stg": true,
+        "prd": true,
         "local": true
       }
     },
     "pull_decision_read": {
       "environments": {
-        "dev": false,
-        "stg": false,
-        "prd": false,
-        "local": false
+        "dev": true,
+        "stg": true,
+        "prd": true,
+        "local": true
       }
     },
     "pulls_age_filter": {
       "environments": {
         "dev": true,
-        "stg": false,
-        "prd": false,
+        "stg": true,
+        "prd": true,
         "local": true
       }
     },
     "github_delivery_ledger": {
       "environments": {
         "dev": true,
-        "stg": false,
-        "prd": false,
+        "stg": true,
+        "prd": true,
         "local": true
       }
     },
     "placement_free_figure": {
       "environments": {
         "dev": true,
-        "stg": false,
-        "prd": false,
+        "stg": true,
+        "prd": true,
         "local": true
+      }
+    },
+    "child_anywhere": {
+      "environments": {
+        "dev": true,
+        "stg": true,
+        "prd": true,
+        "local": false
       }
     },
     "coordinator_default": {
@@ -412,8 +428,8 @@
     "vm_launcher": {
       "environments": {
         "dev": true,
-        "stg": false,
-        "prd": false,
+        "stg": true,
+        "prd": true,
         "local": true
       }
     },
@@ -428,8 +444,8 @@
     "ci_check_anywhere": {
       "environments": {
         "dev": true,
-        "stg": false,
-        "prd": false,
+        "stg": true,
+        "prd": true,
         "local": true
       }
     },
@@ -452,8 +468,8 @@
     "github_write_echo": {
       "environments": {
         "dev": true,
-        "stg": false,
-        "prd": false,
+        "stg": true,
+        "prd": true,
         "local": true
       }
     },
@@ -468,60 +484,116 @@
     "github_mirror": {
       "environments": {
         "dev": true,
-        "stg": false,
-        "prd": false,
+        "stg": true,
+        "prd": true,
         "local": true
       }
     },
     "pr_outcomes_compare": {
       "environments": {
         "dev": true,
-        "stg": false,
-        "prd": false,
+        "stg": true,
+        "prd": true,
         "local": true
       }
     },
     "hub_pull_facts": {
       "environments": {
         "dev": true,
-        "stg": false,
-        "prd": false,
+        "stg": true,
+        "prd": true,
         "local": true
       }
     },
     "rounds_from_hub": {
       "environments": {
         "dev": true,
-        "stg": false,
-        "prd": false,
+        "stg": true,
+        "prd": true,
         "local": true
       }
     },
     "pull_records": {
       "environments": {
-        "dev": false,
-        "stg": false,
-        "prd": false,
-        "local": false
+        "dev": true,
+        "stg": true,
+        "prd": true,
+        "local": true
+      }
+    },
+    "pull_records_local_ci": {
+      "environments": {
+        "dev": true,
+        "stg": true,
+        "prd": true,
+        "local": true
       }
     },
     "task_todos": {
       "environments": {
-        "dev": false,
-        "stg": false,
-        "prd": false,
-        "local": false
+        "dev": true,
+        "stg": true,
+        "prd": true,
+        "local": true
       }
     },
     "finding_classes": {
       "environments": {
-        "dev": false,
-        "stg": false,
-        "prd": false,
-        "local": false
+        "dev": true,
+        "stg": true,
+        "prd": true,
+        "local": true
       }
     },
     "records_decide": {
+      "environments": {
+        "dev": true,
+        "stg": true,
+        "prd": true,
+        "local": true
+      }
+    },
+    "pull_records_closing": {
+      "environments": {
+        "dev": true,
+        "stg": true,
+        "prd": true,
+        "local": true
+      }
+    },
+    "pull_records_notice": {
+      "environments": {
+        "dev": true,
+        "stg": true,
+        "prd": true,
+        "local": true
+      }
+    },
+    "pull_records_release": {
+      "environments": {
+        "dev": true,
+        "stg": true,
+        "prd": true,
+        "local": true
+      }
+    },
+    "pull_records_visual_review": {
+      "environments": {
+        "dev": true,
+        "stg": true,
+        "prd": true,
+        "local": true
+      }
+    },
+    "pull_records_all_repositories": {
+      "environments": {
+        "dev": true,
+        "stg": true,
+        "prd": true,
+        "local": true
+      }
+    },
+    "pull_records_outside_hub": {
       "environments": {
         "dev": false,
         "stg": false,
@@ -532,32 +604,80 @@
     "work_through": {
       "environments": {
         "dev": true,
-        "stg": false,
-        "prd": false,
+        "stg": true,
+        "prd": true,
         "local": true
       }
     },
     "github_mirror_checks_model": {
       "environments": {
         "dev": true,
-        "stg": false,
-        "prd": false,
+        "stg": true,
+        "prd": true,
         "local": true
       }
     },
     "ci_start_action": {
       "environments": {
-        "dev": false,
-        "stg": false,
-        "prd": false,
-        "local": false
+        "dev": true,
+        "stg": true,
+        "prd": true,
+        "local": true
+      }
+    },
+    "github_owner_map": {
+      "environments": {
+        "dev": true,
+        "stg": true,
+        "prd": true,
+        "local": true
       }
     },
     "guest_hub_link": {
       "environments": {
         "dev": true,
+        "stg": true,
+        "prd": true,
+        "local": true
+      }
+    },
+    "hub_self_merge": {
+      "environments": {
+        "dev": true,
+        "stg": true,
+        "prd": true,
+        "local": true
+      }
+    },
+    "pr_outcomes_book": {
+      "environments": {
+        "dev": false,
+        "stg": true,
+        "prd": true,
+        "local": true
+      }
+    },
+    "central_images": {
+      "environments": {
+        "dev": true,
+        "stg": true,
+        "prd": true,
+        "local": true
+      }
+    },
+    "org_kas": {
+      "environments": {
+        "dev": true,
         "stg": false,
         "prd": false,
+        "local": true
+      }
+    },
+    "hub_leads_pulls": {
+      "environments": {
+        "dev": true,
+        "stg": true,
+        "prd": true,
         "local": true
       }
     }

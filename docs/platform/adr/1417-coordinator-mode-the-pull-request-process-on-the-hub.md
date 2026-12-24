@@ -203,6 +203,8 @@ The session does not decide the next step; it ends its turn after each job.
 
 ## Addendum 2026-12-17: light checks on push (ADR-1478)
 
+- Amended on 2026-12-24 ([ADR-1478](1478-coordinator-light-checks-on-push.md), amendment of that day): the light checks of a task in the mode start only after a Review 1 without a defect.
+  The points below, and every later addendum that names light checks in a `review_1` job, hold only while the switch `coordinator_light_on_push` is on.
 - Behind the switch `coordinator_light_on_push`, the first job `review_1` of a head names the dispatch of its light checks with `github.workflow_dispatch`, so they run in parallel with Review 1 ([ADR-1478](1478-coordinator-light-checks-on-push.md) §1).
 - A red check of such a head before Review 2 ends the wait for the reviews: `rerun` (ADR-1467) or `fix_checks`, which tells the session to end a Review 1 still running (ADR-1478 §2).
 - The mode's operations gain `github.workflow_dispatch` and `subagent.stop`.
@@ -469,6 +471,74 @@ The evidence run of task #2609 on DFXswiss/agent#2149 (2026-12-22) showed four g
   The hub's own posting of a review comment (section 6) waits for the hub-started review runs (task T2): the reviewer's text and verdict are sealed for the hub, so only such a run can tell the hub that a pass was clean.
   That is larger than this amendment, so the job `review_1` now says what the job `review_2` says where the central policy governs it: the subagent runs under the profile `review` and answers with its comment, and the session posts it unchanged with `github.comment` and `a38_review`.
 - No new refusal or gate; the switch `coordinator_default` is unchanged.
+
+## Addendum 2026-12-24: the gaps of test (a) and test (c)
+
+Test (a) of task #2633 on DFXswiss/agent#2204 and test (c) (2026-12-23) showed that the driver left a pull request waiting where only a message of a person moved it on; the hub's audit rows `task.mode_driver` of that task name the jobs below.
+
+- **A review run that ended without a result was not ordered again** (Review 1 ended by the GitHub quota; a Review 2 whose start failed was ordered again only after the four hours of `REVIEW_WAIT`, 19:24Z to 23:27Z).
+  The store now reads the task's subagents (`store.helpers_of`): whether one runs, and the newest state change of the main session or of a subagent.
+  When none runs, no operation of the task is pending and `REVIEW_IDLE` (the delivery bound) passed since the job's delivery and since that change, the run ended without a result, and the review job is ordered again within `REVIEW_TRIES` (`machine._run_ended`).
+  A pending operation - `accepted` or `executing` (`store.operating`, the states `PENDING_OPERATIONS` of ADR-1517's guard), for example the full suite of a `review_2` job's step 0b - keeps the run open, still bounded by `REVIEW_WAIT`.
+- **A first review job beside a review that runs already** waits with the new reason `review_running` while a subagent that began after the step's start runs, at most `REVIEW_WAIT` (`machine._review_running`).
+- **A conflict under auto-fix never reached the session** (15:41Z `auto_fix`, 15:42Z `merge_unknown`, then nothing until 16:20Z).
+  Auto-fix now has `AUTO_FIX_WAIT`, twice the delivery bound; after it the session gets the job `conflict` once, and a job without a new head asks the person after `FIX_WAIT` (`no_push`), as without auto-fix.
+- **An interrupted job changed its kind on recovery** (test (c): 41 minutes, and `fix_checks` instead of the interrupted step).
+  When the session of a delivered job ended (`store.gone`) before the job was answered, the same job is offered again to the next session as a new order of the same kind, at most `REOFFERS` times (`machine._interrupted`); the driver's next sweep finds it.
+  A `review_1` job offered again names no light checks: they were dispatched on the head with the first job (ADR-1478, `State.lit`).
+- **A defect fixed only in the pull request's text left the head unchanged**, so no review of a new head followed: the review and fix texts now tell the session to give the same subagent the run once more.
+- **`fix_checks` for a check that is red on the base too**: the job text compares with the base branch's checks first, waits once for a red base, and merges a green base before it fixes what remains.
+- No new refusal or gate; the switch `coordinator_default` is unchanged.
+
+## Addendum 2026-12-24: The hub leads every pull request
+
+The owner's order of 2026-12-24: the hub itself leads every pull request from publishing to merge, and no person and no orchestrator asks for a step.
+The example of the fault is DFXswiss/agent#2488: after a clean Review 1 its session repaired to-dos instead of ordering Review 2, nobody started the checks, and the pull request stood still for hours.
+The machine of this ADR is extended; there is no second one.
+Everything below holds only while the switch `hub_leads_pulls` (`src/agent_hub/features.json`) is on; off, every decision is the one of the sections above.
+
+- **Every open pull request of a task.**
+  Before each pass, `coordinator.sweep` switches the mode on for the responsible task of every open pull request in a listed, coordinated core repository (`agent_hub.coordinator.enrol`; `hub.core_pull.responsible_task`, [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) section 6).
+  The record names the way `hub` and the task's owner as its chooser, and the audit row `task.mode_on` has the hub as its actor.
+  A task whose mode a person switched off stays off, and so does a task with the mode `monitor` or a pull request that waits for a person by its label `waits-for:<login>`.
+  A device reads the way `inherited` for it, because an older device does not know the value `hub`.
+- **Quick checks before Review 1.**
+  The first job of a head is `quick_checks`: lint, format and types with `test.run` on exactly the head, in DFXswiss/agent also `tests/platform/test_ci_plan.py` (`light.QUICK_TESTS`).
+  The results of these runs are sealed for the hub, so it does not judge them: a red one brings a new head, and Review 1 is ordered once the runs of the job ended and the session's turn on them is over, at most `FIX_WAIT` later.
+- **To-dos and hints never hold a step.**
+  Every review and closing job says that nothing is pushed to a head with a clean Review 1 and that to-dos and hints go into a later pull request (`texts.LEADS`).
+  Review 2 of such a head is ordered also while the session's turn runs; the session reads the job when the turn ends.
+- **A conflict is ordered at once**, without the wait for auto-fix or for the list of files, also while the turn runs, and ahead of the task's other new jobs (`store._one_job`).
+  Auto-fix (ADR-1088) leaves a pull request the machine leads to it.
+- **A light run that only its time limit ended is started once more** by the flow of [ADR-1661](1661-the-hub-orchestrates-pull-request-events-and-the-employee-write-path.md); the machine waits `RERUN_WAIT` for it before it orders a fix.
+- **Every wait has a named reason**, also the wait for a running turn, for a person, for Ready and for the merge (`machine.NAMED`).
+  A wait without one for `SILENT_AFTER` (2 minutes) is an error: the reason `silent`, one line in the hub's log and one audit row.
+
+Limits:
+
+- The enrolment follows the task's link: a pull request without a responsible task, or one of a closed task, is not led.
+- One prompt reaches a session at the end of its turn, so an urgent job is ordered at once and read then.
+- A driven task keeps at most one undelivered job; the reason `other_job` names the wait of its other pull requests.
+- The IDs of the runs a time limit ended come from the kept fact `check_details` (#2505); while a build names none, such a run is an ordinary red check.
+- Review 2 holds the closing step as the machine did before; the merge itself is decided by the merge policy, not here.
+
+Switched off again, the hub switches no further mode on; the modes it switched on stay on until a person switches them off.
+
+## Addendum 2026-12-24: A draft without a change stands still for nobody
+
+Review 1 of DFXswiss/agent#2620 found it: a task opens its draft on an empty first commit, the hub took it over within a minute, and the machine waited with `no_change_yet`.
+When that session stopped before its first push, no job came, and the early-stop continuation and the guard of [ADR-1517](1517-no-open-pull-request-without-a-working-session.md) left the task alone because the mode was on.
+
+- **Not taken over yet.**
+  `enrol` takes a task only through a pull request whose head is not known to add nothing to its base (`store.UNCHANGED`, the fact of the addendum "No job for a head without change").
+- **Every task in the mode, whoever chose it.**
+  While the head of a pull request is known to add nothing to its base, the guard of ADR-1517 and the supervision ([ADR-1490](1490-the-hub-supervises-unfinished-pull-request-work.md)) count the task as a normal one for it (`store.left_to_task`).
+  While that holds for every open pull request the machine drives for the task, the task gets the turn rules of a task without the mode (`store.normal_turns`).
+  The first push with a change ends both, and the machine goes on.
+  The machine still gives such a head no job, and it is still no hand-back.
+  This amends the addenda "The hand-back" and "No job for a head without change", which left such a task to the mode.
+- **A conflict the machine gives no job for** is ordered by auto-fix (ADR-1088) as before the hub led: a pull request held by its label `waits-for:<login>`, and a head on which the machine asked the person with `no_push` or `rounds` (`store.leading`, `machine.asks_on`).
+- None of it reads the switch `hub_leads_pulls` but the last point, so it also holds for the modes that stay on after the switch goes off.
 
 ## Later
 

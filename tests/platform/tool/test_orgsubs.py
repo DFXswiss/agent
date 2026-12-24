@@ -5,6 +5,7 @@ opens with the organization's key only, a rotated record with the new epoch only
 
 from __future__ import annotations
 
+import base64
 import json
 import secrets
 from collections.abc import Callable
@@ -13,7 +14,7 @@ from typing import Any, cast
 
 import pytest
 
-from agent_platform import orgsubs
+from agent_platform import orgsubs, subaddresses, subscriptions
 from agent_platform.errors import PlatformError
 from agent_runner.crypto.credential import new_header, open_credential, seal_credential
 from agent_runner.crypto.encoding import body_json
@@ -76,6 +77,9 @@ class Hub:
         """The failure of the next job's start after the hub stored it (an answer lost or not verified)."""
         self.moved_meanwhile: str | None = None
         """A record whose item an earlier write moved: its failure is answered `done` (`orgowned.fail_item`)."""
+        self.failed_meanwhile: tuple[str, str] | None = None
+        """`(record, reason)`: an item another request ended `failed` with that reason (a new start's release, an
+        earlier resume) just before this client's late failure, which the hub leaves as it is (`orgowned.fail_item`)."""
 
     def _identity(self, rid: str) -> Json:
         header = self.company[rid]["header"]
@@ -189,6 +193,10 @@ class Hub:
             if self.moved_meanwhile == rid:
                 item["state"] = "done"
                 return {"state": "done"}
+            if self.failed_meanwhile is not None and self.failed_meanwhile[0] == rid:
+                item.update(state="failed", reason=self.failed_meanwhile[1])
+            if item["state"] != "pending":
+                return {"state": item["state"]}  # an item that is no longer pending stays as it is
             item.update(state="failed", reason=body["failed"])
             return {"state": "failed"}
         header = body["record"]["header"]
@@ -273,8 +281,10 @@ class Account:
         return None
 
     def refresh_wraps(self) -> None:
-        # the hub stored the new epoch with a wrap for the caller: the test hands it over as a client would read it
-        self.ok[self.hub.org_epoch] = self.rotated
+        # the hub stored the new epoch with a wrap for the caller: the test hands it over as a client would read it;
+        # before the tool drew any key (a second read of a missing epoch) nothing new arrives
+        if hasattr(self, "rotated") and self.hub.org_epoch >= 1:
+            self.ok[self.hub.org_epoch] = self.rotated
 
     def own(self, email: str) -> str:
         """An own further subscription with `email` (and its own mailbox), sealed under the user's `CK`."""
@@ -382,6 +392,7 @@ def test_the_rotation_seals_every_record_under_the_next_epoch(account: Account) 
         account.ok[1], fields, body_json({"login": "acme"}), account.signer.sig
     )
     rotated = orgsubs.org_rotate(account, SimpleNamespace(org=account.org), None)  # type: ignore[arg-type]
+    # without a KAS login of the organization the answer of before (no `kinds`, ADR-418 as amended)
     assert rotated == {"org_id": account.org, "epoch": 2, "records": 2}
     header = account.hub.records[rid]["header"]
     assert (header["epoch"], header["version"]) == (2, 3)
@@ -412,33 +423,134 @@ def _program(
     return seal_credential(key, fields, body, v.identity(author).sig)
 
 
+def _jwt(claims: Json) -> str:
+    """An access token as the provider issues it: a JWT whose payload carries `claims` (its signature is not read)."""
+
+    def part(value: object) -> str:
+        return base64.urlsafe_b64encode(json.dumps(value).encode()).decode().rstrip("=")
+
+    return f"{part({'alg': 'RS256'})}.{part(claims)}.c2ln"
+
+
+@pytest.mark.parametrize("case", ["address", "no_address", "not_logged_in", "author", "epoch"])
+def test_the_organizations_program_login_is_opened_and_titled_in_the_list(account: Account, case: str) -> None:
+    # finding 7 of the second review of #2312: the same opener, token reader and naming as every other row; `bob` is a
+    # member who reads no credential key of the organization
+    _with_key(account)
+    bodies = {
+        "address": {"token": _jwt({"email": "org-gpt@example.com"}), "kind": "oauth_login"},
+        "no_address": {"token": "pasted-token", "kind": "oauth_login"},
+        "not_logged_in": {"kind": "oauth_login"},
+    }
+    plain = body_json(bodies[case]) if case in bodies else None
+    record = _program(
+        account,
+        author="bob" if case == "author" else "alice",
+        epoch=2 if case == "epoch" else 1,
+        plain=plain,
+    )
+    rid = record["header"]["id"]
+    account.hub.program_rows = [{"kind": PROGRAM, "record": record}]
+    listed = orgsubs.org_list(account, SimpleNamespace(org=account.org), None)  # type: ignore[arg-type]
+    [found] = listed["program_subscriptions"]
+    expected: Json = {"kind": PROGRAM, "id": rid, "version": 1}
+    if case == "address":
+        expected.update(status="logged_in", title="org-gpt@example.com", email="org-gpt@example.com")
+    elif case == "no_address":
+        expected.update(status="logged_in", **subaddresses.missing("program", rid))
+    elif case == "not_logged_in":
+        expected.update(status="not_logged_in", **subaddresses.missing("program", rid))
+    else:
+        # an epoch above every one the caller holds is a key not held yet (`org_key_missing` of the shared opener,
+        # `orgsubs.opened_org_record`, ADR-418 as amended on 2026-12-23); `epoch_stale` stays for an older one not held
+        code = "author_not_writer" if case == "author" else "org_key_missing"
+        expected.update(unverifiable=code, **subaddresses.missing("unverifiable", rid))
+    assert found == expected
+    # never a secret of the record
+    assert "pasted-token" not in json.dumps(found)
+
+
 def _with_key(account: Account) -> None:
     """The organization's key of epoch 1, held by the account and the hub."""
     account.ok = {1: secrets.token_bytes(32)}
     account.hub.org_epoch = 1
 
 
+def _gap(account: Account) -> Json:
+    """A record under epoch 1 while the caller holds epoch 2 only: an older epoch it lacks (`epoch_stale`)."""
+    account.ok = {2: account.ok[1]}
+    account.hub.org_epoch = 2
+    return _program(account, epoch=1)
+
+
 def _rotate(account: Account) -> Json:
     return orgsubs.org_rotate(account, SimpleNamespace(org=account.org), None)  # type: ignore[arg-type]
 
 
+@pytest.mark.parametrize("records", [None, ["sealed", 7, None, ["x"]]], ids=["not_a_list", "no_object"])
+def test_sealed_records_out_of_form_name_each_row_as_gone(
+    account: Account, monkeypatch: pytest.MonkeyPatch, records: Any
+) -> None:
+    """Review 1 of #2354: `records` of the answer that is no list, or whose elements are no objects, gives no sealed
+    record; every row of the organization is then named as one removed since the list was read, never opened."""
+    _with_key(account)
+    rid = account.own("seat@example.com")
+    account.hub.owners[rid] = account.org
+    answered = account.hub.call
+
+    def call(method: str, path: str, body: Any = None) -> Json:
+        answer = answered(method, path, body)
+        if path.endswith("?records=sealed"):
+            answer["records"] = records
+        return answer
+
+    monkeypatch.setattr(account.hub, "call", call)
+    listed = orgsubs.org_list(account, SimpleNamespace(org=account.org), None)  # type: ignore[arg-type]
+    assert listed == {
+        "org_id": account.org,
+        "subscriptions": [
+            {
+                "id": rid,
+                "version": 1,
+                "state": None,
+                "need": None,
+                "unverifiable": "not_found",
+                **subaddresses.missing("gone", rid),
+            }
+        ],
+        "program_subscriptions": [],
+        "rotation_due": False,
+    }
+
+
 def test_the_list_and_the_rotation_take_the_organizations_subscription_of_the_second_program(account: Account) -> None:
-    """`subscriptions org` shows the organization's record of the second program by kind, ID and version, never its
-    secret; `subscriptions org-rotate` seals it again with the next version under the new epoch. A hub without the
-    field `program_records` (before ADR-1882 as amended) is read as before."""
+    """`subscriptions org` shows the organization's record of the second program by kind, ID and version, opened and
+    titled by the address its token names, never its secret; `subscriptions org-rotate` seals it again with the next
+    version under the new epoch. A hub without the field `program_records` (before ADR-1882 as amended) is read as
+    before."""
     _with_key(account)
     record = _program(account)
     rid = record["header"]["id"]
     account.hub.program[rid] = record
     account.hub.program_rows = [{"kind": PROGRAM, "record": record}, {"kind": PROGRAM, "record": "sealed"}]
     listed = orgsubs.org_list(account, SimpleNamespace(org=account.org), None)  # type: ignore[arg-type]
+    assert "kas" not in listed  # no KAS login of the organization: the answer of before
+    # finding 7 of the second review of #2312: opened and titled, a malformed record never reported as logged in
     assert listed["program_subscriptions"] == [
-        {"kind": PROGRAM, "id": rid, "version": 1, "status": "logged_in"},
-        {"kind": PROGRAM, "id": None, "version": None, "status": "logged_in"},
+        {"kind": PROGRAM, "id": rid, "version": 1, "status": "logged_in", **subaddresses.missing("program", rid)},
+        {
+            "kind": PROGRAM,
+            "id": None,
+            "version": None,
+            "unverifiable": "header_invalid",
+            **subaddresses.missing("unverifiable", "unknown"),
+        },
     ]
     account.hub.program_rows = [{"kind": PROGRAM, "record": {"header": "sealed"}}]
     shown = orgsubs.org_list(account, SimpleNamespace(org=account.org), None)  # type: ignore[arg-type]
-    assert shown["program_subscriptions"] == [{"kind": PROGRAM, "id": None, "version": None, "status": "logged_in"}]
+    [broken] = shown["program_subscriptions"]
+    assert (broken["unverifiable"], broken["address_missing"]) == ("header_invalid", "unverifiable")
+    assert "status" not in broken
     account.hub.program_rows = [{"kind": PROGRAM, "record": record}]
     assert _rotate(account) == {"org_id": account.org, "epoch": 2, "records": 1}
     sealed = account.hub.program[rid]
@@ -457,7 +569,8 @@ def test_the_list_and_the_rotation_take_the_organizations_subscription_of_the_se
         ("other kind", "header_invalid"),
         ("no header", "header_invalid"),
         ("member", "author_not_writer"),
-        ("old epoch", "epoch_stale"),
+        ("newer epoch", "org_key_missing"),
+        ("gap epoch", "epoch_stale"),
         ("forged", "signature_invalid"),
         ("list", "params_invalid"),
     ],
@@ -465,15 +578,17 @@ def test_the_list_and_the_rotation_take_the_organizations_subscription_of_the_se
 def test_a_program_record_that_does_not_open_stops_the_rotation(account: Account, row: str, code: str) -> None:
     """`org-rotate` is all or nothing (the hub's `rotate_org`): a record of the second program it cannot open - a
     header of another owner or kind, a header that is no object, an author that is no reader of the organization's key
-    (a member), an epoch the caller does not hold, a record whose sealed body does not open, a body that is no object -
-    stops it with the reason, before anything is sent."""
+    (a member), an epoch above every one the caller holds (`org_key_missing`, also after the wraps are read again), a
+    record whose sealed body does not open, a body that is no object - stops it with the reason, before anything is
+    sent."""
     _with_key(account)
     made: dict[str, Callable[[], Json]] = {
         "other owner": lambda: _program(account, owner=v.pid("bob")),
         "other kind": lambda: _program(account, kind=KIND),
         "no header": lambda: {"header": None},
         "member": lambda: _program(account, author="bob"),
-        "old epoch": lambda: _program(account, epoch=7),
+        "newer epoch": lambda: _program(account, epoch=7),
+        "gap epoch": lambda: _gap(account),
         "forged": lambda: {**_program(account), "ct": _program(account)["ct"]},
         "list": lambda: _program(account, plain=b"[1]"),
     }
@@ -508,6 +623,35 @@ def test_the_list_names_a_subscription_that_is_gone_or_does_not_open(account: Ac
         **{"version": 1, "epoch": 1, "created_at": TS, "updated_at": TS},
     }
     assert _rotate(account) == {"org_id": account.org, "epoch": 2, "records": 0}
+
+
+def test_a_subscription_under_an_epoch_above_every_held_one_is_org_key_missing(account: Account) -> None:
+    """`subscriptions.open_own` with an organization (the module docstring of `orgsubs`): a record under an epoch above
+    every one the caller holds is `org_key_missing` (the admin who made that epoch left, or it has not arrived), one
+    under an older epoch the caller lacks stays `epoch_stale`; the user's own records keep `epoch_stale`."""
+    rid = account.own("e@example.com")
+    args = SimpleNamespace(org=account.org, domain="example.com", dry_run=False, job=None, back=False)
+    orgsubs.transfer(account, args, None)  # type: ignore[arg-type]
+
+    def sealed_under(epoch: int) -> None:
+        fields = new_header(id=rid, owner=account.org, kind=KIND, version=9, epoch=epoch, author=account.actor, ts=TS)
+        plain = body_json({"email": "e@example.com", "kind": "oauth_login", "name": "e"})
+        account.hub.records[rid] = seal_credential(secrets.token_bytes(32), fields, plain, account.signer.sig)
+
+    def shown() -> object:
+        listed = orgsubs.org_list(account, SimpleNamespace(org=account.org), None)  # type: ignore[arg-type]
+        return listed["subscriptions"][0].get("unverifiable")
+
+    sealed_under(7)
+    assert shown() == "org_key_missing"
+    account.ok = {2: account.ok[1]}
+    sealed_under(1)
+    assert shown() == "epoch_stale"
+    own = account.own("f@example.com")
+    account.ck = {2: account.ck[1]}
+    with pytest.raises(subscriptions.Unverifiable) as stale:
+        subscriptions.open_own(account, own, account.hub.call("GET", f"/v1/subscriptions/{own}"), account.ck)  # type: ignore[arg-type]
+    assert stale.value.code == "epoch_stale"
 
 
 def test_refused_arguments_and_a_missing_key(account: Account) -> None:
@@ -596,7 +740,14 @@ def test_the_program_login_moves_to_the_organization_without_a_new_login_and_bac
     assert (record["header"]["owner"], record["header"]["id"], record["header"]["version"]) == (account.org, rid, 2)
     assert _open_org(account, record)["refresh_token"] == "r1"
     listed = orgsubs.org_list(account, SimpleNamespace(org=account.org), None)  # type: ignore[arg-type]
-    assert listed["program_subscriptions"] == [{"kind": PROGRAM, "id": rid, "version": 2, "status": "logged_in"}]
+    [moved_login] = listed["program_subscriptions"]
+    assert {key: moved_login[key] for key in ("kind", "id", "version", "status")} == {
+        "kind": PROGRAM,
+        "id": rid,
+        "version": 2,
+        "status": "logged_in",
+    }
+    assert "unverifiable" not in moved_login
     # the way back: the same record under the person's own key again
     back = _program_args(account, program=False, back=True, job=moved["transfer"]["id"])
     returned = orgsubs.transfer(account, back, None)  # type: ignore[arg-type]
@@ -913,6 +1064,25 @@ def test_a_failure_of_an_item_that_moved_meanwhile_reports_it_done(account: Acco
     assert orgsubs._move(account, account.org, job, rid, None, program=True) == {"id": rid, "state": "done"}  # type: ignore[arg-type]
     [item] = account.hub.jobs[job]["items"]
     assert (item["state"], item["reason"]) == ("done", None)
+
+
+@pytest.mark.parametrize("earlier", ["released", "decrypt_failed"])
+def test_a_late_failure_of_an_item_that_failed_meanwhile_reports_the_stored_reason(
+    account: Account, earlier: str
+) -> None:
+    """Review 2 of #2266 at 7b4bf2a0, finding 10: the item is pending when the resume lists it, then another request
+    ends it `failed` - a new start releases it (`released`) or an earlier resume recorded another error - before this
+    resume's late `PUT {failed}` with its own error (`not_found`: the login changed its ID). The hub leaves the item as
+    it is (`orgowned.fail_item`), and the tool reports the stored reason in `moved` as in `items`, never its own."""
+    _with_key(account)
+    job, rid = _started(account)
+    account.hub.own_program = _own_program(account, _login())  # another record ID: the local error is `not_found`
+    account.hub.failed_meanwhile = (rid, earlier)
+    caller: Any = account
+    resumed = orgsubs.transfer(caller, _resume_args(account, job), cast(Any, None))
+    assert resumed["moved"] == [{"id": rid, "state": "failed", "reason": earlier}]
+    [item] = resumed["items"]
+    assert (item["state"], item["reason"]) == ("failed", earlier)
 
 
 @pytest.mark.parametrize(

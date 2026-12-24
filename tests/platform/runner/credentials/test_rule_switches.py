@@ -124,6 +124,71 @@ def test_an_older_guest_gets_no_field(monkeypatch: pytest.MonkeyPatch) -> None:
     assert asked == ["RECORDS-RULES"]
 
 
+@pytest.mark.parametrize(
+    ("others", "renders", "expected"),
+    [
+        (["pull_records"], False, {switches.FIELD: ["pull_records"]}),
+        (["pull_records"], True, {switches.FIELD: ["pull_records", switches.ALL]}),
+        ([], False, {}),
+    ],
+    ids=["records-rules-only", "records-all-rules", "the-only-switch-left-out"],
+)
+def test_the_switch_of_every_repository_goes_only_to_a_guest_that_renders_it(
+    monkeypatch: pytest.MonkeyPatch, others: list[str], renders: bool, expected: dict[str, list[str]]
+) -> None:
+    """`pull_records_all_repositories` goes only to a guest with the change RECORDS-ALL-RULES; a guest with only
+    RECORDS-RULES gets the other switches that are on and keeps that block off (its contract's enum lacks the name),
+    and no field when it was the only switch on."""
+    asked: list[str] = []
+
+    async def current_guest(_pool: Any, vm: str | None, feature: Any) -> bool:
+        assert vm == "vm-00000001"
+        asked.append(feature.name)
+        return feature.name == "RECORDS-RULES" or renders
+
+    monkeypatch.setattr(switches, "current_guest", current_guest)
+    switches.take({"limits": dict.fromkeys([*others, switches.ALL], True)})
+    request: dict[str, Any] = {"harness": {}}
+    asyncio.run(switches.amend(SimpleNamespace(pool=None), session(), request))
+    assert request == {"harness": expected}
+    assert asked == ["RECORDS-RULES", "RECORDS-ALL-RULES"]
+
+
+@pytest.mark.parametrize(
+    ("renders", "expected"),
+    [(False, ["records_decide"]), (True, ["hub_self_merge", "records_decide"])],
+    ids=["older-guest", "self-merge-rules"],
+)
+def test_the_switch_of_the_hub_s_own_merge_goes_only_to_a_guest_that_renders_it(
+    monkeypatch: pytest.MonkeyPatch, renders: bool, expected: list[str]
+) -> None:
+    """`hub_self_merge` goes only to a guest with the change SELF-MERGE-RULES; a guest without it gets the other
+    switches that are on and keeps that block off (its contract's enum lacks the name)."""
+    asked: list[str] = []
+
+    async def current_guest(_pool: Any, vm: str | None, feature: Any) -> bool:
+        assert vm == "vm-00000001"
+        asked.append(feature.name)
+        return feature.name == "RECORDS-RULES" or renders
+
+    monkeypatch.setattr(switches, "current_guest", current_guest)
+    switches.take({"limits": {"records_decide": True, switches.SELF_MERGE: True}})
+    request: dict[str, Any] = {"harness": {}}
+    asyncio.run(switches.amend(SimpleNamespace(pool=None), session(), request))
+    assert request == {"harness": {switches.FIELD: expected}}
+    assert asked == ["RECORDS-RULES", "SELF-MERGE-RULES"]
+
+
+def test_without_the_switch_of_every_repository_the_newer_change_is_not_asked(monkeypatch: pytest.MonkeyPatch) -> None:
+    """With `pull_records_all_repositories` off the runner asks only for RECORDS-RULES, as before the change."""
+    asked = _guest(monkeypatch, True)
+    switches.take({"limits": {"pull_records": True}})
+    request: dict[str, Any] = {"harness": {}}
+    asyncio.run(switches.amend(SimpleNamespace(pool=None), session(), request))
+    assert request == {"harness": {switches.FIELD: ["pull_records"]}}
+    assert asked == ["RECORDS-RULES"]
+
+
 def test_no_switch_on_adds_nothing_and_asks_no_guest(monkeypatch: pytest.MonkeyPatch) -> None:
     """With every switch off the request is the one before the change, and the guest's version is not even read."""
     asked = _guest(monkeypatch, True)

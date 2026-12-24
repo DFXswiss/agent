@@ -5,8 +5,8 @@ Every succeeded operation of this device that touched a pull request is register
 before ADR-650 too (the back-fill: an operation without a row in `runner.context_pr_involvement` is due), oldest
 first: `{session_id, operation_id, epoch, tag, role, sealed}` with the tag and the sealed body of a link
 (`crypto.context.pr_link_tag`/`seal_pr_link` under the workgroup's current key, origin `device:<session>`), so the hub
-learns the role and the time but never the repository or the number - except for a core repository (below). Each row
-also names `aliases`, the tags of the pull request under the workgroup's other epochs the device holds
+learns the role and the time but never the repository or the number - except for a repository of the hub's list
+(below). Each row also names `aliases`, the tags of the pull request under the workgroup's other epochs the device holds
 (`prlinks.aliases`, contracts/changes/PR-LINK-SAME.md), so the hub counts a pull request linked before a rotation of the
 workgroup key once; an older hub that refuses the field gets the row without it (`prlinks.send`).
 
@@ -22,16 +22,29 @@ workgroup key once; an older hub that refuses the field gets the row without it 
 | `github.merge` | `params.repo`, `params.number` | `merged` |
 | `github.get_pull_request`, `github.list_commits`, `github.list_reviews` | `params.repo`, `params.number` | `read` |
 
-**Core repositories** (ADR-1137 section 6): a round with due registrations first reads the hub's list of core
-repositories and their organization (`GET /v1/device/core-repos`, `core_repos`); a row of an operation of that
+**Core repositories** (ADR-1137 section 6) **and the installation's repositories** (ADR-1316 D-2): a round with due
+registrations first reads the hub's list - the core repositories and every repository the core organization's
+installation reaches - and their organization (`GET /v1/device/core-repos`, `core_repos`); a row of an operation of that
 organization and of a repository on that list (compared in lower case) also carries `pull {repo, number}` in the clear,
-so the hub joins the pull request to its task - a row of another organization never does, even for a listed
-repository (its tag stays opaque, ADR-650). The device decides nothing about it (E-76): the hub's answer names the
-organization and the repositories, and an empty list sends every row as before. Without
+so the hub keeps the pull request with the row's tag, and for a core repository also joins it to its task (for
+another repository of the installation it writes no task link) - a row of another organization never does, even for
+a listed repository (its tag stays opaque, ADR-650). The device decides nothing about it (E-76): the hub's answer
+names the organization and the repositories, and an empty list sends every row as before. Without
 the hub's list - a transport failure or any refusal, also an older hub's `404` - the round sends nothing: one log line
 names the failure (no payload, no repository), and every due row is retried with the backoff of a failing hub below
 (its attempts count, never given up), so the list is read again only when a row is due again. The hub is released
 before the runners (ADR-027, additive), so an older hub only delays the registrations until its release.
+
+**Outside the core repositories** (docs/platform/pull-request-records.md, "Order of the work", last step): while the
+hub's answer names `all_repositories: true` (its switch `pull_records_all_repositories`; an older hub never does), a row
+of role `created`, `adopted`, `pushed` or `rebased` that names no listed core repository of the core organization -
+also a row of another organization - carries `pull {repo, number, head_sha}`, so the hub keeps the pull request's head
+and task for its review records; a repository of the list the installation only reaches (the answer's `reached`,
+ADR-1316 D-2) counts as outside here.
+The head is the push's commit or the rebase's new head, and for a creation the head of
+the task's newest push or rebase of its branch before it (`head_of`); without a known head the row goes out as before:
+without `pull`, or with `pull` and no head for a repository of the list. A push to a branch
+without a pull request waits as above and names none.
 
 A read counts once per session and pull request (the first one). A `github.create_pull_request` that found the pull
 request open already (`result.existing`) only took it over: its role is `adopted`, never `created`, so no reader takes
@@ -39,7 +52,10 @@ the session for the pull request's creator (as its link is sealed as adopted, CI
 that pull request (`store.own_creation`, CI-02 D-12), it is `skipped`: the creation's `created` row says it already.
 
 A push or rebase names a branch, not a pull request: the pull request is the one an operation of the same task on
-this device names with that head (`store.pull_of_branch`: opened, read or merged into). While none does, the operation
+this device names with that head (`store.pull_of_branch`: opened, read or merged into; the newest; outside the core
+repositories while the hub keeps them the newest at or before the push or rebase, else the first after it, and never
+one the store knows closed by then, `store.OPEN_NOW`, so a branch name used again after its pull request was
+closed waits for the new pull request instead of giving the closed one its head). While none does, the operation
 waits (a push usually comes before the pull request is opened) - at most `RESOLVE_WINDOW` after it was made. Only then
 an operation of another task counts, the one nearest in time to the push (a branch name used again for another pull
 request never takes a new task's push); without one it is `skipped`. A back-filled push older than the window is
@@ -55,6 +71,7 @@ retried the same way; any other refusal (the item's own) -> `refused` (log line)
 
 from __future__ import annotations
 
+import re
 from datetime import timedelta
 from typing import Any, cast
 
@@ -82,6 +99,8 @@ NUMBERED = {
 BRANCHED = {"github.push": "pushed", "github.rebase": "rebased"}
 UNMOVED = frozenset({"github.merge_base", "github.rebase"})
 """Types whose `result.up_to_date` means they changed nothing: no involvement."""
+SHA_RE = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
+"""A head as the hub takes it (`pull.head_sha` of `POST /v1/device/pr-involvement`)."""
 
 
 def _text(value: object) -> str | None:
@@ -92,9 +111,11 @@ def _number(value: object) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) and value >= 1 else None
 
 
-async def target(env: ContextEnv, touch: Touch) -> tuple[str, int | None, str] | str:
+async def target(env: ContextEnv, touch: Touch, core: Core) -> tuple[str, int | None, str] | str:
     """`(repo, number, role)` of the operation (`number` None while a branch names no pull request yet), or the reason
-    it names none."""
+    it names none. A push or rebase names the task's newest pull request of its branch, as before; only a row outside
+    the core repositories while the hub keeps them (`core`, `all_repositories`) names the one of the push's own time
+    (`store.pull_of_branch` with `timed`), so the number and the sealed tag of every other row stay as they were."""
     params, result = touch.params, touch.result
     if touch.type == "github.create_pull_request":
         repo, number = _text(params.get("repo")), _number(result.get("number"))
@@ -110,10 +131,16 @@ async def target(env: ContextEnv, touch: Touch) -> tuple[str, int | None, str] |
             return "params"
         # the task's own pull request first; another task's only once the wait is over, the one nearest the push
         others = env.now() - touch.created_at > RESOLVE_WINDOW
+        timed = core[2] and not _core_repo(core, touch, repo)
         async with env.sessions.transaction() as conn:
-            number = await store.pull_of_branch(conn, touch.task_id, repo, branch, at=touch.created_at, others=False)
+            # outside, a pull request closed before the push never takes its head (a branch name used again)
+            number = await store.pull_of_branch(
+                conn, touch.task_id, repo, branch, at=touch.created_at, others=False, timed=timed, open_only=timed
+            )
             if number is None and others:
-                number = await store.pull_of_branch(conn, touch.task_id, repo, branch, at=touch.created_at, others=True)
+                number = await store.pull_of_branch(
+                    conn, touch.task_id, repo, branch, at=touch.created_at, others=True, open_only=timed
+                )
         return repo, number, role
     else:
         repo, number = _text(params.get("repo")), _number(params.get("number"))
@@ -130,16 +157,20 @@ async def target(env: ContextEnv, touch: Touch) -> tuple[str, int | None, str] |
     return repo, number, role
 
 
-Core = tuple[str | None, frozenset[str]]
+Core = tuple[str | None, frozenset[str], bool, frozenset[str]]
 """The hub's answer of `GET /v1/device/core-repos`: the core organization (None: no core organization for this
-device) and its listed repositories, `owner/name` in lower case. Only the hub's answer gives it; the device has no
-default of its own."""
+device), its listed repositories - its core repositories and those its installation reaches (ADR-1316 D-2) -,
+`owner/name` in lower case, whether the hub keeps pull requests outside them
+(`all_repositories`, absent from an older hub: False), and those of the list that are no core repository (`reached`,
+absent: none). Only the hub's answer gives it; the device has no default of its own."""
+NOTED = frozenset({"created", "adopted", "pushed", "rebased"})
+"""The roles whose row names the head of a pull request outside the core repositories (module docstring)."""
 
 
 async def core_repos(env: ContextEnv) -> Core | str:
-    """The core organization and repositories the hub names (`GET /v1/device/core-repos`, ADR-1137 section 6; module
-    docstring); without the hub's answer - a transport failure or any refusal, also an older hub's `404` - the failure
-    (logged once), and the round sends nothing."""
+    """The core organization and repositories the hub names (`GET /v1/device/core-repos`, ADR-1137 section 6 and
+    ADR-1316 D-2; module docstring); without the hub's answer - a transport failure or any refusal, also an older
+    hub's `404` - the failure (logged once), and the round sends nothing."""
     try:
         answer = await env.hub.request("GET", CORE_TARGET)
     except HubTransportError as failed:
@@ -147,16 +178,53 @@ async def core_repos(env: ContextEnv) -> Core | str:
     except HubRefusal as refused:
         why = f"code={refused.code}"
     else:
-        return cast(str | None, answer["org_id"]), frozenset(cast(list[str], answer["repositories"]))
+        return (
+            cast(str | None, answer["org_id"]),
+            frozenset(cast(list[str], answer["repositories"])),
+            answer.get("all_repositories") is True,
+            frozenset(cast(list[str], answer.get("reached", []))),
+        )
     env.line(f"pr_involvement_core_repos_retry {why}")
     return why
+
+
+async def head_of(env: ContextEnv, touch: Touch, repo: str) -> str | None:
+    """The head of the pull request a row of a role in `NOTED` names (module docstring, "Outside the core
+    repositories"): the push's commit (`result.sha`, else `params.commit_sha`), the rebase's new head
+    (`result.new_sha`); for a creation - the one other type of those roles - the head of the task's newest push or
+    rebase of its branch (`params.head`) before it (`store.head_of_branch`). None without one."""
+    if touch.type == "github.push":
+        return _sha(touch.result.get("sha")) or _sha(touch.params.get("commit_sha"))
+    if touch.type == "github.rebase":
+        return _sha(touch.result.get("new_sha"))
+    branch = str(touch.params.get("head"))
+    async with env.sessions.transaction() as conn:
+        found = await store.head_of_branch(conn, touch.task_id, repo, branch, at=touch.created_at)
+    return _sha(found)
+
+
+def _listed(core: Core, touch: Touch, repo: str) -> bool:
+    """Whether the row names a repository of the hub's list for a session of the core organization: only such a row
+    carries `pull` without a head (another organization's row stays opaque, ADR-650)."""
+    return touch.org_id == core[0] and repo.lower() in core[1]
+
+
+def _core_repo(core: Core, touch: Touch, repo: str) -> bool:
+    """Whether the row names a listed core repository: a repository of the list the installation only reaches
+    (`reached`, ADR-1316 D-2) counts as outside the core repositories for `all_repositories` (module docstring)."""
+    return _listed(core, touch, repo) and repo.lower() not in core[3]
+
+
+def _sha(value: object) -> str | None:
+    text = _text(value)
+    return text if text is not None and SHA_RE.fullmatch(text) is not None else None
 
 
 async def register(env: ContextEnv, touch: Touch, core: Core) -> str:
     """`done`, `retry`, `skipped` or `refused`; `core` the hub's answer of `core_repos` (required: no default)."""
     if touch.type in UNMOVED and touch.result.get("up_to_date") is True:
         return await _state(env, touch, "skipped", "pr_involvement_skipped reason=up_to_date")
-    found = await target(env, touch)
+    found = await target(env, touch, core)
     if isinstance(found, str):
         return await _state(env, touch, "skipped", f"pr_involvement_skipped reason={found}")
     repo, number, role = found
@@ -199,8 +267,10 @@ async def _post(env: ContextEnv, touch: Touch, pull: tuple[str, int], role: str,
         "role": role,
         "sealed": sealed,
     }
-    core_org, listed = core
-    if touch.org_id == core_org and repo.lower() in listed:  # another organization's row stays opaque (ADR-650)
+    outside = core[2] and role in NOTED and not _core_repo(core, touch, repo)
+    if outside and (head := await head_of(env, touch, repo)) is not None:
+        body["pull"] = {"repo": repo, "number": number, "head_sha": head}  # outside the core repositories
+    elif _listed(core, touch, repo):  # another organization's row stays opaque (ADR-650)
         body["pull"] = {"repo": repo, "number": number}
     if others:  # the tags under the other epochs (contracts/changes/PR-LINK-SAME.md, `prlinks.aliases`)
         body["aliases"] = others

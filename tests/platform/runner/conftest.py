@@ -2,7 +2,8 @@
 
 PostgreSQL is real: `AGENT_RUNNER_TEST_PG` names an admin DSN of a running server, otherwise one ephemeral cluster
 is created per session with `initdb` (pattern of the legacy `tests/conftest.py`). Every test that asks for
-`runner_dsn` gets its own database `t_run_<hex>`, dropped afterwards.
+`runner_dsn` gets its own database `t_run_<hex>`, dropped afterwards. A test may start a cluster of its own, also
+where the suite runs as root (`_cluster_programs`).
 
 External tools are injected (07-testing.md section 1): `fake_tools` records argv lists and answers from a script,
 `fake_clock` is a monotonic clock that only moves when the code under test sleeps, `make_host` builds a `Host`
@@ -12,8 +13,11 @@ with all of them and a valid environment.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import io
 import os
+import pwd
+import shlex
 import subprocess
 import sys
 import uuid
@@ -24,10 +28,11 @@ from typing import Any
 
 import pytest
 
-from agent_cli.pg import create_database, drop_database, ensure_cluster, stop_cluster
+from agent_cli.pg import PgError, _bin, create_database, drop_database, ensure_cluster, stop_cluster
 from agent_runner import taskkeys
 from agent_runner.contexts import offload
 from agent_runner.encoding import b64u_encode
+from agent_runner.github import review_records
 from agent_runner.host import Account, Host
 from agent_runner.model import ordered
 from agent_runner.sync import outbox as runner_outbox
@@ -72,6 +77,36 @@ def _archive_workers() -> Iterator[None]:
     """The worker processes of the archive check (`contexts.offload`, HOT-40) end with the test that started them."""
     yield
     offload.shutdown()
+
+
+CLUSTER_ACCOUNT = "nobody"
+"""The account PostgreSQL's programs run as where the suite runs as root (`_cluster_programs`)."""
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _cluster_programs(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
+    """`initdb` and `pg_ctl` for a suite that runs as root (the test VM of `test.run`): both refuse root, so a test
+    that starts a cluster of its own finds them (`AGENT_PG_BIN`) as programs that start the real ones as
+    `CLUSTER_ACCOUNT`. The files stay below root's private `tmp_path` and those the runner writes stay root's, so the
+    account keeps the one capability to reach them (`CAP_DAC_OVERRIDE`). Without root nothing changes; without an
+    installed PostgreSQL a test that needs one still fails with its own message."""
+    if sys.platform == "darwin" or os.geteuid() != 0:  # macOS has no `setpriv`; no suite runs as root there
+        yield
+        return
+    account = pwd.getpwnam(CLUSTER_ACCOUNT)
+    become = (
+        f"setpriv --reuid={account.pw_uid} --regid={account.pw_gid} --clear-groups"
+        " --inh-caps=+dac_override --ambient-caps=+dac_override"
+    )
+    programs = tmp_path_factory.mktemp("pg-bin")
+    with pytest.MonkeyPatch.context() as patch:
+        with contextlib.suppress(PgError):
+            for name in ("initdb", "pg_ctl"):
+                program = programs / name
+                program.write_text(f'#!/bin/sh\nexec {become} -- {shlex.quote(_bin(name))} "$@"\n', encoding="utf-8")
+                program.chmod(0o755)
+            patch.setenv("AGENT_PG_BIN", str(programs))
+        yield
 
 
 @pytest.fixture(scope="session")
@@ -284,6 +319,15 @@ def no_fork(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     monkeypatch.setattr(os, "fork", refuse)
     monkeypatch.setattr(os, "posix_spawn", spy)
     return started
+
+
+@pytest.fixture(autouse=True)
+def _records_switch_off() -> Iterator[None]:
+    """`agent_runner.github.review_records.PUBLISHED` is process state: every test starts as after a device state of a
+    hub with `records_decide` off (the comments decide), and a test of the records sets the switch itself."""
+    review_records.PUBLISHED[0] = False
+    yield
+    review_records.PUBLISHED[0] = False
 
 
 @pytest.fixture(autouse=True)

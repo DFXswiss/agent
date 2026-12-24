@@ -1,0 +1,266 @@
+"""U-HUB-light outside the core repositories (docs/platform/pull-request-records.md, "The hub acts outside the core
+repositories"; `agent_hub.records.outside_light`), through the device API and the job on a real PostgreSQL:
+
+- with the switch `pull_records_outside_hub` on (with `pull_records` and `pull_records_all_repositories`), a Review 1
+  record without a merge blocker at the row's head marks the hub's start of the light checks, once per head; a Review 1
+  record with a merge blocker and a Review 2 record mark nothing;
+- the job dispatches each light workflow the trusted `.github/pr-guard.json` names on the head branch with the inputs
+  `head` and `pr`, through the provider's role `coordinator` and its operation `actions.dispatch`, once;
+- it waits without an outcome for a fresh read of the head and for the provider of the row's organization, and records
+  `stale`, `expired`, `no_branch`, `no_light_workflows` and GitHub's refusal without a further dispatch;
+- the read keeps the head branch of the repository itself (none for a fork's) and the trusted light workflows;
+- the reader's client of the read outside shares the reader's rate guard (`agent_hub.pulls.reader.Reader._outside`);
+- with `pull_records_outside_hub` or `pull_records_all_repositories` off nothing is marked and the job reads nothing."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from datetime import timedelta
+from types import SimpleNamespace
+from typing import Any, cast
+
+import pytest
+
+from agent_hub import features, github_access
+from agent_hub.operations import limits
+from agent_hub.pulls import reader
+from agent_hub.records import outside_light, outside_read, outside_ready, outside_write
+from tests.platform.hub.contexts.support import Checkpoints
+from tests.platform.hub.contexts.test_ready_outside_hub import (
+    ANSWER,
+    CLEAN,
+    HUB_OFF,
+    NUMBER,
+    OUTSIDE_OFF,
+    Installation,
+    context,
+    kept,
+    read,
+)
+from tests.platform.hub.contexts.test_records_outside import HEAD, NEWER, REPO
+from tests.platform.hub.device.support import Fleet
+from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.operations.test_review_records import ACCEPTED, told, verdict
+
+BRANCH = "feature/outside"
+LIGHT = [".github/workflows/lint.yml", ".github/workflows/unit.yml"]
+STARTABLE: dict[str, Any] = {**CLEAN, "head_ref": BRANCH, "light_workflows": LIGHT}
+"""The hub's read of a head whose light checks the hub can start (`outside_read.facts_of`)."""
+
+
+@pytest.fixture(autouse=True)
+def fresh_budget() -> Iterator[None]:
+    limits.configure()
+    yield
+    limits.configure()
+
+
+@pytest.fixture
+def ops(checkpoints: Checkpoints, fleet: Fleet) -> Ops:
+    return Ops(checkpoints.outbox, fleet)
+
+
+class Client:
+    """The provider's scoped client of `actions.dispatch`: keeps each request and answers `status`."""
+
+    def __init__(self, status: int = 204) -> None:
+        self.status = status
+        self.sent: list[tuple[str, str, Any]] = []
+
+    def request(self, method: str, path: str, *, json: Any = None) -> SimpleNamespace:
+        self.sent.append((method, path, json))
+        return SimpleNamespace(status=self.status, data=None)
+
+
+class Provider:
+    """The shared provider of the tenant `org`, with its role's client."""
+
+    def __init__(self, org: Any, client: Client) -> None:
+        self.tenant, self.client_of = str(org), client
+        self.asked: list[tuple[str, str, str]] = []
+
+    def ready(self) -> bool:
+        return True
+
+    def role(self, role: str) -> Any:
+        def client(operation: str, repo: str, *, tenant: str) -> Client:
+            self.asked.append((role, operation, repo))
+            return self.client_of
+
+        return SimpleNamespace(client=client)
+
+
+def started(ops: Ops, provider: Provider | None, *, seconds: float = 0.0, known: bool = True) -> dict[str, int]:
+    """One pass of the job `records.outside_light` with `provider` as the process's provider; `known` whether GitHub
+    has named the installation's repositories yet."""
+    found: Any = provider
+    scope: Any = Installation(ops.desk.org)  # stands for `github_access.Scope`
+    scope.known = known
+    writer = outside_light.Dispatches(lambda: scope, lambda: found)
+    return outside_light.run_pass(ops.hub.pool, ops.hub.clock() + timedelta(seconds=seconds), writer)
+
+
+def lights(ops: Ops) -> list[tuple[Any, ...]]:
+    found: list[tuple[Any, ...]] = ops.desk.rows("SELECT light_head, light_outcome FROM hub.pull_record_pull")
+    return found
+
+
+def marked(ops: Ops) -> None:
+    """`REPO#544` at `HEAD` with a clean Review 1 record, which marked the start, and a fresh startable read."""
+    kept(ops, review2=False)
+    read(ops, STARTABLE)
+    assert lights(ops) == [(HEAD, None)]
+
+
+def test_a_clean_review1_record_marks_the_start_and_the_job_dispatches_each_light_workflow_once(ops: Ops) -> None:
+    marked(ops)
+    client = Client()
+    provider = Provider(ops.desk.org, client)
+    assert started(ops, provider) == {"done": 1}
+    inputs = {"ref": BRANCH, "inputs": {"head": HEAD, "pr": str(NUMBER)}}
+    workflows = f"/repos/{REPO.lower()}/actions/workflows"
+    assert client.sent == [
+        ("POST", f"{workflows}/lint.yml/dispatches", inputs),
+        ("POST", f"{workflows}/unit.yml/dispatches", inputs),
+    ]
+    assert provider.asked == [("coordinator", "actions.dispatch", REPO.lower())]
+    assert lights(ops) == [(HEAD, "done")]
+    assert started(ops, provider) == {}
+    assert len(client.sent) == 2
+
+
+def test_a_review1_record_with_a_merge_blocker_and_a_review2_record_mark_nothing(ops: Ops) -> None:
+    _task, session = kept(ops, review1=False)
+    assert lights(ops) == [(None, None)]
+    recorded = ops.register(verdict(ops, session, repo=REPO, number=NUMBER, run=1)).json()  # a merge blocker
+    assert told(recorded) == ACCEPTED
+    assert lights(ops) == [(None, None)]
+
+
+def test_the_job_waits_for_a_fresh_read_and_the_provider_of_the_organization(ops: Ops) -> None:
+    marked(ops)
+    read(ops, STARTABLE, age=outside_ready.FRESH.total_seconds())
+    assert started(ops, Provider(ops.desk.org, Client())) == {"wait": 1}
+    read(ops, {**STARTABLE, "head_sha": NEWER})
+    assert started(ops, Provider(ops.desk.org, Client())) == {"wait": 1}
+    read(ops, STARTABLE)
+    assert started(ops, None) == {"wait": 1}
+    assert started(ops, Provider("another-org", Client())) == {"wait": 1}
+    assert lights(ops) == [(HEAD, None)]
+
+
+def test_the_job_waits_for_the_first_read_and_a_known_scope(ops: Ops) -> None:
+    kept(ops, review2=False)  # marked, not read yet (no state)
+    client = Client()
+    assert started(ops, Provider(ops.desk.org, client)) == {"wait": 1}
+    assert lights(ops) == [(HEAD, None)]
+    read(ops, STARTABLE)
+    assert started(ops, Provider(ops.desk.org, client), known=False) == {"wait": 1}  # right after a start of the hub
+    assert client.sent == []
+    assert started(ops, Provider(ops.desk.org, client)) == {"done": 1}
+
+
+def test_a_claim_a_stopped_hub_left_is_settled_after_a_while(ops: Ops) -> None:
+    marked(ops)
+    ops.desk.execute("UPDATE hub.pull_record_pull SET light_outcome = 'claimed'")
+    client = Client()
+    assert started(ops, Provider(ops.desk.org, client)) == {}  # a claim of just now may still be sending
+    stuck = outside_write.STUCK.total_seconds() + 1
+    assert started(ops, Provider(ops.desk.org, client), seconds=stuck) == {outside_light.UNSETTLED: 1}
+    assert client.sent == []
+    assert lights(ops) == [(HEAD, outside_light.UNSETTLED)]
+
+
+@pytest.mark.parametrize(
+    ("facts", "state", "outcome"),
+    [
+        ({**STARTABLE, "head_ref": None}, "open", "no_branch"),
+        ({**STARTABLE, "light_workflows": []}, "open", "no_light_workflows"),
+        ({**STARTABLE, "light_workflows": ["lint.yml"]}, "open", "no_light_workflows"),
+        (STARTABLE, "closed", "stale"),
+    ],
+)
+def test_a_start_the_hub_cannot_send_is_recorded_without_a_dispatch(
+    ops: Ops, facts: dict[str, Any], state: str, outcome: str
+) -> None:
+    marked(ops)
+    read(ops, facts, state=state)
+    client = Client()
+    assert started(ops, Provider(ops.desk.org, client)) == {outcome: 1}
+    assert client.sent == []
+    assert lights(ops) == [(HEAD, outcome)]
+
+
+def test_an_old_start_expires_and_a_refusal_of_github_is_its_outcome(ops: Ops) -> None:
+    marked(ops)
+    client = Client()
+    assert started(ops, Provider(ops.desk.org, client), seconds=2 * 3600) == {"expired": 1}
+    assert client.sent == []
+    ops.desk.execute("UPDATE hub.pull_record_pull SET light_outcome = NULL, light_at = %s", ops.hub.clock())
+    read(ops, STARTABLE)
+    assert started(ops, Provider(ops.desk.org, Client(422))) == {"refused:github_422": 1}
+    assert lights(ops) == [(HEAD, "refused:github_422")]
+
+
+def test_the_read_keeps_the_head_branch_of_the_repository_and_the_trusted_light_workflows() -> None:
+    pull = {**ANSWER["repository"]["pullRequest"], "headRefName": BRANCH, "isCrossRepository": False}
+    guard = {"text": '{"lifecycle": {"light_workflows": [".github/workflows/lint.yml"]}}', "isTruncated": False}
+    _state, facts = outside_read.facts_of({"repository": {"guard": guard, "pullRequest": pull}})
+    assert facts is not None
+    assert (facts["head_ref"], facts["light_workflows"], facts["auto_ready"]) == (BRANCH, LIGHT[:1], False)
+    fork = {**pull, "isCrossRepository": True}
+    _state, facts = outside_read.facts_of({"repository": {"guard": None, "pullRequest": fork}})
+    assert facts is not None
+    assert (facts["head_ref"], facts["light_workflows"]) == (None, [])
+    many = {"text": '{"lifecycle": {"light_workflows": ' + str(["x"] * 11).replace("'", '"') + "}}"}
+    guarded = {"guard": {**many, "isTruncated": False}, "pullRequest": pull}
+    _state, facts = outside_read.facts_of({"repository": guarded})
+    assert facts is not None
+    assert facts["light_workflows"] == []
+
+
+@pytest.mark.parametrize("on", [True, False], ids=["on", "off"])
+def test_the_read_outside_shares_the_readers_rate_guard(monkeypatch: pytest.MonkeyPatch, on: bool) -> None:
+    made = SimpleNamespace(guard=object())
+    monkeypatch.setattr(github_access, "client_for", lambda _config, *, outside: made if outside else None)
+    shared = object()
+    switches = features.Switches("local", frozenset(features.FEATURES)) if on else HUB_OFF
+    found = reader.Reader(app=cast(Any, SimpleNamespace(guard=shared)))
+    try:
+        client = found._outside(SimpleNamespace(config=SimpleNamespace(features=switches)))
+    finally:
+        found.loop.close()
+    assert (cast(Any, client) is made, made.guard is shared) == (on, on)
+
+
+def test_the_read_outside_takes_the_readers_guard_once_the_readers_client_exists(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    own = object()
+    made = SimpleNamespace(guard=own)
+    monkeypatch.setattr(github_access, "client_for", lambda _config, *, outside: made if outside else None)
+    found = reader.Reader(app=None)
+    context = SimpleNamespace(config=SimpleNamespace(features=features.Switches("local", frozenset(features.FEATURES))))
+    try:
+        assert cast(Any, found._outside(context)) is made
+        assert made.guard is own  # no reader's guard to share yet
+        shared = object()
+        found.app = cast(Any, SimpleNamespace(guard=shared))
+        assert cast(Any, found._outside(context)) is made
+    finally:
+        found.loop.close()
+    assert made.guard is shared
+
+
+@pytest.mark.parametrize("switches", [HUB_OFF], ids=["hub-off"])
+def test_with_the_switch_off_a_clean_review1_record_marks_nothing(ops: Ops) -> None:
+    # with `pull_records_all_repositories` off no row and no record exist outside the core repositories at all
+    kept(ops, review2=False)
+    assert lights(ops) == [(None, None)]
+
+
+@pytest.mark.parametrize("off", [HUB_OFF, OUTSIDE_OFF], ids=["hub-off", "outside-off"])
+def test_with_a_switch_off_the_job_reads_nothing(ops: Ops, off: Any) -> None:
+    marked(ops)
+    assert outside_light.sweep(context(ops, off)) == {}
+    assert lights(ops) == [(HEAD, None)]

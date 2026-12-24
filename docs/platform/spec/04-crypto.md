@@ -521,9 +521,14 @@ imap_password, email}`, `dfx_debug {address, signature, api_url, use?}` (ADR-110
 prompt?}` (the user's personal harness rules, at most 20 000 characters, no line that starts with `# Level `, loaded
 into every new session of the user; ADR-344 – no secret, but user content the hub must not read; without `wg` the
 general record, with `wg` the user's record for that workgroup, whose text may be empty, ADR-478 §3; `quote` and
-`prompt` only together and only with `wg`), `kas {login, password}` (the login of the user's KAS account at the mail
-provider; only the user's agent tool uses it, for `subscriptions mailbox --from-kas`, 11-agent-access.md section 8.4;
-devices cache it like every record of the user, no device request uses it), `telegram_bot {token, bot_id,
+`prompt` only together and only with `wg`), `kas {login, password, takeover?}` (the login of the organization's KAS
+account at the mail provider; `takeover {by, run, until}` only in the organization's record, the reservation of one
+running `--from-kas`, no secret; ADR-418 and ADR-1892 as amended on 2026-12-23: with both switches `org_kas` and `org_subscriptions` on an organization holds at
+most one primary `kas` record sealed under its credential key, read by its active admins and their agents and by no
+device, and a user's record from before stays, sealed under the user's `CK`, until its owner moves it - same ID, the
+same body sealed again under the organization's key; only the agent tool and the web client use it, for `subscriptions
+mailbox --from-kas`, 11-agent-access.md section 8.4, and to show the password to an admin's own identity; no device
+request uses it), `telegram_bot {token, bot_id,
 bot_username|null, accounts:[{user_id, chat_id, linked_at}], notice_confirmed_at}` (ADR-706: the user's own Telegram
 bot of the hosted orchestrator, one record per user; `bot_id` the token's numeric prefix, also sent in plaintext with
 the `PUT` and kept in `hub.telegram_bot_use`; `accounts` the explicitly linked Telegram accounts, at most 10, each
@@ -641,6 +646,11 @@ plaintext that is not exactly this form (`header_invalid`).
 Writers: the client that opened the record - its owner for a person's record, an active admin for an organization's -
 under the organization's current epoch; the hub checks the length, the target organizations and the epoch and opens
 nothing (03-api.md, `PUT /v1/subscriptions/{id}/addresses`).
+Each write names the record version the writer opened and that record's signature; the hub refuses another version or
+signature, so an address sealed from a record a login replaced meanwhile, or from a record deleted and created again
+under the same ID and version, is never stored.
+A writer whose verified record names no address sends `sealed` null for the organization, which ends its stored address;
+nothing is sealed then, and a record that does not verify or open is never written.
 Readers: every member of the organization with `OK_e`; a member of another organization holds no key of it.
 Vector: one fixed sealed address (zero nonce) that the reference, its runner copy and the web client each reproduce
 byte for byte (`tests/platform/hub/crypto/test_subaddress.py`, `tests/platform/runner/crypto/test_subaddress.py`,
@@ -1613,7 +1623,9 @@ A build rule of the image builds of branch heads, signed by the platform root an
   - a branch `main`, `master`, `HEAD` or a name that may resolve to another branch, in any case (`build_branch_production`);
   - the channel tag `latest` or one of the form of a commit SHA (`build_tag_reserved`);
   - cores that are no size of the package catalogue (`vm_size_invalid`);
-  - any other field out of form, a `timeout_seconds` outside 60 to 21600 or a `max_bytes` outside 1 MiB to 64 GiB (`build_rule_invalid`).
+  - any other field out of form, a `timeout_seconds` outside 60 to 5280 or a `max_bytes` outside 1 MiB to 64 GiB (`build_rule_invalid`).
+    5280 is the work time of the build's VM (13-work-vm.md §12.2b, ADR-1849); the operator CLI names that limit in its refusal before it signs (`--timeout-seconds may be at most 5280: ...`).
+    A version stored before this bound with a larger value stays listed; the central executor refuses to build it (`build_rule_invalid`) until the operator stores a new version.
 - **Across the rules.**
   The operator CLI and the hub refuse a rule whose image and tag another rule in force names, whose image another rule in force builds from another repository, or whose branch of the same repository another rule in force names (`build_rule_conflict`, `buildrule.conflict`).
   The hub also refuses a label a version of another ID ever carried (`label_taken`: a label belongs to one ID for good, so a removed rule comes back under its own ID), a version that renames its rule (`label_changed`) and a fixed task it does not know (`task_unknown`).
@@ -2343,6 +2355,9 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   per link of auto-merge what the hub knows about a reason without facts of its head (`hub.auto_merge_state.reason_detail`, ADR-1316 P5): the source of the failed read, GitHub's code, HTTP status and message, the time, the points remaining, the reset and the period of the reader's reconciliation - flags, codes, counts, times and GitHub's message only, never a name, path or text of a repository;
   the GitHub logins of the one-review waiver of its `.github/pr-guard.json` (`one_review_authors`);
   per link of the conflict watch of the core organization the core pull request it opens to, as the watching device names it (`hub.pr_link_watch.repo_id` and `number`, ADR-1316 P3; the link's tag and sealed body stay as §4.11a says, and a link of any other repository or organization stays sealed);
+  per tag a device of the core organization or a member named, whatever repository, the pull request it opens to (`hub.pr_link_pull`: repository in lower case and number, who named it and when; ADR-1316 D-2, contracts/changes/PR-LINK-PULLS.md)
+  and the hub's own read of it (open, merged or closed with GitHub's `updated_at`, the time and code of a failed read); the tag and sealed body stay as §4.11a says, and a tag nobody named stays sealed;
+  per organization with an installation of the hub the names of the repositories that installation reaches as GitHub last answered (`hub.installation_reach`, ADR-1316 D-2);
   per listed branch its name, head SHA, CI state and counts, the time of its read, when it was listed and unlisted;
   per pull request its number, title (at most 300 characters), author login, the names of its labels, GitHub's review decision (`reviewDecision`), draft, state, base and head branch, head SHA;
   its merge state with the SHAs it was computed for, the CI of the head with its counts, the A38 review state (count, newest result, the head it names, whether it is current), the count of comments and the newest one's ID, author and time, who merged it, GitHub's times, `release`, `counted`, `merge_ready`, its class, and what wrote the row when;
@@ -2416,7 +2431,7 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
 - Data: Platform key (ADR-470): the certificates of its epochs (X25519 public key, platform-log `seq`, root signature), which platform device holds a wrap of which epoch and who wrapped it, which user's `CK` epoch is sealed for which platform epoch and by whom; the wraps themselves are HPKE ciphertext
   - Purpose: delivery to the platform devices, change notices
 - Data: Captured tasks as tickets (ADR-107, ADR-455): a task's status, urgency, person (user ID) and topic ID; links between two tasks of one organization (`hub.task_link`: link ID, the two task IDs, the kind `relates`/`blocks`/`duplicates`, who created it and when) and their audit rows on both tasks;
-  which person pinned which task of an organization to the top of the view "Who started whom", when, and when the pin ended (`hub.task_pin`, ADR-715, kept after an unpin by E-66, with the audit rows `task.pin`/`task.unpin`); that a task came from a bulk import (`imported` in its `task.create` row).
+  which person pinned which task of an organization in the view "Who started whom", when, and when the pin ended (`hub.task_pin`, ADR-715, kept after an unpin by E-66, with the audit rows `task.pin`/`task.unpin`); that a task came from a bulk import (`imported` in its `task.create` row).
   Titles, descriptions, repositories, topic and label names, custom field definitions and values, labels of a task and saved views stay sealed (`task.meta`, `topic.profile`, `topic.fields`, `task.fields`, `label.profile`, `view.profile`).
   The query language (ADR-906 §6): with a request of the task list or the counters the hub part of a query – a tree of field names, operators, IDs, codes, numbers, days and function names – and the reader's time zone (`UTC` or the name of a zone of a region of the zone database); the hub keeps of them what it keeps of the other filters of a request.
   The text of a query, every name in it, the part over sealed values and a saved filter with its name and text stay sealed (`filter.profile`)
@@ -2431,7 +2446,7 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   The names of workflows, statuses, transitions and resolutions are sealed events (`workflow.profile`, `resolution.profile`) and never reach the hub in clear
   - Purpose: enforcing transitions and conditions, the moves a task may take, moving the tasks of a status that goes, filters and reports
 - Data: Issue types, the hierarchy and keys (ADR-906 §2): the own issue types of an organization (`hub.issue_type`: IDs, level, icon code, colour name, times), the types a topic offers (`hub.topic_type`), a task's type, own type, parent and an epic's colour, the start of a topic's keys and every key number a task was given in a topic (`hub.topic_key_counter`, `hub.task_key`:
-  IDs, numbers, times), and the audit rows of each change.
+  IDs, numbers, times), the version of a topic's list of types (`hub.topic_type_list`: IDs and a number), and the audit rows of each change.
   A key number tells how far its topic's numbering has run (ADR-906 §12, invariant 2).
   The name of an own type and the key prefix of a topic are sealed events (`type.profile`, `topic.key`) and never reach the hub in clear
   - Purpose: enforcing the hierarchy, the progress of children, numbering keys for every writer, resolving a key to its task, filters
@@ -2440,8 +2455,8 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   the audit rows `task.worklog` and `task.worklog_void` with the remaining estimate before and after.
   Never the note of a log: it stays sealed in the workgroup event `task.worklog`
   - Purpose: the time spent on a task and the sums over its children, the order and the query of a list by an estimate or the time spent, who may correct or void which log
-- Data: Device placement pause (ADR-075 addendum 11): since when a platform operator closed a device for new sessions, which operator (user ID), and the reason the operator wrote (`device.placement_pause_reason`, one line of at most 200 characters; never in an audit detail)
-  - Purpose: scheduling, the platform overview, audit `device.pause`/`device.resume`
+- Data: Device placement pause (ADR-075 addendum 11): since when a platform operator closed a device for new sessions, which operator (user ID), and the reason the operator wrote (`device.placement_pause_reason`, one line of at most 200 characters; never in an audit detail); or the ID of the release request the platform closed it for, and the release commit each device's runner names (addendum 12)
+  - Purpose: scheduling, the platform overview, the production rollout, audit `device.pause`/`device.resume`
 - Data: Production logs (ADR-775): which workgroups are released for them, by whom and since when; for every attempt of a session's `loki.query` the LogQL text, the time range, limit, direction, outcome and number of entries, with task, session, task owner, the person of the turn and device (`hub.log_query`; audit `loki.read` with the text's SHA-256).
   While it runs the query the hub holds the query's result in memory only and relays it to the device; it never stores, caches or logs it - the session's history keeps it sealed under the workgroup key
   - Purpose: the hub runs the query with its own read login at the log store; release, bounds, audit

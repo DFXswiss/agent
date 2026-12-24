@@ -3,7 +3,8 @@
 exists; a heavy check never starts by itself - not after a Review 1
 comment, not on the head of a release rule other than `staging` -> `main`, not when the draft becomes ready - only on a
 person's manual command `/agent-ci run <head sha> [<check> ...]`, for exactly that head, or once per head of the
-release pull request `staging` -> `main` (ADR-1929); a newer head cancels the checks of the older one at once."""
+release pull request `staging` -> `main` of a repository whose controller entry holds that release rule
+(ADR-1929), which DFXswiss/agent never gets (ADR-2559); a newer head cancels the checks of the older one at once."""
 
 from __future__ import annotations
 
@@ -19,6 +20,7 @@ from agent_runner.ci.area import TIME
 from agent_runner.ci.controller import HELD, PAUSED, TICK_S, Controller, Orphan, light_allowed
 from agent_runner.ci.definition import parse
 from agent_runner.ci.github import COMMAND, AppGitHub, Commands, GitHubUnavailable, Order, Pull, order_of
+from agent_runner.ci.link import LinkDown, LinkRefused
 
 from .kit import FIXED, PR_OWNER, REPO, SHA, config, config_data
 from .test_controller import NEW, FakeLink, _controller, _statuses, _tick, tick_order  # noqa: F401 - fixture
@@ -247,6 +249,195 @@ def test_a_command_for_another_head_starts_nothing(tmp_path: Path) -> None:
     assert _started(link) == [(7, NEW, "lint")]
     assert logs.count("ci.order_dropped number=7 reason=not_the_head") == 1
     assert "ci.order_dropped number=9 reason=not_the_head" in logs
+
+
+@pytest.mark.parametrize("action", [False, None])
+def test_the_command_works_while_the_hub_offers_no_start_action(tmp_path: Path, action: bool | None) -> None:
+    """The switch `ci_start_action` off (`action` false), or a runner that relays no `action`: the comment command
+    starts its heavy check as before (docs/platform/pull-request-records.md: it works until the one activation)."""
+    control, link, github, _clock, logs, orders = _mixed(tmp_path)
+    link.action = action
+    github.open = [Pull(7, SHA, "develop")]
+    orders.append(Order(1, 7, SHA, ("suite",), WALL + 1))
+    for _ in range(3):
+        _tick(control)
+    assert sorted(_started(link)) == [(7, SHA, "lint"), (7, SHA, "suite")]
+    assert "ci.order number=7 checks=1" in logs
+
+
+def test_the_command_ends_while_the_hub_offers_the_start_action(tmp_path: Path) -> None:
+    """The one activation turns `ci_start_action` on: a new command is handled and starts nothing, also not after the
+    switch is off again; the light check starts as without a command, and a later command applies again."""
+    control, link, github, _clock, logs, orders = _mixed(tmp_path)
+    link.action = True
+    github.open = [Pull(7, SHA, "develop")]
+    orders.append(Order(1, 7, SHA, ("suite",), WALL + 1))
+    for _ in range(3):
+        _tick(control)
+    assert _started(link) == [(7, SHA, "lint")]
+    assert logs.count("ci.order_dropped number=7 reason=start_action") == 1
+    assert control.pending == {}
+    link.action = False  # the way back
+    _tick(control)
+    assert _started(link) == [(7, SHA, "lint")]  # the ended command never applies
+    orders.append(Order(2, 7, SHA, ("suite",), WALL + 2))
+    _tick(control)
+    _tick(control)
+    assert _started(link) == [(7, SHA, "lint"), (7, SHA, "suite")]
+
+
+def test_a_command_waits_while_the_start_action_cannot_be_read(tmp_path: Path) -> None:
+    """The runner cannot read the hub's starts: whether the action is on is unknown, so a new command waits unseen and
+    applies on the first poll whose read says the action is off."""
+    control, link, github, _clock, logs, orders = _mixed(tmp_path)
+    link.action = False
+    github.open = [Pull(7, SHA, "develop")]
+    orders.append(Order(1, 7, SHA, ("suite",), WALL + 1))
+    link.fail["starts"] = [LinkDown("x"), LinkRefused("hub_unavailable")]
+    for _ in range(2):
+        _tick(control)
+    assert [name for _number, _sha, name in _started(link)] == ["lint"]
+    assert not any(line.startswith("ci.order ") for line in logs)
+    _tick(control)
+    _tick(control)
+    assert sorted(_started(link)) == [(7, SHA, "lint"), (7, SHA, "suite")]
+    assert logs.count("ci.order number=7 checks=1") == 1
+
+
+class RestingLink(FakeLink):
+    """The runner's read of the hub's starts rests after a `404` (`agent_runner.ci.starts.OFF_S`): the plain read
+    relays `action` false although the hub offers the action already (`on`); only a read with `fresh` asks the hub."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.on = True
+
+    async def call(self, op: str, **body: Any) -> dict[str, Any]:
+        if op != "starts":
+            return await super().call(op, **body)
+        self.calls.append((op, body))
+        failing = self.fail.get("fresh") if body.get("fresh") is True else None
+        if failing:
+            raise failing.pop(0)
+        return {"starts": [], "action": self.on and body.get("fresh") is True}
+
+
+def _fresh_reads(link: Any) -> int:
+    return sum(1 for body in link.ops("starts") if body.get("fresh") is True)
+
+
+def test_a_command_reads_the_start_action_afresh_before_it_starts(tmp_path: Path) -> None:
+    """The activation while the runner's read rests: before a new command would start checks, the controller reads
+    the action afresh, once per poll and only then, and the command ends instead of starting beside the action."""
+    control, _link, github, _clock, logs, orders = _mixed(tmp_path)
+    link = RestingLink()
+    control.link = link
+    github.open = [Pull(7, SHA, "develop")]
+    for _ in range(2):
+        _tick(control)
+    assert _fresh_reads(link) == 0  # no command, no extra read
+    orders.extend([Order(1, 7, SHA, ("suite",), WALL + 1), Order(2, 7, SHA, ("e2e",), WALL + 1)])
+    _tick(control)
+    assert _fresh_reads(link) == 1  # one read for both commands of the poll
+    assert logs.count("ci.order_dropped number=7 reason=start_action") == 2
+    _tick(control)
+    _tick(control)
+    assert _fresh_reads(link) == 1
+    assert [name for _number, _sha, name in _started(link)] == ["lint"]
+
+
+def test_a_command_of_another_head_read_while_the_action_is_on_never_applies(tmp_path: Path) -> None:
+    """While the action is on, a command of a head that is not the current one is handled at once: when the head is
+    pushed back after the way back, it starts nothing."""
+    control, link, github, _clock, logs, orders = _mixed(tmp_path)
+    link.action = True
+    github.open = [Pull(7, NEW, "develop")]
+    orders.append(Order(1, 7, SHA, ("suite",), WALL + 1))
+    for _ in range(2):
+        _tick(control)
+    assert logs.count("ci.order_dropped number=7 reason=start_action") == 1
+    assert "ci.order_dropped number=7 reason=not_the_head" not in logs
+    link.action = False  # the way back
+    github.open = [Pull(7, SHA, "develop")]  # the head pushed back
+    for _ in range(3):
+        _tick(control)
+    assert ("suite" in [name for _number, _sha, name in _started(link)]) is False
+
+
+def test_a_command_of_another_head_read_while_the_read_rests_never_applies(tmp_path: Path) -> None:
+    """The two cases together: the activation while the runner's read rests, and a command of another head. Read the
+    first time, the command gets a fresh read, is handled while the action is on, and starts nothing after the way
+    back when its head is pushed back."""
+    control, _link, github, _clock, logs, orders = _mixed(tmp_path)
+    link = RestingLink()
+    control.link = link
+    github.open = [Pull(7, NEW, "develop")]
+    orders.append(Order(1, 7, SHA, ("suite",), WALL + 1))
+    _tick(control)
+    assert _fresh_reads(link) == 1
+    assert logs.count("ci.order_dropped number=7 reason=start_action") == 1
+    link.on = False  # the way back
+    github.open = [Pull(7, SHA, "develop")]  # the head pushed back
+    for _ in range(3):
+        _tick(control)
+    assert ("suite" in [name for _number, _sha, name in _started(link)]) is False
+
+
+def test_a_command_waits_while_the_fresh_read_fails(tmp_path: Path) -> None:
+    """The plain read answers the action off from its rest, the fresh read fails: whether the action is on is
+    unknown, so the command stays unseen and starts nothing; the next poll reads afresh again and decides it."""
+    control, _link, github, _clock, logs, orders = _mixed(tmp_path)
+    link = RestingLink()
+    link.on = False
+    link.fail["fresh"] = [LinkDown("x")]
+    control.link = link
+    github.open = [Pull(7, SHA, "develop")]
+    orders.append(Order(1, 7, SHA, ("suite",), WALL + 1))
+    _tick(control)
+    assert not any(line.startswith(("ci.order ", "ci.order_dropped")) for line in logs)
+    assert 1 not in control.seen
+    for _ in range(3):
+        _tick(control)
+    assert _fresh_reads(link) == 2
+    assert logs.count("ci.order number=7 checks=1") == 1
+    assert (7, SHA, "suite") in _started(link)
+
+
+def test_a_command_of_another_head_gets_a_fresh_read_again_after_a_failed_one(tmp_path: Path) -> None:
+    """The fresh read for a command of another head fails: the command stays unseen and out of the dropped ones, so
+    the next poll reads afresh again, finds the action on and handles it; after the way back it starts nothing."""
+    control, _link, github, _clock, logs, orders = _mixed(tmp_path)
+    link = RestingLink()
+    link.fail["fresh"] = [LinkDown("x")]
+    control.link = link
+    github.open = [Pull(7, NEW, "develop")]
+    orders.append(Order(1, 7, SHA, ("suite",), WALL + 1))
+    _tick(control)
+    assert 1 not in control.seen
+    assert 1 not in control.dropped
+    _tick(control)
+    assert _fresh_reads(link) == 2
+    assert logs.count("ci.order_dropped number=7 reason=start_action") == 1
+    link.on = False  # the way back
+    github.open = [Pull(7, SHA, "develop")]  # the head pushed back
+    for _ in range(3):
+        _tick(control)
+    assert ("suite" in [name for _number, _sha, name in _started(link)]) is False
+
+
+def test_a_command_of_another_head_applies_later_while_the_action_is_off(tmp_path: Path) -> None:
+    """While the action is off, a command of a head not yet listed stays unseen as before and applies once its head is
+    the current one."""
+    control, link, github, _clock, logs, orders = _mixed(tmp_path)
+    link.action = False
+    github.open = [Pull(7, SHA, "develop")]
+    orders.append(Order(1, 7, NEW, ("suite",), WALL + 1))
+    _tick(control)
+    assert logs.count("ci.order_dropped number=7 reason=not_the_head") == 1
+    github.open = [Pull(7, NEW, "develop")]
+    for _ in range(3):
+        _tick(control)
+    assert (7, NEW, "suite") in _started(link)
 
 
 class JoiningLink(FakeLink):
@@ -1451,6 +1642,20 @@ def test_a_seeding_repository_applies_nothing_from_an_incomplete_read_and_keeps_
 # --- ADR-1929: the release pull request `staging` -> `main` runs its heavy checks by itself ---------------------------
 
 RELEASES = [{"head": "develop", "base": "staging"}, {"head": "staging", "base": "main"}]
+
+
+def test_the_documented_entry_of_this_repository_starts_no_heavy_check() -> None:
+    """ADR-2559: a heavy suite of DFXswiss/agent starts only on a person's order, so no document gives its controller
+    entry the release rule `staging>main`, which starts every heavy check by itself (ADR-1929)."""
+    root = Path(__file__).resolve().parents[4]
+    entries = [
+        line
+        for path in [*(root / "docs").rglob("*.md"), root / "CONTRIBUTING.md"]
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if "repo=DFXswiss/agent," in line
+    ]
+    assert entries
+    assert [line for line in entries if "release=staging>main" in line] == []
 
 
 def _released(tmp_path: Path, **changes: Any) -> tuple[Controller, Any, Any, list[float], list[str], list[Order]]:

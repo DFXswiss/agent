@@ -34,7 +34,7 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 3,
     reason:
       'the responsible part of each organisation the user belongs to that names the pull request, and its sections ' +
-      '"Merge through the hub" and "Heavy checks" per organisation and workgroup that links it (a handful each, ADR-1660)',
+      '"Merge by the hub" and "Heavy checks" per organisation and workgroup that links it (a handful each, ADR-1660)',
   },
   'src/ui/subscriptions/AddSeveral.tsx': {
     count: 2,
@@ -81,6 +81,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'the working modes of a task and those of the catalogue it can switch on (at most 64, ADR-098)',
   },
   'src/ui/composer/Attachments.tsx': { count: 1, reason: 'files attached to one prompt (at most 10, ADR-109)' },
+  'src/ui/composer/OrderTodos.tsx': {
+    count: 1,
+    reason: 'the to-dos of origin order a new task takes (at most MAX_ORDER_TODOS = 20, core/tasks/orderTodos.ts)',
+  },
   'src/ui/vm-queue/VmQueue.tsx': {
     count: 2,
     reason: 'the three kinds of VM and the waiting starts one device reports (at most 100, VM-QUEUE)',
@@ -308,6 +312,11 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   },
   'src/ui/screens/task/TaskFields.tsx': { count: 1, reason: 'the three statuses of a task (closed list)' },
   // the task page in two columns (work management, WM-08)
+  // WM-15b: the full list of the runs on a task is the WindowedList task.rule-runs
+  'src/ui/screens/task/work/AutomationField.tsx': {
+    count: 1,
+    reason: 'the newest five runs of the rules on a task (calm pages C3); every run is on its sub-page',
+  },
   'src/ui/screens/task/work/ChoiceMenu.tsx': {
     count: 1,
     reason: 'the types a topic offers (at most 105, the hub bound of a topic list: five built-in and own types)',
@@ -490,6 +499,15 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: 'the views of a topic as its page bar (a registry of a handful, each package adds one)',
   },
+  'src/ui/screens/board/BoardScreen.tsx': {
+    count: 7,
+    reason:
+      'the status board of a topic, each list bounded: the boards of the topic as choices (a handful), the figures of ' +
+      'the summary (at most five), its columns (a handful) and their heads beside the lanes (from md and on a phone), ' +
+      'the first ten cards of each column (the hub page of CARDS_SHOWN; every other one is on ' +
+      'the full list /o/:org/topics/:topic/board/columns/:column) and the first ten lanes (every other one is on ' +
+      '/o/:org/topics/:topic/board/lanes)',
+  },
   'src/ui/screens/timeline/TimelineScreen.tsx': {
     count: 6,
     reason:
@@ -516,6 +534,24 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason:
       'the closed list of the dialog that adds a type to a topic: native <option>s of the types its list does not ' +
       'name yet (at most the five built-in types and the 50 live own types)',
+  },
+  'src/ui/screens/topic-settings/BoardsSection.tsx': {
+    count: 5,
+    reason:
+      'the closed lists of the dialogs of a board: native <option>s of its two modes, four swimlanes and three units, ' +
+      'its live columns (at most 10, LIVE_COLUMNS of the hub) as rows and as native <option>s of the column of a ' +
+      'status, the live statuses of its topic (at most 30, LIVE_STATUSES of a workflow) and its quick filters (at ' +
+      'most 10, body_board_profile)',
+  },
+  'src/ui/screens/automation/RuleScreen.tsx': {
+    count: 3,
+    reason:
+      'the closed list of the workgroups whose runs of a rule are shown (native <option>s of the workgroups of the ' +
+      "organization the reader reads) and the numbered list of a rule's actions in their order (at most ten)",
+  },
+  'src/ui/screens/automation/parts.tsx': {
+    count: 1,
+    reason: 'the ready rules of the catalog as radio buttons of the dialog of a new rule (at most 20)',
   },
 
   'src/ui/screens/members/MembersScreen.tsx': { count: 1, reason: 'native <option>s of the org workgroups' },
@@ -694,12 +730,23 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason:
       "at most LINE_MAX links of one task in a situation-view entry, the rest counted with a link to the task's tab",
   },
-  // milestones (ADR-1049 section 9)
-  'src/ui/records/PullRecords.tsx': {
+  'src/ui/merges/ConditionTree.tsx': {
     count: 2,
     reason:
-      'the section of the records per organisation that links the pull request (a handful), and the to-do list of ' +
-      'each task that links it there (at most OVERVIEW_LIMIT = 10; pull-request-records.md "The page")',
+      'the points of the merge as the segments of one bar and the entries of one level of the tree (each at most ten, ' +
+      'the bound of workgroup-merge-conditions.response.json)',
+  },
+  // milestones (ADR-1049 section 9)
+  'src/ui/records/PullRecords.tsx': {
+    count: 3,
+    reason:
+      'the section of the records per organisation that links the pull request (a handful), the to-do list of ' +
+      'each task that links it there (at most OVERVIEW_LIMIT = 10; pull-request-records.md "The page") and the ' +
+      'blockers of its stored decision (at most OVERVIEW_LIMIT = 10, the others folded; at most MAX_BLOCKERS = 64)',
+  },
+  'src/ui/release/RolloutSteps.tsx': {
+    count: 1,
+    reason: 'the folds of the earlier rollout steps, ten steps each (at most 9: MAX_N = 99 steps, ADR-1821 section 11)',
   },
   'src/ui/records/TodoList.tsx': {
     count: 1,
@@ -768,6 +815,13 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason:
       'the organisations the user is an admin of (a handful) and, on the landing page, the first ten waiting ' +
       'subscriptions of one (OVERVIEW_LIMIT); the full list of all of them is a WindowedList (ADR-1892)',
+  },
+  'src/ui/subscriptions/AddressOutcomes.tsx': {
+    count: 1,
+    reason:
+      "the summary of the page's own writes of the members' addresses: one line per kind of outcome, a closed set " +
+      '(unreadable, unwritable, one per reason of a refusal), at most OVERVIEW_LIMIT = 10 with the rest counted on ' +
+      "the last line; each record's outcome stands on its own row (ADR-1892 section 6c)",
   },
   'src/ui/subscriptions/FreePreview.tsx': {
     count: 3,

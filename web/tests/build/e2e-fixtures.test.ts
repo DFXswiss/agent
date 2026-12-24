@@ -79,6 +79,11 @@ function get(path: string) {
   return result;
 }
 
+/** The titles of the tests and groups of a Playwright file, in whatever form and quotes its calls spell them. */
+function titlesOf(source: string): string[] {
+  return [...source.matchAll(/^ *test(?:\.\w+)*\(\s*(['"`])(.+?)\1/gm)].map(([, , title]) => title!);
+}
+
 describe('e2e environment', () => {
   it('uses WP_PORT_BASE+2, else WEB_E2E_PORT, else 8790', () => {
     expect(e2ePort({ WP_PORT_BASE: '20260' })).toBe(20262);
@@ -179,6 +184,28 @@ describe('e2e environment', () => {
     const { default: config } = await import('../../playwright.config.ts');
     for (const project of config.projects ?? [])
       expect(isAfterSuite(project.name!), project.name).toBe((project.dependencies ?? []).length > 0);
+  });
+
+  it('leaves exactly the scaling checks of the volume specs to the desktop', async () => {
+    const { default: config } = await import('../../playwright.config.ts');
+    const inverted = (name: string) => (config.projects ?? []).find((project) => project.name === name)!.grepInvert;
+    expect(inverted('volume')).toBeUndefined();
+    const phone = inverted('volume-mobile') as RegExp;
+    const left = readdirSync(join(WEB_DIR, 'e2e', 'volume'))
+      .filter((file) => file.endsWith('.spec.ts'))
+      .flatMap((file) =>
+        titlesOf(readFileSync(join(WEB_DIR, 'e2e', 'volume', file), 'utf8'))
+          // Playwright matches the project, the file and the title, joined by spaces
+          .filter((title) => phone.test(`volume-mobile volume/${file} ${title}`)),
+      );
+    expect(left).toEqual(['scale:chat.1000', 'scale:chat']);
+  });
+
+  it('reads the titles of the volume specs in every form of a test', () => {
+    const calls = ["('scale:a', f)", '("scale:b", f)', '(`scale:c`, f)', ".only('scale:d', f)", '.fixme("scale:e", f)'];
+    const groups = [".describe('scale:f', f)", '.describe.serial(\n  "scale:g", f)', ".skip(phone, 'no title')"];
+    const source = [...calls, ...groups].map((call) => `  test${call};\n`).join('');
+    expect(titlesOf(source)).toEqual(['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((name) => `scale:${name}`));
   });
 
   it('picks the Python of the hub', () => {
@@ -453,7 +480,7 @@ describe('the switch of the start page of net free in the Playwright suites', ()
     expect(fixtures).toMatch(/startNetFreeNow\.on = startNetFree;\n\s+await use\(\);\n\s+startNetFreeNow\.on = false;/);
     // a file that takes a browser or a `test` from Playwright itself (not from the suites' fixtures, whose browser is
     // switched) sets the switch itself; the time to interactive reads its own server's configuration, which has no
-    // features (`testConfig`)
+    // features (`testConfig`), and a run against a running system shows that system as it is
     expect(testConfig(ORIGIN, 'K')).not.toHaveProperty('features');
     const own = /import \{[^}]*\b(test|chromium|firefox|webkit)\b[^}]*\} from '@playwright\/test'/;
     const roots = [join(WEB_DIR, 'e2e'), join(WEB_DIR, '..', 'e2e', 'platform')];
@@ -469,13 +496,14 @@ describe('the switch of the start page of net free in the Playwright suites', ()
       return own.test(source) && opens.test(source);
     });
     expect(direct.map((file) => file.slice(join(WEB_DIR, '..').length + 1)).sort()).toEqual([
+      'web/e2e/fixtures/environment-guard.ts',
       'web/e2e/fixtures/test.ts',
       'web/e2e/helpers/community.ts',
       'web/e2e/performance.spec.ts',
       'web/e2e/stay-signed-in.spec.ts',
       'web/e2e/volume/fixtures.ts',
     ]);
-    for (const file of direct.filter((name) => !name.endsWith('performance.spec.ts')))
+    for (const file of direct.filter((name) => !/(performance\.spec|environment-guard)\.ts$/.test(name)))
       expect(readFileSync(file, 'utf8'), file).toMatch(/\b(startNetFreeSwitch|switchedBrowser)\(/);
     // the platform suite takes its `test` from its fixtures, which extend the web fixtures
     expect(readFileSync(join(roots[1]!, 'fixtures', 'test.ts'), 'utf8')).toContain(

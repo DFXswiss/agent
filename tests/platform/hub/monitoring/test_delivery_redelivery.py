@@ -601,6 +601,25 @@ def test_a_failed_read_of_the_address_asks_nothing_until_a_read_finds_this_hub(s
     assert hold_of(scene)[2] is None
 
 
+@pytest.mark.parametrize("code", ["provider_busy", "throttled"])
+def test_a_read_of_the_address_that_never_left_is_no_read_and_the_next_pass_reads_again(
+    scene: Scene, code: str
+) -> None:
+    """A read that the provider's busy lock or the source's own hold kept from leaving records nothing: the hook keeps
+    no failed-read mark, and the next pass reads the address and asks."""
+    lost = lost_ones(scene, 2)
+    scene.source.address_failure = code
+    scene.run()
+    assert scene.source.address_reads == 1
+    assert scene.source.redeliveries == []
+    [[read_at]] = scene.watch.desk.rows("SELECT address_at FROM hub.gh_hook_health WHERE hook = %s", HOOK)
+    assert read_at is None
+    scene.source.address_failure = None
+    scene.later()
+    assert scene.source.address_reads == 2
+    assert sorted(scene.source.redeliveries) == sorted(attempt.id for attempt in lost)
+
+
 def test_a_job_without_this_hub_s_address_asks_nothing(scene: Scene) -> None:
     lost_ones(scene, 1)
     pool = scene.watch.hub.app.state.hub.pool

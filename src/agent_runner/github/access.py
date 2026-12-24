@@ -5,12 +5,14 @@
 every failure into `CheckFailed`: a missing or refused connection (`NotConnected`, `401`) is `github_not_connected`,
 a `403` of any request in the block what the repository check would answer for it (`reach.forbidden`: the next step
 of an access refusal, the missing permission of a company account's App), any other GitHub failure `upstream_error`
-(a pre-check is not retried; the session may request the operation again; an organisation that requires SSO
-authorisation of the token is named, `ops.SSO_REQUIRED`). That general sentence names neither the request nor GitHub's
-answer, so a pre-check may name them itself before the block sees the failure: the pre-check of `github.merge_base`
-does for its four requests (`merge_base.request_failed`, as HOT-56 rule 3), and leaves the `403`s `reach.forbidden`
-names, `401`, SSO and `rate_limited` to this block. `repository(client,
-repo)` is `GET /repos/{repo}` with an access refusal -> `repo_not_accessible` with the one next step
+(an organisation that requires SSO authorisation of the token is named, `ops.SSO_REQUIRED`; a failure of the moment,
+`GitHubError.retryable` - GitHub unreachable, a server error, or the hub that could not hand the identity's token -
+also marks the step's note transient, so the pipeline holds the operation as `github_unavailable` and checks it again,
+HOT-52, `precheck.access_failed`; only a lasting failure is refused, and the session may request it again). That
+general sentence names neither the request nor GitHub's answer, so a pre-check may name them itself before the block
+sees the failure: the pre-check of `github.merge_base` does for its four requests (`merge_base.request_failed`, as
+HOT-56 rule 3), and leaves the `403`s `reach.forbidden` names, `401`, SSO and `rate_limited` to this block.
+`repository(client, repo)` is `GET /repos/{repo}` with an access refusal -> `repo_not_accessible` with the one next step
 (`reach.refusal`, KOR-65) and returns the answer (default branch, `html_url`), so the pre-checks need no second
 request for it. `writable(client, repo)` adds where a write goes: the repository itself, or the fork of an identity
 that may only read it (`fork.route`, HOT-33).
@@ -18,13 +20,13 @@ that may only read it (`fork.route`, HOT-33).
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Any
 
 from agent_runner.github import fork, identity, ops, reach
 from agent_runner.github.client import GitHubClient, GitHubError
-from agent_runner.github.precheck import ACCESS_FAILED
+from agent_runner.github.precheck import access_failed
 from agent_runner.operations.extensions import CheckFailed, PrecheckRequest
 
 
@@ -44,7 +46,9 @@ async def client(request: PrecheckRequest) -> AsyncIterator[GitHubClient]:
             raise refused from None
         if error.kind == "unauthorized":
             raise CheckFailed("github_not_connected", message=ops.NOT_CONNECTED) from None
-        raise CheckFailed("upstream_error", message=ops.SSO_REQUIRED if error.sso else ACCESS_FAILED) from None
+        if error.sso:
+            raise CheckFailed("upstream_error", message=ops.SSO_REQUIRED) from None
+        raise access_failed(error) from None
 
 
 async def repository(github: GitHubClient, repo: str, *, write: bool = False) -> dict[str, Any]:
@@ -63,8 +67,13 @@ async def repository(github: GitHubClient, repo: str, *, write: bool = False) ->
     return found
 
 
-async def writable(github: GitHubClient, repo: str) -> tuple[dict[str, Any], dict[str, Any] | None]:
+async def writable(
+    github: GitHubClient, repo: str, *, first: Callable[[dict[str, Any]], Awaitable[None]] | None = None
+) -> tuple[dict[str, Any], dict[str, Any] | None]:
     """The repository answer and where a write goes: None for the repository itself, else the fork's data
-    (`fork.route`, HOT-33)."""
+    (`fork.route`, HOT-33). `first` judges the repository answer before the way through a fork is looked for: a write
+    that belongs in the repository itself needs no fork, so a missing one never refuses it."""
     found = await repository(github, repo)
+    if first is not None:
+        await first(found)
     return found, await fork.route(github, repo, found)

@@ -161,10 +161,10 @@ from agent_runner.operations import (
     contentfree,
     drain,
     failures,
+    record_fields,
     records,
     register,
     results,
-    review_record,
     rules,
 )
 from agent_runner.operations import settings as workgroup_settings
@@ -234,7 +234,9 @@ def _answered(op: Operation, decision: register.Decision) -> dict[str, Any]:
     executor returns it), its booking order of a dedicated Mac (ADR-1106) and the
     tag of the task's pull request it matched for a `github.workflow_dispatch` (ADR-1259 section 3); the executor
     carries each out. Of a `review.verdict` whether the hub stored its review record (check H3f), which the verdict's
-    result names."""
+    result names; of an update with `notice` the reason the hub kept no notice record (check H3h), which its result
+    names; of a `github.comment` the hub's answer to its release record, by which the executor posts the comment or
+    not."""
     kept: dict[str, Any] = {}
     if decision.milestone is not None:
         kept[register.MILESTONE_ANSWER] = decision.milestone
@@ -250,9 +252,8 @@ def _answered(op: Operation, decision: register.Decision) -> dict[str, Any]:
         kept[ready_target.DATA] = True  # the hub marks the draft ready itself (WP-29b of ADR-1932)
     if decision.pull_page is not None and op.type in pull_page.TYPES:
         kept[pull_page.DATA] = decision.pull_page  # PR-2279: the executor puts the page address first in the text
-    if op.type == review_record.TYPE:
-        # H3f: whether the hub stored the review record; the verdict's result names it (`review_record.result`)
-        kept.update(review_record.kept(decision.review_record, decision.record_refused))
+    # H3f, H3g, H3h: what the hub answered to the record of the registration, by its kind; the result names it
+    kept.update(record_fields.kept(op.type, decision))
     return kept
 
 
@@ -411,6 +412,17 @@ def clean_error(error: Mapping[str, Any], *, refused: bool = True) -> dict[str, 
     if isinstance(retryable, bool):
         out["retryable"] = retryable
     return out
+
+
+def _review_shape(op_type: str, code: str, data: Mapping[str, Any]) -> str | None:
+    """The reason of the hub's `params_invalid` for a `github.comment` whose registration named the facts of the
+    pre-check (`review_once.DATA`): the merge signal of its block in the shape of the hub's switch `finding_classes`,
+    as the newest device state names it (`review_once.held`, as the device's guard reads it), never an outdated runner
+    (`failures.review_shape_reason`, the production incident of 2026-12-24, ADR-2294). None for every other refusal and
+    for a registration without facts, whose reason stays that of the code (`failures.hub_reason`)."""
+    if code != "params_invalid" or op_type != review_once.COMMENT:
+        return None
+    return failures.review_shape_reason(op_type, data.get(review_once.DATA), review_once.held())
 
 
 class Pipeline:
@@ -688,6 +700,8 @@ class Pipeline:
             checked = await self._check(op, session)
         except CheckFailed as failed:
             error, step = failed.error(), failed.next_step
+            if isinstance(failed.__context__, GitHubError):  # what GitHub answered; the refusal names only its code
+                self.line(ops.precheck_refused(op.id, op.type, str(error.get("code")), failed.__context__))
             if note.seconds is not None:
                 resume = self.env.wall() + note.seconds + QUOTA_MARGIN_S
                 self._quota_until[op.id] = (QUOTA_REASON, resume, op.session_id)
@@ -1003,7 +1017,7 @@ class Pipeline:
                         dispatch_facts=dispatch_facts.hub_takes_facts(self.env.desired),
                         merge_targets=merge_release.hub_takes_target(self.env.desired),
                         ready_targets=ready_target.hub_takes(self.env.desired),
-                        review_records=review_record.hub_takes(self.env.desired),
+                        taken=record_fields.taken(self.env.desired),
                         todo_facts=register.hub_takes_todos(self.env.desired),
                         page_facts=pull_page.hub_takes(self.env.desired),
                     )
@@ -1176,10 +1190,13 @@ class Pipeline:
     def _refusal(self, op: Operation, decision: register.Decision) -> dict[str, Any]:
         """The error object of a refusal the hub decided, which it answers with its code only: every refusal names its
         reason - from the facts of the pre-check where they tell it (the missing fact of the label `ci`, ADR-983; the
-        existing review comment, ADR-1145; the subagent limits), else the reason of the code (`failures.hub_reason`).
-        A review comment the hub refuses with `params_invalid` gets that reason too, in both states of the switch
-        `records_decide`: the code and the facts do not tell the hub's end of the comment (`reviews.ended`) from its
-        refusal of a merge signal of the wrong shape (`reviews.shaped`)."""
+        existing review comment, ADR-1145; the subagent limits; a review comment the hub ended and says so,
+        `Decision.review_ended`; a review comment whose registration named its facts, `_review_shape`), else the reason
+        of the code (`failures.hub_reason`), whose outdated-runner sentence of a review comment is left for a
+        registration without facts. A review comment the hub refuses with `params_invalid` without that flag never
+        names `review.verdict`: the code and the facts alone do not tell the hub's end of the comment (`reviews.ended`)
+        from its refusal of a merge signal of the wrong shape (`reviews.shaped`), so the sentence names the shape's
+        field where the facts show it wrong."""
         code = str(decision.error_code)
         data = (op.checked or {}).get("data") or {}
         repo, number = op.params.get("repo"), op.params.get("number")
@@ -1196,9 +1213,15 @@ class Pipeline:
         elif (decision.state, code, op.type) == ("rejected", "rights_denied", ready_target.TYPE):
             # the hub's check H3e (WP-29b of ADR-1932): its only rejection of this type with that code, by its reason
             text = ready_target.message(decision.ready_refused)
-        elif decision.record_refused is not None and op.type == review_record.TYPE:
-            # the hub's check H3f (pull request records): the review record it refused, by its reason
-            text = review_record.message(decision.record_refused)
+        elif (recorded := record_fields.refusal(op.type, decision)) is not None:
+            # the hub's checks H3f, H3g and H3h (pull request records): the record it refused, by its kind's sentence
+            text = recorded
+        elif decision.review_ended and op.type in failures.REVIEW_TYPES:
+            # the hub's check H3b while `records_decide` is on, named by the hub itself: the record replaces the comment
+            text = failures.REVIEW_ENDED
+        elif (shape := _review_shape(op.type, code, data)) is not None:
+            # the hub's check H3b of the merge signal's shape (`reviews.shaped`, ADR-2294): the field to change
+            text = shape
         else:
             text = hub_reason(op.type, decision.state, code, needs=decision.outdated_needs)
         return {"code": code, "message": text}

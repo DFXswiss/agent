@@ -30,6 +30,8 @@ closed task keeps its last state and stays open (§4).
 Amended by [ADR-1088](1088-the-hub-orders-the-fix-of-a-conflict-as-priority-1.md) (2026-12-14): behind the feature switch `auto_fix_conflicts` the hub orders the fix of a conflict of a task's pull request as priority 1 (its sections 4 to 6), and the assignment item carries `auto_fix {open, fixing}`, whose pull requests get no conflict notice of the device's own (its sections 6 and 13).
 Superseded in part by [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (work package P9a, #1965, decision D-4): the branch keeper is gone - no platform commit lands on a task branch, and the conflict watch itself tells every watching session in every live state (`watch.NOTICE`, in the tick of the daemon task `github_pr_watch`), where the summary,
 section 2 and the texts below say "through the keeper" or "the keeper's tick"; the keeper's migration note is the refusal text of `github.merge` (`github.migration_note`), and the transfer kinds `keeper_export` and `keeper_import` are refused.
+Amended by [ADR-2431](2431-multi-session-routes-place-after-the-answer.md) (2026-12-24, ADR-1191): a report of `POST /v1/device/pr-watch` starts at most two tasks (five until #2638), the first in the order of its items among those whose start the conditions of this decision allow.
+The report decides them before its locks and again under the task's lock, and a refused task takes no place; it creates the sessions waiting for the scheduler's worker, and the notice of a further allowed task is kept, answered `waits` and started by one of the device's next reports.
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-50](../KONZEPT.md#e-50)
 - Deviates from DESIGN.md: no
@@ -269,6 +271,21 @@ and are not `merged` (hub migration `20261222225014_pr_link_watch_reader`) and e
 tie by key, never by a scan of `hub.pr_link_watch` or `hub.pr_link` (ADR-1191).
 Only `hub.core_repo`, the small table of the listed repositories, may be read by a scan (50 rows in one page in the
 timing seed), which the planner prefers to its primary key at that size.
+
+Amended on 2026-12-22 as well (ADR-1316 D-2, contracts/changes/PR-LINK-PULLS.md): a second job of the hub,
+`pulls.linked`, settles the closed tasks' links whose pull request the hub knows in the clear
+(`hub.pr_link_pull`: named by a device's involvement row or by a member) and that have no outcome and no open task
+watches: `merged` or `closed` on its watch row when the hub's state of that pull request says so - the reader's
+(ADR-1137) where the reader holds it current (`agent_hub.pulls.held.READER_HOLDS`), else the job's own read with the
+hub's own installation - and `checking` for a stored `closed` the hub reads open again; a stored `merged` is final.
+It writes the same columns as `watch.reader_ended`.
+Where both jobs take a link (a coordinated core repository the
+reader keeps current, a pull request tied to the link's task) they read the same reader row and each leaves a row
+whose state is its target already, so the second writes nothing; where the reader does not keep a core repository
+current, `watch.reader_ended` takes nothing and `pulls.linked` reads the pull request itself (module docstring of
+`agent_hub.pulls.linked`, "Two jobs").
+The task stays closed, no outcome is booked and nothing is told; a link whose pull request the hub cannot read (no
+installation reaches the repository, a read that fails) keeps its stored state and stays open.
 
 ### 5. Visibility
 

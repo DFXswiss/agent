@@ -31,7 +31,7 @@ from agent_hub.features import (
     RECORDS_DECIDE,
     Switches,
 )
-from agent_hub.mergepolicy import contract, engine
+from agent_hub.mergepolicy import contract, engine, tree
 from agent_hub.mergepolicy.assess import assess
 from agent_hub.mergepolicy.inputs import KEY, config_subset
 from agent_hub.merging import freeze
@@ -54,13 +54,15 @@ def fresh_position() -> Iterator[None]:
 
 
 def stored(facts: Any) -> dict[str, Any]:
-    """The facts as `hub.core_pull_facts.facts` keeps them, with the inputs of the merge assessment."""
+    """The facts as `hub.core_pull_facts.facts` keeps them, with the inputs of the merge assessment, built as a hub of
+    the switch `records_decide` builds them (`review_columns.BUILT`, which only the switch's decision reads)."""
     data = dataclasses.asdict(facts)
     for name in ("head_key", "facts_key", "head_sha", "named_checks"):
         data.pop(name)
     data["head_at"] = format_time(facts.head_at)
     data["merge_methods"] = list(facts.merge_methods)
     data[KEY] = {"config": config_subset(APP.config()), "release_gate": None}
+    data[review_columns.BUILT] = True
     return data
 
 
@@ -179,19 +181,22 @@ def test_the_decision_is_the_executors_own_assessment_with_every_blocker() -> No
     assert (blocked.verdict, blocked.blockers) == (expected.verdict, engine.failing(expected))
 
 
-NO_RECORD = (None, None, None, None, None, 0)
-"""The review columns of `decide._ROW_RECORDED` (from `decide.REVIEWS` on) without a review record, then the freeze
-column `z.frozen` and the freeze revision (0) of an organization without a freeze row."""
-RECORDED = ("no_defect", True, "no_defect", True, None, 0)
-"""The review columns of a clean Review 1 and Review 2 record of the head, then no freeze row."""
-ONLY_REVIEW1 = ("no_defect", True, None, False, None, 0)
-"""The review columns of a clean Review 1 record of the head and no Review 2, then no freeze row."""
+NO_RECORD = (None, None, None, None, None, None, None, None, 0, 0)
+"""The review columns of `decide._ROW_RECORDED` (from `decide.REVIEWS` on) without a review record, the classes their
+records confirm and the time of the Review 1 record of the head (none), then the freeze column `z.frozen` and the
+freeze revision (0) of an organization without a freeze row, then the repository's revision (0, never changed)."""
+RECORDED = ("no_defect", True, "no_defect", True, None, None, NOW, None, 0, 0)
+"""The review columns of a clean Review 1 and Review 2 record of the head that confirm no class, Review 1 given at
+`NOW`, then no freeze row and the repository's revision."""
+ONLY_REVIEW1 = ("no_defect", True, None, False, None, None, NOW, None, 0, 0)
+"""The review columns of a clean Review 1 record of the head and no Review 2, then no freeze row and the repository's
+revision."""
 
 
-def recorded(frozen: bool | None, revision: int = 0) -> tuple[Any, ...]:
-    """`RECORDED` with the freeze column `z.frozen` of `frozen` (None: the organization has no freeze row) and the
-    freeze revision `revision`."""
-    return (*RECORDED[: review_columns.COUNT], frozen, revision)
+def recorded(frozen: bool | None, revision: int = 0, repo_revision: int = 0) -> tuple[Any, ...]:
+    """`RECORDED` with the freeze column `z.frozen` of `frozen` (None: the organization has no freeze row), the freeze
+    revision `revision` and the repository's revision `repo_revision`."""
+    return (*RECORDED[: review_columns.COUNT], frozen, revision, repo_revision)
 
 
 @pytest.mark.parametrize("records", [False, True])
@@ -217,14 +222,26 @@ def test_the_statement_of_the_switch_off_is_the_one_from_before_and_the_switched
     assert len(columns.split(",")) == decide.REVIEWS
     assert "review" not in columns
     assert "open_blockers" not in decide._ROW + decide._ROW_RECORDED
+    # the switch-off statement reads no record; the switched one reads them only through the review columns, which test
+    # a review record of exactly the head (`review_columns._RECORD_OF_HEAD`, the visual carry `_CARRIED`)
+    assert "pull_record" not in decide._ROW
+    assert "pull_record" not in decide._ROW_RECORDED.replace(review_columns.COLUMNS, "")
     assert "merge_freeze" not in decide._ROW + decide._ROW_BLOCKERS
+    assert "decision_revision" not in decide._ROW + decide._ROW_BLOCKERS
     assert columns + ", " + review_columns.COLUMNS + FREEZE + " FROM " + frozen(rest) == decide._ROW_RECORDED
     assert decide.row_statement(classes=False, records=False) == decide._ROW
     assert decide.row_statement(classes=False, records=True) == decide._ROW_RECORDED
 
 
-FREEZE = ", z.frozen, COALESCE(z.revision, 0)"
-"""The freeze and its revision, the last two columns of the statements of the switch `records_decide` (ADR-2363)."""
+FREEZE = ", z.frozen, COALESCE(z.revision, 0), r.decision_revision"
+"""The freeze and its revision (ADR-2363), then the repository's revision (#2383), the last three columns of the
+statements of the switch `records_decide`."""
+HEAD_BLOCKERS = (
+    "(SELECT sum(b.blockers) FROM hub.pull_record b WHERE b.repo_id = p.repo_id AND b.number = p.number"
+    " AND b.head_sha = p.head_sha AND b.kind = 'review')"
+)
+"""The merge blockers of the review records at the head the statement reads, counted by key (#2383): the executor and
+the stored decision read the same expression, never the kept `p.open_blockers`."""
 
 
 def frozen(rest: str) -> str:
@@ -234,19 +251,41 @@ def frozen(rest: str) -> str:
 
 
 def test_the_statements_of_finding_classes_add_open_blockers_before_the_review_columns() -> None:
-    """ADR-2294: only while the switch `finding_classes` is on does step 2 read `p.open_blockers`, at `OPEN_BLOCKERS`,
-    and the review columns of `records_decide` follow it (`reviews_at`), then the freeze (`frozen_at`, ADR-2363)."""
+    """ADR-2294 as amended by #2383: only while the switch `finding_classes` is on does step 2 read the merge blockers
+    of the review records at the head it reads (`HEAD_BLOCKERS`, the executor's own expression), at `OPEN_BLOCKERS`,
+    never the kept `p.open_blockers`; the review columns of `records_decide` follow it (`reviews_at`), then the freeze
+    (`frozen_at`, ADR-2363) and the repository's revision (`repo_revision_at`)."""
     columns, rest = decide._ROW.split(" FROM ", 1)
-    assert decide.row_statement(classes=True, records=False) == columns + ", p.open_blockers FROM " + rest
+    assert engine.HEAD_BLOCKERS == HEAD_BLOCKERS
+    assert decide.row_statement(classes=True, records=False) == columns + ", " + HEAD_BLOCKERS + " FROM " + rest
     assert decide.row_statement(classes=True, records=True) == (
-        columns + ", p.open_blockers, " + review_columns.COLUMNS + FREEZE + " FROM " + frozen(rest)
+        columns + ", " + HEAD_BLOCKERS + ", " + review_columns.COLUMNS + FREEZE + " FROM " + frozen(rest)
     )
+    assert all("open_blockers" not in statement for statement in ROWS)
     assert decide.OPEN_BLOCKERS == decide.REVIEWS
     assert (decide.reviews_at(False), decide.reviews_at(True)) == (decide.REVIEWS, decide.REVIEWS + 1)
     assert decide.frozen_at(False) == decide.REVIEWS + review_columns.COUNT
     assert decide.frozen_at(True) == decide.REVIEWS + 1 + review_columns.COUNT
     assert all(decide.revision_at(classes) == decide.frozen_at(classes) + 1 for classes in (False, True))
+    assert all(decide.repo_revision_at(classes) == decide.revision_at(classes) + 1 for classes in (False, True))
     assert len(ROWS) == len(SWITCHED)
+
+
+@pytest.mark.parametrize("records", [False, True])
+def test_with_classes_a_head_without_a_review_record_is_unknown_and_holds(records: bool) -> None:
+    """#2383: no review record of the head is a NULL count, which is unknown and never met - the decision names
+    `merge_blockers` and is no merge, as with an open merge blocker; a count of 0 at the head passes."""
+    unread = feature_facts(APP, change_class="tests", review1="missing", review2="missing")
+    facts = stored(unread if records else feature_facts(APP, change_class="tests"))
+    reviews = RECORDED if records else ()
+    unknown = decide.decision_of(
+        (*row(facts, open_blockers=0)[:-1], None, *reviews), APP.name, "develop", NOW, classes=True, records=records
+    )
+    assert unknown == decide.Decision("wait", HEAD, ("merge_blockers",))
+    clean = decide.decision_of(
+        (*row(facts, open_blockers=0), *reviews), APP.name, "develop", NOW, classes=True, records=records
+    )
+    assert clean == decide.Decision("merge", HEAD, ())
 
 
 @pytest.mark.parametrize("classes", [False, True])
@@ -499,7 +538,7 @@ def test_a_decision_whose_write_a_newer_computation_won_is_not_stored_and_answer
     `test_decide_db.py`."""
     switches = Switches("dev", frozenset({MERGE_EXECUTOR, MERGE_CRITERIA_HUB, RECORDS_DECIDE}))
     facts = stored(feature_facts(APP, change_class="tests"))
-    rows: dict[int, tuple[Any, ...] | None] = {42: (*row(facts), *recorded(False, 7))}
+    rows: dict[int, tuple[Any, ...] | None] = {42: (*row(facts), *recorded(False, 7, 5))}
     lost = FakePool([], rows, written=0)
     with lost.connection() as connection:
         found = decide.decided(connection, REPO_ID, 42, NOW, switches)
@@ -507,8 +546,9 @@ def test_a_decision_whose_write_a_newer_computation_won_is_not_stored_and_answer
     assert found is not None
     assert found.stored is False
     assert [sql for sql, _params in lost.asked[:2]] == [decide._ROW_RECORDED, decide._WRITE_GUARDED]
-    assert len(lost.asked[1][1]) == 12
-    assert lost.asked[1][1][11] == 7  # the freeze revision the decision read
+    assert len(lost.asked[1][1]) == 14
+    assert lost.asked[1][1][11:13] == (7, 5)  # the freeze's and the repository's revisions the decision read
+    assert lost.asked[1][1][13].obj == found.rules
     won = FakePool([], rows)
     with won.connection() as connection:
         kept = decide.decided(connection, REPO_ID, 42, NOW, switches)
@@ -521,11 +561,40 @@ def test_a_decision_whose_write_a_newer_computation_won_is_not_stored_and_answer
     assert "EXCLUDED.source_changed_at >= hub.core_pull_decision.source_changed_at" in decide._WRITE_GUARDED
     assert "EXCLUDED.facts_built_at >= hub.core_pull_decision.facts_built_at" in decide._WRITE_GUARDED
     assert "EXCLUDED.freeze_revision >= hub.core_pull_decision.freeze_revision" in decide._WRITE_GUARDED
+    # #2383: the repository's revision, joined by its key and compared with the stored one, and the time of the
+    # computation as the last key of the order of the same inputs
+    assert "JOIN hub.core_repo r ON r.id = p.repo_id AND r.decision_revision = v.repo_revision" in decide._WRITE_GUARDED
+    assert "EXCLUDED.repo_revision >= hub.core_pull_decision.repo_revision" in decide._WRITE_GUARDED
+    assert decide._WRITE_GUARDED.endswith(" AND " + decide._STORED_ORDER)
+    assert decide._STORED_ORDER.startswith("(COALESCE(EXCLUDED.source_changed_at, '-infinity'),")
+    assert decide._STORED_ORDER.endswith("hub.core_pull_decision.assessed_at)")
 
 
-def test_with_records_off_the_write_is_the_one_from_before_and_the_decision_always_stored() -> None:
-    """ADR-2363, switch `records_decide` off: `decided` reads no freeze, writes with the statement from before
-    (`decide._WRITE`, without a guard or a freeze revision) and returns the decision as stored whatever the
+@pytest.mark.parametrize("change_class", ["tests", "none"])
+def test_the_decision_keeps_the_outcome_of_every_rule_and_never_a_text(change_class: str) -> None:
+    """The tree of the merge conditions shows exactly what the decision used (`tree.stored`): every rule of the
+    assessment with its outcome, the class as its own entry and the head they judged; a failed assessment keeps none."""
+    facts = stored(feature_facts(APP, change_class=change_class, checks="pending"))
+    found = decide.decision_of(row(facts), APP.name, "develop", NOW)
+    assert found.rules is not None
+    assert (found.rules["head"], found.rules["stage"]) == (HEAD, "feature")
+    outcomes = {code: (outcome, word) for code, outcome, word in found.rules["rules"]}
+    assert set(outcomes) == {*tree.FEATURE_RULES, "not_eligible"} - {"merge_blockers"}
+    assert outcomes["checks"] == ("fail", "pending")
+    assert outcomes["not_eligible"] == (("pass", "tests") if change_class == "tests" else ("fail", "no_class"))
+    assert {code for code, (outcome, _word) in outcomes.items() if outcome != "pass"} - {"not_eligible"} == {
+        *found.blockers
+    }
+    unread = decide.decision_of(row(None), APP.name, "develop", NOW)
+    assert unread.rules is not None
+    assert [rule[:2] for rule in unread.rules["rules"]] == [["facts", "unknown"]]
+    failed = decide.decision_of(row({"head_at": "never"}), APP.name, "develop", NOW)
+    assert (failed.blockers, failed.rules) == ((decide.FAILED,), None)
+
+
+def test_with_records_off_the_write_has_no_guard_and_the_decision_is_always_stored() -> None:
+    """ADR-2363, switch `records_decide` off: `decided` reads no freeze, writes with the statement without guards
+    (`decide._WRITE`, without a freeze revision) and returns the decision as stored whatever the
     `rowcount`, so `decide_switched` answers the verdict as before and never `superseded`."""
     switches = Switches("dev", frozenset({MERGE_EXECUTOR, MERGE_CRITERIA_HUB}))
     rows: dict[int, tuple[Any, ...] | None] = {42: row(stored(feature_facts(APP, change_class="tests")))}
@@ -536,10 +605,11 @@ def test_with_records_off_the_write_is_the_one_from_before_and_the_decision_alwa
     assert found is not None
     assert (found.verdict, found.stored) == ("merge", True)
     assert [sql for sql, _params in pool.asked] == [decide._ROW, decide._WRITE] * 2
-    assert decide._WRITE.endswith("source_changed_at = EXCLUDED.source_changed_at")
-    assert " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT" in decide._WRITE
+    assert decide._WRITE.endswith("source_changed_at = EXCLUDED.source_changed_at, rules = EXCLUDED.rules")
+    assert f" VALUES ({', '.join(['%s'] * 12)}) ON CONFLICT" in decide._WRITE
     assert "WHERE" not in decide._WRITE
     assert "freeze_revision" not in decide._WRITE
+    assert "repo_revision" not in decide._WRITE  # a write with the switch off leaves both revisions as they are
 
 
 @pytest.mark.parametrize("change", [True, False])

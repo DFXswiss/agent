@@ -23,6 +23,11 @@ An A38 review record (`hub.core_review` against `hub.gh_a38_review`, by comment 
 defects, model, the merge signal and the author agree; `not_projected` without a record, `ended` when the mirror saw the
 comment deleted or no longer holding a record, `tie` for a difference while its comment has an open reason `tie`, and
 `projection` for any other difference.
+While the switch `records_decide` is on, Review 1 and Review 2 of a coordinated repository come from the records and
+never from comments, so no reader reads its comments' review records: a row of `hub.core_review` of a listed and
+coordinated repository (`hub.core_repo`) is then skipped (`REVIEWS`, its last column) - not judged, not written, not
+counted -, and the position still moves past it. A result of such a row kept from before stays as it is, and so does
+its share of the running totals.
 
 Each page is one transaction of seven kinds of statement, at most seven statements, every one by a primary key, a
 unique index or the partial index of the open reasons: the try lock (`LOCK`; a second comparison takes no page and
@@ -44,7 +49,7 @@ from typing import Any
 from uuid import UUID
 
 from agent_hub.db.pool import transaction
-from agent_hub.features import GITHUB_MIRROR
+from agent_hub.features import GITHUB_MIRROR, RECORDS_DECIDE
 
 PASS_SECONDS = 30.0
 PAGE = 200
@@ -61,22 +66,31 @@ PULLS = (
     " g.merged, g.draft, g.head_sha, g.head_ref, g.base_ref, g.labels, g.author_login, g.as_of, m.id IS NOT NULL,"
     " g.tie"
     " FROM hub.core_pull c JOIN hub.core_repo r ON r.id = c.repo_id"
-    " LEFT JOIN LATERAL (SELECT m.id FROM hub.gh_repo m WHERE m.full_name = r.full_name"
-    "   ORDER BY m.as_of DESC LIMIT 1) m ON true"
+    " LEFT JOIN LATERAL (SELECT m.id, m.owner FROM hub.gh_repo m WHERE m.full_name = r.full_name"
+    "   AND m.owner = split_part(r.full_name, '/', 1) ORDER BY m.as_of DESC LIMIT 1) m ON true"
     " LEFT JOIN LATERAL (SELECT true AS found, p.state, p.merged, p.draft, p.head_sha, p.head_ref, p.base_ref,"
     "   p.labels, p.author_login, p.as_of, EXISTS (SELECT 1 FROM hub.gh_sync_reason s WHERE s.kind = 'pull'"
-    "   AND s.object_id = p.id AND s.closed_at IS NULL AND s.cause = 'tie') AS tie"
-    "   FROM hub.gh_pull p WHERE p.repository_id = m.id AND p.number = c.number) g ON true"
+    "   AND s.object_id = p.id AND s.owner = p.owner AND s.closed_at IS NULL AND s.cause = 'tie') AS tie"
+    "   FROM hub.gh_pull p WHERE p.repository_id = m.id AND p.number = c.number AND p.owner = m.owner) g ON true"
     " WHERE c.id > %s ORDER BY c.id LIMIT %s"
 )
+"""A pull request of the reader against the mirror's rows of the owner its repository's name names (ADR-2032 S3b):
+the only rows the hook of that owner may speak for (`agent_hub.ghmirror.store`, "The binding")."""
 REVIEWS = (
     "SELECT v.id, v.run, v.head_sha, v.result, v.defects, v.model, v.blocks_merge, v.author, a.id, a.run, a.head_sha,"
     " a.outcome, a.defects, a.model, a.blocks_merge, a.author_login, a.ended, EXISTS (SELECT 1 FROM"
-    " hub.gh_sync_reason s WHERE s.kind = 'comment' AND s.object_id = a.id AND s.closed_at IS NULL"
-    " AND s.cause = 'tie')"
-    " FROM hub.core_review v LEFT JOIN hub.gh_a38_review a ON a.id = v.comment_id"
-    " WHERE v.id > %s ORDER BY v.id LIMIT %s"
+    " hub.gh_sync_reason s WHERE s.kind = 'comment' AND s.object_id = a.id AND s.owner = a.owner"
+    " AND s.closed_at IS NULL AND s.cause = 'tie'), (%s AND r.coordinated AND r.unlisted_at IS NULL)"
+    " FROM hub.core_review v JOIN hub.core_repo r ON r.id = v.repo_id LEFT JOIN hub.gh_a38_review a"
+    " ON a.id = v.comment_id AND a.owner = split_part(r.full_name, '/', 1)"
+    " WHERE v.id > %s AND v.comment_id IS NOT NULL ORDER BY v.id LIMIT %s"
 )
+"""An A38 review comment of the reader against the mirror's record of the owner its repository's name names; a review
+row whose source is a review record (`hub.core_review.record_id`, pull request records) has no comment the mirror could
+hold, so it is no difference (`agent_hub.pulls.review_source`). The last column tells a row the comparison skips (module
+docstring): the switch `records_decide` (the first parameter) on and its repository listed and coordinated."""
+SKIPPED = 18
+"""The column of `REVIEWS` that tells a skipped row."""
 STORED = "SELECT id, cause, fields FROM hub.gh_compare WHERE id = ANY(%s)"
 WRITE = (
     "INSERT INTO hub.gh_compare (id, subject, cause, fields, since)"
@@ -208,9 +222,10 @@ def _page(
         )
 
 
-def compare_page(connection: Any, subject: str, now: datetime, page: int = PAGE) -> int:
-    """Compare the next page of `subject` (`pull` or `review`) in the caller's transaction; the rows compared, 0 when
-    another comparison holds the lock (`LOCK`) or the mirror is rebuilt."""
+def compare_page(connection: Any, subject: str, now: datetime, page: int = PAGE, *, records: bool = False) -> int:
+    """Compare the next page of `subject` (`pull` or `review`) in the caller's transaction; the rows read, 0 when
+    another comparison holds the lock (`LOCK`) or the mirror is rebuilt. `records`: the switch `records_decide`, with
+    which the rows of `REVIEWS` of a listed and coordinated repository are skipped (module docstring)."""
     if not connection.execute(LOCK).fetchone()[0]:
         return 0
     name = f"compare_{subject}"
@@ -218,22 +233,27 @@ def compare_page(connection: Any, subject: str, now: datetime, page: int = PAGE)
     if rebuilding:
         return 0  # the mirror is rebuilt (agent_hub.ghmirror.rebuild): nothing is compared until its replay ends
     after = FIRST if found is None else UUID(str(found))
-    statement, cause_of = (PULLS, pull_cause) if subject == "pull" else (REVIEWS, review_cause)
-    rows = connection.execute(statement, (after, page)).fetchall()
-    if rows:
-        _page(connection, subject, rows, cause_of, now)
+    if subject == "pull":
+        rows = connection.execute(PULLS, (after, page)).fetchall()
+        judged, cause_of = rows, pull_cause
+    else:
+        rows = connection.execute(REVIEWS, (records, after, page)).fetchall()
+        judged, cause_of = [row for row in rows if not row[SKIPPED]], review_cause
+    if judged:
+        _page(connection, subject, judged, cause_of, now)
     connection.execute(MOVE, (rows[-1][0] if len(rows) == page else None, now, name))
     return len(rows)
 
 
 def run(context: Any, clock: Callable[[], datetime] | None = None, pages: int = PAGES) -> int:
-    """One pass of every table (module docstring): the rows compared."""
+    """One pass of every table (module docstring): the rows read; the switch `records_decide` is read once per pass."""
     now_of = clock or context.clock
+    records = bool(context.config.features.enabled(RECORDS_DECIDE))
     compared = 0
     for subject in ("pull", "review"):
         for _ in range(pages):
             with transaction(context.pool) as connection:
-                done = compare_page(connection, subject, now_of(), PAGE)
+                done = compare_page(connection, subject, now_of(), PAGE, records=records)
             compared += done
             if done < PAGE:
                 break

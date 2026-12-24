@@ -20,8 +20,9 @@ another user's record.
   back, by the same steps: the record is updated in place, so there is never a second live copy of the login, and a
   renewal stored meanwhile is a newer version the item's write refuses (`version_conflict`) until the client sealed it.
 - `rotate_org(...)`: a new epoch of the organization's credential key with its wraps for every reader (devices,
-  admins, their agents) and every record of the organization sealed again under it, all or nothing; the client of an
-  admin runs it after an admin was removed or demoted (section 2).
+  admins, their agents) and every record of the organization sealed again under it, all or nothing - its KAS login
+  (`agent_hub.credentials.orgkas`) included; the client of an admin runs it after an admin was removed or demoted
+  (section 2).
 """
 
 from __future__ import annotations
@@ -36,7 +37,7 @@ import psycopg
 
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
-from agent_hub.credentials import notices, records
+from agent_hub.credentials import notices, orgkas, records
 from agent_hub.crypto.encoding import b64u_decode, canonical, format_time
 from agent_hub.errors import HubError
 from agent_hub.orgs import rights
@@ -155,14 +156,16 @@ class Item:
 _MOVED_BY = (
     "SELECT r.id FROM unnest(%s::uuid[]) AS r(id) CROSS JOIN LATERAL (SELECT i.transfer_id, i.from_owner, i.to_owner"
     " FROM hub.subscription_transfer_item i WHERE i.credential_id = r.id AND i.state = 'done'"
-    " ORDER BY i.updated_at DESC LIMIT 1) AS last"
+    " ORDER BY i.done_seq DESC LIMIT 1) AS last"
     " WHERE last.from_owner = %s AND last.to_owner = %s"
     " AND (SELECT t.direction FROM hub.subscription_transfer t WHERE t.id = last.transfer_id) = 'to_org'"
 )
 """The records among some whose last done move brought them from the user to the organization (the rollback's
-condition): per record its newest done item alone, by the partial index `subscription_transfer_item_credential_done`
-(the migration `20261223155634_subscription_transfer_item_last_done`), and that item's job by its primary key - so a
-long finished history of a record is never read."""
+condition): per record its last done item by the completion order `done_seq` - numbered per record under both owners'
+locks when the item became done, never the wall clock of `updated_at`, which two moves may share - read as one entry of
+the unique partial index `subscription_transfer_item_credential_last` (the migration
+`20261223200001_transfer_login_replay_order`), and that item's job by its primary key - so a long finished history of a
+record is never read."""
 PROGRAM_KINDS = records.ORG_PRIMARY_KINDS
 """The kinds of a primary record a job moves as well (ADR-1882 amendment of 2026-12-23): the subscription login of the
 second agent program's family, which a person holds as its one primary record of the kind and an organization holds as
@@ -228,7 +231,9 @@ _PENDING_FURTHER = (
 `subscription_transfer_item_further_pending` (the migration `20261223172212_subscription_transfer_item_further`), no
 join: an item is marked `further` when it is inserted, and a deleted record ends its pending items (the trigger
 `credential_ends_transfer_items`), so every row read counts, and a start keeps their number within `MAX_ITEMS`. A
-pending item of a record of `PROGRAM_KINDS` is no further subscription and is not read."""
+pending item of a primary record of `PROGRAM_KINDS` is no further subscription and is not read; the store would mark one
+of an organization's further record of the kind (`20261224093007_org_program_subscriptions`), which no job moves
+(`movable`)."""
 
 
 def _lock_owners(connection: Connection, user: UUID, org: UUID) -> None:
@@ -491,6 +496,29 @@ def _move_mirrors(connection: Connection, record_id: UUID, owner: UUID) -> None:
         connection.execute(f"UPDATE {table} SET owner_id = %s WHERE credential_id = %s", (owner, record_id))
 
 
+LOGIN_OPEN = "subscription_transfer_item_login_open"
+"""The constraint name with which the trigger of that name refuses an item of a second-program login while its former
+owner has an active `program.login`, bound or not (the migration `20261223233051_transfer_login_open_any`): that
+request may still write - through the previous hub code also without its binding -, so its owner's login does not move
+until it ended, and no write of a request started before a move lands after it."""
+
+
+def _mark_done(connection: Connection, transfer_id: UUID, record_id: UUID, now: datetime) -> None:
+    """The item becomes done, numbered by the trigger `subscription_transfer_item_done_seq`. A refusal of the trigger
+    `LOGIN_OPEN` is `409 conflict` with the reason `in_use`, and the caller's transaction with the record's write rolls
+    back; the person repeats the move once that request ended (`--job`). Any other violation is raised as it is."""
+    try:
+        connection.execute(
+            "UPDATE hub.subscription_transfer_item SET state = 'done', updated_at = %s"
+            " WHERE transfer_id = %s AND credential_id = %s",
+            (now, transfer_id, record_id),
+        )
+    except psycopg.errors.CheckViolation as error:
+        if error.diag.constraint_name != LOGIN_OPEN:
+            raise
+        raise HubError("conflict", detail={"reason": "in_use"}) from None
+
+
 def put_item(
     connection: Connection,
     *,
@@ -549,11 +577,7 @@ def put_item(
         (target, target_kind, header["version"], header["epoch"], *content, now, record_id),
     )
     _move_mirrors(connection, record_id, target)
-    connection.execute(
-        "UPDATE hub.subscription_transfer_item SET state = 'done', updated_at = %s"
-        " WHERE transfer_id = %s AND credential_id = %s",
-        (now, transfer_id, record_id),
-    )
+    _mark_done(connection, transfer_id, record_id, now)
     connection.execute(
         "UPDATE hub.subscription_transfer SET done = done + 1, updated_at = %s WHERE id = %s", (now, transfer_id)
     )
@@ -654,12 +678,15 @@ def rotate_org(
     record_list: Sequence[Mapping[str, Any]],
     now: datetime,
     root_key: bytes,
+    session: bool = False,
 ) -> records.Rotation:
     """A new epoch of the organization's credential key and every record of the organization sealed again under it
     (module docstring): the wraps reach every reader of the hub's verified log (devices, active admins and their
     agents), every record of the organization comes once with the next version, signed by the caller; anything missing,
     extra or stale is `409 version_conflict`, a wrap of another scope or epoch `request_invalid`. The worker's checks of
-    the stored records (`verdict.prepare`) start once the rotation's own work is done (`verdict.held`)."""
+    the stored records (`verdict.prepare`) start once the rotation's own work is done (`verdict.held`). An admin's
+    agent paired to a platform session (`session`) is `403 forbidden` `human_only` while the organization holds its KAS
+    login, which never reaches a session (`agent_hub.credentials.orgkas`); a rotation without it would be incomplete."""
     with verdict.held():
         return _rotate_org(
             connection,
@@ -671,6 +698,7 @@ def rotate_org(
             record_list=record_list,
             now=now,
             root_key=root_key,
+            session=session,
         )
 
 
@@ -685,12 +713,17 @@ def _rotate_org(
     record_list: Sequence[Mapping[str, Any]],
     now: datetime,
     root_key: bytes,
+    session: bool,
 ) -> records.Rotation:
     """`rotate_org` inside its `verdict.held` block."""
     rights.require(connection, user, rights.ORG_ADMIN, org_id=org)
     records.lock_owner(connection, org, records.ORG)
     # the admin right again under the organization's lock, which a demotion in its log holds as well
     rights.require(connection, user, rights.ORG_ADMIN, org_id=org)
+    # the KAS login's presence under the same lock, which its first store and its move hold too (`orgkas`): a session
+    # is refused whenever the login exists when its rotation is decided, after the 404 rule
+    if session and orgkas.held(connection, org):
+        raise HubError("forbidden", detail={"reason": "human_only"})
     current = cred_epoch(connection, str(org)) or 0
     if epoch != current + 1:
         raise HubError("version_conflict", detail={"expected": current + 1})
@@ -750,15 +783,20 @@ def _rotate_org(
         agent=author.id if author.kind == "agent" else None,
     )
     # every record of the organization, its primary record of the second program's subscription kind included, is
-    # noticed to every holder of its key (ADR-1882 amendment of 2026-12-23)
-    devices = notices.note_change(connection, org, sorted(kinds), now, root_key=root_key) if kinds else []
+    # noticed to every holder of its key (ADR-1882 amendment of 2026-12-23); its KAS login to no device, since no
+    # device reads it (`agent_hub.credentials.orgkas`)
+    noticed = sorted(kinds - {records.KAS})
+    devices = notices.note_change(connection, org, noticed, now, root_key=root_key) if noticed else []
     return records.Rotation(devices=tuple(devices), recipients=wrapped.recipients)
 
 
 def rotation_due(connection: Connection, org: UUID, root_key: bytes) -> bool:
     """The organization's credential key has a holder that is no reader any more (a removed or demoted admin, a
     removed agent): some wrap of its current epoch names a recipient outside today's readers. The client of an admin
-    then runs `rotate_org`; the hub cannot rotate (it holds no key)."""
+    then runs `rotate_org`; the hub cannot rotate (it holds no key). Read in the `REPEATABLE READ` snapshot of
+    `GET /v1/orgs/{org}/subscriptions`, which writes nothing: the readers come without a lock of the organization's row
+    (`share=False`), since a `FOR SHARE` there fails with a serialization error once a membership append updated the
+    row after the snapshot began."""
     epoch = cred_epoch(connection, str(org))
     if epoch is None:
         return False
@@ -769,4 +807,4 @@ def rotation_due(connection: Connection, org: UUID, root_key: bytes) -> bool:
             (org, epoch),
         )
     }
-    return not holders <= org_cred_readers(connection, org, root_key, admins=True)
+    return not holders <= org_cred_readers(connection, org, root_key, admins=True, share=False)

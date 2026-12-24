@@ -135,6 +135,8 @@ The hub never judges the kind of a change.
 A head in no class waits `not_eligible`, and the pull request shows why ("Auto-merge: waiting - not_eligible: <reason>"); the task's session is not told of it.
 - The declaration stands in the pull request's text, best inside `<details>`: exactly one class in lines `Auto-merge class: bugfix` or `Auto-merge class: feature_off`, and for `feature_off` one line `Feature flag: <name>` per switch of `src/agent_hub/features.json`.
 - The counted Review 1 and Review 2 comment of the head each hold one line `Auto-merge class confirmed: <class>` with the declared class, outside the machine block.
+  While `records_decide` is on, no comment counts: the counted Review 1 and Review 2 record of exactly the head (or the reviews a visually carried head keeps) each name the declared class in `automerge_class`, which a review gives only when the text declares a class and it confirms it.
+  A record without a class confirms none, and the pull request waits `not_eligible: class_unconfirmed` (`agent_hub.automerge.review_columns`).
 - Both declared classes change no CI, deploy, image, dependency or lock file and no migration; a bug fix also changes neither `src/agent_hub/features.json` nor a contract.
 - `bugfix`: at least one changed test of the class `tests` and one changed file beside the tests; that the test fails without the fix is judged by both reviews.
 - `feature_off`: every named switch exists, no value of `stg` or `prd` in `src/agent_hub/features.json` changes against the merge base, and every named switch is off for `stg` and `prd` at the head.
@@ -148,6 +150,12 @@ A head in no class waits `not_eligible`, and the pull request shows why ("Auto-m
 - The hub builds the class of every candidate's head itself (ADR-1316 P5, ADR-1276 addendum of 2026-12-16), also for a pull request set `on` or of a task with the mode; the device reads no class any more.
 - The hub neither marks a draft in no class ready nor starts its light checks (`not_eligible` comes before both): the authoring session marks it ready itself once both reviews name its head (ADR-1905).
   Its light checks start with the label `ci` after the Review 1 comment or by hand (`gh workflow run ci-after-review-1.yml -f pr=<n>`), and the session asks the hub to merge it (`github.merge`) under its task owner's merge grant.
+- While the hub's switch `hub_self_merge` is on, no head waits `not_eligible`: the class is information only, and the hub takes a finished draft nobody works on out of draft itself (`docs/pull-request-lifecycle.md`, "The hub merges by itself").
+  A finished draft that stays a draft then has a session still at work, a prompt not delivered yet, `off`, or a person's draft hold.
+  Into `develop` of DFXswiss/agent a clean Review 1 and green checks are enough and a session at work holds nothing: Review 2 follows the merge (ADR-1153, amendment of 2026-12-24).
+  Marking it ready needs the organization's coordinator-role writer (`ready_writer_unavailable` below); without one every finished draft stays a draft.
+- Before the switch `hub_self_merge` goes on, the evidence report of DFXswiss/agent#2556 (`agent-hub evaluation self-merge --days 3`, hub environment, read only) prints from the stored decisions which heads the hub would have merged by itself and what happened to them; it exits 1 when one of them has an open merge blocker.
+  Where Review 2 follows the merge, a missing Review 2 holds no head back in this report, and its merge blockers are counted apart as `review2_blockers`, without the exit code 1.
 - A web client or agent tool before ADR-1276 does not list a link that waits `not_eligible`; update the client.
 
 ## Merge orders of a person (ADR-1433)
@@ -261,7 +269,7 @@ every pull request a person set `off`.
 - Shown: `guard` for a pull request of a repository in `a38.guard_removed`
   - Meaning: the gate posted `agent/approval` on the head and it is not `success` (a missing one holds nothing there since the owner decision of 2026-12-14: the hub checks Review 1 and Review 2 itself)
   - Remedy: read the gate's check run on the head; it is red while a check the ruleset requires is missing or red
-  - Since the hub-only merge of 2026-12-18 `a38.guard_removed` names `DFXswiss/agent`, `app`, `backend`, `front-api`, `wallet-api`, `packages` and `docs` (ADR-871, addendum of 2026-12-18); no `A38 / report` status is waited for there any more
+  - Since the hub-only merge of 2026-12-18 `a38.guard_removed` names `DFXswiss/agent`, `app`, `front-api`, `wallet-api`, `packages`, `docs` and one private repository (ADR-871, addendum of 2026-12-18), and since 2026-12-24 also `wdk-protocol-fiat-dfx`, `agent-core` and another private repository (addendum of 2026-12-24); no `A38 / report` status is waited for there any more
   - In any other repository `guard` means the guard's status `A38 / report (<base>)` is missing, pending or red; a repository whose guard was retired belongs into `a38.inline` and `a38.guard_removed` of the approval policy (a person's change of a protected path)
 - Shown: `review1`
   - Meaning: no Review 1 comment the guard counts names the head, or it reports a defect
@@ -281,7 +289,10 @@ every pull request a person set `off`.
     coordinator role is registered for the organization (`prflow.live.WRITER`, `OrgWriters.writer_of`, ADR-1759
     section 7; the merge executor's `merge` token never writes Ready, ADR-1939 section 2)
   - Remedy: a person marks the draft ready (or pushes a new head); for the writer an operator registers the
-    organization's coordinator-role writer, after which the hub writes the Ready of a head still a draft by itself
+    organization's coordinator-role writer, after which the hub writes the Ready of a head still a draft by itself;
+    while the switch `pull_records_outside_hub` is on, the hub's start registers a Ready-only writer for the
+    organization of its installation itself (`prflow.ready_writer`, docs/platform/pull-request-records.md, "The hub
+    acts outside the core repositories")
 - Audited, not told: `not_ready` with `ready_writer_unavailable` for a watching runner below version 7 or of an unknown
   version
   - Meaning: such a runner's own Ready rule would judge Review 2 with the base's `review2_model`, so the hub gives it no

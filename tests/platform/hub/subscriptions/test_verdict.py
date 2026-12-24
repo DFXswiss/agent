@@ -12,9 +12,10 @@ from uuid import UUID
 import pytest
 
 from agent_hub.credentials.eligibility import eligible_device_ids
-from agent_hub.credentials.records import identity_key, load_identity
+from agent_hub.credentials.records import identity_key, load_identity, record_json
 from agent_hub.crypto import credential as credential_format
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical, format_time
+from agent_hub.crypto.errors import CryptoError
 from agent_hub.crypto.ids import uuid7
 from agent_hub.log.wraps import cred_readers
 from agent_hub.models import candidate_rows, verdict_key
@@ -244,13 +245,13 @@ def test_a_stored_header_that_does_not_name_the_record_or_a_writer_is_unverifiab
 def _counted_checks(monkeypatch: Any) -> list[int]:
     """Counts the signature checks the verdict really runs (the ones `verdict._signed_epoch` did not keep)."""
     checks: list[int] = []
-    real = credential_format.verify_credential
+    real = verdict.verify_stored
 
-    def counted(record: Any, key: bytes) -> Any:
+    def counted(header: Any, ct: bytes, sig: bytes, key: bytes) -> Any:
         checks.append(1)
-        return real(record, key)
+        return real(header, ct, sig, key)
 
-    monkeypatch.setattr(credential_format, "verify_credential", counted)
+    monkeypatch.setattr(verdict, "verify_stored", counted)
     return checks
 
 
@@ -300,11 +301,59 @@ def test_different_bytes_miss_the_kept_check_and_the_kept_checks_stay_bounded(de
     assert verdict._signed_digest("ab", b"c", b"s", key) != verdict._signed_digest("a", b"bc", b"s", key)
     assert verdict._signed_digest("a", b"b", b"cs", key) != verdict._signed_digest("a", b"bc", b"s", key)
     monkeypatch.setattr(verdict, "SIGNED_KEPT", 2)
-    monkeypatch.setattr(credential_format, "verify_credential", lambda _record, _key: {"epoch": 1})
+    monkeypatch.setattr(verdict, "verify_stored", lambda _header, _ct, _sig, _key: {"epoch": 1})
     for index in range(4):
         verdict._signed_epoch(json.dumps({"n": index}), b"ct", b"sig", key)
     assert len(verdict._SIGNED) <= 2
     assert all(len(digest) == 32 for digest in verdict._SIGNED)
+
+
+def _outcome(check: Any) -> Any:
+    """The checked header, or the code of the refusal."""
+    try:
+        return check()
+    except CryptoError as error:
+        return ("refused", error.code)
+
+
+def test_the_check_of_the_stored_bytes_answers_as_the_check_of_the_api_form(desk: Desk) -> None:
+    """`verdict.verify_stored` (the raw stored `ct` and `sig`, which `verdict._signed_epoch` checks since
+    the endpoint-4 repair of release suites run 51277376431) gives exactly the answer of `verify_credential` over the
+    record's API form (`records.record_json`) - the checked header or the same refusal - for a good record and for each
+    way a stored record can be wrong; so every verdict stays as it was."""
+    writer, reader = desk.scene.writer, desk.scene.reader
+    sealed = _sealed(desk, writer)
+    good_ct, good_sig = b64u_decode(sealed["ct"]), b64u_decode(sealed["sig"])
+    header = canonical(sealed["header"]).decode("ascii")
+    with desk.hub.pool.connection() as connection:
+        own, other = identity_key(connection, UUID(writer.id)), identity_key(connection, UUID(reader.id))
+    assert own is not None
+    assert other is not None
+    flipped = bytes([good_ct[0] ^ 1]) + good_ct[1:]
+    cases = [
+        (header, good_ct, good_sig, own),  # verifies
+        (header, good_ct, good_sig, other),  # another author's key
+        (header, flipped, good_sig, own),  # a changed ciphertext
+        (header, good_ct, bytes(64), own),  # a forged signature
+        (header, good_ct, good_sig[:63], own),  # a signature of the wrong length
+        (header, good_ct, good_sig, own[:31]),  # a key of the wrong length
+        (json.dumps({**sealed["header"], "epoch": 2}), good_ct, good_sig, own),  # a header the signature does not cover
+        (json.dumps({**sealed["header"], "kind": "unknown"}), good_ct, good_sig, own),  # a kind outside the list
+        (json.dumps({**sealed["header"], "author": "é"}), good_ct, good_sig, own),  # not printable ASCII
+        (json.dumps({k: v for k, v in sealed["header"].items() if k != "ts"}), good_ct, good_sig, own),  # a key less
+        ("[]", good_ct, good_sig, own),  # no object
+        (header, bytes(credential_format.MAX_CT_BYTES + 1), good_sig, own),  # a ciphertext over the size limit
+    ]
+    answers = []
+    for case in cases:
+        text = case[0]
+        api = _outcome(lambda c=case: credential_format.verify_credential(record_json(*c[:3]), c[3]))
+        stored = _outcome(lambda c=case: verdict.verify_stored(json.loads(c[0]), *c[1:]))
+        assert stored == api, (text, stored, api)
+        answers.append(api)
+    assert answers[0] == sealed["header"]
+    assert answers[-1] == ("refused", "size_exceeded")
+    assert all(isinstance(answer, tuple) for answer in answers[1:]), answers
 
 
 def _need(desk: Desk, owner: Actor, record: UUID, blocker: str | None) -> None:

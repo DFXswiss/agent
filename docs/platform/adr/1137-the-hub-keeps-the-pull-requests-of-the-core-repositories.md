@@ -4,6 +4,10 @@ Status: Proposed (2026-12-14)
 Amended by [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (2026-12-15, rule E-88): the reader stays read-only; the hub's state of the pull requests becomes the source of every coordination (work packages P2, P3, P5, P8), and the hub's second App that only it holds writes merges,
 decision D-1 of ADR-1316 as the owner took it on 2026-12-18 ([ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md)); open for checks, statuses and actions (P10, P11a).
 The hub keeps every linked pull request of every repository its Apps are installed on (D-2).
+Since 2026-12-22 (contracts/changes/PR-LINK-PULLS.md) that holds for the end of a linked pull request: the hub keeps
+the pull request of every link a device or a member names in the clear (`hub.pr_link_pull`) and reads whether one of a
+closed task's links ended with the installation of section 2, bound to every repository it reaches
+(`agent_hub.pulls.linked`); that read is no reconciliation of the repository and adds nothing to its other sections.
 Amended on 2026-12-19 by the owner's decision that every GitHub function of the Agent runs under the one existing App "DFX Agent" (6080269) ([hub-only-merge-github-enforcement.md](../runbooks/hub-only-merge-github-enforcement.md)): the read-only reader App of section 2 is replaced by "DFX Agent" in the single-App work, without reusing the reader's key, and runs as it is until then.
 That single-App work is [ADR-1759](1759-one-github-app-for-dfx-agent.md): the reader moves to the role `reader` of the hub's one App once its parity is verified, and keeps its separate read-only App only until then.
 Amended by the addendum of 2026-12-21 of [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md): `review2` and `merge_ready` count only a Review 2 of the model the approval policy requires for the base (section 5).
@@ -166,6 +170,7 @@ The guard: every query asks GitHub's `rateLimit { remaining resetAt }`.
   - every read is queued, once per pull request, and no query is sent until `reset_at`;
   - after the reset the reconciliation runs first, one full pass of every repository, and only then the queued reads that pass did not already settle.
     Amendment of 2026-12-22 (#2043): every pass, also the first after a reset, first builds the auto-merge facts of up to two pull requests that may be finished or that a live merge request names (`hubfacts.URGENT_PER_PASS`, ADR-695, addendum of 2026-12-15, amendment of 2026-12-22); the reconciliation then runs before the queued reads as before.
+    Amendment of 2026-12-24 (#2576): the first builds of a pass are every pull request that changed since its build, up to `hubfacts.URGENT_PER_PASS` 24, four at once (`hubfacts.CONCURRENT`); while the guard is slow, one at a time and only changes.
 - GitHub's secondary limit: a refusal that names a wait (`Retry-After`, or `x-ratelimit-reset` with no remaining points) holds every query for that wait; one that names none holds every query for 60 seconds.
   The reader is `throttled` with `reset_at` meanwhile, and the same rules apply.
 
@@ -178,7 +183,7 @@ This list is the complete set of columns; section 8 and 04-crypto.md section 7 n
 - `hub.core_repo`: ID, organization, `full_name` (lower case), alias, GitHub's repository ID, `private`, default branch, `listed_at`, `unlisted_at`, `read_at`, `read_error`, `open_issues`, the reader's state.
   - The reader's state with its details of section 2: `reader` (`ok`, `throttled`, `not_configured`), `reconcile_seconds` (60 or 300, exactly while `ok`) and `reader_reset_at` (exactly while `throttled`), so every answer shows what the database holds.
   - `one_review_authors`: the logins of `one_review_authors` of the repository's `.github/pr-guard.json` on its default branch, which the reader reads (section 5); NULL while it has not read them.
-  - While the list is NULL, a write of the webhook hand-off (section 3) keeps only the stored `merge_ready` where the waiver alone would decide it, takes the class derived without the waiver (`waiting` becomes `merge_ready` when the kept flag is true) and writes a class change row for every real class change.
+  - Since #2451 no derived field reads the list (section 5, "Ready to merge"), so a write of the webhook hand-off derives the same with the list and without it; the list stays a fact of the repository.
 - `hub.core_branch`: per repository and listed branch its name, head SHA, its CI state and counts per conclusion, `read_at`, `listed_at` and `unlisted_at` (a branch no longer in `core_repos.json` is unlisted, never deleted, E-66).
 - `hub.core_pull`: one current row per repository and number.
   - GitHub's facts: number, title (300 characters at most), author login, `draft` (`isDraft`), `labels` (their names), `state` (`open`, `merged`, `closed`), base and head branch, head SHA, `merged_by`, `created_at`, `updated_at`, `merged_at`, `closed_at`, and GitHub's `review_decision` (`reviewDecision`, stored for display only, no rule reads it).
@@ -217,10 +222,12 @@ The stored flag is `merge_ready`, and its count is `merge_ready`; there is no ot
 - open and not a draft;
 - `mergeable` `clean` for its current head and base (no conflict);
 - with CI `success` on its head;
-- with a Review 1 and a Review 2 comment that name the current head and report no defect, or only the Review 1 comment where `one_review_authors` of the repository's `.github/pr-guard.json` on its default branch lists the author (the waiver of the A38 guard; the reconciliation reads that file every 10 minutes).
+- with a Review 1 and a Review 2 comment that name the current head and report no defect, for every author (`agent_hub.pulls.derive.reviewed`, since #2451; before it, the Review 1 comment alone counted where `one_review_authors` of the repository's `.github/pr-guard.json` listed the author).
 
 `merge_ready` states these facts; the A38 guard's status stays the authority for a merge.
-Since [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) the waiver of `one_review_authors` lets no pull request merge: every merge needs Review 1 and a defect-free Review 2 of the merged head, and `merge_ready` with Review 1 only is no permission to merge.
+Since [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) the waiver of `one_review_authors` lets no pull request merge: every merge needs Review 1 and a defect-free Review 2 of the merged head.
+Since #2451 `merge_ready` takes that same rule, so no page or answer shows a pull request ready to merge that the merge refuses for its reviews; the waiver stays the Ready rule's alone (ADR-1153 decision 1).
+A row the reader wrote under the waiver before differs from what its facts give and is read again at the next reconciliation (`agent_hub.pulls.reader._differs`).
 A `core_pull` row whose review counts nobody read after the merge (one written only from the merge's delivery) is written with `written_by` `delivery`, and the reader writes it again once it read the review comments of the merged head (ADR-1153, decision point 4).
 
 **The classes** of ADR-1035 section 6 stay, in their order, with one change: class 6 `ready` is replaced by `merge_ready`, which takes exactly the criterion above instead of "CI success or no checks, mergeable, review not `CHANGES_REQUESTED`" (ADR-1035 section 6 amended).
@@ -234,6 +241,7 @@ The hub joins a core pull request to its task from three sources, the first that
 
 1. **Operation**: when a device registers a pull request involvement (`POST /v1/device/pr-involvement`, ADR-650) for an operation on a core repository, it adds `pull: {repo, number}` in the clear; the hub writes `hub.core_pull_task` (task, session, operation, role, time).
    The device learns the list of core repositories from `GET /v1/device/core-repos` (the hub decides, E-76); for every other repository nothing changes and only the sealed tag is sent.
+   Amended 2026-12-22 by decision D-2 of [ADR-1316](1316-hub-work-runs-only-on-the-hub.md): the list also names every repository the core organization's installation reaches, and the device sends `pull` for those too; the hub writes `hub.core_pull_task` only for a listed coordinated core repository and keeps every sent `pull` with the row's tag in `hub.pr_link_pull` (repository and number).
 2. **Title**: a title that starts with the first 8 hex digits of a task ID of the organization and ` - ` (the convention of the organization's pull requests), when exactly one task of the organization matches; `source: "title"`.
 3. **None**: the answer says `task: null`.
 
@@ -250,6 +258,7 @@ The first rule that applies decides, and the answer names it as `via`:
 A row whose task no longer exists is skipped.
 The answer carries the task's number, state, `last_activity_at` and `living` (ADR-1035 section 6) and `via`.
 Privacy effect: for the core repositories only, the hub sees which task worked on which pull request; for every other repository the link stays sealed as before.
+Amended 2026-12-22 by decision D-2 of ADR-1316: for a named link of another repository the installation reaches, `hub.pr_link_pull` keeps the repository, the number and the hub's own read of it (`open`, `merged`, `closed`), so the hub sees which link names which pull request there too; the tag and the sealed body stay sealed, and the hub keeps no title, branch, head or path of such a pull request.
 
 **The stored responsible task** (amendment of 2026-12-22, pull request #2094, ADR-1191 V47): the owner's rule that longer work leaves the request path ("Every hub call within 100 ms").
 
@@ -299,6 +308,10 @@ In the clear, every column of section 4:
 Readable by: every member of the organization of `AGENT_HUB_CORE_REPOS_ORG`, also for a private core repository.
 Not stored at all: the texts of section 4.
 Everything else stays as 04-crypto.md section 7 says, also every repository that is not a core repository.
+Amended on 2026-12-22 (ADR-1316 D-2, contracts/changes/PR-LINK-PULLS.md): of a linked pull request of any repository
+the hub also keeps, in the clear, its repository and number with the link's tag and its own read of whether it is
+open, merged or closed (`hub.pr_link_pull`); no row of `core_pull` and no task link of section 6 is written for it, and
+it is shown to nobody but as the state of the link.
 
 ### 9. What happens to ADR-1035's parts
 
@@ -333,6 +346,8 @@ Section 10 (the owner's checklist): retired as a whole; `agent-platform repo wat
 - **[ADR-538](538-a-runner-is-only-hardware.md)**: the read of the core repositories' pull requests is no function of the central executor; it runs in the hub.
 - **[ADR-798](798-github-limit-never-holds-up-work.md) addendum 1**: the event `pull_request_review_comment` is added, and the hub hands the routed fields of a core repository's delivery to its own reader besides the feed.
   The owner's option A of 2026-12-09 ("the hub stores no repository, SHA, number or state in plaintext", A1.3a) stays for the stored deliveries and for every other repository; for the core repositories the decision of 2026-12-14 is the younger one ([E-01](../KONZEPT.md#e-01)).
+  Amended 2026-12-22 by decision D-2 of ADR-1316: a linked pull request named into `hub.pr_link_pull` keeps its repository, number and state (`open`, `merged`, `closed`) in plaintext for every repository the installation reaches.
+  `hub.installation_reach` keeps the names of the repositories the installation reaches (no pull request data); option A still covers the stored deliveries, every SHA, title, branch and path of such a pull request and every pull request no link names.
 - **[ADR-608](608-every-session-on-a-pull-request-learns-of-its-conflict.md)** and [ADR-650](650-from-a-pull-request-to-every-involved-task-and-session.md): a device's involvement row of a core repository carries the repository and number in the clear.
 - **[A25](../KONZEPT.md#a-25)** ("die Hub-Anwendung bleibt blind ..., bis der Auftraggeber anders entscheidet") and [§5 Punkt 2](../KONZEPT.md#k-5-b2): the owner decided otherwise for the pull requests of the core repositories.
   A25 carries the note "Geändert durch E-83"; §5 Punkt 2 belongs to Part A, whose wording stays as the owner wrote it (`tests/platform/test_konzept.py`), so E-83's "Bezug" records its change.

@@ -262,6 +262,37 @@ def test_a_merge_order_authorizes_without_a_class() -> None:
     assert found.provenance["merge_order"] is True
 
 
+def test_the_hub_that_merges_by_itself_needs_no_class_but_every_rule() -> None:
+    """Switch `hub_self_merge` (`Conditions.self_merge`): the class authorizes nothing any more, a rule still holds."""
+    itself = Conditions(self_merge=True)
+    found = assess(_inputs(facts=feature_facts(APP, change_class="none"), conditions=itself))
+    assert (found.verdict, found.authorization) == ("merge", "unattended")
+    held = assess(_inputs(facts=feature_facts(APP, change_class="none", review2="defects"), conditions=itself))
+    assert (held.verdict, held.first_failing) == ("wait", "review2")
+
+
+@pytest.mark.parametrize("review2", ["missing", "defects"])
+def test_a_review_2_that_follows_the_merge_is_not_applicable_and_never_passed(review2: str) -> None:
+    """ADR-1153, amendment of 2026-12-24 (`Conditions.review2_after`): only Review 1 and its blockers count."""
+    after = Conditions(self_merge=True, review2_after=True)
+    found = assess(_inputs(facts=feature_facts(APP, review2=review2), conditions=after, classes=True, open_blockers=1))
+    assert found.verdict == "merge"
+    assert (_outcome(found, "review2"), _outcome(found, "merge_blockers")) == ("not_applicable", "pass")
+    clean = assess(_inputs(conditions=after, classes=True, open_blockers=0))
+    assert _outcome(clean, "review2") == "pass"
+    first = assess(_inputs(facts=feature_facts(APP, review1="defects", review2=review2), conditions=after, classes=True,
+                           open_blockers=1))  # fmt: skip
+    assert (first.verdict, first.first_failing) == ("wait", "review1")
+    assert _outcome(first, "merge_blockers") == "fail"
+
+
+def _outcome(found: Assessment, code: str) -> str:
+    """The outcome of the rule `code`, which the assessment must hold."""
+    rule = found.rule(code)
+    assert rule is not None, code
+    return rule.outcome
+
+
 def test_a_missing_fact_is_unknown_never_pass() -> None:
     found = assess(_inputs(facts=feature_facts(APP, review1=None)))
     rule = found.rule("review1")

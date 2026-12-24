@@ -90,6 +90,61 @@ describe('router registration (src/ui/screens/<area>/routes.tsx)', () => {
   });
 });
 
+describe('a route without an element of its own (servedRoutes)', () => {
+  const Page = () => <p data-testid="page">page</p>;
+  const own = (route: RouteObject): boolean =>
+    route.element != null || route.Component != null || route.lazy !== undefined;
+  /** The paths of every route, at every level, that has children but no element of its own. */
+  const bare = (routes: readonly RouteObject[]): unknown[] =>
+    routes.flatMap((route) =>
+      route.children === undefined ? [] : [...(own(route) ? [] : [route.path]), ...bare(route.children)],
+    );
+  const KAS_PATH = '/subscriptions/access/kas';
+  const parents: RouteObject[] = [
+    {
+      path: KAS_PATH,
+      handle: { feature: 'org_subscriptions' },
+      children: [{ index: true, element: <Page />, handle: { feature: 'org_kas' } }],
+    },
+    // an unrelated parent without an element: it stays as long as one child remains
+    {
+      path: '/group',
+      children: [
+        { path: 'switched', element: <Page />, handle: { feature: 'org_kas' } },
+        { path: 'plain', element: <Page /> },
+      ],
+    },
+    // a parent with an element of its own stays even when all its children were left out
+    { path: '/shell', element: <Page />, children: [{ path: 'switched', element: <Page />, handle: WORK_ROUTE }] },
+    // a parent registered without children keeps its empty list
+    { path: '/empty', children: [] },
+  ];
+  const served = (on: readonly string[]) => servedRoutes(parents, (feature) => on.includes(feature));
+  const shape = (routes: RouteObject[]): unknown[] =>
+    routes.map((route) =>
+      route.children === undefined ? (route.path ?? 'index') : [route.path, shape(route.children)],
+    );
+
+  it('is in the app only the full list of the KAS logins, so the rule changes no other route', () => {
+    // every registered route of the app, all features on: the KAS list is the one parent without an element
+    expect(bare(screenRoutes())).toEqual([KAS_PATH]);
+  });
+
+  it('is left out once all its children are, and stays with one remaining child', () => {
+    expect(shape(served(['org_subscriptions']))).toEqual([
+      ['/group', ['plain']],
+      ['/shell', []],
+      ['/empty', []],
+    ]);
+    expect(shape(served(['org_subscriptions', 'org_kas', 'work_management']))).toEqual([
+      [KAS_PATH, ['index']],
+      ['/group', ['switched', 'plain']],
+      ['/shell', ['switched']],
+      ['/empty', []],
+    ]);
+  });
+});
+
 describe('the routes of a feature (ADR-906 section 11)', () => {
   const Board = () => <p data-testid="work.board">board</p>;
   const Sprint = () => <p data-testid="work.sprint">sprint</p>;

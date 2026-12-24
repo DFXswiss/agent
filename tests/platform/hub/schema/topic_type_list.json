@@ -1,0 +1,16 @@
+{
+  "columns": [
+    ["topic_id", "uuid"],
+    ["org_id", "uuid"],
+    ["version", "integer"],
+    ["xact", "bigint"]
+  ],
+  "primary_key": ["org_id", "topic_id"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "primary_key": [
+      "the version of a topic's list of types: a topic ref is unique only within its organization (ADR-906 section 1,",
+      "migration 20261223132236_topic_type_list_version)"
+    ]
+  }
+}

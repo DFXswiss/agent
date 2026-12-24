@@ -24,6 +24,10 @@ device reads GitHub for this decision. Per pull request, in one transaction (`de
     task: audited once per pull request and head, and nobody is told;
   - a fork whose owner has not installed the platform's App (`pulls.APP_SLUG`, I-6): `blocked/fork_unwritable` before
     any order, with the install link as its step (`blocked.step`);
+  - while the hub leads every pull request (`hub_leads_pulls`), one whose conflict its coordinator orders for the
+    responsible task: no order here, since the coordinator orders the base merge at once (`_led`); one the coordinator
+    drives but gives no conflict job (its label `waits-for:<login>`, a head without a change, or a question to the
+    person that a conflict does not end) is ordered here as before;
   - a head the session's own operation found unwritable (`OPERATION_CODES`, read by the sweep, `blocked.refusals`) or
     whose wake failed (`wake_failed`, `wake.wake`): no new order for that head (`HEAD_BLOCKED`);
   - else an order (`hub.pr_fix`, `ordered`, priority 1, the text the hub builds with `autofix.instruction`)
@@ -45,7 +49,7 @@ from __future__ import annotations
 import logging
 import threading
 from collections import Counter
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, cast
@@ -397,6 +401,18 @@ def responsible(connection: Connection, tasks: Sequence[port.PullTask]) -> tuple
     return None, report
 
 
+_TURN_ENDS = (
+    "FROM hub.session_transition e WHERE e.session_id = {session} AND e.state = ANY(%(ended)s) AND e.seq >"
+    " (SELECT min(w.seq) FROM hub.session_transition w WHERE w.session_id = {session} AND w.state = 'working'"
+    " AND w.reason = %(reason)s AND w.at >= {handed} - make_interval(secs => %(skew)s))"
+)
+"""The transitions that end the turn of the order whose session is `{session}` and whose hand-over is `{handed}`
+(`turn_end`), with the parameters `ended`, `reason` and `skew` (`_TURN_PARAMETERS`): one text for the read of one order
+and for `fixing`, which reads it for every order of a pr-watch read in its own statement."""
+_TURN_PARAMETERS = {"ended": list(TURN_ENDED), "reason": PLATFORM_TURN, "skew": TURN_SKEW_S}
+_TURN_END = "SELECT min(e.at) " + _TURN_ENDS.format(session="%(session)s", handed="%(handed)s")
+
+
 def turn_end(connection: Connection, order: Order) -> datetime | None:
     """The end of the order's turn (ADR-1088 section 8): the first transition of the order's session that ends a turn
     after that session began a turn with a platform prompt (`working` with reason `prompts.PLATFORM_TURN`) at
@@ -404,10 +420,7 @@ def turn_end(connection: Connection, order: Order) -> datetime | None:
     interrupted (the session was working when the order was handed) ends before the order's turn begins and is not its
     end; the hub never waits for the device's `taken` report, which comes up to a fetch later."""
     row = connection.execute(
-        "SELECT min(e.at) FROM hub.session_transition e WHERE e.session_id = %s AND e.state = ANY(%s) AND e.seq >"
-        " (SELECT min(w.seq) FROM hub.session_transition w WHERE w.session_id = %s AND w.state = 'working'"
-        " AND w.reason = %s AND w.at >= %s - make_interval(secs => %s))",
-        (order.session_id, list(TURN_ENDED), order.session_id, PLATFORM_TURN, order.handed_at, TURN_SKEW_S),
+        _TURN_END, {**_TURN_PARAMETERS, "session": order.session_id, "handed": order.handed_at}
     ).fetchone()
     return cast(datetime | None, cast(tuple[Any, ...], row)[0])
 
@@ -571,6 +584,14 @@ def decide(
     _conflict(decision, pull, tasks, found, installed)
 
 
+def _led(decision: Decision, task_id: UUID, pull: port.Pull) -> bool:
+    """The hub's coordinator drives the pull request for its responsible task and orders the conflict at once (the
+    switch `hub_leads_pulls`, `agent_hub.coordinator.store.leading`)."""
+    from agent_hub.coordinator import store as coordinator  # noqa: PLC0415 - the coordinator reads this module
+
+    return coordinator.leads(decision.switches) and coordinator.leading(decision.connection, task_id, pull.id)
+
+
 def _conflict(
     decision: Decision, pull: port.Pull, tasks: Sequence[port.PullTask], found: list[Order], installed: bool | None
 ) -> None:
@@ -588,6 +609,10 @@ def _conflict(
     # cleared: its task no longer fetches it, and it must neither block the responsible task's order nor hold its key
     moved = {o.id for o in found if o.state in OPEN and o.task_id != task_id and o.id not in stale}
     reason = NO_TASK if task_id is None else FORK_UNWRITABLE if pull.head_is_fork and installed is False else None
+    if reason is None and _led(decision, cast(UUID, task_id), pull):
+        # the coordinator orders the base merge itself (ADR-1417 addendum of 2026-12-24): never a second order here
+        end(decision, found, (ORDERED,), OUTDATED)
+        return
     if reason is not None:
         end(decision, [o for o in found if o.id in stale], OPEN, OUTDATED)
         end(decision, [o for o in found if o.id in moved], OPEN, OUTDATED, clear=True)
@@ -692,33 +717,34 @@ def ref(pull: port.Pull) -> str:
     return f"{pull.repo}#{pull.number}"
 
 
-def fixing(connection: Connection, keys: Iterable[port.Link]) -> dict[port.Link, list[str]]:
-    """`auto_fix.fixing` of ADR-608's assignment per link: the pull requests (`owner/name#n`) of the orders of the task
-    the link is watched for that are open (`ordered`, `handed`), or taken while their turn runs (section 6). The device
-    hands no conflict notice of its own for a link whose pull request it opened is one of them, and reports that link
-    told by the session that took the order; the hub cannot read which pull request a link names (I-1). A taken order
-    the sweep settled (`settled_at`, its turn ended) is never read: the read stays on the open and unsettled orders of
-    the index `pr_fix_task_unsettled`, however many orders a task took over time (ADR-1191)."""
-    from agent_hub.contexts import watch  # noqa: PLC0415 - the watch imports this package
+_FIXING = (
+    "SELECT f.task_id, f.pull_id FROM hub.pr_fix f WHERE f.task_id = ANY(%(tasks)s::uuid[])"
+    " AND f.state IN ('ordered', 'handed', 'taken') AND f.settled_at IS NULL"
+    " AND (f.state IN ('ordered', 'handed') OR NOT EXISTS (SELECT 1 "
+    + _TURN_ENDS.format(session="f.session_id", handed="f.handed_at")
+    + "))"
+)
+"""The pull requests of the orders of `tasks` that may still be fixing (`fixing`): open (`OPEN`), or taken while their
+turn runs - no transition ended the turn `turn_end` reads, folded in per order (ADR-1191: before, one statement per
+taken order and link). It reads only the open and unsettled orders of the index `pr_fix_task_unsettled` (its predicate
+in the same words); a taken order the sweep settled (`settled_at`, its turn ended) is never read."""
 
-    wanted = list(dict.fromkeys(keys))
+
+def fixing(connection: Connection, watched: Mapping[port.Link, UUID]) -> dict[port.Link, list[str]]:
+    """`auto_fix.fixing` of ADR-608's assignment per link, `watched` naming each link's watching task as the assignment
+    read it (`agent_hub.contexts.watch.WATCHING_TASK`): the pull requests (`owner/name#n`) of the orders of that task
+    that are open (`ordered`, `handed`), or taken while their turn runs (section 6). The device hands no conflict notice
+    of its own for a link whose pull request it opened is one of them, and reports that link told by the session that
+    took the order; the hub cannot read which pull request a link names (I-1). One statement for every order of the
+    read's tasks (`_FIXING`) and one for their pull requests, whatever the number of links, orders and tasks
+    (ADR-1191)."""
     state = port.bound()
-    if state is None or not wanted:
-        return {link: [] for link in wanted}
-    rows = connection.execute(
-        f"SELECT l.wg_id, l.epoch, l.tag, {', '.join('f.' + c.strip() for c in COLUMNS.split(','))}"
-        f" FROM hub.pr_link l JOIN hub.task t ON t.id = l.task_id{watch.WATCHER}"
-        f" JOIN hub.pr_fix f ON f.task_id = {watch.WATCHING_TASK} AND f.state IN ('ordered', 'handed', 'taken')"
-        " AND f.settled_at IS NULL"
-        " WHERE (l.wg_id, l.epoch, l.tag) IN (SELECT * FROM unnest(%s::uuid[], %s::int[], %s::text[]))",
-        ([link[0] for link in wanted], [link[1] for link in wanted], [link[2] for link in wanted]),
-    ).fetchall()
-    busy: dict[port.Link, set[UUID]] = {}
-    for row in rows:
-        order = Order(*row[3:])
-        if order.state in OPEN or not _turn_ended(connection, order):
-            busy.setdefault((cast(UUID, row[0]), cast(int, row[1]), cast(str, row[2])), set()).add(order.pull_id)
+    if state is None or not watched:
+        return {link: [] for link in watched}
+    rows = connection.execute(_FIXING, {**_TURN_PARAMETERS, "tasks": sorted(set(watched.values()))}).fetchall()
+    busy: dict[UUID, set[UUID]] = {}
+    for task_id, pull_id in rows:
+        busy.setdefault(cast(UUID, task_id), set()).add(cast(UUID, pull_id))
     known = state.pulls(connection, {pull_id for found in busy.values() for pull_id in found})
-    return {
-        link: sorted(ref(known[pull_id]) for pull_id in busy.get(link, set()) if pull_id in known) for link in wanted
-    }
+    named = {task: sorted(ref(known[pull_id]) for pull_id in found if pull_id in known) for task, found in busy.items()}
+    return {link: named.get(task, []) for link, task in watched.items()}

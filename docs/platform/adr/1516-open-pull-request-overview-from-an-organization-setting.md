@@ -165,8 +165,12 @@ It sets the order of the page below and moves the numbers per responsible person
 
 - `/o/:org/pulls` shows every view of the pull requests on one page, top to bottom, first the heading with the time of the newest read.
 - Directly below it, above the chart, stands the one filter "Responsible person" of the whole page.
-- Its choices carry the hub's numbers of the chosen workgroup per person: "All", then each person with their open pull requests and those older than 24 hours, "should be 0" in the bad tone while there are any.
-- Those numbers are the hub's `open_people` and `stale_people` of the workgroup's whole open list, read for every person whoever is chosen; the client counts nothing.
+- While no person is chosen, the hub's numbers of the chosen workgroup per person stand below it: each person with their open pull requests and those older than 24 hours, "should be 0" in the bad tone while there are any.
+- Those numbers are the hub's `open_people` and `stale_people` of the workgroup's whole open list; the client counts nothing.
+- Amended 2026-12-24 by the owner's order, verbatim: "Offene Pull Requests von DFX nach verantwortlicher Person macht keinen sinn wenn ich oben eine person im filter ausgewählt habe".
+  With a chosen person the numbers per person are neither shown nor loaded, and their choice "All" is gone, because the filter itself resets the person.
+  Figures loaded before the choice are still read anew with the other loaded lists after a link changes.
+  Choosing a person there moves the focus to the filter, because the numbers leave the page with the link.
 - One sentence beside the filter says what it filters: the chart, the figures, the repositories, the list and the merged pull requests; "Who worked on a pull request?", "Link a pull request" and the production release are actions and lookups and stay unfiltered.
 - Then the chart of section 8.
 - Then the pull requests of the chosen workgroup: the workgroup in the address as `wg` (the default workgroup without it), the workgroups the reader reads as tabs, and the five figures of the hub (open, with a conflict, not told or not read, auto-merge waiting, older than 24 hours with "should be 0").
@@ -194,8 +198,8 @@ It is part of the one page of section 9 and follows its switch `pulls_one_page` 
 - The feature pull requests and the release pull requests (the stored fact `release`: the head branch is `develop` or `staging`) are two lists with a total each; the release list stands below the feature list under its own heading, and every release pull request says that a person merges it.
 - Each row names the repository and number with the link to the pull request on GitHub, the title, the author, the responsible task and person or "no task", the age, the last change, the state, what blocks it and who acts next.
 - The state is the first that holds, in this order of precedence: draft, conflict (GitHub's merge state), checks red (the CI of the head failed), ready (the stored `merge_ready` of ADR-1137 section 5), review missing (Review 1 or Review 2 missing on the head or with defects) and waiting (both reviews hold, the checks of the head or GitHub's merge state are not through yet).
-- Under the one-review waiver (the author is listed in the repository's `one_review_authors`, without case, as `merge_ready` reads it) Review 1 alone holds for waiting.
-- What blocks it is every stored fact that keeps it from its merge, not only the first: draft, conflict, a merge state GitHub has not computed for the head, checks red, running or missing, each review missing or with defects (Review 2 never under the one-review waiver), "superseded" and, for a release pull request, the person's merge.
+- No author is waived Review 2 for waiting or ready, as no merge waives it (ADR-1153; the one-review waiver of `one_review_authors` held here until #2451).
+- What blocks it is every stored fact that keeps it from its merge, not only the first: draft, conflict, a merge state GitHub has not computed for the head, checks red, running or missing, each review missing or with defects, "superseded" and, for a release pull request, the person's merge.
 - Who acts next is the responsible person, else the author for a pull request without a responsible task the reader reads, also for a waiting one without any check; "the checks run" for a waiting one whose checks still run, or whose checks passed while GitHub computes its merge state; "merge" for a ready one; "a person merges" for a release pull request.
 - The responsible task and person follow the rule of section 6 and name only a task of a workgroup the reader reads; a task of another workgroup shows as such, without its number or person.
 - The filters are the hub's: repository, state, age (older than 24 hours, 7 days or 30 days; with the switch of section 11 the age filter at the top instead) and the responsible person of the filter at the top of the page.

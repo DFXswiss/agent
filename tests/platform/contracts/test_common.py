@@ -42,6 +42,12 @@ CASES: list[tuple[str, object, bool]] = [
     ("pull_number", "0", False),
     ("pull_number", "01", False),
     ("pull_number", "12345678901", False),
+    # a head commit in a path (pull request records)
+    ("git_sha", "a" * 40, True),
+    ("git_sha", "0" * 64, True),
+    ("git_sha", "A" * 40, False),
+    ("git_sha", "a" * 39, False),
+    ("git_sha", "a" * 41, False),
     ("uuid", "01936f0e-8a2b-7c3d-9e4f-0a1b2c3d4e5f", True),
     ("uuid", "01936f0e-8a2b-7c3d-af4f-0a1b2c3d4e5f", True),
     ("uuid", "01936f0e-8a2b-4c3d-9e4f-0a1b2c3d4e5f", False),
@@ -367,6 +373,24 @@ CASES: list[tuple[str, object, bool]] = [
 @pytest.mark.parametrize(("name", "value", "valid"), CASES)
 def test_format(contracts: Contracts, name: str, value: object, valid: bool) -> None:
     assert check(contracts, name, value) is valid
+
+
+@pytest.mark.parametrize(
+    ("code", "reason", "valid"),
+    [
+        ("not_found", "repo", True),
+        ("not_found", "pull", True),
+        ("conflict", "head", True),
+        ("conflict", "todo_state", True),
+        ("conflict", "todo_exists", True),
+        ("quota_exceeded", "open_todos_limit", True),
+        ("conflict", "todo_unknown", False),
+    ],
+)
+def test_the_refusals_of_the_todo_routes(contracts: Contracts, code: str, reason: str, valid: bool) -> None:
+    """The reasons the routes of a task's to-dos refuse with (`contracts/changes/TASK-TODOS.md`) are reasons of the
+    error contract; another one is not."""
+    assert check(contracts, "error", {"error": code, "detail": {"reason": reason}}) is valid
 
 
 def test_every_named_format_is_exercised(contracts: Contracts) -> None:

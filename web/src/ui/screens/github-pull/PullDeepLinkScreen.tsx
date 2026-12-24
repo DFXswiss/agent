@@ -15,7 +15,8 @@
 // - Per organization that links it, what the platform's records say of it - the stored decision once served, the
 //   reviews of its head, its tasks with their to-dos, the other records and the earlier heads (`records/
 //   PullRecords.tsx`, docs/platform/pull-request-records.md "The page") - only while the hub has `pull_records` or
-//   `task_todos` on; off, nothing of it is rendered or read.
+//   `task_todos` on; off, nothing of it is rendered or read. A pull request outside the core repositories shows its
+//   head, counts, records and findings there only while the hub has `pull_records_all_repositories` on as well.
 // - Per organization that names it, who is responsible and the other tasks that took part (`ResponsibleAnswer`).
 // - A pull request no task of a readable workgroup touched, and one the user has no access to, read the same: nothing
 //   tells them apart, so the page never discloses that an inaccessible workgroup knows it.
@@ -206,7 +207,7 @@ function Notes({ found, onRetry }: { readonly found: DeepLinkFound; readonly onR
   );
 }
 
-/** "Merge through the hub" once per organization and workgroup that links the pull request (ADR-1660: a request names
+/** "Merge by the hub" once per organization and workgroup that links the pull request (ADR-1660: a queued merge names
  *  the workgroup of the task the pull request is linked to), only while the hub has the switch `merge_requests` on. */
 export function MergeSections({ pull, hits }: { readonly pull: PullRef; readonly hits: readonly DeepLinkHit[] }) {
   const { app } = useAppEnv();

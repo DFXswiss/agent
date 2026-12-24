@@ -9,7 +9,7 @@ calls GitHub and decides nothing (KONZEPT E-58).
   `agent_platform.todos` asks for its feature): while it is not true the command ends as `hub_refused` with `reason`
   `ci_start_action_off`, before any other request, and the comment `/agent-ci run <head sha> [<check> ...]` is the only
   way.
-- **The start.** `pr ci-start <owner>/<name>#<n> --head <sha> [--check <name> ...]` asks the hub to start the named
+- **The start.** `pr ci-start <owner>/<name>#<n> --head <sha> [--check <check> ...]` asks the hub to start the named
   checks of exactly that head, light or heavy (without `--check`: every heavy check of the base's `.agent/ci.json`), as
   the comment does (`POST /v1/workgroups/{wg}/ci-starts`). The hub stores it `open`; the CI controller takes it on its
   next poll. `pr ci-starts <owner>/<name>#<n> [--before <start>]` shows one page of the starts, newest first, with their
@@ -45,6 +45,8 @@ CHECK_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}")
 """A check name as the comment command reads it (`agent_runner.ci.github.COMMAND`)."""
 CHECKS_MAX = 20
 """The most names one start carries (`agent_hub.cistart.models.CHECKS_MAX`)."""
+CONFLICT_REASONS = ("not_open", "not_the_head", "review1_missing", "duplicate")
+"""Why the hub refuses a start with `409 conflict` (`agent_hub.cistart.store`)."""
 WORDS = "ci checks heavy schwer start starten prüfungen run agent-ci suite"
 
 
@@ -69,6 +71,14 @@ def _workgroup(account: Account, repo: str, number: int, wg: str | None) -> str:
     return str(sessions.task_row(account, task)["wg_id"])
 
 
+def refusal(error: PlatformError) -> PlatformError:
+    """The hub's `409 conflict` of a start with its `reason` (module docstring); any other refusal as it came."""
+    code, reason = error.fields.get("hub_error"), error.detail.get("reason")
+    if code == "conflict" and reason in CONFLICT_REASONS:
+        return PlatformError("hub_refused", hub_error=code, status=error.fields.get("status"), reason=reason)
+    return error
+
+
 def ci_start(account: Account, ref: str, *, head: str, checks: list[str], wg: str | None) -> dict[str, Any]:
     """`pr ci-start` (module docstring): the stored start as the hub answered it."""
     if not enabled(account):
@@ -81,7 +91,10 @@ def ci_start(account: Account, ref: str, *, head: str, checks: list[str], wg: st
         raise PlatformError("invalid_argument", reason="check")
     place = _workgroup(account, repo, number, wg)
     body = {"repo": repo.lower(), "number": number, "head_sha": head, "checks": names}
-    start = account.call("POST", f"/v1/workgroups/{segment(place)}/ci-starts", body)
+    try:
+        start = account.call("POST", f"/v1/workgroups/{segment(place)}/ci-starts", body)
+    except PlatformError as error:
+        raise refusal(error) from None
     shown = f"{repo}#{number}"
     lines = [
         f"{start.get('state')}: {shown} {head[:12]} checks={','.join(names) or 'every heavy check'}",
@@ -138,7 +151,7 @@ def register(tree: Tree) -> None:
         " the hub checks write rights, the head, the open pull request and its Review 1 (only while ci_start_action is"
         " on)",
         writes=True,
-        example="agent-platform pr ci-start <owner>/<name>#<n> --head <sha> --check <name>",
+        example="agent-platform pr ci-start <owner>/<name>#<n> --head <sha> --check <check>",
         words=WORDS,
         then="agent-platform pr ci-starts <owner>/<name>#<n>",
     )

@@ -34,8 +34,8 @@ from agent_hub.vm_size import memory_mib
 from agent_hub.workplace import store as work
 from tests.platform import feature_switches
 from tests.platform.hub.capacity.test_moves import ROOM, Moves
-from tests.platform.hub.capacity.test_work_start import PATH
-from tests.platform.hub.capacity.test_work_start_disk import NEW_MINI, child, sized
+from tests.platform.hub.capacity.test_work_start import PATH, waits
+from tests.platform.hub.capacity.test_work_start_disk import NEW_MINI, UNBASED, child, image_race, measured_free, sized
 from tests.platform.hub.capacity.test_work_start_disk import ROOMY as DISK_ROOMY
 from tests.platform.hub.capacity.test_work_start_room_elsewhere import FIGURE_SQL
 from tests.platform.hub.device.support import Fleet, org_device_scene
@@ -130,6 +130,33 @@ def test_a_full_caller_gets_its_work_vm_on_the_device_with_room(scene: Moves) ->
     assert figure(scene, started) == 0
 
 
+def test_a_heartbeat_between_the_reads_of_the_figures_and_of_the_reservations_places_nothing(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A placed work VM (`agent_hub.workplace.store.admit`) judges the candidates' figures, which `load.candidates`
+    reads first, against the reservations it reads after them, in the scene of `image_race` on `A`: the heartbeat
+    between the two reads places nothing in that call - no device holds the disk by figures of the same measurement
+    (`Reserved.measured` in `disk.judge`) - and the ticket waits for the disk (`disk`: `A` is online with a fresh load,
+    so no other check held it back, which would answer `busy`); once 15 GiB are measured free the work VM is placed on
+    `A`. `B` measured 1 GiB free before it went offline: an offline device stays a candidate of the judgement (online
+    false), and one whose disk fits makes the answer `busy` (`fits_somewhere` in `admit`), so `B`'s disk fits by no
+    figure."""
+    _, session = scene.task(state="working")
+    small = {**UNBASED, disk.CONTAINER_FREE: GIB, diskroom.MEASURED_AT: int(scene.now().timestamp())}
+    scene.desk.online(scene.room, small)
+    scene.desk.offline(scene.room)
+    armed = image_race(scene, monkeypatch, session)
+    assert poll(scene, session) == {"state": "waiting"}
+    assert not armed
+    assert placements(scene, session) == []
+    assert ticket_of(scene, session)[3] == starts.DISK
+    scene.desk.hub.clock.advance(4)
+    measured_free(scene, 15 * GIB)
+    answer = poll(scene, session)
+    assert (answer["state"], answer["device_id"]) == ("placed", scene.short.id)
+    assert placements(scene, session) == [(scene.short.id, "placed", None)]
+
+
 def test_a_caller_with_room_is_not_preferred_over_a_less_occupied_device(scene: Moves) -> None:
     """ADR-1452's order alone decides: `A` has room but carries more work, so `B` takes the work VM (no `stay()`)."""
     _, session = scene.task(state="working")
@@ -189,7 +216,7 @@ def test_with_the_switch_off_nothing_is_placed(scene: Moves) -> None:
     task, session = scene.task(state="working")
     sub = child(scene, task, session)
     scene.desk.online(scene.short, FULL)
-    assert poll(scene, sub) == {"state": "waiting"}
+    assert waits(poll(scene, sub)) == ("waiting", "disk")
     assert placements(scene, sub) == []
     assert figure(scene, started) == 1
     # nothing placed while off: the desired state of a device that announced `work.placed` lists none, and both routes
@@ -493,7 +520,7 @@ def test_an_accepted_or_running_placement_counts_on_its_target(scene: Moves) -> 
     assert store_report(scene, placement, "started") == {"state": "running"}
     assert counted() == {scene.room.id: 1}  # the running placement, its ticket closed
     assert store_report(scene, placement, "ended") == {"state": "ended"}
-    assert counted() == {}
+    assert counted() == {scene.room.id: 0}  # `counts` names every device asked for, an idle one with 0
 
 
 def test_a_running_vm_on_a_silent_target_ends_lost_at_the_poll_of_its_closed_ticket(scene: Moves) -> None:

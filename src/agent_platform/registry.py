@@ -56,11 +56,14 @@ from agent_platform import (
     ownmac,
     prassign,
     prmerge,
+    prname,
     procprofile,
     profiles,
     prsame,
     prwho,
     pulls,
+    release_rollout,
+    reports,
     repos,
     rules,
     security,
@@ -82,6 +85,7 @@ from agent_platform import (
     telegramprompt,
     testruns,
     todos,
+    topicmove,
     vault,
     vmswitch,
     vnc,
@@ -104,6 +108,7 @@ MODULES: tuple[Callable[[Any], None], ...] = (
     inbox.register,
     security.register,
     deploy.register,  # after `security`: `release request` joins the group of `release keys`
+    release_rollout.register,
     creds.register,
     identities.register,
     githubhooks.register,
@@ -136,6 +141,7 @@ MODULES: tuple[Callable[[Any], None], ...] = (
     cistart.register,  # after `pulls`: `pr ci-start` joins its group
     prassign.register,
     prwho.register,
+    prname.register,  # after `pulls`: `pr name` joins its group
     prsame.register,
     milestones.register,
     todos.register,
@@ -164,6 +170,7 @@ MODULES: tuple[Callable[[Any], None], ...] = (
     workflows.register,
     issuetypes.register,
     follow.register,
+    topicmove.register,  # after `workflows`: `topic move` joins the group `topic`
     boards.register,
     tasksearch.register,
     taskimport.register,
@@ -175,6 +182,7 @@ MODULES: tuple[Callable[[Any], None], ...] = (
     watchers.register,
     worklogs.register,
     sprints.register,
+    reports.register,
     dates.register,
     automation.register,
 )

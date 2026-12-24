@@ -3,8 +3,10 @@ repository, the hub's copy of `$defs/light` of `contracts/workflow-dispatch.json
 `github.workflow_dispatch` names as light checks; a test keeps both equal). The hub sees the core repositories' pull
 requests in the clear (ADR-1137), so the coordinator's job names the repository, the branch and these workflows.
 
+`platform_runs(repo)`: whether the platform runs the light checks of a repository itself (`PLATFORM`), no workflow.
 `workflows_of(repo)`: the light workflows of a repository (its name in any case), none for another one.
 `takes_base(repo, workflow)`: whether a light workflow also takes the input `base`, as its repository's gate passes it.
+`runs_of(repo)`: the names the runs of those workflows carry on GitHub (`RUNS`), none for another repository.
 """
 
 from __future__ import annotations
@@ -19,6 +21,17 @@ LIGHT: Mapping[str, tuple[str, ...]] = MappingProxyType(
     }
 )
 """The light workflows per repository (lower case), each a file name below `.github/workflows`."""
+RUNS: Mapping[str, tuple[str, ...]] = MappingProxyType(
+    {
+        "dfxswiss/agent": ("platform-pr-check", "platform-static"),
+        "dfxswiss/app": ("PR CI",),
+    }
+)
+"""The workflow names of the runs of `LIGHT`, per repository: the `name:` of each workflow file, which GitHub gives its
+runs and the hub's reader keeps in `hub.core_check.workflow` (`agent_hub.pulls.graphql`); the file name is not kept
+there. DFXswiss/app's `pr.yml` is named `PR CI` (its develop at 27b1c2a0b), so the file name says nothing of the run.
+Only a run of one of these is a run of the light checks (`agent_hub.prflow.store.read_pull`): a skipped
+`cancel older runs / ... / nothing to run` of the canceller (ADR-957) lies on every head of DFXswiss/agent."""
 WITH_BASE: frozenset[tuple[str, str]] = frozenset({("dfxswiss/app", "pr.yml")})
 """The light workflows that also take the input `base`, the pull request's base branch, as the gate of their repository
 passes it (DFXswiss/app's `ci-after-review-1.yml`: without it `pr.yml` runs the whole Jest suite instead of the tests
@@ -30,9 +43,42 @@ def manual_retry(repo: str) -> bool:
     return repo.lower() == "dfxswiss/agent"
 
 
+QUICK_TESTS: Mapping[str, tuple[str, ...]] = MappingProxyType(
+    {"dfxswiss/agent": ("tests/platform/test_ci_plan.py",)},
+)
+"""The tests that belong to the quick checks before Review 1 besides lint, format and types, per repository (lower case;
+the owner's order of 2026-12-24): fast ones that fail on what a changed tree mostly misses, for DFXswiss/agent a test
+file without its place in the CI plan."""
+
+
+def quick_tests(repo: str) -> tuple[str, ...]:
+    """The test files of `QUICK_TESTS` of `repo`, its name in any case."""
+    return QUICK_TESTS.get(repo.lower(), ())
+
+
+PLATFORM: frozenset[str] = frozenset({"dfxswiss/backend"})
+"""The repositories whose light checks the platform runs itself (lower case): the light checks of `.agent/ci.json` on
+the base (for DFXswiss/backend `agent/format`, `agent/checks` and their aggregate `agent/ci`), which the CI controller
+holds until the clean Review 1 record of the head and then starts (`agent_runner.ci.controller`, `_review1` answers
+`BY_RECORD`). No runner takes the GitHub Actions jobs of DFXswiss/backend any more, so the light workflows its trusted
+`.github/pr-guard.json` names would only queue: the hub dispatches, recovers and re-runs no GitHub workflow of such a
+repository (`agent_hub.prflow.plan`, `agent_hub.prflow.dispatch`). DFXswiss/agent's `.agent/ci.json` names a light
+check as well, but its light workflows run on GitHub's runners, so it is not listed."""
+
+
+def platform_runs(repo: str) -> bool:
+    """Whether the platform runs the light checks of `repo` itself (`PLATFORM`), its name in any case."""
+    return repo.lower() in PLATFORM
+
+
 def workflows_of(repo: str) -> tuple[str, ...]:
     """The light workflows of `repo` (module docstring)."""
     return LIGHT.get(repo.lower(), ())
+
+
+def runs_of(repo: str) -> tuple[str, ...]:
+    """The workflow names of the light checks' runs of `repo` (`RUNS`), its name in any case."""
+    return RUNS.get(repo.lower(), ())
 
 
 def takes_base(repo: str, workflow: str) -> bool:

@@ -108,42 +108,87 @@
     {
       "workflow": ".github/workflows/platform-runner.yml",
       "job": "runner",
-      "reason": "Shards of the platform test suite (tests/platform) on GitHub-hosted ubuntu runners; a heavy suite that runs only on an explicit manual start (workflow_dispatch, ADR-863), never on a pull request, a label, a push or a comment (ADR-552); on the newest staging head a person starts it through the release suites (ADR-1065 sections 9 and 11). Not part of the author report, whose required jobs are pytest and platform-static."
+      "reason": "Shards of the platform test suite (tests/platform) on GitHub-hosted ubuntu runners; a heavy suite that runs only on an explicit manual start (workflow_dispatch, ADR-863), never on a pull request, a label, a push or a comment (ADR-552); called by an ordered run of all heavy suites on develop, whose results both releases need (heavy-results.yml, ADR-2559). Not part of the author report, whose required jobs are pytest and platform-static."
     },
     {
       "workflow": ".github/workflows/platform-runner.yml",
       "job": "guest-linux",
-      "reason": "Only the uses: call of the reusable platform-guest-linux.yml (Linux-only guest tests as root) inside a run of platform-runner.yml: a manual run (ADR-863) or, on the newest staging head, the run of the release suites a person starts (ADR-1065 sections 9 and 11); not part of the author report."
+      "reason": "Only the uses: call of the reusable platform-guest-linux.yml (Linux-only guest tests as root) inside a run of platform-runner.yml: a manual run (ADR-863) or an ordered run of all heavy suites (heavy-results.yml, ADR-2559); not part of the author report."
     },
     {
       "workflow": ".github/workflows/platform-runner.yml",
       "job": "combine",
-      "reason": "Combined platform coverage report with the 100 % gate of .coveragerc-platform over the shards and the Linux-only guest tests of a manual run (workflow_dispatch, ADR-863) or of the run on the newest staging head of the release suites a person starts (ADR-1065 sections 9 and 11); not part of the author report."
+      "reason": "Combined platform coverage report with the 100 % gate of .coveragerc-platform over the shards and the Linux-only guest tests of a manual run (workflow_dispatch, ADR-863) or of an ordered run of all heavy suites (heavy-results.yml, ADR-2559); not part of the author report."
     },
     {
       "workflow": ".github/workflows/platform-runner.yml",
       "job": "timing",
-      "reason": "The tests of tests/platform marked timing, one at a time in parts of their own beside the shards, so no other worker's load decides a wall-clock bound; only in a manual run (workflow_dispatch, ADR-863), never on a pull request, a label, a push or a comment (ADR-552); on the newest staging head a person starts it through the release suites (ADR-1065 sections 9 and 11); not part of the author report."
+      "reason": "The tests of tests/platform marked timing, one at a time in parts of their own beside the shards, so no other worker's load decides a wall-clock bound; only in a manual run (workflow_dispatch, ADR-863), never on a pull request, a label, a push or a comment (ADR-552); called by an ordered run of all heavy suites on develop, whose results both releases need (heavy-results.yml, ADR-2559); not part of the author report."
     },
     {
       "workflow": ".github/workflows/platform-runner.yml",
       "job": "realhub",
-      "reason": "The tests of tests/platform/tool/realhub, which serve a hub, the agent tool and device doubles in one test process, in parts of their own beside the shards with two xdist workers each; only in a manual run (workflow_dispatch, ADR-863), never on a pull request, a label, a push or a comment (ADR-552); on the newest staging head a person starts it through the release suites (ADR-1065 sections 9 and 11); not part of the author report."
+      "reason": "The tests of tests/platform/tool/realhub, which serve a hub, the agent tool and device doubles in one test process, in parts of their own beside the shards with two xdist workers each; only in a manual run (workflow_dispatch, ADR-863), never on a pull request, a label, a push or a comment (ADR-552); called by an ordered run of all heavy suites on develop, whose results both releases need (heavy-results.yml, ADR-2559); not part of the author report."
     },
     {
       "workflow": ".github/workflows/platform-runner.yml",
       "job": "plan",
-      "reason": "Chooses the platform tests of a manual run (scripts/ci_plan.py over scripts/affected_tests.py; a manual run and a run on the newest staging head of the release suites a person starts (ADR-1065 sections 9 and 11) select everything): a selection step, no test itself; not part of the author report."
+      "reason": "Chooses the platform tests of a manual run (scripts/ci_plan.py over scripts/affected_tests.py; a manual run and an ordered run of all heavy suites (heavy-results.yml, ADR-2559) select everything): a selection step, no test itself; not part of the author report."
+    },
+    {
+      "workflow": ".github/workflows/platform-runner.yml",
+      "job": "cancelled",
+      "reason": "The suite's commit status after a run cancelled before its aggregator ended (ADR-2111, amendment of 2026-12-23): posts error (cancelled) only when the aggregator ended skipped or cancelled, checks out nothing, tests nothing."
     },
     {
       "workflow": ".github/workflows/platform-guest-linux.yml",
       "job": "guest-linux",
-      "reason": "Reusable Linux-only platform guest tests (root, real kernel); triggered only by workflow_call from a run of platform-runner.yml (by hand, or on the newest staging head by the release suites a person starts, ADR-1065 sections 9 and 11) and by manual workflow_dispatch, never by a pull_request event (ADR-863)."
+      "reason": "Reusable Linux-only platform guest tests (root, real kernel); triggered only by workflow_call from a run of platform-runner.yml (by hand, or in an ordered run of all heavy suites, heavy-results.yml, ADR-2559) and by manual workflow_dispatch, never by a pull_request event (ADR-863)."
+    },
+    {
+      "workflow": ".github/workflows/platform-guest-linux.yml",
+      "job": "linux-root",
+      "reason": "The tests marked linux outside of tests/platform/guest_linux as root (the terminal over a real sshd and tmux, the installation block for a new user); like the job guest-linux only by workflow_call from a run of platform-runner.yml or by manual workflow_dispatch, never by a pull_request event (ADR-863)."
     },
     {
       "workflow": ".github/workflows/platform-hub-volume.yml",
       "job": "volume",
-      "reason": "The hub calls at a volume like production's (make platform-volume, ADR-1191 section 7) on GitHub's hosted runner with its JSON report as an artifact; runs only on an explicit manual start (workflow_dispatch) of a ref a person names, never on a pull request, a label, a push, a comment or a schedule (ADR-889); a shared runner, not the dedicated runner ADR-1191 section 7 asks for; not part of the author report."
+      "reason": "The hub calls at a volume like production's (make platform-volume, ADR-1191 section 7) on GitHub's hosted runner with its JSON report as an artifact; runs only on a manual start, of a ref a person names or called by heavy-results.yml, never on a pull request, a label, a push, a comment or a schedule (ADR-889); a shared runner, not the dedicated runner ADR-1191 section 7 asks for; not part of the author report."
+    },
+    {
+      "workflow": ".github/workflows/heavy-results.yml",
+      "job": "commit",
+      "reason": "Fixes the commit of develop that heavy-results.yml tests and refuses one that is not on develop; only when a person starts that workflow (workflow_dispatch), never on a pull request, a label, a push, a comment or a schedule; tests nothing itself."
+    },
+    {
+      "workflow": ".github/workflows/heavy-results.yml",
+      "job": "test",
+      "reason": "Calls test.yml on one commit of develop, so its results enter docs/platform/test-results.csv; only when a person starts that workflow (workflow_dispatch), never on a pull request, a label, a push, a comment or a schedule; runs on no runner itself and adds no test beyond test.yml."
+    },
+    {
+      "workflow": ".github/workflows/heavy-results.yml",
+      "job": "platform-runner",
+      "reason": "Calls platform-runner.yml on one commit of develop, so its results enter docs/platform/test-results.csv; only when a person starts that workflow (workflow_dispatch), never on a pull request, a label, a push, a comment or a schedule; runs on no runner itself and adds no test beyond platform-runner.yml."
+    },
+    {
+      "workflow": ".github/workflows/heavy-results.yml",
+      "job": "platform-web",
+      "reason": "Calls platform-web.yml on one commit of develop, so its results enter docs/platform/test-results.csv; only when a person starts that workflow (workflow_dispatch), never on a pull request, a label, a push, a comment or a schedule; runs on no runner itself and adds no test beyond platform-web.yml."
+    },
+    {
+      "workflow": ".github/workflows/heavy-results.yml",
+      "job": "platform-web-e2e",
+      "reason": "Calls platform-web-e2e.yml on one commit of develop, so its results enter docs/platform/test-results.csv; only when a person starts that workflow (workflow_dispatch), never on a pull request, a label, a push, a comment or a schedule; runs on no runner itself and adds no test beyond platform-web-e2e.yml."
+    },
+    {
+      "workflow": ".github/workflows/heavy-results.yml",
+      "job": "platform-hub-volume",
+      "reason": "Calls platform-hub-volume.yml on one commit of develop, so its results enter docs/platform/test-results.csv; only when a person starts that workflow (workflow_dispatch), never on a pull request, a label, a push, a comment or a schedule; runs on no runner itself and adds no test beyond platform-hub-volume.yml."
+    },
+    {
+      "workflow": ".github/workflows/heavy-results.yml",
+      "job": "enter",
+      "reason": "Enters the reports of the heavy suites in docs/platform/test-results.csv and opens the pull request with that file; only when a person starts that workflow (workflow_dispatch), never on a pull request, a label, a push, a comment or a schedule; tests nothing itself."
     },
     {
       "workflow": ".github/workflows/platform-pr-check.yml",
@@ -173,87 +218,62 @@
     {
       "workflow": ".github/workflows/platform-release-gate.yml",
       "job": "gate",
-      "reason": "Release gate of stage 3 (ADR-1065): on the release pull request into main, a record comment, a run of a judged workflow on staging, a dispatch on main or its schedule, it starts no suite (section 11), reads the release pull request, its runs and records through the API and posts the one status release gate with every item in its job summary (ADR-1065 section 10); checks out nothing, tests nothing of the change."
+      "reason": "Release gate of stage 3 (ADR-1065): on the release pull request into main, a record comment, a run of a judged workflow on staging, a dispatch on main or its schedule, it starts no suite, reads the release pull request, its runs, its records and its result file and posts the one status release gate with every item in its job summary (ADR-1065 section 10, ADR-2559); checks out only its own script, runs nothing of the change."
     },
     {
-      "workflow": ".github/workflows/platform-release-suites.yml",
-      "job": "test",
-      "reason": "Calls test.yml when a person starts the release suites on staging (ADR-1065 sections 9 and 11), so the heavy suite of the newest staging head runs as jobs that show in the release pull request's Checks; runs on no runner itself and adds no test beyond test.yml."
-    },
-    {
-      "workflow": ".github/workflows/platform-release-suites.yml",
-      "job": "platform-runner",
-      "reason": "Calls platform-runner.yml when a person starts the release suites on staging (ADR-1065 sections 9 and 11), so the heavy suite of the newest staging head runs as jobs that show in the release pull request's Checks; runs on no runner itself and adds no test beyond platform-runner.yml."
-    },
-    {
-      "workflow": ".github/workflows/platform-release-suites.yml",
-      "job": "platform-web",
-      "reason": "Calls platform-web.yml when a person starts the release suites on staging (ADR-1065 sections 9 and 11), so the heavy suite of the newest staging head runs as jobs that show in the release pull request's Checks; runs on no runner itself and adds no test beyond platform-web.yml."
-    },
-    {
-      "workflow": ".github/workflows/platform-release-suites.yml",
-      "job": "platform-web-e2e",
-      "reason": "Calls platform-web-e2e.yml when a person starts the release suites on staging (ADR-1065 sections 9 and 11), so the heavy suite of the newest staging head runs as jobs that show in the release pull request's Checks; runs on no runner itself and adds no test beyond platform-web-e2e.yml."
-    },
-    {
-      "workflow": ".github/workflows/platform-release-suites.yml",
-      "job": "report-test",
-      "reason": "After the suite test of the release suites ended, dispatches the release gate on main so it judges that suite at once (ADR-1065 section 9), only when main's release gate file names the release suites; reads only that file, checks out nothing, tests nothing."
-    },
-    {
-      "workflow": ".github/workflows/platform-release-suites.yml",
-      "job": "report-platform-runner",
-      "reason": "After the suite platform-runner of the release suites ended, dispatches the release gate on main so it judges that suite at once (ADR-1065 section 9), only when main's release gate file names the release suites; reads only that file, checks out nothing, tests nothing."
-    },
-    {
-      "workflow": ".github/workflows/platform-release-suites.yml",
-      "job": "report-platform-web",
-      "reason": "After the suite platform-web of the release suites ended, dispatches the release gate on main so it judges that suite at once (ADR-1065 section 9), only when main's release gate file names the release suites; reads only that file, checks out nothing, tests nothing."
-    },
-    {
-      "workflow": ".github/workflows/platform-release-suites.yml",
-      "job": "report-platform-web-e2e",
-      "reason": "After the suite platform-web-e2e of the release suites ended, dispatches the release gate on main so it judges that suite at once (ADR-1065 section 9), only when main's release gate file names the release suites; reads only that file, checks out nothing, tests nothing."
+      "workflow": ".github/workflows/platform-heavy-results-check.yml",
+      "job": "check",
+      "reason": "The heavy results check of the release pull request develop to staging (ADR-2559): only on a manual start on develop, it reads the result file at the head of that pull request and posts the commit status heavy results check; checks out only its own script, runs no test and nothing of the change."
     },
     {
       "workflow": ".github/workflows/platform-web.yml",
       "job": "web",
-      "reason": "Platform web suite, its job of release checks, lint, types and build (Vitest is its job vitest); 4 to 7 minutes, so a heavy suite (ADR-889) that runs only on a manual start (workflow_dispatch), never on a pull request, a label, a push or a schedule; on the newest staging head a person starts it through the release suites (ADR-1065 sections 9 and 11); a GitHub check of this public repository (ADR-552), not part of the author report."
+      "reason": "Platform web suite, its job of release checks, lint, types and build (Vitest is its job vitest); 4 to 7 minutes, so a heavy suite (ADR-889) that runs only on a manual start (workflow_dispatch), never on a pull request, a label, a push or a schedule; called by an ordered run of all heavy suites on develop, whose results both releases need (heavy-results.yml, ADR-2559); a GitHub check of this public repository (ADR-552), not part of the author report."
     },
     {
       "workflow": ".github/workflows/platform-web.yml",
       "job": "vitest",
-      "reason": "Platform web suite, its job of Vitest with the coverage thresholds beside the job web, each within 9 minutes; a heavy suite (ADR-889) that runs only on a manual start (workflow_dispatch), never on a pull request, a label, a push or a schedule; on the newest staging head a person starts it through the release suites (ADR-1065 sections 9 and 11); a GitHub check of this public repository (ADR-552), not part of the author report."
+      "reason": "Platform web suite, its job of Vitest with the coverage thresholds beside the job web, each within 9 minutes; a heavy suite (ADR-889) that runs only on a manual start (workflow_dispatch), never on a pull request, a label, a push or a schedule; called by an ordered run of all heavy suites on develop, whose results both releases need (heavy-results.yml, ADR-2559); a GitHub check of this public repository (ADR-552), not part of the author report."
     },
     {
       "workflow": ".github/workflows/platform-web.yml",
       "job": "e2e-static",
-      "reason": "Platform web suite, its job of the static checks of the E2E harness (ESLint, Prettier, tsc, Ruff, mypy), which no push runs since ADR-1998 and the release gate requires before main; a heavy suite (ADR-889) that runs only on a manual start, never on a pull request, a label, a push or a schedule; on the newest staging head a person starts it through the release suites (ADR-1065 section 11); a GitHub check of this public repository (ADR-552), not part of the author report."
+      "reason": "Platform web suite, its job of the static checks of the E2E harness (ESLint, Prettier, tsc, Ruff, mypy), which no push runs since ADR-1998; a heavy suite (ADR-889) that runs only on a manual start, never on a pull request, a label, a push or a schedule; called by an ordered run of all heavy suites on develop, whose results both releases need (heavy-results.yml, ADR-2559); a GitHub check of this public repository (ADR-552), not part of the author report."
     },
     {
       "workflow": ".github/workflows/platform-web-e2e.yml",
       "job": "vitest",
-      "reason": "The raw Vitest coverage for the merged browser coverage gate of the Playwright suite (its job merge); part of a heavy suite that runs only on an explicit manual start (workflow_dispatch), never on a pull request, a label, a push or a schedule (ADR-552, ADR-863); on the newest staging head a person starts it through the release suites (ADR-1065 sections 9 and 11); not a pull-request test."
+      "reason": "The raw Vitest coverage for the merged browser coverage gate of the Playwright suite (its job merge); part of a heavy suite that runs only on an explicit manual start (workflow_dispatch), never on a pull request, a label, a push or a schedule (ADR-552, ADR-863); called by an ordered run of all heavy suites on develop, whose results both releases need (heavy-results.yml, ADR-2559); not a pull-request test."
     },
     {
       "workflow": ".github/workflows/platform-web-e2e.yml",
       "job": "shard",
-      "reason": "One shard of the Playwright suite of the platform web client against the real hub (web/e2e/shards/plan.ts), a runner of its own per shard; a heavy suite that runs only on an explicit manual start (workflow_dispatch), never on a pull request, a label, a push or a schedule (ADR-552, ADR-863); on the newest staging head a person starts it through the release suites (ADR-1065 sections 9 and 11); not a pull-request test."
+      "reason": "One shard of the Playwright suite of the platform web client against the real hub (web/e2e/shards/plan.ts), a runner of its own per shard; a heavy suite that runs only on an explicit manual start (workflow_dispatch), never on a pull request, a label, a push or a schedule (ADR-552, ADR-863); called by an ordered run of all heavy suites on develop, whose results both releases need (heavy-results.yml, ADR-2559); not a pull-request test."
     },
     {
       "workflow": ".github/workflows/platform-web-e2e.yml",
       "job": "merge",
-      "reason": "After the shards of the Playwright suite: proves that every test of the whole suite ran exactly once and runs the merged browser coverage gate and the volume gate over every shard's data; part of a heavy suite that runs only on an explicit manual start (workflow_dispatch), never on a pull request, a label, a push or a schedule (ADR-552, ADR-863); on the newest staging head a person starts it through the release suites (ADR-1065 sections 9 and 11); not a pull-request test."
+      "reason": "After the shards of the Playwright suite: proves that every test of the whole suite ran exactly once and runs the merged browser coverage gate and the volume gate over every shard's data; part of a heavy suite that runs only on an explicit manual start (workflow_dispatch), never on a pull request, a label, a push or a schedule (ADR-552, ADR-863); called by an ordered run of all heavy suites on develop, whose results both releases need (heavy-results.yml, ADR-2559); not a pull-request test."
+    },
+    {
+      "workflow": ".github/workflows/platform-web-e2e.yml",
+      "job": "cancelled",
+      "reason": "The suite's commit status after a run cancelled before its aggregator ended (ADR-2111, amendment of 2026-12-23): posts error (cancelled) only when the aggregator ended skipped or cancelled, checks out nothing, tests nothing."
     },
     {
       "workflow": ".github/workflows/test.yml",
       "job": "shard",
-      "reason": "Shards of the legacy pytest suite on GitHub-hosted runners (ADR-552), only in a manual run (workflow_dispatch, ADR-863); on the newest staging head a person starts it through the release suites (ADR-1065 sections 9 and 11); the job pytest of the same workflow combines their coverage, and the A38 job pytest runs the whole suite in one command."
+      "reason": "Shards of the legacy pytest suite on GitHub-hosted runners (ADR-552), only in a manual run (workflow_dispatch, ADR-863); called by an ordered run of all heavy suites on develop, whose results both releases need (heavy-results.yml, ADR-2559); the job pytest of the same workflow combines their coverage, and the A38 job pytest runs the whole suite in one command."
     },
     {
       "workflow": ".github/workflows/test.yml",
       "job": "timing",
-      "reason": "The tests marked timing of the legacy suite without coverage tracing, a step of the A38 job pytest; on GitHub a job of its own beside the shards, only in a manual run (ADR-552, ADR-863); on the newest staging head a person starts it through the release suites (ADR-1065 sections 9 and 11)."
+      "reason": "The tests marked timing of the legacy suite without coverage tracing, a step of the A38 job pytest; on GitHub a job of its own beside the shards, only in a manual run (ADR-552, ADR-863); called by an ordered run of all heavy suites on develop, whose results both releases need (heavy-results.yml, ADR-2559)."
+    },
+    {
+      "workflow": ".github/workflows/test.yml",
+      "job": "cancelled",
+      "reason": "The suite's commit status after a run cancelled before its aggregator ended (ADR-2111, amendment of 2026-12-23): posts error (cancelled) only when the aggregator ended skipped or cancelled, checks out nothing, tests nothing."
     },
     {
       "workflow": ".github/workflows/ci-after-review-1.yml",
@@ -262,38 +282,43 @@
     },
     {
       "workflow": ".github/workflows/ci-cancel.yml",
-      "job": "platform-static",
-      "reason": "Canceller of platform-static.yml (ADR-902, ADR-957): on a push or a closed pull request this job joins the target's concurrency group so a newer commit cancels the older run; it only calls ci-cancel-nothing.yml, whose one job is skipped by if: false, and takes no runner; tests nothing."
+      "job": "cancel",
+      "reason": "Canceller (ADR-902, ADR-957): on a push or a closed pull request this job starts the chain of links ci-cancel-<target>.yml that cancels the older runs of every light workflow and heavy suite of the branch; it only calls ci-cancel-test.yml, the end of the chain is skipped by if: false, and it takes no runner; tests nothing."
     },
     {
-      "workflow": ".github/workflows/ci-cancel.yml",
-      "job": "platform-pr-check",
-      "reason": "Canceller of platform-pr-check.yml (ADR-902, ADR-957): on a push or a closed pull request this job joins the target's concurrency group so a newer commit cancels the older run; it only calls ci-cancel-nothing.yml, whose one job is skipped by if: false, and takes no runner; tests nothing."
+      "workflow": ".github/workflows/ci-cancel-test.yml",
+      "job": "cancel",
+      "reason": "Link of the canceller chain for test.yml (ADR-902, ADR-957): this job joins the target's concurrency group so a newer commit cancels the older run; it only calls ci-cancel-platform-runner.yml, the end of the chain is skipped by if: false, and it takes no runner; tests nothing."
     },
     {
-      "workflow": ".github/workflows/ci-cancel.yml",
-      "job": "test",
-      "reason": "Canceller of test.yml (ADR-902, ADR-957): on a push or a closed pull request this job joins the target's concurrency group so a newer commit cancels the older run; it only calls ci-cancel-nothing.yml, whose one job is skipped by if: false, and takes no runner; tests nothing."
+      "workflow": ".github/workflows/ci-cancel-platform-runner.yml",
+      "job": "cancel",
+      "reason": "Link of the canceller chain for platform-runner.yml (ADR-902, ADR-957): this job joins the target's concurrency group so a newer commit cancels the older run; it only calls ci-cancel-platform-web.yml, the end of the chain is skipped by if: false, and it takes no runner; tests nothing."
     },
     {
-      "workflow": ".github/workflows/ci-cancel.yml",
-      "job": "platform-runner",
-      "reason": "Canceller of platform-runner.yml (ADR-902, ADR-957): on a push or a closed pull request this job joins the target's concurrency group so a newer commit cancels the older run; it only calls ci-cancel-nothing.yml, whose one job is skipped by if: false, and takes no runner; tests nothing."
+      "workflow": ".github/workflows/ci-cancel-platform-web.yml",
+      "job": "cancel",
+      "reason": "Link of the canceller chain for platform-web.yml (ADR-902, ADR-957): this job joins the target's concurrency group so a newer commit cancels the older run; it only calls ci-cancel-platform-web-e2e.yml, the end of the chain is skipped by if: false, and it takes no runner; tests nothing."
     },
     {
-      "workflow": ".github/workflows/ci-cancel.yml",
-      "job": "platform-web",
-      "reason": "Canceller of platform-web.yml (ADR-902, ADR-957): on a push or a closed pull request this job joins the target's concurrency group so a newer commit cancels the older run; it only calls ci-cancel-nothing.yml, whose one job is skipped by if: false, and takes no runner; tests nothing."
+      "workflow": ".github/workflows/ci-cancel-platform-web-e2e.yml",
+      "job": "cancel",
+      "reason": "Link of the canceller chain for platform-web-e2e.yml (ADR-902, ADR-957): this job joins the target's concurrency group so a newer commit cancels the older run; it only calls ci-cancel-platform-static.yml, the end of the chain is skipped by if: false, and it takes no runner; tests nothing."
     },
     {
-      "workflow": ".github/workflows/ci-cancel.yml",
-      "job": "platform-web-e2e",
-      "reason": "Canceller of platform-web-e2e.yml (ADR-902, ADR-957): on a push or a closed pull request this job joins the target's concurrency group so a newer commit cancels the older run; it only calls ci-cancel-nothing.yml, whose one job is skipped by if: false, and takes no runner; tests nothing."
+      "workflow": ".github/workflows/ci-cancel-platform-static.yml",
+      "job": "cancel",
+      "reason": "Link of the canceller chain for platform-static.yml (ADR-902, ADR-957): this job joins the target's concurrency group so a newer commit cancels the older run; it only calls ci-cancel-platform-pr-check.yml, the end of the chain is skipped by if: false, and it takes no runner; tests nothing."
+    },
+    {
+      "workflow": ".github/workflows/ci-cancel-platform-pr-check.yml",
+      "job": "cancel",
+      "reason": "Link of the canceller chain for platform-pr-check.yml (ADR-902, ADR-957): this job joins the target's concurrency group so a newer commit cancels the older run; it only calls ci-cancel-nothing.yml, the end of the chain is skipped by if: false, and it takes no runner; tests nothing."
     },
     {
       "workflow": ".github/workflows/ci-cancel-nothing.yml",
       "job": "nothing",
-      "reason": "The workflow every job of ci-cancel.yml calls (ADR-957): its one job is skipped by if: false and takes no runner; tests nothing."
+      "reason": "The end of the canceller chain of ci-cancel.yml (ADR-957): its one job is skipped by if: false and takes no runner; tests nothing."
     }
   ]
 }

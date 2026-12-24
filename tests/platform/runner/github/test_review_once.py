@@ -32,6 +32,7 @@ from agent_runner.github import (
     approval_gate,
     comments,
     identity,
+    label_ci,
     labeller,
     ops,
     precheck,
@@ -427,6 +428,40 @@ def test_a_review_the_guard_does_not_parse_is_refused_locally_with_the_guard_s_r
         assert failed.value.code == "params_invalid"
         assert failed.value.pointers == ["/params/body"]
         assert str(failed.value.message).startswith(review_once.REFUSED + reason)
+        assert not any("/pulls/" in path or "/comments" in path for path in seen)
+
+    with_double(store_dsn, handle, run)
+
+
+def test_broken_json_of_a_record_that_names_its_model_is_refused_with_the_json_error(store_dsn: str) -> None:
+    """Test (a) of 2026-12-23, gap 4: a review comment with broken JSON was refused under the vendor-name rule, because
+    the comment gate ran first and a block that does not parse lets no verified model name through. The guard's reason
+    comes first now, with the real comment gate, and nothing is read at GitHub or at the hub for it."""
+    named = {**SECOND_LANES[0], "result": "pass", "provider": "Anthropic", "model": "Claude Opus 5.5"}
+    named["model_number"] = "claude-opus-5-5"
+    data = {"schema": "a38-review/v1", "head": HEAD, "passes": 2, "defects": 0, "lanes": [named]}
+    block = json.dumps(data, separators=(",", ":"))
+    whole = (
+        "EN:\nSecond review with Claude Opus 5.5\nReady.\n\n<!-- A38-REVIEW:v1 -->\n```json\n"
+        f"{block}\n```\n<!-- /A38-REVIEW:v1 -->"
+    )
+    body = whole.replace("}\n```", "\n```")  # the closing brace is missing: the JSON does not parse
+    seen: list[str] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url.path)
+        answers = {"/user": {"id": AUTHOR, "login": "octo-user"}, f"/repos/{REPO}": {"full_name": REPO}}
+        found = answers.get(request.url.path)
+        return httpx.Response(200, json=found) if found is not None else httpx.Response(404, json={})
+
+    async def run(env: Any) -> None:
+        params = {"repo": REPO, "number": 1105, "body": body, "a38_review": True}
+        with pytest.raises(CheckFailed) as failed:
+            await PRECHECKS["github.comment"](precheck_request(env, "github.comment", params))
+        assert failed.value.code == "params_invalid", failed.value.message
+        message = str(failed.value.message)
+        assert message.startswith(review_once.REFUSED + "JSON is invalid"), message
+        assert "vendor_names" not in message
         assert not any("/pulls/" in path or "/comments" in path for path in seen)
 
     with_double(store_dsn, handle, run)
@@ -928,6 +963,8 @@ class Hub:
         """Every write with the token that sent it: `t` the author's, `app` the company App's."""
         self.refuse: dict[str, int] = {}
         self.refuse_app: dict[str, int] = {}
+        self.reads: list[str] = []
+        """Every read of the pull request, as `GET <path>`."""
 
     def pull(self) -> dict[str, Any]:
         return {
@@ -949,6 +986,7 @@ class Hub:
         if path in refuse:
             return httpx.Response(refuse[path], json={"message": "refused"})
         if method == "GET" and path == f"/repos/{REPO}/pulls/1105":
+            self.reads.append(f"GET {path}")
             return httpx.Response(200, json=self.pull())
         if method == "GET" and path == f"/repos/{REPO}":
             return httpx.Response(200, json={"permissions": {"pull": True, self.role: True}})
@@ -1549,12 +1587,15 @@ def test_a_failed_comment_without_a_label_of_its_own_removes_nothing(monkeypatch
     assert hub.labels == ["ci"]
 
 
-def update(hub: Hub, params: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+def update(
+    hub: Hub, params: dict[str, Any], *, checked: dict[str, Any] | None = None
+) -> tuple[dict[str, Any], list[str]]:
     log: list[str] = []
     ctx = SimpleNamespace(
         params={"repo": REPO, "number": 1105, **params},
-        data={labeller.MAY_LABEL: hub.role != "pull"},  # the pre-check's fact (`precheck.repo_access`)
-        operation=SimpleNamespace(id="op"),
+        # the pre-check's facts (`precheck.repo_access`), and those it kept with the checks (the pipeline's `ctx.data`)
+        data={labeller.MAY_LABEL: hub.role != "pull", **((checked or {}).get("data") or {})},
+        operation=SimpleNamespace(id="op", checked=checked),
         session=SESSION,
         attempt=1,  # the executor's first attempt (`pull_update.hub_may_answer`)
         # a device before its first sync (`sync.runtime`: no identity): the hub is never asked, GitHub answers step 1
@@ -1605,6 +1646,122 @@ def test_a_title_change_dispatches_nothing() -> None:
     _result, log = update(hub, {"title": "New"})
     assert not any(write[1].endswith("/dispatches") for write in hub.writes)
     assert log == []
+
+
+def label_facts(**detail: Any) -> dict[str, Any]:
+    """The operation's checks as the pre-check keeps them for a new `ci` (`text_gate.checked`: `label_ci.DATA`, the
+    registration, and `label_ci.DETAIL`, the facts behind a refusal)."""
+    registration = {"requested": True, "present": False, "review1": True}
+    return {"data": {label_ci.DATA: registration, label_ci.DETAIL: {"head": HEAD, **detail}}}
+
+
+@pytest.mark.parametrize("role", ["push", "pull"])
+def test_while_the_records_decide_a_new_ci_starts_no_gate(monkeypatch: pytest.MonkeyPatch, role: str) -> None:
+    """Switch `records_decide` (docs/platform/pull-request-records.md, the inventory entry of the label `ci`): the gate
+    reads the Review 1 comment and starts nothing while the records decide, so the update sends no dispatch - neither
+    with the author's account nor with the company App - and reads nothing at GitHub for it; the labels are written as
+    always, and the hub's flow starts the light checks on the Review 1 record."""
+    hub = Hub(role=role, labels=("bug",))
+    with_company_app(monkeypatch, hub, [])
+    result, log = update(hub, {"labels": ["bug", " CI "], "title": "New"}, checked=label_facts(records=True))
+    assert result["labels"] == ["bug", " CI "]
+    assert not any(write[1].endswith("/dispatches") for write in hub.writes)
+    assert log == ["runner.github gate operation_id=op pr=1105 gate=records\n"]
+
+
+@pytest.mark.parametrize("records", [True, False], ids=["records", "comments"])
+def test_while_the_records_decide_nothing_is_read_for_the_gate(records: bool) -> None:
+    """A label replacement without a text: GitHub's answer of the issue names the result but not the default branch.
+    While the comments decide, the gate needs it and step 5 reads the pull request; while the records decide, no gate
+    starts, so nothing is read for it."""
+    hub = Hub()
+    original = hub.write
+
+    def write(path: str, body: Any) -> httpx.Response:
+        if path == f"/repos/{REPO}/issues/1105":
+            hub.labels = list(body["labels"])
+            fields = {name: value for name, value in hub.pull().items() if name in pull_update.ISSUE_FIELDS}
+            return httpx.Response(200, json=fields)
+        return original(path, body)
+
+    hub.write = write  # type: ignore[method-assign]
+    _result, log = update(hub, {"labels": ["ci"]}, checked=label_facts(records=records))
+    step1 = f"GET /repos/{REPO}/pulls/1105"
+    assert hub.reads == ([step1] if records else [step1, step1])
+    assert (hub.writes[-1] == DISPATCH) is not records
+    assert log == [f"runner.github gate operation_id=op pr=1105 gate={'records' if records else 'dispatched'}\n"]
+
+
+@pytest.mark.parametrize(
+    "checked",
+    [
+        None,  # an operation without the facts (an older runner's)
+        label_facts(),  # the comments decide (`Facts.detail` without `records`)
+        label_facts(records=False),
+        {"data": {label_ci.DETAIL: "records"}},  # facts of another shape count for nothing
+    ],
+    ids=["none", "comments", "records-false", "other-shape"],
+)
+def test_while_the_comments_decide_a_new_ci_starts_the_gate_as_before(checked: dict[str, Any] | None) -> None:
+    hub = Hub()
+    _result, log = update(hub, {"labels": ["ci"]}, checked=checked)
+    assert hub.writes[-1] == DISPATCH
+    assert log == ["runner.github gate operation_id=op pr=1105 gate=dispatched\n"]
+
+
+def present_facts(*, records: bool) -> dict[str, Any]:
+    """The operation's checks when the pre-check found `ci` already present (`label_ci._present`): the registration
+    names it present, and the facts behind it name whether the records decide (`Facts.detail`)."""
+    detail: dict[str, Any] = {"head": HEAD, "reviewed": None, "unwritable": False}
+    if records:
+        detail |= {"records": True, "unread": None}
+    registration = {"requested": True, "present": True, "review1": None}
+    return {"data": {label_ci.DATA: registration, label_ci.DETAIL: detail}}
+
+
+@pytest.mark.parametrize("records", [True, False], ids=["records", "comments"])
+def test_a_ci_the_pre_check_saw_and_the_update_does_not_keeps_the_hubs_decision(records: bool) -> None:
+    """Review 2 of #2440: the pre-check saw `ci` present, the update's own read does not (the label was removed in
+    between): while the records decide no gate is started; while the comments decide the update starts it as before."""
+    hub = Hub()  # the update's snapshot: no `ci`
+    _result, log = update(hub, {"labels": ["ci"]}, checked=present_facts(records=records))
+    assert any(write == DISPATCH for write in hub.writes) is not records
+    assert log == [f"runner.github gate operation_id=op pr=1105 gate={'records' if records else 'dispatched'}\n"]
+
+
+@pytest.mark.parametrize("records", [True, False], ids=["records", "comments"])
+def test_while_the_records_decide_the_company_app_asks_no_actions_write(
+    monkeypatch: pytest.MonkeyPatch, records: bool
+) -> None:
+    """Review 2 of #2440 (hint): the company App's token for the labels of an author with the role read is widened by
+    `actions: write` (`app.GATE`) only where the update may start the gate, never while the records decide."""
+    hub = Hub(role="pull", labels=("bug",))
+    opened: list[app.Scope] = []
+    with_company_app(monkeypatch, hub, opened)
+    checked = label_facts(records=True) if records else None
+    _result, _log = update(hub, {"labels": ["bug", "ci"]}, checked=checked)
+    assert opened == [app.Scope(labeller.LABEL_TYPE, REPO, frozenset() if records else app.GATE)]
+    assert any(write[1].endswith("/dispatches") for write in hub.writes) is not records
+
+
+def test_start_gate_itself_no_longer_asks_the_records() -> None:
+    """Review 2 of #2440: `_rest`, the only caller of `start_gate`, decides the records (`records_decided`); the gate
+    itself has no second guard, so a direct call sends the dispatch whatever the facts say."""
+    hub = Hub()
+    log: list[str] = []
+    ctx = SimpleNamespace(
+        data=label_facts(records=True)["data"],
+        operation=SimpleNamespace(id="op"),
+        context=SimpleNamespace(log=SimpleNamespace(write=log.append)),
+    )
+
+    async def main() -> None:
+        async with client_of(hub) as client:
+            await pull_update.start_gate(ctx, client, REPO, 1105, hub.pull())  # type: ignore[arg-type]
+
+    asyncio.run(main())
+    assert hub.writes == [DISPATCH]
+    assert log == ["runner.github gate operation_id=op pr=1105 gate=dispatched\n"]
 
 
 @pytest.mark.parametrize(("status", "outcome"), [(404, "absent"), (403, "refused:forbidden")])
@@ -1786,5 +1943,7 @@ def test_labels_with_ci_ask_the_app_for_actions_write() -> None:
     assert app.writes_of("github.update_pull_request", {"labels": ["CI"]}) == app.GATE
     assert app.writes_of("github.update_pull_request", {"labels": ["ci"], "draft": True}) == app.GATE | app.DRAFT
     assert app.writes_of("github.update_pull_request", {"labels": ["bug"]}) == frozenset()
-    assert app.writes_of("github.update_pull_request", {"draft": False}) == app.DRAFT
+    # `draft` false is the hub's Ready (WP-29b, ADR-1939): the device writes nothing for it
+    assert app.writes_of("github.update_pull_request", {"draft": True}) == app.DRAFT
+    assert app.writes_of("github.update_pull_request", {"draft": False}) == frozenset()
     assert app.writes_of("github.comment", {"labels": ["ci"]}) == frozenset()

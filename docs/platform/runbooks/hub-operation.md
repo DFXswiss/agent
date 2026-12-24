@@ -106,6 +106,7 @@ host of `PUBLIC_URL`).
 ### 2.1 The reader of the core repositories' pull requests (ADR-1137, rule E-83)
 
 The hub reads the pull requests of the core repositories of `docs/a38.md` itself with a read-only GitHub App of its own.
+With the same installation the job `pulls.linked` reads only whether a named linked pull request of any other repository it reaches ended (ADR-1316 D-2).
 Since the owner's decision of 2026-12-19 no new App is created for it: an operator sets up no further reader App, the existing reader runs as it is, and the single-App work replaces it by "DFX Agent" ([hub-only-merge-github-enforcement.md](hub-only-merge-github-enforcement.md)).
 Which repositories the hub reads and writes is the organization's decision ([ADR-1778](../adr/1778-github-access-is-the-organizations-decision.md)): the installation belongs to the organization `AGENT_HUB_CORE_REPOS_ORG`.
 Its scope is what the installation reaches as GitHub reports it (`/installation/repositories`, read every five minutes) and the organization lists (its core list and overview setting), never another organization's.
@@ -429,6 +430,7 @@ An ask is counted before its request leaves and its answer recorded after; every
 An answer that is the webhook's (`unauthorized`, `forbidden`, `rate_limited`, `server_error`) holds the webhook's asks and spends no ask of the gap.
 It asks only while GitHub names this hub's public webhook address for the App's webhook (`GET /app/hook/config`, read once an hour); otherwise the route shows `redelivery.address` `foreign_address` and nothing is asked.
 A failed read of that address counts as the hour's read and lets nothing be asked until a later read finds this hub's address; the route then shows no `redelivery.address`.
+A read that a busy provider (`provider_busy`) or the source's own hold (`throttled`) kept from leaving is no read: nothing is recorded and the next pass reads again.
 It needs no setting of its own: it lists and redelivers with the App's JWT, which needs no permission.
 Amended on 2026-12-23: decision O-3 is yes for the permissions of the App; the owners' webhooks stay unlisted while the exception from E-62 and KM-36 for that access stays open, until KONZEPT E-62 names it and S1c lists them behind its switch.
 `GET /v1/platform/github-mirror` (platform admins) shows each hook with `healthy`, its `reasons`, how far its list was compared (`compared_through`), its open gaps and the newest of them.
@@ -452,7 +454,8 @@ The job yields to the App's other uses: below 1 000 remaining points of the App'
   `unauthorized`: the App's key; `forbidden`: the App may not ask; `rate_limited`: the App's limit; `server_error`: GitHub's own failure.
 - `agent-hub-github-redelivery-failing`: a redelivery got no answer of GitHub within the last hour (`no_answer`, `unrecorded`, `not_sent`, `error`).
   `no_answer` counts as an ask of the gap (GitHub may have taken it); `unrecorded`: a pass ended between the ask and its record, the next pass recorded it; `not_sent`: nothing left, the gap's ask taken back; `error`: the step failed in the hub, the comparison went on.
-  `not_sent` has five causes: the source's own hold, a provider that is refused or unverified, a provider whose lock a verification or a mint holds (`provider_busy`), the pass's deadline (`deadline`) and a reading of the webhook's address that ended during the ask (`address_expired`).
+  `not_sent` has five causes: the source's own hold, a provider that is refused or unverified, a provider whose lock another thread holds (`provider_busy`), the pass's deadline (`deadline`) and a reading of the webhook's address that ended during the ask (`address_expired`).
+  Another thread holds the provider's lock during a verification or a token mint with its GitHub requests, and briefly during any other use of the provider, such as a kept token's lookup.
   The hub's log `deliveryledger.compare hook=...` names the code of each `no_answer` and `not_sent` and the exception of each `error`; an `unrecorded` ask has no recorded cause beyond the pass that ended.
 - The route's `redelivery.address` `foreign_address`: GitHub names another URL for the App's webhook than this hub's public webhook address; nothing is asked for it until it points here again (read once an hour).
 - The reason `unstored`: GitHub lists an answer `2XX` for a delivery the hub does not hold (the route answers `2XX` only after the delivery is stored); it counts as missing like a failed delivery, also toward an import.

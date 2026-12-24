@@ -13,7 +13,7 @@
       "pattern": "^[a-z][a-z0-9_]{0,31}$"
     },
     "reason": {
-      "description": "ADR-1417: only from the hub's driver of the mode coordinator - while the hub keeps no pull request of the task, or while it waits in checks for facts it may decide on, auto-merge's reason of a link without facts (ADR-1316 P5, agent_hub.automerge.reads); for a job, undelivered (not confirmed within the delivery bound) or session_ended (the hub started a main session for it); for a wait without a job, checks_pending, checks_held, light_missing, auto_fix, conflict_list, rerun_pending, turn_open, no_change_yet (observe: the head adds nothing to its base) or merge_unknown (no review while GitHub's merge state of the head is not current, for at most a bound); in step handed_back the reason of a hand-back, one of auto-merge's reasons or not_named (the hub cannot name the pull request; addendum The hand-back)",
+      "description": "ADR-1417: only from the hub's driver of the mode coordinator - while the hub keeps no pull request of the task, or while it waits in checks for facts it may decide on, auto-merge's reason of a link without facts (ADR-1316 P5, agent_hub.automerge.reads); for a job, undelivered (not confirmed within the delivery bound) or session_ended (the hub started a main session for it); for a wait without a job, checks_pending, checks_held, light_missing, auto_fix, conflict_list, rerun_pending, turn_open, no_change_yet (observe: the head adds nothing to its base) or merge_unknown (no review while GitHub's merge state of the head is not current, for at most a bound) or review_running (no first job of a review run while a subagent of the task started since the step began still runs, for at most a bound); only while the hub leads every pull request (hub_leads_pulls, addendum The hub leads every pull request): quick_running, work_running, fix_running, other_job, person_asked, person_wait, ready_pending, merge_pending, change_unread, carry_pending, review2_unread - the named reason of a wait - and silent, the error of a wait that has had no named reason for two minutes; in step handed_back the reason of a hand-back, one of auto-merge's reasons or not_named (the hub cannot name the pull request; addendum The hand-back)",
       "type": "string",
       "enum": [
         "read_throttled",
@@ -32,7 +32,20 @@
         "rerun_pending",
         "turn_open",
         "no_change_yet",
-        "merge_unknown"
+        "merge_unknown",
+        "review_running",
+        "quick_running",
+        "work_running",
+        "fix_running",
+        "other_job",
+        "person_asked",
+        "person_wait",
+        "ready_pending",
+        "merge_pending",
+        "change_unread",
+        "carry_pending",
+        "review2_unread",
+        "silent"
       ]
     },
     "read_code": {
@@ -63,6 +76,7 @@
       "description": "ADR-1417: only from the hub's driver of the mode coordinator - the kind of the job the row is about; hand_back hands a pull request the task takes part in and the hub gives no job for back to the session, once (addendum The hand-back, step handed_back, its reason on the row after it)",
       "type": "string",
       "enum": [
+        "quick_checks",
         "review_1",
         "review_2",
         "fix_review",

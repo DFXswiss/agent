@@ -303,7 +303,7 @@
         },
         "ties": {
           "type": "array",
-          "maxItems": 7,
+          "maxItems": 8,
           "items": {
             "type": "object",
             "properties": {
@@ -315,7 +315,8 @@
                   "gh_comment",
                   "gh_check_run",
                   "gh_status",
-                  "gh_workflow_run"
+                  "gh_workflow_run",
+                  "gh_review"
                 ]
               },
               "count": {
@@ -333,8 +334,8 @@
         },
         "reasons": {
           "type": "array",
-          "maxItems": 40,
-          "description": "Open reasons of the mirror's objects by kind and cause.",
+          "maxItems": 60,
+          "description": "Open reasons of the mirror's objects by kind and cause; `moved` (ADR-2032 S3b): another owner's hook named the repository with a newer fact, so this owner's row is no longer current until its own newer fact or a read.",
           "items": {
             "type": "object",
             "properties": {
@@ -347,7 +348,9 @@
                   "comment",
                   "check_run",
                   "status",
-                  "workflow_run"
+                  "workflow_run",
+                  "pull_review",
+                  "review_thread"
                 ]
               },
               "cause": {
@@ -356,7 +359,8 @@
                   "field_missing",
                   "unreadable",
                   "failed",
-                  "future"
+                  "future",
+                  "moved"
                 ]
               },
               "count": {

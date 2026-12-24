@@ -15,6 +15,12 @@ switch (`agent_guest.harness.switched`). Turning them on stays a change of `src/
   prompt of its first start, `agent_guest.harness`). With no switch on the field stays absent, so the request is the one
   before this change. An older guest gets no field (its contract is closed) and keeps the rules of its own image, which
   have no blocks: the rules before the records.
+- `pull_records_all_repositories` (the records outside the core repositories, docs/platform/pull-request-records.md,
+  "Light checks, Ready and the prompts outside the core repositories") goes only to a guest that also has the change
+  `RECORDS-ALL-RULES`; a guest with `RECORDS-RULES` alone gets the other switches without it, and none when it was the
+  only one on.
+- `hub_self_merge` (the hub marks a finished pull request ready and merges it by itself, docs/pull-request-lifecycle.md,
+  "The hub merges by itself") goes the same way only to a guest that also has the change `SELF-MERGE-RULES`.
 """
 
 from __future__ import annotations
@@ -24,10 +30,16 @@ from typing import Any
 
 from agent_guest.harness import RULE_SWITCHES
 from agent_runner.sessions.records import LocalSession
-from agent_runner.subagents.guest_features import RECORDS_RULES, current_guest
+from agent_runner.subagents.guest_features import RECORDS_ALL_RULES, RECORDS_RULES, SELF_MERGE_RULES, current_guest
 
 FIELD = "rule_switches"
 """The field of the request's `harness` (`contracts/guest/sessions-create.request.json`)."""
+ALL = "pull_records_all_repositories"
+"""The switch of the records outside the core repositories, which a guest with `RECORDS_RULES` alone refuses (its enum
+is closed): sent only to a guest with `RECORDS_ALL_RULES` (`amend`), left out for any other."""
+SELF_MERGE = "hub_self_merge"
+"""The switch of the hub's own merge (docs/pull-request-lifecycle.md, "The hub merges by itself"), which a guest
+without `SELF_MERGE_RULES` refuses (its enum is closed): sent only to a guest with that change (`amend`)."""
 _HELD: list[frozenset[str]] = [frozenset()]
 """The switches of the newest device state that are on (`take`)."""
 
@@ -57,7 +69,13 @@ def forget() -> None:
 
 
 async def amend(context: Any, session: LocalSession, request: dict[str, Any]) -> None:
-    """The switches that are on, with the start of a session whose guest renders them (module docstring)."""
+    """The switches that are on, with the start of a session whose guest renders them (module docstring); `ALL` only to
+    a guest with the change RECORDS-ALL-RULES."""
     switches = _HELD[0]
-    if switches and await current_guest(context.pool, session.vm_id, RECORDS_RULES):
+    if not switches or not await current_guest(context.pool, session.vm_id, RECORDS_RULES):
+        return
+    for name, change in ((ALL, RECORDS_ALL_RULES), (SELF_MERGE, SELF_MERGE_RULES)):
+        if name in switches and not await current_guest(context.pool, session.vm_id, change):
+            switches = switches - {name}
+    if switches:
         request["harness"][FIELD] = sorted(switches)

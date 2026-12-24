@@ -4,9 +4,10 @@
   newest row is `woken` or `escalated` (so an escalation is cleared also after that window), in turn by their IDs.
   The newest row of a task is always its newest row that is not `delivered` (`rules.newest`): a delivery reported
   after the hub escalated that wake is stored (E-66) and never takes the place of the escalation.
-- `step`: one decision of one task in the caller's transaction. The task row is taken `FOR NO KEY UPDATE SKIP LOCKED`
-  (`taskstate.ROW_LOCK`, the lock of every writer of a task; a task another transaction holds is decided by the next
-  pass, nothing waits). While the switch `open_pull_guard` is on, the
+- `step`: one decision of one task in the caller's transaction. The global audit lock is tried first, then the task
+  row is taken `FOR NO KEY UPDATE SKIP LOCKED` (`taskstate.ROW_LOCK`, the lock of every writer of a task, after the
+  audit lock; a task another transaction holds, or the audit lock held by another, is decided by the next pass,
+  nothing waits). While the switch `open_pull_guard` is on, the
   locks of the task's pull requests follow, tried as well (`facts.lock_pulls`): the guard of ADR-1517 takes the lock of
   a pull request the same way before it reads this table and orders for it (`agent_hub.openpulls.store`), whatever task
   it orders for, so the two never decide one pull request at once and each reads the other's committed rows (the
@@ -32,6 +33,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from agent_hub.attention import store as attention
+from agent_hub.audit.chain import AUDIT_LOCK, TRY_AUDIT_LOCK
 from agent_hub.crypto.ids import uuid7
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, ROW_LOCK, Actor, TaskRow, audit, lock_task
@@ -122,18 +124,29 @@ def _append(
 
 
 def step(
-    connection: Connection, task_id: UUID, now: datetime, effects: Effects, *, guard: bool = False
+    connection: Connection,
+    task_id: UUID,
+    now: datetime,
+    effects: Effects,
+    *,
+    guard: bool = False,
+    records: bool = False,
 ) -> Stepped | None:
     """One decision of the task (module docstring); None when nothing changed or another transaction holds the task.
     The frames of a changed attention record go to `effects`, which the caller sends after the commit. `guard` is
-    whether the switch `open_pull_guard` is on: then a head the guard ordered for is its own (`facts.read`)."""
+    whether the switch `open_pull_guard` is on: then a head the guard ordered for is its own (`facts.read`); `records`
+    whether the switch `records_decide` is on: then the reviews of the head are its review records (`facts.read`).
+    The global audit lock comes before the task's row (`agent_hub.sessions.taskstate`, module docstring), only tried
+    like the row (`TRY_AUDIT_LOCK`; None while another transaction holds it, decided on the next pass): the step audits
+    its decision under the row, so it never waits for the audit lock while it holds the row, and waits for no lock."""
+    audit_taken = cast(tuple[bool], connection.execute(TRY_AUDIT_LOCK, (AUDIT_LOCK,)).fetchone())[0]
     tried = f"SELECT 1 FROM hub.task WHERE id = %s {ROW_LOCK} SKIP LOCKED"
-    if connection.execute(tried, (task_id,)).fetchone() is None:
+    if not audit_taken or connection.execute(tried, (task_id,)).fetchone() is None:
         return None
     task = cast(TaskRow, lock_task(connection, task_id))
     if guard and not reading.lock_pulls(connection, task_id):
         return None  # the guard decides one of the task's pull requests now: decided on the next pass
-    found = reading.read(connection, task_id, now, guard=guard)
+    found = reading.read(connection, task_id, now, guard=guard, records=records)
     rows = rows_of(connection, task_id)
     decision = None if found is None else decide(found, rows, now)
     if found is None or decision is None:

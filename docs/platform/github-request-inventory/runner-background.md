@@ -141,10 +141,10 @@ The identity of a row is named by a letter.
 
 | ID | File | Function | API | Endpoint or query | Trigger | Frequency rule | Class | Answer used for | Freshness needed |
 |---|---|---|---|---|---|---|---|---|---|
-| B-001 | src/agent_runner/github/pullbatch.py | `Batch._ask` | GraphQL | `query BackgroundPulls` with the fields of note 1 | watch tick, first read of a repository in a round | 1 batch per tick x repositories x keys x ceil(pulls/50) (2 before P9a) | background, `keeper`, graphql, T | state, head, base and both branch tips for the watch | one tick of 120 s, early after `push` or `pull_request` |
+| B-001 | src/agent_runner/github/pullbatch.py | `Batch._ask` | GraphQL | `query BackgroundPulls` with the fields of note 1 | watch tick, first read of a repository in a round | 1 batch per tick x repositories x keys x ceil(pulls/50) (2 before P9a) | background, `keeper`, graphql, T | state, head, base, both branch tips, title and text | one tick of 120 s, early after `push` or `pull_request` |
 | B-002 | src/agent_runner/github/pullbatch.py | `Batch._settle` | GraphQL | `BackgroundPulls` again for open pulls with `mergeable` UNKNOWN | watch round, after B-001 | up to 2 more per repository and key, after 1 s and 2 s | background, `keeper`, graphql, T | `mergeable` for the watch's conflict state | settled value of the current base tip |
-| B-003 | src/agent_runner/github/pulls.py | `read_pull` | REST | `GET {r}/pulls/{n}` | watch tick, REST fallback of B-001 (note 2) | per pull per round, 1 to 3 reads when `settled` | background, `keeper`, core, T | open, merged, head, base, `mergeable` | one tick |
-| B-004 | src/agent_runner/github/merge_base.py | `_tip` | REST | `GET {r}/git/ref/heads/{branch}` | watch tick, base tip of a conflict of an uncovered link (`watch._github_round`), REST fallback of `pullbatch.ref` | at most 1 per such link and round, none when batched | background, `keeper`, core, T | the base tip the conflict is told on | one tick, `304` while unchanged (not counted) |
+| B-003 | src/agent_runner/github/pulls.py | `read_pull` | REST | `GET {r}/pulls/{n}` | watch tick, REST fallback of B-001 (notes 2 and 16) | per pull per round, 1 to 3 reads when `settled` | background, `keeper`, core, T | open, merged, head, base, `mergeable` | one tick |
+| B-004 | src/agent_runner/github/merge_base.py | `_tip` | REST | `GET {r}/git/ref/heads/{branch}` | watch tick, a base tip `watch._github_round` or `watch._text_round` reads (note 16), REST fallback of `pullbatch.ref` | at most 1 per such link and round, none when batched | background, `keeper`, core, T | the base tip the conflict is told on | one tick, `304` while unchanged (not counted) |
 | B-005 | src/agent_runner/github/merge_base.py | `_merge_base` | REST | `GET {r}/compare/{base_tip}...{head}` | removed with the keeper (ADR-1316 P9a); was `keeper.read`, when a tip moved | per candidate per move of base or head | background, `keeper`, core, T | the merge base, so whether the branch is up to date | per base tip and head, immutable per SHA pair |
 | B-006 | src/agent_runner/github/merge_base.py | `tree_files` | REST | `GET {r}/git/commits/{sha}` | removed with the keeper (ADR-1316 P9a); was `keeper.act`, `keeper.compute`, `keeper.recall`, `watch._paths` | 3 commits per candidate that left the quiet path | background, `keeper`, core, T | the tree of head, base tip and merge base for the 3-way merge | immutable per SHA |
 | B-007 | src/agent_runner/github/merge_base.py | `tree_files` | REST | `GET {r}/git/trees/{tree}?recursive=1` | removed with the keeper (ADR-1316 P9a); was as B-006 | 3 trees per such candidate | background, `keeper`, core, T | file lists for the conflict and migration check | immutable per SHA |
@@ -200,7 +200,7 @@ The identity of a row is named by a letter.
 | B-057 | src/agent_runner/ci/github.py | `AppGitHub.orders` | REST | `GET {r}/collaborators/{login}/permission` | a comment with the command | 1 per distinct command author per poll | read, `ci`, core, C | whether the author may start checks | at the time of the command |
 | B-058 | src/agent_runner/ci/github.py | `read_file` | REST | `GET {r}/contents/.agent/ci.json?ref={base}` | `Controller._definition` | per not-yet-followed pull handled per poll (note 5) | read, `ci`, core, C | which checks the base defines | per base tip, and `push` reports it |
 | B-059 | src/agent_runner/ci/github.py | `AppGitHub.archive` | REST | `GET {r}/tarball/{sha}` | a head's runs grow | once per accepted head | read, `ci`, core, C | the code the checks run on | immutable per SHA |
-| B-060 | src/agent_runner/ci/github.py | `AppGitHub._first_review_posted` | REST | `GET {r}/issues/{n}/comments`, up to 10 pages | `_reviewed`, `_gate_outcome`, `_light` | per held head at most once per `poll_seconds` | read, `ci`, core, C | whether the defect-free Review 1 of the head is posted | one poll, and `issue_comment` reports it |
+| B-060 | src/agent_runner/ci/github.py | `AppGitHub._first_review_posted` | REST | `GET {r}/issues/{n}/comments`, up to 10 pages | `_by_comments`, `_gate_outcome`, `_light` | per held head at most once per `poll_seconds` | read, `ci`, core, C | whether the defect-free Review 1 of the head is posted | one poll, and `issue_comment` reports it |
 | B-061 | src/agent_runner/ci/github.py | `_author` | REST | `GET {r}/pulls/{n}` | B-060 with a candidate comment, and `gate_due` | 1 per such read | read, `ci`, core, C | the numeric ID of the pull's author | static per pull |
 | B-062 | src/agent_runner/ci/github.py | `AppGitHub._first_review_posted` | REST | the guard's `check_comment` reads through `GuardApi` (note 6) | B-060, per candidate comment | per candidate comment of the author | read, `ci`, core, C | whether the guard counts the comment as Review 1 | current head |
 | B-063 | src/agent_runner/ci/github.py | `AppGitHub.gate_started` | REST | `GET {r}/actions/workflows/{w}/runs?head_sha={sha}&per_page=1` | `_gate_outcome`, Review 1 exists | 2 workflows per ungated head per poll | read, `ci`, core, C | whether every light workflow started on the head | one poll, and `workflow_run` reports it |
@@ -242,6 +242,7 @@ Notes:
 
 1. `BackgroundPulls` asks per pull: `number state merged mergeable headRefName headRefOid headRepository{nameWithOwner} headRef{target{oid}} baseRefName baseRefOid baseRef{target{oid}} title body changedFiles author{__typename}`.
 2. The callers of `read_pull` in the tick are `watch._github_round`, `watch._hub_text` (`moved_target.conflicted` until ADR-1316 P9b, `keeper.read` and `keeper.watch` until P9a).
+   `watch.run_once` names the pull requests of the first to the batch, and `watch._hub_text` names one with the hub's state while the hub asks for its title and text (`text_due`) once its identity is picked (note 16), so either is read with REST only as the fallback of B-001.
 3. `CiOpenPulls` asks: `repository{databaseId pullRequests(states: OPEN, first: 100){pageInfo nodes{number title isDraft createdAt headRefName headRefOid baseRefName headRepository{databaseId} labels(first: 100)}}}`.
 4. The approval gate (B-036 to B-048) sends nothing while it is switched off: its switch is the key `environments` of `src/agent_runner/github/approval-policy.json`.
    `approval_gate.run` also returns at once unless the device is a platform device with `APPROVAL_GATE=on` (`placed`).
@@ -261,6 +262,14 @@ Notes:
     Whether the hub still orders `ready` and `dispatch` in production was not measured.
 15. 2026-12-22 (#2069): `AppGitHub.light_workflows` reads `.github/pr-guard.json` without `ref`, so GitHub answers the file of the default branch; the `GET {r}` that named the default branch before is gone.
     That read changed with every push and was counted on almost every poll; the file's read stays conditional (`304` while unchanged), so B-067 is one request per read instead of two.
+16. ADR-2032 (#2442, hardened by #2326): `watch.run_once` names to its batch by repository only the links whose state it reads at GitHub.
+    A covered link whose title and text the hub asks for names its pull request in `watch._hub_text` only once `watch._scope` picked its identity and its client exists, for that client's key and repository alone (`pullbatch.want`, `Batch.keyed`); a link whose identity is ruled out names nothing.
+    Only the query of that key asks for such a number; a number named after that key's query of the round was sent is not in it.
+    The read of such a covered link's pull request (`watch._hub_text`, `pulls.read_pull` with `text`) is answered from B-001 only when the query holds it, GitHub had settled `mergeable` for it, the entry holds the title, the text and the changed file count, each in its form (`pullbatch.textual`), and its author is a user or a bot (`pullbatch.pull`, `pullbatch.AUTHORS`).
+    Otherwise it is B-003, one `GET {r}/pulls/{n}` as before: while the merge state is `UNKNOWN`, GraphQL answers a new head's `changedFiles` as 0, a missing count would judge Markdown-only as false, and `pullbatch.rest` names every other author kind a `User`.
+    The base tip of that judgement (`merge_base._tip` in `watch._text_round`) comes from B-001 whenever the query names the base branch, else from B-004.
+    The text is the `body` the query answers, taken as it is, with an empty one given as `null` as `GET {r}/pulls/{n}` gives it (`pullbatch.rest`).
+    A due covered link joins the query of its repository and key, 50 pulls per query (`MAX_PULLS`), and sends that query itself when it is the first read of that repository and key in the round; the asks again of B-002 include it while its `mergeable` is unknown and another read of that repository and key uses `mergeable`.
 
 ## 3. Timers and constants
 
@@ -342,7 +351,8 @@ So the counter `type="keeper"` is now the conflict watch alone.
 Per tick of `github_pr_watch`, in this order:
 
 1. The watch (`watch.run_once`) runs for every link the hub assigns plus up to 200 local links.
-   - A link the hub's reader covers is read nowhere: its state is the hub's (ADR-1316 P3), and GitHub is read only for its title and text while the hub asks (`watch._hub_text`).
+   - A link the hub's reader covers is read nowhere: its state is the hub's (ADR-1316 P3), and GitHub is read only for its title and text while the hub asks (`watch._hub_text`), from the round's `BackgroundPulls` query (B-001).
+     - The query's entry is taken only when GitHub had settled `mergeable`, the entry holds the title, the text and the changed file count, and the author is a user or a bot, else that read is B-003; the link names its pull request only to the query of its identity's key (note 16).
    - For the other links it sends one `BackgroundPulls` query per repository, cache key and 50 pulls (B-001), and up to two more while `mergeable` is unknown (B-002).
    - With the batch answered, a clean link costs no `core` request.
    - A base whose tip moved costs up to 4 `contents` reads per base and key (B-019), and a pull whose text key changed costs its files (B-020).
@@ -365,9 +375,10 @@ T is 30 at `TICK_S` alone and at most 240 with events.
 
 | Rows | Formula per hour |
 |---|---|
-| B-001 | T x R x K x ceil(P/50) GraphQL points, P the links the hub's reader does not cover (T x 2 x ... until ADR-1316 P9a) |
+| B-001 | T x R x K x ceil(P/50) GraphQL points, P the uncovered links and the due texts (T x 2 x ... until ADR-1316 P9a) |
+| B-001, due texts | a due text counts only in the query of its identity's key and repository (note 16) |
 | B-002 | up to 2 x R x K per tick with unknown `mergeable` |
-| B-003, B-004 | 0 while the batch answers, else T x P x (1 to 3) and T x (conflicting uncovered links) x 1 |
+| B-003, B-004 | 0 while the batch answers, else T x P x (1 to 3) and T x (conflicting uncovered links + judged texts) x 1 |
 | B-005 to B-018 | 0 since ADR-1316 P9a (the keeper's compare, merge, migration reads and writes) |
 | B-019, B-020 | M x up to 4 per base and key, plus 1 per pull whose text key changed |
 | B-021 | T x (1 to 3) x open pulls of sessions with a non-final case |
@@ -456,7 +467,7 @@ The packages are those of [runner-coordination-inventory.md](../runner-coordinat
 
 | Rows | Package | What the document says |
 |---|---|---|
-| B-001, B-002 (`pullbatch.py`) | P9 | listed with P9; the watch's reads of uncovered links use them |
+| B-001, B-002 (`pullbatch.py`) | P9 | listed with P9; the watch's reads of uncovered links and of due texts of covered ones use them |
 | B-003, B-004 (`pulls.py`, `merge_base.py`) | none by module | counted as `execution:session`, reached through P3 |
 | B-005 to B-018 (`keeper.py`, `keeper_migrations.py` and the session helpers they called) | P9a, done | the background use left with the keeper (#1965); the session commits (D-4) |
 | the watch's callers of B-001 to B-004 in `watch.py` | P3 | the state comes from the hub's reader of ADR-1137 |
@@ -658,6 +669,18 @@ Notes on the verdicts:
 - B-083: an operator command with a manifest exchange and one installation read; it stays as it is and carries no package.
 - B-085 and B-086: facts of the central builds, not transfers, so they take the mirror with the build heads of S8.
 - B-090: the branch tip alone would be `a`, but the read also proves that the task owner's own connection reads the commit, so it stays as an identity read, `c-token`.
+
+### Rows that end with the records
+
+Amended on 2026-12-24 (#2403): with the switch `records_decide` of [pull-request-records.md](../pull-request-records.md) on, the rows below end; a row ends only where the code on develop proves it or that concept names its replacement, and every other row stays.
+A row that ends gets no new work in any package; its verdict and package above stay as the record of what held.
+
+- B-035: ends; `review_rule.facts` takes the hub's records first.
+- B-028, B-029: end for a pull request in the records' scope; the hub orders no start of the CI gate there (`automerge.store`, `_facts`).
+- B-060 to B-071: end; the CI controller returns before them on a Review 1 record (`BY_RECORD`), and the hub's job `ci_dispatch` starts the light checks.
+- B-043, B-044: end in part; only the selection of the review comments and of the local CI report ends.
+- B-056, B-057: continue in S10; the controller reads the comments and the permissions of their authors before it discards a command while `ci_start_action` is on (`ci/controller.py`, `_orders`).
+  They end only on the condition that the controller stops reading the commands.
 
 ### Counts
 

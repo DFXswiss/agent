@@ -165,6 +165,8 @@ The header key set is exactly `{"v","id","target","kind","ts","meta","enc_alg"}`
 | `signature` | `{"sig": "<armored SSHSIG, namespace dfx-deploy-prd>", "v": 1}` |
 | `status` | `{"sig": "<armored SSHSIG, namespace dfx-deploy-status>", "text": "<status text>", "v": 1}` |
 
+- The status of the target `agent-core/agent-hub` may carry the steps of a release's rollout as JSON lines after its result lines ([ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md) section 11); a reader of the approvals skips a line it does not know.
+  A reader of the rollout skips no line that starts with `{`: one that is no valid record, also the device's marker lines `{"cut":n}` and `{"unreadable":true}`, counts as not readable, and the rollout is then unclear.
 - An entry carries **no envelope signature**: everything a reader relies on is signed inside the body (the device's SSHSIG over a proposal or a status, the approver's SSHSIG over the request text), and the `info` binds every box to its header.
   The hub can seal anything to the public keys, so a reader trusts no box for being there: it opens it, checks the signature inside and checks the header against the body.
 - **Checks of a reader after opening**, each a refusal of the entry with its reason and never of the mailbox:

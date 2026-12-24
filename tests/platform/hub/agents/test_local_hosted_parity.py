@@ -83,12 +83,22 @@ confirmation decides these routes for both sides alike), the built gap G1 while 
 TOOL_GAPS: dict[tuple[str, ...], str] = {
     ("recovery", "new"): G1,
     ("vnc",): G1,
+    ("credentials", "show-kas"): G1,
+    ("credentials", "reveal-kas"): G1,
+    ("credentials", "move-kas"): G1,
+    ("credentials", "delete-kas"): G1,
 }
 """The commands of `relay.SESSION_REFUSED` that are platform actions of the open gap G1. The other commands of G1
 (passkey remove, agents confirm and revoke, credentials rotate, vault confirm, decide, send and vm, mailbox write) run
 in a session since G1 was closed behind the switch: their hub route decides, as for a local agent. `recovery new` draws
 a new code each run and shows it on the agent's terminal, so the person's confirmation of one exact request cannot
-bind it and the person would never see the code; `vnc` takes over a screen with the user's own identity (ADR-106)."""
+bind it and the person would never see the code; `vnc` takes over a screen with the user's own identity (ADR-106).
+The organization's KAS login never reaches a session (ADR-418 as amended on 2026-12-23, the owner's order): `credentials
+show-kas` and `delete-kas` read or remove it, `reveal-kas` shows its password to the person only and `move-kas` opens
+the person's own KAS record with the person's own key; the hub refuses its routes to an agent paired to a session
+(`agent_hub.credentials.orgkas.admit`). Two commands are refused there only in part, in the command itself like
+`agents revoke` of this agent (`relay.ORG_KAS_IN_SESSION`): `credentials set-kas` while both switches `org_kas` and
+`org_subscriptions` are on, and `subscriptions org-rotate` of an organization that holds its KAS login."""
 
 OUT_OF_SCOPE: dict[tuple[str, ...], str] = {
     ("pair",): "pairing an agent of this computer (ADR-1750 section 2)",
@@ -182,6 +192,18 @@ ORIGIN_BRANCHES: dict[str, tuple[int, str]] = {
         1,
         "a session rule (E-72): a session never approves a release (ADR-1821); the gate refuses every agent alike "
         "(`agents.scope.EXCEPTIONS`)",
+    ),
+    "credentials/routes.py": (
+        5,
+        "the organization's KAS login never reaches a session (ADR-418 as amended on 2026-12-23, the owner's order): "
+        "every route of `/v1/orgs/{org}/kas` refuses an agent paired to a session (`human_only`), the audit of a shown "
+        "password every agent alike, a local one and the hosted orchestrator; the tool's commands are G1 (`TOOL_GAPS`)",
+    ),
+    "subscriptions/routes.py": (
+        2,
+        "the organization's KAS login never reaches a session (ADR-418 as amended on 2026-12-23): the list of the "
+        "organization's subscriptions leaves it out for an agent paired to a session, and its rotation is refused to "
+        "such an agent while the organization holds it (`human_only`); G1 (`TOOL_GAPS`, `subscriptions org-rotate`)",
     ),
 }
 """Every file of `src/agent_hub` that branches on the connection origin, with its number of such calls and the reason

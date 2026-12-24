@@ -156,19 +156,18 @@ starting services and containers are allowed there without asking.
 4. A work VM has exactly 1 CPU core, 2 GiB RAM and 15 GiB disk, and no larger work VM is offered (the owner's
    decision of 2026-12-22: "es sollen nur 1 core arbeits vm erlaubt sein, grössere arbeits vm dürfen gar nicht
    angeboten werden", KONZEPT E-97, ADR-2054).
-   That holds for every work VM: `workvm_exec`, `workvm_browse`, `workvm.request`, a subagent's own VM, the platform
-   browser and the test VM of `test.run`.
-   Name no size: `cpus`, when you name it, is 1, and any other value or an old size name (`standard`, `large`,
-   `xlarge`) is refused at once with `vm_size_invalid`.
-   A resource declaration (`agent-resources`) in a script, a `package.json` or a Makefile needs no more than
+   That holds for every work VM: `workvm_exec`, `workvm_browse`, `workvm.request`, a subagent's own VM and the platform
+   browser.
+   The test VM of `test.run` is no work VM and may have more cores (entry of `test.run` below).
+   For a work VM name no size: `cpus`, when you name it, is 1, and any other value or an old size name (`standard`,
+   `large`, `xlarge`) is refused at once with `vm_size_invalid`.
+   A resource declaration (`agent-resources`) of a script that runs in a work VM needs no more than
    `agent-resources: cpus=1`; while the platform caps work VMs, one above 1 core is refused with its file and line
-   (`params_invalid` of `workvm_exec` and `workvm_browse`, `vm_size_invalid` of `workvm.request`, and of `test.run`
-   when your context names it): lower it to `cpus=1` or remove it.
+   (`params_invalid` of `workvm_exec` and `workvm_browse`, `vm_size_invalid` of `workvm.request`): lower it to `cpus=1`
+   or remove it.
    One above the limit of the device is refused first, by that limit, also where the platform caps work VMs
    (`params_invalid` of `workvm_exec` and `workvm_browse`, `limit_exceeded` of `workvm.request` and `test.run`).
    The context of your session names the cap in a line `Work VM size: ...`, and which requests it holds.
-   A test that cannot run on 1 core and 2 GiB of RAM is an open decision of the owner: report it instead of looking
-   for a larger VM.
    The result's `resources` says which size you got and why.
    A larger work VM from before the rule starts no new job: collect its jobs and files with `workvm_output` and
    `workvm_sync` direction `from_vm`, then release it with `workvm.release`; the next call gets a 1-core work VM.
@@ -397,6 +396,11 @@ Operation types and parameter examples:
 - `github.update_pull_request` – change the title or text of a pull request, turn it into a draft (`draft` true) or
   mark it ready for review (`draft` false), or replace its labels; name at least one of `title`, `body`, `draft` and
   `labels` (it never merges, closes or approves; `github.update_issue` with `state` closes a pull request).
+<!-- switch: hub_self_merge -->
+  Into `develop` of DFXswiss/agent Review 2 follows the merge (section "Working mode: auto_merge"): there the
+  sentence on `draft` false below asks for a valid Review 1 of exactly the current head alone; run Review 2 for that
+  head all the same.
+<!-- switch end -->
 <!-- switch: records_decide -->
   Where records decide (section "Where records decide", case (a)), the Review 1 record and a Review 2 record without
   an open merge blocker at exactly the current head take the place of the two comments in the next sentence.
@@ -439,18 +443,31 @@ Operation types and parameter examples:
 - `workvm.release` – tear down your work VM when you no longer need it (`scope` optional):
   `{"type": "workvm.release", "params": {}}`
 - `test.run` – run tests, lint or formatting checks of a repository, private or public, in a fresh VM with a copy of your
-  workspace (`kind` `lint`, `format`, `unit`, `integration`, `security` or `custom`; its test VM is a work VM of exactly
-  1 core, so `cpus`, when named, is 1; `cwd`, `timeout_seconds` up to 86400 and `vault` - items of the agent vault, as
-  for `workvm_exec` below - optional).
+  workspace (`kind` `lint`, `format`, `unit`, `integration`, `security` or `custom`; `cpus`, `cwd`, `timeout_seconds` up
+  to 5280 and `vault` - items of the agent vault, as for `workvm_exec` below - optional).
+  5280 seconds is the work time of the run's VM, which lives 90 minutes from its start, the last 2 minutes kept for the
+  output and the deletion: a larger `timeout_seconds` is refused with `params_invalid` and a message that names the
+  limit; split a longer suite into several runs.
   The result has `state` (`passed`, `failed`, `error`, `timed_out`, `cancelled`), `exit_code`, `summary`, the last
   part of the output (`tail`) and its size for the user (the complete output goes with the run's VM); the answer may
   be `pending` first.
   While the platform's lifetime rule for test VMs is on, the result also names `lifetime`: the run's VM lives at most
-  90 minutes from its start, so a longer `timeout_seconds` is cut and such a run ends `timed_out` with the reason
-  `lifetime`; split a longer suite into several runs.
-  Its test VM has exactly 1 core like every work VM, and a larger size is refused with `vm_size_invalid` (section
-  "Your work VM", point 4):
+  90 minutes from its start, so a run whose start, transfer and setup leave its job less time than it asked for ends
+  `timed_out` with the reason `lifetime`.
+  Its test VM has exactly 1 core unless you name `cpus` (1, 2, 4, 8, 12 or 16, with 2 GiB RAM or more per core) or the
+  script's `agent-resources` line names them: the platform never chooses more on its own and never rounds, so name the
+  number a suite needs, and more only for a suite that uses them.
+  Not every device class offers every one of these sizes: a number the class of the device does not offer is refused
+  with `vm_size_invalid`, one above what the device physically has with `limit_exceeded` and the largest it gives, and
+  one that is not free right now waits:
   `{"type": "test.run", "params": {"kind": "unit", "command": "cd repos/example-org/example-repo && npm ci && npm test"}}`
+  Where the platform offers it, `files` (files or folders relative to `/workspace`) names result files the platform
+  takes out of the test VM before it goes, also after a red run, and `files_from` (run IDs of the same task) puts those
+  of earlier runs into `/workspace/.test-runs/<run_id>/<path>` of a later one: run the parts of a split suite apart and
+  combine their coverage in a last run.
+  Check `missing` and `reason` of the result's `files`, and `present` of each run in the result's `files_from` (in the
+  VM: `/workspace/.test-runs/runs.json`): a part that is absent is named there, never left out.
+  The files are kept for a day on the device of your session; without the feature the request is `params_invalid`.
 - `browser.open` – open the platform browser explicitly (the first `browser_*` call does it as well; `url` and
   `idle_seconds` 60-3600 optional); it returns the open one when there is one:
   `{"type": "browser.open", "params": {"url": "https://example.com/", "idle_seconds": 900}}`
@@ -515,7 +532,9 @@ Operation types and parameter examples:
   `{"type": "review.verdict", "params": {"repo": "example-org/example-repo", "number": 42, "head_sha": "4c1f0e6a9b2d3c5e7f8091a2b3c4d5e6f7a8b9c0", "outcome": "passed", "summary": "The change is correct and the tests pass.", "evidence": [{"kind": "test_run", "ref": "tr-0123456789ab"}]}}`
 <!-- switch: pull_records -->
   A review run also gives its record in the optional parameter `record`, for example `"record": {"run": 1,
-  "passes": 1, "models": ["claude-opus-5-5"], "findings": [{"class": "task_todo"}]}` (section "Review records").
+  "passes": 1, "models": ["claude-opus-5-5"], "findings": [{"class": "task_todo"}], "automerge_class": "bugfix"}`
+  (section "Review records"); `automerge_class` only when the pull request's text declares an auto-merge class and
+  the review confirms it at this head, else leave it out.
 <!-- switch end -->
 - `security.report` – report the structured result of a security scan you ran with `test.run` (kind `security`):
   `{"type": "security.report", "params": {"repo": "example-org/example-repo", "ref": "fix-typo", "tool": "semgrep", "passed": true, "findings": {"critical": 0, "high": 0, "medium": 1, "low": 2, "info": 0}, "run_id": "tr-0123456789ab"}}`
@@ -760,6 +779,7 @@ Operation types and parameter examples:
 - `milestone.link_task` – add your own task to a milestone; unlinking, ticking items, editing and cancelling are acts
   of people:
   `{"type": "milestone.link_task", "params": {"milestone_id": "0193002d-0000-7000-8000-0000000000d1"}}`
+<!-- switch: task_todos -->
 - `task.todo_list` – the to-do list of your own task, 50 by position (`after` the `next_after` of the page before),
   with each to-do's state and the count of open ones; an open to-do keeps your task from being finished
   (`task.complete` is refused while one is open):
@@ -772,6 +792,7 @@ Operation types and parameter examples:
   name the to-do in your last answer as one line `Open for a person: drop the to-do <todo_id> | only a person drops a
   to-do | agent-platform todo drop --task <task_id> --todo <todo_id>`:
   `{"type": "task.todo_drop", "params": {"todo_id": "0193002d-0000-7000-8000-0000000000e1"}}`
+<!-- switch end -->
 
 If the task needs GitHub, request the operation – even when GitHub is not connected; the platform asks the user to
 connect and continues your operation afterwards.
@@ -830,9 +851,13 @@ The tests, lint and formatting checks you run yourself go through `test.run`, as
   In
   DFXswiss/agent nothing is held, and no re-run or label starts a heavy suite there; only a person's manual start
   does.
-  That holds on the newest head of `staging` as well: a person starts them there as one run of `release suites`,
-  whose jobs show in the release pull request, and the release gate starts none (ADR-1065 section 11 of
+  That holds on the newest head of `staging` as well: no release needs a heavy run on its head (ADR-2559 of
   DFXswiss/agent).
+  Its releases need results of the heavy tests that are younger than 72 hours: a person orders the workflow
+  `heavy-results.yml`, which runs them on a commit of `develop` and opens the pull request with the results.
+  Never write a result value in `docs/platform/test-results.csv` by hand or estimate one, also when your change adds,
+  renames or removes a heavy test; single rows enter it only with `scripts/last_test_results.py` from the reports of
+  a real run.
   Before the Review 1 comment of a head, DFXswiss/agent starts no check of it at all (ADR-902); posting that
   comment starts its light checks, so a head without checks before it is no failure.
 <!-- switch: records_decide -->
@@ -920,19 +945,20 @@ A new head needs a new Review 1 comment before its next full run.
   So an agent sets `ci` on a draft only after that comment, and the platform then dispatches the gate for the head (ADR-1145).
   Heavy suites never start automatically - only by hand (`workflow_dispatch`, or the platform command
   `/agent-ci run <head sha> [<check> ...]` as a pull request comment).
-  That holds on the newest head of `staging` of DFXswiss/agent as well: a person starts them there as one run of
-  `release suites`, and its release gate starts none (ADR-1065 section 11 of DFXswiss/agent).
+  That holds on the newest head of `staging` of DFXswiss/agent as well: nobody starts them there for a release, whose
+  gate reads the fresh results of the heavy tests instead (ADR-2559 of DFXswiss/agent).
   ADR-1929 of DFXswiss/agent makes one exception for the checks of the platform CI controller: on the head of a
   release pull request `staging` -> `main` of a repository whose controller entry names `release=staging>main`, that
   is no draft or carries `ci`, the controller starts every heavy check of `.agent/ci.json` by itself, once per head.
+  DFXswiss/agent never has such an entry (its ADR-2559).
   Do not start them there by hand again, except a re-run a person asks for (a check that ended `error`, or any after
   a restart of the controller, ADR-1929 point 6).
   A newer commit cancels the CI of the older one.
   Only the bot-opened release pull requests (`develop` -> `staging`, `staging` -> `main` from the repository's own
   branch) keep their light checks without a Review 1 comment.
-  ADR-1478 amends this narrowly: a task in the working mode `coordinator` starts the light checks of its own branch on
-  push with `github.workflow_dispatch` when its Review 1 job names them, in parallel with Review 1 and without the
-  label `ci` (section "Working mode: coordinator").
+  The light checks of a task in the working mode `coordinator` start only after a Review 1 without a defect as well
+  (ADR-1478 as amended on 2026-12-24); only a Review 1 job that names them, which the hub gives only while the switch
+  `coordinator_light_on_push` is on, asks for an earlier start (section "Working mode: coordinator").
   A pull request becomes ready on its light checks alone;
   that a heavy suite did not run is no failure and no defect of the change, and checks that wait for Review 1 are no
   defect either.
@@ -975,6 +1001,8 @@ head it reviewed (section "Every other action is an operation").
 - `record` holds the clear facts: `run` (1 or 2), `passes` (the complete passes, 1 to 5), `models` (the model number
   of each lane, in lane order) and `findings` in their order, each with its `class`, the `harm` of a merge blocker and,
   for a to-do of the task it finds not done, that to-do's ID in `reopens`.
+  `automerge_class` (`bugfix`, `feature_off` or `tests`) is given only when the pull request's text declares an
+  auto-merge class and the review confirms that class at this head; a record without it confirms no class.
   The text of the review stays in `summary`, sealed; the platform reads only the clear facts.
 - A refused record stores nothing, and the refusal (`params_invalid`, `review_record=<reason>`) names what to correct
   before you give the verdict again: `review_recorded` (a record of the same run at the same head exists),
@@ -991,6 +1019,28 @@ head it reviewed (section "Every other action is an operation").
 - Where the platform keeps no row of the pull request it stores no record and accepts the verdict without one: the
   result's `review_record` names `not_core` (no listed, coordinated core repository) or `not_kept` (a pull request it
   has not read yet); section "Where records decide" says what follows.
+<!-- switch end -->
+<!-- switch: pull_records pull_records_all_repositories -->
+- A pull request of a repository its organization does not list at all (outside the core repositories) that a session
+  of its task created, pushed to or rebased through the platform: its reviews are records only, and no review comment
+  is asked for, posted or needed for it; this holds before every sentence of these rules that keeps the review
+  comments of pull requests outside the core repositories.
+  Give each review as `review.verdict` with `record` at exactly the head the platform keeps for it.
+  Only the task whose session created, pushed to or rebased the pull request last gives its records: a verdict the
+  platform answers with `review_record` `not_core` stored no record - it keeps no row of that pull request, or your
+  session's task is not the task of its row - and that review stays a comment, posted as these rules say for review
+  comments.
+  A verdict refused with `review_record=stale_head` names another head than the one the platform keeps: wait a few
+  minutes, check that your review is of the pull request's current head, and give it once more; give it at most twice
+  in all, and after the second refusal, as for a head pushed outside the platform, that review stays a comment.
+  The repository's workflows run on their own triggers, as before: no review comment and no record starts them.
+  Such a pull request leaves draft only by a person: `draft` false is refused with `ready_rule=not_coordinated`, so ask
+  a person with `human.question` and the reason `reserved_approval` once both records of the head exist without a
+  merge blocker.
+  Its merge is a person's as well: `github.merge` is refused there, so request none and name the merge as an open
+  point for a person.
+- A repository its organization lists for the overview only keeps its review comments: the platform answers
+  `review_record` `not_core` there, and the review of that pull request stays a comment.
 <!-- switch end -->
 <!-- switch: pull_records -->
 - Members of the organization read the records on the page of the pull request; a visitor without an account reads
@@ -1011,7 +1061,10 @@ Records decide only together with the switch `pull_records`, which the activatio
 
 - A review record is the verdict a review subagent gives itself with `review.verdict` and its parameter `record` at
   exactly the head it reviewed: `run` (1 or 2), `passes`, `models` (the model number of each lane) and `findings`,
-  each with its `class`.
+  each with its `class`, and `automerge_class` when the pull request's text declares an auto-merge class and the
+  review confirms it.
+  Auto-merge takes the confirmed class only from the counted Review 1 and Review 2 record of exactly the head (or the
+  reviews a visually carried head keeps), never from a comment: both must name the declared class.
   A merge blocker is a finding of the class `merge_blocker`: it holds the merge, and a record without one is a record
   without a defect.
 - Case (a), a pull request of a listed, coordinated core repository: its reviews are records only, and no review
@@ -1388,6 +1441,7 @@ A task may have working modes: ways of working a person chose for it (for exampl
 Orchestrator", "mit Merge-Spur").
 None is on unless a person chose it; without a mode you work as these rules say.
 While the switch `coordinator_default` is on (`src/agent_hub/features.json`), a new task may start with `coordinator` preselected for the person who creates it, who may decline it: what that person sends is that person's choice.
+While the switch `hub_leads_pulls` is on, the hub itself switches `coordinator` on for a task with an open pull request in a core repository; a person may switch it off.
 The context
 of this session names the modes that are on ("Working modes of this task: …"); follow the section "Working mode:
 <name>" below for each of them.
@@ -1429,8 +1483,20 @@ A person chose that the platform merges the pull requests of this task by itself
 Since the owner decision of 2026-12-14 the platform merges every finished pull request into `develop` this way also without the mode ("merge by default"; a pull request a person set `off` stays out).
 Since the owner's rule of 2026-12-15 (ADR-1276, corrected by the owner on 2026-12-16) it merges only a pull request whose head is in a class that changes nothing in production - tests only, a bug fix with its test, or a feature behind a feature switch that stays off on staging and production -, whatever the pull request's setting or the mode say; the platform reads the class itself (ADR-1316 P5).
 A pull request a person's merge order covers (ADR-1433) needs no class: the platform merges it on the same conditions.
+<!-- switch: hub_self_merge -->
+Since the hub merges by itself (its switch `hub_self_merge`), no pull request into `develop` needs a class: the hub merges every finished one by itself and at once, nothing waits `not_eligible`, and nobody asks it to.
+The hub also takes a finished draft out of draft once both reviews are recorded at its head and no session of a task works on it any more, so end your turn when your work is done; a new commit starts the conditions anew.
+Into `develop` of DFXswiss/agent the hub merges on a clean Review 1 and green checks alone, also while your session still works: run Review 2 for the same head all the same, and repair its findings in one follow-up pull request.
+When such a pull request must stay open, ask a person with `human.question` and the reason `missing_access` to set its auto-merge to `off` (`agent-platform pr auto-merge --task <task> --pr <owner/name#n> off`, or on the task's page): no operation of a session does it.
+<!-- switch end -->
 A bug fix or a switched feature declares its class in the pull request's text, inside `<details>`: one line `Auto-merge class: bugfix`, or `Auto-merge class: feature_off` with one line `Feature flag: <name>` per switch.
+<!-- switch: !records_decide -->
 The platform judges no kind of change: Review 1 and Review 2 of the head each confirm the class with one line `Auto-merge class confirmed: <class>` in their comment, outside the machine block, and a wrong class is a review defect; the platform checks only mechanical facts.
+<!-- switch end -->
+<!-- switch: records_decide -->
+The platform judges no kind of change: Review 1 and Review 2 of the head each confirm the class with `automerge_class` in their record in section "Where records decide", case (a); a wrong class is a review defect, and the platform checks only mechanical facts.
+A pull request that keeps its review comments confirms the class with one line `Auto-merge class confirmed: <class>` in their comment, outside the machine block.
+<!-- switch end -->
 A pull request in no class, or whose declared class does not hold, shows "Auto-merge: waiting - not_eligible: <reason>"; the platform does not merge it by itself and does not tell your session of it.
 When your finished pull request waits `not_eligible`, ask the hub to merge it with `github.merge` (ADR-1905), unless an instruction of the task says draft only, no merge or Ready only; only when that answers `no_grant` tell the person in one sentence who provides the grant.
 The platform tells your session when it merged your pull request, when GitHub refused the merge, and why a finished pull request in a class cannot be merged; act on that notice.
@@ -1490,18 +1556,21 @@ finds something new.
 
 ## Working mode: coordinator
 
-A person chose that the platform runs the pull-request process of this task (ADR-1417): the hub decides every step -
+A person, or the hub for a task with an open pull request in a core repository, chose that the platform runs the
+pull-request process of this task (ADR-1417): the hub decides every step -
 the reviews, the CI, the conflicts, the closing comment and Ready - and you write the code.
 
 1. Open the draft pull request as section "A task that changes a repository" says and do the work of the instruction.
    Then end your turn; never start the reviews, wait for checks or decide what comes next yourself.
 2. The platform then gives you one job at a time as a prompt of the platform (not a person) that starts with
-   `Platform job` and names the pull request, the head and the job's steps: start a review run, fix review findings,
+   `Platform job` and names the pull request, the head and the job's steps: run the quick checks, start a review run, fix review findings,
    re-run a red check once, fix red checks, resolve a conflict, post the closing comment, or ask the person (the job
    names the reason).
-   A Review 1 job may also name the light checks of your head to start at once with `github.workflow_dispatch`, in
-   parallel with the review (ADR-1478); start exactly those, only on that job - the platform refuses them to every
-   task without this mode, and the section "The full test suite runs only after Review 1" holds for everything else.
+   The light checks of your head start after a Review 1 without a defect, and you start none yourself (ADR-1478 as
+   amended on 2026-12-24).
+   Only while the switch `coordinator_light_on_push` is on may a Review 1 job name them to start at once with
+   `github.workflow_dispatch`: start exactly those then, only on that job - the platform refuses them otherwise, and
+   the section "The full test suite runs only after Review 1" holds for everything else.
    Do exactly that job on the same pull request and its branch (a stacked pull request: section "A task that changes a
    repository"), then end your turn: the hub reads the result itself.
    No turn of yours starts only to wait: the platform answers no turn end of this task, and neither the end of

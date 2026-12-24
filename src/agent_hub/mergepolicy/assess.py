@@ -9,9 +9,13 @@ The rules of a stage, in their order:
 - `feature`: exactly the conditions of auto-merge (`agent_hub.automerge.conditions.CHECKS`, ADR-695, ADR-1153,
   ADR-1276, ADR-1433) after `not_eligible`, with the same predicates - the hub's existing evaluation, not a second
   one. `not_eligible` is no rule here but the authorization: a class of ADR-1276 or a merge order of ADR-1433 is
-  `unattended`, everything else `person_order`. With the switch `finding_classes` on (`Inputs.classes`, ADR-2294) the
-  rule `merge_blockers` follows `review2`: no review record of Review 1 or Review 2 at the head names an open merge
-  blocker (`hub.core_pull.open_blockers`); open to-dos are no condition. Off, the stage is exactly as before.
+  `unattended`, and so is every head while the hub merges every finished pull request by itself
+  (`Conditions.self_merge`, switch `hub_self_merge`); everything else is `person_order`.
+  With the switch `finding_classes` on (`Inputs.classes`, ADR-2294) the rule `merge_blockers` follows `review2`: no
+  review record of Review 1 or Review 2 at the head names an open merge blocker (`engine.HEAD_BLOCKERS`, counted at
+  the assessed head; no record of the head is unknown); open to-dos are no condition. Off, the stage is exactly as
+  before. Where Review 2 follows the merge (`Conditions.review2_after`, ADR-1153 amendment of 2026-12-24), `review2` is
+  `not_applicable` until it is clean and `merge_blockers` counts those of Review 1 alone.
 - `release_staging` and `release_main`: `closed`, `draft`, `fork`, `release_head` (the approval policy's heads of the
   base, `approval-policy.json` `bases.<base>.heads`), `release_reviews` (the policy's `reviews` of the base: `none`
   does not apply, `a38` asks Review 1 and Review 2 clean at the head), `checks` (every check that ran on the head and on
@@ -146,6 +150,8 @@ SOURCES: Mapping[str, tuple[str, str, str]] = {
     ),
 }
 """Per rule: where its fact comes from, the record that states it and the sentence of a failing rule."""
+UNCOUNTED = "The hub has no merge-blocker count for this head."
+"""The sentence of `merge_blockers` while its count is unknown (#2383); the unknown rule holds the merge."""
 
 _FEATURE_CHECKS = tuple((code, test) for code, test in CHECKS if code != "not_eligible")
 _BY_CODE: Mapping[str, Callable[[Facts, Conditions, datetime], bool]] = dict(_FEATURE_CHECKS)
@@ -201,8 +207,9 @@ class Inputs:
     classes: bool = False
     """The switch `finding_classes` of the hub (ADR-2294): on, a feature head also needs `merge_blockers`."""
     open_blockers: int | None = None
-    """`hub.core_pull.open_blockers`: the merge blockers of the review records of Review 1 and Review 2 at the pull
-    request's current head (`agent_hub.records.store`); None when the hub did not read it."""
+    """The merge blockers of the review records of Review 1 and Review 2 at exactly the assessed head, counted in the
+    assessment's own statement (`engine.HEAD_BLOCKERS`); None when the hub did not read it or no review record of that
+    head exists, both unknown."""
 
 
 def _outcome(code: str, facts: Facts, missing: bool) -> str:
@@ -221,8 +228,25 @@ def _rule(code: str, outcome: str, *, explanation: str | None = None) -> Rule:
     return Rule(code, outcome, source, record, explanation)
 
 
+REVIEW2_FOLLOWS = "Review 2 follows the merge and does not hold it."
+
+
 def _feature_rules(facts: Facts, conditions: Conditions, now: datetime) -> tuple[Rule, ...]:
-    return tuple(_rule(code, _outcome(code, facts, test(facts, conditions, now))) for code, test in _FEATURE_CHECKS)
+    """The rules of the feature stage; a Review 2 that follows the merge (`Conditions.review2_after`) and is not clean
+    is `not_applicable`, never a rule that passed."""
+    rules = tuple(_rule(code, _outcome(code, facts, test(facts, conditions, now))) for code, test in _FEATURE_CHECKS)
+    if conditions.review2_after is not True or facts.review2 == "clean":
+        return rules
+    follows = _rule("review2", "not_applicable", explanation=REVIEW2_FOLLOWS)
+    return tuple(follows if rule.code == "review2" else rule for rule in rules)
+
+
+def _open_blockers(inputs: Inputs, facts: Facts) -> int | None:
+    """The merge blockers that hold the head: those of both reviews (`Inputs.open_blockers`); where Review 2 follows the
+    merge, those of Review 1 alone, and a clean Review 1 names none."""
+    if inputs.conditions.review2_after is True and facts.review1 == "clean":
+        return 0
+    return inputs.open_blockers
 
 
 def _with_blockers(rules: tuple[Rule, ...], open_blockers: int | None) -> tuple[Rule, ...]:
@@ -230,7 +254,7 @@ def _with_blockers(rules: tuple[Rule, ...], open_blockers: int | None) -> tuple[
     when no review record of the head names an open merge blocker, fails when one does and is `unknown` when the hub
     did not read the count. The count of open to-dos is no condition."""
     outcome = "unknown" if open_blockers is None else ("fail" if open_blockers > 0 else "pass")
-    rule = _rule("merge_blockers", outcome)
+    rule = _rule("merge_blockers", outcome, explanation=UNCOUNTED if outcome == "unknown" else None)
     at = next((index + 1 for index, found in enumerate(rules) if found.code == "review2"), len(rules))
     return (*rules[:at], rule, *rules[at:])
 
@@ -394,8 +418,8 @@ def assess(inputs: Inputs) -> Assessment:
     elif stage == "feature":
         rules = _feature_rules(facts, inputs.conditions, inputs.now)
         if inputs.classes:
-            rules = _with_blockers(rules, inputs.open_blockers)
-        if inputs.conditions.merge_order is True or classed(facts):
+            rules = _with_blockers(rules, _open_blockers(inputs, facts))
+        if inputs.conditions.merge_order is True or inputs.conditions.self_merge is True or classed(facts):
             authorization = "unattended"
         verdict = _verdict(rules, authorization)
         legacy = first_missing(facts, inputs.conditions, inputs.now, enabled=True, account=True)

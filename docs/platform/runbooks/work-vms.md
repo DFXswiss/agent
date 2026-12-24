@@ -193,6 +193,7 @@ sudo AGENT_RUNNER=<path>/agent-runner images/workvm/host-rehearsal.sh \
 
 Sizing: a work VM has N packages of 1 CPU core, 2 GiB RAM and 15 GiB disk, 1 to 12 (every request names N as `cpus`, or a resource declaration does).
 The hub caps the cores of one work VM per device (`decisions.workvm.max_size`, ADR-820; 8 by default): a platform operator sets it with `PUT /v1/platform/decisions` (`{"field": "workvm.max_size", "value": 12, "scope": "device", "device_id": "<device>"}`).
+A value set for one device this way holds its test VMs too; the default does not: a test VM may have as many cores as the size table offers and the device physically has.
 The size of the session-VM warm pool and the golden is the hub's `decisions.vm_size` likewise.
 An older device configuration with `AGENT_RUNNER_WORKVM_MAX_CPUS`, `AGENT_RUNNER_WORKVM_MAX_SIZE`, `AGENT_RUNNER_VM_POOL_CPUS`, `AGENT_RUNNER_VM_CPUS` or `AGENT_RUNNER_VM_MEMORY_MIB` keeps starting: the values are not read, the daemon names them once at its start (`runner.config_moved`) and reports `runner.alert config_moved`; set the value at the hub and remove the variable.
 `AGENT_RUNNER_VM_DISK_GIB` is no longer read (`runner.config_ignored`): every VM has 15 GiB disk per core, and a golden built from now on has the disk of one package, which each clone grows.
@@ -373,6 +374,8 @@ its content moves to a volume without one, with supported commands only (`agent_
   - Action: `sudo env <runner settings> agent-runner workvm install …` again; it ends `result=ok` only with a running watcher and a matching anchor.
     The maintenance daemon loads an installed watcher again within 15 minutes by itself (not while `install` holds `/var/run/agent.workvm.lock`: `workvm_watcher=busy`).
     A watcher that runs but writes no fresh state, and `anchor_mismatch`, need `install` again.
+    With `anchor_mismatch` the log line and `workvm firewall check` name the missing and the additional rules (`missing=… additional=…`, 13-work-vm.md §6.2).
+    `anchor_unread` or `main_unread`: loads of the filter cut off five listings in a row; when it stays, find what keeps loading pf rules.
     By hand: `sudo launchctl bootstrap system /Library/LaunchDaemons/swiss.dfx.agent-runner.pf.plist`.
 - Symptom: `runner.workvm slot_unavailable`
   - Meaning: a VM of a slot beyond the daemon's slot number that `install` did not retire (an account lookup failed at the start, or the reserve grew without a new install); it may still run and stays counted

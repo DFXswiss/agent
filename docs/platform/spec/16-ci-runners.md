@@ -2202,10 +2202,13 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    At most 20 checks; `name` `[a-z0-9][a-z0-9_-]{0,39}`, not `ci` (reserved for the aggregate `agent/ci`, step 6;
    status context `agent/<name>`), `command` up to 4096
    characters, `cpus` the CPU cores of the check's VM, one of the sizes of the package catalogue, which gives its RAM and disk (§7.2; required, no
-   default, neither in the file nor in the controller's configuration), `timeout_seconds` 60–21600 (default 3600),
+   default, neither in the file nor in the controller's configuration), `timeout_seconds` 60–5280 (default 3600),
    `cwd` a relative path without `..`.
+   5280 is the work time of the check's VM (13-work-vm.md §12.2b, ADR-1849): a larger value makes the file invalid, and
+   the status `error` on `agent/ci` names the pointer and the limit (`timeout_seconds above 5280, the work time of a CI
+   VM (ADR-1849)`); the check never starts with a limit it cannot keep.
    While the switch `run_vm_lifetime` is on, `timeout_seconds` is cut to what is left of the lifetime of the check's VM
-   (13-work-vm.md §12.2b, ADR-1849), and a check that limit ended is `timed_out` with the reason `lifetime`.
+   after its start, transfer and setup, and a check that limit ended is `timed_out` with the reason `lifetime`.
    A check without `cpus`, with a size the catalogue does not have or with the former key `size` makes the file invalid with the
    code `vm_size_invalid`: the status `error` on `agent/ci` names the pointer, the code and the short reason (a status
    keeps 140 characters), the controller's log the pointer and the code.
@@ -2242,6 +2245,7 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    account (`user.type` `User`) with write access (GitHub's collaborator permission `admin`, `maintain` or `write`), given by a
    person or on a person's explicit order.
    The one exception ([ADR-1929](../adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md), 2026-12-21): the head of the pull request of the release rule `staging` -> `main` queues every heavy check of the base's definition by itself, once per head (`RELEASE_HEAVY`); a restart restores their ends.
+   The entry of `DFXswiss/agent` never names that rule ([ADR-2559](../adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
    The controller reads the newest 100 comments of the repository once per poll
    (`AppGitHub.orders`, Metadata read for the permission); the command queues the named checks (without names: every
    heavy check) for exactly that head of an open pull request; a command for another head starts nothing while that
@@ -2270,7 +2274,7 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    A newer head of the pull request ends every check of the older head in the
    same poll (`superseded`, step 6).
 5. **Run** (`area.py`, op `check`).
-   The narrow exception of [ADR-1478](../adr/1478-coordinator-light-checks-on-push.md) concerns only the GitHub Actions light workflows a task in the working mode `coordinator` dispatches on push; the controller's checks stay held as follows.
+   A task in the working mode `coordinator` is no exception to the hold that follows ([ADR-1478](../adr/1478-coordinator-light-checks-on-push.md) as amended on 2026-12-24).
    A check, light or heavy, starts only once the defect-free Review 1 comment of its head exists ([ADR-902](../adr/902-no-ci-before-review-1.md), "No CI before Review 1": the label `ci` does not lift that, a new head needs its own comment; a release rule's head is not held;
    this replaces "a light check needs none" of ADR-889 and the queuing of step 4a only decides which checks wait) ([E-59](../KONZEPT.md#e-59), [ADR-655](../adr/655-full-suite-after-review-1.md);
    target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a, rule [E-62](../KONZEPT.md#e-62), last steps of P7: the central executor, which runs `github.comment` from P4, gives the controller the `review` answer): the controller asks the runner's `review` (repository, head SHA;

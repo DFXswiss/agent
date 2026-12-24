@@ -14,7 +14,8 @@ responsible task: a reviewer is not the author.
    every reader sees it;
 2. the task is in the working mode `coordinator` (its hub drives the pull request, ADR-1417) - unless the hub handed
    this pull request back to the task (ADR-1417 addendum "The hand-back", `agent_hub.coordinator.store.handed_back`):
-   from then on the task counts as a normal one for it;
+   from then on the task counts as a normal one for it - or its head adds nothing to its base, so the hub gives it no
+   job (`agent_hub.coordinator.store.left_to_task`): a session that stopped before its first push is told as any other;
 3. an agent of the task works: a session of any depth in a running state (`completion.RUNNING`), or an operation the
    task's session waits for (`accepted`, `executing`);
 4. the newest main session is `stopping`, or ended its turn or ended less than `GUARD_AFTER` ago (a turn may end for
@@ -63,6 +64,13 @@ notices until the hold ends, which is exactly the standstill this guard prevents
 Each order is audited `pr.unattended {pull_id, number, step}` on the task, with the hub as actor (`pull_id` the hub's
 row of the pull request).
 
+**Records** (docs/platform/pull-request-records.md, "Closing and notice records"; `agent_hub.records.hub_records`).
+While the switches `pull_records` and `pull_records_notice` are on (`step`'s `records`), each order and each count
+`waits` also writes the hub's `notice` record of the head in its transaction, one statement: code `told`, `started`,
+`gave_up` or `waits_for_person` (with the login of the label when it has a login's form), and `review2_model` for an
+order that names one (`NOTICE_CODES`). A pull request without a responsible task (`no_task`) gets no record, since a
+record belongs to a workgroup. Rule 1 still reads the label, which stays the person-wait's mark on the pull request.
+
 **Review 2 of another model** (ADR-1882 decision 8, amendment of 2026-12-21; `review2_due`). A head whose Review 2 was
 run with another model than the one the hub decides for its base now is refused at the merge, but a task that finished
 its reviews is idle or ended and learnt it only from that refusal, so its pull request stood open without a word. The
@@ -98,7 +106,7 @@ order, so they never both wake a session for one head (ADR-1490 section 5).
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any, cast
 from uuid import UUID
@@ -110,7 +118,8 @@ from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.contexts import watch
 from agent_hub.coordinator import store as coordinator
 from agent_hub.crypto.ids import uuid7
-from agent_hub.pulls import tasks
+from agent_hub.pulls import review_source, tasks
+from agent_hub.records import hub_records, kinds
 from agent_hub.scheduler import load
 from agent_hub.sessions.derive import CLOSED, STOPPING
 from agent_hub.sessions.effects import Effects
@@ -176,11 +185,11 @@ _BUSY = (
     " OR EXISTS (SELECT 1 FROM hub.operation WHERE task_id = %(task)s AND state = ANY(%(pending)s))"
     " OR (EXISTS (SELECT 1 FROM hub.task_mode WHERE task_id = %(task)s AND mode = %(mode)s AND state = 'on')"
     " AND NOT "
-    + coordinator.handed_back(task="%(task)s", repo="%(repo)s", repo_id="%(repo_id)s", number="%(number)s")
+    + coordinator.left_to_task(task="%(task)s", repo="%(repo)s", repo_id="%(repo_id)s", number="%(number)s")
     + ")"
 )
-"""Rules 2 and 3 (module docstring): a task in the working mode `coordinator` is left to its hub unless it handed
-this pull request back (`agent_hub.coordinator.store.handed_back`, ADR-1417 addendum "The hand-back")."""
+"""Rules 2 and 3 (module docstring): a task in the working mode `coordinator` is left to its hub unless the hub gives
+this pull request no job (`agent_hub.coordinator.store.left_to_task`)."""
 _SUPERVISED = (
     "SELECT EXISTS (SELECT 1 FROM hub.task_supervision s WHERE s.task_id IN (SELECT ct.task_id FROM hub.core_pull_task"
     " ct WHERE ct.repo_id = %s AND ct.number = %s AND ct.role = ANY(%s)) AND s.event IN ('woken', 'escalated')"
@@ -207,6 +216,39 @@ class Pull:
     """The hub's row of the pull request (`hub.core_pull.id`), which the audit names."""
     base: str = ""
     """The base branch, whose Review 2 model the hub decides (module docstring, "Review 2 of another model")."""
+    records: str = kinds.OFF
+    """The level of the records (`agent_hub.records.kinds.level`): from `STORE` on, each order and count of the
+    pull request writes its notice record (module docstring, "Records")."""
+    decides: bool = False
+    """Whether the switch `records_decide` is on: the Review 2 of the head is then a review record, a comment otherwise
+    (`_REVIEW2`, `review_source.row`)."""
+
+
+NOTICE_CODES = {"notice": "told", "start": "started", "gave_up": "gave_up", "waits": "waits_for_person"}
+"""The code of the notice record of each order and count (`agent_hub.records.lists.HUB_NOTICE_CODES`); `no_task` has
+none (module docstring, "Records")."""
+
+
+def _notice_record(
+    connection: Connection, pull: Pull, kind: str, now: datetime, *, review2_model: str | None = None
+) -> None:
+    """The hub's notice record of an order or count `kind` of the pull request's head, in its transaction (module
+    docstring, "Records"); nothing while the records are off or without a responsible task."""
+    if pull.records == kinds.OFF or pull.task_id is None or kind not in NOTICE_CODES:
+        return
+    codes = [NOTICE_CODES[kind], *(["review2_model"] if review2_model is not None else [])]
+    login = person_wait(pull.labels) if kind == WAITS else None
+    valid = login is not None and hub_records.LOGIN_RE.fullmatch(login) is not None
+    hub_records.notice(
+        connection,
+        task=pull.task_id,
+        repo=pull.repo_id,
+        number=pull.number,
+        head=pull.head_sha,
+        codes=codes,
+        at=now,
+        login=login if valid else None,
+    )
 
 
 @dataclass(frozen=True)
@@ -248,14 +290,17 @@ def read_pull(connection: Connection, repo_id: UUID, number: int) -> Pull | None
     return Pull(repo_id, number, row[0], str(row[1]), str(row[2]), tuple(row[3] or ()), task_id, row[4], str(row[5]))
 
 
-_REVIEW2 = (
-    "SELECT v.result, v.model, v.model_read, v.blocks_merge FROM hub.core_review v JOIN hub.core_pull p"
+_REVIEW2 = {
+    records: "SELECT v.result, v.model, v.model_read, v.blocks_merge FROM hub.core_review v JOIN hub.core_pull p"
     " ON p.repo_id = v.repo_id AND p.number = v.number WHERE v.repo_id = %s AND v.number = %s AND v.head_sha = %s"
-    " AND v.run = 2 AND v.result <> 'invalid' AND v.author = p.author ORDER BY v.at DESC, v.comment_id DESC LIMIT 1"
-)
+    f" AND v.run = 2 AND v.result <> 'invalid' AND v.author = p.author AND {review_source.row(records)}"
+    " ORDER BY v.at DESC, v.comment_id DESC, v.id DESC LIMIT 1"
+    for records in (False, True)
+}
 """The Review 2 record of the head the merge gate counts: the newest valid one of the pull request's author, as the
 guard selects the second run (`automerge.rules.guard_copy._second_run_selection`: only the author's comments, an
-invalid record skipped for an older valid one); by the index of `hub.core_review` on repository, number and time."""
+invalid record skipped for an older valid one), of the source the switch `records_decide` names (`Pull.decides`): a
+review record while on, a comment while off; by the index of `hub.core_review` on repository, number and time."""
 _TOLD_REVIEW2 = (
     "SELECT EXISTS (SELECT 1 FROM hub.core_pull_order WHERE repo_id = %s AND number = %s AND head_sha = %s"
     " AND kind = ANY(%s) AND review2_model IS NOT NULL)"
@@ -291,7 +336,7 @@ def review2_due(connection: Connection, pull: Pull) -> str | None:
     model = decided_preferred(pull.repo, pull.base)
     if model is None:
         return None
-    row = connection.execute(_REVIEW2, (pull.repo_id, pull.number, pull.head_sha)).fetchone()
+    row = connection.execute(_REVIEW2[pull.decides], (pull.repo_id, pull.number, pull.head_sha)).fetchone()
     if row is None:
         return None
     result, named, read, blocks = row
@@ -405,6 +450,7 @@ def _order(
         " review2_model) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
         (uuid7(), pull.org_id, pull.repo_id, pull.number, pull.head_sha, task.id, kind, session, now, review2_model),
     )
+    _notice_record(connection, pull, kind, now, review2_model=review2_model)
     detail = {"pull_id": str(pull.pull_id), "number": pull.number, "step": kind}
     audit(connection, HUB, AUDIT, task, now, detail=detail, session_id=session)
 
@@ -424,6 +470,7 @@ def _record(connection: Connection, pull: Pull, kind: str, now: datetime) -> Ste
     ).fetchone()
     if inserted is None:  # a concurrent pass counted this head first (`core_pull_order_once`)
         return Step("left", why=why)
+    _notice_record(connection, pull, kind, now)
     detail: dict[str, str | int | bool | None] = {"pull_id": str(pull.pull_id), "number": pull.number, "step": kind}
     target = ("task", str(pull.task_id)) if pull.task_id is not None else ("core_pull", str(pull.pull_id))
     place = None
@@ -580,10 +627,14 @@ def step(
     online_seconds: int,
     effects: Effects,
     supervision: bool = False,
+    records: str = kinds.OFF,
+    decides: bool = False,
 ) -> Step:
     """The rule for one pull request in the caller's transaction (module docstring); `supervision` is whether the
-    switch `pull_supervision` is on (rule 5)."""
+    switch `pull_supervision` is on (rule 5), `records` the level of the records (`kinds.level`, "Records"),
+    `decides` whether the switch `records_decide` is on (`Pull.decides`)."""
     pull = read_pull(connection, repo_id, number)
+    pull = None if pull is None else replace(pull, records=records, decides=decides)
     found = _unlocked(connection, pull, now)
     if isinstance(found, Step):
         return found

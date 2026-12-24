@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 from datetime import timedelta
 from typing import Any
+from uuid import UUID
 
 import pytest
 from psycopg_pool import PoolTimeout
@@ -52,8 +53,9 @@ def stored_totals(connection: Connection) -> dict[tuple[str, str, str], int]:
 
 
 def test_the_bound_of_the_totals_rows() -> None:
-    # the ties of seven tables and the open reasons of eight kinds since S4 (agent_hub.ghmirror.checkstore)
-    assert totals.ROWS_MAX == 4 * (totals.NAMES_MAX + 1) + 7 + 14 + 16 + 40 == 321
+    # the ties of eight tables and the open reasons of ten kinds since the reviews (agent_hub.ghmirror.reviewstore), by
+    # six causes since S3b (`moved`)
+    assert totals.ROWS_MAX == 4 * (totals.NAMES_MAX + 1) + 8 + 14 + 16 + 60 == 342
     assert figures.TOTALS == totals.READ
 
 
@@ -133,7 +135,7 @@ def test_the_check_names_each_drift_in_pages(writer: Connection) -> None:
     for day in range(5):
         projector.count(writer, "projected", "pull_request", NOW + timedelta(days=day))
     for number in range(1, 6):
-        for cause in ("tie", "future"):  # two open reasons of one object: a page never ends inside an object
+        for cause in ("tie", "future"):  # two open reasons of one object: a page may end between them
             store.open_reason(writer, store.Subject("pull", number, 7), cause, 1, NOW)
     writer.execute(
         "INSERT INTO hub.gh_compare (id, subject, cause, fields, since) SELECT gen_random_uuid(), 'review',"
@@ -157,20 +159,33 @@ def test_the_check_names_each_drift_in_pages(writer: Connection) -> None:
 
 def test_a_close_moves_the_total_by_every_reason_it_closes(writer: Connection) -> None:
     """The total moves by the rows a statement closed, not by one per kind and cause."""
+    subject = store.Subject("comment", 41, 7, "invented-org")
     for _ in range(2):  # two open reasons of one cause, which the projector never opens but a total must follow
-        store.open_reason(writer, store.Subject("comment", 41, 7), "failed", 1, NOW)
-    store.open_reason(writer, store.Subject("comment", 41, 7), "tie", 1, NOW)
+        store.open_reason(writer, subject, "failed", 1, NOW)
+    store.open_reason(writer, subject, "tie", 1, NOW)
+    store.open_reason(writer, store.Subject("comment", 41, 7, "other-owner"), "tie", 1, NOW)  # another owner's row
     assert total(writer, "reason", "comment", "failed") == 2
-    writer.execute(store.CLOSE, (NOW, 2, "comment", 41))
+    writer.execute(store.CLOSE, (NOW, 2, "comment", 41, "invented-org"))
+    assert (total(writer, "reason", "comment", "failed"), total(writer, "reason", "comment", "tie")) == (0, 1)
+    writer.execute(store.CLOSE, (NOW, 2, "comment", 41, "other-owner"))
     assert (total(writer, "reason", "comment", "failed"), total(writer, "reason", "comment", "tie")) == (0, 0)
 
 
-def test_a_page_must_hold_more_rows_than_one_object_s_open_reasons(writer: Connection) -> None:
-    for cause in ("tie", "future"):
-        store.open_reason(writer, store.Subject("pull", 5, 7), cause, 1, NOW)
-    with pytest.raises(ValueError, match="no more than one object"):
-        checked(writer, 2)
-    assert checked(writer, 3) == []
+def test_a_page_moves_on_however_many_owners_hold_open_reasons_of_one_object(writer: Connection) -> None:
+    """Five owners' rows of one repository ID and the ID itself each get the reason `moved` from `store.MOVED`
+    (ADR-2032 S3b): one object holds more open reasons than a page reads, which pages by object could never pass; by
+    the reasons' ID every page moves on, and the check counts each reason once."""
+    marked: list[str | None] = [f"owner-{number}" for number in range(1, 6)]
+    marked.append(None)  # the reason without an owner of an ID more owners hold than one step decides
+    ids = [UUID(int=number) for number in range(1, len(marked) + 1)]
+    writer.execute(store.MOVED, {"object": 7, "seq": 3, "now": NOW, "ids": ids, "owners": marked})
+    assert total(writer, "reason", "repository", "moved") == len(marked)
+    for page in (1, 2, len(marked), totals.PAGE):
+        assert checked(writer, page) == []
+    writer.execute("UPDATE hub.gh_total SET count = count - 1 WHERE figure = 'reason' AND name = 'moved'")
+    drift = {"figure": "reason", "label": "repository", "name": "moved", "total": len(marked) - 1, "rows": len(marked)}
+    assert checked(writer, 2) == [drift]
+    retotal(writer)
 
 
 def _moved(subject: str, cause: str, rows: int) -> dict[str, Any]:

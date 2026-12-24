@@ -7,5 +7,7 @@
   orchestrator through `agent-platform pr ci-start`) and `GET /v1/device/ci-starts`, `POST /v1/device/ci-starts/{start}`
   for the CI controller of the device (`agent_runner.ci.starts`).
 
-The comment `/agent-ci run <head sha> [<check> ...]` (ADR-889, `agent_runner.ci.controller`) works unchanged beside it.
+The comment `/agent-ci run <head sha> [<check> ...]` (ADR-889, `agent_runner.ci.controller`) works while the feature is
+off and ends while it is on: the CI controller then handles a new command without starting anything
+(`Controller.comments_end`).
 """

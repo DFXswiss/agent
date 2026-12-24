@@ -37,6 +37,7 @@ import { type DeviceStartFailures, isDeviceStartFailures } from '../org/start-fa
 import { withNameHint } from '../org/name-hint';
 import { type DeviceRetirement, isDeviceRetirement } from '../org/retirement';
 import { isRecord } from '../registry';
+import { QUEUE_KINDS, QUEUE_REASONS, type QueueKind, type QueueReason } from './vm-queue';
 import { parseWorkStarts, type WorkStartsState } from './work-starts';
 
 type Client = Pick<SignedClient, 'request'>;
@@ -92,6 +93,8 @@ export interface FleetDevice extends CapacityFigures {
    *  `below_minimum_version` means the hub gives the device no new work ("outdated"); null when an older hub sent none
    *  or the value is malformed (shown as "not known", never as current). The client judges nothing of its own. */
   readonly runner_version: DeviceRunnerVersion | null;
+  /** The starts that wait on the device for a VM, with their reasons (the hub's); null when not known. */
+  readonly vm_queue: FleetVmQueue | null;
   /** The start failures the hub counted and whether they take the device out of the placement (rule E-78 point 6,
    *  task 01a29cae); null or absent when an older hub sent none or the value is malformed. */
   readonly start_failures?: DeviceStartFailures | null;
@@ -126,6 +129,58 @@ export interface VmSize {
   readonly disk_bytes: number | null;
 }
 
+/** What a work, CI or test VM does now (FLEET-ASSIGNMENT, the hub's `activity`). */
+export const ACTIVITIES = ['starting', 'executing', 'idle', 'unknown'] as const;
+export type VmActivity = (typeof ACTIVITIES)[number];
+export const ROLES = ['task', 'session', 'run', 'ci', 'browser', 'login'] as const;
+export type VmRole = (typeof ROLES)[number];
+
+/** The CI check a CI VM carries now (only while the hub's report is fresh). */
+export interface VmCheck {
+  readonly check: string;
+  readonly check_id: string;
+}
+
+/** The head and pull request of a CI VM's check, which the hub sends only for the reader's own organizations
+ *  (`ci_pulls`; repository and number from the hub's own records, null while it has none). */
+export interface CiPull {
+  readonly vm_id: string;
+  /** With `vm_id` the key of its VM: a random VM ID may repeat, so the hub names the pair. */
+  readonly session_id: string;
+  readonly sha: string | null;
+  readonly repo: string | null;
+  readonly number: number | null;
+}
+
+/** What a work, CI or test VM is assigned to (the hub's `assignment`, FLEET-ASSIGNMENT). */
+export interface VmAssignment {
+  readonly role: VmRole | null;
+  readonly image: string | null;
+  readonly activity: VmActivity;
+  readonly reported_at: string | null;
+  readonly ci: VmCheck | null;
+  /** The hub's cap of the cores of an ordinary work VM where it holds for the VM's role, else null. */
+  readonly cpus_max: number | null;
+}
+
+/** The starts that wait on a device for a VM (the hub's `vm_queue` of the fleet); null: not known, never zero. */
+export interface FleetVmQueue {
+  readonly waiting: Readonly<Record<QueueKind, number>>;
+  readonly reasons: Readonly<Partial<Record<QueueReason | 'none', number>>>;
+  readonly oldest_since: string | null;
+  readonly reported_at: string;
+}
+
+export type ActivityCounts = Readonly<Record<VmActivity, number>>;
+
+/** The hub's `work_state` over the listed devices and VMs; a test VM is counted under its own kind, never as work. */
+export interface WorkState {
+  readonly queued: number;
+  readonly waiting_for_vm: Readonly<Record<QueueKind, number>>;
+  readonly queues_unknown: number;
+  readonly vms: Readonly<Record<'work' | TestKind, ActivityCounts>>;
+}
+
 export interface FleetVm {
   readonly vm_id: string;
   readonly device_id: string;
@@ -143,6 +198,10 @@ export interface FleetVm {
   readonly memory_share: number | null;
   /** The group the hub gives the VM: `broken`, `stopped` for a stopping or stopped one, else its kind. */
   readonly group: VmGroup;
+  /** A work, CI or test VM: the task of its session (an ID); null for an agent or pool VM or from an older hub. */
+  readonly task_id: string | null;
+  /** A work, CI or test VM: what it carries and does now; null for an agent or pool VM or from an older hub. */
+  readonly assignment: VmAssignment | null;
 }
 
 export interface FleetOrg {
@@ -179,6 +238,8 @@ export interface HardwareTotal {
   readonly cpus_devices: number;
   readonly memory_total_mib: number | null;
   readonly memory_devices: number;
+  /** The ready warm pool VMs of the listed devices; null from an older hub. */
+  readonly pool_ready: number | null;
   /** FLEET-HARDWARE: the sums of the volume size and of the free space over the `disk_devices`, the online devices with
    *  a fresh free space (the hub's); null while none has one. */
   readonly disk_total_bytes: number | null;
@@ -198,6 +259,11 @@ export interface Fleet {
   readonly summary: FleetSummary;
   /** The hub's `hardware_total`; null from an older hub or when malformed (shown as "not known"). */
   readonly hardware_total: HardwareTotal | null;
+  /** The hub's `work_state`; null from an older hub or when malformed (shown as "not known"). */
+  readonly work_state: WorkState | null;
+  /** The head and pull request of the CI checks of the reader's own organizations, by VM and session
+   *  (`ciPullKey`); empty for any other. */
+  readonly ci_pulls: ReadonlyMap<string, CiPull>;
   readonly devices_truncated?: boolean;
   readonly vms_truncated?: boolean;
   /** The hub cut the orgs it describes: an org it did not describe is shown as a team (its ID). */
@@ -244,6 +310,135 @@ function pauseOf(value: unknown): DevicePause | null {
 /** A count of the summary the hub may not send yet (an older hub): null then. */
 const countOrNull = (value: unknown): number | null => (count(value) ? value : null);
 
+const isPositiveOrNull = (value: unknown): value is number | null =>
+  value === null || (Number.isSafeInteger(value) && (value as number) >= 1);
+
+function checkOf(value: unknown): VmCheck | null | undefined {
+  if (value === null) return null;
+  if (!isRecord(value) || !isText(value.check) || !isText(value.check_id)) return undefined;
+  return { check: value.check, check_id: value.check_id };
+}
+
+/** The key of a CI VM's entry in `ci_pulls`: its VM and session, as the hub keys an assignment (a random VM ID may
+ *  repeat); null for a VM without a session, which has no entry. */
+export const ciPullKey = (vmId: string, sessionId: string | null): string | null =>
+  sessionId === null ? null : `${vmId} ${sessionId}`;
+
+/** The hub's `ci_pulls` by VM and session (`ciPullKey`); malformed entries are left out, and so is an entry without
+ *  its session (a hub before the follow-up of #1888): it is not matched, never shown on another VM of the same ID. */
+export function ciPullsOf(value: unknown): ReadonlyMap<string, CiPull> {
+  const found = new Map<string, CiPull>();
+  if (!Array.isArray(value)) return found;
+  for (const item of value) {
+    if (!isRecord(item) || !isText(item.vm_id) || !isText(item.session_id)) continue;
+    if (!isTextOrNull(item.sha) || !isTextOrNull(item.repo) || !isPositiveOrNull(item.number)) continue;
+    found.set(`${item.vm_id} ${item.session_id}`, {
+      vm_id: item.vm_id,
+      session_id: item.session_id,
+      sha: item.sha,
+      repo: item.repo,
+      number: item.number,
+    });
+  }
+  return found;
+}
+
+/** The hub's cap of the cores of an ordinary work VM and the roles it holds for (`assignment_cap`), stated once. */
+export interface AssignmentCap {
+  readonly cpus_max: number;
+  readonly roles: readonly VmRole[];
+}
+
+/** What the answer states once for all its VMs (`images`, `assignment_cap`); an older hub sends neither. */
+export interface AssignmentShared {
+  readonly images: readonly string[];
+  readonly cap: AssignmentCap | null;
+}
+
+export const NO_SHARED: AssignmentShared = { images: [], cap: null };
+
+/** The answer's `images` and `assignment_cap`; empty and null when absent or malformed. */
+export function sharedOf(images: unknown, cap: unknown): AssignmentShared {
+  const names = Array.isArray(images) && images.every(isText) ? images : [];
+  const capped =
+    isRecord(cap) &&
+    Number.isSafeInteger(cap.cpus_max) &&
+    (cap.cpus_max as number) >= 1 &&
+    Array.isArray(cap.roles) &&
+    cap.roles.every((role) => (ROLES as readonly unknown[]).includes(role))
+      ? { cpus_max: cap.cpus_max as number, roles: cap.roles as VmRole[] }
+      : null;
+  return { images: names, cap: capped };
+}
+
+/** The hub's `assignment` of a VM with what the answer states once resolved (its image's name from `images`, its
+ *  core cap from `assignment_cap`, its report time from the newest sample `sampledAt` where the hub sent none because
+ *  they are the same); null when it sent none (an agent or pool VM, an older hub) or a malformed one. */
+export function assignmentOf(
+  value: unknown,
+  shared: AssignmentShared = NO_SHARED,
+  sampledAt: string | null = null,
+): VmAssignment | null {
+  if (!isRecord(value) || !(ACTIVITIES as readonly unknown[]).includes(value.activity)) return null;
+  const role = value.role;
+  if (role !== null && !(ROLES as readonly unknown[]).includes(role)) return null;
+  const image = value.image;
+  if (image !== null && !(Number.isSafeInteger(image) && (image as number) >= 0)) return null;
+  if (image !== null && (image as number) >= shared.images.length) return null;
+  if (!isTextOrNull(value.reported_at)) return null;
+  const ci = checkOf(value.ci);
+  if (ci === undefined) return null;
+  const known = role as VmRole | null;
+  return {
+    role: known,
+    // within `images` (checked above)
+    image: image === null ? null : (shared.images[image as number] as string),
+    activity: value.activity as VmActivity,
+    reported_at: value.reported_at ?? (known === null ? null : sampledAt),
+    ci,
+    cpus_max: known !== null && shared.cap !== null && shared.cap.roles.includes(known) ? shared.cap.cpus_max : null,
+  };
+}
+
+const queueCountsOf = (value: unknown): Record<QueueKind, number> | null =>
+  isRecord(value) && QUEUE_KINDS.every((kind) => count(value[kind]))
+    ? { work: value.work as number, session: value.session as number, ci: value.ci as number }
+    : null;
+
+/** The hub's `vm_queue` of a device; null when it sent none (not known, an older hub) or a malformed one. */
+export function fleetQueueOf(value: unknown): FleetVmQueue | null {
+  if (!isRecord(value) || !isText(value.reported_at) || !isTextOrNull(value.oldest_since)) return null;
+  const waiting = queueCountsOf(value.waiting);
+  if (waiting === null || !isRecord(value.reasons)) return null;
+  const reasons: Partial<Record<QueueReason | 'none', number>> = {};
+  for (const [reason, found] of Object.entries(value.reasons)) {
+    if (!(reason === 'none' || (QUEUE_REASONS as readonly string[]).includes(reason)) || !count(found)) return null;
+    reasons[reason as QueueReason | 'none'] = found;
+  }
+  return { waiting, reasons, oldest_since: value.oldest_since, reported_at: value.reported_at };
+}
+
+function activityCountsOf(value: unknown): ActivityCounts | null {
+  if (!isRecord(value) || !ACTIVITIES.every((name) => count(value[name]))) return null;
+  return Object.fromEntries(ACTIVITIES.map((name) => [name, value[name]])) as Record<VmActivity, number>;
+}
+
+/** The hub's `work_state`; null when it sent none (an older hub) or a malformed one. */
+export function workStateOf(value: unknown): WorkState | null {
+  if (!isRecord(value) || !count(value.queued) || !count(value.queues_unknown) || !isRecord(value.vms)) return null;
+  const waiting = queueCountsOf(value.waiting_for_vm);
+  const work = activityCountsOf(value.vms.work);
+  const ci = activityCountsOf(value.vms.ci);
+  const testRun = activityCountsOf(value.vms.test_run);
+  if (waiting === null || work === null || ci === null || testRun === null) return null;
+  return {
+    queued: value.queued,
+    waiting_for_vm: waiting,
+    queues_unknown: value.queues_unknown,
+    vms: { work, ci, test_run: testRun },
+  };
+}
+
 function device(item: unknown): FleetDevice | null {
   if (!isRecord(item) || !isText(item.device_id) || (item.kind !== 'platform' && item.kind !== 'org')) return null;
   if (!isText(item.state) || !isTextOrNull(item.owner_org) || !Array.isArray(item.org_ids)) return null;
@@ -277,6 +472,7 @@ function device(item: unknown): FleetDevice | null {
     pause: pauseOf(item.pause),
     work_starts: parseWorkStarts(item.work_starts),
     runner_version: isDeviceRunnerVersion(item.runner_version) ? item.runner_version : null,
+    vm_queue: fleetQueueOf(item.vm_queue),
     start_failures: isDeviceStartFailures(item.start_failures) ? item.start_failures : null,
   };
 }
@@ -287,7 +483,7 @@ function size(value: unknown): VmSize | null {
   return { cpus: value.cpus, memory_bytes: value.memory_bytes, disk_bytes: value.disk_bytes };
 }
 
-function vm(item: unknown): FleetVm | null {
+function vm(item: unknown, shared: AssignmentShared = NO_SHARED): FleetVm | null {
   if (!isRecord(item) || !isText(item.vm_id) || !isText(item.device_id) || !KINDS.includes(item.kind as string)) {
     return null;
   }
@@ -312,6 +508,8 @@ function vm(item: unknown): FleetVm | null {
     stale: item.stale === true || latest === null,
     memory_share: item.memory_share,
     group: item.group as VmGroup,
+    task_id: isText(item.task_id) ? item.task_id : null,
+    assignment: assignmentOf(item.assignment, shared, latest?.ts ?? null),
   };
 }
 
@@ -354,6 +552,7 @@ function hardwareTotalOf(value: unknown): HardwareTotal | null {
     cpus_devices: value.cpus_devices,
     memory_total_mib: value.memory_total_mib,
     memory_devices: value.memory_devices,
+    pool_ready: countOrNull(value.pool_ready),
     ...disk,
   };
 }
@@ -379,12 +578,15 @@ export function parseFleet(body: unknown): Fleet {
   if (!isRecord(body)) throw new HubError('unavailable', 200);
   const summary = summaryOf(body.summary);
   if (summary === null) throw new HubError('unavailable', 200);
+  const shared = sharedOf(body.images, body.assignment_cap);
   return {
     devices: items(body.devices, device),
-    vms: items(body.vms, vm),
+    vms: items(body.vms, (item) => vm(item, shared)),
     orgs: items(body.orgs, org),
     summary,
     hardware_total: hardwareTotalOf(body.hardware_total),
+    work_state: workStateOf(body.work_state),
+    ci_pulls: ciPullsOf(body.ci_pulls),
     ...(body.devices_truncated === true && { devices_truncated: true }),
     ...(body.vms_truncated === true && { vms_truncated: true }),
     ...(body.orgs_truncated === true && { orgs_truncated: true }),

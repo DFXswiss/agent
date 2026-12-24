@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-kas-reveal.request.json",
+  "title": "POST /v1/orgs/{org}/kas/reveal request",
+  "description": "An active admin's client is about to show the person the password of the organization's KAS login (ADR-418 as amended on 2026-12-23): record_id and version name the record it opened, which must be the stored record of that version - another record (the login was deleted and stored anew after the client opened it) or another version is 409 version_conflict with detail.expected, the stored version, and nothing is audited. Only the person's own identity: an agent with its own identity or one paired to a session is 403 forbidden with reason human_only. The admin right is read again under the organization's lock, so a demotion that commits meanwhile answers 404 not_found. The hub writes the audit row credential.reveal (its target the record ID) without the value; the client shows the password only after this answered 200. An admin's agent paired to a platform session (the hosted orchestrator's or a session's agent) gets 403 forbidden with reason human_only after the 404 rule: the KAS login never reaches a session (the owner's order of 2026-12-23).",
+  "type": "object",
+  "properties": {
+    "record_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "version": {
+      "$ref": "../common.json#/$defs/positive"
+    }
+  },
+  "required": [
+    "record_id",
+    "version"
+  ],
+  "additionalProperties": false
+}

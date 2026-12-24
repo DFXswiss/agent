@@ -52,6 +52,7 @@ from typing import Any
 from agent_runner.github import ops, pages
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.github.pulls import MAX_TEXT, MAX_TITLE, comment_entry, cut, fit, follow, readable, window
+from agent_runner.operations import notice_record
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 
 STATES = frozenset({"open", "closed"})
@@ -83,7 +84,8 @@ SCAN_NOTE = (
 )
 MAX_COUNT = 9_007_199_254_740_991
 ANY_TEXT = re.compile(r"^.*$", re.S)
-UPDATE_FIELDS = ("state", "state_reason", "title", "body", "labels")
+UPDATE_FIELDS = notice_record.ISSUE_FIELDS
+"""The fields the update writes; the rule of a `notice` (`notice_record.fits`) reads the same tuple."""
 PULL_REQUEST = (
     "The number is a pull request, not an issue: github.update_issue only closes or reopens it (state alone, without"
     " state_reason); change its title, text, labels or draft state with github.update_pull_request."
@@ -336,7 +338,8 @@ async def update_issue(ctx: OperationContext, client: GitHubClient) -> dict[str,
         raise OperationFailed("not_found", message=PULL_REQUEST)
     data = ops.obj((await client.request("PATCH", f"/repos/{repo}/issues/{number}", body=body)).data)
     found, _cut = fields(data)  # the result contract has no `truncated`: a title beyond 1024 characters is only cut
-    return {name: found[name] for name in ("number", "url", "state", "state_reason", "title", "labels")}
+    result = {name: found[name] for name in ("number", "url", "state", "state_reason", "title", "labels")}
+    return {**result, **notice_record.result(getattr(ctx.operation, "checked", None))}
 
 
 execute_list = ops.executor(list_issues)

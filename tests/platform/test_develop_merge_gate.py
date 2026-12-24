@@ -16,8 +16,8 @@ test fails as soon as the two gates diverge again:
 - the jobs of a feature pull request's dispatch run every command a push to develop, staging or main runs in them.
 
 By the owner's decision of 2026-12-21 (ADR-1921) only the light checks are mandatory before the platform's merges into
-develop: the heavy suites run by hand and are judged on staging by the release gate, so no heavy suite is part of the
-develop requirement.
+develop: the heavy suites run on a person's order and their results hold the releases (ADR-2559), so no heavy suite is
+part of the develop requirement.
 """
 
 from __future__ import annotations
@@ -197,8 +197,10 @@ python3() { echo "python3 $*" >> "$LOG"; }
 make() { echo "make $*" >> "$LOG"; }
 npm() { echo "npm $*" >> "$LOG"; }
 git() { return 1; }
+nice() { shift 2; "$@"; }
 """
-"""Each command a light step runs only writes its line; `git` fails, so a dispatch takes every conditional check."""
+"""Each command a light step runs only writes its line; `git` fails, so a dispatch takes every conditional check, and
+`nice -n <level>` runs the stub of the command it is given."""
 
 
 def _units(line: str) -> set[str]:
@@ -222,17 +224,22 @@ def _env(step: dict[str, Any], event: str, ref: str) -> dict[str, str]:
 
 
 def _run_steps(steps: list[dict[str, Any]], event: str, ref: str, work: Path) -> set[str]:
-    """The checks the `run` steps run for `event` on `ref`, in bash with the commands stubbed (`STUBS`), in `work`."""
+    """The checks the `run` steps run for `event` on `ref`, in bash with the commands stubbed (`STUBS`), in `work`.
+    The parts step of `check` copies the checkout (`GITHUB_WORKSPACE`) into the runner's temporary directory
+    (`RUNNER_TEMP`) and runs its parts at the same time; the stubs are shell functions, so every part logs as well."""
     (work / ".github").mkdir(parents=True)
     (work / ".github" / "config.json").write_text("{}", encoding="utf-8")
     log = work / "log"
     log.write_text("", encoding="utf-8")
+    temp = work.with_name(f"{work.name}-temp")
+    temp.mkdir()
+    runner = {"PATH": "/usr/bin:/bin", "LOG": str(log), "GITHUB_WORKSPACE": str(work), "RUNNER_TEMP": str(temp)}
     for step in steps:
         # the commit status of a dispatched run (ADR-2111) checks nothing; its script has tests of its own
         # (tests/platform/test_dispatch_status.py)
-        if "run" not in step or step["run"] == dispatch_status.STATUS_RUN:
+        if "run" not in step or step["run"] in (dispatch_status.STATUS_RUN, dispatch_status.LIGHT_RUN):
             continue
-        env = {"PATH": "/usr/bin:/bin", "LOG": str(log), **_env(step, event, ref)}
+        env = {**runner, **_env(step, event, ref)}
         script = STUBS + str(step["run"])
         subprocess.run(["bash", "-eo", "pipefail", "-c", script], cwd=work, env=env, check=True)
     return {unit for line in log.read_text(encoding="utf-8").splitlines() if line for unit in _units(line)}
@@ -263,19 +270,36 @@ def test_a_feature_dispatch_and_a_queue_run_cover_every_check_a_push_runs(
     pushed = _checks_of("push", f"refs/heads/{branch}", tmp_path)
     assert {"platform-lint", "platform-types", "scripts/light_consistency.py platform"} <= pushed
     # Only light checks run automatically (ADR-1998): the web and E2E static checks, the web consistency and UI tests
-    # and the release build check of the web client left the push run; the release suites run them on the release head
-    # (tests/platform/test_release_gate.py).
+    # and the release build check of the web client left the push run, and so did the check of the launcher (amendment
+    # of 2026-12-24); an ordered run of the heavy suites runs them (ADR-2559).
     moved = {
         "platform-static-web",
         "scripts/light_consistency.py web",
         "scripts/light_consistency.py ui",
         "platform-web-check",
+        "launcher-check",
     }
     assert pushed & moved == set()
     dispatched = _checks_of(event, ref, tmp_path)
     assert pushed - dispatched == set()
     # a feature pull request keeps them in the job `check`
     assert moved <= dispatched
+
+
+@pytest.mark.parametrize(("branch", "every_part"), [("develop", True), ("staging", False), ("main", True)])
+def test_a_dispatch_on_staging_runs_what_its_push_runs_and_one_on_develop_or_main_every_check(
+    tmp_path: Path, branch: str, every_part: bool
+) -> None:
+    """ADR-1998, amendment of 2026-12-24: a person's dispatch on staging runs exactly the checks the push run of
+    staging runs, since the release gate requires the jobs of platform-web.yml at that head
+    (tests/platform/test_release_gate.py). No gate requires them at a head of develop or main, so a dispatch there
+    still runs the web checks, the release build check and the launcher check."""
+    ref = f"refs/heads/{branch}"
+    pushed = _checks_of("push", ref, tmp_path)
+    dispatched = _checks_of("workflow_dispatch", ref, tmp_path)
+    assert pushed <= dispatched
+    more = {"platform-static-web", "platform-web-check", "launcher-check"}
+    assert dispatched - pushed >= more if every_part else dispatched == pushed
 
 
 def test_the_model_sees_a_check_that_only_a_push_runs(tmp_path: Path) -> None:
