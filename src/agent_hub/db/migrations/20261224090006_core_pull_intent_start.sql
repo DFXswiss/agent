@@ -1,4 +1,4 @@
--- 20261224090005_core_pull_intent_start: a partial index of the pending starts of the light checks the hub carries out while the records decide
+-- 20261224090006_core_pull_intent_start: a partial index of the pending starts of the light checks the hub carries out while the records decide
 -- requires: 20261221230823_core_pull_intent_hub
 --
 -- While the switch `records_decide` is on, the planner marks the start of the light checks of a head and its one

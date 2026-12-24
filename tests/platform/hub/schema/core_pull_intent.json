@@ -35,7 +35,7 @@
       "ADR-1661, migrations 20261218175158_pr_flow_intent and 20261218175406_core_pull_ended",
       "the read-only view of the intents (ADR-1661), migration 20261219082502_core_pull_intent_org_recorded",
       "the pending hub intents (Ready and its compensation), migration 20261221230823_core_pull_intent_hub",
-      "the pending starts of the light checks while the records decide, migration 20261224090005_core_pull_intent_start"
+      "the pending starts of the light checks while the records decide, migration 20261224090006_core_pull_intent_start"
     ]
   }
 }
