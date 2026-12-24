@@ -1,5 +1,5 @@
 test,last_run,duration_seconds,cpu_cores,result
-doubles/github and mail,0,0,,
+doubles/github and mail,2026-12-24T21:05:39Z,44.570,4,pass
 doubles/model and login,0,0,,
 guest/basics,0,0,,
 guest/gateway and capture,0,0,,
@@ -13,21 +13,22 @@ hub volume/tasks and topics,0,0,,
 hub/agents,0,0,,
 hub/analysis and attachments,0,0,,
 hub/attention,0,0,,
-hub/audit,0,0,,
+hub/audit,2026-12-24T21:14:58Z,161.169,4,pass
 hub/auth,0,0,,
 hub/autofix,0,0,,
 hub/automation,0,0,,
-hub/automerge,0,0,,
+hub/automerge,2026-12-24T20:57:29Z,224.388,4,fail
 hub/automerge: decided and handover reports,0,0,,
-hub/automerge: decisions of the hub,0,0,,
+hub/automerge: decisions of the hub,2026-12-24T20:53:55Z,229.670,4,pass
 hub/automerge: read reasons,0,0,,
-hub/backup,0,0,,
+hub/backup,2026-12-24T21:10:13Z,87.229,4,pass
 hub/backup: restore,0,0,,
 hub/backup: split and memory,0,0,,
-hub/basics,0,0,,
+hub/basics,2026-12-24T21:18:14Z,364.862,4,pass
 hub/billing and costs,0,0,,
 hub/boards,0,0,,
 hub/boards: room and unseen,0,0,,
+hub/calls,2026-12-24T18:26:55Z,86.642,1,pass
 hub/capacity,0,0,,
 hub/capacity: rebalance and run placement,0,0,,
 hub/capacity: work start,0,0,,
@@ -44,12 +45,12 @@ hub/contexts: pull request watch,0,0,,
 hub/coordinator,0,0,,
 hub/core,0,0,,
 hub/credentials,0,0,,
-hub/credentials: device login occupancy,0,0,,
-hub/credentials: own login occupancy,0,0,,
+hub/credentials: device login occupancy,2026-12-24T20:47:36Z,180.399,4,pass
+hub/credentials: own login occupancy,2026-12-24T20:52:10Z,181.125,4,pass
 hub/credentials: program login,0,0,,
-hub/crypto and db,0,0,,
+hub/crypto and db,2026-12-24T21:12:16Z,126.965,4,pass
 hub/dates and events,0,0,,
-hub/deploy and release,0,0,,
+hub/deploy and release,2026-12-24T20:40:12Z,700.160,4,fail
 hub/devices,0,0,,
 hub/early stop,0,0,,
 hub/evaluation and glance,0,0,,
@@ -60,7 +61,7 @@ hub/guest link and host bridge,0,0,,
 hub/launcher and mac booking,0,0,,
 hub/logs,0,0,,
 hub/main agents and me,0,0,,
-hub/merging,0,0,,
+hub/merging,2026-12-24T20:48:56Z,287.933,4,pass
 hub/merging: merge managers,0,0,,
 hub/messages,0,0,,
 hub/milestones and modes,0,0,,
@@ -101,7 +102,7 @@ hub/sessions,0,0,,
 hub/sessions: device state and recovery,0,0,,
 hub/sessions: routing,0,0,,
 hub/sprints,0,0,,
-hub/storage,0,0,,
+hub/storage,2026-12-24T21:07:17Z,200.816,4,pass
 hub/stream,0,0,,
 hub/stream: terminal,0,0,,
 hub/subscriptions,0,0,,
@@ -138,7 +139,7 @@ realhub/tasks and tickets,0,0,,
 realhub/work logs and workflows,0,0,,
 repository/attacks,0,0,,
 repository/basics,2026-12-24T17:43:56Z,118.686,1,pass
-repository/ci rules,2026-12-24T18:29:03Z,246.090,4,fail
+repository/ci rules,2026-12-24T21:02:59Z,299.051,4,fail
 repository/contracts,0,0,,
 repository/images and migrations,0,0,,
 runner/assignments and catch-up,0,0,,
@@ -191,7 +192,7 @@ tool/basics,0,0,,
 tool/billing and costs,0,0,,
 tool/community and mail,0,0,,
 tool/devices,0,0,,
-tool/github,0,0,,
+tool/github,2026-12-24T21:03:11Z,144.885,4,pass
 tool/identity and keys,0,0,,
 tool/pull requests,0,0,,
 tool/sessions,0,0,,
@@ -206,7 +207,7 @@ web core/agents and chat,0,0,,
 web core/basics,0,0,,
 web core/costs and subscriptions,0,0,,
 web core/crypto and log,0,0,,
-web core/monitoring and release,0,0,,
+web core/monitoring and release,2026-12-24T21:01:54Z,0.846,4,pass
 web core/net and store,0,0,,
 web core/pulls and records,0,0,,
 web core/tasks,0,0,,
@@ -250,7 +251,7 @@ web ui/calm pages and shell,0,0,,
 web ui/costs and subscriptions,0,0,,
 web ui/monitoring and devices,0,0,,
 web ui/organization and members,0,0,,
-web ui/pulls and release,0,0,,
+web ui/pulls and release,2026-12-24T21:00:52Z,13.628,4,pass
 web ui/task page,0,0,,
 web ui/tasks,0,0,,
 web ui/work management,0,0,,

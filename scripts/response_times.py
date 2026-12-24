@@ -18,9 +18,10 @@ Every `hub.request` line counts, never only the slow ones. An endpoint (`<method
 than its row gets that line's duration and time; an endpoint without a newer line keeps its row; a measured route the
 file does not hold yet is added. What is no route of the hub, such as `(unmatched)` for the requests no route serves,
 gets no row and is named on standard error. A line never replaces a newer or equally old row, so feeding the same log
-twice, or an older one, changes nothing. Lines that are no `hub.request` line are ignored; a `hub.request` line without
-a timestamp in front or with a field that does not parse is skipped and counted on standard error. Standard library
-only.
+twice, or an older one, changes nothing. Only a row whose time lies in the future (the clock of a machine was wrong)
+gives way to any line whose time does not. Lines that are no `hub.request` line are ignored; a `hub.request` line
+without a timestamp in front or with a field that does not parse is skipped and counted on standard error. Standard
+library only.
 
     python3 scripts/response_times.py --routes
 
@@ -79,10 +80,13 @@ class Row(NamedTuple):
 
 
 def newer(row: Row, held: Row | None) -> bool:
-    """Whether the measurement `row` replaces the row `held`: only when it is newer, or nothing was measured yet."""
+    """Whether the measurement `row` replaces the row `held`: only when it is newer, nothing was measured yet, or the
+    time of `held` alone lies in the future, which no measurement has."""
     if held is None or held.measured_at is None:
         return True
-    return row.measured_at is not None and row.measured_at > held.measured_at
+    if row.measured_at is None:
+        return False
+    return row.measured_at > held.measured_at or row.measured_at <= datetime.now(UTC) < held.measured_at
 
 
 def inventory() -> ModuleType:
