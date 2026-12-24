@@ -292,10 +292,10 @@ def merge_open(stage: Stage) -> None:
 
 
 def deploy(stage: Stage) -> None:
-    """A deploy target whose device signs its status itself."""
+    """A deploy target whose device signs its status and its proposal itself."""
     bench = DeployBench(credentials(stage))
     target, device = bench.created()
-    stage.values.update(id=target, body=bench.status(target, device))
+    stage.values.update(id=target, body=bench.status(target, device), proposal=bench.proposal(target, device)[0])
 
     class Signed:
         def request(self, method: str, path: str, *, json: Any) -> Any:
@@ -339,7 +339,7 @@ def costs(stage: Stage) -> None:
 
 
 def mac_booked(stage: Stage) -> None:
-    """A Mac the workgroup booked, its minimum period over."""
+    """A Mac the workgroup booked for one session, its minimum period over, and a second session."""
     bill = Bill(Meter(stage.ops))
     mac.scene(bill)
     operation, asked = mac.ask(stage.ops, bill.meter.session()[1])
@@ -347,7 +347,7 @@ def mac_booked(stage: Stage) -> None:
     booking = asked["mac_booking"]["booking_id"]
     passed = stage.hub.clock() - timedelta(seconds=1)
     bill.execute("UPDATE hub.mac_booking SET minimum_until = %s WHERE id = %s", passed, booking)
-    stage.values["booking"] = booking
+    stage.values.update(booking=booking, session=bill.meter.session()[1])
 
 
 def pair(stage: Stage, desk: CredentialDesk, function: str) -> tuple[Actor, Actor]:

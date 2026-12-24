@@ -1,5 +1,5 @@
-"""One line per endpoint of the hub that no test calls in a way `scripts/measure_response_time.py` finds: who asks, with
-which path values, query and body, and what the hub must hold before (`states.py`).
+"""One line per endpoint of the hub for which `scripts/measure_response_time.py` finds no test that gets a successful
+answer: who asks, with which path values, query and body, and what the hub must hold before (`states.py`).
 
 `test_calls.py` sends each line to a hub on a test database and accepts only the one answer the line names, so
 `measure_response_time.py` measures such an endpoint by running its line. A new endpoint without a test needs its line
@@ -173,7 +173,7 @@ CALLS: dict[str, Call] = {
         "writer", "upload_begun", path={"object": "{fresh}"}, body={"ct": "{chunk}"}
     ),
     "PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee": Call("writer", "link", body={"assignee_id": "{user}"}),
-    # what a test calls only with the feature off or to see it refused
+    # what the tests that name it call only with the feature off or to see it refused
     "GET /v1/orgs/{org}/boards/{board}/backlog": Call(
         "reader", "sprint_running", answer={"sprints": ..., "backlog": ...}
     ),
@@ -181,6 +181,7 @@ CALLS: dict[str, Call] = {
     "GET /v1/orgs/{org}/boards/{board}/lanes": Call("reader", "kanban", answer={"lanes": ...}),
     "GET /v1/orgs/{org}/boards/{board}/reports/velocity": Call("reader", "sprint_running"),
     "DELETE /v1/orgs/{org}/kas": Call("admin", "kas_stored", query={"record_id": "{record}", "version": "1"}),
+    "GET /v1/orgs/{org}/costs/value": Call("admin", "costs", answer={"tasks": ..., "models": ...}),
     "GET /v1/orgs/{org}/kas": Call("admin", "kas_stored", answer={"record": ...}),
     "GET /v1/orgs/{org}/milestones": Call("admin", "milestone", answer={"items": ...}),
     "GET /v1/orgs/{org}/sprints/{sprint}": Call("reader", "sprint_running"),
@@ -190,6 +191,7 @@ CALLS: dict[str, Call] = {
     "GET /v1/orgs/{org}/topics/{topic}/reports/created-resolved": Call("reader", "sprint_running"),
     "GET /v1/orgs/{org}/topics/{topic}/reports/cumulative-flow": Call("reader", "sprint_running"),
     "POST /v1/community/epochs": Call("member", "community_empty", body="{body}"),
+    "POST /v1/deploy-targets/{id}/proposals": Call("deploy", "deploy", body="{proposal}", status=201),
     "POST /v1/orgs/{org}/kas/reveal": Call("admin", "kas_stored", body={"record_id": "{record}", "version": 1}),
     "POST /v1/orgs/{org}/sprints/{sprint}/archive": Call("writer", "sprint_planned", body={}),
     "POST /v1/orgs/{org}/sprints/{sprint}/complete": Call("writer", "sprint_running", body={}),
@@ -198,6 +200,9 @@ CALLS: dict[str, Call] = {
     ),
     "POST /v1/orgs/{org}/sprints/{sprint}/unarchive": Call("writer", "sprint_archived", body={}),
     "POST /v1/workgroups/{wg}/mac-booking/end": Call("writer", "mac_booked", body={"booking_id": "{booking}"}),
+    "PUT /v1/workgroups/{wg}/mac-booking/holder": Call(
+        "writer", "mac_booked", body={"booking_id": "{booking}", "session_id": "{session}"}
+    ),
 }
 PAGES = tuple(f"GET {route}" for route in SPA_ROUTES)
 """The pages of the web client: one handler answers them all, for anyone and whatever the path values are."""
