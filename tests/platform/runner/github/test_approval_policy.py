@@ -203,9 +203,10 @@ def test_every_form_error_fails_closed(path: list[Any], value: Any, message: str
 
 
 def test_the_a38_switch_over_goes_repository_by_repository_and_never_leaves_one_unjudged() -> None:
-    # shipped: this repository and the six whose guard the owner retired on 2026-12-18 are in phase 3 (ADR-871
-    # section 7): the gate judges A38 alone, no guard status required; any other repository keeps its guard
-    for repo in ("agent", "app", "backend", "front-api", "wallet-api", "packages", "docs"):
+    # shipped: this repository and those whose guard workflows are retired are in phase 3 (ADR-871 section 7): the
+    # gate judges A38 alone, no guard status required; any other repository keeps its guard
+    retired = ("app", "backend", "front-api", "wallet-api", "packages", "docs", "wdk-protocol-fiat-dfx", "agent-core")
+    for repo in ("agent", *retired):
         assert policy.load().a38_for(f"DFXswiss/{repo}") == (True, True)
     assert policy.load().a38_for("DFXswiss/other") == (False, False)
     accounts = ["github-actions[bot]"]

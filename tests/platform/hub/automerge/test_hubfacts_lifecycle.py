@@ -65,8 +65,16 @@ class Scene:
         async def nothing(*_args: Any) -> None:
             return None
 
+        # `fell_back` as `build_due` names it (ADR-1882 amendment of 2026-12-23); the build of the fake ignores it
         async def build(
-            _read: Any, repo: str, number: int, *, protected: Any, now: Any, triage: bool = False
+            _read: Any,
+            repo: str,
+            number: int,
+            *,
+            protected: Any,
+            now: Any,
+            triage: bool = False,
+            fell_back: bool = False,
         ) -> hubfacts.Built:
             self.built.append((repo, number))
             self.triaged.append(triage)

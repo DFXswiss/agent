@@ -311,6 +311,9 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("task_reopen_sprint",),  # ADR-906 section 4, migration 20261216091619_sprints: a reopened task leaves
             ("task_tree_sprint",),  # ADR-906 section 4, migration 20261216091619_sprints: a task's sprint kept valid
             ("task_workflow_status",),
+            # ADR-906 section 2, migration 20261223132236_topic_type_list_version: a list's version counted once per
+            # transaction that wrote it, also by the previous hub code
+            ("topic_type_list_version",),
             ("vault_send_subject",),
             ("work_log_kept",),  # ADR-906 section 9, migration 20261214072516_work_logs: a log is only voided
             ("work_log_spent",),  # ADR-1191, migration 20261222131500_task_spent_seconds: the time spent on the task
@@ -622,6 +625,7 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "core_pull_changed",
         "core_pull_changed_by",
         "pr_link_auto_merge_pull",  # migration 20261222193551_pr_link_auto_merge_pull
+        "topic_type_list_version",  # migration 20261223132236_topic_type_list_version
     )
     for function in functions:
         function_acl = owner.execute("SELECT proacl::text FROM pg_proc WHERE proname = %s", (function,)).fetchone()

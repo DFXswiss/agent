@@ -123,6 +123,43 @@ _SECOND_KEYS = frozenset(
 _LANE_KEYS = frozenset(
     {"id", "provider", "model", "model_number", "prompt", "status", "result"}
 )
+_FINDING_CLASSES: list[bool] = [False]
+"""The hub's switch finding_classes for the Review 2 blocks this process
+writes (ADR-2294): off unless ``set_finding_classes`` turned it on, as
+``agent coordinate`` does from the switch file the guard reads
+(``a38_guard.finding_classes_of``)."""
+
+
+def set_finding_classes(on: bool) -> None:
+    """Set the switch finding_classes of the Review 2 blocks of this process."""
+    _FINDING_CLASSES[0] = on
+
+
+def _second_signal(defects: int, blocks: bool) -> tuple[int, dict[str, Any]]:
+    """The ``defects`` and the merge signal of a Review 2 block.
+
+    While the switch finding_classes is on, the block names the integer
+    ``merge_blockers``, equal to ``defects``, in place of the boolean
+    ``blocks_merge`` (ADR-2294, docs/a38.md "Review completion"): the hub
+    refuses a block that names ``blocks_merge`` then. Defects that do not
+    block the merge are to-dos of the review, no defects of the block, so a
+    block that does not block counts none.
+    """
+    if not _FINDING_CLASSES[0]:
+        return defects, {"blocks_merge": blocks}
+    counted = defects if blocks else 0
+    return counted, {"merge_blockers": counted}
+
+
+def _declared_blocks(declaration: Mapping[str, Any]) -> bool | None:
+    """Whether a parsed Review 2 block blocks the merge: its
+    ``merge_blockers`` >= 1, else its ``blocks_merge``; None for a block that
+    names neither."""
+    count = declaration.get("merge_blockers")
+    if isinstance(count, int) and not isinstance(count, bool):
+        return count > 0
+    flag = declaration.get("blocks_merge")
+    return flag if isinstance(flag, bool) else None
 
 
 class _PullRequestBaseUnavailable(CoordinatorError):
@@ -2016,7 +2053,7 @@ def _render_review_comment(
     second = lanes[0]["id"] == "conformity-b"
     if second:
         defects = int(payload["defects"])
-        blocks = bool(payload["blocks_merge"])
+        blocks = bool(_declared_blocks(payload))
         if defects == 0:
             en_status, de_status = "No defects.", "Keine Mängel."
         elif blocks:
@@ -2062,8 +2099,9 @@ def _render_review_comment(
             head=str(payload["head"]),
             markdown_only=False,
             rules_bound=rules_bound,
+            classes=_FINDING_CLASSES[0],
         ),
-        *validate_visible(body, int(payload["passes"])),
+        *validate_visible(body, int(payload["passes"]), classes=_FINDING_CLASSES[0]),
         *validate_review_record(body, payload, rules_bound=rules_bound),
     ]
     if reasons:
@@ -2532,6 +2570,7 @@ def phase_second_comment(
 
     defects = len(rejected)
     blocks = defects > 0
+    _, signal = _second_signal(defects, blocks)
     a38 = _a38_state(c)
     passes = int(a38.get("second_review_passes") or 0)
     activity_id = str(
@@ -2557,7 +2596,8 @@ def phase_second_comment(
             if (
                 declaration.get("head") == head
                 and declaration.get("defects") == defects
-                and declaration.get("blocks_merge") is blocks
+                and _declared_blocks(declaration) is blocks
+                and set(signal) <= set(declaration)
             ):
                 body = saved_body
     if not body:
@@ -2577,7 +2617,7 @@ def phase_second_comment(
             "passes": 1,
             "defects": defects,
             "set_aside": "none",
-            "blocks_merge": blocks,
+            **signal,
             "lanes": lanes,
         }
         body = _render_review_comment(
@@ -3080,7 +3120,7 @@ def reconcile_a38_publication_intents(
                 second_due = (
                     second_id,
                     second_body,
-                    second_declaration.get("blocks_merge") is not False,
+                    _declared_blocks(second_declaration) is not False,
                 )
     if not first_pending and not pings_pending and second_due is None:
         return []
@@ -3366,13 +3406,14 @@ def intake_second_reviews(
             save_task(store, task)
             _mark_message_read(store, worker, message_id)
             continue
+        counted, signal = _second_signal(payload["defects"], payload["blocks_merge"])
         declaration = {
             "schema": "a38-review/v2",
             "head": current,
             "passes": 1,
-            "defects": payload["defects"],
+            "defects": counted,
             "set_aside": "none",
-            "blocks_merge": payload["blocks_merge"],
+            **signal,
             "lanes": payload["lanes"],
         }
         findings = redact(payload["findings"], limit=20000) if payload["defects"] else ""
