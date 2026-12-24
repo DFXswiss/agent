@@ -24,6 +24,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub import features
+from agent_hub.errors import HubError
 from agent_hub.features import Switches
 from agent_hub.operations import review_records
 from agent_hub.records import lists, outside, review, store
@@ -268,7 +269,9 @@ def decide(
 
 
 def test_the_decision_reads_the_held_task_before_the_pull_request_and_names_it() -> None:
-    connection = Connection({review.OPEN_TODOS: (0,), review.DONE: (1,), review_records.PULL_HELD: (HEAD, True)})
+    connection = Connection(
+        {review.OPEN_TODOS: (0,), review.DONE: (1,), review_records.PULL_HELD: (HEAD, True, RESPONSIBLE)}
+    )
     decided = decide(connection, facts(REOPEN, TODO, BLOCKER), todos=True)
     assert decided.reason is None
     assert decided.todo_task == RESPONSIBLE
@@ -280,17 +283,25 @@ def test_the_decision_reads_the_held_task_before_the_pull_request_and_names_it()
 @pytest.mark.parametrize(
     ("answers", "held", "reason"),
     [
-        ({review_records.PULL_HELD: (HEAD, True)}, None, "finding"),  # no responsible task
-        ({review.OPEN_TODOS: (0,), review.DONE: (0,), review_records.PULL_HELD: (HEAD, True)}, RESPONSIBLE, "finding"),
+        ({review_records.PULL_HELD: (HEAD, True, None)}, None, "finding"),  # no responsible task
         (
-            {review.OPEN_TODOS: (lists.MAX_OPEN_TODOS,), review.DONE: (1,), review_records.PULL_HELD: (HEAD, True)},
+            {review.OPEN_TODOS: (0,), review.DONE: (0,), review_records.PULL_HELD: (HEAD, True, RESPONSIBLE)},
+            RESPONSIBLE,
+            "finding",
+        ),
+        (
+            {
+                review.OPEN_TODOS: (lists.MAX_OPEN_TODOS,),
+                review.DONE: (1,),
+                review_records.PULL_HELD: (HEAD, True, RESPONSIBLE),
+            },
             RESPONSIBLE,
             "open_todos_limit",
         ),
         # the reasons of the pull request come first
         ({review.OPEN_TODOS: (0,), review.DONE: (0,)}, RESPONSIBLE, "not_kept"),
         (
-            {review.OPEN_TODOS: (0,), review.DONE: (0,), review_records.PULL_HELD: ("b" * 40, True)},
+            {review.OPEN_TODOS: (0,), review.DONE: (0,), review_records.PULL_HELD: ("b" * 40, True, RESPONSIBLE)},
             RESPONSIBLE,
             "stale_head",
         ),
@@ -301,6 +312,25 @@ def test_the_decision_refuses_what_the_storage_would_refuse(
 ) -> None:
     decided = decide(Connection(answers), facts(REOPEN), todos=True, held=held)
     assert (decided.reason, decided.record) == (reason, None)
+
+
+@pytest.mark.parametrize("named", [OTHER_TODO, None])
+def test_a_responsible_task_that_moved_after_it_was_read_writes_nothing_and_is_sent_again(named: UUID | None) -> None:
+    """The held row of the pull request names another responsible task than the one read and held (a link that
+    changed in between): `503 unavailable` with `Retry-After` (`errors.busy`), before any reason or write."""
+    answers = {review.OPEN_TODOS: (0,), review.DONE: (1,), review_records.PULL_HELD: (HEAD, True, named)}
+    connection = Connection(answers)
+    with pytest.raises(HubError) as raised:
+        decide(connection, facts(REOPEN, TODO), todos=True)
+    assert (raised.value.code, raised.value.headers) == ("unavailable", {"Retry-After": "1"})
+    assert connection.sent == [review.OPEN_TODOS, review.DONE, review_records.PULL_HELD]
+
+
+def test_a_moved_responsible_task_is_no_matter_while_no_finding_opens_a_todo() -> None:
+    connection = Connection({review_records.PULL_HELD: (HEAD, True, OTHER_TODO)})
+    decided = decide(connection, facts(HINT), todos=True)
+    assert decided.reason is None
+    assert decided.todo_task is None
 
 
 def test_with_the_switch_off_the_decision_reads_nothing_for_the_todos() -> None:
@@ -314,7 +344,9 @@ def test_with_the_switch_off_the_decision_reads_nothing_for_the_todos() -> None:
 
 
 def test_a_pull_request_without_a_responsible_task_keeps_its_todo_findings() -> None:
-    decided = decide(Connection({review_records.PULL_HELD: (HEAD, True)}), facts(TODO, HINT), todos=True, held=None)
+    decided = decide(
+        Connection({review_records.PULL_HELD: (HEAD, True, None)}), facts(TODO, HINT), todos=True, held=None
+    )
     assert (decided.reason, decided.todo_task) == (None, None)
     assert decided.record is not None
     assert decided.record.findings == (Finding("task_todo"), Finding("hint"))

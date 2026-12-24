@@ -180,7 +180,7 @@ def responsible(connection: Any, new: store.NewRecord) -> UUID | None:
 
 
 def store_review(
-    connection: Any, new: store.NewRecord, *, switches: Switches, todo_task: UUID | None | _Read = READ
+    connection: Any, new: store.NewRecord, *, switches: Switches, todo_task: UUID | _Read | None = READ
 ) -> store.Stored:
     """Store the review record `new` with the to-dos of its findings (module docstring). `todo_task` is the task the
     registration decided and holds (`todo_task_of`); without it the task is read here (`RESPONSIBLE`). Off, no task is

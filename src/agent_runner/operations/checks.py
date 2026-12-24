@@ -263,13 +263,7 @@ more than 50 with its own reason (`findings_limit`), as every other rule of a re
 def _id(value: object) -> bool:
     """`value` is the text of an ID; anything else is False, never an exception (a malformed `reopens` fails the form
     check like every other field)."""
-    if not isinstance(value, str):
-        return False
-    try:
-        UUID(value)
-    except ValueError:
-        return False
-    return True
+    return isinstance(value, str) and _UUID_RE.fullmatch(value) is not None
 
 
 def _finding(item: object) -> bool:
