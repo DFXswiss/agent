@@ -6597,10 +6597,10 @@ def test_a_feature_push_starts_one_canceller_run_without_a_runner() -> None:
 
 
 def test_the_canceller_lists_one_check_through_its_chain() -> None:
-    """ADR-957, addendum "One canceller row": the canceller's run follows one chain of calls from `ci-cancel.yml` through
-    one link per target, heavy suites first, to `ci-cancel-nothing.yml`; only that skipped job lists a check, so a head
-    shows one canceller row (shown on #2526 at 1bc6fda0) instead of one per target, and the chain stays within the ten
-    workflows GitHub nests."""
+    """ADR-957, addendum "One canceller row": the canceller's run follows one chain of calls from `ci-cancel.yml`
+    through one link per target, heavy suites first, to `ci-cancel-nothing.yml`; only that skipped job lists a check, so
+    a head shows one canceller row (shown on #2526 at 1bc6fda0) instead of one per target, and the chain stays within
+    the ten workflows GitHub nests."""
     workflows = committed()
     name, order, rows = CANCEL_FILE, [], []
     while name != CANCEL_NOTHING:
@@ -6612,8 +6612,9 @@ def test_the_canceller_lists_one_check_through_its_chain() -> None:
     assert order == list(CANCEL_CHAIN)
     assert [target for target in order if target in HEAVY_SUITES] == order[: len(HEAVY_SUITES)]
     assert len(rows) + 1 <= 10
-    leaves = [job for job in workflows[CANCEL_NOTHING]["jobs"].values()]
-    assert len(leaves) == 1 and leaves[0]["if"] is False
+    leaves = list(workflows[CANCEL_NOTHING]["jobs"].values())
+    assert len(leaves) == 1
+    assert leaves[0]["if"] is False
     row = " / ".join([*rows, leaves[0]["name"]])
     assert row == (
         "cancel older runs / test / platform-runner / platform-web / platform-web-e2e / platform-static / "

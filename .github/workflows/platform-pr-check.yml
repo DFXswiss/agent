@@ -143,7 +143,7 @@ jobs:
           HEAD_INPUT: ${{ inputs.head }}
           COMMIT: ${{ github.sha }}
         run: |
-          # ADR-2111: every value reaches this script through env or a read of the run; a failed read only shortens the text
+          # ADR-2111: values come through env or a read of the run; a failed read only shortens the text
           sha="$COMMIT"
           if [[ "$HEAD_INPUT" =~ ^[0-9a-f]{40}$ ]]; then sha="$HEAD_INPUT"; fi
           url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
@@ -443,7 +443,7 @@ jobs:
           HEAD_INPUT: ${{ inputs.head }}
           COMMIT: ${{ github.sha }}
         run: |
-          # ADR-2111: every value reaches this script through env or a read of the run; a failed read only shortens the text
+          # ADR-2111: values come through env or a read of the run; a failed read only shortens the text
           sha="$COMMIT"
           if [[ "$HEAD_INPUT" =~ ^[0-9a-f]{40}$ ]]; then sha="$HEAD_INPUT"; fi
           url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"

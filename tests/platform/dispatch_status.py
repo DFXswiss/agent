@@ -8,7 +8,8 @@ cancelled, and the step `not_run` of the job `cancelled` after the aggregator po
 aggregator ended `skipped` or `cancelled` (ADR-2111, amendment of 2026-12-23). Each step is pinned whole here; only its
 context, its `RESULT`, the input `head` of a light workflow, a `working-directory` (in a job whose default directory
 does not exist before the checkout) and the condition of the step `not_run` (`not_run_condition`) differ. The two steps
-of each light job run `LIGHT_RUN` instead of `STATUS_RUN`, so their description says what is happening (#2526); the heavy suites keep `STATUS_RUN`.
+of each light job run `LIGHT_RUN` instead of `STATUS_RUN`, so their description says what is happening (#2526); the
+heavy suites keep `STATUS_RUN`.
 """
 
 from __future__ import annotations
@@ -48,7 +49,7 @@ STATUS_RUN = "\n".join(
 (fixed words), the head input of a light workflow when it is a full lower-case SHA (else the run's commit), the run's
 link, three tries two seconds apart; a `pending` that is not posted only warns, any other result fails the step."""
 
-LIGHT_RUN = r"""# ADR-2111: every value reaches this script through env or a read of the run; a failed read only shortens the text
+LIGHT_RUN = r"""# ADR-2111: values come through env or a read of the run; a failed read only shortens the text
 sha="$COMMIT"
 if [[ "$HEAD_INPUT" =~ ^[0-9a-f]{40}$ ]]; then sha="$HEAD_INPUT"; fi
 url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"

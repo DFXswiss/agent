@@ -405,7 +405,8 @@ case "$2" in
 esac
 """
 """The reads answer with the value the step's `--jq` filter would give: the job's start (epoch seconds) and ID, the
-first failed step, the count of the job's time limit annotations, the usual minutes and the branch's tip; the jq filters themselves run on GitHub's runner, shown on #2526."""
+first failed step, the count of the job's time limit annotations, the usual minutes and the branch's tip; the jq filters
+themselves run on GitHub's runner, shown on #2526."""
 
 
 def run_light(tmp_path: Path, env: dict[str, str]) -> tuple[int, list[str], str]:
@@ -461,9 +462,7 @@ def _ago(seconds: int) -> str:
     ],
     ids=["passed", "failed-step", "failed", "newer-commit", "time-limit", "cancelled", "unknown"],
 )
-def test_the_light_script_says_what_happened(
-    tmp_path: Path, env: dict[str, str], state: str, description: str
-) -> None:
+def test_the_light_script_says_what_happened(tmp_path: Path, env: dict[str, str], state: str, description: str) -> None:
     code, calls, _output = run_light(tmp_path, env)
     assert code == 0
     (post,) = _posted(calls)
@@ -493,7 +492,12 @@ def test_a_failed_read_only_shortens_the_light_text(tmp_path: Path, result: str)
     code, calls, _output = run_light(tmp_path, {"RESULT": result, "FAKE_READ_FAIL": "1"})
     assert code == 0
     (post,) = _posted(calls)
-    short = {"pending": "running since ", "success": "passed in 0:0", "failure": "failed -f", "cancelled": "cancelled -f"}
+    short = {
+        "pending": "running since ",
+        "success": "passed in 0:0",
+        "failure": "failed -f",
+        "cancelled": "cancelled -f",
+    }
     assert f"-f description={short[result]}" in post
 
 
