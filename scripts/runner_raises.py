@@ -195,7 +195,10 @@ def read_blobs(root: Path, blobs: Sequence[str]) -> dict[str, str]:
         ["git", "-C", str(root), "config", "--get", "remote.origin.promisor"], capture_output=True, check=False
     )
     if promisor.stdout.strip() == b"true":
-        git(root, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "origin", *wanted)
+        # name no commit this clone has, as git's own fetch of a missing blob does: the server takes the files of such
+        # a commit for present and leaves out the blob asked for
+        negotiation = ("-c", "fetch.negotiationAlgorithm=noop")
+        git(root, *negotiation, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "origin", *wanted)
     data = git(root, "cat-file", "--batch", stdin=("\n".join(wanted) + "\n").encode())
     found: dict[str, str] = {}
     while data:

@@ -140,12 +140,15 @@ def test_a_pass_that_finds_the_audit_lock_held_leaves_the_rest_to_the_next(
     ops.hub.clock.advance(30 * 60)
     monkeypatch.setattr(jobs, "RETRY_SECONDS", 0.05)
     caplog.set_level("INFO", logger="agent_hub.operations")
+    held = jobs.HELD
     assert _run_beside(ops, "SELECT pg_advisory_xact_lock(%s)", AUDIT_LOCK) == 0
     assert ops.state(operation) == "accepted"
     assert [record.getMessage() for record in caplog.records if record.name == "agent_hub.operations"] == [
-        "operations.expire_held due=1"
+        "metric agent_operations_expire_held_total"
     ]
+    assert held + 1 == jobs.HELD
     assert _run(ops) == 1
+    assert held + 1 == jobs.HELD
     assert ops.state(operation) == "expired"
 
 

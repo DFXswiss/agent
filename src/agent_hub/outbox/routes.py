@@ -9,7 +9,8 @@ push runs in one transaction in a worker thread (`agent_hub.outbox.process`); af
 signals go out through `agent_hub.stream.publish` and `agent_hub.signals`, also in a worker thread (subscribers may do
 I/O); then the work an item left for after the commit runs, each call on a connection of its own (`Outcome.follow`). A
 push that PostgreSQL aborts as a deadlock victim (the global audit lock meets row locks of other writers,
-decision HUB-10 25) is run once more.
+decision HUB-10 25) is run once more, and so is one whose items' common rows the database refused as data, then item by
+item (`agent_hub.outbox.process.RowsRefused`).
 """
 
 from __future__ import annotations
@@ -28,7 +29,7 @@ from agent_hub.notifications.rules import publish_rows_async
 from agent_hub.outbox.bodies import OutboxRequest
 from agent_hub.outbox.chains import chains
 from agent_hub.outbox.pacing import pacer_of
-from agent_hub.outbox.process import Outcome, process
+from agent_hub.outbox.process import Outcome, RowsRefused, process
 
 router = HubRouter()
 chains()  # a broken handler registration stops the start of the hub, never a push
@@ -42,7 +43,7 @@ async def post_outbox(context: Context, principal: ActiveDevice, body: OutboxReq
         raise HubError("rate_limited", headers={"Retry-After": str(retry_after)})
     now, root = context.clock(), context.config.platform_root_key
 
-    def attempt() -> Outcome:
+    def attempt(*, together: bool = True) -> Outcome:
         with context.pool.connection() as connection, connection.transaction():
             return process(
                 connection,
@@ -53,6 +54,7 @@ async def post_outbox(context: Context, principal: ActiveDevice, body: OutboxReq
                 online_seconds=context.config.device_online_seconds,
                 read_log=context.read_log,
                 admin=context.config.features.enabled(ADMIN_PRIVATE_ACCESSES),
+                together=together,
             )
 
     def run() -> Outcome:
@@ -60,6 +62,8 @@ async def post_outbox(context: Context, principal: ActiveDevice, body: OutboxReq
             return attempt()
         except psycopg.errors.DeadlockDetected:
             return attempt()
+        except RowsRefused:
+            return attempt(together=False)
 
     outcome = await asyncio.to_thread(run)
     await asyncio.to_thread(outcome.flush)

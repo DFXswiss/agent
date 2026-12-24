@@ -27,8 +27,8 @@ the same limits (`_expire`), since one may have started or ended meanwhile.
 It takes that lock only with a try (`audit.chain.try_audit_lock`), so no statement of the job waits for another writer.
 While another transaction holds the lock, the transaction is rolled back (`AuditHeld`) and the job searches and tries
 again after `RETRY_PAUSE_SECONDS`, for at most `RETRY_SECONDS` since the pass began or last expired a batch; the pause
-is no statement and holds no lock or connection. A pass that still finds the lock held leaves the rest to the next pass,
-`INTERVAL_SECONDS` later, and logs `operations.expire_held`.
+is no statement and holds no lock or connection. A pass that still finds the lock held is counted (`HELD`, the log line
+`metric agent_operations_expire_held_total`) and leaves the rest to the next pass, `INTERVAL_SECONDS` later.
 
 It takes the audit lock **before** it locks operation rows and skips operation rows another transaction holds
 (`FOR UPDATE SKIP LOCKED`), so it never waits for an operation row. The slot of an operation it locked can only
@@ -41,6 +41,7 @@ finds again.
 from __future__ import annotations
 
 import logging
+import threading
 import time
 from collections.abc import Collection
 from dataclasses import replace
@@ -58,6 +59,7 @@ from agent_hub.outbox.handlers_operation import operation_row
 from agent_hub.sessions.effects import Effects
 
 LOG = logging.getLogger("agent_hub.operations")
+METRIC = "agent_operations_expire_held_total"
 INTERVAL_SECONDS = 30.0
 RETRY_PAUSE_SECONDS = 0.010
 """The pause before the job tries again while another transaction holds the audit lock (module docstring)."""
@@ -68,6 +70,9 @@ RECEIVED_LIMIT = timedelta(minutes=10)
 ACCEPTED_LIMIT = timedelta(minutes=30)
 BATCH = 10
 """Operations (bookings) per transaction: every audited writer waits while the job expires them under the audit lock."""
+HELD = 0
+"""The passes of this process that ended because the audit lock stayed held (module docstring)."""
+_lock = threading.Lock()
 CODES = {"received": "hub_unreachable", "accepted": "timeout"}
 OVERDUE_SQL = (
     "((state = 'received' AND created_at <= %(received)s) OR (state = 'accepted' AND decided_at <= %(accepted)s))"
@@ -146,6 +151,13 @@ def _expire(context: Any, now: datetime, due: list[UUID]) -> set[UUID]:
     return {row[0] for row in found}
 
 
+def _held() -> None:
+    global HELD  # noqa: PLW0603 - the process's counter of the log metric
+    with _lock:
+        HELD += 1
+    LOG.info("metric %s", METRIC)
+
+
 def expire(context: Any) -> int:
     """Expire every overdue operation, then void the bookings of the ended `mac.request`s (module docstring); how many
     operations expired."""
@@ -160,7 +172,7 @@ def expire(context: Any) -> int:
                 expired = _expire(context, now, due)
             except AuditHeld:
                 if time.monotonic() + RETRY_PAUSE_SECONDS > until:
-                    LOG.info("operations.expire_held due=%s", len(due))
+                    _held()
                     break
                 time.sleep(RETRY_PAUSE_SECONDS)
                 continue
