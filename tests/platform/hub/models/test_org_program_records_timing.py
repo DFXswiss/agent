@@ -4,10 +4,13 @@ organization") answer within 100 ms for every single call with 201 records - the
 the most an organization holds (`agent_hub.credentials.records.MAX_SUBSCRIPTIONS`) -, each with a limit that ended, a
 limit that holds and a reading, so every read of the choice finds rows for every record; all but one are used up.
 
-Two more scenes: an admin's private organization that is served for the organization, at the most candidates the
-volume bound lets through (`shared.ADMIN_PRIVATE_LIMIT`) and above it, and `DEVICES` devices assigned to `WORKGROUPS`
+The records are the fixtures of three more files, each of its own so every file stays within one part of the job
+`timing` (`scripts/affected_tests.py`, `TIMING_SECONDS`): an admin's private organization that is served for the
+organization, at the most candidates the volume bound lets through (`shared.ADMIN_PRIVATE_LIMIT`) and above it
+(`test_org_program_records_private_timing.py`, the fixture `alone`); `DEVICES` devices assigned to `WORKGROUPS`
 workgroups of the organization each, of which none - every deployment before the runner's part - or every one opens
-further records (`shared.TAKES_FURTHER`).
+further records (`shared.TAKES_FURTHER`; `test_org_program_records_devices_timing.py`, the fixture
+`assigned_devices`); and the requests of a review 2 (`test_org_program_records_review2_timing.py`).
 
 The volume behind them is the one of `test_review_child_timing` (`estate`: sessions of many owners, a long log of
 decisions, limits and observations). Both devices announce `model.program_records` and hold the organization's key.
@@ -16,37 +19,24 @@ Marked `timing`: CI runs it without coverage tracing."""
 
 from __future__ import annotations
 
-import logging
 from datetime import timedelta
 from typing import Any
-from uuid import UUID
 
 import pytest
 
-from agent_hub.agents import acceptance, review2_fallback, review_child
-from agent_hub.agents.review2_fallback import Fallback
-from agent_hub.automerge.rules import policy
 from agent_hub.credentials.records import MAX_SUBSCRIPTIONS
 from agent_hub.crypto.encoding import format_time
-from agent_hub.device.features import CAPACITY_MOVE, MODEL_ACCESS_ORDER, PROGRAM_RECORDS
-from agent_hub.http import timing
+from agent_hub.device.features import PROGRAM_RECORDS
 from agent_hub.models import access, limits
-from agent_hub.subscriptions import shared
-from agent_hub.subscriptions.shared import ADMIN_PRIVATE_LIMIT
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import _current
-from tests.platform.hub.models.test_admin_private_access import _program_offered, _scene
-from tests.platform.hub.models.test_pinned import CODEX_LOGIN, _desk, _obeying, _pooled, _put
-from tests.platform.hub.models.test_review2_fallback_timing import _at_hub
-from tests.platform.hub.models.test_review_child import ASTRA, _accepted
+from tests.platform.hub.models.test_pinned import CODEX_LOGIN, _desk, _obeying, _put
 from tests.platform.hub.models.test_review_child_org import _holds_key, _org_record
 from tests.platform.hub.models.test_review_child_timing import (  # noqa: F401 - the fixtures of the volume
     BOUND,
     RUNTIME,
-    TRIES,
-    _other_device,
     _slowest,
     bound,
     estate,
@@ -227,191 +217,3 @@ def test_the_decision_over_201_program_records_answers_within_100_ms(keys: Keys,
     assert waiting[4] is not None
     assert waiting[4]["until"] is not None
     _report(figures)
-
-
-def test_the_reviewer_and_the_model_picker_of_a_private_organization_answer_within_100_ms(
-    keys: Keys, alone: str, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """ADR-1907: the private organization of an admin holds no record of its own, so its reviewer and its model picker
-    read the organization's (`shared.ADMIN_FURTHER`, `choice._further_record`) - without a primary one, with 180
-    candidates (the most the volume bound serves) and with every record, which the bound withholds after counting."""
-    _accepted(monkeypatch, accepted=True)
-    _obeying(keys, RUNTIME, PROGRAM_RECORDS)
-    org, writer = _desk(keys).org, keys.bill.scene.writer.id
-    private, _record, session = _scene(keys)
-    [(task,)] = keys.rows("SELECT task_id::text FROM hub.session WHERE id = %s", session)
-    found: list[Any] = []
-
-    def decide() -> None:
-        with keys.hub.pool.connection() as connection:
-            found.append(
-                review_child.decide(
-                    connection,
-                    task_id=UUID(task),
-                    owner=UUID(writer),
-                    held=None,
-                    profile=review_child.PROFILE,
-                    model=ASTRA,
-                    features=keys.hub.config.features,
-                    org=UUID(private),
-                    now=keys.hub.clock(),
-                )
-            )
-
-    def picker(organization: str) -> bool:
-        return _program_offered(keys, organization)
-
-    figures = {
-        "GET /v1/orgs/{org}/models (200 further records, no primary one)": _slowest(lambda: found.append(picker(org))),
-        "review_child.decide (private organization, withheld)": _slowest(decide),
-        "GET /v1/orgs/{org}/models (private organization, withheld)": _slowest(lambda: found.append(picker(private))),
-    }
-    assert found[:TRIES] == [True] * TRIES
-    assert all(isinstance(item, Fallback) for item in found[TRIES : 2 * TRIES])
-    assert found[2 * TRIES :] == [False] * TRIES
-    # no release of the first program and 180 records: exactly the bound
-    with migrated_db.admin() as admin:
-        admin.execute("DELETE FROM hub.subscription_use WHERE orgs ? %s", (org,))
-        admin.execute(
-            "DELETE FROM hub.credential WHERE id IN (SELECT id FROM hub.credential WHERE owner_id = %s"
-            " AND kind = 'openai_subscription' AND id <> %s LIMIT %s)",
-            (org, alone, RECORDS - ADMIN_PRIVATE_LIMIT),
-        )
-    with keys.hub.pool.connection() as connection:
-        served = {private: shared.admin_orgs(connection, private, writer, on=True, devices=False)}
-        assert shared.candidates_of(connection, served) == {private: ADMIN_PRIVATE_LIMIT}
-    found.clear()
-    figures["review_child.decide (private organization, 180 candidates)"] = _slowest(decide)
-    figures["GET /v1/orgs/{org}/models (private organization, 180 candidates)"] = _slowest(
-        lambda: found.append(picker(private))
-    )
-    assert [getattr(item, "needs", None) for item in found[:TRIES]] == [PROGRAM_RECORDS] * TRIES
-    assert found[TRIES:] == [True] * TRIES
-    _report(figures)
-
-
-def test_the_question_whether_a_device_opens_further_records_answers_within_100_ms(
-    keys: Keys, assigned_devices: None, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """`shared.TAKES_FURTHER` over 60,000 assignments of the organization, while no device announced the feature - every
-    deployment before the runner's part, where the statement finds nothing to stop at - and once every one did; and the
-    calls that ask it for an organization with 200 further records no device opens."""
-    _accepted(monkeypatch, accepted=True)
-    desk = _desk(keys)
-    _pooled(keys)
-    _obeying(keys, CAPACITY_MOVE, RUNTIME)
-    task, session = desk.started()
-    desk.walk(session, "vm_assigning", "prompt_delivering", "working")
-    keys.bill.scene.sessions[session] = (task, desk.wg)
-    _other_device(keys, MODEL_ACCESS_ORDER)
-    asked: list[bool] = []
-    named: list[dict[str, dict[str, str]]] = []
-    ops, review = keys.bill.meter.ops, {"child_model": ASTRA, "child_profile": "review"}
-
-    def ask() -> None:
-        with keys.hub.pool.connection() as connection:
-            asked.append(shared.takes_further(connection, desk.org))
-
-    def register() -> None:
-        response = ops.register({**ops.request(session, "subagent.request"), **review})
-        assert response.status_code == 200, response.text
-
-    def unstartable() -> None:
-        with keys.hub.pool.connection() as connection:
-            named.append(review2_fallback.of_tasks_and_models(connection, [task])[1])
-
-    def read(path: str) -> None:
-        response = keys.bill.scene.reader.browser.get(path)
-        assert response.status_code == 200, response.text
-
-    figures = {
-        "takes_further (60,000 assignments, no device)": _slowest(ask),
-        "POST /v1/device/operations subagent.request (no device opens the records)": _slowest(register),
-        # the read of `GET /v1/device/state` for the tasks of its device; the route itself is measured below
-        "review2_fallback.of_tasks_and_models (no device opens the records)": _slowest(unstartable),
-        "GET /v1/orgs/{org}/models (no device opens the records)": _slowest(
-            lambda: read(f"/v1/orgs/{desk.org}/models")
-        ),
-        "GET /v1/me/subscriptions (no device opens the records)": _slowest(lambda: read("/v1/me/subscriptions")),
-        "GET /v1/me/subscriptions/summary (no device opens the records)": _slowest(
-            lambda: read("/v1/me/subscriptions/summary")
-        ),
-    }
-    assert asked == [False] * TRIES
-    assert [set(item) for item in named] == [{task}] * TRIES
-    assert keys.rows("SELECT DISTINCT reason FROM hub.review2_fallback WHERE task_id = %s", task) == [("credential",)]
-    with migrated_db.admin() as admin:
-        admin.execute("UPDATE hub.device SET features = array_append(features, %s)", (PROGRAM_RECORDS,))
-    quiet(migrated_db, "hub.device")
-    asked.clear()
-    figures["takes_further (60,000 assignments, every device)"] = _slowest(ask)
-    assert asked == [True] * TRIES
-    _report(figures)
-
-
-def test_the_requests_of_a_review_2_over_201_program_records_answer_within_100_ms(
-    keys: Keys, free: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
-    """`subagent.request` of the reviewer - on the one free record, and falling back once that is used up as well -, the
-    device state of the reviewer's device, the model picker and "My subscriptions" of a member. The hub's own figures of
-    the first two and of their statements (ADR-1191 section 2) are printed and held to the bound as well."""
-    caplog.set_level(logging.INFO, logger=timing.LOGGER)
-    monkeypatch.setattr(acceptance, "accepted", lambda program: program == "codex-app-server")
-    monkeypatch.setattr(policy, "gates_take_decision", lambda: True)  # every gate-work device takes it (ADR-1932)
-    desk = _desk(keys)
-    _pooled(keys)
-    _obeying(keys, CAPACITY_MOVE, RUNTIME, PROGRAM_RECORDS)
-    task, session = desk.started()
-    desk.walk(session, "vm_assigning", "prompt_delivering", "working")
-    keys.bill.scene.sessions[session] = (task, desk.wg)
-    _other_device(keys, MODEL_ACCESS_ORDER, PROGRAM_RECORDS)
-    ops = keys.bill.meter.ops
-    review = {"child_model": "gpt-6.3-astra", "child_profile": "review"}
-
-    def register() -> None:
-        response = ops.register({**ops.request(session, "subagent.request"), **review})
-        assert response.status_code == 200, response.text
-
-    def read(path: str) -> Any:
-        response = keys.bill.scene.reader.browser.get(path)
-        assert response.status_code == 200, response.text
-        return response.json()
-
-    caplog.clear()
-    statements = timing.Timings()
-    monkeypatch.setattr(timing, "TIMINGS", statements)
-    figures = {"POST /v1/device/operations subagent.request (201 records)": _slowest(register)}
-    children = keys.rows(
-        "SELECT a.key FROM hub.session s JOIN hub.session_access a ON a.session_id = s.id"
-        " WHERE s.parent_session_id = %s",
-        session,
-    )
-    assert children == [(free,)] * TRIES
-    figures["GET /v1/device/state (201 records)"] = _slowest(lambda: keys.bill.meter.state(keys.issuer))
-    figures["GET /v1/orgs/{org}/models (201 records)"] = _slowest(lambda: read(f"/v1/orgs/{desk.org}/models"))
-    listed: list[Any] = []
-    figures["GET /v1/me/subscriptions (201 records)"] = _slowest(lambda: listed.append(read("/v1/me/subscriptions")))
-    records = keys.rows(
-        "SELECT id::text FROM hub.credential WHERE owner_id = %s AND kind = 'openai_subscription'", desk.org
-    )
-    assert all(record in str(listed[-1]) for (record,) in records)
-    figures["GET /v1/me/subscriptions/summary (201 records)"] = _slowest(lambda: read("/v1/me/subscriptions/summary"))
-    # now every record is used up, and so is the owner's own subscription, which the walk would take next
-    keys.execute("UPDATE hub.access_limit SET ended_at = NULL WHERE access_key = %s", free)
-    _own_used_up(keys)
-    figures["POST /v1/device/operations subagent.request (201 records, fallback)"] = _slowest(register)
-    assert keys.rows("SELECT DISTINCT reason FROM hub.review2_fallback WHERE task_id = %s", task) == [("quota",)]
-    hub = _at_hub(caplog)
-    for route, calls in hub.items():
-        print(f"\nE-87 hub {route}: every call (ms, statements, db ms) {calls}")
-    owned = [item for item in statements.snapshot().statements if "/v1/" in item.owner]
-    for item in sorted(owned, key=lambda found: -found.largest)[:6]:
-        print(f"\nE-87 statement {item.largest * 1000:.1f} ms x{item.count} {item.owner}: {item.shape.text[:150]}")
-    _report(figures)
-    assert {route: len(calls) for route, calls in hub.items()} == {
-        "POST /v1/device/operations": 2 * TRIES,
-        "GET /v1/device/state": TRIES,
-    }
-    assert all(call[0] < BOUND * 1000 for calls in hub.values() for call in calls), hub
-    assert owned
-    assert all(item.largest < BOUND for item in owned)
