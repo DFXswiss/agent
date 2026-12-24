@@ -1186,6 +1186,10 @@
       "group": "read"
     },
     {
+      "action": "read.device.core_local_ci",
+      "group": "read"
+    },
+    {
       "action": "read.device.core_repos",
       "group": "read"
     },

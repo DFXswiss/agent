@@ -1,0 +1,29 @@
+{
+  "records": [
+    {
+      "id": "01a2a390-0000-7000-8000-000000000011",
+      "number": 2350,
+      "kind": "closing",
+      "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "session_id": null,
+      "task_id": "01a2a382-0272-7935-b4af-bdffe24cbff2",
+      "at": "2026-12-23T21:00:00.000Z",
+      "review": null,
+      "codes": ["finished", "review2_carried"],
+      "login": null
+    },
+    {
+      "id": "01a2a390-0000-7000-8000-000000000012",
+      "number": 2350,
+      "kind": "notice",
+      "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "session_id": "01a2a384-7973-7b41-b015-8f38fc1fe329",
+      "task_id": "01a2a382-0272-7935-b4af-bdffe24cbff2",
+      "at": "2026-12-23T20:30:00.000Z",
+      "review": null,
+      "codes": ["waits_for"],
+      "login": "owner-login"
+    }
+  ],
+  "next": null
+}

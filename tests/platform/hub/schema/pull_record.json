@@ -16,22 +16,53 @@
     ["blockers", "smallint"],
     ["todos", "smallint"],
     ["hints", "smallint"],
+    ["base_sha", "text"],
+    ["ran_at", "timestamp with time zone"],
+    ["runner_version", "integer"],
+    ["ci_private", "boolean"],
+    ["ci_omitted", "text"],
+    ["ci_jobs", "ARRAY"],
+    ["ci_outcomes", "ARRAY"],
+    ["ci_exits", "ARRAY"],
+    ["ci_durations_ms", "ARRAY"],
+    ["ci_timeouts_ms", "ARRAY"],
+    ["ci_digests", "ARRAY"],
+    ["codes", "ARRAY"],
+    ["login", "text"],
+    ["release_type", "text"],
+    ["release_outcome", "text"],
+    ["release_findings", "smallint"],
+    ["release_base", "text"],
+    ["visual_base_sha", "text"],
+    ["visual_result", "text"],
+    ["visual_defects", "smallint"],
+    ["visual_files", "smallint"],
+    ["visual_digest", "text"],
     ["pull_id", "uuid"]
   ],
   "unique": [
     "repo_id, number, head_sha, run",
+    "repo_id, number, head_sha, ran_at, session_id",
+    "repo_id, number, head_sha",
+    "repo_id, number, head_sha, release_type",
     "pull_id, head_sha, run"
   ],
   "indexes": [
     "(repo_id, number, head_sha, run) WHERE (kind = 'review'::text)",
+    "(repo_id, number, head_sha) WHERE ((kind = 'closing'::text) AND (codes IS NOT NULL))",
     "(repo_id, number, head_sha, kind, at, id)",
     "(repo_id, number, at, id)",
+    "(repo_id, number, head_sha, ran_at, session_id) WHERE (kind = 'local_ci'::text)",
+    "(repo_id, number, head_sha, release_type) WHERE (kind = 'release'::text)",
     "(pull_id, head_sha, run) WHERE (kind = 'review'::text)",
     "(pull_id, head_sha, kind, at, id) WHERE (pull_id IS NOT NULL)",
     "(pull_id, at, id) WHERE (pull_id IS NOT NULL)"
   ],
   "closed": [
-    ["kind", ["review", "local_ci", "visual_review", "release", "closing", "notice"]]
+    ["kind", ["review", "local_ci", "visual_review", "release", "closing", "notice"]],
+    ["release_type", ["release_review", "security_review"]],
+    ["release_outcome", ["pass", "fail"]],
+    ["visual_result", ["approved", "rejected"]]
   ],
   "plaintext_allowed": [
     "repo_id"
@@ -55,6 +86,28 @@
     "blockers": null,
     "todos": null,
     "hints": null,
+    "base_sha": null,
+    "ran_at": null,
+    "runner_version": null,
+    "ci_private": null,
+    "ci_omitted": null,
+    "ci_jobs": null,
+    "ci_outcomes": null,
+    "ci_exits": null,
+    "ci_durations_ms": null,
+    "ci_timeouts_ms": null,
+    "ci_digests": null,
+    "codes": null,
+    "login": null,
+    "release_type": null,
+    "release_outcome": null,
+    "release_findings": null,
+    "release_base": null,
+    "visual_base_sha": null,
+    "visual_result": null,
+    "visual_defects": null,
+    "visual_files": null,
+    "visual_digest": null,
     "pull_id": null
   },
   "notes": {
@@ -62,8 +115,25 @@
       "one record of the platform about a core pull request at one head, its clear half: the facts of a review (run,",
       "complete passes, the model number of each lane, the counts per class) only on a review record; the sealed half is",
       "an event of the workgroup whose reference is the row's ID (docs/platform/pull-request-records.md, migration",
-      "20261223134000_pull_records); a record of a pull request outside the core repositories names its row of",
+      "20261223134000_pull_records)",
+      "the facts of a local CI record (base, time of the run, the device's runner version, private, the reason of an",
+      "omission and per job its ID, result, exit code, duration, limit and the digest of its definition) only on a",
+      "`local_ci` record (migration",
+      "20261223200500_pull_record_local_ci); the codes of a closing or notice record and the login of a person-wait",
+      "(migration 20261223201000_pull_record_codes, \"Closing and notice records\")",
+      "the facts of a release record (type, outcome, count of findings, base branch) only on a release record (migration",
+      "20261223201500_pull_record_release); the clear facts of a visual review (the reviewed head, approved or rejected,",
+      "its defects, the number and digest of its baselines) only on a visual_review record (20261223202000_pull_record_visual);",
+      "a record of a pull request outside the core repositories names its row of",
       "`hub.pull_record_pull` (`pull_id`) instead of a repository (migration 20261223213000_pull_record_pull)"
+    ],
+    "unique": [
+      "one closing record with codes per pull request and head (pull_record_closing_once, the hub's duplicate rule)",
+      "pull_record_local_ci names `ran_at` before the session, so it also reads a head's local CI records newest first"
+    ],
+    "closed": [
+      "a CHECK that ties facts to the kind names only the kind's values: the closed columns of a release and a visual",
+      "record are tied to a count instead (pull_record_release_pair, pull_record_visual_pair), so each list is exact"
     ],
     "plaintext_allowed": [
       "the row ID of a listed core repository (`hub.core_repo`), as every table of ADR-1137"

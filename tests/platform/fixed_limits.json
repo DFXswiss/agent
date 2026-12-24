@@ -1580,7 +1580,8 @@
    "MAX_POINTERS": "answer",
    "VAULT_ITEMS_MAX": "answer",
    "MAX_INPUTS": "external",
-   "MAX_INPUT_LENGTH": "size"
+   "MAX_INPUT_LENGTH": "size",
+   "_VISUAL_PATH_MAX": "size"
   },
   "src/agent_runner/operations/contract.py": {
    "MAX_POINTERS": "answer"
@@ -2526,7 +2527,8 @@
    "MAX_ATTEMPTS": "retry"
   },
   "src/agent_hub/operations/review_records.py": {
-   "MAX_GIVEN_FINDINGS": "answer"
+   "MAX_GIVEN_FINDINGS": "answer",
+   "MAX_GIVEN_COUNT": "answer"
   },
   "src/agent_hub/automerge/hubfacts.py": {
    "MAX_AGE_S": "time",
@@ -2754,12 +2756,35 @@
    "READ_PENDING_MAX": "answer",
    "WORKGROUPS_MAX": "answer"
   },
+  "src/agent_hub/records/device_local_ci.py": {
+   "MAX_RUNS": "answer"
+  },
+  "src/agent_runner/operations/notice_record.py": {
+   "TEXT_MAX": "size"
+  },
   "src/agent_hub/records/lists.py": {
+   "MAX_CODES": "answer",
    "MAX_FINDINGS": "answer",
+   "MAX_JOB_MS": "integer",
+   "MAX_JOBS": "answer",
    "MAX_LANES": "answer",
    "MAX_OPEN_TODOS": "open",
    "MAX_ORDER_TODOS": "answer",
-   "MAX_PASSES": "integer"
+   "MAX_PASSES": "integer",
+   "MAX_RELEASE_FINDINGS": "answer",
+   "MAX_VISUAL_DEFECTS": "answer",
+   "MAX_VISUAL_FILES": "answer",
+   "MAX_VISUAL_PER_HEAD": "page"
+  },
+  "src/agent_hub/records/store.py": {
+   "EXIT_MAX": "integer"
+  },
+  "src/agent_runner/operations/local_ci_record.py": {
+   "MAX_JOBS": "answer",
+   "MILLIS_MAX": "integer"
+  },
+  "src/agent_runner/github/a38_local_ci.py": {
+   "MAX_RUNS": "answer"
   },
   "src/agent_hub/crypto/subaddress.py": {
    "EMAIL_MAX": "size",
@@ -3175,6 +3200,7 @@
    "/oneOf/0/properties/mac_booking/properties/duration_minutes/maximum": "setting",
    "/oneOf/0/properties/dispatch_pull/properties/tags/maxItems": "answer",
    "/oneOf/0/properties/merge_target/properties/number/maximum": "integer",
+   "/oneOf/0/properties/notice_record/properties/number/maximum": "integer",
    "/oneOf/0/properties/ready_target/oneOf/0/properties/actor/properties/id/maximum": "integer",
    "/oneOf/0/properties/ready_target/oneOf/0/properties/number/maximum": "integer",
    "/oneOf/0/properties/ready_target/oneOf/0/properties/outside/properties/draft_events/oneOf/1/items/properties/actor_id/maximum": "integer",
@@ -3183,7 +3209,19 @@
    "/oneOf/0/properties/review_record/properties/models/maxItems": "answer",
    "/oneOf/0/properties/review_record/properties/number/maximum": "integer",
    "/oneOf/0/properties/review_record/properties/passes/maximum": "integer",
+   "/oneOf/0/properties/release_record/properties/findings/maximum": "answer",
+   "/oneOf/0/properties/release_record/properties/number/maximum": "integer",
    "/oneOf/0/properties/task_todo/properties/after/maximum": "integer",
+   "/oneOf/0/properties/local_ci_record/oneOf/0/properties/number/maximum": "integer",
+   "/oneOf/0/properties/local_ci_record/oneOf/0/properties/jobs/maxItems": "answer",
+   "/oneOf/0/properties/local_ci_record/oneOf/0/properties/jobs/items/properties/exit_code/maximum": "integer",
+   "/oneOf/0/properties/local_ci_record/oneOf/0/properties/jobs/items/properties/duration_ms/maximum": "integer",
+   "/oneOf/0/properties/local_ci_record/oneOf/0/properties/jobs/items/properties/timeout_ms/maximum": "integer",
+   "/oneOf/0/properties/local_ci_record/oneOf/1/properties/number/maximum": "integer",
+   "/oneOf/0/properties/visual_comment/properties/number/maximum": "integer",
+   "/oneOf/0/properties/visual_record/properties/defects/maximum": "answer",
+   "/oneOf/0/properties/visual_record/properties/files/maximum": "answer",
+   "/oneOf/0/properties/visual_record/properties/number/maximum": "integer",
    "/$defs/review_once_count/properties/defects/anyOf/0/maximum": "integer",
    "/$defs/review_once_count/properties/merge_blockers/anyOf/0/maximum": "integer",
    "/$defs/review_once_count/properties/posted/anyOf/0/maxItems": "answer",
@@ -3595,9 +3633,16 @@
   },
   "contracts/api/objects.json": {
    "/$defs/pull_finding/properties/position/maximum": "integer",
+   "/$defs/pull_record/properties/codes/anyOf/0/maxItems": "answer",
    "/$defs/pull_record/properties/number/maximum": "integer",
    "/$defs/pull_record/properties/review/anyOf/0/properties/models/maxItems": "answer",
    "/$defs/pull_record/properties/review/anyOf/0/properties/passes/maximum": "integer",
+   "/$defs/pull_record/properties/local_ci/anyOf/0/properties/runner_version/anyOf/0/maximum": "integer",
+   "/$defs/pull_record/properties/local_ci/anyOf/0/properties/jobs/maxItems": "answer",
+   "/$defs/pull_record/properties/local_ci/anyOf/0/properties/jobs/items/properties/exit_code/maximum": "integer",
+   "/$defs/pull_record/properties/local_ci/anyOf/0/properties/jobs/items/properties/duration_ms/maximum": "integer",
+   "/$defs/pull_record/properties/local_ci/anyOf/0/properties/jobs/items/properties/timeout_ms/maximum": "integer",
+   "/$defs/pull_record/properties/release/anyOf/0/properties/findings/maximum": "answer",
    "/$defs/pull_record_pull/properties/number/maximum": "integer",
    "/$defs/attestation_credential/properties/transports/maxItems": "answer",
    "/$defs/audit_agent/properties/number/maximum": "integer",
@@ -3678,6 +3723,7 @@
    "/$defs/operator_subscription/properties/free_percent/anyOf/0/maximum": "integer",
    "/$defs/own_subscription_address/properties/due/maxItems": "answer",
    "/$defs/own_subscription_address/properties/sealed/maxItems": "answer",
+   "/$defs/own_subscription_address/properties/version/maximum": "integer",
    "/$defs/platform_epoch/maximum": "integer",
    "/$defs/pr_involvement_answer/properties/involved/maxItems": "answer",
    "/$defs/pr_involvement_answer/properties/tasks/maxItems": "answer",
@@ -3773,7 +3819,9 @@
    "/$defs/workflow_summary/properties/live_transitions/maximum": "open",
    "/$defs/workflow_summary/properties/version/maximum": "integer",
    "/$defs/workflow_transition/properties/conditions/maxItems": "open",
-   "/$defs/pr_link_aliases/maxItems": "answer"
+   "/$defs/pr_link_aliases/maxItems": "answer",
+   "/$defs/pull_record/properties/visual/anyOf/0/properties/defects/maximum": "answer",
+   "/$defs/pull_record/properties/visual/anyOf/0/properties/files/maximum": "answer"
   },
   "contracts/api/operation-get.response.json": {
    "/properties/transitions/maxItems": "answer"
@@ -4542,6 +4590,7 @@
    "/$defs/review_record/properties/findings/maxItems": "answer",
    "/$defs/review_record/properties/models/maxItems": "answer",
    "/$defs/review_record/properties/passes/maximum": "integer",
+   "/$defs/release_record/properties/findings/maximum": "answer",
    "/$defs/test_run_lifetime/properties/limit_seconds/maximum": "time",
    "/$defs/params_github_workflow_dispatch/properties/inputs/maxProperties": "external",
    "/$defs/result_milestone_list/properties/milestones/items/properties/reasons/maxItems": "answer",
@@ -4708,7 +4757,9 @@
    "/$defs/result_task_todo_list/properties/open_todos/maximum": "open",
    "/$defs/result_task_todo_list/properties/todos/maxItems": "page",
    "/$defs/task_todo/properties/finding_position/anyOf/0/maximum": "integer",
-   "/$defs/task_todo/properties/position/maximum": "integer"
+   "/$defs/task_todo/properties/position/maximum": "integer",
+   "/$defs/visual_review/properties/defects/maximum": "answer",
+   "/$defs/visual_review/properties/files/maxItems": "answer"
   },
   "contracts/outbox/objects.json": {
    "/$defs/body_access_observation/oneOf/1/properties/retry_after/maximum": "time",
@@ -5578,6 +5629,14 @@
   "contracts/api/platform-decision.response.json": {
    "/properties/value/anyOf/1/maximum": "integer"
   },
+  "contracts/api/device-core-local-ci.response.json": {
+   "/$defs/records/properties/local_ci/maxItems": "answer",
+   "/$defs/pull/properties/number/maximum": "integer",
+   "/$defs/run/properties/jobs/maxItems": "answer",
+   "/$defs/run/properties/jobs/items/properties/exit_code/maximum": "integer",
+   "/$defs/run/properties/jobs/items/properties/duration_ms/maximum": "integer",
+   "/$defs/run/properties/jobs/items/properties/timeout_ms/maximum": "integer"
+  },
   "contracts/api/device-core-pull.response.json": {
    "/$defs/facts/properties/number/maximum": "integer",
    "/$defs/pull/properties/number/maximum": "integer"
@@ -5607,7 +5666,8 @@
    "/properties/workgroups/maxItems": "answer"
   },
   "contracts/api/subscription-addresses.request.json": {
-   "/properties/addresses/maxItems": "answer"
+   "/properties/addresses/maxItems": "answer",
+   "/properties/version/maximum": "integer"
   },
   "contracts/api/subscription-addresses.response.json": {
    "/properties/written/maximum": "answer"

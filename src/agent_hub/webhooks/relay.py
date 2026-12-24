@@ -58,6 +58,7 @@ from agent_hub import github_echo
 from agent_hub.db.pool import transaction
 from agent_hub.features import GITHUB_WRITE_ECHO, PULL_PAGE_LINK
 from agent_hub.pulls import handoff, page_link
+from agent_hub.records import contained
 from agent_hub.stream.publish import hint
 from agent_hub.webhooks import deliveries, store
 
@@ -124,11 +125,11 @@ def _payload(body: bytes) -> dict[str, Any] | None:
 
 
 def _hand_on(
-    connection: Any, stored: store.Stored, now: datetime
+    connection: Any, stored: store.Stored, now: datetime, *, count_contained: bool = False
 ) -> tuple[bool, list[handoff.Read], github_echo.Arrival | None]:
     """Feed and hand-off of one stored delivery (module docstring), in the caller's savepoint; with the delivery's
     arrival for the echo of the hub's own writes while its switch is on (ADR-2032 S1b), whether it reached the feed or
-    not."""
+    not. `count_contained`: the switch `task_todos` (`handoff.write_pull`)."""
     if stored.event not in deliveries.EVENTS:
         return False, [], None
     payload = _payload(stored.body)
@@ -143,7 +144,8 @@ def _hand_on(
         store.count(connection, store.HANDOFF_SKIPPED, store.APP_HOOK, now)
         return True, [], arrival
     _note(stored, payload, now)
-    return True, handoff.hand_off_safely(connection, stored.event, payload, seq, now), arrival
+    reads = handoff.hand_off_safely(connection, stored.event, payload, seq, now, count_contained=count_contained)
+    return True, reads, arrival
 
 
 def _page_switch(context: Any) -> None:
@@ -180,16 +182,16 @@ class Idle:
     position: int
 
 
-def relay_one(connection: Any, now: datetime) -> Step | Idle:
+def relay_one(connection: Any, now: datetime, *, count_contained: bool = False) -> Step | Idle:
     """Hand on the next stored delivery in the caller's transaction; `Idle` with the position when none waits, `BUSY`
-    when another relay runs."""
+    when another relay runs. `count_contained`: the switch `task_todos` (`_hand_on`)."""
     if not store.relay_lock(connection):
         return BUSY
     position, stored = store.next_step(connection)
     if stored is None:
         return Idle(position)
     try:
-        fed, reads, arrival = _hand_on(connection, stored, now)
+        fed, reads, arrival = _hand_on(connection, stored, now, count_contained=count_contained)
         store.advance(connection, stored.seq, now)
     except Exception as exc:  # the step rolls back whole: the position stays, the next pass hands it on again
         LOG.warning("webhooks.relay seq=%d event=%s failed (%s)", stored.seq, stored.event, type(exc).__name__)
@@ -216,11 +218,12 @@ def drain(context: Any, limit: int = PASS_LIMIT, clock: Callable[[], datetime] |
     now_of = clock or context.clock
     _echo("switch", lambda: github_echo.ECHO.switch(context.config.features.enabled(GITHUB_WRITE_ECHO)))
     _page_switch(context)
+    counted = contained.on(getattr(getattr(context, "config", None), "features", None))  # none: off, as `_page_switch`
     relayed = unhinted = 0
     position: int | None = None
     while relayed < limit:
         with transaction(context.pool) as connection:
-            step = relay_one(connection, now_of())
+            step = relay_one(connection, now_of(), count_contained=counted)
         if isinstance(step, Idle):
             position = step.position
             break

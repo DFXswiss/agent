@@ -28,7 +28,10 @@ Writes
   request's row is held before the record is written, a second record of the pull request waits and then reads the
   first. Lock order as every writer of `hub.task` and `hub.core_pull`: the task's
   row, then the pull request's row. The row of `hub.core_review` with the record as its source and the review columns
-  of `hub.core_pull` are written by `decide_review` while the switch `records_decide` is on.
+  of `hub.core_pull` are written by `decide_review` while the switch `records_decide` is on. A local CI record carries
+  the facts of its run (`CiFacts`, migration `20261223200500_pull_record_local_ci`) in the columns of its row and has
+  no findings; a second one of the same session and run at the head (`ran_at`) is `conflict` with the reason
+  `local_ci_recorded` (`INSERT_LOCAL_CI`, `pull_record_local_ci`), and it changes no count of the pull request.
 - `decide_review` (switch `records_decide`, docs/platform/pull-request-records.md, "What follows a record instead of a
   comment"): the review record `insert_record` just stored decides, in the caller's transaction right after that call,
   which holds the pull request's row already - only in a repository whose Ready, CI and merge the hub decides, a
@@ -48,6 +51,10 @@ Writes
   (`agent_hub.automerge.hubfacts.fresh`); until then the decision names the missing facts (fail closed). A fixed
   number of statements, each by a key or one index range; no GitHub call and no stored decision in the caller's
   transaction. The caller sends the frame `pulls` after its commit when the answer says `changed`.
+- `insert_visual` (migration `20261223202000_pull_record_visual`): a record of the kind `visual_review` with its clear
+  facts (`Visual`, `check_visual`) on the one insert path (`insert_record` with `NewRecord.visual`) in one transaction
+  of at most four statements - the organization of the giver's task, the pull request's row held to the end, the record,
+  the pull request's `changed_at` by its key. Any number of them stand at a head; no count changes.
 - `add_todo`, `finish_todo`, `drop_todo`, `reopen_todo`: a to-do of a task of an organization, both named by the
   caller and read by key (`not_found` for another), and the task's count, in one transaction, the task's row before
   the to-do's: `add_todo` four statements (the task's organization, its count, its next position, the to-do),
@@ -64,17 +71,31 @@ Writes
   its text's event (`text_event_id`) and the creation's signing author as `created_by`; an ID that exists already is
   `conflict` (reason `todo_exists`). `order_todos` reads them back by position with their text's event for a
   repetition of the creation (one range of `task_todo_item_position`).
+- The count of a release pull request (switch `task_todos`, `agent_hub.records.contained`): every write that changes a
+  task's count of open to-dos - `insert_record` when its findings open or reopen to-dos, `add_todo`, `finish_todo`,
+  `drop_todo` and `reopen_todo` - queues the repositories the task has a link in as its last statement
+  (`contained.TASK`), after the task's row and the pull request's row, when its caller passes `count_contained` (the
+  switch on); without it, not one statement more. `add_order_todos` queues nothing: it writes the to-dos of a task
+  that its caller's transaction creates, and no link names that task yet (a row of `hub.core_pull_task` names a task
+  that exists: `agent_hub.pulls.tasks.link_operation`, `link_title`), so `contained.TASK` would find no repository.
+  The task's later link of a merged pull request queues its repository - a device's link at the end of
+  `agent_hub.contexts.involvement.register` (`contexts/involvement.py:274`), a title link at the end of the pull
+  request's writer (`pulls/store.py:788`, `pulls/handoff.py:488`) - and a linked pull request that merges later
+  reaches the count through its new stage row (`glance/check.py:292`).
 
 Reads (`PAGE` rows a page, keyset pagination)
 - `record` by its ID; `records_of_pull` newest first; `head_records` the review record of each run and the newest
   record of every other kind at a head (one statement, each row the first of a range of `pull_record_head`);
   `findings` of a record (at most `MAX_FINDINGS`); `todos_of_task` by position; `todos_of_pull` the to-dos a pull
-  request left, newest first; `todo` one to-do by its ID; `open_todos` the kept count of a task (its primary key, no
-  read counts rows); `pull_of` a pull request of a listed core repository by `owner/name` and number, with its head
-  and counts (two rows by key). Every read names the organization and answers only its rows. The ranges' indexes do
-  not name the organization, so every read of a range first reads the organization of the row that owns the range by
-  its key (the repository for the ranges of a pull request, the task for its to-dos, the record for its findings) and
-  reads no range for another organization: two statements, an empty answer in one.
+  request left, newest first; `todo` one to-do by its ID (every to-do with its `text_event_id`, a column of its row,
+  `TODO_COLUMNS`); `open_todos` the kept count of a task (its primary key, no read counts rows); `pull_of` a pull
+  request of a listed core repository by `owner/name` and number, with its head and counts (two rows by key). Every
+  read names the organization and answers only its rows. The ranges' indexes do not name the organization, so every
+  read of a range first reads the organization of the row that owns the range by its key (the repository for the
+  ranges of a pull request, the task for its to-dos, the record for its findings) and reads no range for another
+  organization: two statements, an empty answer in one.
+- `visual_of_heads`: the newest visual review records of the current heads of the pull requests the hub's facts build
+  names, in one statement (`VISUAL_OF_HEADS`); the build names only the reader's own repositories.
 
 Review records (switch `pull_records`; while `records_decide` is off the review comment decides)
 - `review_recorded`: the review record of a run at a head, one probe of `pull_record_review`.
@@ -82,6 +103,9 @@ Review records (switch `pull_records`; while `records_decide` is off the review 
   activation": one hard switch, no comparison phase). The columns `core_pull.record_agreed` and `record_differed` of
   migration `20261223190000_pull_record_agreement` are retired: no code writes or reads them, and they keep their
   values.
+- `release_recorded`: whether a release record of a type exists at a head, one probe of `pull_record_release` (the
+  release record of `agent_hub.operations.release_records`; `insert_record` stores it with `INSERT_RELEASE`, `conflict`
+  with the reason `release_recorded` for a second one of the type and head).
 
 Pull requests outside the core repositories (switch `pull_records_all_repositories`, migration
 `20261223213000_pull_record_pull`)
@@ -105,16 +129,32 @@ from uuid import UUID
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
-from agent_hub.records import lists
+from agent_hub.records import contained, lists
 
 MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}")
 """A model number of a lane, as `hub.core_review.model`."""
 SHA_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+BASE_BYTES = 255
+"""The bytes of `hub.pull_record.release_base` at most, as `hub.core_pull.base`."""
+DIGEST_RE = re.compile(r"[0-9a-f]{64}")
+"""The digest of the changed baselines of a visual review record (`agent_cli.a38_visual.files_digest`)."""
 
-RECORD_COLUMNS: LiteralString = (
+JOB_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
+"""The ID of a job of a local CI record, as the report's machine block names it (`agent_cli.local_ci.ID_RE`)."""
+EXIT_MIN, EXIT_MAX = -(2**31), 2**31 - 1
+"""The exit code of a job: an `integer` of the database."""
+
+VISUAL_COLUMNS: LiteralString = "visual_base_sha, visual_result, visual_defects, visual_files, visual_digest"
+"""The clear facts of a visual review record (migration `20261223202000_pull_record_visual`), NULL on every other
+kind; part of `INSERT_COLUMNS`."""
+INSERT_COLUMNS: LiteralString = (
     "id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id, at, run, passes, models, blockers, todos,"
-    " hints"
+    " hints, base_sha, ran_at, runner_version, ci_private, ci_omitted, ci_jobs, ci_outcomes, ci_exits, ci_durations_ms,"
+    " ci_timeouts_ms, ci_digests, release_type, release_outcome, release_findings, release_base, " + VISUAL_COLUMNS
 )
+"""The columns `insert_record` writes, every kind's facts in columns of its own (`_record` reads them by position); the
+codes and login of a closing or notice record are written by `agent_hub.records.hub_records` alone."""
+RECORD_COLUMNS: LiteralString = INSERT_COLUMNS + ", codes, login"
 READ_COLUMNS: LiteralString = RECORD_COLUMNS + ", pull_id"
 """The columns a read of a record answers: `RECORD_COLUMNS` and the row of `hub.pull_record_pull` a record of a pull
 request outside the core repositories names instead of a repository (migration `20261223213000_pull_record_pull`)."""
@@ -122,15 +162,63 @@ FINDING_COLUMNS: LiteralString = "record_id, position, class, harm, todo_id"
 TODO_COLUMNS: LiteralString = (
     "id, task_id, position, origin, record_id, record_position, repo_id, number, session_id, created_by, created_at,"
     " state, state_at, done_repo_id, done_number, done_head_sha, done_session_id, done_by, dropped_by, pull_id,"
-    " done_pull_id"
+    " done_pull_id, text_event_id"
 )
+"""The columns of a to-do's row that every read and write of it answers (`Todo`), `text_event_id` last: the event
+its creation stored as the text of a to-do of origin `order` (`add_order_todos`), null for every other origin."""
 
-INSERT_RECORD: LiteralString = (
-    "INSERT INTO hub.pull_record (" + RECORD_COLUMNS + ") VALUES (%(id)s, %(org)s, %(wg)s, %(repo)s, %(number)s,"
+_INSERT_RECORD: LiteralString = (
+    "INSERT INTO hub.pull_record (" + INSERT_COLUMNS + ") VALUES (%(id)s, %(org)s, %(wg)s, %(repo)s, %(number)s,"
     " %(kind)s, %(head)s, %(session)s, %(task)s, %(at)s, %(run)s, %(passes)s, %(models)s, %(blockers)s, %(todos)s,"
-    " %(hints)s) ON CONFLICT (repo_id, number, head_sha, run) WHERE kind = 'review' DO NOTHING RETURNING id"
+    " %(hints)s, %(base)s, %(ran_at)s, %(runner_version)s, %(private)s, %(omitted)s, %(jobs)s, %(outcomes)s,"
+    " %(exits)s, %(durations)s, %(timeouts)s, %(digests)s, %(release_type)s, %(release_outcome)s,"
+    " %(release_findings)s, %(release_base)s, %(visual_base)s, %(visual_result)s, %(visual_defects)s, %(visual_files)s,"
+    " %(visual_digest)s)"
+)
+INSERT_RECORD: LiteralString = (
+    _INSERT_RECORD + " ON CONFLICT (repo_id, number, head_sha, run) WHERE kind = 'review' DO NOTHING RETURNING id"
 )
 """The record; nothing for a second review record of the run and head (`pull_record_review`)."""
+INSERT_LOCAL_CI: LiteralString = (
+    _INSERT_RECORD + " ON CONFLICT (repo_id, number, head_sha, ran_at, session_id) WHERE kind = 'local_ci' DO NOTHING"
+    " RETURNING id"
+)
+"""A local CI record; nothing for a second record of the same session and run at the head (`pull_record_local_ci`)."""
+INSERT_RELEASE: LiteralString = (
+    _INSERT_RECORD + " ON CONFLICT (repo_id, number, head_sha, release_type) WHERE kind = 'release' DO NOTHING"
+    " RETURNING id"
+)
+"""A release record; nothing for a second release record of the type and head (`pull_record_release`, migration
+`20261223201500_pull_record_release`)."""
+INSERT_VISUAL: LiteralString = _INSERT_RECORD + " RETURNING id"
+"""A visual review record; any number of them stand at a head, the newest of a reviewed head decides (no conflict
+clause, so no duplicate rule)."""
+INSERTS: dict[str, tuple[LiteralString, str]] = {
+    "review": (INSERT_RECORD, "review_recorded"),
+    "local_ci": (INSERT_LOCAL_CI, "local_ci_recorded"),
+    "release": (INSERT_RELEASE, "release_recorded"),
+    "visual_review": (INSERT_VISUAL, "visual_recorded"),
+}
+"""The one insert path of `insert_record`: per kind its statement and the reason of a duplicate (`conflict`); every
+other kind takes the review's statement, whose conflict clause never applies to it."""
+VISUAL_CHANGED: LiteralString = (
+    "UPDATE hub.core_pull SET changed_at = %(at)s WHERE repo_id = %(repo)s AND number = %(number)s"
+    " AND (changed_at IS NULL OR changed_at < %(at)s)"
+)
+"""A visual review record moves the pull request's `changed_at`, as a review row does (trigger
+`core_review_changed`), so the kept facts of its head are built again with it (`agent_hub.automerge.hubfacts`,
+`_CHANGED`); key `core_pull_repo_id_number_key`, the row `LOCK_PULL` holds."""
+VISUAL_OF_HEADS: LiteralString = (
+    "SELECT k.repo_id, k.number, r.head_sha, r.visual_base_sha, r.visual_result, r.visual_defects, r.visual_files,"
+    " r.visual_digest, r.at, r.id FROM unnest(%(repos)s::uuid[], %(numbers)s::integer[]) AS k(repo_id, number)"
+    " JOIN hub.core_pull p ON p.repo_id = k.repo_id AND p.number = k.number"
+    " CROSS JOIN LATERAL (SELECT x.head_sha, " + VISUAL_COLUMNS + ", x.at, x.id FROM hub.pull_record x"
+    " WHERE x.repo_id = p.repo_id AND x.number = p.number AND x.head_sha = p.head_sha AND x.kind = 'visual_review'"
+    " ORDER BY x.at DESC, x.id DESC LIMIT %(per)s) r"
+)
+"""The newest `lists.MAX_VISUAL_PER_HEAD` visual review records of the current head of each pull request named (the
+facts build of `agent_hub.automerge.hubfacts.build_due`, at most `PER_PASS` pull requests): one probe of
+`core_pull_repo_id_number_key` and one range of `pull_record_head` each."""
 INSERT_OUTSIDE_RECORD: LiteralString = (
     "INSERT INTO hub.pull_record (id, org_id, wg_id, pull_id, number, kind, head_sha, session_id, task_id, at, run,"
     " passes, models, blockers, todos, hints) VALUES (%(id)s, %(org)s, %(wg)s, %(repo)s, %(number)s, %(kind)s,"
@@ -298,21 +386,28 @@ RECORDS_OF_OUTSIDE_BEFORE: LiteralString = (
 """A page of the records of a pull request outside the core repositories, newest first (`pull_record_outside_by_pull`,
 read backwards; `repo` is its row of `hub.pull_record_pull`)."""
 HEAD_RECORDS: LiteralString = (
-    "SELECT r.* FROM unnest(%(kinds)s::text[], %(runs)s::smallint[]) AS k(kind, run)"
+    "SELECT r.* FROM unnest(%(kinds)s::text[], %(runs)s::smallint[], %(types)s::text[]) AS k(kind, run, type)"
     " CROSS JOIN LATERAL (SELECT " + READ_COLUMNS + " FROM hub.pull_record p WHERE p.repo_id = %(repo)s"
     " AND p.number = %(number)s AND p.head_sha = %(head)s AND p.kind = k.kind AND (k.run = 0 OR p.run = k.run)"
-    " AND p.org_id = %(org)s ORDER BY p.at DESC, p.id DESC LIMIT 1) r"
+    " AND (k.type = '' OR p.release_type = k.type) AND p.org_id = %(org)s ORDER BY p.at DESC, p.id DESC LIMIT 1) r"
 )
-"""The review record of each run and the newest record of every other kind at a head: at most seven rows, each the
-first of a range of `pull_record_head` (a review range holds at most its two runs)."""
+"""The review record of each run, the release record of each type and the newest record of every other kind at a
+head: at most eight rows, each the first of a range of `pull_record_head` (a review range holds at most its two runs,
+a release range at most its two types)."""
+RELEASE_RECORDED: LiteralString = (
+    "SELECT 1 FROM hub.pull_record WHERE repo_id = %s AND number = %s AND head_sha = %s AND release_type = %s"
+    " AND kind = 'release'"
+)
+"""The release record of a type at a head, if any (`pull_record_release`, one probe): the check of a new release
+record (`agent_hub.operations.release_records`)."""
 HEAD_RECORDS_OUTSIDE: LiteralString = (
-    "SELECT r.* FROM unnest(%(kinds)s::text[], %(runs)s::smallint[]) AS k(kind, run)"
+    "SELECT r.* FROM unnest(%(kinds)s::text[], %(runs)s::smallint[], %(types)s::text[]) AS k(kind, run, type)"
     " CROSS JOIN LATERAL (SELECT " + READ_COLUMNS + " FROM hub.pull_record p WHERE p.pull_id = %(repo)s"
     " AND p.head_sha = %(head)s AND p.kind = k.kind AND (k.run = 0 OR p.run = k.run)"
-    " AND p.org_id = %(org)s ORDER BY p.at DESC, p.id DESC LIMIT 1) r"
+    " AND (k.type = '' OR p.release_type = k.type) AND p.org_id = %(org)s ORDER BY p.at DESC, p.id DESC LIMIT 1) r"
 )
-"""`HEAD_RECORDS` of a pull request outside the core repositories (`repo` is its row of `hub.pull_record_pull`): at
-most seven rows, each the first of a range of `pull_record_outside_head`."""
+"""`HEAD_RECORDS` of a pull request outside the core repositories (`repo` is its row of `hub.pull_record_pull`), with
+the same slots: at most eight rows, each the first of a range of `pull_record_outside_head`."""
 FINDINGS: LiteralString = (
     "SELECT " + FINDING_COLUMNS + " FROM hub.pull_finding WHERE record_id = %s AND org_id = %s ORDER BY position"
     " LIMIT %s"
@@ -388,11 +483,96 @@ class Finding:
 
 
 @dataclass(frozen=True)
+class CiJob:
+    """One job of a local CI record: its ID from the repository's job set, its result, its exit code, its duration and
+    its time limit in milliseconds, and the digest of the job's definition the run executed (SHA-256 in hex,
+    `agent_cli.local_ci_gate.job_digest`), the only trace of its name and command the hub keeps."""
+
+    job: str
+    outcome: str
+    exit: int
+    duration_ms: int
+    timeout_ms: int
+    digest: str
+
+    def passed(self, *, omitted: bool) -> bool:
+        """The job passed as the report's check counts it (`agent_cli.local_ci.evaluate`): a pass with exit code 0
+        within its limit, or a job the report omitted for its change set (`not_applicable` with exit code 0)."""
+        if self.outcome == "not_applicable":
+            return omitted and self.exit == 0
+        return self.outcome == "pass" and self.exit == 0 and self.duration_ms <= self.timeout_ms
+
+
+@dataclass(frozen=True)
+class CiFacts:
+    """The clear facts of a local CI record (docs/platform/pull-request-records.md, "The local CI record"; migration
+    `20261223200500_pull_record_local_ci`): the base and the time of the run the report names, the runner version of
+    the registering device as the hub keeps it (None while unknown), whether the report says the repository is private,
+    why it omitted its jobs (`lists.CI_OMITTED`, None for none) and its jobs in the report's order."""
+
+    base: str
+    ran_at: datetime
+    runner_version: int | None
+    private: bool
+    omitted: str | None
+    jobs: tuple[CiJob, ...]
+
+    def passed(self) -> bool:
+        """Every job passed (`CiJob.passed`); a report of a repository that is not private passes as not applicable,
+        and one without jobs passes only when it omitted them."""
+        if not self.private:
+            return True
+        if not self.jobs:
+            return self.omitted is not None
+        return all(job.passed(omitted=self.omitted is not None) for job in self.jobs)
+
+    def api(self) -> dict[str, Any]:
+        """The facts in an answer of the Agent API (`local_ci` of a record, `contracts/api/objects.json`)."""
+        counts = {name: sum(1 for job in self.jobs if job.outcome == name) for name in lists.CI_OUTCOMES}
+        return {
+            "base_sha": self.base,
+            "ran_at": format_time(self.ran_at),
+            "runner_version": self.runner_version,
+            "private": self.private,
+            "omitted": self.omitted,
+            "passed": self.passed(),
+            "counts": counts,
+            "jobs": [
+                {
+                    "id": job.job,
+                    "result": job.outcome,
+                    "exit_code": job.exit,
+                    "duration_ms": job.duration_ms,
+                    "timeout_ms": job.timeout_ms,
+                }
+                for job in self.jobs
+            ],
+        }
+
+
+@dataclass(frozen=True)
+class Release:
+    """The facts of a release record (`hub.pull_record.release_*`): its type, its outcome, the count of findings it
+    reports against the head and the base branch the hub kept for the release pull request."""
+
+    type: str
+    outcome: str
+    findings: int
+    base: str
+
+    def api(self) -> dict[str, Any]:
+        return {"type": self.type, "outcome": self.outcome, "findings": self.findings, "base": self.base}
+
+
+@dataclass(frozen=True)
 class NewRecord:
     """The clear half of a record (docs/platform/pull-request-records.md, "What a record is"); the facts of a review
-    (`run`, `passes`, `models`, `findings`) only for `review`. Its sealed half is the giver's event of the workgroup
-    with the record's ID as its reference. `outside`: a pull request outside the core repositories, whose row of
-    `hub.pull_record_pull` `repo` names instead of a row of `hub.core_repo` (switch `pull_records_all_repositories`)."""
+    (`run`, `passes`, `models`, `findings`) only for `review`, the facts of a local CI run (`ci`) only for `local_ci`,
+    those of a release (`release`) only for `release`, those of a visual review (`visual`) only for `visual_review`. Its
+    sealed half is the giver's event of the workgroup with the record's ID as its reference (for a local CI or release
+    record the sealed parameters of the `github.comment` that gave it). `outside`: a pull request outside the core
+    repositories, whose row of `hub.pull_record_pull` `repo` names instead of a row of `hub.core_repo` (switch
+    `pull_records_all_repositories`)."""
 
     org: UUID
     wg: UUID
@@ -407,7 +587,32 @@ class NewRecord:
     passes: int | None = None
     models: tuple[str, ...] = ()
     findings: tuple[Finding, ...] = ()
+    ci: CiFacts | None = None
+    release: Release | None = None
+    visual: Visual | None = None
     outside: bool = False
+
+
+@dataclass(frozen=True)
+class Visual:
+    """The clear facts of a visual review record (migration `20261223202000_pull_record_visual`): the reviewed head
+    whose code reviews it carries (`base`), `approved` or `rejected`, its defects, the number of changed baselines and
+    their digest (`agent_cli.a38_visual.files_digest`); the paths stay sealed."""
+
+    base: str
+    result: str
+    defects: int
+    files: int
+    digest: str
+
+    def api(self) -> dict[str, Any]:
+        return {
+            "base_sha": self.base,
+            "result": self.result,
+            "defects": self.defects,
+            "files": self.files,
+            "digest": self.digest,
+        }
 
 
 @dataclass(frozen=True)
@@ -428,6 +633,14 @@ class Record:
     passes: int | None
     models: tuple[str, ...] | None
     counts: dict[str, int] | None
+    ci: CiFacts | None = None
+    codes: tuple[str, ...] | None = None
+    """The codes of a closing or notice record (`lists.RECORD_CODES`), None for every other kind and for one written
+    without codes."""
+    login: str | None = None
+    """The GitHub login a person-wait names (codes `waits_for`, `waits_for_person`)."""
+    release: Release | None = None
+    visual: Visual | None = None
     outside: bool = False
 
     def api(self) -> dict[str, Any]:
@@ -436,6 +649,8 @@ class Record:
         if self.kind == "review":
             review = {"run": self.run, "passes": self.passes, "models": list(self.models or ()), "counts": self.counts}
         return {
+            "codes": None if self.codes is None else list(self.codes),
+            "login": self.login,
             "id": str(self.id),
             "number": self.number,
             "kind": self.kind,
@@ -444,6 +659,9 @@ class Record:
             "task_id": None if self.task is None else str(self.task),
             "at": format_time(self.at),
             "review": review,
+            "local_ci": None if self.ci is None else self.ci.api(),
+            "release": None if self.release is None else self.release.api(),
+            "visual": None if self.visual is None else self.visual.api(),
         }
 
 
@@ -495,6 +713,9 @@ class Todo:
     done_pull: UUID | None = None
     """The pull request outside the core repositories a done to-do is done by (its row of `hub.pull_record_pull`;
     `done_repo` is None then), else None."""
+    text_event: UUID | None = None
+    """The event `task.todo` the creation stored as the text of a to-do of origin `order` (`text_event_id`), else
+    None."""
 
     def api(self) -> dict[str, Any]:
         """The to-do in an answer of the Agent API; the route names `repo` and `done.repo` by `owner/name` (the pull
@@ -530,6 +751,7 @@ class Todo:
             "state_at": format_time(self.state_at),
             "done": done,
             "dropped_by": text(self.dropped_by),
+            "text_event_id": text(self.text_event),
         }
 
 
@@ -561,7 +783,7 @@ def _record(row: Sequence[Any]) -> Record:
         id=row[0],
         org=row[1],
         wg=row[2],
-        repo=row[16] if outside else row[3],
+        repo=row[38] if outside else row[3],
         number=int(row[4]),
         kind=row[5],
         head=row[6],
@@ -572,8 +794,36 @@ def _record(row: Sequence[Any]) -> Record:
         passes=None if row[11] is None else int(row[11]),
         models=None if row[12] is None else tuple(row[12]),
         counts=counts,
+        ci=_ci(row[16:27]) if row[5] == "local_ci" else None,
+        release=None if row[27] is None else Release(row[27], row[28], int(row[29]), row[30]),
+        visual=_visual(row[31:36]) if row[5] == "visual_review" else None,
+        codes=None if row[36] is None else tuple(row[36]),
+        login=row[37],
         outside=outside,
     )
+
+
+def _ci(row: Sequence[Any]) -> CiFacts:
+    """The facts of a local CI record from its columns (`base_sha` to `ci_digests` of `RECORD_COLUMNS`)."""
+    base, ran_at, version, private, omitted, jobs, outcomes, exits, durations, timeouts, digests = row
+    return CiFacts(
+        base=base,
+        ran_at=ran_at,
+        runner_version=None if version is None else int(version),
+        private=bool(private),
+        omitted=omitted,
+        jobs=tuple(
+            CiJob(str(job), str(outcome), int(exit_code), int(duration), int(timeout), str(digest))
+            for job, outcome, exit_code, duration, timeout, digest in zip(
+                jobs, outcomes, exits, durations, timeouts, digests, strict=True
+            )
+        ),
+    )
+
+
+def _visual(row: Sequence[Any]) -> Visual:
+    """The clear facts of a visual review record: `VISUAL_COLUMNS` in their order."""
+    return Visual(base=row[0], result=row[1], defects=int(row[2]), files=int(row[3]), digest=row[4])
 
 
 def _finding(row: Sequence[Any]) -> FindingRow:
@@ -608,8 +858,20 @@ def _check(new: NewRecord) -> None:
         raise _refuse("params_invalid", "kind")
     if new.number <= 0 or SHA_RE.fullmatch(new.head) is None:
         raise _refuse("params_invalid", "pull")
-    if (new.kind in lists.HUB_KINDS) != (new.session is None) or (new.session is not None and new.task is None):
+    # a `closing` has no session, a `notice` may have one (a session's notice), every other kind has one
+    given = new.kind == "notice" or (new.kind == "closing") == (new.session is None)
+    if not given or (new.session is not None and new.task is None):
         raise _refuse("params_invalid", "giver")
+    if (new.kind == "local_ci") != (new.ci is not None):
+        raise _refuse("params_invalid", "ci_facts")
+    if new.ci is not None:
+        _check_ci(new.ci)
+    if (new.kind == "release") != (new.release is not None) or not release_valid(new.release):
+        raise _refuse("params_invalid", "release_facts")
+    if (new.kind == "visual_review") != (new.visual is not None):
+        raise _refuse("params_invalid", "visual_facts")
+    if new.visual is not None:
+        check_visual(new.head, new.visual)
     if new.kind != "review":
         if new.run is not None or new.passes is not None or new.models or new.findings:
             raise _refuse("params_invalid", "review_facts")
@@ -619,6 +881,47 @@ def _check(new: NewRecord) -> None:
     if not 1 <= len(new.models) <= lists.MAX_LANES or not all(MODEL_RE.fullmatch(model) for model in new.models):
         raise _refuse("params_invalid", "review_facts")
     _check_findings(new.findings)
+
+
+def _check_ci(ci: CiFacts) -> None:
+    """The facts of a local CI record against the closed lists and limits of its columns (`params_invalid`, reason
+    `ci_facts`): the base a SHA, a time with its zone, at most `MAX_JOBS` jobs of distinct IDs, each of a result of the
+    closed list, an exit code, a duration from 0 and a limit from 1 millisecond of an `integer` and a SHA-256 in hex
+    as the digest of its definition."""
+    valid = (
+        SHA_RE.fullmatch(ci.base) is not None
+        and ci.ran_at.tzinfo is not None
+        and (ci.runner_version is None or ci.runner_version >= 0)
+        and (ci.omitted is None or ci.omitted in lists.CI_OMITTED)
+        and len(ci.jobs) <= lists.MAX_JOBS
+        and len({job.job for job in ci.jobs}) == len(ci.jobs)
+    )
+    for job in ci.jobs:
+        valid = (
+            valid
+            and JOB_RE.fullmatch(job.job) is not None
+            and job.outcome in lists.CI_OUTCOMES
+            and EXIT_MIN <= job.exit <= EXIT_MAX
+            and 0 <= job.duration_ms <= lists.MAX_JOB_MS
+            and 1 <= job.timeout_ms <= lists.MAX_JOB_MS
+            and DIGEST_RE.fullmatch(job.digest) is not None
+        )
+    if not valid:
+        raise _refuse("params_invalid", "ci_facts")
+
+
+def release_valid(release: Release | None) -> bool:
+    """The facts of a release record within the closed lists and limits of migration
+    `20261223201500_pull_record_release` (a `pass` has no finding); True without facts."""
+    if release is None:
+        return True
+    return (
+        release.type in lists.RELEASE_TYPES
+        and release.outcome in lists.RELEASE_OUTCOMES
+        and 0 <= release.findings <= lists.MAX_RELEASE_FINDINGS
+        and (release.outcome != "pass" or release.findings == 0)
+        and 1 <= len(release.base.encode()) <= BASE_BYTES
+    )
 
 
 def _check_findings(found: Sequence[Finding]) -> None:
@@ -680,8 +983,43 @@ def _reopen_done(connection: Any, org: UUID, task: UUID, todos: list[UUID], now:
         raise _refuse("conflict", "todo_state")
 
 
-def insert_record(connection: Any, new: NewRecord, *, todo_task: UUID | None = None) -> Stored:
-    """Store a record with its findings and the to-dos they open (module docstring)."""
+def _open_todos(
+    connection: Any, new: NewRecord, *, task: UUID, wg: Any, record: UUID, opening: list[int]
+) -> dict[int, UUID]:
+    """The new to-dos of the findings at the indexes `opening` of the record `record` of `new`, at the end of the open
+    to-dos of the task `task` (`NEXT_POSITION`, `INSERT_TODOS`, in the transaction of `insert_record`): each finding's
+    index with the ID of its to-do; nothing and no statement without such a finding."""
+    if not opening:
+        return {}
+    start = int(connection.execute(NEXT_POSITION, (task,)).fetchone()[0])
+    ids = sorted(_new_id(new.at) for _ in opening)
+    connection.execute(
+        INSERT_TODOS,
+        {
+            "org": new.org,
+            "wg": wg,
+            "task": task,
+            "record": record,
+            "repo": None if new.outside else new.repo,
+            "pull": new.repo if new.outside else None,
+            "number": new.number,
+            "session": new.session,
+            "now": new.at,
+            "ids": ids,
+            "positions": [start + 1 + n for n in range(len(opening))],
+            "record_positions": [i + 1 for i in opening],
+        },
+    )
+    return dict(zip(opening, ids, strict=True))
+
+
+def insert_record(
+    connection: Any, new: NewRecord, *, todo_task: UUID | None = None, count_contained: bool = False
+) -> Stored:
+    """Store a record with its findings and the to-dos they open (module docstring), every kind on this one path
+    (`INSERTS`); a visual review record also moves the pull request's `changed_at` (`VISUAL_CHANGED`). With
+    `count_contained` (switch `task_todos`) a record whose findings open or reopen to-dos queues the count of the
+    release pull requests last."""
     _check(new)
     counts = {name: sum(1 for finding in new.findings if finding.cls == name) for name in lists.FINDING_CLASSES}
     review = new.kind == "review"
@@ -706,53 +1044,19 @@ def insert_record(connection: Any, new: NewRecord, *, todo_task: UUID | None = N
             raise HubError("not_found")
         if reopened:  # only with a `todo_task` (checked above)
             _owned(connection, new.org, todo_task, reopened)
-        inserted = connection.execute(
-            INSERT_OUTSIDE_RECORD if new.outside else INSERT_RECORD,
-            {
-                "id": record_id,
-                "org": new.org,
-                "wg": new.wg,
-                "repo": new.repo,
-                "number": new.number,
-                "kind": new.kind,
-                "head": new.head,
-                "session": new.session,
-                "task": new.task,
-                "at": new.at,
-                "run": new.run,
-                "passes": new.passes,
-                "models": list(new.models) if review else None,
-                "blockers": counts["merge_blocker"] if review else None,
-                "todos": counts["task_todo"] if review else None,
-                "hints": counts["hint"] if review else None,
-            },
-        ).fetchone()
+        # outside the core repositories only review records (`INSERT_OUTSIDE_RECORD`), every other kind on its own path
+        statement, duplicate = (
+            (INSERT_OUTSIDE_RECORD, "review_recorded") if new.outside else INSERTS.get(new.kind, INSERTS["review"])
+        )
+        inserted = connection.execute(statement, _record_params(new, record_id, counts)).fetchone()
         if inserted is None:
-            raise _refuse("conflict", "review_recorded")
+            raise _refuse("conflict", duplicate)
+        if new.visual is not None:
+            connection.execute(VISUAL_CHANGED, {"at": new.at, "repo": new.repo, "number": new.number})
         if todo_task is not None and todo_findings:
             if reopened:
                 _reopen_done(connection, new.org, todo_task, reopened, new.at)
-            if opening:
-                start = int(connection.execute(NEXT_POSITION, (todo_task,)).fetchone()[0])
-                ids = sorted(_new_id(new.at) for _ in opening)
-                todo_of.update(zip(opening, ids, strict=True))
-                connection.execute(
-                    INSERT_TODOS,
-                    {
-                        "org": new.org,
-                        "wg": wg,
-                        "task": todo_task,
-                        "record": record_id,
-                        "repo": None if new.outside else new.repo,
-                        "pull": new.repo if new.outside else None,
-                        "number": new.number,
-                        "session": new.session,
-                        "now": new.at,
-                        "ids": ids,
-                        "positions": [start + 1 + n for n in range(len(opening))],
-                        "record_positions": [i + 1 for i in opening],
-                    },
-                )
+            todo_of.update(_open_todos(connection, new, task=todo_task, wg=wg, record=record_id, opening=opening))
         findings = [
             FindingRow(record_id, i + 1, finding.cls, finding.harm, todo_of.get(i))
             for i, finding in enumerate(new.findings)
@@ -774,6 +1078,8 @@ def insert_record(connection: Any, new: NewRecord, *, todo_task: UUID | None = N
                 OUTSIDE_COUNTS if new.outside else PULL_COUNTS,
                 {"head": new.head, "opened": len(opening), "repo": new.repo, "number": new.number, "now": new.at},
             )
+        if count_contained and todo_task is not None and todo_findings:
+            contained.queue_task(connection, todo_task, new.at)  # last: after the task's and the pull request's rows
     record = Record(
         id=record_id,
         org=new.org,
@@ -789,9 +1095,120 @@ def insert_record(connection: Any, new: NewRecord, *, todo_task: UUID | None = N
         passes=new.passes,
         models=tuple(new.models) if review else None,
         counts=counts if review else None,
+        ci=new.ci,
+        release=new.release,
+        visual=new.visual,
         outside=new.outside,
     )
     return Stored(record, findings, [todo_of[i] for i in opening], reopened)
+
+
+def _record_params(new: NewRecord, record_id: UUID, counts: dict[str, int]) -> dict[str, Any]:
+    """The parameters of every statement of `INSERTS`: the facts of a review only on a review record, the facts of a
+    local CI run only on a local CI record, those of a release or a visual review only on such a record (`_check`)."""
+    review = new.kind == "review"
+    ci = new.ci
+    release = new.release
+    visual = new.visual
+    jobs = () if ci is None else ci.jobs
+    return {
+        "id": record_id,
+        "org": new.org,
+        "wg": new.wg,
+        "repo": new.repo,
+        "number": new.number,
+        "kind": new.kind,
+        "head": new.head,
+        "session": new.session,
+        "task": new.task,
+        "at": new.at,
+        "run": new.run,
+        "passes": new.passes,
+        "models": list(new.models) if review else None,
+        "blockers": counts["merge_blocker"] if review else None,
+        "todos": counts["task_todo"] if review else None,
+        "hints": counts["hint"] if review else None,
+        "base": None if ci is None else ci.base,
+        "ran_at": None if ci is None else ci.ran_at,
+        "runner_version": None if ci is None else ci.runner_version,
+        "private": None if ci is None else ci.private,
+        "omitted": None if ci is None else ci.omitted,
+        "jobs": None if ci is None else [job.job for job in jobs],
+        "outcomes": None if ci is None else [job.outcome for job in jobs],
+        "exits": None if ci is None else [job.exit for job in jobs],
+        "durations": None if ci is None else [job.duration_ms for job in jobs],
+        "timeouts": None if ci is None else [job.timeout_ms for job in jobs],
+        "digests": None if ci is None else [job.digest for job in jobs],
+        "release_type": None if release is None else release.type,
+        "release_outcome": None if release is None else release.outcome,
+        "release_findings": None if release is None else release.findings,
+        "release_base": None if release is None else release.base,
+        "visual_base": None if visual is None else visual.base,
+        "visual_result": None if visual is None else visual.result,
+        "visual_defects": None if visual is None else visual.defects,
+        "visual_files": None if visual is None else visual.files,
+        "visual_digest": None if visual is None else visual.digest,
+    }
+
+
+def check_visual(head: str, visual: Visual) -> None:
+    """The clear facts of a visual review record of `head` against the closed list and the limits (`params_invalid`,
+    reason `visual_facts`): another full SHA as the reviewed head, `approved` exactly without a defect, at most
+    `lists.MAX_VISUAL_DEFECTS` defects, 1 to `lists.MAX_VISUAL_FILES` baselines and a SHA-256 in hex."""
+    if SHA_RE.fullmatch(visual.base) is None or visual.base == head or visual.result not in lists.VISUAL_RESULTS:
+        raise _refuse("params_invalid", "visual_facts")
+    if not 0 <= visual.defects <= lists.MAX_VISUAL_DEFECTS or (visual.result == "approved") != (visual.defects == 0):
+        raise _refuse("params_invalid", "visual_facts")
+    if not 1 <= visual.files <= lists.MAX_VISUAL_FILES or DIGEST_RE.fullmatch(visual.digest) is None:
+        raise _refuse("params_invalid", "visual_facts")
+
+
+def insert_visual(connection: Any, new: NewRecord, visual: Visual) -> Record:
+    """Store a visual review record (`new` of the kind `visual_review`, without the facts of a review) on the one insert
+    path (`insert_record` with `NewRecord.visual`): the organization of the giver's task (`not_found` for another), the
+    pull request's row held to the end (`not_found` without it or of another organization), the record and the pull
+    request's `changed_at` (`VISUAL_CHANGED`). No uniqueness: a newer visual record of a head stands beside the older
+    one, and the newest of a reviewed head decides (ADR-1525); the operation's dedupe keeps one per session and head.
+    `new` of another kind is refused with the reason `kind` before anything is read; the complete record (`new` with
+    `visual`) is then checked once by `insert_record` (`_check`)."""
+    if new.kind != "visual_review":
+        raise _refuse("params_invalid", "kind")
+    return insert_record(connection, replace(new, visual=visual)).record
+
+
+@dataclass(frozen=True)
+class HeadVisual:
+    """A visual review record of the current head of a pull request (`visual_of_heads`)."""
+
+    repo: UUID
+    number: int
+    head: str
+    visual: Visual
+    at: datetime
+    id: UUID
+
+
+def visual_of_heads(connection: Any, pulls: Sequence[tuple[UUID, int]]) -> dict[tuple[UUID, int], list[HeadVisual]]:
+    """The newest `lists.MAX_VISUAL_PER_HEAD` visual review records of the current head of each pull request of
+    `pulls`, newest first, in one statement (`VISUAL_OF_HEADS`); a pull request without one is absent. For the hub's
+    own facts build (`agent_hub.automerge.hubfacts.build_due`), which names only pull requests of the reader's
+    repositories."""
+    wanted = list(dict.fromkeys(pulls))
+    if not wanted:
+        return {}
+    rows = connection.execute(
+        VISUAL_OF_HEADS,
+        {
+            "repos": [repo for repo, _number in wanted],
+            "numbers": [number for _repo, number in wanted],
+            "per": lists.MAX_VISUAL_PER_HEAD,
+        },
+    ).fetchall()
+    found: dict[tuple[UUID, int], list[HeadVisual]] = {}
+    for row in rows:
+        key = (row[0], int(row[1]))
+        found.setdefault(key, []).append(HeadVisual(row[0], int(row[1]), row[2], _visual(row[3:8]), row[8], row[9]))
+    return found
 
 
 def add_todo(
@@ -804,11 +1221,13 @@ def add_todo(
     session: UUID | None = None,
     by: UUID | None = None,
     todo_id: UUID | None = None,
+    count_contained: bool = False,
 ) -> Todo:
     """A new open to-do at the end of the list of the task of the organization (`order`, `person` with `by`, `session`
     with `session`; a `review` to-do comes only from `insert_record`); a task of another organization is
     `not_found`. `todo_id` is the to-do's ID when the caller names one (module docstring), an ID that exists already is
-    `conflict` (reason `todo_exists`)."""
+    `conflict` (reason `todo_exists`). `count_contained` (switch `task_todos`): the count of the release pull requests
+    is queued last (module docstring)."""
     if origin not in lists.TODO_ORIGINS or origin == "review":
         raise _refuse("params_invalid", "origin")
     if (origin == "person" and by is None) or (origin == "session" and session is None):
@@ -832,6 +1251,8 @@ def add_todo(
         ).fetchone()
         if row is None:
             raise _refuse("conflict", "todo_exists")
+        if count_contained:
+            contained.queue_task(connection, task, now)
     return _todo(row)
 
 
@@ -845,7 +1266,8 @@ def add_order_todos(
     identity), and the task's count, in three statements (the task's organization, its count, the to-dos). The task
     has no to-do yet, so the positions start at 1 without a read of the highest one. At most `MAX_ORDER_TODOS`
     (`params_invalid` with the reason `order_todos_limit` beyond, before anything is written); an ID that exists already
-    is `conflict` (reason `todo_exists`) and nothing stays written."""
+    is `conflict` (reason `todo_exists`) and nothing stays written. It queues no count of a release pull request: the
+    new task has no link yet, and its later link queues one (module docstring, the count of a release pull request)."""
     if not todos or len(todos) > lists.MAX_ORDER_TODOS:
         raise _refuse("params_invalid", "order_todos_limit")
     with connection.transaction():
@@ -888,9 +1310,11 @@ def _close(
     params: dict[str, Any],
     repo: UUID | None = None,
     pull: UUID | None = None,
+    count_contained: bool = False,
 ) -> Todo:
     """An open to-do done or dropped and the task's count, the task's row first; a done to-do names a repository of
-    the organization, or a row of `hub.pull_record_pull` of the organization (`pull`)."""
+    the organization, or a row of `hub.pull_record_pull` of the organization (`pull`). `count_contained` (switch
+    `task_todos`): the count of the release pull requests is queued last (module docstring)."""
     with connection.transaction():
         _todo_of(connection, org, task, todo)
         if repo is not None:
@@ -902,6 +1326,8 @@ def _close(
         row = connection.execute(statement, {**params, "todo": todo}).fetchone()
         if row is None:
             raise _refuse("conflict", "todo_state")
+        if count_contained:
+            contained.queue_task(connection, task, params["now"])
     return _todo(row)
 
 
@@ -918,6 +1344,7 @@ def finish_todo(
     session: UUID | None = None,
     by: UUID | None = None,
     pull: UUID | None = None,
+    count_contained: bool = False,
 ) -> Todo:
     """An open to-do done by the pull request `number` of `repo` at `head` - or, outside the core repositories, by the
     pull request of the row `pull` of `hub.pull_record_pull` (`repo` None) -, marked by a session or a person."""
@@ -925,15 +1352,30 @@ def finish_todo(
     if (session is None and by is None) or number <= 0 or SHA_RE.fullmatch(head) is None or not named:
         raise _refuse("params_invalid", "done")
     params = {"now": now, "repo": repo, "pull": pull, "number": number, "head": head, "session": session, "by": by}
-    return _close(connection, org, task, todo, statement=FINISH, params=params, repo=repo, pull=pull)
+    return _close(
+        connection,
+        org,
+        task,
+        todo,
+        statement=FINISH,
+        params=params,
+        repo=repo,
+        pull=pull,
+        count_contained=count_contained,
+    )
 
 
-def drop_todo(connection: Any, org: UUID, task: UUID, todo: UUID, *, by: UUID, now: datetime) -> Todo:
+def drop_todo(
+    connection: Any, org: UUID, task: UUID, todo: UUID, *, by: UUID, now: datetime, count_contained: bool = False
+) -> Todo:
     """An open to-do dropped by the person `by`."""
-    return _close(connection, org, task, todo, statement=DROP, params={"now": now, "by": by})
+    params = {"now": now, "by": by}
+    return _close(connection, org, task, todo, statement=DROP, params=params, count_contained=count_contained)
 
 
-def reopen_todo(connection: Any, org: UUID, task: UUID, todo: UUID, *, now: datetime) -> Todo:
+def reopen_todo(
+    connection: Any, org: UUID, task: UUID, todo: UUID, *, now: datetime, count_contained: bool = False
+) -> Todo:
     """A done or dropped to-do open again, within the task's limit of open to-dos."""
     with connection.transaction():
         _todo_of(connection, org, task, todo)
@@ -941,6 +1383,8 @@ def reopen_todo(connection: Any, org: UUID, task: UUID, todo: UUID, *, now: date
         row = connection.execute(REOPEN, {"now": now, "todo": todo}).fetchone()
         if row is None:
             raise _refuse("conflict", "todo_state")
+        if count_contained:
+            contained.queue_task(connection, task, now)
     return _todo(row)
 
 
@@ -1055,17 +1499,43 @@ def records_of_pull(
 def head_records(
     connection: Any, org: UUID, repo: UUID, number: int, head: str, *, outside: bool = False
 ) -> list[Record]:
-    """The review record of each run and the newest record of every other kind at `head` of a pull request of the
-    organization, in the order of `RECORD_KINDS` (Review 1 before Review 2); none for a repository of another
-    organization, read by its key alone. `outside` as of `records_of_pull` (`HEAD_RECORDS_OUTSIDE`)."""
+    """The review record of each run, the release record of each type and the newest record of every other kind at
+    `head` of a pull request of the organization, in the order of `RECORD_KINDS` (Review 1 before Review 2, the types
+    of a release in the order of `RELEASE_TYPES`); none for a repository of another organization, read by its key
+    alone. `outside` as of `records_of_pull` (`HEAD_RECORDS_OUTSIDE`)."""
     if not _owns(connection, OUTSIDE_ORG if outside else REPO_ORG, repo, org):
         return []
-    kinds = [kind for kind in lists.RECORD_KINDS for _ in (lists.REVIEW_RUNS if kind == "review" else (0,))]
-    runs = [run for kind in lists.RECORD_KINDS for run in (lists.REVIEW_RUNS if kind == "review" else (0,))]
-    params = {"kinds": kinds, "runs": runs, "org": org, "repo": repo, "number": number, "head": head}
-    rows = connection.execute(HEAD_RECORDS_OUTSIDE if outside else HEAD_RECORDS, params).fetchall()
+    slots = [
+        (kind, run, kind_type)
+        for kind in lists.RECORD_KINDS
+        for run in (lists.REVIEW_RUNS if kind == "review" else (0,))
+        for kind_type in _types(kind)
+    ]
+    rows = connection.execute(
+        HEAD_RECORDS_OUTSIDE if outside else HEAD_RECORDS,
+        {
+            "kinds": [slot[0] for slot in slots],
+            "runs": [slot[1] for slot in slots],
+            "types": [slot[2] for slot in slots],
+            "org": org,
+            "repo": repo,
+            "number": number,
+            "head": head,
+        },
+    ).fetchall()
     found = [_record(row) for row in rows]
-    return sorted(found, key=lambda item: (lists.RECORD_KINDS.index(item.kind), item.run or 0))
+    return sorted(found, key=_head_order)
+
+
+def _types(kind: str) -> tuple[str, ...]:
+    """The types of a kind `head_records` reads one record of each: those of a release, else one slot of any type."""
+    return lists.RELEASE_TYPES if kind == "release" else ("",)
+
+
+def _head_order(item: Record) -> tuple[int, int, int]:
+    """The order of `head_records`: by kind, then run, then type of a release."""
+    release = 0 if item.release is None else lists.RELEASE_TYPES.index(item.release.type)
+    return lists.RECORD_KINDS.index(item.kind), item.run or 0, release
 
 
 def findings(connection: Any, org: UUID, record_id: UUID) -> list[FindingRow]:
@@ -1116,7 +1586,7 @@ def pull_of(connection: Any, org: UUID, full_name: str, number: int) -> PullOf |
 def pull_extension(connection: Any, org: UUID, full_name: str, number: int, *, head: str) -> dict[str, Any]:
     """The fields `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` adds while `pull_records` is on: `counts` and
     `head_records`, the review record of each run and the newest record of every other kind at `head` (`pull_of`,
-    `head_records`: three rows by key and one statement of at most seven rows). `head` is the head the route's own
+    `head_records`: three rows by key and one statement of at most eight rows). `head` is the head the route's own
     read returned (`head_sha` of its answer), never the head `pull_of` reads again: a push that moves the head between
     the two statements (each reads the rows committed when it starts) would otherwise answer the records of the new
     head beside the old head. The stored decision (`hub.core_pull_decision`) is not served: serving it is the change
@@ -1183,6 +1653,11 @@ def review_recorded(connection: Any, repo: UUID, number: int, head: str, run: in
     """The review record of `run` at `head` of a pull request (`REVIEW_RECORDED`), None without one."""
     row = connection.execute(REVIEW_RECORDED, (repo, number, head, run)).fetchone()
     return None if row is None else (int(row[0]), int(row[1]), tuple(row[2]))
+
+
+def release_recorded(connection: Any, repo: UUID, number: int, head: str, release_type: str) -> bool:
+    """Whether a release record of `release_type` exists at `head` of a pull request (`RELEASE_RECORDED`)."""
+    return connection.execute(RELEASE_RECORDED, (repo, number, head, release_type)).fetchone() is not None
 
 
 def review_recorded_outside(connection: Any, pull: UUID, head: str, run: int) -> ReviewFacts | None:
