@@ -169,8 +169,6 @@ class FakeLink:
             return {"fits": self.fits.get(self.cores(body), True)}
         if op == "review":
             return self.review(body["sha"])
-        if op == "retry":
-            return {"records": True} if self.records else {}  # an older runner, as develop's tests: no switch named
         if op == "check":
             self.next_check += 1
             check_id = f"ck-{self.next_check:012x}"
@@ -1091,7 +1089,8 @@ def test_checks_wait_for_the_review_1_comment_of_their_head(tmp_path: Path) -> N
     assert _statuses(github, "agent/unit")[-1] == ("pending", f"queued: {ROOM_4} since {SINCE}")
     reviews = len(link.ops("review"))
     _tick(control, poll=False)
-    assert len(link.ops("review")) == reviews  # a head with its Review 1 is not asked again
+    assert len(link.ops("review")) == reviews + 1  # every start asks the runner afresh (#2345); GitHub is not read
+    assert github.reviews == [(7, SHA)]
     text = control.metrics.render(list(control.heads.values()), 100.0)
     assert "agent_ci_checks_held_total 4" in text
     github.open = [Pull(7, NEW, "develop")]

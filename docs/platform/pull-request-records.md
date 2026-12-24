@@ -743,16 +743,20 @@ A place that reads only what people write by hand stays, and its entry says so.
   Precondition: the switch `records_decide`.
   Built: the controller names the pull request in its question `review` (`number`), and the runner's answer (`src/agent_runner/ci/area.py`) is the hub's count of a clean Review 1 record of that head of that pull request with `records` true.
   The answer names what the record is in `record` (`clean`, `missing`, `not_clean`, `unread`) and the code of a failed read in `unread` (`review_records.unread_code`), which the controller logs as `ci.review_unread` while it holds.
-  The runner's answer of `retry`, which the controller asks at every tick, also names the switch as the device state named it (`records`), so the controller knows without a request more which rule applies.
-  One function answers whether the head is reviewed now, for the gate and for every queued check alike (`_review1` in `src/agent_runner/ci/controller.py`).
-  While the records may decide (the switch on or not known yet) it is the runner's fresh answer alone: the hub's clean Review 1 record counts; no record, a record that no longer counts, a hub answer the runner could not read and a runner that does not answer hold, and the reason is logged (`ci.review_revoked` with `why`).
+  One function answers whether the head is reviewed now, for the gate and for every queued check alike (`_review1`, `src/agent_runner/ci/controller.py:2956`).
+  The controller keeps no switch: except for a head of the release rule (ADR-957), `_review1` asks the runner's `review` first, every time (`src/agent_runner/ci/controller.py:2979`), and that answer alone names the rule.
+  With `records` true the hub's clean Review 1 record counts; no record, a record that no longer counts and a hub answer the runner could not read hold, and the reason is logged (`ci.review_revoked` with `why`).
   With `records` true it reads no comment and starts neither the gate nor the light workflows, since the hub dispatches them.
-  While the comments decide it is the comment rule as before (`_by_comments`): this device's record of the Review 1 comment, else GitHub at most once per poll interval, and a head whose Review 1 the comment rule counted asks nothing more.
-  Nothing that starts something relies on a remembered Review 1 (`Head.reviewed`): a queued check asks `_review1` at every tick, and the gate at every poll for every head except a head the comment rule still waits for, as before.
-  A head whose Review 1 a record counted, or for which the runner once answered with `records`, is asked at every poll from then on, also without a queued check, so a later comment or record is always picked up in both directions of the switch.
-  A head of the release rule is not asked (ADR-957).
-  While the switch stays off the controller reads, dispatches and starts exactly as before, with the same requests of `review` and the same reads at GitHub; only a gate before the first tick after a start asks the runner's `retry` once.
-  The switch reaches the controller with the next tick after the device state named it, as it reaches every other place of the device with the next fetch of the device state.
+  With `records` false or absent in an answer it is the comment rule as before (`_by_comments`, `src/agent_runner/ci/controller.py:2985` and `src/agent_runner/ci/controller.py:2997`): this device's record of the Review 1 comment, else GitHub at most once per poll interval, and a comment the comment rule counted stays counted without a new read at GitHub (`src/agent_runner/ci/controller.py:3007`).
+  The refusal `unknown_op` of an older runner is the one refusal that means the comment rule (`src/agent_runner/ci/controller.py:2982`).
+  A runner that is away, answers `not_ready` or `internal` or refuses otherwise leaves the rule unknown: the head is held, `ci.review_unknown` is logged, the check names the runner's wait (`WAIT_RUNNER`), and the next poll or tick asks again.
+  One behaviour differs from before the review records while the switch is off, as the owner decided: a runner that is away or refuses holds a start until it answers again - a delay, never a wrong start.
+  With the switch off the runner answers `review` without a hub call: `review_records.read` returns `COMMENTS` before any request (`src/agent_runner/github/review_records.py:215`), and the runner answers from this device's record (`src/agent_runner/ci/area.py:734`).
+  Nothing that starts something relies on a remembered Review 1 (`Head.reviewed`) or switch: a queued check asks `_review1` at every tick (`src/agent_runner/ci/controller.py:2885`), and the gate at every poll for every head except a followed head with a held check, which the tick of the same round reads (`src/agent_runner/ci/controller.py:1561`).
+  Compared with before the review records, the runner is asked `review` for every such decision, also for a head whose comment counted and for a head the controller does not follow; the reads at GitHub stay as before.
+  The runner's answer of `retry` names the retry schedule alone again (`src/agent_runner/ci/area.py:756`, `src/agent_runner/ci/controller.py:2850`).
+  Changed with the rule (#2345): `src/agent_runner/ci/controller.py:706`, `:1539`, `:1561`, `:1569`, `:2850`, `:2956`, `:2979`, `:2982`, `:3030` (`records_on`, `records_read`, `_records_mode` and `Head.recorded` removed); `src/agent_runner/ci/area.py:21`, `:71`, `:756`; `tests/platform/runner/ci/test_controller.py:171` and `:1092`; `tests/platform/runner/github/test_records_places.py`.
+  The switch reaches the controller with the runner's next answer of `review` after the device state named it, as it reaches every other place of the device with the next fetch of the device state.
   So the switch may turn on only once the hub's `ci_dispatch` is carried out.
 
 #### When the comments end

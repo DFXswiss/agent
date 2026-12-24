@@ -705,13 +705,9 @@ class Head:
     """When the controller found the head's Review 1 comment (its clock)."""
     reviewed_by: str | None = None
     """What counted the head's Review 1 at the last answer of `Controller._review1` (`BY_RELEASE`, `BY_RECORD`,
-    `BY_COMMENT`), None while it is held; `reviewed` says the same. It only saves reads while nothing is to be started:
-    a queued check and the gate ask `_review1` again, which keeps a counted comment while the comments decide (as
-    before the review records) and asks the hub afresh while the records may decide."""
-    recorded: bool = False
-    """A fresh answer named the review records deciding for the head once: from then on the gate asks `_review1` at
-    every poll, also without a queued check, so a later comment or record is always picked up (also after the switch is
-    off)."""
+    `BY_COMMENT`), None while it is held; `reviewed` says the same. Nothing that starts something relies on it: a
+    queued check and the gate ask `_review1` again, which asks the runner afresh every time; only a comment the comment
+    rule counted stays counted while the runner's answer names the comment rule."""
     accepted_at: float = 0.0
     """When the controller accepted the head (its clock); within a rank the earlier goes first."""
     checks: tuple[Check, ...] = ()
@@ -1353,14 +1349,6 @@ class Controller:
     the ledger."""
     starts_on: bool = True
     """The runner reads the hub's starts (`_read_starts`); False once it answers `unknown_op` (an older runner)."""
-    records_on: bool | None = None
-    """The hub's switch `records_decide` as the runner's last answer of `retry` named it (`_ask_retry`, every tick, from
-    the runner's device state, no hub request; docs/platform/pull-request-records.md): False - also an older runner -
-    the comments decide and `_review1` is the comment rule as before, with no request more; True or None (not known
-    yet: no answer since the start; a runner that is away keeps the last value) - every start asks the runner's fresh
-    answer of `review`."""
-    records_read: bool = False
-    """`retry` was asked once since the start (`_records_mode` asks it before the first tick needs it)."""
     start_intents: dict[str, StartIntent] = field(default_factory=dict)
     """Start ID -> a hub's start whose end the hub has not confirmed yet (`_starts`, at most `ORDERS_SEEN_MAX`, oldest
     out first); kept in the ledger (`starts`), so a restart asks its end again instead of taking it anew."""
@@ -1557,12 +1545,12 @@ class Controller:
         (`gate_due`: the label `ci` came after the Review 1 comment and no dispatched run of the gate since it is
         still queued or running, or the gate's own run of that comment ended without dispatching every light workflow) -
         never in the window between the comment, or the platform's own start after the label, and the dispatch of its
-        gate. For a head the controller follows, its own finding of the Review 1 comment counts while the comments
-        decide (`Head.reviewed_by`, as before); GitHub is read at most once per `poll_seconds` per head while the gate
-        is not due. Whether the head is reviewed now is `_review1`, the one rule a queued check asks as well: while the
-        comments decide the comment rule as before; while the review records may decide the hub's fresh answer alone,
-        and with a clean record the gate starts nothing, since the hub dispatches the light checks of the record
-        (`ci_dispatch`)."""
+        gate. Whether the head is reviewed now is `_review1`, the one rule a queued check asks as well, with the
+        runner's fresh answer of `review` alone naming the rule: the comment rule (GitHub read at most once per
+        `poll_seconds` per head, a counted comment kept) or the hub's record, and with a clean record the gate starts
+        nothing, since the hub dispatches the light checks of the record (`ci_dispatch`). A followed head with a held
+        check is the tick's to read in the same round (poll, then advance), as before; every other head is read here,
+        also an unreviewed one whose checks all started."""
         key = (repository.key, pull.number, pull.head_sha)
         if not light_allowed(pull) or key in self.gated:  # the label compared as the gate compares it
             return
@@ -1570,15 +1558,15 @@ class Controller:
             return  # a release pull request keeps its light checks without Review 1 and without the gate (ADR-957)
         followed = self.heads.get((repository.key, pull.number))
         head = followed if followed is not None and followed.sha == pull.head_sha else None
-        if head is not None and not head.reviewed and not head.recorded and await self._records_mode() is False:
-            return  # the comment rule as before: the tick reads the Review 1 comment of a head it follows (`_review1`)
+        if head is not None and any(head.held(run) for run in head.runs):
+            return  # the tick reads the Review 1 of a head with a held check itself (`_review1`), as before
         now = self.clock()
         read_at = self.gate_read_at.get(key)
         if read_at is not None and now - read_at < self.config.poll_seconds:
             return
         self.gate_read_at[key] = now
         source, _wait = await self._review1(repository, pull.number, pull.head_sha, head=head)
-        if source is None or source == BY_RECORD:
+        if source in (None, BY_RECORD):
             return  # held (`_review1` named why), or the hub dispatches the light checks of the clean record
         outcome = await self._gate_outcome(repository, pull, source != BY_GITHUB)
         if outcome is None:
@@ -2863,31 +2851,15 @@ class Controller:
         """The hub's retry schedule of checks, read from the runner on every tick (`retry`, `area.schedule_of`), and
         whether it is known: `(True, None)` when the runner hands none (an older hub, or an older runner that answers
         `unknown_op`) - then no check is repeated; `(False, None)` while the runner has no device state yet
-        (`not_ready`, after its start) or is away - then the retry decision of an `error` end waits (`Run.awaiting`).
-
-        The same answer names the hub's switch `records_decide` (`records`, `records_on`): an answer without it, also
-        the refusal of an older runner, means the comments decide; while the runner is away or has no device state the
-        last known value stays (None before the first)."""
-        self.records_read = True
+        (`not_ready`, after its start) or is away - then the retry decision of an `error` end waits (`Run.awaiting`)."""
         try:
             answer = await self._call("retry")
         except LinkDown:
             return False, None
         except LinkRefused as refused:
-            if refused.code != NOT_READY:
-                self.records_on = False
             return refused.code != NOT_READY, None
-        records = answer.get("records", False)
-        self.records_on = records if records is None or isinstance(records, bool) else None
         found = answer.get("retry")
         return True, found if isinstance(found, Mapping) else None
-
-    async def _records_mode(self) -> bool | None:
-        """`records_on`, asked from the runner first when no tick asked it yet (`_ask_retry`): False - the comments
-        decide; True or None - the runner's fresh answer of `review` decides (`_review1`)."""
-        if not self.records_read:
-            await self._ask_retry()
-        return self.records_on
 
     async def _advance(self) -> None:
         await self.announce()
@@ -2987,34 +2959,32 @@ class Controller:
         """The one rule "is this head reviewed now?" of the gate (`_gate`) and of every queued check (`_advance`): what
         counts the Review 1 of the head `sha` of the pull request `number` now (`BY_RELEASE`, `BY_RECORD`, `BY_COMMENT`;
         `BY_GITHUB` for a head the controller does not follow while the comments decide), None while nothing does, and
-        the runner's wait (`WAIT_RUNNER`) when its answer decides and did not come.
+        the runner's wait (`WAIT_RUNNER`) when its answer did not come.
 
-        - A head of the release rule counts as before (ADR-957).
-        - While the comments decide (`_records_mode` False) a head whose Review 1 the comment rule counted asks nothing
-          more, and every other head the comment rule as before (`_by_comments`).
-        - Else the runner's fresh answer of `review` alone (docs/platform/pull-request-records.md, switch
-          `records_decide`): with `records` true only the hub's clean Review 1 record counts - no record, a record that
-          no longer counts or an answer the hub could not read holds, with the reason logged; an answer without
-          `records` is the comment rule; no answer holds and names the runner's wait. No earlier answer is reused.
+        - A head of the release rule counts as before (ADR-957) and asks nothing.
+        - Every other head asks the runner's `review` first, every time; its answer alone names the rule
+          (docs/platform/pull-request-records.md, switch `records_decide`), and no earlier answer or switch is reused.
+        - `records` true: only the hub's clean Review 1 record counts - no record, a record that no longer counts or an
+          answer the hub could not read holds, with the reason logged.
+        - `records` false or absent in an answer, and the refusal `unknown_op` of an older runner: the comment rule
+          (`_by_comments`), where a comment the comment rule counted stays counted without a new read at GitHub.
+        - No answer - the runner away, `not_ready`, `internal` or any other refusal - holds, logs why and names the
+          runner's wait; the next poll or tick asks again. This differs from before the review records while the switch
+          is off: a runner that is away or refuses holds a start until it answers again - a delay, never a wrong start.
 
         `Head.reviewed` is only what the last answer said (`_judged`): nothing that starts something relies on it."""
         if head is not None and head.reviewed_by == BY_RELEASE:
             return BY_RELEASE, None
-        mode = await self._records_mode()
-        if mode is False and (head is None or head.reviewed_by == BY_COMMENT):
-            return self._judged(head, await self._by_comments(repository, number, sha, head=head, first=False)), None
         try:
             answer = await self._call("review", repo=repository.repo, sha=sha, number=number)
         except (LinkDown, LinkRefused) as error:
             self.log(f"ci.review_unknown number={number} error={type(error).__name__}")
-            if mode is not False:
+            if not isinstance(error, LinkRefused) or error.code != "unknown_op":
                 return self._judged(head, None, "runner"), (WAIT_RUNNER, runner_text("review", error))
-            answer = {}  # the comment rule as before: GitHub is read without the runner's answer
+            answer = {}  # an older runner without `review`: the comment rule
         if answer.get("records") is not True:
             found = await self._by_comments(repository, number, sha, head=head, first=answer.get("first") is True)
             return self._judged(head, found, "no_comment"), None
-        if head is not None:
-            head.recorded = True
         unread, record = answer.get("unread"), answer.get("record")
         if unread is not None:
             record = unread if isinstance(unread, str) and UNREAD_CODE.fullmatch(unread) else "unknown"
@@ -3057,7 +3027,7 @@ class Controller:
         """Keep `_review1`'s answer on the followed head (`Head.reviewed`, `reviewed_by`, `reviewed_at`) and return
         it: a Review 1 that counted and no longer does is logged as taken back with the reason (`ci.review_revoked`),
         its queued checks are held again and its running ones go on; one a record counts anew is logged as found."""
-        if head is None or source == BY_GITHUB or head.reviewed_by == source:
+        if head is None or source in (BY_GITHUB, head.reviewed_by):
             return source
         if source is None:
             self.log(f"ci.review_revoked number={head.number} by={head.reviewed_by} why={why or 'none'}")
