@@ -1011,7 +1011,7 @@ The comments of every coordinated repository end together with `records_decide` 
 - `.github/workflows/ci-after-review-1.yml:68` and `.github/workflows/ci-after-review-1.yml:92`: the CI gate runs on every new comment and dispatches the light checks for a defect-free Review 1 comment of a trusted poster ([no CI before Review 1](adr/902-no-ci-before-review-1.md)).
   Replaced by: the hub's job `ci_dispatch` on the Review 1 record; the workflow ends.
   Precondition: the switch `records_decide`, in the one activation, which also starts the light checks on the record.
-  Built: nothing of the platform starts the gate while the record decides (pull request #2440, the entry below; the CI controller already starts it no more, `src/agent_runner/ci/controller.py:2979`).
+  Built: nothing of the platform starts the gate while the record decides (pull request #2440, the entry below; the CI controller already starts it no more, `_gate` at `src/agent_runner/ci/controller.py:1588`).
   The file stays at the activation and has no effect then: the hub ends every review comment of a pull request whose review the record decides (`src/agent_hub/operations/register.py:912`), so no defect-free Review 1 comment of a trusted poster comes for it to dispatch on.
   It is the way back as well: with the switch off again it starts the light checks as before.
   Its removal, with its entries in the inventory of triggers (below), is a pull request of its own after the activation, once the way back is given up.

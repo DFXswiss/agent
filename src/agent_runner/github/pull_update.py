@@ -308,11 +308,10 @@ async def start_gate(ctx: OperationContext, client: GitHubClient, repo: str, num
 def records_decided(ctx: OperationContext) -> bool:
     """The review records decide for the pull request's repository: the pre-check's facts of the label `ci` say so
     (`label_ci.Facts.records`, the hub's answer of `review_records.read`, switch `records_decide`), kept with the
-    operation in the facts behind a refusal (`Operation.checked["data"][label_ci.DETAIL]`, `Facts.detail`; the
-    registration's `label_ci` does not carry it). Without them - no label `ci`, an older runner's operation - False."""
-    checked = getattr(ctx.operation, "checked", None)
-    data = checked.get("data") if isinstance(checked, Mapping) else None
-    facts = data.get(label_ci.DETAIL) if isinstance(data, Mapping) else None
+    operation in the facts behind a refusal (`label_ci.DETAIL` of the pre-check's data, `ctx.data`, as
+    `labeller.MAY_LABEL`; `Facts.detail` - the registration's `label_ci` does not carry it). Without them - no label
+    `ci`, an older runner's operation - False."""
+    facts = ctx.data.get(label_ci.DETAIL) if isinstance(ctx.data, Mapping) else None
     return isinstance(facts, Mapping) and facts.get("records") is True
 
 

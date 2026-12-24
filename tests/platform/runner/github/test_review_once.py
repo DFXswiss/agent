@@ -1559,7 +1559,8 @@ def update(
     log: list[str] = []
     ctx = SimpleNamespace(
         params={"repo": REPO, "number": 1105, **params},
-        data={labeller.MAY_LABEL: hub.role != "pull"},  # the pre-check's fact (`precheck.repo_access`)
+        # the pre-check's facts (`precheck.repo_access`), and those it kept with the checks (the pipeline's `ctx.data`)
+        data={labeller.MAY_LABEL: hub.role != "pull", **((checked or {}).get("data") or {})},
         operation=SimpleNamespace(id="op", checked=checked),
         session=SESSION,
         attempt=1,  # the executor's first attempt (`pull_update.hub_may_answer`)
