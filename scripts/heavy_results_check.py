@@ -1,9 +1,13 @@
 """The heavy results check: has every heavy test passed within the last 72 hours?
 
-    python3 -I scripts/heavy_results_check.py [--json <file>] [--list <file>]
+    python3 -I scripts/heavy_results_check.py [--commit <sha>] [--json <file>] [--list <file>]
 
 It reads `docs/platform/test-results.csv`, the definition `tests/platform/heavy-suites.json` and the source of the tests
-(`scripts/heavy_tests.py`), and starts no test. It needs no dependency of the project. No workflow requires it yet.
+(`scripts/heavy_tests.py`), and starts no test. It needs no dependency of the project. Both releases require it
+(ADR-2559): the release gate runs it for `staging` -> `main`, a person starts it for `develop` -> `staging`.
+
+With `--commit` it judges the files of that commit of the repository instead of its own directory. It fetches them as
+data: nothing of the commit is run, and a symbolic link in it stays a plain file.
 
 It passes only when every heavy test of the source has a row with the result `pass` and a last run younger than
 `max_age_hours`, and when no row is left over. Anything it cannot tell for certain does not pass (`REASONS`). A job the
@@ -22,7 +26,7 @@ writes the verdict for programs. `--list` writes the tests of the source in the 
 
 drops the rows without a test and adds the missing ones. While a test file is not readable, `--list` writes nothing,
 since the rows of its tests would be dropped. Exit code: 0 passed, 1 not passed, 2 not judged, because the definition,
-the result file or a test file cannot be opened or has another form, or the list was not written.
+the result file, a test file or the commit cannot be read or has another form, or the list was not written.
 """
 
 from __future__ import annotations
@@ -31,8 +35,11 @@ import argparse
 import csv
 import importlib.util
 import json
+import os
 import re
+import subprocess
 import sys
+import tempfile
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -40,11 +47,15 @@ from types import ModuleType
 from typing import Any, NamedTuple
 
 ROOT = Path(__file__).resolve().parents[1]
+REPOSITORY = "https://github.com/DFXswiss/agent.git"
 SCHEMA = "heavy-results-check/v1"
 MESSAGE = 140
 """The longest description GitHub takes for a commit status."""
 NAMED = 20
 """How many tests of a reason the reports name."""
+COMMIT = re.compile(r"[0-9a-f]{40}")
+GIT_SECONDS = 40
+"""How long one call of Git may take: the release gate has a minute for everything."""
 TIME = "%Y-%m-%dT%H:%M:%SZ"
 TIME_FORM = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")
 
@@ -289,12 +300,46 @@ def current(rows: Mapping[str, Any], definition: Any, inventory: Any) -> dict[st
     return dict.fromkeys(names, results.NEVER)
 
 
+def fetched(commit: str, url: str, into: Path) -> Path:
+    """The files the check reads, of the commit `commit` of the repository `url`, in the empty directory `into`."""
+    if not COMMIT.fullmatch(commit):
+        raise ValueError("the commit is no full lower-case SHA")
+
+    def git(*args: str) -> None:
+        command = ["git", "-C", str(into), *args]
+        quiet = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+        subprocess.run(command, check=True, capture_output=True, timeout=GIT_SECONDS, env=quiet)
+
+    results_file = results.RESULTS.relative_to(results.ROOT).as_posix()
+    try:
+        git("init", "--quiet")
+        git("config", "core.symlinks", "false")
+        git("remote", "add", "origin", url)
+        git("fetch", "--quiet", "--depth=1", "--no-tags", "--filter=blob:none", "origin", commit)
+        git("sparse-checkout", "set", "--no-cone", "/tests/", f"/{results_file}")
+        git("checkout", "--quiet", "FETCH_HEAD")
+        roots = {place.root for place in heavy.load(into).discovery.values()}
+        git("sparse-checkout", "add", *(f"/{root}" for root in sorted(roots)))
+    except subprocess.SubprocessError as error:
+        raise ValueError(f"commit {commit[:8]} could not be fetched ({type(error).__name__})") from error
+    return into
+
+
 def main(argv: Sequence[str] | None = None, root: Path = ROOT, now: datetime | None = None) -> int:
     parser = argparse.ArgumentParser(description="Check that every heavy test passed within the last 72 hours.")
+    parser.add_argument("--commit", help="judge the files of this commit (full SHA) instead of this directory")
+    parser.add_argument("--url", default=REPOSITORY, help="the repository that holds the commit")
     parser.add_argument("--json", type=Path, help="write the verdict for programs to this file")
     parser.add_argument("--list", type=Path, help="write the tests of the source to this file")
     args = parser.parse_args(argv)
+    with tempfile.TemporaryDirectory() as empty:
+        return run(args, root, Path(empty), now or datetime.now(UTC).replace(microsecond=0))
+
+
+def run(args: argparse.Namespace, root: Path, empty: Path, now: datetime) -> int:
     try:
+        if args.commit is not None:
+            root = fetched(args.commit, args.url, empty)
         definition = heavy.load(root)
         text = (root / results.RESULTS.relative_to(results.ROOT)).read_text(encoding="utf-8")
         rows = results.table(text)
@@ -302,12 +347,12 @@ def main(argv: Sequence[str] | None = None, root: Path = ROOT, now: datetime | N
             raise results.ReportError("not as `scripts/last_test_results.py` writes it (a row twice or out of order)")
         inventory = heavy.tests_of(root, definition)
     except (OSError, ValueError, TypeError, csv.Error) as error:
-        line = f"Not judged: {error}".replace("\n", " ")[:MESSAGE]
+        line = f"Not judged: {error}".replace(f"{root}/", "").replace("\n", " ")[:MESSAGE]
         print(line)
         if args.json:
             write(args.json, {"schema": SCHEMA, "verdict": "error", "message": line, "valid_until": None})
         return 2
-    verdict = judge(rows, definition, inventory, now or datetime.now(UTC).replace(microsecond=0))
+    verdict = judge(rows, definition, inventory, now)
     print(message(verdict), summary(verdict, definition, inventory), sep="\n\n", end="")
     if args.json:
         write(args.json, document(verdict))
