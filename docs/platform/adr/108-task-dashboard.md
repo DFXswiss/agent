@@ -115,7 +115,13 @@ The catch-up ends once the tasks the workgroup's writes mark during one round fi
 Making it `ready` earlier and leaving the rest to the fold would be wrong: the watermark has passed marks of the workgroup that the fold skipped while the workgroup was `building`.
 That state is exposed, not hidden: each round that ends without `ready` is counted in `catch_rounds` (the state route) and logged (`tasks.counts catch_up`).
 The backfill takes the building workgroup with the fewest such rounds first, then the lowest ID (Review 2 of #2239 at 609154f, finding 2), so a busy workgroup gives the next one its turn after each of its rounds and holds no other up.
-A step of the job is one transaction with one kind of work (finding 3): a fold step, or, when nothing is marked since the watermark, a backfill step; after a step that ended a round of the fold, the next step is a backfill step first, so writes between every step never hold a backfill up.
+A step of the job is one transaction with one kind of work (finding 3): a fold step or a backfill step.
+Which one follows from the job's row (`hub.task_count_job.fold_run`, Review 2 of #2239 at 7204770, finding 1), not from the pass that runs the step.
+`fold_run` counts the fold steps since the backfill's last turn, and a fold step that ends its round sets it to `FOLD_TURN` (4).
+At `FOLD_TURN` the step is the backfill's turn: a backfill step when a workgroup is building, otherwise a fold step; below it the step folds, and counts when nothing is marked since the watermark.
+What is guaranteed while a workgroup is building: the step after a round of the fold ended is a backfill step, and at most `FOLD_TURN` fold steps come between two backfill steps - across the passes of the job, a restart of the hub and any length of a round.
+So neither marks written between steps nor a watermark a long transaction holds back stop a backfill; it takes at most five times as many steps as without marks, and the fold keeps at least four of five steps.
+The step counter of a pass of 609154f and 7204770 did not survive the pass: a round that ended with the last step of a pass was folded again from the start of the next one, and a backfill could wait for good.
 A step that fails is rolled back whole; the job counts the failed steps in a row and the error's class in its row, waits longer after each (`BACKOFF_SECONDS`, up to a minute) and says so in its status, and the next step that does not fail sets the count to zero - a crash in the middle of a backfill resumes at the cursor.
 A step that fails on a check of the kept tables - a count that would fall below zero, which only a drift leaves - would fail again on every pass, and the drift check would never run after it: the job then starts the counts again (`tasks.counts_negative`, Review 1 of #2239).
 The job's own row (`hub.task_count_job`) is entered at its first pass, with the watermark at that snapshot: before it no workgroup is `ready`.

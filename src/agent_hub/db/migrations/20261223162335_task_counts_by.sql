@@ -41,15 +41,18 @@
 -- `catch_rounds` counts the rounds of it that ended without `ready` (Review 2 of #2239 at 609154f, finding 2): the
 -- backfill takes the building workgroup with the fewest first, so one whose writes outpace its catch-up holds no other
 -- up, and the state route shows it.
+-- `hub.task_count_job.fold_run` counts the fold steps since the backfill's last turn (Review 2 of #2239 at 7204770,
+-- finding 1): the step after a round of the fold ended, and the step after `FOLD_TURN` fold steps in a row, is a
+-- backfill step, across the passes of the job and its restarts, so the fold never holds a building workgroup up.
 --
 -- The zeroing of a new generation (Review 1 of #2239, C1): `hub.task_count_wg.zero_cursor` is the place of the steps
 -- that set the kept rows of a workgroup to zero, at most `ZERO_PAGE` rows each, before its backfill counts - one
 -- step that set the 43,463 + 68,570 rows per dimension of 100,000 tasks to zero at once took about 440 ms.
 --
--- Rollout. Additive: three nullable columns of `hub.task_count_key`, four of `hub.task_count_wg` and one column with a
--- constant default of each of `hub.task_count_wg` and `hub.task_count_job` (no rewrite; the check of `catch_rounds`
--- reads the one row per workgroup), two new tables, the mark function replaced, one trigger
--- function on two tables.
+-- Rollout. Additive: three nullable columns of `hub.task_count_key`, four of `hub.task_count_wg`, one column with a
+-- constant default of `hub.task_count_wg` and two of `hub.task_count_job` (no rewrite; the checks of `catch_rounds`
+-- and `fold_run` read one row per workgroup and the job's one row), two new tables, the mark function replaced, one
+-- trigger function on two tables.
 -- Every workgroup starts again under its next generation (`building`, before the trigger exists): its requests take
 -- the present read until this release's job has counted it with the new dimensions. The previous hub code neither reads
 -- nor writes the new columns and tables, its writes of tasks are marked, and its writes of the job's state set
@@ -103,7 +106,8 @@ UPDATE hub.task_count_wg SET state = 'building', generation = generation + 1, cu
 ALTER TABLE hub.task_count_wg ADD COLUMN catch_xmin bigint NULL, ADD COLUMN catch_cursor uuid NULL,
   ADD COLUMN zero_cursor text[] NULL, ADD COLUMN by_generation bigint NULL,
   ADD COLUMN catch_rounds integer NOT NULL DEFAULT 0 CHECK (catch_rounds >= 0);
-ALTER TABLE hub.task_count_job ADD COLUMN by_stale boolean NOT NULL DEFAULT false;
+ALTER TABLE hub.task_count_job ADD COLUMN by_stale boolean NOT NULL DEFAULT false,
+  ADD COLUMN fold_run integer NOT NULL DEFAULT 0 CHECK (fold_run >= 0);
 
 CREATE FUNCTION hub.task_count_writer() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN

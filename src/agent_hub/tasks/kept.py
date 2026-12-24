@@ -95,6 +95,10 @@ READ_PENDING_MAX = 1000
 """The marked tasks a request corrects the kept counts by at most; with more it takes the present read."""
 PASS_STEPS = 50
 """The steps of one pass of the job."""
+FOLD_TURN = 4
+"""The fold steps in a row after which the next step is the backfill's turn (`step`, `hub.task_count_job.fold_run`;
+Review 2 of #2239 at 7204770, finding 1): while a workgroup is building, at least every fifth step of the job is a
+backfill step, and the fold keeps at least four of five steps while tasks are marked faster than it folds them."""
 PAUSE_SECONDS = 0.01
 """The pause after each step: the job runs in the hub's process beside its requests (as `workitems.follow`)."""
 INTERVAL_SECONDS = 1.0
@@ -688,6 +692,7 @@ class Job:
     round_cursor: UUID | None
     attempts: int
     failed_at: datetime | None
+    fold_run: int = 0
 
 
 _FOREIGN_SQL = (
@@ -714,7 +719,7 @@ def _job(connection: Connection, now: datetime | None = None) -> Job:
         " ON CONFLICT (id) DO NOTHING"
     )
     found = connection.execute(
-        f"SELECT watermark, round_xmin, round_cursor, attempts, failed_at, {_FOREIGN_SQL}, by_stale"
+        f"SELECT watermark, round_xmin, round_cursor, attempts, failed_at, {_FOREIGN_SQL}, by_stale, fold_run"
         " FROM hub.task_count_job WHERE id = 1 FOR UPDATE"
     ).fetchone()
     row = cast(tuple[Any, ...], found)
@@ -729,7 +734,14 @@ def _job(connection: Connection, now: datetime | None = None) -> Job:
     )
     if other.rowcount:
         LOG.warning("tasks.counts_generation restarted=%d", other.rowcount)
-    return Job(*row[:5])
+    return Job(
+        watermark=row[0],
+        round_xmin=row[1],
+        round_cursor=row[2],
+        attempts=row[3],
+        failed_at=row[4],
+        fold_run=int(row[7]),
+    )
 
 
 _NEW_GENERATION = (
@@ -940,14 +952,17 @@ def fold_step(connection: Connection, now: datetime, job: Job | None = None) -> 
     _apply(connection, tasks)
     if len(tasks) == FOLD_BATCH:
         connection.execute(
-            "UPDATE hub.task_count_job SET round_xmin = %s, round_cursor = %s, step_at = %s, attempts = 0 WHERE id = 1",
+            "UPDATE hub.task_count_job SET round_xmin = %s, round_cursor = %s, step_at = %s, attempts = 0,"
+            " fold_run = fold_run + 1 WHERE id = 1",
             (xmin, tasks[-1], now),
         )
         return MORE
+    # the round ended: the next step is the backfill's turn (`step`)
     connection.execute(
         "UPDATE hub.task_count_job SET watermark = GREATEST(watermark, %s), round_xmin = NULL,"
-        " round_cursor = NULL, rounds = rounds + 1, step_at = %s, attempts = 0 WHERE id = 1",
-        (xmin, now),
+        " round_cursor = NULL, rounds = rounds + 1, step_at = %s, attempts = 0, fold_run = GREATEST(fold_run, %s)"
+        " WHERE id = 1",
+        (xmin, now, FOLD_TURN),
     )
     return ROUND
 
@@ -1181,19 +1196,28 @@ def _catch_up(connection: Connection, now: datetime, wg: Building) -> bool:
     return True
 
 
-def step(connection: Connection, now: datetime, *, backfill_first: bool = False) -> str:
+def step(connection: Connection, now: datetime) -> str:
     """One step of the job, one transaction with one kind of work (Review 2 of #2239 at 609154f, finding 3): a fold
-    step (`fold_step`), or, when nothing is marked since the watermark, a backfill step (`build_step`) - so a step stays
-    within the bound of one of them. After a step that ended a round of the fold, `run` asks for a backfill step first
-    (`backfill_first`): writes that mark tasks between every step then never hold a backfill up, and the fold's next
-    round follows with the step after it. What the step did: `NOTHING`, `MORE`, `ROUND` or `BUILT`."""
+    step (`fold_step`), or a backfill step (`build_step`) - so a step stays within the bound of one of them.
+
+    Which one (Review 2 of #2239 at 7204770, finding 1) follows from the job's row, not from the pass that runs it:
+    `fold_run` counts the fold steps since the backfill's last turn, and a fold step that ended its round sets it to
+    `FOLD_TURN`. At `FOLD_TURN` the step is the backfill's turn - a backfill step when a workgroup is building, else a
+    fold step - and `fold_run` starts again at 0; below it the step folds, and counts when nothing is marked since the
+    watermark. So while a workgroup is building, the step after a round of the fold ended and at least every
+    `FOLD_TURN + 1`-th step is a backfill step, across the passes of `run`, a restart of the hub and any length of the
+    fold's rounds: marks written between steps, or a watermark a long transaction holds back, never hold a backfill up.
+    What the step did: `NOTHING`, `MORE`, `ROUND` or `BUILT`."""
     job = _job(connection, now)
-    if backfill_first and build_step(connection, now):
-        did = BUILT
+    if job.fold_run >= FOLD_TURN:
+        built = build_step(connection, now)
+        connection.execute("UPDATE hub.task_count_job SET fold_run = 0 WHERE id = 1")
+        did = BUILT if built else fold_step(connection, now, job)
     else:
         did = fold_step(connection, now, job)
         if did == NOTHING and build_step(connection, now):
             did = BUILT
+            connection.execute("UPDATE hub.task_count_job SET fold_run = 0 WHERE id = 1 AND fold_run <> 0")
     # a step that did not fail: the failed steps in a row are 0 again
     connection.execute("UPDATE hub.task_count_job SET attempts = 0 WHERE id = 1 AND attempts <> 0")
     return did
@@ -1233,7 +1257,6 @@ def run(context: Any) -> int:
     """One pass of the job `tasks.counts` (module docstring): register new workgroups, then steps until nothing is
     left or `PASS_STEPS`, then at most one drift check. The number of steps made."""
     made = 0
-    did = NOTHING
     with transaction(context.pool) as connection:
         if _waiting(connection, context.clock()):
             return 0
@@ -1245,7 +1268,7 @@ def run(context: Any) -> int:
                     return made
                 if index == 0:
                     register(connection, context.clock())
-                did = step(connection, context.clock(), backfill_first=did == ROUND)
+                did = step(connection, context.clock())
         except Exception as error:
             LOG.error("tasks.counts: a step failed with %s", type(error).__name__)
             with transaction(context.pool) as connection:

@@ -10,7 +10,8 @@
     ["failed_at", "timestamp with time zone"],
     ["error", "text"],
     ["cluster", "bigint"],
-    ["by_stale", "boolean"]
+    ["by_stale", "boolean"],
+    ["fold_run", "integer"]
   ],
   "defaults": [
     ["by_stale", "false"]
@@ -22,7 +23,8 @@
   "notes": {
     "columns": [
       "the one row of the job tasks.counts: its watermark, the round that runs and its failures; derived from hub.task and hub.task_attention, written only by the job tasks.counts (ADR-108 section 1b, migration 20261223094944_task_counts_kept)",
-      "by_stale: other code than this release's job wrote the state of the kept counts, so the counts per person and topic are not read until the job started them again (Review 2 of #2239, migration 20261223162335_task_counts_by)"
+      "by_stale: other code than this release's job wrote the state of the kept counts, so the counts per person and topic are not read until the job started them again (Review 2 of #2239, migration 20261223162335_task_counts_by)",
+      "fold_run: the fold steps since the backfill's last turn; at FOLD_TURN, and after a round of the fold ended, the next step is a backfill step, across passes and restarts (Review 2 of #2239 at 7204770, migration 20261223162335_task_counts_by)"
     ],
     "defaults": [
       "the counts per person and topic start as this release's (migration 20261223162335_task_counts_by)"
