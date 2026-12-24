@@ -130,6 +130,16 @@ PLACES: Mapping[str, str] = {
     "refused": "last_attempt",
     "outdated": "last_attempt",
     "stopped": "last_attempt",
+    # the GitHub approval of a release (ADR-1821 section 7): `last_attempt` runs while the request waits for it
+    "github_approval_pending": "last_attempt",
+    "review_not_connected": "last_attempt",
+    "review_no_access": "last_attempt",
+    "review_refused": "last_attempt",
+    "review_stale": "last_attempt",
+    "review_invalid": "last_attempt",
+    "review_unreachable": "last_attempt",
+    "review_facts_missing": "last_attempt",
+    "review_unanswered": "last_attempt",
 }
 """The entry (`Node.kind`) of every code that can hold a merge (module docstring)."""
 ATTEMPT_REASONS = frozenset(
@@ -143,9 +153,21 @@ ATTEMPT_REASONS = frozenset(
         "attempts_exhausted",
         "read_failed",
         "cancelled",
+        "review_not_connected",
+        "review_no_access",
+        "review_refused",
+        "review_stale",
+        "review_invalid",
+        "review_unreachable",
+        "review_facts_missing",
+        "review_unanswered",
     }
 )
 """The reasons of an ended merge request that say something no other entry says."""
+RULE_REASON = "rule_"
+"""The prefix of the reason that names a protection rule the hub does not know (`automerge.release_hold.RULE`)."""
+WAIT_REASONS = frozenset({"github_approval_pending"})
+"""The reasons a queued merge request waits for that no other entry says."""
 GROUPS = frozenset(
     {
         "ready",
@@ -405,7 +427,7 @@ FOUND: frozenset[str] = frozenset(
         "not_frozen", "frozen", "facts_fresh", "facts_waiting", "same_commit", "new_commit", "policy_current",
         "policy_changed", "assessor_ready", "assessor_unavailable", "assessor_failed", "executor_unavailable",
         "base_idle", "base_busy",
-        "no_failed_attempt", "attempt_failed", "approval_given", "approval_missing",
+        "no_failed_attempt", "attempt_failed", "attempt_waits", "approval_given", "approval_missing",
     }
 )  # fmt: skip
 """Every code of what an entry found; each has words in the client (`merge.found.<code>`)."""
@@ -839,8 +861,11 @@ class Tree:
         attempt = self.source.attempt
         if attempt is not None and attempt.head_sha == self.source.head_sha:
             reason = "cancelled" if attempt.state == "cancelled" else attempt.reason
-            if attempt.state in ("refused", "failed", "cancelled") and reason in ATTEMPT_REASONS:
+            named = reason is not None and (reason in ATTEMPT_REASONS or reason.startswith(RULE_REASON))
+            if attempt.state in ("refused", "failed", "cancelled") and reason is not None and named:
                 return Node("last_attempt", OPEN, "attempt_failed", values={"reason": reason}, read_at=attempt.at)
+            if attempt.state == "queued" and reason in WAIT_REASONS:
+                return Node("last_attempt", RUNNING, "attempt_waits", values={"reason": reason}, read_at=attempt.at)
         return Node("last_attempt", MET, "no_failed_attempt", read_at=self.source.now)
 
     def approval(self) -> Node:

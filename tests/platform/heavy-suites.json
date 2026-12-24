@@ -51,7 +51,8 @@
         "python -m pytest -m timing --junitxml={out}/results-timing.xml {paths}"
       ],
       "needs": [
-        "AGENT_TEST_PG"
+        "AGENT_TEST_PG",
+        "AGENT_CORE_TEST_POSTGRES"
       ],
       "alone": null
     },
@@ -156,7 +157,10 @@
         "make launcher-check"
       ],
       "needs": [
-        "web/node_modules/"
+        "web/node_modules/",
+        "python",
+        "ruff",
+        "mypy"
       ],
       "alone": null
     },

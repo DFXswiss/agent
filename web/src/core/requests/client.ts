@@ -103,7 +103,9 @@ export type Capability =
   | 'subscription_parallel'
   | 'subscription_screen'
   /** The second agent program's subscription login (`program.login`): the device announced `login.program`. */
-  | 'program_login';
+  | 'program_login'
+  /** The GitHub approval of a release (`github.release_review`, ADR-1821 section 7). */
+  | 'release_review';
 
 /**
  * What the hub chooses a device for (`purpose` of `GET /v1/me/devices`); `credential_check` for `credential.check` and

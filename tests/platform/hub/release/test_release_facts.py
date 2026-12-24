@@ -42,7 +42,15 @@ class Tokens:
         return None
 
 
-def answer(*, merge: Any = "default", state: str = "OPEN", head_branch: str = "staging") -> dict[str, Any]:
+def opinion(account: int | None, *, state: str = "APPROVED", head: str = HEAD, push: bool = True) -> dict[str, Any]:
+    """One node of `latestOpinionatedReviews`; `account` None: a deleted account or a bot."""
+    author = {} if account is None else {"databaseId": account}
+    return {"state": state, "authorCanPushToRepository": push, "commit": {"oid": head}, "author": author}
+
+
+def answer(
+    *, merge: Any = "default", state: str = "OPEN", head_branch: str = "staging", reviews: Any = (), more: Any = False
+) -> dict[str, Any]:
     found = (
         {"oid": "c" * 40, "tree": {"oid": TREE}, "parents": {"nodes": [{"oid": BASE}, {"oid": HEAD}]}}
         if merge == "default"
@@ -58,6 +66,7 @@ def answer(*, merge: Any = "default", state: str = "OPEN", head_branch: str = "s
                     "headRefName": head_branch,
                     "headRefOid": HEAD,
                     "potentialMergeCommit": found,
+                    "latestOpinionatedReviews": {"pageInfo": {"hasNextPage": more}, "nodes": list(reviews)},
                 },
                 "ref": {"target": {"oid": BASE}},
             }
@@ -235,7 +244,47 @@ def test_parse_refuses_errors_and_malformed_answers() -> None:
         ({"data": {"repository": None}}, "invalid_answer"),
         (answer(head_branch="develop"), "not_release"),
         (answer(merge={"oid": "c" * 40, "tree": {"oid": "short"}, "parents": {"nodes": []}}), "invalid_answer"),
+        (answer(reviews=[opinion(101)], more=True), "invalid_answer"),  # never read as complete
+        (answer(more=None), "invalid_answer"),
     ):
         with pytest.raises(facts.FactError) as refused:
             facts.parse_answer(body)
         assert refused.value.code == code
+
+
+def test_the_job_keeps_who_approves_exactly_the_head(checkpoints: Checkpoints) -> None:
+    """ADR-1821 section 7: the hub answers the central executor from these lists; the newest opinion of an account
+    counts, of the head alone, apart by whether it may push. Red on the old state: the hub kept no reviews with their
+    account."""
+    release_pull(checkpoints)
+    hub, org = checkpoints.outbox.hub, str(checkpoints.outbox.desk.org)
+    reviews = [
+        opinion(103),
+        opinion(101),
+        opinion(102, push=False),
+        opinion(104, head="4" * 40),
+        opinion(105, state="CHANGES_REQUESTED"),
+        opinion(106, state="DISMISSED"),
+        opinion(None),
+    ]
+    tokens, seen = Tokens(org), list[Any]()
+    facts.read_facts(hub.pool, hub.clock, tokens, reader=reader(tokens, answer(reviews=reviews), seen=seen))
+    kept = "SELECT approved_by, approved_no_access FROM hub.release_fact"
+    assert checkpoints.outbox.desk.rows(kept) == [([101, 103], [102])]
+    assert "latestOpinionatedReviews(first: 100)" in seen[0]["query"]
+    facts.read_facts(hub.pool, hub.clock, tokens, reader=reader(tokens, answer(merge=None, reviews=[opinion(102)])))
+    assert checkpoints.outbox.desk.rows(kept) == [([102], [])]
+
+
+def test_the_facts_are_as_old_as_the_begin_of_their_read(checkpoints: Checkpoints) -> None:
+    """A review given while the read runs may be missing in its answer, so the time of its end would claim too much."""
+    release_pull(checkpoints)
+    hub, org = checkpoints.outbox.hub, str(checkpoints.outbox.desk.org)
+    tokens, began = Tokens(org), hub.clock()
+
+    def slow(_request: httpx.Request) -> httpx.Response:
+        hub.clock.advance(9)
+        return httpx.Response(200, json=answer())
+
+    facts.read_facts(hub.pool, hub.clock, tokens, reader=facts.Reader(tokens, transport=httpx.MockTransport(slow)))
+    assert checkpoints.outbox.desk.rows("SELECT read_at FROM hub.release_fact") == [(began,)]

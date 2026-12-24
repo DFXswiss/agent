@@ -45,6 +45,7 @@ def test_device(): pytest.skip("no device")
 class TestGroup:
     def test_two(self): ...
 """
+PAGE = "web/tests/unit.test.ts"
 NPX = """#!/usr/bin/env python3
 import json, os, sys, time
 file = os.path.abspath("tests/unit.test.ts")
@@ -357,6 +358,66 @@ def test_what_a_change_touches(repository: Repository, capfd: pytest.CaptureFixt
         "1 central files touch no run by themselves",
         "- src/any.py",
     ]
+
+
+def test_the_check_of_what_a_change_touches(repository: Repository, capfd: pytest.CaptureFixture[str]) -> None:
+    base = repository.commit()
+    repository.git("branch", "develop")
+    assert call(repository, "check", "--base", "develop") == 0
+    repository.write(PAGE, "it('adds', () => {});\n\n")
+    repository.commit()
+    capfd.readouterr()
+    assert call(repository, "check", "--base", "develop") == 1
+    assert capfd.readouterr().out.splitlines() == [
+        f"1 heavy test runs touched since {base[:12]}",
+        f"- {UNITS}: not renewed ({PAGE})",
+        "",
+        "Start each one alone, enter the line it prints, commit the row (a red run needs its repair first):",
+        f"  python3 scripts/due_tests.py run {shlex.quote(UNITS)}",
+    ]
+    repository.rows[UNITS] = "2026-12-24T09:00:00Z,1.000,4,fail"
+    repository.commit()
+    assert call(repository, "check", "--base", "develop") == 1
+    assert f"- {UNITS}: fail ({PAGE})" in capfd.readouterr().out
+    repository.rows[UNITS] = "2026-12-24T10:00:00Z,1.000,4,pass"
+    repository.save()  # entered, not committed yet
+    assert call(repository, "check", "--base", "develop") == 0
+    repository.commit()
+    assert call(repository, "check", "--base", "develop") == 0
+
+
+def test_a_newer_row_of_develop_leaves_a_run_renewed(repository: Repository, capfd: pytest.CaptureFixture[str]) -> None:
+    repository.commit()
+    repository.git("branch", "topic")
+    repository.rows[UNITS] = "2026-12-24T10:00:00Z,1.000,4,pass"  # develop, after the run of the branch
+    develop = repository.commit()
+    repository.git("checkout", "--quiet", "topic")
+    repository.write(PAGE, "it('adds', () => {});\n\n")
+    repository.rows[UNITS] = "2026-12-24T09:00:00Z,1.000,4,pass"
+    repository.commit()
+    repository.git("merge", "--quiet", "--strategy-option", "theirs", "--message", "take develop", develop)
+    assert rows(repository)[UNITS].last_run == "2026-12-24T10:00:00Z"
+    assert call(repository, "check", "--base", develop) == 0
+    assert f"- {UNITS}: pass ({PAGE})" in capfd.readouterr().out
+    # a newer row of develop alone renews nothing for a branch that ran nothing
+    repository.git("checkout", "--quiet", "-b", "other", f"{develop}~1")
+    repository.write(PAGE, "it('adds', () => {});\n\n\n")
+    repository.git("commit", "--quiet", "--all", "--message", "a change without a run")
+    repository.git("merge", "--quiet", "--message", "take develop", develop)
+    assert call(repository, "check", "--base", develop) == 1
+
+
+def test_a_row_that_cannot_be_compared_is_not_taken_as_renewed(
+    repository: Repository, capfd: pytest.CaptureFixture[str]
+) -> None:
+    base = repository.commit()
+    repository.write(PAGE, "it('adds', () => {});\n\n")
+    repository.rows[UNITS] = "2026-12-24T09:00:00Z,1.000,4,pass"
+    repository.commit()
+    held = repository.git("rev-parse", f"{base}:{RESULTS}")
+    (repository.root / ".git" / "objects" / held[:2] / held[2:]).unlink()
+    assert call(repository, "check", "--base", base) == 2
+    assert capfd.readouterr().err.startswith("git: ")
 
 
 def test_a_base_without_the_result_file_and_one_that_is_no_commit(

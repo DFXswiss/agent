@@ -1133,29 +1133,80 @@ def test_the_workflows_of_the_definition(committed: Any) -> None:
             assert f"./.github/workflows/{entry.workflow}" in uses
 
 
-WITHOUT_A_ROW = {
-    "test.yml": {"shard", "timing", "pytest", "cancelled"},
-    "platform-runner.yml": {"plan", "runner", "realhub", "timing", "guest-linux", "combine", "cancelled"},
-    "platform-guest-linux.yml": {"guest-linux", "linux-root"},
-    "platform-hub-volume.yml": {"volume"},
-    "platform-web.yml": set(),
-    "platform-web-e2e.yml": {"vitest", "shard", "merge", "cancelled"},
+JOBS: dict[str, dict[str, tuple[str, ...]]] = {
+    "test.yml": {"shard": ("legacy",), "timing": ("legacy",)},
+    "platform-runner.yml": {"runner": ("platform",), "realhub": ("platform",), "timing": ("platform",)},
+    "platform-guest-linux.yml": {"guest-linux": ("linux as root",), "linux-root": ("linux as root",)},
+    "platform-hub-volume.yml": {"volume": ("volume",)},
+    "platform-web.yml": {
+        "web": ("web checks",),
+        "vitest": ("vitest coverage", "vitest"),
+        "e2e-static": ("e2e static checks",),
+    },
+    "platform-web-e2e.yml": {
+        "shard": ("playwright", "playwright devices", "playwright volume", "playwright performance"),
+    },
 }
-"""Jobs of the heavy suites that need no row: their tests are in runs, they only prepare others (`plan`) or post a
-status (`cancelled`), or they judge the data of the whole suite, which no single run has (`pytest`, `combine`, `merge`,
-and `vitest` of platform-web-e2e: the coverage gates)."""
+"""The jobs of the heavy suites that test, each with the kinds of the runs that hold what it tests (ADR-2663, "What each
+job of a suite is now")."""
+
+WITHOUT_A_ROW = {
+    "test.yml": {"pytest", "cancelled"},
+    "platform-runner.yml": {"plan", "guest-linux", "combine", "cancelled"},
+    "platform-guest-linux.yml": set(),
+    "platform-hub-volume.yml": set(),
+    "platform-web.yml": set(),
+    "platform-web-e2e.yml": {"vitest", "merge", "cancelled"},
+}
+"""The other jobs: they prepare others (`plan`), call another suite (`guest-linux`), post a status (`cancelled`), or
+judge the data of the whole suite, which no single run has (`pytest`, `combine`, `merge`, and `vitest` of
+platform-web-e2e: the coverage gates)."""
 
 
-def test_every_job_of_a_heavy_suite_has_a_row_or_needs_none(committed: Any) -> None:
-    kinds = [committed.kinds[run.kind] for run in committed.runs]
-    for entry in committed.suites:
-        jobs = workflow(entry.workflow)["jobs"]
-        assert jobs.keys() >= WITHOUT_A_ROW[entry.workflow], entry.name
-        named = {key: job.get("name", key) for key, job in jobs.items() if key not in WITHOUT_A_ROW[entry.workflow]}
-        assert sorted(named.values()) == sorted(kind.job for kind in kinds if kind.suite == entry.name and kind.job), (
-            entry.name
-        )
-        assert not [key for key in named if "strategy" in jobs[key]], entry.name
+def test_every_job_of_a_heavy_suite_is_in_runs_or_needs_no_row(committed: Any) -> None:
+    suites = {suite.name: suite.workflow for suite in committed.suites}
+    for file in suites.values():
+        assert sorted(workflow(file)["jobs"]) == sorted([*JOBS[file], *WITHOUT_A_ROW[file]]), file
+    held = {(file, kind) for file, jobs in JOBS.items() for kinds in jobs.values() for kind in kinds}
+    assert held == {(suites[committed.kinds[run.kind].suite], run.kind) for run in committed.runs}
+
+
+def commands_of(file: str, key: str) -> str:
+    """The commands of a job; a target of the Makefile stands for its recipe as well."""
+    text = "\n".join(step.get("run", "") for step in workflow(file)["jobs"][key]["steps"])
+    recipes = re.split(r"^([\w-]+):.*\n", (ROOT / "Makefile").read_text(encoding="utf-8"), flags=re.MULTILINE)
+    targets = dict(zip(recipes[1::2], recipes[2::2], strict=True))
+    return "\n".join([text, *(recipe for name, recipe in targets.items() if f"make {name}" in text)])
+
+
+def selections(text: str) -> set[str]:
+    """The marker expressions with which pytest is started."""
+    return set(re.findall(r'-m "?((?:not )?\w+(?: and (?:not )?\w+)*)"? (?:--junitxml|-s\b)', text))
+
+
+def test_the_runs_select_the_tests_the_jobs_select(committed: Any) -> None:
+    """A job and the runs that hold its tests leave out the same markers, start the same checks and open the same
+    projects of the browser suite, so no test of a job is lost between two rows."""
+    for file, jobs in JOBS.items():
+        found: dict[str, set[str]] = {}
+        for key, names in jobs.items():
+            text = commands_of(file, key)
+            for name in names:
+                found[name] = found.get(name, set()) | selections(text)
+                kind = committed.kinds[name]
+                if kind.job:
+                    assert kind.job == workflow(file)["jobs"][key].get("name", key)
+                    assert set(" ".join(kind.commands).split()) <= set(text.split()), name
+        for name, chosen in found.items():
+            assert chosen == selections(" ".join(committed.kinds[name].commands)), name
+    for name in ("legacy", "platform", "linux as root", "volume"):
+        assert selections(" ".join(committed.kinds[name].commands)), name
+    plan = (ROOT / "web" / "e2e" / "shards" / "plan.ts").read_text(encoding="utf-8")
+    lists = re.findall(r"projects\(([^)]*)\)|PERFORMANCE = \[([^\]]*)\]", plan)
+    planned = set(re.findall(r"'([\w-]+)'", " ".join(part for pair in lists for part in pair)))
+    playwright = " ".join(" ".join(committed.kinds[name].commands) for name in JOBS["platform-web-e2e.yml"]["shard"])
+    assert planned == set(re.findall(r"--project=([\w-]+)", playwright))
+    assert len(planned) > 5
 
 
 def test_every_other_list_of_the_heavy_suites_agrees(committed: Any) -> None:
