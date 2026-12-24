@@ -25,7 +25,7 @@ Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): t
 
 - The heavy suites (final): only the light checks are mandatory before `develop`, exactly the light workflows the release gate judges (`platform-static.yml` with `static`, `platform-pr-check.yml` with `check`).
   The heavy suites `test`, `platform-runner`, `platform-web`, `platform-web-e2e` and `release suites` stay as they are: started by hand and judged on `staging` by the release gate.
-  Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): they stay manual, and the releases read their results instead of a run on `staging`.
+  Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): they stay manual, and the release into `main` reads their results instead of a run on `staging`.
 - The rule for `staging`, in the owner's words: „auf staging darf es keine automatischen ci läufe geben die nicht auch auf develop automatisch sind“.
   In English: no CI run may start automatically for `staging` unless it also starts automatically for `develop`.
 

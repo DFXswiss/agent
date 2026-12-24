@@ -254,6 +254,7 @@ POST /v1/device/renewal-handovers,0,0
 POST /v1/device/renewal-handovers/confirm,0,0
 GET /v1/device/requests/{id},0,0
 POST /v1/device/requests/{id}/picture,0,0
+POST /v1/device/requests/{id}/release-review,0,0
 POST /v1/device/requests/{id}/responses,0,0
 POST /v1/device/run-placements/cancel,0,0
 POST /v1/device/run-placements/report,0,0

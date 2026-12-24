@@ -174,6 +174,7 @@ This decision keeps what was decided for this repository and why:
 
 Not built yet, each in a pull request of its own:
 
-- No light check compares the rows of the heavy tests with what a pull request touches, so until then the author and both reviews see to it.
+- No light check compares the rows of the heavy test runs with what a pull request touches, so until then the author and both reviews see to it.
+  For the endpoints `scripts/response_times_touched.py` does so in `platform-pr-check`.
 - No command starts what is due: `scripts/heavy_results_check.py` names it, `scripts/heavy_tests.py` prints the commands of one run, and `heavy-results.yml` runs all suites at once.
 - The rows of the three runs that are a job of `platform-web` come only from the list of jobs of a run of `heavy-results`.
