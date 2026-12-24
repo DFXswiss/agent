@@ -499,9 +499,15 @@ def test_done_dropped_and_open_again_keep_the_count(writer: psycopg.Connection[A
         store.finish_todo(
             writer, scene.org, scene.task, uuid7(), repo=scene.repo, number=8, head=DONE, now=later, by=person
         )
-    for origin, extra in (("review", {}), ("person", {}), ("session", {}), ("other", {"by": person})):
+    refused: tuple[tuple[str, UUID | None], ...] = (
+        ("review", None),
+        ("person", None),
+        ("session", None),
+        ("other", person),
+    )
+    for origin, by in refused:
         with raises("params_invalid", "origin"):
-            store.add_todo(writer, scene.org, scene.task, origin=origin, now=NOW, **extra)
+            store.add_todo(writer, scene.org, scene.task, origin=origin, now=NOW, by=by)
     with raises("params_invalid", "done"):
         store.finish_todo(writer, scene.org, scene.task, third.id, repo=scene.repo, number=8, head=DONE, now=later)
     with raises("not_found"):
@@ -1049,7 +1055,9 @@ def test_nothing_but_the_storage_names_the_new_tables() -> None:
     `bind`; `tests/platform/hub/operations/test_task_todos.py`); the routes, operations and jobs of the other switches
     come with their parts, each behind its switch. The merge assessment of the executor and the stored decision read
     `core_pull.open_blockers` and ask it only while the switch `finding_classes` is on (ADR-2294,
-    `tests/platform/hub/mergepolicy/test_engine.py`, `tests/platform/hub/evaluation/test_decide.py`)."""
+    `tests/platform/hub/mergepolicy/test_engine.py`, `tests/platform/hub/evaluation/test_decide.py`). The count of
+    the open to-dos a release contains is kept by `records/contained.py`, only while `task_todos` is on
+    (`tests/platform/hub/records/test_contained.py`)."""
     root = Path(agent_hub.__file__).parent
     names = re.compile(
         r"(FROM|INTO|UPDATE|JOIN)\s+hub\.(pull_record|pull_finding|task_todo_item)\b"
@@ -1064,6 +1072,7 @@ def test_nothing_but_the_storage_names_the_new_tables() -> None:
         "evaluation/decide.py",
         "mergepolicy/assess.py",
         "mergepolicy/engine.py",
+        "records/contained.py",
         "records/operations.py",
         "records/outside.py",
         "records/routes.py",

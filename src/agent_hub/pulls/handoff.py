@@ -83,6 +83,7 @@ from agent_hub.github_access import IN_EFFECT
 from agent_hub.pulls import derive, linked, tasks
 from agent_hub.pulls.queue import QUEUE, DirtyQueue, Key
 from agent_hub.pulls.sync import new_id
+from agent_hub.records import contained
 from agent_hub.sessions.effects import Effects
 from agent_hub.webhooks import store
 from agent_hub.webhooks.deliveries import repo_of
@@ -455,10 +456,22 @@ def store_pull(
         _change(connection, repo, number, kind_of, old=was, new=now_is, seq=seq, now=now)
 
 
-def write_pull(connection: Any, repo: Repo, number: int, *, fields: Mapping[str, Any], seq: int, now: datetime) -> bool:
+def write_pull(
+    connection: Any,
+    repo: Repo,
+    number: int,
+    *,
+    fields: Mapping[str, Any],
+    seq: int,
+    now: datetime,
+    count_contained: bool = False,
+) -> bool:
     """The fast path of a `pull_request` payload (module docstring); False when the stored row is newer. A new pull
     request or a changed title writes the title's task link in the same transaction (`tasks.link_title`); the
-    repository's claim lock is taken before the row's (`tasks.lock_claims`)."""
+    repository's claim lock is taken before the row's (`tasks.lock_claims`). With `count_contained` (switch
+    `task_todos` on) a write that makes a release pull request new or changes its state, base or head, or that links a
+    merged pull request to a task by its title, queues the count of the repository's release pull requests at its end
+    (`agent_hub.records.contained`)."""
     tasks.lock_claims(connection, repo.id, org_id=repo.org_id, title=fields["title"])
     found = _pulls(connection, repo, "number = %s", (number,))
     old = found[0] if found else None
@@ -471,8 +484,13 @@ def write_pull(connection: Any, repo: Repo, number: int, *, fields: Mapping[str,
     if old is not None and (moved or old["base"] != fields["base"]):
         values["mergeable_current"] = False
     store_pull(connection, repo, number, old, values=values, seq=seq, now=now)
+    linked = None
     if old is None or old["title"] != fields["title"]:
-        tasks.link_title(connection, org_id=repo.org_id, pull=(repo.id, number), title=fields["title"], now=now)
+        linked = tasks.link_title(
+            connection, org_id=repo.org_id, pull=(repo.id, number), title=fields["title"], now=now
+        )
+    if count_contained and contained.moves_count(old, fields, linked=linked is not None):
+        contained.queue_repo(connection, repo.id, now)  # last: after the pull request's row and its links
     return True
 
 
@@ -581,7 +599,7 @@ def _open_with_head(connection: Any, repo: Repo, head_sha: str) -> list[int]:
 @dataclass(frozen=True)
 class Hand:
     """One delivery handed to one listed repository: the transaction, the repository, the event, its payload, its
-    `seq` and the hub's time."""
+    `seq`, the hub's time and the switch `task_todos` (`write_pull`, `count_contained`)."""
 
     connection: Any
     repo: Repo
@@ -589,6 +607,7 @@ class Hand:
     payload: Mapping[str, Any]
     seq: int
     now: datetime
+    count_contained: bool = False
 
 
 Handler = Callable[[Hand], list[Read]]
@@ -600,7 +619,15 @@ def _pull_request(hand: Hand) -> list[Read]:
         return []
     fields = pull_fields(hand.payload)
     if fields is not None:
-        write_pull(hand.connection, hand.repo, number, fields=fields, seq=hand.seq, now=hand.now)
+        write_pull(
+            hand.connection,
+            hand.repo,
+            number,
+            fields=fields,
+            seq=hand.seq,
+            now=hand.now,
+            count_contained=hand.count_contained,
+        )
     return [Read(Key.pull(hand.repo.id, number), "pull_request")]
 
 
@@ -695,20 +722,21 @@ def hand_off(
     seq: int,
     now: datetime,
     *,
+    count_contained: bool = False,
     effects: Effects | None = None,
 ) -> list[Read]:
     """Write what the delivery `seq` of `event` carries for every listed core repository it names, and for a
     `pull_request` the state of the linked pull request of any repository (`linked.from_delivery`), in the caller's
-    transaction; the reads to queue after the commit (module docstring). `effects` takes the `pr_watch` frame of every
-    linked pull request's link whose cause of a failed read the delivery cleared (`linked.cause_frames`), sent after
-    the commit."""
+    transaction; the reads to queue after the commit (module docstring). `count_contained` as of `write_pull`.
+    `effects` takes the `pr_watch` frame of every linked pull request's link whose cause of a failed read the delivery
+    cleared (`linked.cause_frames`), sent after the commit."""
     handler = HANDLERS.get(event)
     full_name = repo_of(payload)
     if handler is None or full_name is None:
         return []
     reads: list[Read] = []
     for repo in listed_repos(connection, full_name):
-        reads.extend(handler(Hand(connection, repo, event, payload, seq, now)))
+        reads.extend(handler(Hand(connection, repo, event, payload, seq, now, count_contained)))
     if event == "pull_request":
         # the state of a linked pull request of any repository the installation reaches (ADR-1316 D-2), written only for
         # the organizations whose installation reaches it (the delivery's); after the listed repository's pull request,
@@ -731,14 +759,22 @@ class Reads(list[Read]):
         self.frames = Effects() if frames is None else frames
 
 
-def hand_off_safely(connection: Any, event: str, payload: Mapping[str, Any], seq: int, now: datetime) -> list[Read]:
+def hand_off_safely(
+    connection: Any,
+    event: str,
+    payload: Mapping[str, Any],
+    seq: int,
+    now: datetime,
+    *,
+    count_contained: bool = False,
+) -> list[Read]:
     """`hand_off` in a savepoint: any error rolls back the hand-off only, is logged and counted (module docstring). The
     reads carry the hand-off's live frames (`Reads`), which `enqueue` sends after the caller's commit; a rolled back
     hand-off carries none."""
     try:
         with connection.transaction():
             frames = Effects()
-            reads = hand_off(connection, event, payload, seq, now, effects=frames)
+            reads = hand_off(connection, event, payload, seq, now, count_contained=count_contained, effects=frames)
         return Reads(reads, frames)
     except Exception as exc:  # whatever fails, the delivery is stored all the same
         LOG.warning(

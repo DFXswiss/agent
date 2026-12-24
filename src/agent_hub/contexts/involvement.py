@@ -66,7 +66,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.device.access import DeviceView
 from agent_hub.errors import HubError
 from agent_hub.pulls import linked, tasks
-from agent_hub.records import outside
+from agent_hub.records import contained, outside
 from agent_hub.sessions.effects import Effects
 from agent_hub.tasks import obligations
 
@@ -179,8 +179,11 @@ def register(
     core_org: str | None = None,
     aliases: Sequence[tuple[int, str]] = (),
     head: str | None = None,
+    count_contained: bool = False,
 ) -> bool:
-    """Store a device's row (module docstring); True for a replay. A new row of a role in `LINKING` links a tag
+    """Store a device's row (module docstring); True for a replay. `count_contained` (switch `task_todos` on): a new
+    task link of a merged pull request queues the count of its repository's release pull requests as the last statement
+    (`agent_hub.records.contained.queue_linked`). A new row of a role in `LINKING` links a tag
     nothing links yet to the session's task (`store.new_link`; `effects`: the frames of that link). `pull`, the pull
     request in the clear a device names for a repository of `GET /v1/device/core-repos`, is kept with the row's tag for
     a session of the core organization (`pulls.linked.name`, ADR-1316 D-2) and, for a listed coordinated core
@@ -223,14 +226,7 @@ def register(
         (operation_id, session.wg_id, epoch, tag, session.task_id, session.session_id, role, sealed, operation[3], now),
     ).fetchone()
     if stored is None:
-        found = cast(tuple[Any, ...], _find(connection, operation_id))
-        if found[2] != session.session_id or not _same(found, epoch, tag, role):
-            raise HubError("id_conflict")
-        changes = same.record(connection, session.wg_id, [(epoch, tag), *aliases]) if aliases else []
-        if changes:
-            _mark(connection, session, device, changes, now=now)
-        else:
-            recorder.unchanged()
+        _replay(connection, session, device, operation_id, (epoch, tag, role), aliases=aliases, now=now)
         return True
     # the rows of the pull request's links are locked before the audit lock (the lock order of the link writers,
     # `watch._reread`); under the audit lock only the link this request inserted is marked (`same.join`, the row the
@@ -241,8 +237,9 @@ def register(
     # the audit lock - holding them while waiting for the audit lock would close a cycle with it
     connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
     core = core_org is not None and str(session.org_id) == core_org
+    task_linked = False
     if pull is not None:
-        _pull_rows(
+        task_linked = _pull_rows(
             connection,
             session,
             operation_id=operation_id,
@@ -266,6 +263,10 @@ def register(
         device_id=device,
     )
     _link(connection, session, device, (epoch, tag), role=role, sealed=sealed, now=now, effects=effects, links=links)
+    if count_contained and task_linked and pull is not None:
+        # after every other row of the task, the pull request and the link; before the names lock below, as a delivery's
+        # hand-off writes its queue row in its handler before `linked.from_delivery` takes the names lock
+        contained.queue_linked(connection, session.org_id, pull, now)
     if pull is not None and core:
         # the pull request of the tag in the clear, whatever repository (ADR-1316 D-2): a link of it leaves the open
         # list once it ended, also after its task closed (`agent_hub.pulls.linked`). Only for a session of the core
@@ -322,6 +323,29 @@ def _link(
         _mark(connection, session, device, changes, now=now)
 
 
+def _replay(
+    connection: Connection,
+    session: store.SessionRow,
+    device: UUID,
+    operation_id: str,
+    row: tuple[int, str, str],
+    *,
+    aliases: Sequence[tuple[int, str]],
+    now: datetime,
+) -> None:
+    """A replay of the stored row of `operation_id` (`register`): the same session, epoch, tag and role (`row`), else
+    `id_conflict`; it writes nothing but the marks of `aliases` that changed (`same.record`)."""
+    epoch, tag, role = row
+    found = cast(tuple[Any, ...], _find(connection, operation_id))
+    if found[2] != session.session_id or not _same(found, epoch, tag, role):
+        raise HubError("id_conflict")
+    changes = same.record(connection, session.wg_id, [(epoch, tag), *aliases]) if aliases else []
+    if changes:
+        _mark(connection, session, device, changes, now=now)
+    else:
+        recorder.unchanged()
+
+
 def _pull_rows(
     connection: Connection,
     session: store.SessionRow,
@@ -333,12 +357,13 @@ def _pull_rows(
     core: bool,
     at: datetime,
     now: datetime,
-) -> None:
+) -> bool:
     """The clear rows a new involvement row with `pull` writes, under the audit lock (`register`): the task link of a
     core repository (`tasks.link_operation`, which writes none for a repository the hub does not list); with `head`,
     for a repository the session's organization does not list at all, the row of `hub.pull_record_pull` instead
     (`outside.note`), and the task link only for a session of the core organization (`core`, as `tasks.check_pull`
-    asks without a head). A repository listed only for the overview gets neither: its review comments decide."""
+    asks without a head). A repository listed only for the overview gets neither: its review comments decide. True
+    when it wrote a task link."""
     listed = None if head is None else outside.listed(connection, session.org_id, pull[0])
     if head is not None and listed is None:
         outside.note(
@@ -351,9 +376,9 @@ def _pull_rows(
             at=at,
             now=now,
         )
-        return
+        return False
     if head is None or (listed and core):
-        tasks.link_operation(
+        return tasks.link_operation(
             connection,
             org_id=session.org_id,
             task_id=session.task_id,
@@ -363,6 +388,7 @@ def _pull_rows(
             at=at,
             pull=pull,
         )
+    return False
 
 
 def _mark(

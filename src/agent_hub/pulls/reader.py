@@ -87,6 +87,7 @@ from agent_hub.pulls.graphql import (
     variables,
 )
 from agent_hub.pulls.queue import QUEUE, DirtyQueue, Item, Key
+from agent_hub.records import contained
 
 LOG = logging.getLogger("agent_hub.pulls")
 PASS_SECONDS = 1.0
@@ -444,6 +445,8 @@ class Reader:
             # the record decides only in a coordinated repository (an entry of `core_repos.json`, `coordinated`): a
             # repository the hub reads only for the overview has no records and keeps its comments
             records_decide=entry is not None and context.config.features.enabled(RECORDS_DECIDE),
+            # the count of open to-dos a release contains (switch `task_todos`, `agent_hub.records.contained`)
+            count_contained=contained.on(context.config.features),
         )
         with transaction(context.pool) as connection:
             written = store.write_pull(

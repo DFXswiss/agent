@@ -1015,10 +1015,17 @@ def test_the_relay_notes_a_delivery_where_it_hands_it_to_the_pull_reader(monkeyp
     monkeypatch.setattr(deliveries, "extract", lambda event, found: None)
     monkeypatch.setattr(store, "record", lambda *args: 7)
     monkeypatch.setattr(store, "count", lambda *args: None)
-    monkeypatch.setattr(handoff, "hand_off_safely", lambda *args: [])
+    forwarded: list[bool] = []
+
+    def hand_off_safely(*args: object, count_contained: bool) -> list[object]:
+        forwarded.append(count_contained)
+        return []
+
+    monkeypatch.setattr(handoff, "hand_off_safely", hand_off_safely)
     owner_row = store.Stored(9, "d-9", uuid4(), "pull_request", json.dumps(payload()).encode(), NOW, store.OWNER)
     assert relay._hand_on(None, owner_row, NOW) == (True, [], None)
     assert len(pending) == 1
+    assert forwarded == [False]  # the switch `task_todos` reaches the hand-off as it was given, off by default
     app_body = json.dumps(payload(number=13)).encode()
     app_row = store.Stored(10, "d-10", uuid4(), "pull_request", app_body, NOW, store.APP)
     assert relay._hand_on(None, app_row, NOW) == (True, [], None)
@@ -1035,15 +1042,24 @@ def test_each_relay_pass_takes_the_switch_of_the_page_line(pool: Pool, monkeypat
     pending = page_link.Pending()
     monkeypatch.setattr(page_link, "PENDING", pending)
     monkeypatch.setattr(relay, "_echo", lambda stage, call: None)
-    monkeypatch.setattr(relay, "relay_one", lambda connection, now: relay.Idle(0))
+    counted: list[bool] = []
+
+    def relay_one(connection: object, now: object, *, count_contained: bool) -> relay.Idle:
+        counted.append(count_contained)
+        return relay.Idle(0)
+
+    monkeypatch.setattr(relay, "relay_one", relay_one)
     context = SimpleNamespace(
         pool=pool, clock=lambda: NOW, config=SimpleNamespace(features=Switches("local", frozenset({PULL_PAGE_LINK})))
     )
+    on: list[bool] = []
     assert relay.drain(context) == 0
-    assert pending.on
+    on.append(pending.on)
     context.config.features = Switches("local")
     assert relay.drain(context) == 0
-    assert not pending.on
+    on.append(pending.on)
+    assert on == [True, False]
+    assert counted == [False, False]  # `task_todos` is off in both sets of switches
 
 
 @pytest.mark.parametrize(
