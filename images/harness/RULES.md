@@ -463,8 +463,8 @@ Operation types and parameter examples:
   `{"type": "test.run", "params": {"kind": "unit", "command": "cd repos/example-org/example-repo && npm ci && npm test"}}`
   Where the platform offers it, `files` (files or folders relative to `/workspace`) names result files the platform
   takes out of the test VM before it goes, also after a red run, and `files_from` (run IDs of the same task) puts those
-  of earlier runs into `/workspace/.test-runs/<run_id>/<path>` of a later one: run the parts of a split suite apart and
-  combine their coverage in a last run.
+  of earlier runs into `/workspace/.test-runs/<run_id>/<path>` of a later one: for example to
+  combine the coverage of several runs in a last one.
   Check `missing` and `reason` of the result's `files`, and `present` of each run in the result's `files_from` (in the
   VM: `/workspace/.test-runs/runs.json`): a part that is absent is named there, never left out.
   The files are kept for a day on the device of your session; without the feature the request is `params_invalid`.
@@ -909,6 +909,7 @@ rule yet, it holds all the same.
   A repository keeps one row per test run (`test,last_run,duration_seconds,cpu_cores,result`) and one per endpoint
   (`endpoint,duration_ms,measured_at`), times in UTC.
   A time of 0, or none, means never run or never measured, and such a row is due.
+  A duration of 0.000 beside a real time is a real run.
   Values come only from a real run and only through the repository's script, never by hand or estimated.
   A red run is entered red, a value over 100 ms is entered and named in the pull request, and what did not run keeps its
   row.
@@ -942,7 +943,8 @@ rule yet, it holds all the same.
   Review 1 of the head, and the A38 guard refuses a local CI report whose run started before it; neither asks you to run
   them afterwards.
 - **What stays automatic.**
-  The light checks of a pull request, and nothing else (section "No CI before Review 1").
+  The light checks of a pull request, together at most 10 minutes per push, and nothing else; when they start says the
+  section "No CI before Review 1".
 
 ## No CI before Review 1
 
@@ -967,7 +969,8 @@ rule yet, it holds all the same.
   ADR-1929 of DFXswiss/agent makes one exception for the checks of the platform CI controller: on the head of a
   release pull request `staging` -> `main` of a repository whose controller entry names `release=staging>main`, that
   is no draft or carries `ci`, the controller starts every heavy check of `.agent/ci.json` by itself, once per head.
-  DFXswiss/agent never has such an entry (its ADR-2559).
+  That is a start of the platform itself, which no session asks for, and DFXswiss/agent never has such an entry (its
+  ADR-2559).
   Do not start them there by hand again, except a re-run a person asks for (a check that ended `error`, or any after
   a restart of the controller, ADR-1929 point 6).
   A newer commit cancels the CI of the older one.
