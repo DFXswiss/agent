@@ -9,7 +9,8 @@ It reads the hub's own tables only, in at most five statements, each by a key or
   `404 not_found`, unless a task of the workgroup is linked to it (as `agent_hub.merging.requests.PULL`);
 - `CHECKS`: the check runs and statuses of the head and of GitHub's merge commit, and how long a running one usually
   takes;
-- `REVIEWS`: the review records of the head and the harm of each merge blocker, never a text of a finding;
+- `REVIEWS`: the review records of the head and the harm of each merge blocker, never a text of a finding,
+  only while the switch `records_decide` is on (`review_columns.records`);
 - `WORKGROUP`: the workgroup's kept merge constraints, its auto-merge switch and account, whether a link of the pull
   request is set off, the extra conditions of its links and whether a person's merge order covers it;
 - `REQUESTS`: whether another merge into the base runs and the newest merge request of the pull request.
@@ -26,7 +27,7 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.automerge import check_details
+from agent_hub.automerge import check_details, review_columns
 from agent_hub.automerge.conditions import Conditions
 from agent_hub.automerge.rules import checks as check_rules
 from agent_hub.automerge.store import conditions_of
@@ -163,7 +164,8 @@ def source(connection: Connection, wg: UUID, repo: str, number: int, now: dateti
     heads = [head] if merge_sha is None or built_head != head else [head, merge_sha]
     rows = connection.execute(CHECKS, (repo_id, heads)).fetchall()
     found = tuple(tree.Check(*row[:9]) for row in rows)
-    reviews = connection.execute(REVIEWS, (repo_id, number, head)).fetchall()
+    recorded = review_columns.records()
+    reviews = connection.execute(REVIEWS, (repo_id, number, head)).fetchall() if recorded else []
     keys = {"wg": wg, "org": org, "repo": repo, "repo_id": repo_id, "number": number, "base": base}
     row = cast(tuple[Any, ...], connection.execute(WORKGROUP, {**keys, "created": created}).fetchone())
     busy, *newest = cast(tuple[Any, ...], connection.execute(REQUESTS, keys).fetchone())

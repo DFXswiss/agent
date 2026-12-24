@@ -177,16 +177,22 @@ def test_a_failure_of_github_without_rows_writes_its_reason(
     }
 
 
+@pytest.mark.parametrize("answered", [False, True], ids=["github-fails", "github-answers"])
 @pytest.mark.parametrize("on", [False, True])
 def test_the_check_passes_the_switch_task_todos_to_the_stage_writer(
-    ops: Ops, monkeypatch: pytest.MonkeyPatch, on: bool
+    ops: Ops, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, on: bool, answered: bool
 ) -> None:
-    """`_check` reads the switch `task_todos` of the job's features and hands it to `write`: the new stage rows queue
-    the count of the repository's release pull requests (`agent_hub.records.contained`) only while it is on."""
+    """`_check` reads the switch `task_todos` of the job's features and hands it to `write`, on the branch of a
+    failure of GitHub and on the branch of its answer (Review 2 of #2423): the new stage rows queue the count of the
+    repository's release pull requests (`agent_hub.records.contained`) only while it is on."""
     task, core, repo_id = _scene(ops)
     core.pull(repo_id, 10, state="merged")
     core.link(repo_id, 10, task)
-    _use(monkeypatch, _Failing("timeout"))
+    if answered:
+        git = GitRepo(tmp_path / "repo")
+        _use(monkeypatch, GitSource(git, {10: git.merge("develop", git.feature("feature"))}))
+    else:
+        _use(monkeypatch, _Failing("timeout"))
     check.run_pass(_context(ops, Switches("local", frozenset({TASK_TODOS}) if on else frozenset())), _App())
     assert len(_stages(ops, repo_id, 10)) == 2
     queued = ops.desk.rows("SELECT counted_at FROM hub.release_todos_due WHERE repo_id = %s", repo_id)

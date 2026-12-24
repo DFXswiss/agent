@@ -15,8 +15,10 @@ from datetime import datetime, timedelta
 from typing import Any
 
 import jsonschema
+import pytest
 from psycopg.types.json import Jsonb
 
+from agent_hub.automerge import review_columns
 from agent_hub.crypto.ids import uuid7
 from agent_hub.mergepolicy import engine, tree
 from tests.platform.hub.contexts.support import Checkpoints, error
@@ -248,6 +250,18 @@ def test_the_tree_shows_the_stored_outcomes_the_records_and_the_checks_of_the_he
     assert entry(found, "check", "report")["found"]["code"] == "not_started_sent"
     assert "cancel older runs" not in {node["name"] for node in entries(found["points"])}
     assert entry(found, "switch")["state"] == "met"
+
+
+def test_the_records_are_read_only_while_they_decide(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> None:
+    """With the switch `records_decide` off the stored decision alone gives the state and no record is linked."""
+    pull(checkpoints, NUMBER)
+    facts(checkpoints)
+    decided(checkpoints, rules())
+    review(checkpoints, 1)
+    assert entry(read(checkpoints), "review1_given")["link"] == {"kind": "review", "run": 1}
+    monkeypatch.setattr(review_columns, "_BOUND", [False])
+    given = entry(read(checkpoints), "review1_given")
+    assert (given["state"], given["link"]) == ("met", None)
 
 
 def test_a_new_head_takes_every_outcome_of_the_decision_away(checkpoints: Checkpoints) -> None:

@@ -29,7 +29,7 @@
   "decision.blocker.decision_contradictory": "der Entscheid des Hubs widerspricht sich und gilt darum nicht",
   "decision.blocker.merge_criteria": "die Merge-Kriterien der Workgroup sind nicht erfüllt, oder der Hub prüft sie noch nicht",
   "decision.blocker.release_head": "dieser Branch ist nicht für einen Release in den Ziel-Branch freigegeben, oder der Hub konnte die Freigaberegeln nicht lesen",
-  "decision.blocker.release_reviews": "für den Release braucht es Reviews dieses Stands ohne Mängel",
+  "decision.blocker.release_reviews": "für den Release braucht es Reviews dieses Stands ohne Mängel, oder der Hub hat für den Ziel-Branch keine Freigaberegel",
   "decision.blocker.release_gate": "das Release-Gate oder ein dafür verlangter Check ist nicht grün, oder der Hub konnte das nicht lesen",
   "decision.blocker.checks_without_ci": "ein Check dieses Stands ist fehlgeschlagen oder noch nicht fertig, oder der Hub konnte die Checks nicht lesen",
   "decision.blocker.stage": "der Hub kennt für diesen Quell- und Ziel-Branch keinen Merge-Weg",

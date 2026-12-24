@@ -11,7 +11,10 @@ this tool, which checks their form, and opened by it for the answers.
   own type (`--level`, `--icon`, `--color`, `--name`) or changes the icon, colour or name of `--type`; **`type
   archive`** and **`type unarchive`** (admins).
 - **`topic types`** answers the types a topic offers; with `--offer` it writes the full list: comma-separated built-in
-  codes and own types (by ID or name), a leading `-` hides one (admins).
+  codes and own types (by ID or name), a leading `-` hides one (admins). The answer names the list's `version`;
+  `--expected-version` names the one you read, and a write over a newer one is the hub's `version_conflict` (409,
+  `detail.expected` the stored version) and writes nothing; without it the tool reads the version right before the
+  write.
 - **`topic key`** answers the topic's prefix, its former prefixes and whether its keys were started; with `--set` it
   seals a new prefix: an upper-case letter and up to nine upper-case letters or digits, held by no other topic of the
   organization as its prefix or a former one; the old prefix becomes a former one, so old keys keep resolving.
@@ -53,6 +56,8 @@ NAME_RE = re.compile("[^\r\n]{1,60}")
 NONE = "none"
 PAGE = 100
 ADOPT_RE = re.compile(r"\s*([A-Z][A-Z0-9]{0,9})-0*([1-9][0-9]{0,15})\s*")
+VERSION_MAX = 2**31 - 1
+"""The highest version of a topic's list (`agent_hub.workitems.routes.VERSION_MAX`)."""
 
 
 def invalid(reason: str, **fields: Any) -> PlatformError:
@@ -215,13 +220,29 @@ def _offer_entries(account: Account, org: str, text: str) -> list[dict[str, Any]
     return entries
 
 
-def topic_types(account: Account, org: str, topic: str, offer: str | None = None) -> dict[str, Any]:
+def _list_version(answer: Mapping[str, Any]) -> int:
+    found = _object(answer.get("topic")).get("version")
+    if not isinstance(found, int) or isinstance(found, bool) or not 0 <= found <= VERSION_MAX:
+        raise unverified("response_invalid")
+    return found
+
+
+def topic_types(
+    account: Account, org: str, topic: str, offer: str | None = None, expected_version: int | None = None
+) -> dict[str, Any]:
     """`topic types` (module docstring)."""
     path = _path(org, "topics", segment(uuid_argument(topic)), "types")
     if offer is None:
+        if expected_version is not None:
+            raise invalid("expected_version_needs_offer")
         answer = _call(account, "GET", path)
     else:
-        answer = _call(account, "PUT", path, {"types": _offer_entries(account, org, offer)})
+        if expected_version is not None and not 0 <= expected_version <= VERSION_MAX:
+            raise invalid("expected_version")
+        entries = _offer_entries(account, org, offer)
+        if expected_version is None:
+            expected_version = _list_version(_call(account, "GET", path))
+        answer = _call(account, "PUT", path, {"types": entries, "expected_version": expected_version})
     found = _object(answer.get("topic"))
     names = _type_names(account, org)
     found["types"] = [
@@ -476,7 +497,7 @@ def register(tree: Tree) -> None:
         tree,
         topics,
         "types",
-        lambda account, args, _context: topic_types(account, args.org, args.topic, args.offer),
+        lambda account, args, _context: topic_types(account, args.org, args.topic, args.offer, args.expected_version),
         "the issue types a topic offers; --offer writes the list (admins)",
         writes=True,
         example="agent-platform topic types --org <org_id> --topic <topic_id> --offer story,bug,-task",
@@ -486,6 +507,12 @@ def register(tree: Tree) -> None:
     sub.add_argument("--org", required=True)
     sub.add_argument("--topic", required=True)
     sub.add_argument("--offer", help="comma-separated codes and own types; a leading - hides one")
+    sub.add_argument(
+        "--expected-version",
+        type=int,
+        help="with --offer: the version of the list you read (topic types); a newer one refuses the write"
+        " (version_conflict); without it the version read right before the write",
+    )
     sub = _command(
         tree,
         topics,

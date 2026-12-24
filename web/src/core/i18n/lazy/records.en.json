@@ -29,7 +29,7 @@
   "decision.blocker.decision_contradictory": "the hub's decision contradicts itself, so it does not count",
   "decision.blocker.merge_criteria": "the workgroup's merge criteria are not met, or the hub does not check them yet",
   "decision.blocker.release_head": "this branch is not approved for a release into the base branch, or the hub could not read the approval rules",
-  "decision.blocker.release_reviews": "the release needs reviews of this head without defects",
+  "decision.blocker.release_reviews": "the release needs reviews of this head without defects, or the hub has no approval rule for the base branch",
   "decision.blocker.release_gate": "the release gate, or a check it requires, has not passed, or the hub could not read it",
   "decision.blocker.checks_without_ci": "a check of this head failed or has not finished yet, or the hub could not read the checks",
   "decision.blocker.stage": "the hub knows no way to merge this branch into this base",

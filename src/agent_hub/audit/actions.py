@@ -220,6 +220,7 @@ AUDIT_ACTIONS = frozenset(
         "read.org.sprint.health",
         "rule.put",
         "rule.archive",
+        "rule.switch",
         "task.offer",
         "task.offer_answer",
         "read.org.rule_catalog",

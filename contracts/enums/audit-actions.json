@@ -2354,6 +2354,10 @@
       "group": "settings"
     },
     {
+      "action": "rule.switch",
+      "group": "settings"
+    },
+    {
       "action": "task.offer",
       "group": "task"
     },

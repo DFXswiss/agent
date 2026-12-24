@@ -2035,8 +2035,11 @@ def test_the_review_prompts_name_the_classes_of_finding_only_with_the_switch(run
     if run == 2:  # the count of merge blockers takes the place of `blocks_merge` with the switch on
         assert (block_off.get("blocks_merge"), "merge_blockers" in block_off) == (False, False)
         assert (block_on.get("merge_blockers"), "blocks_merge" in block_on) == (0, False)
-        assert a38_reviews.read_comment(record_on) is None  # off, the guard copy refuses the unknown key
-        assert a38_reviews.read_comment(record_off, classes=True) is None  # on, it refuses `blocks_merge`
+        # off, the guard copy refuses the unknown key; on, it refuses `blocks_merge`: an invalid review, never none
+        for body, classes in ((record_on, False), (record_off, True)):
+            refused = a38_reviews.read_comment(body, classes=classes)
+            assert refused is not None
+            assert (refused.run, refused.head, refused.result, refused.defects) == (run, HEAD, "invalid", None)
     else:  # Review 1 names neither
         assert not {"blocks_merge", "merge_blockers"} & (set(block_off) | set(block_on))
 
