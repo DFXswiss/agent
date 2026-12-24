@@ -5872,10 +5872,11 @@ The board is the hub's (`core/work/board.ts`): the client counts nothing of its 
   "Move down" of the last card shown in a column with more cards stays off and says why ("the cards below it are on the full list of the column"): the hub places a card only before or after a task the request names, and the board knows only the cards it shows.
   The card waits at its drop place with the pending mark, and the counts stay the hub's, until the hub answered; then every part of the board shown is read again, or the card stands at its old place with the refusal in words.
   Each open lane moves its cards on its own, so two moves in two lanes may run side by side; a part of the board takes only its newest read, so the figures at the end are those of a read after the last answer.
-  The focus stays on the control the move came from.
+  The focus stays on the control the move came from: on a phone the column switch follows the card to the column it waits in and stays there, and after a refusal it shows the card's old column.
+  A card holds its handle, its link, the arrows and "Move to …" (three dots, named by the shared menu) in one line where the column is wide enough, else the controls stand below the link, so ten cards of a column keep the desktop page within the height of a calm page (C2).
 - **The hub's routes and the 100 ms rule** ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md)).
   The page reads `GET /v1/orgs/{org}/topics/{topic}/boards` (not measured), `GET …/boards/{board}/view` (violation V21), `GET …/columns/{column}/cards` and `GET …/lanes` (violation V32) and `GET /v1/tasks/{task}/transitions` (not measured).
-  It reads the sealed names through `GET /v1/scopes/{scope}/events` (open in the hub-call inventory, held as M-PR2241) and an epic of a lane through `GET /v1/tasks/{task}` (violation V60).
+  It reads the sealed names through `GET /v1/scopes/{scope}/events` with `kinds=board.profile` (not measured: the route is open in the hub-call inventory, and its measurement M-PR2241 holds only the reads of `rule.profile`) and an epic of a lane through `GET /v1/tasks/{task}` (violation V60).
   A quick filter that names a task by its key has the key resolved by the query module through `GET /v1/orgs/{org}/topics/{topic}/keys/{number}` (not measured), on the board and on both of its lists.
   It writes with `PUT /v1/tasks/{task}/fields` (violation V39) and `POST /v1/tasks/rank` (not measured).
   It never reads one board alone (`GET /v1/orgs/{org}/boards/{board}`).

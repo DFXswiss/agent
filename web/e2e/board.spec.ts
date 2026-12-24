@@ -196,7 +196,11 @@ test('a card moved by keyboard waits for the hub, then shows its answer; a refus
   await expect(count(page, seed.doingColumn)).toHaveText('3');
   await expect(page.getByTestId('board.columns.live')).toContainText('Card fees research');
   expect(await focused(page)).toBe('board.card.handle');
-  // "Done" needs a person: the hub refuses the bug without one, the card stays in "To do" with the refusal in words
+  // "Done" needs a person: the hub refuses the bug without one, the card stays in "To do" with the refusal in words (a
+  // phone shows "In progress" after the move above, so "To do" is chosen first)
+  if (phone(info)) {
+    await page.getByTestId(`board.columns.choice.${seed.todoColumn}`).click();
+  }
   const bug = card(page, seed.bug).getByTestId('board.card.handle');
   await bug.focus();
   await page.keyboard.press('Space');

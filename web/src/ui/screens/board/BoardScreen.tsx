@@ -657,7 +657,18 @@ function ColumnGrid({
     return column.ids.filter((id) => id !== moving.item);
   };
   const [phoneColumn, setPhoneColumn] = useState<string>(targets[0] ?? '');
-  const shownOnPhone = targets.includes(phoneColumn) ? phoneColumn : (targets[0] ?? '');
+  // a phone shows the column of a card on its way (its drop place) and, after a refusal, its old one, so the card, its
+  // pending mark or its refusal is in sight and its handle keeps the focus; the choice stays there afterwards
+  const following =
+    drag.state.phase === 'pending' && !isRankTarget(drag.state.to)
+      ? drag.state.to
+      : drag.state.phase === 'pending' || drag.state.phase === 'refused'
+        ? drag.state.from
+        : null;
+  // kept as the choice in the same render (React's state adjusted while rendering, no effect)
+  if (following !== null && following !== phoneColumn) setPhoneColumn(following);
+  const chosen = following ?? phoneColumn;
+  const shownOnPhone = targets.includes(chosen) ? chosen : (targets[0] ?? '');
   const { state } = useOrgView(org);
   const directory = useDirectory(org, state !== null);
   const person = useCallback((id: string) => personName(t, directory, id), [t, directory]);
@@ -756,7 +767,7 @@ function Column({
           {lifted ? t('work.dnd.target', { target: name }) : t('board.column.empty')}
         </p>
       ) : (
-        <ol className="flex min-w-0 flex-col gap-2" data-testid="board.cards">
+        <ol className="flex min-w-0 flex-col gap-1.5" data-testid="board.cards">
           {rows.map((row, at) => (
             <Card
               key={row.task_id}
@@ -773,7 +784,7 @@ function Column({
       )}
       {column.count > column.ids.length && (
         <Link
-          className="inline-flex min-h-11 items-center self-start px-1 text-sm text-theme-accent-text underline"
+          className="inline-flex min-h-11 items-center self-start px-1 text-sm text-theme-accent-text underline md:min-h-9"
           to={`/o/${encodeURIComponent(org)}/topics/${encodeURIComponent(topic)}/board/columns/${encodeURIComponent(column.id)}${boardSearch(params, { lane })}`}
           data-testid="board.column.all"
         >
@@ -783,6 +794,23 @@ function Column({
     </section>
   );
 }
+
+/** The face of a card's "Move to …" menu: three dots (its accessible name is the shared menu's), as wide as a touch
+ *  target below `md`. */
+const MOVE_FACE = (
+  <span className="flex w-7 justify-center md:w-4">
+    <svg
+      viewBox="0 0 16 16"
+      className="h-4 w-4 fill-current text-theme-text-muted"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <circle cx="3" cy="8" r="1.5" />
+      <circle cx="8" cy="8" r="1.5" />
+      <circle cx="13" cy="8" r="1.5" />
+    </svg>
+  </span>
+);
 
 /** A card: the ticket parts of the task, and for a writer the handle, the arrows of its rank and "Move to …". */
 function Card({
@@ -820,7 +848,7 @@ function Card({
     <button
       ref={drag.control(step, task)}
       type="button"
-      className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded text-theme-text-muted hover:bg-theme-surface-sunken focus-visible:outline focus-visible:outline-2 focus-visible:outline-theme-focus aria-disabled:opacity-40"
+      className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded text-theme-text-muted md:w-9 hover:bg-theme-surface-sunken focus-visible:outline focus-visible:outline-2 focus-visible:outline-theme-focus aria-disabled:opacity-40"
       aria-label={t(hiddenBelow(step, anchor) ? 'board.card.down.hidden' : `board.card.${step}`, { task: words })}
       title={hiddenBelow(step, anchor) ? t('board.card.down.hidden', { task: words }) : undefined}
       aria-disabled={anchor === null || busy || undefined}
@@ -848,10 +876,12 @@ function Card({
       data-task={task}
       data-pending={pending}
     >
-      <div className="flex min-w-0 items-start gap-1">
+      {/* the handle, the link and the controls in one line where the column is wide enough (a calm page: ten cards of
+          a column fit the height of C2), the controls below the link where it is not */}
+      <div className="flex min-w-0 flex-wrap items-start gap-1">
         {writer && <DragHandle drag={drag} item={task} from={column} testId="board.card.handle" />}
         <Link
-          className="flex min-h-11 min-w-0 flex-1 items-center text-sm text-theme-accent-text underline [overflow-wrap:anywhere] md:min-h-9"
+          className="flex min-h-11 min-w-0 flex-1 basis-24 items-center text-sm text-theme-accent-text underline [overflow-wrap:anywhere] md:min-h-9"
           to={`/o/${encodeURIComponent(row.org_id)}/t/${encodeURIComponent(task)}`}
           data-testid="board.card.link"
         >
@@ -860,22 +890,23 @@ function Card({
             {title.status === 'verified' ? title.text : t('tasks.title.loading')}
           </span>
         </Link>
+        {(writer || pending) && (
+          <div className="ml-auto flex shrink-0 items-center gap-1" data-testid="board.card.controls">
+            {writer && (
+              <>
+                {arrow('up', above)}
+                {arrow('down', below)}
+                {/* named "Move … to …" by the shared menu; its face an icon, so the controls stand beside the link */}
+                <MoveMenu drag={drag} item={task} from={column} face={MOVE_FACE} testId="board.card.menu" />
+              </>
+            )}
+            {pending && <PendingMark testId="board.card.pending" />}
+          </div>
+        )}
       </div>
       <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
         <TicketParts row={row} person={person} testId="board.card.ticket" />
       </span>
-      {(writer || pending) && (
-        <div className="flex min-w-0 flex-wrap items-center gap-1">
-          {writer && (
-            <>
-              {arrow('up', above)}
-              {arrow('down', below)}
-              <MoveMenu drag={drag} item={task} from={column} testId="board.card.menu" />
-            </>
-          )}
-          {pending && <PendingMark testId="board.card.pending" />}
-        </div>
-      )}
       {drag.state.phase === 'refused' && drag.state.item === task && (
         <Refusal drag={drag} testId="board.card.refused" />
       )}
