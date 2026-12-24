@@ -6,7 +6,7 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { listGrants } from '../../core/merges/api';
-import { opensReleaseFlow } from '../../core/release/approvalKeys';
+import { opensReleaseFlow, REQUIRED_KEYS } from '../../core/release/approvalKeys';
 import { mergeRequestsOn } from '../../core/work/features';
 import { Card } from '../calm/Card';
 import { useStore } from '../hooks/useStore';
@@ -69,7 +69,7 @@ export function ReleaseCard({ wg }: { readonly wg: string }) {
             dismiss={t('release.keys.close')}
             dismissTestId="release.keys.close"
           >
-            <ApprovalKeys />
+            <ApprovalKeys needed={REQUIRED_KEYS} />
           </Sheet>,
           document.body,
         )}

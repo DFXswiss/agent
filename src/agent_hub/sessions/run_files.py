@@ -20,6 +20,9 @@ MAX_BYTES = 256 * MIB
 the files of the earlier runs share with the checkout in the run that combines them."""
 TASK_BYTES = 2048 * MIB
 """The most bytes the runs of one task keep on a device."""
+DEVICE_BYTES = 16 * 1024 * MIB
+"""The most bytes the runs of all tasks keep on a device together: eight tasks at their limit, a small part of a
+device's disk."""
 KEEP_SECONDS = 24 * 3600
 """How long the files of a run are kept from its end: a suite's parts and their combination belong to one day's work."""
 
@@ -32,5 +35,6 @@ def policy(switches: Switches | None) -> dict[str, int] | None:
         "max_files": MAX_FILES,
         "max_bytes": MAX_BYTES,
         "task_bytes": TASK_BYTES,
+        "device_bytes": DEVICE_BYTES,
         "keep_seconds": KEEP_SECONDS,
     }

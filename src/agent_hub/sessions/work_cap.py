@@ -9,11 +9,13 @@ the providers and the dedicated Macs are not touched, and neither is the catalog
 device's `decisions.workvm.max_size`.
 
 The owner's decision of 2026-12-22 (KONZEPT E-97, ADR-2054), in the owner's words: "das ist ein problem, es sollen nur
-1 core arbeits vm erlaubt sein". While `work_vm_one_core_all` is on, every work VM has exactly one core, the test VM of
-one `test.run` included: the device state names the cap also when `work_vm_one_core` is off (the new switch implies
-it), the scopes add `run`, and the hub's admission of work starts refuses a ticket of the kind `work` above the cap
-(`start_cap`, `start_refused`), whatever the device asks. The rule does not touch the VM of one CI check (kind and
-scope `ci`), which keeps its cores, or a login VM.
+1 core arbeits vm erlaubt sein". While `work_vm_one_core_all` is on, the device state names the cap also when
+`work_vm_one_core` is off (the switch implies it), and the hub's admission of work starts refuses a ticket of the kind
+`work` above the cap (`start_cap`, `start_refused`), whatever the device asks. The words are about work VMs only: #2054
+counted the test VM of `test.run` among them, a wrong reading of the owner's words, corrected on 2026-12-24 ("test vm
+sollen beliegib viele kerne haben dürfen"). So no scope `run` is capped, no ticket of the kind `run` (ADR-1776), and
+no ticket of the kind `work` while its session runs a `test.run` (`agent_hub.capacity.starts`). The rule does not touch
+the VM of one CI check (kind and scope `ci`) or a login VM either.
 
 The hub names the cap in the device state (`work_max_cpus`); the device applies it and has none of its own (rule E-76,
 ADR-820). Switching it off is the one line of the switch in `agent_hub/features.json`: the device state then names null
@@ -38,19 +40,12 @@ REPORT_VM_PURPOSE = True
 
 
 WORK_CAP_SCOPES = ("task", "session", "browser")
-"""The scopes of the ordinary work VMs the cap of `work_vm_one_core` holds for: the task and session VMs of
-`workvm.request`, `workvm_exec` and `workvm_browse` (main sessions and subagents) and the platform browser. Not the
-test VM of one `test.run` (`run`), the VM of one CI check (`ci`) or a login VM (`login`): the runner sets those scopes
-itself, never a caller."""
-ALL_WORK_SCOPES = (*WORK_CAP_SCOPES, "run")
-"""The scopes the cap holds for while `work_vm_one_core_all` is on (ADR-2054): the ordinary ones and the test VM of one
-`test.run`. Never `ci` or `login`."""
+"""The scopes of the work VMs the cap holds for: the task and session VMs of `workvm.request`, `workvm_exec` and
+`workvm_browse` (main sessions and subagents) and the platform browser. Not the test VM of one `test.run` (`run`), the
+VM of one CI check (`ci`) or a login VM (`login`): the runner sets those scopes itself, never a caller."""
 WORK = "work"
-"""The kind of a work start (`POST /v1/device/work-start`) that `start_cap` caps; the kind `ci` never is."""
-RUN = "run"
-"""The kind of the start of a placed test run (ADR-1776), which `start_cap` caps as well: its VM is the test VM of one
-`test.run`."""
-CAPPED_KINDS = (WORK, RUN)
+"""The one kind of a work start (`POST /v1/device/work-start`) that `start_cap` caps; the kinds `ci` and `run` never
+are."""
 CAP = "cap"
 """The reason of the final answer `impossible` to a work start above the cap (`start_refused`)."""
 RULE = "owner decision of 2026-12-22, KONZEPT E-97, ADR-2054"
@@ -58,7 +53,7 @@ RULE = "owner decision of 2026-12-22, KONZEPT E-97, ADR-2054"
 
 
 def all_work(switches: Switches | None) -> bool:
-    """The cap holds for every work VM, `test.run` included (`work_vm_one_core_all`, ADR-2054)."""
+    """The hub's admission holds the cap as well (`work_vm_one_core_all`, ADR-2054)."""
     return switches is not None and switches.enabled(WORK_VM_ONE_CORE_ALL)
 
 
@@ -71,20 +66,17 @@ def work_max_cpus(switches: Switches | None) -> int | None:
 
 
 def work_cap_scopes(switches: Switches | None) -> list[str] | None:
-    """`work_cap_scopes` of the device state: the scopes the cap holds for while a switch of it is on, with `run` while
-    `work_vm_one_core_all` is on, else None."""
-    if work_max_cpus(switches) is None:
-        return None
-    return list(ALL_WORK_SCOPES if all_work(switches) else WORK_CAP_SCOPES)
+    """`work_cap_scopes` of the device state: the scopes the cap holds for while a switch of it is on, else None."""
+    return None if work_max_cpus(switches) is None else list(WORK_CAP_SCOPES)
 
 
 def start_cap(switches: Switches | None, kind: str) -> int | None:
     """The most cores the hub admits for a work start of `kind` (ADR-2054): `WORK_MAX_CPUS` for the kind `work` while
-    `work_vm_one_core_all` is on, else None (the class table of the device decides as before). A ticket of the kind
-    `work` comes from every VM of a session the runner starts through the hub - task, session, subagent, browser and
-    the test VM of `test.run` -, so no scope a device names moves a start out of it; the kind `run` of a placed test run
-    (ADR-1776) is that test VM's start and is capped alike."""
-    if kind not in CAPPED_KINDS or not all_work(switches):
+    `work_vm_one_core_all` is on, else None (the class table of the device decides). A ticket of the kind `work` comes
+    from every VM of a session the runner starts through the hub, so no scope a device names moves a start out of it;
+    the local start of a `test.run`, which has this kind too, is told apart by the hub's own record of the operation
+    (`agent_hub.capacity.starts`)."""
+    if kind != WORK or not all_work(switches):
         return None
     return WORK_MAX_CPUS
 
@@ -98,7 +90,7 @@ def start_refused(cpus: int, cap: int) -> dict[str, Any]:
         "reason": CAP,
         "cpus": cpus,
         "max_cpus": cap,
-        "message": f"{vm_size.WORK_SENTENCE} This start asks for {cpus}; the test VM of test.run is a work VM too. Ask"
-        f" again without a size or with cpus {cap}, and lower a resource declaration (agent-resources) to cpus={cap}"
-        f" or remove it. A test that cannot run on {cap} core and its 2 GiB of RAM is an open decision of the owner.",
+        "message": f"{vm_size.WORK_SENTENCE} This start asks for {cpus}. Ask again without a size or with cpus {cap},"
+        f" and lower a resource declaration (agent-resources) to cpus={cap} or remove it. Tests run in a test VM of"
+        f" test.run, which this rule does not cap.",
     }

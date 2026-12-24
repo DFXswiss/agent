@@ -5504,6 +5504,76 @@
     },
     {
       "method": "GET",
+      "path": "/v1/device/images",
+      "name": "device-images",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/device-images.request.json",
+      "response": "api/device-images.response.json",
+      "read_resource": "device.images",
+      "streaming": false,
+      "owner": "ML-05"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/image-builds/{id}/report",
+      "name": "device-image-builds-report",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {
+        "id": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/device-image-builds-report.request.json",
+      "response": "api/device-image-builds-report.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ML-05"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/platform/image-builds",
+      "name": "platform-image-builds",
+      "section": "4.16a",
+      "auth": "root",
+      "rights": [
+        "root"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/platform-image-builds.request.json",
+      "response": "api/platform-image-builds.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ML-05"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/platform/images",
+      "name": "platform-images",
+      "section": "4.16a",
+      "auth": "root",
+      "rights": [
+        "root"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/platform-images.request.json",
+      "response": "api/platform-images.response.json",
+      "read_resource": "platform.images",
+      "streaming": false,
+      "owner": "ML-05"
+    },
+    {
+      "method": "GET",
       "path": "/v1/platform/github-budgets",
       "name": "platform-github-budgets",
       "section": "4.17",
