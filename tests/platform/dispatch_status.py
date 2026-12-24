@@ -264,6 +264,14 @@ RELEASE_SOURCE_PERMISSIONS = {"contents": "read", "pull-requests": "read", "stat
 """The job permissions of the release source check: it reads the pull request's facts and posts its status."""
 
 
+RESULTS_CHECK = ("platform-heavy-results-check.yml", "check")
+"""The heavy results check of develop -> staging (ADR-2559): it posts its verdict on the head of that pull request, not
+the result of its own run, so its step is none of `STEPS`; tests/platform/test_release_gate.py runs its script."""
+
+RESULTS_CHECK_PERMISSIONS = {"contents": "read", "pull-requests": "read", "statuses": "write"}
+"""The job permissions of the heavy results check: it finds the pull request and posts its status."""
+
+
 def release_source_final() -> dict[str, Any]:
     """The last step of the release source check: the result of a dispatched run as the status of the required check."""
     return status_step("final", RELEASE_SOURCE_CONTEXT)

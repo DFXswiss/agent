@@ -11,7 +11,6 @@ the platform CI controller follows the same rule; its start parts are superseded
 [ADR-902](902-no-ci-before-review-1.md) (2026-12-10): no light check and no signal or guard job starts on a pull request
 before a Review 1 comment names its current head, the gate `ci after review 1` dispatches the light checks, and the
 guard no longer runs once per pull request event
-
 Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): the heavy suites still start only by hand, and no release needs them on its head any more (see the addendum at the end).
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)

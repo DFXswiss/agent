@@ -328,9 +328,14 @@ def in_hours(hours: float) -> str:
     return f"{datetime.now(UTC) + timedelta(hours=hours):%Y-%m-%dT%H:%M:%SZ}"
 
 
-def heavy_passed(hours: float = 40) -> dict[str, Any]:
-    """The heavy results check passed; its oldest run gets too old in `hours`."""
-    message = f"All 5 heavy tests passed within 72 h; valid until {in_hours(hours)}"
+VALID_UNTIL = in_hours(40)
+"""One time for the whole run: the time comes from the result file, so a later evaluation names the same one."""
+
+
+def heavy_passed(hours: float | None = None) -> dict[str, Any]:
+    """The heavy results check passed; its oldest run gets too old in `hours` (default: at `VALID_UNTIL`)."""
+    valid_until = VALID_UNTIL if hours is None else in_hours(hours)
+    message = f"All 5 heavy tests passed within 72 h; valid until {valid_until}"
     return {"code": 0, "verdict": {"verdict": "passed", "message": message}}
 
 
@@ -568,7 +573,9 @@ def test_no_name_on_a_release_pull_request_contains_the_standard() -> None:
     [job] = data["jobs"].values()
     assert job["name"] == "release gate run"
     assert "a38" not in job["name"].lower()
-    assert "a38" not in job["steps"][0]["name"].lower()
+    names = [step["name"] for step in job["steps"] if "name" in step]
+    assert names
+    assert not [name for name in names if "a38" in name.lower()]
     for context in ALL_CONTEXTS:
         assert "a38" not in context.lower()
 
@@ -811,7 +818,8 @@ def test_a_release_requires_every_job_of_the_web_suite_that_holds_the_moved_stat
     assert "--project" not in package["test:coverage"]
     ordered = yaml.safe_load((WORKFLOWS / "heavy-results.yml").read_text(encoding="utf-8"))["jobs"]["platform-web"]
     assert ordered["uses"] == "./.github/workflows/platform-web.yml"
-    assert "if" not in ordered
+    # a failed suite before it does not stop it: it is left out only when the run is cancelled or has no commit to test
+    assert ordered["if"] == "${{ !cancelled() && needs.commit.result == 'success' }}"
 
 
 def required_jobs(workflow: str) -> list[str]:
@@ -1100,9 +1108,7 @@ def test_a_green_gate_turns_red_once_the_results_are_too_old(tmp_path: Path) -> 
     first = run_release_gate(tmp_path, heavy=heavy_passed(1.1))
     assert first.final() == "success"
     text = "Heavy tests: 5 too old: test_one"
-    later = run_release_gate(
-        tmp_path / "later", heavy=heavy_failed(text), existing=_existing(first), event="schedule"
-    )
+    later = run_release_gate(tmp_path / "later", heavy=heavy_failed(text), existing=_existing(first), event="schedule")
     assert later.final() == "failure"
     assert later.description() == f"{HEAVY}: {text}"
 
@@ -1182,7 +1188,11 @@ def test_a_green_check_of_develop_to_staging_ends_with_its_time(tmp_path: Path, 
     assert "too old" in status["description"]
     assert heavy_calls(run) == []
     again = run_release_gate(
-        tmp_path / "again", pulls=[], staging=[staging_pull()], existing=[{"sha": OTHER, **status}], event=event,
+        tmp_path / "again",
+        pulls=[],
+        staging=[staging_pull()],
+        existing=[{"sha": OTHER, **status}],
+        event=event,
         ref="refs/heads/main",
     )
     assert again.statuses == []
@@ -1476,6 +1486,7 @@ def test_a_run_without_jobs_fails(tmp_path: Path, workflow: str) -> None:
 
 # --- the job summary -------------------------------------------------------------------------------------------------
 
+
 def test_every_job_that_did_not_pass_is_listed_with_its_log(tmp_path: Path) -> None:
     """The summary is the diagnosis: all jobs not passed of every check, not only the first, each with its log."""
     runs, jobs = green_runs()
@@ -1597,9 +1608,7 @@ def test_a_changed_detail_moves_the_overall_link_to_the_run_that_shows_it(tmp_pa
     runs["platform-static.yml"][0].update({"status": "in_progress", "conclusion": None})
     first = run_release_gate(tmp_path / "first", runs=runs, jobs=jobs)
     runs["platform-static.yml"][0]["run_attempt"] = 2
-    later = run_release_gate(
-        tmp_path / "later", runs=runs, jobs=jobs, existing=_existing(first), run_url=RUN_URL + "0"
-    )
+    later = run_release_gate(tmp_path / "later", runs=runs, jobs=jobs, existing=_existing(first), run_url=RUN_URL + "0")
     assert later.description() == first.description()
     assert [status["context"] for status in later.statuses] == [CONTEXT]
     assert later.status_link().startswith(RUN_URL + "0#gate-")
@@ -2128,7 +2137,8 @@ def test_only_a_person_starts_the_check_of_develop_to_staging() -> None:
     [(ident, job)] = data["jobs"].items()
     assert ident == "check"
     assert job["name"] not in {STAGING_CONTEXT, "check"}
-    assert job["permissions"] == {"contents": "read", "pull-requests": "read", "statuses": "write"}
+    assert (CHECK_FILE, ident) == dispatch_status.RESULTS_CHECK
+    assert job["permissions"] == dispatch_status.RESULTS_CHECK_PERMISSIONS
     first, checkout, last = job["steps"]
     assert first["if"] == "github.ref != 'refs/heads/develop'"
     assert first["run"].rstrip().endswith("exit 1")
@@ -2211,7 +2221,7 @@ STATUS_JOBS = (
 each job with exactly `contents: read` and `statuses: write`, its steps pinned by tests/platform/dispatch_status.py; the
 gate `ci-after-review-1.yml` holds the right at the workflow level for its `pending` before each dispatch; the release
 source check (`dispatch_status.RELEASE_SOURCE`) holds it with `pull-requests: read` for the status of a dispatched
-run."""
+run, and so does the heavy results check of develop -> staging (`dispatch_status.RESULTS_CHECK`) for its verdict."""
 
 
 def test_no_other_workflow_of_this_repository_asks_for_statuses() -> None:
@@ -2227,6 +2237,10 @@ def test_no_other_workflow_of_this_repository_asks_for_statuses() -> None:
                 if (name, job_name) == dispatch_status.RELEASE_SOURCE:
                     # the release source check also reads the pull request's facts (its last step posts the status)
                     assert scope == dispatch_status.RELEASE_SOURCE_PERMISSIONS, (name, job_name)
+                    continue
+                if (name, job_name) == dispatch_status.RESULTS_CHECK:
+                    # the check of develop -> staging finds the head of that pull request and posts its verdict there
+                    assert scope == dispatch_status.RESULTS_CHECK_PERMISSIONS, (name, job_name)
                     continue
                 assert (name, job_name) in STATUS_JOBS, (name, job_name)
                 # a light job also reads its own run for the description of its status (ADR-2111, amendment)

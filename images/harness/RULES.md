@@ -945,7 +945,7 @@ A new head needs a new Review 1 comment before its next full run.
   release pull request `staging` -> `main` of a repository whose controller entry names `release=staging>main`, that
   is no draft or carries `ci`, the controller starts every heavy check of `.agent/ci.json` by itself, once per head.
   DFXswiss/agent never has such an entry (its ADR-2559).
-  Do not start them there by hand again, except a re-run
+  Do not start them there by hand again, except a re-run a person asks for (a check that ended `error`, or any after
   a restart of the controller, ADR-1929 point 6).
   A newer commit cancels the CI of the older one.
   Only the bot-opened release pull requests (`develop` -> `staging`, `staging` -> `main` from the repository's own

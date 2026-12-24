@@ -541,6 +541,7 @@ For these tests:
   The store is never replaced by a fake.
 - The tests are **self-contained**.
   They do not call GitHub, a model provider, the hub, or any other deployed service.
+  The one exception is a run of the shared browser tests against a running agent.dfx.swiss, started by hand or by the live check and never by CI: it only reads ([07-testing.md](docs/platform/spec/07-testing.md) section 6.1).
 - **All external services are fully mocked**: GitHub, model and subscription providers, the hub, and every other outbound integration.
   Every response form a service is known to return (success, each error, each empty or partial shape) is simulated and exercised by a test.
   Fixtures contain no personal data and no secrets.

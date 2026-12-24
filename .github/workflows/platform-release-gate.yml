@@ -216,9 +216,9 @@ jobs:
           from datetime import datetime, timedelta, timezone
 
           CONTEXT = "release gate"
-          # The light workflows of the agent row of stage 3 (file -> workflow name); every job of each must succeed. Only
-          # the overall `release gate` is created as a status; every item is a row of the job summary (an item status
-          # that already stands on a head is kept up to date).
+          # The light workflows of the agent row of stage 3 (file -> workflow name); every job of each must succeed.
+          # Only the overall `release gate` is created as a status; every item is a row of the job summary (an item
+          # status that already stands on a head is kept up to date).
           LIGHT = {"platform-static.yml": "platform-static", "platform-pr-check.yml": "platform-pr-check"}
           HEAVY = "heavy results"
           HEAVY_KIND = "results of the heavy tests"
@@ -825,7 +825,7 @@ jobs:
                   stop(f"a dispatch runs only on {DISPATCH_REF}, not {os.environ.get('REF')}; nothing posted")
               broken = []
               try:
-                  # each step runs also after the other one broke, so a green status of neither release outlives its time
+                  # each step also runs after the other one broke, so no green status of a release outlives its time
                   for step in (judge_all, expire):
                       try:
                           step(repo)

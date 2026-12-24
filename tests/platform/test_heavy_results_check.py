@@ -66,7 +66,7 @@ FILES = {
     "tests/test_light.py": "def test_quick(): ...\n",
     "web/tests/unit.test.ts": "it('adds', () => {});\n",
     "web/e2e/page.spec.ts": "test.describe('page', () => {\n  test(`opens in ${lang}`, async () => {});\n});\n",
-    "light.json": '{"platform": ["tests/test_light.py"], "web": ["tests/light.test.ts"]}',
+    "tests/light.json": '{"platform": ["tests/test_light.py"], "web": ["tests/light.test.ts"]}',
 }
 
 
@@ -90,7 +90,7 @@ def definition() -> dict[str, Any]:
             "vitest": {"root": "web/tests/", "files": ["*.test.ts"]},
             "playwright": {"root": "web/e2e/", "files": ["*.spec.ts"]},
         },
-        "light": {"rows": ["launcher/"], "list": "light.json"},
+        "light": {"rows": ["launcher/"], "list": "tests/light.json"},
         "outside": [{"rows": ["other/"], "reason": "of another repository"}],
         "skipped": [{"tests": [SKIPPED], "reason": "needs a device"}],
     }
@@ -603,7 +603,7 @@ def test_a_definition_out_of_its_form_is_refused(repository: Repository, change:
 
 def test_a_row_belongs_to_the_longest_path_and_a_light_test_to_none(repository: Repository) -> None:
     repository.definition["suites"][1]["rows"] = ["tests/deep/", "tests/test_a.py"]
-    repository.write("light.json", '{"platform": ["tests/test_a.py::TestGroup"], "web": ["tests/light.test.ts"]}')
+    repository.write("tests/light.json", '{"platform": ["tests/test_a.py::TestGroup"], "web": ["tests/light.test.ts"]}')
     repository.check()
     loaded = heavy.load(repository.root)
     rows = {

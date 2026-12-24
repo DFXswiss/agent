@@ -148,10 +148,16 @@ def test_a_called_suite_gets_the_right_to_post_its_status() -> None:
 
 def test_every_status_step_is_one_of_the_pinned_steps_and_posts_only_on_a_dispatch() -> None:
     """A push or merge queue run posts nothing: every status step holds the dispatch condition (in a called run the
-    event is the caller's, the dispatch of `heavy-results.yml`)."""
+    event is the caller's, the dispatch of `heavy-results.yml`). The heavy results check starts by hand alone and posts
+    a verdict, not its own result: exactly one step, which tests/platform/test_release_gate.py runs."""
+    file, only = ds.RESULTS_CHECK
+    check = load(file)
+    assert list(check[True] if True in check else check["on"]) == ["workflow_dispatch"]
+    assert list(check["jobs"]) == [only]
+    assert status_steps(check["jobs"][only]) == [check["jobs"][only]["steps"][-1]]
     found = 0
     for path in sorted(WORKFLOWS.glob("*.y*ml")):
-        if path.name in (GATE, RELEASE_GATE):
+        if path.name in (GATE, RELEASE_GATE, file):
             continue
         for job in (load(path.name).get("jobs") or {}).values():
             for step in status_steps(job):

@@ -238,7 +238,7 @@
     {
       "workflow": ".github/workflows/platform-web.yml",
       "job": "e2e-static",
-      "reason": "Platform web suite, its job of the static checks of the E2E harness (ESLint, Prettier, tsc, Ruff, mypy), which no push runs since ADR-1998 and of which both releases require a fresh pass; a heavy suite (ADR-889) that runs only on a manual start, never on a pull request, a label, a push or a schedule; called by an ordered run of all heavy suites on develop, whose results both releases need (heavy-results.yml, ADR-2559); a GitHub check of this public repository (ADR-552), not part of the author report."
+      "reason": "Platform web suite, its job of the static checks of the E2E harness (ESLint, Prettier, tsc, Ruff, mypy), which no push runs since ADR-1998; a heavy suite (ADR-889) that runs only on a manual start, never on a pull request, a label, a push or a schedule; called by an ordered run of all heavy suites on develop, whose results both releases need (heavy-results.yml, ADR-2559); a GitHub check of this public repository (ADR-552), not part of the author report."
     },
     {
       "workflow": ".github/workflows/platform-web-e2e.yml",
