@@ -183,6 +183,17 @@ def _line(context: Any, text: str) -> None:
     context.log.flush()
 
 
+def held_lines(context: Any, gates: Mapping[str, Any]) -> None:
+    """The line `runner.github_budgets floor_held` of each floor that held a request of a budget since the last report,
+    at most one per budget, floor and minute (`quota.Budget.held_facts`): which floor held it (`read`, `fair`,
+    `background`), the remaining, the floor, the limit, the end of the daemon's own window and the view's."""
+    for key, gate in sorted(gates.items()):
+        identity = identity_of(key)
+        for resource, budget in sorted(gate.budgets.items()):
+            for facts in budget.held_facts():
+                _line(context, f"runner.github_budgets floor_held identity={identity} resource={resource} {facts}")
+
+
 def collect(gates: Mapping[str, Any], *, breakdown: bool = False) -> tuple[list[dict[str, Any]], list[Taken]]:
     """The budget items of a report from rate gates by key (`client.RateGate`) and what it took of each budget (module
     docstring), at most `MAX_BUDGETS`; with `breakdown` (the hub's last answer took it) each item also carries the
@@ -460,6 +471,7 @@ async def report(context: Any) -> float:
     reporter = reporter_for(context)
     await read_apps(context, settings.wall())
     items, taken = collect(settings.gates, breakdown=reporter.breakdown)
+    held_lines(context, settings.gates)
     apps = [{"slug": slug, "events": events} for slug, events in sorted(reporter.events.items())]
     if not items and not apps:
         return PERIOD_S

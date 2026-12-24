@@ -463,6 +463,9 @@ class Budget:
     (`tally`, ADR-1914): the meter's labels, per identity and resource."""
     session_calls: dict[str, int] = field(default_factory=dict)
     """The counted requests of this budget per session since that report (at most `SESSIONS_KEPT`)."""
+    floor_held: dict[str, tuple[int, str | None]] = field(default_factory=dict)
+    """Per floor that held a request (`read`, `fair`, `background`): the minute of its last noted hold and, until the
+    daemon logged them (`held_facts`), the facts of that hold (`_noted`) - one entry per floor, so it never grows."""
 
     def tally(self, endpoint: str, outcome: str) -> None:
         """One request of the running type of work (`CALLER`) for the next report (ADR-1914): counted by type,
@@ -633,16 +636,48 @@ class Budget:
         wait = DEFAULT_WAIT_S if reset is None else reset - now
         floors = self.floors(limit, now)
         if lane == "background":
-            return self.recheck(wait, now) if remaining < floors["background"] else None
+            below = remaining < floors["background"]
+            if below:
+                self._noted("background", floors["background"], remaining, limit=limit, now=now)
+            return self.recheck(wait, now) if below else None
         if remaining < floors["read"]:
+            self._noted("read", floors["read"], remaining, limit=limit, now=now)
             return self.recheck(wait, now)
         share = remaining / limit
         over = session is not None and self.spent.get(session, 0) > self.fair(now)
         covered = floors.get("fair")  # the hub's floor of the fair share; None: as before
         if share < FAIR_FROM and over and self.behind(share, now) and (covered is None or remaining < covered):
             paced = min(wait, (self.left(now) - share) * WINDOW_S)  # Review 2: on pace again, the session goes on
+            self._noted("fair", covered, remaining, limit=limit, now=now)
             return paced if covered is None else self.recheck(paced, now)
         return None
+
+    def _noted(self, kind: str, floor: float | None, remaining: int, *, limit: int, now: float) -> None:
+        """A request held below the floor `kind` (`read`, `fair`, `background`; `floor` None: the fair share without
+        the hub's floor): the facts of the hold for the daemon's log (`held_facts`, `budgets.held_lines`) - the
+        remaining, the floor, the limit, the end of the daemon's own window and of the hub's view while it holds -, at
+        most once per floor and minute (`floor_held`)."""
+        minute = int(now // 60)
+        noted = self.floor_held.get(kind)
+        if noted is not None and noted[0] == minute:
+            return
+        shared = self.shared if self.shared is not None and self.shared.until > now else None
+        named = "none" if floor is None else str(int(floor))
+        own = "none" if self.reset is None else str(int(self.reset))
+        viewed = "none" if shared is None else str(int(shared.reset))
+        facts = f"kind={kind} remaining={remaining} floor={named} limit={limit} own_reset={own} view_reset={viewed}"
+        self.floor_held[kind] = (minute, facts)
+
+    def held_facts(self) -> list[str]:
+        """The facts of the holds noted since the last call (`_noted`), by floor, each given once: at most one per
+        floor and minute."""
+        found: list[str] = []
+        for kind in sorted(self.floor_held):
+            minute, facts = self.floor_held[kind]
+            if facts is not None:
+                found.append(facts)
+                self.floor_held[kind] = (minute, None)
+        return found
 
 
 @dataclass

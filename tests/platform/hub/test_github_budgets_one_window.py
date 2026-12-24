@@ -1,11 +1,13 @@
 """U-HUB ADR-1051 addendum of 2026-12-24: the answer to a daemon is the view of the window its own scheduler goes by.
 
-On 2026-12-24 (the DFX App installation, `core`, 7 850) two windows of the same installation were reported at once: a
-daemon went by its own word of the window to 01:20 (3 691 left) and compared it with the hub's floors of the window to
-01:58:07, whose write reserve at about 3 000 writes an hour was about 3 870, so its reads were held until 01:20. Red on
-the old state: the answer carried the floors of the newest word's window, whatever window the daemon goes by. The
-daemon's scheduler (`agent_runner.github.quota.Budget`) is the one the runner runs, so the hub's rule and the daemon's
-cannot drift apart unseen. No identity here is real beyond the installation's number and limit of the incident.
+Recorded on 2026-12-24 (the DFX App installation, `core`, limit 7 850): from 01:03 to 01:20 UTC reads were held with
+3 691 down to 2 408 left, while three devices got words of the window to 01:58:07 (one with 7 587 left at 01:01:39)
+and the others went by the window to 01:20. The figures here are the recorded limit, remainders and resets and about
+3 000 writes an hour; the order of `seen` is set per case, as the two cases the data shows: the newest word in another
+window than the daemon's own (`B` seen last) and the newest word in its own window (`older`). Which word was the newest
+at each hold is not recorded. Red on the old state: the answer carried the floors of the newest word's window, whatever
+window the daemon goes by. The daemon's scheduler (`agent_runner.github.quota.Budget`) is the one the runner runs, so
+the hub's rule and the daemon's cannot drift apart unseen.
 """
 
 from __future__ import annotations
@@ -32,9 +34,9 @@ def word(device: str, remaining: int, reset: float, seen: float, *, limit: int =
 
 
 A = word("a", 3691, A_RESET, NOW - 10)
-"""The word of the window to 01:20, seen 01:02:50."""
+"""A word of the window to 01:20 with the 3 691 left at 01:03; `seen` set for these cases."""
 B = word("b", 7587, B_RESET, NOW - 1)
-"""The word of the window to 01:58:07, its daemon's newest answer: the newest word."""
+"""A word of the window to 01:58:07 with 7 587 left, seen last in these cases (the newest word in the other window)."""
 
 
 def merged(words: list[view.Word], own: view.Word | None) -> view.View:
@@ -59,7 +61,7 @@ def daemon(own: view.Word, found: view.View) -> quota.Budget:
 
 
 CASES: list[tuple[tuple[int, int, float], tuple[int, int]]] = [
-    ((DFX, 3691, A_RESET), (DFX, 7587)),  # the day's: its own word shows more used
+    ((DFX, 3691, A_RESET), (DFX, 7587)),  # the recorded figures: its own word shows more used
     ((DFX, 7587, B_RESET), (DFX, 3691)),  # the view shows more used
     ((5000, 200, A_RESET), (DFX, 3050)),  # equally used, the view's limit higher: the view
     ((DFX, 3050, A_RESET), (5000, 200)),  # equally used, its own limit higher: its own
@@ -122,7 +124,7 @@ def test_with_the_answer_of_its_own_window_the_daemon_holds_no_read_above_that_w
 
 
 def test_when_the_newest_word_is_in_the_earlier_window_every_daemon_goes_by_that_window() -> None:
-    older = word("b", 7587, B_RESET, NOW - 81)  # seen 01:01:39, before the word of the window to 01:20
+    older = word("b", 7587, B_RESET, NOW - 81)  # the recorded 01:01:39, before the word of the window to 01:20
     newest = merged([A, older], None)
     assert newest.reset == A_RESET
     found = merged([A, older], older)  # its own word shows less used than the view: its daemon goes by the view

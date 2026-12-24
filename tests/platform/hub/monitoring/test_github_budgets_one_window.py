@@ -1,6 +1,8 @@
 """U-HUB ADR-1051 addendum of 2026-12-24 through the store and the route: each executor is answered the view of the
 window its own scheduler goes by, with that window's sessions and floors, and the platform's view stays the newest
-word's window. Red on the old state: the executor of the older window was answered the newest window's view.
+word's window. The limit, remainders and resets are the recorded ones of 2026-12-24; the order of `seen` (the word of
+the window to 01:58:07 newer) is the case set here. Red on the old state: the executor of the earlier window was
+answered the newest window's view.
 """
 
 from __future__ import annotations
@@ -38,7 +40,7 @@ def test_each_executor_gets_the_view_of_its_own_window_and_the_platform_the_newe
     first, now = watch.shared, int(watch.now().timestamp())
     second, _ = watch.fleet.platform_device()
     watch.desk.online(second)
-    newest = budget(7587, now + 3307, now - 1, SESSION_B)  # the window to 01:58:07, the word GitHub gave last
+    newest = budget(7587, now + 3307, now - 1, SESSION_B)  # the window to 01:58:07, seen last in this case
     assert watch.fleet.client(second).post(PATH, json={"budgets": [newest]}).status_code == 200
     older = budget(3691, now + 1020, now - 10, SESSION_A)  # the window to 01:20, which shows more used
     answer = watch.fleet.client(first).post(PATH, json={"budgets": [older]})
