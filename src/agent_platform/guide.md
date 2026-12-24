@@ -1329,6 +1329,8 @@ agent-platform wg merge-orders --wg <wg_id> --person <user_id> --repo <owner>/<n
 ```
 
 **Merge requests** (ADR-1660; only while the hub has the switch `merge_requests` on): the hub alone merges.
+While the hub has the switch `hub_self_merge` on, it merges every finished pull request into `develop` by itself and at once, and takes a finished draft nobody works on out of draft first: nobody asks for that merge, and `pr auto-merge ... off` keeps a pull request open.
+The commands below then serve what the hub does not merge by itself, and show what it does.
 A person with a merge grant asks it to merge exactly one head of one pull request; nobody merges on GitHub.
 `merge target` shows the pull request as the hub keeps it, and `merge request` sends only that base and full head.
 Grants and the freeze are set by a merge manager of the organization, a dedicated right an admin gives and ends.
@@ -2570,8 +2572,9 @@ before your user relies on the target, and give the device the reader line for i
 `deploy target-ask` and `deploy target-retire` change who is asked and retire a target; a retired one stays readable.
 You never sign: an approval is your user's gesture with an approval key, which `release keys` lists and only your
 user registers, in the card "Production release" of the pull requests page (ADR-1821).
-The approval page of a deploy request, `deploy pending`, `deploy sign` and the notification `deploy.attention` of
-ADR-849 are not built yet; say so instead of looking for them.
+`deploy pending` and `deploy sign` of ADR-849 are not built yet; say so instead of looking for them.
+The approval page of a deploy request (`/deploy/<target>/<request ID>`) and the notification `deploy.attention`, which
+tells each person asked once per open request and opens that page, are built.
 The audit names a deploy target only by its ID (`deploy.target`, `deploy.entry`, `deploy.auth_refused`), never its
 label, repository or a text.
 
@@ -3212,14 +3215,18 @@ Two main agents may have the same name; the handle tells them apart.
 **Who started whom.**
 One read gives the start tree of every session you may read in an organization: who created each
 task (a person, an agent, or the orchestrator session itself), the task's main session, and every subagent below the
-session that started it, each with its short ID, model, start time and how many it started; also the number of
-sessions per model.
+session that started it, each with its short ID, model, start time and `started`, the rows directly below it (its
+subagents and the main sessions of tasks it created); also the number of sessions per model.
+A creator at the top names the hub's figures of its card: `started` is the number of its distinct tasks (no longer the
+number of rows below it) and `groups` its tasks per group, both null when the hub cut the read or sends no figures.
 No content of a session is part of it.
-A pin puts a task first, for you on every device.
+Pinned tasks come first, the newest pin first (pinning again keeps the time): a pinned task stands first among its
+creator's tasks, and the node at the top that holds it comes first - its creator, or, for a creator inside another
+task's tree, that tree; for you on every device.
 
 ```sh
 agent-platform session starts --org <org_id> [--task <task_id>]      # the tree of the organization, or of one task
-agent-platform task pin --task <task_id>                             # first in your tree, in every browser too
+agent-platform task pin --task <task_id>                             # first among its creator's tasks, newest pin first
 agent-platform task unpin --task <task_id>
 ```
 

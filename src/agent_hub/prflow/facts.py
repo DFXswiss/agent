@@ -22,7 +22,8 @@ The mapping:
 - `holds`: a person's hold (`draft_hold` `held`) only; a timeline the reader could not read yet (`unavailable`,
   `pending`) keeps the merge and Ready from being allowed but never sends a pull request back to draft.
 - `ready_allowed`, `merge_allowed`: `conditions.ready_wanted` and `conditions.first_missing` with the link's default
-  conditions (no extra approvals, checks or quiet time), the switch and the merge account taken as given. A person's
+  conditions (no extra approvals, checks or quiet time; no class while the switch `hub_self_merge` is on,
+  `agent_hub.automerge.selfmerge`), the switch and the merge account taken as given. A person's
   merge order, the link's own conditions, the workgroup's switch and the merge account are not read here: the merge
   queue's executor (ADR-1660) revalidates every request against them before it merges, and refuses what they refuse.
 - `fork_approval_allowed` (ADR-1661 step 5, the A38 guard's `workflow_approval` of `agent_cli.workflow_approval`):
@@ -50,7 +51,7 @@ from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
 
-from agent_hub.automerge import conditions, hubfacts, review_columns
+from agent_hub.automerge import conditions, hubfacts, review_columns, selfmerge
 from agent_hub.automerge.rules import checks, policy
 
 from .plan import Assessment, LightState, ReviewState
@@ -145,10 +146,13 @@ def fork_approval_allowed(facts: conditions.Facts, kept: Mapping[str, Any]) -> b
     return facts.review1 == "clean" and (facts.review2 == "clean" or found.get("one_review_author") is True)
 
 
-def assessment_of(facts: conditions.Facts, now: datetime, kept: Mapping[str, Any] | None = None) -> Assessment:
+def assessment_of(
+    facts: conditions.Facts, now: datetime, kept: Mapping[str, Any] | None = None, *, review2_after: bool = False
+) -> Assessment:
     """The assessment of `facts` (module docstring, "The mapping"); `kept` the kept facts as built, whose fact
-    `fork_approval` the decision's `conditions.Facts` do not carry (none: no fork approval)."""
-    defaults = conditions.Conditions()
+    `fork_approval` the decision's `conditions.Facts` do not carry (none: no fork approval); `review2_after`: Review 2
+    follows the merge of this pull request (`selfmerge.review2_after`)."""
+    defaults = conditions.Conditions(self_merge=selfmerge.on(), review2_after=review2_after)
     missing = conditions.first_missing(facts, defaults, now, enabled=True, account=True)
     holds = ("draft_hold:held",) if facts.draft_hold == "held" else ()
     model_read = (kept or {}).get(hubfacts.REVIEW2_MODEL_READ)
@@ -157,6 +161,7 @@ def assessment_of(facts: conditions.Facts, now: datetime, kept: Mapping[str, Any
         head_sha=str(facts.head_sha),
         review1=_review(facts.review1),
         review2=_review(facts.review2),
+        review2_after=review2_after,
         light=_light(facts),
         light_read=(kept or {}).get(hubfacts.LIGHT_UNREAD) is not True,
         ready_allowed=conditions.ready_wanted(facts, defaults, now, missing),
@@ -204,7 +209,8 @@ class FactsAssessor:
         facts = hubfacts.facts_of(kept, conditions.Conditions())
         if recorded:
             facts = from_records(facts, row)
-        found = assessment_of(facts, now, kept.facts)
+        after = selfmerge.review2_after(pull.full_name, pull.view.base)
+        found = assessment_of(facts, now, kept.facts, review2_after=after)
         if found.light != "failed":
             return found
         limited = time_limited(connection, pull.repo_id, found.head_sha, pull.view.base, kept.facts)

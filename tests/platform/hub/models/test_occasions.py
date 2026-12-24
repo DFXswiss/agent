@@ -566,9 +566,10 @@ def test_a_renewed_record_locks_every_task_row_before_the_lock_of_the_audit_chai
     keys: Keys, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Two sessions of one owner in two tasks kept their order through the block of the own subscription. The row
-    `renewed` of the first takes the lock of the audit chain, and every other writer of a session takes its task row
-    before that lock: the occasion holds both task rows, in the order of their IDs, before it writes the first row.
-    The locks are read from `pg_locks`, as `test_reported` reads them."""
+    `renewed` of the first is written under the lock of the audit chain, which every writer of a task takes right
+    before its task rows (`taskstate.lock_tasks_sent`): the occasion holds both task rows, in the order of their IDs,
+    before it writes the first row - its first task lock takes the audit chain's lock, the second finds it held. The
+    locks are read from `pg_locks`, as `test_reported` reads them."""
     writer = keys.bill.scene.writer.id
     _record(keys, writer, SUBSCRIPTION)
     one, _order = _placed(keys)
@@ -593,7 +594,7 @@ def test_a_renewed_record_locks_every_task_row_before_the_lock_of_the_audit_chai
     tasks = sorted([_task_of(keys, one), _task_of(keys, other)])
     # both task rows before the rows `renewed`, then each session's own decision with its task row first
     decided = [_task_of(keys, session) for session in sorted([one, other])]
-    assert locked == [(tasks[0], False), (tasks[1], False), *((task, False) for task in decided)]
+    assert locked == [(tasks[0], False), (tasks[1], True), *((task, False) for task in decided)]
     assert [[row["cause"] for row in _switches(keys, session)] for session in (one, other)] == [["renewed"]] * 2
 
 

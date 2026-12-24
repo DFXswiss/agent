@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner ignores the hub's held_back of a waiting work start, so its log names held_back=none and its sessions read only that they wait for central VM assignment"}

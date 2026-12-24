@@ -15,6 +15,7 @@ AUDIT_ACTIONS = frozenset(
         "read.workgroup.deploy_targets",
         "read.deploy_target",
         "read.deploy_target.entries",
+        "read.org.deploy_attention",
         "agent_profile.set",
         "agent_profile.delete",
         "task.agent_profile",

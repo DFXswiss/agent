@@ -1,13 +1,27 @@
 // The rollout records in the device's signed status (ADR-1821 section 11, `core/release/rollout.ts`): the exact form of
 // a record, what replaces and what is ignored, what is shown as not readable, that the gate's own reader ignores the
-// records, what the records together say, and the read through the simulated hub with the device's real signature.
+// records, what the records together say, every case shared with the agent tool
+// (`contracts/release/rollout-status.json`), and the read of the bound target only through the simulated hub with the
+// device's real signature.
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { sealEntry } from '../../../src/core/deploy/mailbox';
 import { parseStatus } from '../../../src/core/deploy/request';
 import { NS_STATUS } from '../../../src/core/deploy/sshsig';
 import { prepareTarget, sealTarget, storeTarget } from '../../../src/core/deploy/targets';
 import { b64uEncode } from '../../../src/core/encoding/b64u';
-import { flowOf, MAX_N, parseRollout, readRollout, type Records } from '../../../src/core/release/rollout';
+import {
+  flowOf,
+  isOver,
+  MAX_N,
+  parseRollout,
+  readRollout,
+  type Records,
+  reportOf,
+  STALE_MS,
+} from '../../../src/core/release/rollout';
+import { WEB_DIR } from '../../helpers';
 import { type Device, device, header, NOW } from '../deploy/world';
 import { TargetsHub } from '../deploy/targets-hub';
 import { T0 } from '../log/world';
@@ -135,15 +149,59 @@ describe('the records of a status text', () => {
   });
 });
 
+interface Case {
+  readonly name: string;
+  readonly head?: Readonly<Record<string, string>>;
+  readonly lines: readonly (string | object)[];
+  readonly steps: readonly (readonly [number, boolean])[];
+  readonly lost: number;
+  readonly flow: string | null;
+  readonly why: string | null;
+}
+interface Shared {
+  readonly request: string;
+  readonly other: string;
+  readonly now: string;
+  readonly head: Readonly<Record<string, string>>;
+  readonly record: object;
+  readonly cases: readonly Case[];
+}
+const shared = JSON.parse(readFileSync(join(WEB_DIR, '../contracts/release/rollout-status.json'), 'utf8')) as Shared;
+const filled = (text: string) => text.replaceAll('$ID', shared.request).replaceAll('$OTHER', shared.other);
+
+describe('the cases shared with the agent tool', () => {
+  it.each(shared.cases.map((item) => [item.name, item] as const))('reads %s', (_name, item) => {
+    const lines = item.lines.map((line, index) =>
+      typeof line === 'string' ? line : JSON.stringify({ ...shared.record, n: index + 1, ...line }),
+    );
+    const head = Object.entries({ ...shared.head, ...item.head }).map(([name, value]) => `${name} ${value}`);
+    const text = filled(['dfx-deploy-status-v1', ...head, ...lines, ''].join('\n'));
+    if (item.flow === null) {
+      expect(() => parseStatus(text)).toThrow();
+      return;
+    }
+    const { records, flow } = reportOf(text, shared.request, Date.parse(shared.now));
+    expect(records.rows.map((row) => [row.n, row.record !== null])).toEqual(item.steps);
+    expect([flow.kind, records.lost, flow.why]).toEqual([
+      item.flow,
+      item.lost,
+      item.why === null ? null : filled(item.why),
+    ]);
+  });
+});
+
 describe('what the records together say', () => {
   const flow = (...lines: object[]) => flowOf(parse(...lines));
   const failed = { state: 'failed', cause: 'x' };
   const refused = { state: 'not_permitted', cause: 'Not available: x' };
   it('names each state of the flow', () => {
-    expect(flow()).toEqual({ kind: 'unreported', at: null });
     expect(flow(record(), record({ n: 2, step: 'hub', ...running }))).toMatchObject({ kind: 'running', at: { n: 2 } });
     expect(flow(record(), record({ n: 2, step: 'hub' }))).toMatchObject({ kind: 'between', at: { n: 2 } });
-    expect(flow(record(), record({ n: 2, step: 'done' }))).toEqual({ kind: 'finished', at: null });
+    expect(flow(record({ step: 'hub' }), record({ n: 2, step: 'done' }))).toEqual({
+      kind: 'finished',
+      at: null,
+      why: null,
+    });
     expect(flow(record(refused), record({ n: 2, step: 'done' }))).toMatchObject({ kind: 'ended_faulty', at: { n: 1 } });
   });
 
@@ -190,7 +248,8 @@ describe('what the records together say', () => {
   it('takes several devices, the first one as the canary only, and no record that is missing or stands twice', () => {
     const on = (n: number, step: string, unit: number) => record({ n, step, device: `runner-${unit}` });
     const end = (n: number) => record({ n, step: 'done' });
-    expect(flow(on(1, 'pause', 1), on(2, 'pause', 2), on(3, 'canary', 1), on(4, 'device', 2), end(5)).kind).toBe(
+    const hub = record({ n: 3, step: 'hub' });
+    expect(flow(on(1, 'pause', 1), on(2, 'pause', 2), hub, on(4, 'canary', 1), on(5, 'device', 2), end(6)).kind).toBe(
       'finished',
     );
     expect(flow(on(1, 'canary', 1), on(2, 'device', 1), end(3)).kind).toBe('unclear');
@@ -206,18 +265,11 @@ describe('the read', () => {
     t.clock.now = NOW;
     const hub = new TargetsHub(t.client, t.wg, t.me.id);
     const by = await device();
-    const prepared = await prepareTarget(
-      {
-        label: 'Hub',
-        repository: 'DFXswiss/agent',
-        target: 'agent-core/agent-hub',
-        deviceSig: by.line,
-        deviceKem: b64uEncode(by.kem.publicKey),
-        ask: [],
-      },
-      T0,
-    );
-    const store = async () => storeTarget(t.context, t.org, t.wg, await sealTarget(t.context, t.org, t.wg, prepared));
+    const store = async (on: Device = by, target = 'agent-core/agent-hub') => {
+      const draft = { label: 'Hub', repository: 'DFXswiss/agent', target, deviceSig: on.line, ask: [] };
+      const prepared = await prepareTarget({ ...draft, deviceKem: b64uEncode(on.kem.publicKey) }, T0);
+      return storeTarget(t.context, t.org, t.wg, await sealTarget(t.context, t.org, t.wg, prepared));
+    };
     const order = (state = 'ordered', id = ID) =>
       hub.approvals.unshift({ request_id: id, pull: 2274, approvals: [], count: 0, state, merge_request: null });
     const report = async (target: { id: string; readerKem: Uint8Array }, text: string, signer: Device = by) =>
@@ -234,15 +286,65 @@ describe('the read', () => {
     return { t, hub, store, order, report, read };
   }
 
-  it('reads nothing of the mailbox before a request is ordered, and nothing without a release target', async () => {
+  it('reads nothing of the mailbox before a request is ordered, and picks no target the hub does not name', async () => {
     const made = await world();
     expect(await made.read()).toBeNull();
     made.order('open');
     made.order('void', OTHER);
+    await made.store();
     expect(await made.read()).toBeNull();
-    expect(made.t.client.of(`GET /v1/workgroups/${made.t.wg}/deploy-targets`)).toHaveLength(0);
     made.order();
-    expect(await made.read()).toBeNull();
+    made.hub.bound = null;
+    const calls = made.t.client.calls.length;
+    expect(await made.read()).toMatchObject({ requestId: ID, target: null, status: null, flow: { kind: 'unbound' } });
+    expect(made.t.client.calls).toHaveLength(calls + 1);
+    // an older hub names none
+    const route = `GET /v1/workgroups/${made.t.wg}/release-approvals`;
+    made.t.client.on(route, () => ({ requests: made.hub.approvals }));
+    expect((await made.read())!.flow.kind).toBe('unbound');
+    for (const answer of [{ requests: [], target: 'x' }, { target: null }, []]) {
+      made.t.client.on(route, () => answer);
+      await expect(made.read()).rejects.toMatchObject({ code: 'unavailable' });
+    }
+  });
+
+  it('takes the steps of the bound target only, never of a newer one a member added with an own key', async () => {
+    const made = await world();
+    const bound = await made.store();
+    made.order();
+    await made.report(bound, statusText(record(running)));
+    const stranger = await device('stranger');
+    const other = await made.store(stranger);
+    await made.report(other, statusText(record({ step: 'hub' }), record({ n: 2, step: 'done' })), stranger);
+    made.hub.bound = bound.id;
+    const first = (await made.read())!;
+    expect([first.target!.id, first.flow.kind]).toEqual([bound.id, 'running']);
+    // another target bound later is read from its start
+    made.hub.bound = other.id;
+    const second = (await made.read(first))!;
+    expect([second.target!.id, second.flow.kind, isOver(second)]).toEqual([other.id, 'finished', true]);
+    expect(isOver({ ...second, cut: true })).toBe(false);
+  });
+
+  it('says that a bound target does not open here or is not the one of the release', async () => {
+    const made = await world();
+    made.order();
+    await made.store(undefined, 'other/target');
+    expect(await made.read()).toMatchObject({ target: null, flow: { kind: 'unopened' } });
+    const target = await made.store();
+    made.hub.row(target.id).record = {};
+    expect(await made.read()).toMatchObject({ target: null, flow: { kind: 'unopened' } });
+  });
+
+  it('names a rollout that still goes on in a report over five hours old', async () => {
+    const made = await world();
+    const target = await made.store();
+    made.order();
+    await made.report(target, statusText(record(running)));
+    const first = (await made.read())!;
+    expect(first.flow.kind).toBe('running');
+    made.t.clock.now += STALE_MS;
+    expect((await made.read(first))!.flow.kind).toBe('stale');
   });
 
   it("follows the device's newest signed status, and never takes one another key signed", async () => {
@@ -259,15 +361,16 @@ describe('the read', () => {
     // the stranger's entry was read and dropped: the device's own status stays
     expect(same.seq).toBe(2);
     expect(same.flow.kind).toBe('running');
-    await made.report(target, statusText(record(), record({ n: 2, step: 'done' })));
+    await made.report(target, statusText(record({ step: 'hub' }), record({ n: 2, step: 'done' })));
     const done = (await made.read(same))!;
     expect(done.flow.kind).toBe('finished');
-    // a repeated read goes on from the last entry read, and the target is listed once
+    // a repeated read goes on from the last entry read; the target is read once (and once when it was stored)
     const reads = made.t.client.calls.map((call) => call.target).filter((path) => path.includes('/entries?'));
     expect(reads.map((path) => /after=(\d+)/.exec(path)![1])).toEqual(['0', '0', '1', '2']);
-    expect(made.t.client.of(`GET /v1/workgroups/${made.t.wg}/deploy-targets`)).toHaveLength(1);
+    expect(made.t.client.of(`GET /v1/deploy-targets/${target.id}`)).toHaveLength(2);
+    expect(made.t.client.of(`GET /v1/workgroups/${made.t.wg}/deploy-targets`)).toHaveLength(0);
     // another request ordered later starts anew and shows nothing of the earlier one
     made.order('ordered', OTHER);
-    expect(await made.read(done)).toMatchObject({ requestId: OTHER, flow: { kind: 'unreported' } });
+    expect(await made.read(done)).toMatchObject({ requestId: OTHER, flow: { kind: 'other_release' } });
   });
 });

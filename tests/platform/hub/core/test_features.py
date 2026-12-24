@@ -113,6 +113,7 @@ ALL = frozenset(
         "ci_start_action",
         "github_owner_map",
         "guest_hub_link",
+        "hub_self_merge",
         "pr_outcomes_book",
         "central_images",
         "hub_leads_pulls",
@@ -247,11 +248,14 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
         "ci_start_action",
         "github_owner_map",
         "guest_hub_link",
+        "hub_self_merge",
         "pr_outcomes_book",
         "central_images",
         "hub_leads_pulls",
         "org_kas",
     )
+    assert features.HUB_SELF_MERGE == "hub_self_merge"
+    assert features.HUB_SELF_MERGE not in features.KIND_FEATURES.values()
     assert features.HUB_LEADS_PULLS == "hub_leads_pulls"
     assert features.HUB_LEADS_PULLS not in features.KIND_FEATURES.values()
     assert features.GITHUB_OWNER_MAP == "github_owner_map"
@@ -511,7 +515,7 @@ def test_switches_of_an_environment() -> None:
             " github_mirror, github_mirror_checks_model, github_owner_map, github_write_echo,"
             " guest_hub_link, head_read_installation, hub_leads_pulls, hub_pr_live,"
             " hub_pr_merge_handoff,"
-            " hub_pr_orchestration, hub_pull_facts, mac_booking,"
+            " hub_pr_orchestration, hub_pull_facts, hub_self_merge, mac_booking,"
             " merge_criteria_hub, merge_executor, merge_requests, milestones, multi_agent, open_pull_guard,"
             " org_kas,"
             " org_subscriptions, placed_test_runs, placement_free_figure, pr_outcomes_book, pr_outcomes_compare,"
@@ -737,6 +741,7 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "ci_start_action",
                 "github_owner_map",
                 "guest_hub_link",
+                "hub_self_merge",
                 "pr_outcomes_book",
                 "central_images",
                 "hub_leads_pulls",

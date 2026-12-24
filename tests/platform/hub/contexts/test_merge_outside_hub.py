@@ -25,6 +25,7 @@ from collections.abc import Iterator
 from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any, cast
+from uuid import UUID
 
 import pytest
 from psycopg.types.json import Jsonb
@@ -40,6 +41,7 @@ from agent_hub.operations import limits
 from agent_hub.records import outside_merge, outside_read
 from tests.platform.feature_switches import without
 from tests.platform.hub.contexts.support import Checkpoints
+from tests.platform.hub.contexts.test_pr_involvement import done, involve
 from tests.platform.hub.contexts.test_ready_outside_hub import (
     ANSWER,
     CLEAN,
@@ -55,12 +57,23 @@ from tests.platform.hub.contexts.test_records_outside import HEAD, NEWER, REPO, 
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.mergepolicy.corpus import feature_facts
 from tests.platform.hub.mergepolicy.test_engine import APP, stored
-from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.operations.support import Ops, tag
+from tests.platform.hub.operations.test_review_records import ACCEPTED, told, verdict
 from tests.platform.hub.orgs.support import new_id
 
 BASE = "develop"
-READ: dict[str, Any] = {**CLEAN, "draft": False, "head_ref": "feature/outside", "default_branch": APP.default_branch}
-"""The hub's read of a pull request ready for its merge (`outside_merge.BUILD_DUE`)."""
+OTHER = NUMBER + 1
+"""The number of a second pull request of `REPO` (`_second`)."""
+READ: dict[str, Any] = {
+    **CLEAN,
+    "draft": False,
+    "head_ref": "feature/outside",
+    "default_branch": APP.default_branch,
+    "base_ref": BASE,
+    "guard_file": False,
+}
+"""The hub's read of a pull request ready for its merge (`outside_merge.BUILD_DUE`), into `BASE`, in a repository
+without the A38 guard (no trusted `.github/pr-guard.json`)."""
 ON = features.Switches("local", frozenset(features.FEATURES))
 EXECUTOR_OFF = without(features.MERGE_EXECUTOR)
 
@@ -282,20 +295,39 @@ def test_a_listed_repository_is_never_outside_for_the_executor(ops: Ops, coordin
     assert found is not None
     assert found.head_sha == HEAD
     if coordinated:
+        repo_id = new_id()
         ops.desk.execute(
             "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, coordinated)"
             " VALUES (%s, %s, %s, now(), true)",
-            new_id(),
+            repo_id,
             ops.desk.org,
             REPO.lower(),
+        )
+        # the reader's row of the coordinated repository (`hub.core_pull`), at another head than the outside row's
+        ops.desk.execute(
+            "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
+            " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by) VALUES (%s, %s, %s,"
+            " %s, 'Invented change', 'dev-one', false, 'open', %s, 'feature', %s, now(), now(), 'waiting', true,"
+            " false, false, now(), 'reconcile')",
+            new_id(),
+            ops.desk.org,
+            repo_id,
+            NUMBER,
+            BASE,
+            NEWER,
         )
     else:
         overview(ops)
     with ops.hub.pool.connection() as connection:
         assert pull(connection, outside=True) is None
-        # no row of `hub.core_pull` is kept for it here, so `PULL` finds none either; for an overview repository it
-        # never answers (`coordinated` false), whatever the reader keeps
-        assert pull(connection, outside=False) is None
+        core = pull(connection, outside=False)
+    if coordinated:
+        # `PULL` answers from the reader's row of the coordinated repository, never from the outside row
+        assert core is not None
+        assert (core.state, core.base, core.head_sha) == ("open", BASE, NEWER)
+    else:
+        # for an overview repository `PULL` never answers (`coordinated` false), whatever the reader keeps
+        assert core is None
 
 
 @pytest.mark.parametrize(("switches", "admitted"), [(ON, True), (HUB_OFF, False)], ids=["on", "off"])
@@ -384,6 +416,153 @@ def test_the_read_keeps_the_default_branch() -> None:
     _state, facts = outside_read.facts_of({"repository": {**repository, "defaultBranchRef": {"name": "a b"}}})
     assert facts is not None
     assert facts["default_branch"] is None
+
+
+def test_the_read_keeps_the_base_and_whether_the_trusted_guard_file_exists() -> None:
+    pull = {**ANSWER["repository"]["pullRequest"], "baseRefName": BASE}
+    _state, facts = outside_read.facts_of({"repository": {"guard": None, "pullRequest": pull}})
+    assert facts is not None
+    assert (facts["base_ref"], facts["guard_file"]) == (BASE, False)
+    guard = {"text": '{"lifecycle": {}}', "isTruncated": False}
+    unread = {"text": "{", "isTruncated": False}
+    for found, exists in ((guard, True), (unread, None)):
+        _state, facts = outside_read.facts_of({"repository": {"guard": found, "pullRequest": pull}})
+        assert facts is not None
+        assert facts["guard_file"] is exists
+    _state, facts = outside_read.facts_of({"repository": {"pullRequest": {**pull, "baseRefName": "a b"}}})
+    assert facts is not None
+    assert facts["base_ref"] is None
+
+
+@pytest.mark.parametrize(
+    ("base_ref", "reason"),
+    [("main", "release_base"), ("staging", "release_base"), ("feature/other", "base_moved"), (None, "base_unread")],
+    ids=["main", "staging", "other", "unread"],
+)
+def test_a_pull_request_retargeted_after_its_build_is_never_asked(ops: Ops, base_ref: str | None, reason: str) -> None:
+    # the build names `BASE`; the hub's newer read names another base (the review findings of #2558)
+    ready(ops, seen={**READ, "base_ref": base_ref})
+    assert merged(ops) == {reason: 1}
+    assert asked(ops) == []
+    assert marks(ops) == [(None, f"held:{reason}")]
+
+
+def test_a_retarget_after_the_ask_is_refused_on_the_executors_revalidation(ops: Ops) -> None:
+    ready(ops)
+    assert merged(ops) == {"asked": 1}
+    request = ops.desk.rows(f"SELECT {requests.COLUMNS} FROM hub.merge_request")[0]
+    read(ops, {**READ, "base_ref": "main"})  # retargeted to a release base after the build and the ask
+    with ops.hub.pool.connection() as connection:
+        assert executor._facts(connection, request) == "base_mismatch"
+    read(ops, READ)
+    with ops.hub.pool.connection() as connection:
+        assert executor._facts(connection, request) is None
+
+
+def test_a_build_waiting_for_its_merge_keeps_the_row_busy_for_the_read(ops: Ops) -> None:
+    ready(ops)
+    params = outside_read.write_params((None, None, None, None, None), "open", READ, ops.hub.clock())
+    ops.desk.execute("UPDATE hub.pull_record_pull SET updated_at = %s, head_at = %s", *(2 * [_long_ago(ops)]))
+    _write(ops, params)
+    assert _next_read(ops) == timedelta(seconds=outside_read.READ_SECONDS)  # a build waits: busy
+    ops.desk.execute("UPDATE hub.pull_record_pull SET merge_failure = 'held:person'")
+    _write(ops, params)
+    assert _next_read(ops) == timedelta(seconds=outside_read.QUIET_SECONDS)  # held: quiet
+
+
+def _long_ago(ops: Ops) -> Any:
+    return ops.hub.clock() - timedelta(seconds=2 * outside_read.RECENT_SECONDS)
+
+
+def _write(ops: Ops, params: dict[str, Any]) -> None:
+    """`outside_read.WRITE` of the row with the facts it already holds, so nothing but the merge can keep it busy."""
+    [(row_id, facts)] = ops.desk.rows("SELECT id, facts FROM hub.pull_record_pull")
+    ops.desk.execute("UPDATE hub.pull_record_pull SET light_outcome = 'done' WHERE light_head IS NOT NULL")
+    with ops.hub.pool.connection() as connection:
+        connection.execute(outside_read.WRITE, {**params, "id": row_id, "facts": Jsonb(facts)})
+
+
+def _next_read(ops: Ops) -> Any:
+    [(due,)] = ops.desk.rows("SELECT read_due_at - read_at FROM hub.pull_record_pull")
+    return due
+
+
+def _second(ops: Ops) -> None:
+    """`REPO#545` at `HEAD`, created by another task's session, with a clean Review 1 and Review 2 record."""
+    _task, session = ops.session()
+    operation = done(ops, session, "github.create_pull_request")
+    pull = {"repo": REPO, "number": OTHER, "head_sha": HEAD}
+    assert involve(ops, session, operation, "created", tag=tag("outside-545"), pull=pull) == (200, {"replayed": False})
+    for run in (1, 2):
+        recorded = ops.register(verdict(ops, session, repo=REPO, number=OTHER, run=run, findings=[])).json()
+        assert told(recorded) == ACCEPTED
+
+
+def test_the_reader_builds_a_row_never_built_before_the_oldest_build(ops: Ops, builder: list[Any]) -> None:
+    kept(ops)
+    _second(ops)
+    read(ops, READ)
+    now = ops.hub.clock()
+    old = timedelta(seconds=hubfacts.MAX_AGE_S + 1)
+    # `REPO#544`: a stale build and the older change; `REPO#545`: never built, changed just now
+    ops.desk.execute(
+        "UPDATE hub.pull_record_pull SET merge_head = %s, merge_base = %s, merge_facts = '{}', merge_built_at = %s,"
+        " updated_at = %s WHERE number = %s",
+        HEAD,
+        BASE,
+        now - old,
+        now - 2 * old,
+        NUMBER,
+    )
+    ops.desk.execute("UPDATE hub.pull_record_pull SET updated_at = %s WHERE number = %s", now, OTHER)
+    assert build(ops) == 1
+    built_at = dict(ops.desk.rows("SELECT number, merge_built_at FROM hub.pull_record_pull"))
+    assert (built_at[NUMBER], built_at[OTHER]) == (now - old, now)
+    assert build(ops) == 1  # then the oldest build
+    assert dict(ops.desk.rows("SELECT number, merge_built_at FROM hub.pull_record_pull"))[NUMBER] == now
+
+
+def test_a_build_held_for_good_is_built_again_only_once_the_row_changed(ops: Ops, builder: list[Any]) -> None:
+    assert all(f"'{hold}'" in outside_merge.BUILD_DUE for hold in outside_merge.HELD_FOR_GOOD)
+    ready(ops)
+    assert merged(ops) == {"asked": 1}
+    ops.hub.clock.advance(hubfacts.MAX_AGE_S + 1)
+    assert build(ops) == 0  # its head is asked already: not built again for its age
+    for hold in outside_merge.HELD_FOR_GOOD:
+        ops.desk.execute("UPDATE hub.pull_record_pull SET merge_asked = NULL, merge_failure = %s", hold)
+        assert build(ops) == 0
+    ops.desk.execute("UPDATE hub.pull_record_pull SET merge_failure = 'held:review2'")
+    assert build(ops) == 1  # a hold a new build may lift is built again for its age
+    ops.hub.clock.advance(hubfacts.MAX_AGE_S + 1)
+    ops.desk.execute("UPDATE hub.pull_record_pull SET merge_failure = 'held:person'")
+    assert build(ops) == 0
+    ops.desk.execute("UPDATE hub.pull_record_pull SET updated_at = %s", ops.hub.clock())  # the row changed
+    ops.hub.clock.advance(1)
+    assert build(ops) == 1
+
+
+@pytest.mark.parametrize(
+    ("guard_file", "source"), [(False, "approval"), (True, "status"), (None, "status")], ids=["none", "file", "unread"]
+)
+def test_the_records_stand_in_for_the_guard_only_in_a_repository_without_it(
+    ops: Ops, guard_file: bool | None, source: str
+) -> None:
+    ready(ops, feature_facts(APP, guard="missing", guard_source="status"), seen={**READ, "guard_file": guard_file})
+    with ops.hub.pool.connection() as connection:
+        row = connection.execute(outside_merge.ROW, (UUID(str(ops.desk.org)), REPO.lower(), NUMBER)).fetchone()
+    found = outside_merge.facts_of(row, ops.hub.clock())
+    assert found is not None
+    assert (found.guard, found.guard_source) == ("missing", source)
+
+
+def test_a_row_out_of_scope_is_kept_without_spending_the_builds_budget(ops: Ops, builder: list[Any]) -> None:
+    kept(ops)
+    read(ops, READ)
+    budget = outside_read.Budget(1)
+    call = outside_merge.build_due(context(ops, ON), object(), Installation(ops.desk.org, reached=False), budget)
+    assert asyncio.run(call) == 1
+    assert builds(ops) == [(None, None, outside_read.OUT_OF_SCOPE, False)]
+    assert budget.room(ops.hub.clock()) == 1
 
 
 @pytest.mark.parametrize("off", [HUB_OFF, EXECUTOR_OFF], ids=["hub-off", "executor-off"])

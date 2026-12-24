@@ -90,9 +90,9 @@ On `develop` a new push keeps the running light check and replaces only the pend
 The heavy suites run only on an explicit manual start (`workflow_dispatch` or the platform command `/agent-ci run <head sha> [<check> ...]`).
 The one exception is the platform CI controller on the head of the release pull request `staging` -> `main` of a repository whose controller entry names `release=staging>main` ([ADR-1929](platform/adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md)).
 While that pull request is no draft or carries the label `ci`, the controller starts every heavy check of `.agent/ci.json` there by itself, once per head.
-The newest head of `staging` is no exception: the release gate requires every heavy suite there and starts none ([ADR-1065](platform/adr/1065-a38-test-and-review-protocol.md) section 8, amended 2026-12-19 for the default CI budget).
-There a person starts the heavy suites by hand, as the called workflows of `release suites` ([ADR-1065](platform/adr/1065-a38-test-and-review-protocol.md) section 9).
-The suites show on the release pull request `staging` -> `main` as commit statuses `... (workflow_dispatch)`, one per suite, one per job for `platform-web` and for `platform-runner` also the one of its guest tests `platform-guest-linux`, each linking its run, since GitHub lists no check run of a dispatched run there ([ADR-2111](platform/adr/2111-dispatched-runs-report-a-commit-status.md)).
+The newest head of `staging` is no exception: no push and no release gate starts a heavy suite there, and the entry of this repository never names `release=staging>main` ([ADR-2559](platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
+Both release pull requests need every heavy test to have passed within the last 72 hours in `docs/platform/test-results.csv`; a person orders the run on a commit of `develop` (`gh workflow run heavy-results.yml`).
+For `develop` -> `staging` a person starts the heavy results check by hand (`gh workflow run platform-heavy-results-check.yml`), which posts the commit status `heavy results check` on the head; for `staging` -> `main` the release gate makes it by itself.
 On a draft, a person sets the label `ci` first, then the Review 1 comment is posted.
 If the label comes after the comment, GitHub starts nothing by itself: the platform starts the gate once per pull request and head - when it adds `ci` itself, and through its CI controller when it finds `ci` on a draft whose current head has a Review 1 comment the A38 guard counts, whoever set the label (ADR-1145).
 The Review 1 comment is never posted again for this: the platform refuses a second review comment of the same kind for the same head with the same result (`review_duplicate`, ADR-1145).
@@ -106,7 +106,8 @@ The one exception is the platform's own Review 1: when it posts a defect-free Re
 So an agent sets `ci` on a draft only after that comment, and the platform then dispatches the gate for the head (ADR-1145).
 Once the light checks of the head passed, the guard marks the draft ready, and leaving draft starts nothing.
 The hub's Ready step of auto-merge comes earlier ([ADR-695](platform/adr/695-auto-merge-per-task-and-pull-request.md), owner decision of 2026-12-14): a draft whose head is in a class of auto-merge (ADR-1276) with both reviews clean on its head and no red check is marked ready by the hub so that its light checks can run, and the hub merges it only once they passed.
-A draft whose head is in no class waits `not_eligible`: the authoring session marks it ready itself once both reviews name its head ([ADR-1905](platform/adr/1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md)), its light checks start as above, and it asks the hub to merge it (`github.merge`) when its instructions ask for the merge.
+While the hub merges every finished pull request by itself, a draft needs no class for that ([The hub merges by itself](#the-hub-merges-by-itself)).
+Otherwise a draft whose head is in no class waits `not_eligible`: the authoring session marks it ready itself once both reviews name its head ([ADR-1905](platform/adr/1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md)), its light checks start as above, and it asks the hub to merge it (`github.merge`) when its instructions ask for the merge.
 A draft-only, no-merge or Ready-only order asks for no merge.
 A person's draft hold keeps the pull request draft.
 The write hold below can keep a pull request Ready without a green light run, so a pull request without a green run of its light checks on its head is not merged.
@@ -362,9 +363,36 @@ request that changes a protected path of ADR-695 §4, this document included.
 The platform's merge is verified like a
 person's: the pull request is completed once GitHub reports it merged.
 
-What the release pull request into `main` needs before its merge (every heavy suite on its head, a release review and
+### The hub merges by itself
+
+While the hub's switch `hub_self_merge` is on, merging a finished pull request into an allowed base (`develop`) is the hub's work alone, and nobody asks it to ([KONZEPT E-60](platform/KONZEPT.md#e-60), supplement of 2026-12-24).
+While it is off, the rules above hold as written.
+
+- **Every finished pull request.**
+  No class of ADR-1276 is needed: the class stays in the facts and in the audit as information, and neither `not_eligible` nor a missing request holds a merge.
+  Every other condition of "Finished" above holds unchanged, on exactly the current head.
+- **At once.**
+  The pass of the hub's reader that sees the last condition fulfilled decides the pull request and hands it to the merge executor; a sweep every few seconds only catches what no such pass brings, for example the end of a freeze.
+- **A draft is finished when nobody works on it any more.**
+  "Draft" alone holds nothing: once Review 1 and Review 2 are recorded at the head without a merge blocker, the hub takes the draft out of draft itself.
+  It waits while a session of a task that works on the pull request is scheduled, starts or works, or while a prompt of such a task is not delivered yet.
+  A task works on a pull request when it created, adopted, pushed, rebased or resolved it, asked for it, or when the title names it; a task that only read or reviewed it does not count.
+  A new commit starts the conditions anew, since both reviews name exactly one head.
+- **Into `develop` of DFXswiss/agent, Review 2 follows the merge** ([ADR-1153](platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md), amendment of 2026-12-24).
+  Review 1 without a merge blocker and green checks at the head are enough; neither a missing Review 2 nor one with a merge blocker holds the merge.
+  The clean Review 1 says that the work is finished, so a session that still works holds nothing there; the hub takes the draft out of draft once its checks passed.
+  Review 2 stays mandatory for the same head, and its findings are repaired in one follow-up pull request.
+- **A person still holds a merge back**, each with a reason the pull request's page shows: the merge freeze of the organization, `off` on the pull request, the workgroup's switch, and the draft hold (a person sets the pull request back to draft).
+  A pull request that must stay open although it is finished, for example one that switches a feature on at a chosen time, is set to `off`, not kept as a draft; a session may set `off` too, and only a person takes it back.
+- **No merge ends in silence.**
+  A refused or failed merge is told to the pull request's task with its reason, and the hub tries again on the next change that can fulfil the condition.
+
+It lifts nothing for a release pull request, a pull request from a fork or one that changes a protected path of ADR-695 §4.
+A request with `github.merge` or `agent-platform pr merge` stays possible and changes nothing for a pull request the hub merges anyway.
+
+What the release pull request into `main` needs before its merge (its heavy suites or, in this repository, fresh results of the heavy tests, a release review and
 the Cloudflare security review) is the [A38 test and review protocol](a38.md#test-and-review-protocol)
-([ADR-1065](platform/adr/1065-a38-test-and-review-protocol.md)).
+([ADR-1065](platform/adr/1065-a38-test-and-review-protocol.md), [ADR-2559](platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
 
 ## Related documents
 

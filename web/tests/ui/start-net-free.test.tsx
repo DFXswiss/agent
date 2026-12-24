@@ -5,7 +5,7 @@
 // devices' part; a user without a subscription, a failed read with "Reload", the loading state and a locked session
 // as on "My subscriptions"; off, the route shows the situation view of before. The tests set the switch themselves
 // (never the shipped value). uPlot is replaced here as in `subscription-history.test.tsx`.
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { Prefs } from '../../src/core/account/prefs';
 import { orgSection, prefsCollapseLocks } from '../../src/core/calm/collapse';
 import { CollapseLocksProvider } from '../../src/ui/calm/collapse';
@@ -362,11 +362,13 @@ describe('the start page of net free', () => {
     await act(() => router.navigate('/subscriptions'));
     expect(await screen.findByTestId('subscriptions.overview.figure.free')).toHaveTextContent(/8,1\s%/);
     // the reads: those of "My subscriptions", the counters of the situation view of before and the hub's counters of
-    // the organization card and the two cards of tasks, no other route of the organization
+    // the organization card and the two cards of tasks, and the reader's open deploy requests (ADR-849 section 7), no
+    // other route of the organization
     const reads = t.client.calls.map((call) => call.target.split('?')[0]!);
     const counts = `/v1/orgs/${t.org}/tasks/counts`;
+    const deploys = `/v1/orgs/${t.org}/deploy-attention`;
     expect(reads.filter((read) => read.startsWith('/v1/orgs/') || read.includes('/attention'))).toEqual(
-      reads.filter((read) => read === ACROSS_PATH || read === counts),
+      reads.filter((read) => read === ACROSS_PATH || read === counts || read === deploys),
     );
     expect(reads).toContain(ACROSS_PATH);
     expect(reads).toContain(counts);
@@ -842,5 +844,33 @@ describe('the switch of the start page', () => {
     act(() => switchTo(t, true));
     expect(await screen.findByTestId('home.netfree')).toBeInTheDocument();
     expect(screen.queryByTestId('home.screen')).toBeNull();
+  });
+
+  it('shows the open deploy requests of the reader in both states of the switch (ADR-849 section 7)', async () => {
+    const request = 'ab'.repeat(32);
+    const target = '0190f000-0000-7000-8000-0000000000d1';
+    const link = `/deploy/${target}/${request}`;
+    const item = {
+      target,
+      request,
+      category: 'needs_decision',
+      reason: 'approval',
+      ref: `deploy:${target}:${request}`,
+      link,
+      since: '2026-12-21T09:00:00.000Z',
+      not_after: '2099-12-22T09:00:00.000Z',
+    };
+    for (const on of [true, false]) {
+      const t = await world({ on });
+      t.client.on(`GET /v1/orgs/${t.org}/deploy-attention`, () => ({
+        items: [{ ...item, wg: t.wg }],
+        next_before: null,
+      }));
+      start(t);
+      expect(await screen.findByTestId(on ? 'home.netfree' : 'home.screen')).toBeInTheDocument();
+      const row = await screen.findByTestId('home.deploys.list.item');
+      expect(within(row).getByTestId('home.deploys.open')).toHaveAttribute('href', link);
+      cleanup();
+    }
   });
 });

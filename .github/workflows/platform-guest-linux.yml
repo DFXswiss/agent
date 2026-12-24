@@ -4,9 +4,8 @@
 name: platform-guest-linux
 
 # A heavy suite (ADR-863): it runs only on an explicit manual start, through the manual run of platform-runner.yml
-# (workflow_call) or by itself (workflow_dispatch); never on a pull request, a label, a push or a comment. On the
-# newest staging head a person starts the release suites (platform-release-suites.yml, ADR-1065 section 11), which call
-# platform-runner.yml, which calls this one.
+# (workflow_call) or by itself (workflow_dispatch); never on a pull request, a label, a push or a comment. An ordered
+# run of all heavy suites (heavy-results.yml, ADR-2559) calls platform-runner.yml, which calls this one.
 on:
   workflow_call:
     inputs:
@@ -26,8 +25,8 @@ jobs:
     permissions:
       contents: read
       statuses: write
-    # a heavy suite has no time limit of its own: 360 minutes is the most GitHub allows a job
-    timeout-minutes: 360
+    # every job stays under ten minutes; platform-runner.yml's combine (2 minutes) waits for this one
+    timeout-minutes: 7
     steps:
       # the suite's commit status (ADR-2111): GitHub lists no check run of a dispatched run in a pull request
       - name: Report the dispatched run as a commit status
@@ -96,11 +95,11 @@ jobs:
           else
             echo "No Linux-only guest tests yet (SBX-02 adds them)."
           fi
-      # the report for heavy-results.yml, also of failed tests; the name says which attempt and commit it is of
+      # the report for heavy-results.yml, also of failed tests
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: results-guest-linux-attempt-${{ github.run_attempt }}-${{ inputs.commit || github.sha }}
+          name: results-guest-linux
           path: guest-linux.xml
           if-no-files-found: warn
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -146,13 +145,13 @@ jobs:
   linux-root:
     # The tests marked `linux` outside of tests/platform/guest_linux, which no other job runs: the person's terminal over
     # a real sshd and tmux, and the installation block of the guide for a new user. A job of its own, because they need
-    # the hub (PostgreSQL, the OPAQUE binding), which the job above does not. They measure time, so they run one
-    # after the other and without coverage.
+    # the hub (PostgreSQL, the OPAQUE binding) and the job above takes up to 6.4 of its 7 minutes. They measure time, so
+    # they run one after the other and without coverage.
     runs-on: ubuntu-24.04
     permissions:
       contents: read
       statuses: write
-    timeout-minutes: 360
+    timeout-minutes: 7
     services:
       # throwaway, the password is a constant of this container only
       postgres:
@@ -235,11 +234,11 @@ jobs:
             python3 scripts/junit_summary.py linux-root.xml >> "$GITHUB_STEP_SUMMARY"
             exit "$status"
           fi
-      # the report for heavy-results.yml, also of failed tests; the name says which attempt and commit it is of
+      # the report for heavy-results.yml, also of failed tests
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: results-linux-root-attempt-${{ github.run_attempt }}-${{ inputs.commit || github.sha }}
+          name: results-linux-root
           path: linux-root.xml
           if-no-files-found: warn
       # the suite's result as its commit status (ADR-2111); a failed post fails the job

@@ -3,20 +3,20 @@
 # longer than the ten minutes an automatic run may take (ADR-552, ADR-854), so it runs only by hand, on any branch:
 # `gh workflow run platform-web-e2e.yml --ref <branch>`, or Actions -> platform-web-e2e -> Run workflow; never on a
 # pull request, a push or a schedule. The quick web checks of a pull request that touches the web client are in
-# platform-web.yml. On the newest staging head a person starts it through the release suites
-# (platform-release-suites.yml, ADR-1065 section 11).
+# platform-web.yml. The results a release needs come from an ordered run of all heavy suites on develop, which calls
+# this one (heavy-results.yml, ADR-2559).
 #
 # The suite runs in shards (web/e2e/shards/plan.ts): one job per shard, each on a runner of its own with its own
 # PostgreSQL and its own hubs, so no lane shares the runner's four cores with a lane of another shard (in one job all
 # lanes, the hubs, PostgreSQL and the instrumented build shared four cores: run 50335808712 ended at 90 minutes with 78
 # failures). The job `merge` proves that the shards ran every test of the whole suite exactly once and runs the gates
 # of a whole run over the merged data: the volume gate, the calm-page guard and the merged coverage gate with the raw
-# Vitest coverage of the job `vitest`. The release gate counts the suite only when every job of the run succeeded.
+# Vitest coverage of the job `vitest`. The result file has a row for each required job (ADR-2559).
 name: platform-web-e2e
 
 on:
   workflow_dispatch:
-  # the release suites (platform-release-suites.yml) call it when a person starts them (ADR-1065 section 11)
+  # heavy-results.yml calls it when a person orders a run of the heavy suites (ADR-2559)
   workflow_call:
     inputs:
       commit:
@@ -30,10 +30,9 @@ permissions:
 
 concurrency:
   # the name is written out: in a called run `github.workflow` is the caller's name, which would put every suite
-  # of the release suites into the caller's group
-  # Only heavy-results.yml gives `commit`: its suites have a group of their own and are never cancelled by another start
-  group: platform-web-e2e-${{ inputs.commit && 'heavy-results' || github.ref }}
-  cancel-in-progress: ${{ !inputs.commit }}
+  # of heavy-results.yml into the caller's group
+  group: platform-web-e2e-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   vitest:
@@ -43,7 +42,7 @@ jobs:
     permissions:
       contents: read
       statuses: write
-    timeout-minutes: 360
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: web
@@ -143,7 +142,7 @@ jobs:
     permissions:
       contents: read
       statuses: write
-    timeout-minutes: 360
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       # the limit of the hosted jobs at once (heavy-results.yml, test_results_workflow.py)
@@ -255,13 +254,6 @@ jobs:
           name: e2e-shard-${{ matrix.shard }}
           path: web/shard-out
           if-no-files-found: error
-      # the report for heavy-results.yml, also of failed tests; the name says which attempt and commit it is of
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: results-e2e-${{ matrix.shard }}-attempt-${{ github.run_attempt }}-${{ inputs.commit || github.sha }}
-          path: web/shard-out/report.json
-          if-no-files-found: warn
       # a cancelled run leaves no pending status where this job ran (ADR-2111)
       - name: Report the cancelled run as a commit status
         if: cancelled() && github.event_name == 'workflow_dispatch'
@@ -308,7 +300,7 @@ jobs:
     permissions:
       contents: read
       statuses: write
-    timeout-minutes: 360
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: web

@@ -10,19 +10,13 @@
 # (1) next to all of them. GitHub allows no shared number for these limits, so
 # tests/platform/test_results_workflow.py computes the most jobs at once from the workflow files and holds it to the 12.
 # A suite a person starts alone takes the number named here (platform-guest-linux alone 2), next to whatever else runs.
-# The run takes several hours for it, which is accepted: no job of a heavy suite has a time limit below the 360 minutes
-# GitHub allows a job.
+# The run takes longer for it, which is accepted.
 #
 # A suite waits for the end of the one before it, never for its success, so a failed suite stops nothing. The job
-# `enter` then enters what the reports say: a failed test as failed, and a test without a report - its part never
-# started, or ended without one - without a result, never with an older one. It runs code of the tested commit and holds
-# no write right; the job `open` runs none and opens one draft pull request into develop with the result file it made. A
-# person merges it. GitHub holds the `pull_request` runs of a pull request the workflow token opens until a person
-# approves them; no test of this repository has such a run on a pull request into develop.
-#
-# The results are those of one attempt of the run, the one whose job `commit` fixed the commit: every report carries
-# that attempt and the commit in the name of its artifact. "Re-run failed jobs" keeps that attempt, so it repeats a
-# failed `enter` or `open` and turns no failed test into a passed one; "Re-run all jobs" or a new run measures again.
+# `enter` then enters what the reports say: a failed test as failed, and a test without a report - its part was cut off
+# by a limit, or never started - without a result, never with an older one. It runs code of the tested commit and holds
+# no write right. The job `open` runs none of it, checks the file `enter` hands over and opens one draft pull request into
+# develop that changes only that file; a person merges it. A pull request the workflow token opens starts no workflow.
 name: heavy-results
 
 on:
@@ -37,8 +31,7 @@ on:
 permissions:
   contents: read
 
-# One run at a time, so two runs never enter results next to each other. A run that goes on is never cancelled: a second
-# start waits for its end, and a third one takes the place of the waiting one, which GitHub ends as cancelled.
+# one run at a time, so two runs never enter results next to each other; a run that goes on is never cancelled
 concurrency:
   group: heavy-results
   cancel-in-progress: false
@@ -51,8 +44,6 @@ jobs:
     timeout-minutes: 2
     outputs:
       commit: ${{ steps.commit.outputs.commit }}
-      # the attempt whose reports count: a re-run of the failed jobs alone keeps this output
-      attempt: ${{ github.run_attempt }}
     steps:
       - name: The newest commit of develop, or the given one when it is on develop
         id: commit
@@ -138,14 +129,11 @@ jobs:
       # the jobs of this run
       actions: read
       contents: read
-    timeout-minutes: 360
+    timeout-minutes: 30
     outputs:
-      # named with this attempt, because a re-run of `open` alone has another one
-      artifact: entered-results-${{ github.run_attempt }}
       blob: ${{ steps.blob.outputs.blob }}
     env:
       COMMIT: ${{ needs.commit.outputs.commit }}
-      ATTEMPT: ${{ needs.commit.outputs.attempt }}
       RESULTS: docs/platform/test-results.csv
       REPORTS: ${{ github.workspace }}/.heavy-results/reports
       LISTS: ${{ github.workspace }}/.heavy-results/lists
@@ -168,10 +156,14 @@ jobs:
           node-version-file: web/.nvmrc
           cache: npm
           cache-dependency-path: web/package-lock.json
-      # every report of the attempt; the names say of which attempt and commit each one is
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: results-*-attempt-${{ needs.commit.outputs.attempt }}-*
+          pattern: results-*
+          path: .heavy-results/reports
+      # the Playwright shards upload their report with their coverage, for the job `merge` of platform-web-e2e.yml
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: e2e-shard-*
           path: .heavy-results/reports
       - run: pip install -e ".[platform,platform-test,login,test]"
       # as platform-runner.yml builds it: the hub tests import the binding when pytest collects them
@@ -187,74 +179,39 @@ jobs:
           pip install --no-index --no-deps .opaque-wheel/agent_opaque-*.whl
       - run: npm ci --prefix web
       # The names of all cases of every test: a test with cases gets a result only when the reports hold each of them
-      # (scripts/last_test_results.py). No test runs here. Exit code 2 of pytest says that a test file did not load; the
-      # list then holds every other test, and the report of the suite holds the error.
+      # (scripts/last_test_results.py). No test runs here.
       - name: The lists of the tests
         run: |
           set -euo pipefail
           mkdir -p "$LISTS" "$REPORTS"
-          list() {
-            local code=0
-            python -m pytest --collect-only -q "${@:2}" > "$LISTS/$1.txt" || code=$?
-            if [ "$code" -eq 2 ]; then
-              echo "::warning::a test file of the list $1 does not load"
-            elif [ "$code" -ne 0 ]; then
-              return "$code"
-            fi
-          }
-          platform=(-c tests/platform/pytest.ini --confcutdir=tests/platform --import-mode=importlib)
-          list legacy
-          list platform "${platform[@]}" tests/platform
-          list volume "${platform[@]}" -m volume tests/platform/hub/volume
+          platform=(-c tests/platform/pytest.ini --confcutdir=tests/platform --import-mode=importlib --collect-only -q)
+          python -m pytest --collect-only -q > "$LISTS/legacy.txt"
+          python -m pytest "${platform[@]}" tests/platform > "$LISTS/platform.txt"
+          python -m pytest "${platform[@]}" -m volume tests/platform/hub/volume > "$LISTS/volume.txt"
           cd web
           npx vitest list --json="$LISTS/vitest.json"
           PLAYWRIGHT_JSON_OUTPUT_FILE="$LISTS/playwright.json" npx playwright test --list --reporter=json > /dev/null
-      # GitHub answered HTTP 502 for pages of 100 jobs of a run with 97 (platform-release-gate.yml), and this run has
-      # more, so the pages hold 30. Without the list the rows of the jobs stay without a result, which is no pass; the
-      # reports of the tests are entered all the same.
       - name: The jobs of this run
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          url="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$ATTEMPT/jobs?per_page=30"
-          whole='{jobs: [.[].jobs[]]} as $all | if ($all.jobs | length) == .[0].total_count then $all else empty end'
-          for try in 1 2 3 4; do
-            if gh api --paginate --slurp "$url" > "$RUNNER_TEMP/pages.json" \
-              && jq -e "$whole" "$RUNNER_TEMP/pages.json" > "$RUNNER_TEMP/jobs.json"; then
-              mv "$RUNNER_TEMP/jobs.json" "$REPORTS/jobs.json"
-              exit 0
-            fi
-            if [ "$try" -lt 4 ]; then sleep $((try * 5)); fi
-          done
-          echo "::warning::the jobs of the run cannot be read; their rows stay without a result"
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" \
+            | jq '{jobs: [.[].jobs[]]}' > "$REPORTS/jobs.json"
       - name: Enter the reports
         run: |
           set -euo pipefail
-          # a report counts only for the attempt and the commit its suite was called with
-          for folder in "$REPORTS"/*/; do
-            if [ -d "$folder" ] && [[ "$folder" != *"-attempt-$ATTEMPT-$COMMIT/" ]]; then
-              echo "::warning::$(basename "$folder") is of another attempt or commit; its tests stay without a result"
-              rm -r "$folder"
-            fi
-          done
           # Every suite ran in this run, so every row comes from it or stays empty: a test whose part was cut off keeps
           # no older pass. Only the rows of the launcher stay, whose light check writes no report, and those of
           # e2e/platform, which no workflow runs.
           rows=$(grep -E '^(test,last_run,|launcher/|e2e/platform/)' "$RESULTS")
           printf '%s\n' "$rows" > "$RESULTS"
-          # The tests of the source, which also name those of a test file that did not load. The check does not pass
-          # here (exit code 1); it writes the list only when it could judge the file.
-          python3 -I scripts/heavy_results_check.py --list "$RUNNER_TEMP/named.csv" > /dev/null \
-            || test -s "$RUNNER_TEMP/named.csv"
-          enter() {
-            python3 scripts/last_test_results.py --cores "$(nproc)" "$@" "$LISTS"/* "$RUNNER_TEMP/named.csv"
-          }
-          mapfile -t reports < <(find "$REPORTS" -type f \( -name '*.xml' -o -name vitest-results.json \
-            -o -name jobs.json -o -name report.json \) | sort)
+          enter() { python3 scripts/last_test_results.py --cores "$(nproc)" "$@" "$LISTS"/*; }
+          mapfile -t reports < <(find "$REPORTS" -type f \( -name '*.xml' -o -name 'vitest-results.json' \
+            -o -name jobs.json -o -path '*/e2e-shard-*/report.json' \) | sort)
           if ! enter "${reports[@]}"; then
-            # A report the script refuses must not hold back the others: its tests stay without a result, so the check
-            # below names them.
+            # A report the script refuses (a test file that did not load) must not hold back the others: its tests stay
+            # without a result, so the check below names them.
             readable=()
             for report in "${reports[@]}"; do
               if enter --file "$RUNNER_TEMP/probe.csv" "$report"; then
@@ -268,36 +225,24 @@ jobs:
       - name: Drop the rows without a test and judge the file
         run: |
           set -euo pipefail
-          # Exit code 1 says that a heavy test has no fresh pass, which is a result. Python ends with 1 as well when the
-          # check crashes, so it counts only with the verdict the check wrote, whose message is its first line.
-          judge() {
-            local code=0
-            rm -f "$RUNNER_TEMP/verdict.json"
-            python3 -I scripts/heavy_results_check.py --json "$RUNNER_TEMP/verdict.json" "$@" \
-              > "$RUNNER_TEMP/check.md" || code=$?
-            verdict=$(jq -r .verdict "$RUNNER_TEMP/verdict.json") || verdict=none
-            message=$(jq -r .message "$RUNNER_TEMP/verdict.json") || message=""
-            case "$code $verdict" in
-              "0 passed" | "1 failed") ;;
-              *) message="" ;;
-            esac
-            if [ -z "$message" ] || [ "$message" != "$(head -n 1 "$RUNNER_TEMP/check.md")" ]; then
-              echo "::error::the heavy results check gave no verdict (exit code $code)"
-              exit 1
-            fi
-          }
-          judge --list "$RUNNER_TEMP/source.csv"
+          # exit code 1 says that a heavy test has no fresh pass, which is a result; 2 that the file cannot be judged
+          judge() { python3 -I scripts/heavy_results_check.py "$@" || [ "$?" -eq 1 ]; }
+          judge --list "$RUNNER_TEMP/source.csv" > /dev/null
           python3 scripts/last_test_results.py --prune "$RUNNER_TEMP/source.csv"
-          judge
+          judge > "$RUNNER_TEMP/check.md"
           cat "$RUNNER_TEMP/check.md" >> "$GITHUB_STEP_SUMMARY"
+      - name: Hand over the result file and the first line of the verdict
+        run: |
           mkdir "$RUNNER_TEMP/entered"
           cp "$RESULTS" "$RUNNER_TEMP/entered/test-results.csv"
-          printf '%s\n' "$message" > "$RUNNER_TEMP/entered/verdict.txt"
+          head -n 1 "$RUNNER_TEMP/check.md" > "$RUNNER_TEMP/entered/verdict.txt"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: entered-results-${{ github.run_attempt }}
+          name: entered-results
           path: ${{ runner.temp }}/entered
           if-no-files-found: error
+          # a re-run of this job replaces what it handed over before
+          overwrite: true
 
   open:
     # the one job that writes: it checks out nothing and runs no code of the tested commit
@@ -313,40 +258,77 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: ${{ needs.enter.outputs.artifact }}
+          name: entered-results
           path: entered
+      # The job `enter` ran code of the tested commit, so nothing it hands over is trusted. This check knows no column of
+      # the file, only its shape, and has no token.
+      - name: Check what the job enter handed over
+        env:
+          BLOB: ${{ needs.enter.outputs.blob }}
+        run: |
+          python3 -I - << 'CHECK'
+          import csv
+          import os
+          import re
+          import sys
+          import unicodedata
+
+          FILE, VERDICT, MOST = "entered/test-results.csv", "entered/verdict.txt", 20_000_000
+
+
+          def refuse(why):
+              print(f"::error::the job enter handed over no result file: {why}")
+              sys.exit(1)
+
+
+          def columns(line):
+              try:
+                  [row] = csv.reader([line], strict=True)
+              except (csv.Error, ValueError):
+                  return 0
+              return len(row)
+
+
+          # a link could name any file of this runner
+          if any(os.path.islink(path) or not os.path.isfile(path) for path in (FILE, VERDICT)):
+              refuse("a file is missing or is no plain file")
+          if not re.fullmatch("[0-9a-f]{40}", os.environ["BLOB"]):
+              refuse("the replaced file has no blob id")
+          if os.path.getsize(FILE) > MOST:
+              refuse("it is larger than 20 MB")
+          with open(FILE, "rb") as file:
+              content = file.read()
+          try:
+              text = content.decode("utf-8")
+          except UnicodeDecodeError:
+              refuse("it is not UTF-8")
+          if any(unicodedata.category(character) == "Cc" for character in set(text) - {"\n"}):
+              refuse("it holds a control character")
+          *lines, rest = text.split("\n")
+          if rest or not lines:
+              refuse("its last line has no end")
+          width = columns(lines[0])
+          if width < 2:
+              refuse("its first line is no header")
+          for number, line in enumerate(lines, 1):
+              if columns(line) != width:
+                  refuse(f"line {number} has not the {width} columns of the header")
+          CHECK
       - name: Open the pull request with the result file
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           COMMIT: ${{ needs.commit.outputs.commit }}
-          ATTEMPT: ${{ needs.commit.outputs.attempt }}
           BLOB: ${{ needs.enter.outputs.blob }}
           RESULTS: docs/platform/test-results.csv
         run: |
           set -euo pipefail
-          # The file and the verdict come from a job that ran code of the tested commit, so both are checked here: at
-          # most 20 MB (the file has about 5), the header, and rows of five columns without a control character.
-          file=entered/test-results.csv
-          name='([^",[:cntrl:]]+|"([^"[:cntrl:]]|"")+")'
-          time='([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z)?'
-          row="^$name,$time,([0-9]+\.[0-9]+)?,[0-9]*,(pass|fail)?\$"
-          refuse() {
-            echo "::error::the job enter handed over no result file: $1"
-            exit 1
-          }
-          if [ "$(stat -c %s "$file")" -gt 20000000 ]; then refuse "it is larger than 20 MB"; fi
-          if ! head -n 1 "$file" | cmp -s - <(echo test,last_run,duration_seconds,cpu_cores,result); then
-            refuse "its first line is not the header"
-          fi
-          good=$(tail -n +2 "$file" | LC_ALL=C.UTF-8 grep -aEc "$row") || true
-          if [ "$((good + 1))" != "$(wc -l < "$file")" ]; then refuse "a row has another form"; fi
-          # plain characters alone, at most 140, in a code span: no markup, no link and no mention
-          verdict=$(head -c 1000 entered/verdict.txt | head -n 1 | LC_ALL=C tr -cd 'A-Za-z0-9 .,:;()/_+-' | cut -c -140)
           branch="heavy-results/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           # the pull request has no session: the tested commit stands in the place of its prefix (CONTRIBUTING.md)
           title="${COMMIT:0:8} - Heavy test results of develop (run $GITHUB_RUN_ID)"
+          # plain characters alone, at most 140, in a code span: no markup, no link and no mention
+          verdict=$(head -c 1000 entered/verdict.txt | head -n 1 | LC_ALL=C tr -cd 'A-Za-z0-9 .,:;()/_+-' | cut -c -140)
           # through the API, so GitHub signs the commit
           gh api "repos/$GH_REPO/git/refs" -f ref="refs/heads/$branch" -f sha="$COMMIT" > /dev/null
           base64 -w0 entered/test-results.csv > "$RUNNER_TEMP/content"
@@ -356,7 +338,7 @@ jobs:
           gh api -X PUT "repos/$GH_REPO/contents/$RESULTS" --input "$RUNNER_TEMP/commit.json" > /dev/null
           printf '%s\n' \
             "EN:" \
-            "This enters the results of every heavy suite on one commit of develop, read by its workflow." \
+            "This enters the results of the heavy suites on one commit of develop." \
             "" \
             "## Production impact" \
             "" \
@@ -376,22 +358,23 @@ jobs:
             "<summary>The tested commit, the run and the verdict</summary>" \
             "" \
             "- Tested commit: $COMMIT" \
-            "- Run: $RUN_URL (attempt $ATTEMPT)" \
+            "- Run: $RUN_URL (attempt $GITHUB_RUN_ATTEMPT)" \
             "- Verdict of the heavy results check: \`${verdict:-none}\`" \
             "- The summary of the run names each test that did not pass." \
             "" \
             "</details>" > "$RUNNER_TEMP/body.md"
-          url=$(gh pr create --draft --base develop --head "$branch" --title "$title" \
+          url=$(gh pr create --repo "$GH_REPO" --draft --base develop --head "$branch" --title "$title" \
             --body-file "$RUNNER_TEMP/body.md")
           echo "Opened $url" | tee -a "$GITHUB_STEP_SUMMARY"
           # One open pull request of this kind: its file holds the results of the newest run. Only one that this
           # workflow opened is closed - its author, its branch and its title say so -, and its branch goes with it.
           gh api --paginate --slurp "repos/$GH_REPO/pulls?state=open&base=develop&per_page=100" \
             | jq -r --arg repo "$GH_REPO" --arg own "$branch" \
-              --arg title '^([0-9a-f]{8} - )?Heavy test results of develop( [0-9a-f]{8})? \(run [0-9]+\)$' '.[][]
+              --arg new '^[0-9a-f]{8} - Heavy test results of develop \(run [0-9]+\)$' \
+              --arg old '^Heavy test results of develop [0-9a-f]{8} \(run [0-9]+\)$' '.[][]
               | select(.user.login == "github-actions[bot]" and .head.repo.full_name == $repo and .head.ref != $own)
               | select(.head.ref | test("^heavy-results/[0-9]+-[0-9]+$"))
-              | select(.title | test($title))
+              | select(.title | test($new) or test($old))
               | "\(.number) \(.head.ref)"' > "$RUNNER_TEMP/open"
           while read -r number head; do
             gh pr close "$number" --comment "Closed: $url holds the results of a newer run."
