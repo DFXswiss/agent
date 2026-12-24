@@ -44,13 +44,23 @@ the lock ends the pass, and the next pass begins with it again. Its task and ses
 (`_locked` with `tried`: `try_lock_task`, `try_lock_session`, `NOWAIT`): a leftover whose row another transaction
 holds is rolled back, logged `reschedule.leftover_held` and passed over like a failed one, so the pass never waits for
 a row and the placement of the waiting sessions behind it runs; the pass after the batch comes back to the oldest
-takes it again. While the switch is off, a request's read of the waiting sessions of its workgroup
-(`PUT /v1/tasks/{task}/placement`) reads a partial index that holds no first child that waits (`FIRSTS_OUT`:
-`session_waiting_ordinary`), so a backlog of such children adds no row to the rows it examines (ADR-1191); while it is
-on, no request runs a pass: the request queues its workgroup on the signal thread (`agent_hub.scheduler.signals`,
-Review 2 of #2046 at 0420519e, finding 4). Each session is handled in its own short transaction under
-the lock order of the tasks area (task row, then session row, `_turn`); a session that got a device or ended meanwhile
-is skipped. The effects go out after each commit.
+takes it again. While the switch is off, every pass's read of the waiting sessions reads a partial index that holds no
+first child that waits (`FIRSTS_OUT`: `session_waiting_ordinary`), so a backlog of such children adds no row to the
+rows it examines (ADR-1191). Each session is handled in its own short transaction under the lock order of the tasks
+area (task row, then session row, `_turn`); a session that got a device or ended meanwhile is skipped. The effects go
+out after each commit. A main session is judged as `load.decide` judges a new one: among the devices that run its
+program and model, a monitor's session only where its check's key epochs are held (`load.with_monitor_keys`, ADR-940
+section 5), then its task's pin (`load.pinned`).
+
+No request runs it, whether the switch `child_anywhere` is on or off (ADR-2431; with the switch on rule E-92 asks the
+same, Review 2 of #2046 at 0420519e, finding 4): a request that would place a number of sessions -
+`PUT /v1/tasks/{task}/placement`, the attempts after a stored model credential (`agent_hub.sessions.model_retry`), the
+starts of `POST /v1/device/pr-watch` (`agent_hub.contexts.watch`) - creates them waiting (`core.AFTER_ANSWER`) or leaves
+the waiting ones as they are and records the signal `core.WAITING_SIGNAL` of their workgroup (`core.after_answer`);
+after its commit the subscriber queues this function for that workgroup on the scheduler's worker
+(`agent_hub.scheduler.signals.on_waiting`, which hands it to `on_workgroup`), which places them right after the answer,
+and the job `scheduler.reschedule` places them within 15 s when no context was bound. The callers are that worker
+(`agent_hub.scheduler.signals`) and the job (`agent_hub.scheduler.jobs`).
 """
 
 from __future__ import annotations
@@ -87,7 +97,8 @@ BY_DEVICE = " AND s.wg_id IN (SELECT a.wg_id FROM hub.wg_device a WHERE a.device
 BY_ORG = " AND s.org_id = %s"
 """Restriction of `waiting_wgs` to the workgroups of an org."""
 BY_WG = " AND s.wg_id = %s"
-"""Restriction of `waiting_wgs` to one workgroup (`agent_hub.scheduler.signals.on_workgroup`)."""
+"""Restriction of `waiting_wgs` to one workgroup (`agent_hub.scheduler.signals.on_workgroup`: a request that left its
+sessions for the worker, ADR-2431)."""
 FIRSTS_OUT = " AND (s.parent_session_id IS NULL OR s.retry_of IS NOT NULL)"
 """Restriction of `reschedule` and `waiting_wgs` while the switch `child_anywhere` is off: main sessions and attempts
 after a refusal, never a first child that waits since its registration - only the switch creates one, so off each is a
@@ -139,8 +150,8 @@ the effects; the number of sessions it placed (0 or 1)."""
 def reschedule(context: Any, wg_ids: Iterable[UUID]) -> int:
     """Place the waiting sessions of the workgroups (module docstring); the number of sessions placed. With the switch
     `child_anywhere` off no call reads a first child among the waiting sessions (`FIRSTS_OUT`): the job ends those
-    apart (`end_leftovers`), so neither the statements nor the rows examined here grow with their number. With it on
-    no request calls it (`agent_hub.placement.routes`: the request queues its workgroup on the signal thread)."""
+    apart (`end_leftovers`), so neither the statements nor the rows examined here grow with their number. No request
+    calls it, with the switch on or off (ADR-2431, module docstring): only the signal thread and the job do."""
     groups = sorted(set(wg_ids))
     if not groups:
         return 0
@@ -307,13 +318,13 @@ def _waiting(
     whose `subagent.request` ended meanwhile is ended instead: no device will ever start it, as a waiting child of an
     ended parent (rule E-92, `Waiting.orphaned`). A first child that has waited `child_retry.OVERDUE` is ended as well,
     never placed (`Waiting.overdue`, `_end_first` with `child_retry.REASON`, the ending of `end_leftovers`): its wait is
-    a condition of the placement decision under its rows, whichever pass comes to it first - the job, the signal thread
-    or a request's pass, and one that comes after a batch of `end_leftovers` left it (Review 2 of #2046 at 0420519e,
-    finding 2). The global audit lock comes first, only tried (`AuditHeld` while another transaction holds it; `_one`
-    takes it anyway): the child's request then keeps the state read here until the commit (module docstring). A main
-    session, and every session while the switch is off, is read nothing here: `_one` places it after the lock of
-    `develop`, an attempt by the lookups of before the switch (`child_retry.candidates`, whose `fitting` reads the
-    bookings of all candidates at once)."""
+    a condition of the placement decision under its rows, whichever pass comes to it first - the job or the signal
+    thread (no request runs a pass, ADR-2431), and one that comes after a batch of `end_leftovers` left it (Review 2 of
+    #2046 at 0420519e, finding 2). The global audit lock comes first, only tried (`AuditHeld` while another transaction
+    holds it; `_one` takes it anyway): the child's request then keeps the state read here until the commit (module
+    docstring). A main session, and every session while the switch is off, is read nothing here: `_one` places it after
+    the lock of `develop`, an attempt by the lookups of before the switch (`child_retry.candidates`, whose `fitting`
+    reads the bookings of all candidates at once)."""
     child: child_retry.Waiting | None = None
     if read:
         try_audit_lock(connection)
@@ -377,7 +388,10 @@ def _one(
             child_retry.place(connection, task, session_id, device, parent=parent, now=now, effects=effects)
             return 1
         return 0
-    pick, preferred = load.pinned(running, load.task_pin(connection, task_id))
+    # ADR-940 section 5: a monitor's session only where its check's key epochs are held, as `load.decide` judges a new
+    # main session (ADR-2431: the sessions a request leaves for this worker keep its rule)
+    keyed = load.with_monitor_keys(connection, running, wg, task_id)
+    pick, preferred = load.pinned(keyed, load.task_pin(connection, task_id))
     # the platform's attempt after a failed start, or after a resume the watchdog ended, avoids the device it failed on
     # (rule E-78 point 6, `health.avoided`)
     avoid = health.avoided(connection, session_id)

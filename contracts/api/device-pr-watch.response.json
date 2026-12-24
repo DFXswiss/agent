@@ -250,7 +250,7 @@
       }
     },
     "core_repos": {
-      "description": "ADR-1316 P3: the coordinated core repositories (owner/name, lower case, sorted) as GET /v1/device/core-repos lists them, for a device assigned to a workgroup of the core organization; empty for every other device. A report names a link's pull request (pull) only for an item with core true and a repository of this list",
+      "description": "ADR-1316 P3: the coordinated core repositories (owner/name, lower case, sorted), the coordinated subset of what GET /v1/device/core-repos lists (that list also names the repositories the core organization's installation reaches, ADR-1316 D-2), for a device assigned to a workgroup of the core organization; empty for every other device. A report names a link's pull request (pull) only for an item with core true and a repository of this list",
       "type": "array",
       "items": {
         "type": "string",

@@ -130,15 +130,20 @@ def approval(text: str, **change: Any) -> Json:
 def test_no_release_target(tool: Tool, hub: HubFake, account: User) -> None:
     code, answer = tool.run("release", "request", f"--wg={default_wg(hub, account)}", f"--pull={PULL}")
     assert (code, answer["target"], answer["proposal"], answer["approval"]) == (0, None, {"kind": "no_target"}, None)
+    assert answer["device"] is None
     assert tool.run("release", "request", f"--wg={default_wg(hub, account)}", "--pull=0")[1]["reason"] == "pull"
 
 
 def test_the_newest_proposal_and_the_hubs_state_as_answered(tool: Tool, hub: HubFake, account: User) -> None:
     gate = Gate(tool, hub, account)
-    assert request(tool, gate)["proposal"] == {"kind": "none"}
+    silent = request(tool, gate)
+    assert silent["proposal"] == {"kind": "none", "reason": "no_entries"}
+    assert silent["device"] == {"entries": 0, "last_received": None, "cut": False}
     text = release_text()
     gate.propose(text)
     answer = request(tool, gate)
+    assert answer["device"]["entries"] == 1
+    assert deploy.MS_TIME_RE.fullmatch(answer["device"]["last_received"])
     proposal = answer["proposal"]
     assert (answer["target"], proposal["kind"], proposal["seq"], proposal["expired"]) == (gate.id, "found", 1, False)
     assert proposal["request_id"] == mailbox.request_id(text)
@@ -162,10 +167,10 @@ def test_a_newer_entry_decides(tool: Tool, hub: HubFake, account: User) -> None:
     gate = Gate(tool, hub, account)
     gate.propose(release_text())
     gate.propose(release_text(PULL + 1))
-    assert request(tool, gate)["proposal"] == {"kind": "none"}
+    assert request(tool, gate)["proposal"] == {"kind": "none", "reason": "other_pull", "pull": PULL + 1}
     assert request(tool, gate, PULL + 1)["proposal"]["seq"] == 2
     gate.propose("dfx-deploy-approval-v1\nsomething else\n")
-    assert request(tool, gate, PULL + 1)["proposal"] == {"kind": "none"}
+    assert request(tool, gate, PULL + 1)["proposal"] == {"kind": "none", "reason": "other_text"}
     # entries that do not open or verify, of another kind or malformed are skipped
     gate.propose(release_text(), signer=Ed25519PrivateKey.generate())
     status = sshsig.sign_ed25519(gate.sig, b"ok\n", sshsig.NS_STATUS)
@@ -184,7 +189,21 @@ def test_a_newer_entry_decides(tool: Tool, hub: HubFake, account: User) -> None:
     gate.raw(gate.header("proposal", {**meta, "request": "x"}), {"v": 1, "text": text, "sig": sig})
     gate.raw(gate.header("proposal", meta), {"v": 1, "text": text, "sig": 7})
     gate.raw(gate.header("proposal", meta), {"v": 1, "text": text[:-1], "sig": sig})
-    assert request(tool, gate, PULL + 1)["proposal"] == {"kind": "none"}
+    assert request(tool, gate, PULL + 1)["proposal"] == {"kind": "none", "reason": "other_text"}
+
+
+def test_only_statuses_and_broken_entries_are_no_proposal(tool: Tool, hub: HubFake, account: User) -> None:
+    gate = Gate(tool, hub, account)
+    status = sshsig.sign_ed25519(gate.sig, b"ok\n", sshsig.NS_STATUS)
+    gate.entry(
+        mailbox.seal_entry(
+            gate.header("status", {"deployed": ""}), {"v": 1, "text": "ok\n", "sig": status}, {"reader": gate.reader}
+        )
+    )
+    gate.propose(release_text(), signer=Ed25519PrivateKey.generate())
+    answer = request(tool, gate)
+    assert answer["proposal"] == {"kind": "none", "reason": "no_proposal"}
+    assert answer["device"]["entries"] == 2
 
 
 @pytest.mark.parametrize(
@@ -222,8 +241,10 @@ def test_reads_the_entries_page_by_page_and_marks_a_cut(
     assert request(tool, gate)["proposal"]["seq"] == 3
     assert [query["after"] for name, query in state_of(hub).queries if name == "entries"] == ["0", "1", "2"]
     monkeypatch.setattr(deploy, "ENTRY_PAGES", 2)
-    proposal = request(tool, gate)["proposal"]
+    answer = request(tool, gate)
+    proposal = answer["proposal"]
     assert (proposal["seq"], proposal["cut"]) == (2, True)
+    assert (answer["device"]["entries"], answer["device"]["cut"]) == (2, True)
 
 
 @pytest.mark.parametrize(
@@ -236,6 +257,7 @@ def test_reads_the_entries_page_by_page_and_marks_a_cut(
         {"entries": [{"entry": {}, "seq": 1}], "more": False, "next": 1},
         {"entries": [{"entry": {}, "received": "x", "seq": 0}], "more": False, "next": 0},
         {"entries": [{"entry": {}, "received": "x", "seq": True}], "more": False, "next": 1},
+        {"entries": [{"entry": {}, "received": 7, "seq": 1}], "more": False, "next": 1},
     ],
 )
 def test_refuses_malformed_entries(tool: Tool, hub: HubFake, account: User, answer: Json) -> None:

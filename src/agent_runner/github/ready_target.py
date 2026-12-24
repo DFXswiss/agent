@@ -147,6 +147,10 @@ REFUSED_SENTENCES: Mapping[str, str] = {
         " the guard does."
     ),
     "merge_blockers": "Records of this head name open merge blockers: fix them in the pull request first.",
+    "no_checks": (
+        "This repository runs no checks on this head, which never counts as green, so the hub neither marks it ready"
+        " nor merges it: a person marks Ready and merges, as before."
+    ),
     "checks_not_green": "The checks of this head are not green yet; the pull request stays a draft until they are.",
     "conflict": "GitHub cannot merge this pull request into its base: resolve the conflict first.",
     "mergeability_unknown": (

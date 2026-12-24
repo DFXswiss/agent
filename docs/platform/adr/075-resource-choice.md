@@ -4,6 +4,7 @@ Status: Accepted (2026-11-24)
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): a runner device of the platform no longer receives organization and workgroup keys (§4a, P7); devices of an organization keep their own (§4a, D-538-1).
 Amended by [ADR-1284](1284-the-least-strained-device-first.md) (2026-12-15): the hub switch `AGENT_HUB_CAPACITY_MOVE` named below is removed; a new subagent of a closed or strained parent device always goes to a device with room (ADR-631 §7).
 Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-21, rule E-76, work package WP-00): the size of a session VM the slots are counted from (`VM_CPUS`, `VM_MEMORY_MIB`) is the hub's `vm_size`, sent in the device state's `decisions`.
+Amended by [ADR-2431](2431-multi-session-routes-place-after-the-answer.md) (2026-12-24, ADR-1191): §6: a change of a task's placement (`PUT /v1/tasks/{task}/placement`) stores the choice and answers; the scheduler's worker re-places the waiting sessions of the workgroup right after the answer, by the same rule, and the job `scheduler.reschedule` within 15 s when the worker did not.
 
 - [KONZEPT](../KONZEPT.md): [§3](../KONZEPT.md#k-3), [§5](../KONZEPT.md#k-5), [§8](../KONZEPT.md#k-8)
 - Deviates from DESIGN.md: no
@@ -503,13 +504,18 @@ counts as "no limit" (the behaviour before this ADR).
 > - **A newer request takes over an older one.**
 >   `pause` of a newer release request takes the pause of an older one over, never that of a person: the time stays, the request and the reason become its own.
 >   From then on the older request's `reopen` leaves the device closed and the newer one's opens it, so a rollout that ended early leaves no device closed behind the next one, and it cannot open a device in the middle of the next one.
->   Newer is the request whose text was issued later, where the hub holds both (`hub.release_request`); else the one that calls `pause` last.
+>   Newer is the request whose text was issued later (`hub.release_request`).
+>   Where the hub cannot prove the order, because it does not hold both requests or both were issued at the same time, `pause` refuses with exit code 1 and the device stays closed for the request it names.
+>   The order of the calls is no proof: a late repeat of the older request would take the pause back, and its `reopen` would open the device in the middle of the newer rollout.
 > - **Audit.**
 >   Each change writes `device.pause {release, commit}` or `device.resume {since, release, commit}` with the actor `hub`, never a person.
+>   An operator who takes the pause of a release over writes `device.pause {replaced}`, the ID of the release request the pause belonged to.
 > - **The release a device runs.**
 >   The runner names the commit of its release directory in the header `Agent-Runner-Commit` of every live-channel connection, read once when the daemon starts; the hub stores it in `hub.device.runner_commit`.
 >   `runs` is done only for a device that is connected now and whose stored commit is exactly the one asked for; the platform overview shows `runner_commit` per device.
->   It is a statement of the runner about itself, like its version: the hub decides nothing by it, and it changes no placement.
+>   Connected means a heartbeat within the online window, so a runner that vanished counts until the window ends, and at an unchanged commit a runner before its restart looks like one after it.
+>   `runs` and `devices` therefore name the time the newest connection began, and a caller that restarted the runner compares it with the time of the restart.
+>   The commit is a statement of the runner about itself, like its version: the hub decides nothing by it, and it changes no placement.
 > - **Waiting sessions.**
 >   The command runs beside the hub's process and wakes no scheduler; the periodic rescheduling places the waiting sessions after a reopening.
 > - **One task on a closed device.**
