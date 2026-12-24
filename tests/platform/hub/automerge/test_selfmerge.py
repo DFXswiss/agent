@@ -54,9 +54,9 @@ def recorded(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return heads
 
 
-AGENT = "DFXswiss/agent"
-"""The repository whose Review 2 follows a merge into `develop`, as GitHub writes it (`selfmerge.REVIEW2_AFTER`)."""
-OTHER = "DFXswiss/api"
+AGENT = "dfxswiss/agent"
+"""The repository whose Review 2 follows a merge into `develop`, in the hub's lower case (`selfmerge.REVIEW2_AFTER`)."""
+OTHER = "dfxswiss/api"
 
 
 def switched(
