@@ -183,6 +183,10 @@ The review does not change files.
   The approval gate's switch per environment (`environments` in `src/agent_runner/github/approval-policy.json`) follows the same rule, and the same guard fails on a test that reads it outside the form test of that file.
   Documents, comments and examples name the switch and point to the configuration file; they do not state which environment has it on or off.
   A pull request that needs more than these lines for a switch change shows a bug, which is fixed in a pull request of its own.
+  A feature switch only switches its feature on and off: on (`true`) means the feature is on, off (`false`) means the feature is off.
+  A switch that is on never deactivates a service, a function or a process.
+  An inverted switch, such as `disable_x: true` or a feature whose only effect is to stop an existing service, is forbidden, whatever its name.
+  A pull request that adds such a switch, or gives an existing switch such an effect, has a review defect.
 - **Markdown: one sentence per line** ([ADR-1040](docs/platform/adr/1040-one-sentence-per-line.md)).
   Every Markdown prose line holds at most one sentence, and no line is longer than 400 characters.
   A table holds short facts only (no cell over 120 characters or with more than one sentence); a table of prose is a list with one entry per row.
