@@ -34,7 +34,7 @@ seed with the orders and session turns of `FIXES`.
 from __future__ import annotations
 
 import time
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import psycopg
@@ -309,11 +309,10 @@ def test_every_execution_of_the_assignment_stays_below_100_ms_without_jit(
 @pytest.fixture
 def fixed(migrated_db: HubDatabase, seeded: tuple[list[UUID], UUID, UUID]) -> tuple[list[UUID], UUID, UUID]:
     """`FIXES` on `seeded`, as marked fixture setup, then its vacuum, analyze and checkpoint (`quiet`)."""
-    with statement_budget.fixture_setup("fixed"):
-        with migrated_db.admin(autocommit=False) as admin, admin.transaction():
-            admin.execute("SET LOCAL session_replication_role = replica")
-            for statement in FIXES.split(";"):
-                admin.execute(statement)
+    with statement_budget.fixture_setup("fixed"), migrated_db.admin(autocommit=False) as admin, admin.transaction():
+        admin.execute("SET LOCAL session_replication_role = replica")
+        for statement in FIXES.split(";"):
+            admin.execute(statement)
     quiet(migrated_db, "hub.session_transition", "hub.pr_fix")
     return seeded
 
@@ -324,14 +323,15 @@ def test_every_execution_of_the_auto_fix_read_stays_below_100_ms(
 ) -> None:
     """The auto-fix read of every pr-watch read (`autofix.store._FIXING`, #2497) for the watching tasks of the measured
     device's page of `ASSIGNED_MAX` links, with `FIXES` on the seed: one statement whatever the number of links and
-    orders, every single execution below 100 ms with the hub's defaults and with `force_generic_plan`, reading the orders
-    through `pr_fix_task_unsettled` and the turns through the transitions' primary key."""
+    orders, every single execution below 100 ms with the hub's defaults and with `force_generic_plan`, reading the
+    orders through `pr_fix_task_unsettled` and the turns through the transitions' primary key."""
     wgs, measured, _other = fixed
     with migrated_db.connect(migrated_db.writer_role, autocommit=True) as connection:
         rows = connection.execute(
             hub_watch._ASSIGNED_ENDS, _parameters(wgs, measured, hub_watch.ASSIGNED_MAX)
         ).fetchall()
-        parameters = {**autofix_store._TURN_PARAMETERS, "tasks": sorted({row[4] for row in rows})}
+        tasks = sorted({cast(UUID, row[4]) for row in rows})
+        parameters = {**autofix_store._TURN_PARAMETERS, "tasks": tasks}
         connection.execute("SET jit = on")
         plan = _plan(connection, autofix_store._FIXING, parameters)
         print(f"\n_FIXING:\n{plan}")
@@ -350,5 +350,6 @@ def test_every_execution_of_the_auto_fix_read_stays_below_100_ms(
     # the seed reaches every branch of the read: open orders, taken ones whose turn runs, and taken ones whose turn
     # ended (not read), each for some of the page's tasks
     open_or_running = {task for task, _pull in found}
-    assert open_or_running and open_or_running < set(parameters["tasks"]), len(open_or_running)
+    assert open_or_running, len(open_or_running)
+    assert open_or_running < set(tasks), len(open_or_running)
     assert not any(over.values()), over
