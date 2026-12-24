@@ -63,15 +63,15 @@ WEB_ESTIMATE: tuple[tuple[str, int, str], ...] = (
     ("less the launcher check, which no automatic job runs any more", -88, "51592347768"),
     ("less the setup of the second runner: job start, set up, checkout, Python, pip, Node", -32, "51644832146"),
 )
-"""The part `web` of a pull request update, which runs the web checks and then the release build checks on one runner:
-the two jobs it replaces, each at its longest measurement on a runner of its own, less what left them, each with the
-run that measured it. The launcher check counts with the smaller of its two measurements (88 s, not 120 s), the guard of
-its build with 0 s (no run measured it alone), and the second `npm ci` the release build no longer runs with 0 s, so the
-estimate errs on the long side. The setup is the smaller figure of the two jobs of run 51644832146 (4 s start, 1 s set
-up, 12 s checkout, 3 s Python, 11 s pip, 1 s Node)."""
+"""The former estimate of the part `web` of a pull request update, which runs the web checks and then the release build
+checks on one runner: the two jobs it replaced, each at its longest measurement on a runner of its own, less what left
+them, each with the run that measured it. The launcher check counted with the smaller of its two measurements (88 s, not
+120 s), the guard of its build with 0 s (no run measured it alone), and the second `npm ci` the release build no longer
+runs with 0 s, so the estimate erred on the long side. The setup is the smaller figure of the two jobs of run
+51644832146 (4 s start, 1 s set up, 12 s checkout, 3 s Python, 11 s pip, 1 s Node). The runs of the part itself
+(`MEASURED`) replaced it, and stayed below it."""
 ESTIMATES: dict[tuple[str, tuple[str, str]], int] = {
-    ("pull_request", (CHECK, "web")): sum(seconds for _what, seconds, _run in WEB_ESTIMATE),
-    **{(event, (CHECK, "web")): PUSH_ESTIMATE for event in ("develop", "staging", "main")},
+    (event, (CHECK, "web")): PUSH_ESTIMATE for event in ("develop", "staging", "main")
 }
 """Every estimate of `INVENTORY` by event and job, with its figure; no other figure is an estimate."""
 SKIPPED = "skipped"
@@ -81,11 +81,16 @@ INVENTORY: dict[str, dict[tuple[str, str], tuple[int, str]]] = {
     "pull_request": {
         (CANCEL, "cancel"): (0, SKIPPED),
         (REVIEW, "dispatch"): (13, "51537943037"),
-        # with the step scripts/due_tests.py check of develop
-        (CHECK, "platform"): (252, "51644832146"),
-        (CHECK, "web"): (202, ESTIMATE),
-        (CHECK, "check"): (6, "51644832146"),
-        (STATIC, "static"): (106, "51635833622"),
+        # with the step scripts/due_tests.py check of develop; the larger of the runs 51677963302 (273 s) and
+        # 51679698191 (225 s) of the dispatched pr-check
+        (CHECK, "platform"): (273, "51677963302"),
+        # the part itself, which runs the web checks and the release build on one runner: the larger of the runs
+        # 51677963302 (194 s) and 51679698191 (192 s); it replaced the estimate of 202 s (`WEB_ESTIMATE`)
+        (CHECK, "web"): (194, "51677963302"),
+        # the larger of the runs 51677963302 (9 s) and 51679698191 (8 s)
+        (CHECK, "check"): (9, "51677963302"),
+        # the larger of the dispatched static runs 51677967827 (111 s) and 51679701323 (86 s)
+        (STATIC, "static"): (111, "51677967827"),
         # the Review 1 comment and the dispatched runs start it; its condition skips it
         (GATE, "gate"): (0, SKIPPED),
     },
@@ -129,25 +134,27 @@ INVENTORY: dict[str, dict[tuple[str, str], tuple[int, str]]] = {
 minute), or an estimate of `ESTIMATES`. A longer measurement replaces its figure; a total above `BUDGET_SECONDS` is no
 reason to lower an estimate or to raise the budget: work beyond the budget moves to the manual suites
 (CONTRIBUTING.md)."""
-SUMS = {"pull_request": 579, "develop": 432, "staging": 449, "main": 279}
+SUMS = {"pull_request": 600, "develop": 432, "staging": 449, "main": 279}
 """The sum of each event, as the pull request text and CONTRIBUTING.md name it."""
 PUSHES = ("develop", "staging", "main")
 DISPATCHED = (CHECK, STATIC)
 """The workflows the gate `ci-after-review-1.yml` dispatches after the Review 1 comment of a head (ADR-1921)."""
 
 MEASURED: dict[str, tuple[tuple[str, int, str], ...]] = {
-    "platform": (("platform tests", 252, "51644832146"), ("platform tests", 172, "51618189195")),
+    "platform": (
+        ("platform tests", 273, "51677963302"),
+        ("platform tests", 225, "51679698191"),
+        ("platform tests", 252, "51644832146"),
+        ("platform tests", 172, "51618189195"),
+    ),
     "web": (
-        ("web checks", 169, "51618189195"),
-        ("web checks", 120, "51644832146"),
-        ("release build with the launcher check", 153, "51644832146"),
-        ("release build with the launcher check", 126, "51618189195"),
+        ("web checks and release build", 194, "51677963302"),
+        ("web checks and release build", 192, "51679698191"),
     ),
 }
-"""The longest running times of the jobs measured on runners of their own, each with its run: the platform tests took
-252 s; the web checks 169 s and the release build with the launcher check 153 s, which the part `web` replaces. Summed
-with the launcher check and the second setup still in them, they show how far each part stays below its warning and its
-safety net; the budget is the sum per event of `INVENTORY`."""
+"""The longest running times of the parts measured on runners of their own, each with its run: the platform tests took
+273 s, the part `web` 194 s. They show how far each part stays below its warning and its safety net; the budget is the
+sum per event of `INVENTORY`."""
 
 
 @pytest.fixture(scope="module")
@@ -265,10 +272,11 @@ def test_every_figure_names_its_run() -> None:
     assert estimated == set(ESTIMATES)
 
 
-def test_the_estimate_of_the_part_web_follows_from_its_measurements() -> None:
-    """The estimate of the part `web` of a pull request update is the sum of its basis, each line a measurement of a
-    run: the two jobs it replaces, at most what left them taken off (the launcher check at its smaller measurement,
-    the setup of the second runner), nothing for what no run measured."""
+def test_the_part_web_is_measured_and_its_former_estimate_erred_long() -> None:
+    """The former estimate of the part `web` of a pull request update was the sum of its basis, each line a measurement
+    of a run: the two jobs it replaced, at most what left them taken off (the launcher check at its smaller measurement,
+    the setup of the second runner), nothing for what no run measured. The runs of the part replaced it with their
+    longest time, which stayed below it."""
     assert all(run.isdigit() for _what, _seconds, run in WEB_ESTIMATE)
     added = [seconds for _what, seconds, _run in WEB_ESTIMATE if seconds > 0]
     taken = [seconds for _what, seconds, _run in WEB_ESTIMATE if seconds < 0]
@@ -276,7 +284,11 @@ def test_the_estimate_of_the_part_web_follows_from_its_measurements() -> None:
     assert taken == [-88, -32]
     # the launcher check took 88 s and 120 s on its runner: the smaller one is taken off, so the estimate errs long
     assert -taken[0] == min(took for _piece, took, _run in MEASURED_LAUNCHER)
-    assert INVENTORY["pull_request"][(CHECK, "web")] == (202, ESTIMATE)
+    estimate = sum(seconds for _what, seconds, _run in WEB_ESTIMATE)
+    longest = max(MEASURED["web"], key=lambda piece: piece[1])
+    assert INVENTORY["pull_request"][(CHECK, "web")] == (longest[1], longest[2]) == (194, "51677963302")
+    assert longest[1] <= estimate == 202
+    assert ("pull_request", (CHECK, "web")) not in ESTIMATES
 
 
 MEASURED_LAUNCHER = (("launcher check", 120, "51547383463"), ("launcher check", 88, "51592347768"))
@@ -390,10 +402,11 @@ def budget_step(files: dict[str, Any]) -> dict[str, Any]:
 
 
 def test_the_share_of_the_run_follows_from_the_inventory(files: dict[str, Any]) -> None:
-    """420 s for a dispatch and the merge queue (600 - 13 - 106 - 60), 360 s for a push (600 - 109 - 10 - 29 - 32 -
-    60 on staging); a new measurement moves them."""
+    """360 s for a dispatch and the merge queue (600 - 13 - 111 - 60 = 416, rounded down to a whole minute; 420 s
+    before `static` was measured at 111 s in run 51677967827), 360 s for a push (600 - 109 - 10 - 29 - 32 - 60 on
+    staging); a new measurement moves them."""
     dispatch, push = share(("pull_request",)), share(PUSHES)
-    assert (dispatch, push) == (420, 360)
+    assert (dispatch, push) == (360, 360)
     step = budget_step(files)
     assert step["run"].startswith(f'share={dispatch}\nif [ "$EVENT" = push ]; then share={push}; fi\n')
 
@@ -432,9 +445,9 @@ def _run_budget_step(files: dict[str, Any], tmp_path: Path, event: str, gh: str)
 @pytest.mark.parametrize(
     ("event", "took", "warns"),
     [
-        ("workflow_dispatch", "420", False),
-        ("workflow_dispatch", "421", True),
-        ("merge_group", "421", True),
+        ("workflow_dispatch", "360", False),
+        ("workflow_dispatch", "361", True),
+        ("merge_group", "361", True),
         ("push", "360", False),
         ("push", "361", True),
     ],
