@@ -1,5 +1,5 @@
-"""`scripts/response_times_check.py` passes only when every route of the hub has a measurement at most 74 hours old, names
-every measurement over 100 ms without judging it, and measures nothing."""
+"""`scripts/response_times_check.py` passes only when every route of the hub has a measurement at most 74 hours old,
+names every measurement over 100 ms without judging it, and measures nothing."""
 
 from __future__ import annotations
 

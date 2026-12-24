@@ -147,10 +147,7 @@ def message(verdict: Verdict) -> str:
     """The verdict in one line of at most `MESSAGE` characters: the counts, the oldest measurement, until when a passed
     check holds and how many measurements are over the bound."""
     over = f"{len(verdict.over)} over {BUDGET_MS:.0f} ms"
-    if verdict.oldest is None:
-        oldest = "no measurement"
-    else:
-        oldest = f"oldest {verdict.oldest:%Y-%m-%dT%H:%MZ}"
+    oldest = f"oldest {verdict.oldest:%Y-%m-%dT%H:%MZ}" if verdict.oldest else "no measurement"
     if verdict.valid_until:
         text = f"All {verdict.routes} routes measured within {MAX_AGE_HOURS} h; {oldest}"
         return f"{text}, valid until {verdict.valid_until:%Y-%m-%dT%H:%MZ}; {over}"
