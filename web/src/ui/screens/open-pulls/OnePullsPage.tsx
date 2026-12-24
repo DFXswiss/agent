@@ -332,6 +332,14 @@ function Workgroup({
   );
 }
 
+/** Moves the focus to the filter "Responsible person", which now holds the choice: a choice removes the numbers per
+ *  person, and with them the link that had the focus. */
+const focusPersonFilter = (link: HTMLElement): void =>
+  link
+    .closest('[data-testid="open-pulls.person"]')
+    ?.querySelector<HTMLSelectElement>(`select[data-key="${PERSON_KEY}"]`)
+    ?.focus();
+
 /** The choices of the filter "Responsible person" with the hub's numbers of the chosen workgroup (module comment, part
  *  2), on the page only while no person is chosen: every person with open pull requests in the hub's order, each with
  *  its open ones and those older than 24 hours ("should be 0" in the bad tone while there are any); a person's name
@@ -376,7 +384,13 @@ function PersonCounts({
       id: 'person',
       header: t('pulls.stale.people.person'),
       cell: (entry) => (
-        <Link className={CHIP} to={to(entry.person)} data-testid="pulls.one.person" data-person={entry.person}>
+        <Link
+          className={CHIP}
+          to={to(entry.person)}
+          onClick={(event) => focusPersonFilter(event.currentTarget)}
+          data-testid="pulls.one.person"
+          data-person={entry.person}
+        >
           <span className="font-medium [overflow-wrap:anywhere]">{personName(t, directory, entry.person)}</span>
         </Link>
       ),

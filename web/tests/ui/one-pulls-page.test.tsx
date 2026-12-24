@@ -165,6 +165,10 @@ describe('the one page "Pull Requests" (switch on)', () => {
     // a choice at the top chooses the person for the whole page
     fireEvent.click(screen.getByTestId('pulls.one.person'));
     await waitFor(() => expect(new URLSearchParams(router.state.location.search).get('person')).toBe(t.me.id));
+    // the numbers leave with the clicked link; the focus stands on the filter that now holds the choice
+    await waitFor(() => expect(screen.queryByTestId('pulls.one.people')).toBeNull());
+    expect(document.activeElement).toBe(screen.getByTestId('open-pulls.filter.select'));
+    expect(document.activeElement).toHaveValue(t.me.id);
     await waitFor(() =>
       expect(linkReads(t).filter((call) => call.target.includes(`person=${t.me.id}`)).length).toBeGreaterThanOrEqual(2),
     );
