@@ -10,8 +10,11 @@ from __future__ import annotations
 
 import random
 from datetime import datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
+
+from psycopg.types.json import Jsonb
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
@@ -77,6 +80,8 @@ def _expected(samples: list[summary.Sample], series: Any) -> Steps:
     """Every step from the one after the first sample to the one that holds the newest: the newest sample before its
     end (`series.before`) and the figures it gives then (`summary.sample_free`)."""
     found: Steps = {}
+    if not samples:
+        return found
     first, last = min(sample.at for sample in samples), max(sample.at for sample in samples)
     for length in steps.STEPS:
         size = length * 1000
@@ -306,6 +311,170 @@ def test_a_token_file_keeps_its_steps_per_device_and_a_read_sample_beats_one_nev
         history.store_file_sample(connection, UUID(other), "seat-a", moment, entry)
     assert _file_table(meter, device, "seat-a") == _file_reference(meter, device, "seat-a")
     assert _file_table(meter, other, "seat-a") == _file_reference(meter, other, "seat-a")
+
+
+def _file_entry(rng: random.Random, moment: datetime, read: bool) -> dict[str, Any]:
+    resets = format_time(moment + timedelta(minutes=rng.randint(5, 300)))
+    windows = [window("five_hour", rng.randint(0, 100), resets), window("seven_day", rng.randint(0, 100))]
+    return _subscription("seat-a", "usable", windows=windows, fetched_at=format_time(moment) if read else None)
+
+
+def _store_files(keys: Keys, rng: random.Random, start: datetime, order: tuple[tuple[int, bool], ...]) -> None:
+    """Store the samples of a new device's token file `seat-a` at `start` plus the seconds of `order`, read or not, in
+    that order; after each one the steps equal the computation from every stored sample."""
+    meter = keys.bill.meter
+    device = new_id()
+    for seconds, read in order:
+        moment = start + timedelta(seconds=seconds)
+        with transaction(keys.hub.pool) as connection:
+            assert history.store_file_sample(connection, UUID(device), "seat-a", moment, _file_entry(rng, moment, read))
+        assert _file_table(meter, device, "seat-a") == _file_reference(meter, device, "seat-a"), (order, seconds)
+
+
+def test_a_read_sample_after_newer_ones_never_read_takes_every_step_up_to_the_newest_sample(keys: Keys) -> None:
+    """Review 2 of #2448 at 812a5bfe, finding 1: a read sample that comes after newer samples of a device that never
+    read the file, with no later read sample, is the sample `FileSeries.before` gives at every step end after it, so it
+    writes every step up to the one that holds the newest sample, not only its own; a further sample never read
+    afterwards keeps it."""
+    start = bucket_start(keys.bill.meter.hub.clock()) - timedelta(hours=8) + timedelta(seconds=40)
+    _store_files(keys, random.Random(17), start, ((7200, False), (14400, False), (0, True), (21600, False)))
+
+
+def test_a_sample_never_read_that_replaces_a_read_one_of_its_bucket_leaves_no_step_of_it(keys: Keys) -> None:
+    """Review 2 of #2448 at 812a5bfe, finding 2: `UPSERT_OPERATOR` keeps the newer measurement of a bucket, also one of
+    a device that no longer read the file (a runner after its restart); the steps that held the replaced read sample
+    then take what `FileSeries.before` gives from the stored samples - an older read sample, else the newest sample."""
+    rng = random.Random(19)
+    start = bucket_start(keys.bill.meter.hub.clock()) - timedelta(hours=5) + timedelta(seconds=10)
+    for order in (
+        ((0, True), (120, False)),
+        ((-3600, True), (3600, True), (0, True), (120, False)),
+        ((0, True), (3600, False), (7200, False), (120, False)),
+    ):
+        _store_files(keys, rng, start, order)
+
+
+def test_a_new_owners_sample_in_a_bucket_of_the_former_owner_writes_the_steps_of_the_stored_sample(keys: Keys) -> None:
+    """Review 2 of #2448 at 812a5bfe, finding 5: `UPSERT_SAMPLE` replaces the measurement of a bucket and keeps the
+    stored row's owner (as develop does), and the course reads a sample by the owner stored with it
+    (`history.OWN_SAMPLES`), so the steps follow the stored row: the former owner's steps take the new measurement, the
+    new owner gets no step of a sample it has not."""
+    meter = keys.bill.meter
+    writer, reader = meter.scene.writer, meter.scene.reader
+    record = _further(meter, writer)
+    rng = random.Random(29)
+    start = bucket_start(meter.hub.clock()) - timedelta(hours=3)
+    for seconds in (20, 3600 + 20):
+        moment = start + timedelta(seconds=seconds)
+        assert _store(keys, record, writer.id, moment, _record_sample(rng, moment, meter.low.id))
+    meter.execute("UPDATE hub.credential SET owner_id = %s WHERE id = %s", reader.id, record)
+    moment = start + timedelta(seconds=3600 + 200)
+    assert _store(keys, record, reader.id, moment, _record_sample(rng, moment, meter.low.id))
+    [(owner,)] = meter.rows(
+        "SELECT owner_id FROM hub.subscription_sample WHERE credential_id = %s AND at = %s", record, moment
+    )
+    assert str(owner) == writer.id
+    assert _table(meter, record, writer.id) == _reference(meter, record, writer.id)
+    assert _table(meter, record, reader.id) == _reference(meter, record, reader.id) == {}
+
+
+def test_the_job_prune_steps_runs_a_pass_from_where_the_last_one_ended(keys: Keys) -> None:
+    """Review 2 of #2448 at 812a5bfe, finding 4: the job `subscriptions.prune_steps` itself (`jobs.StepSweep`) removes
+    the expired steps of a record no longer measured on the hub clock, keeps its place, and its next pass from the
+    first record removes nothing more."""
+    meter = keys.bill.meter
+    writer = meter.scene.writer
+    clock = meter.hub.clock()
+    stopped = _further(meter, writer)
+    gone = clock - timedelta(days=2)
+    assert _store(keys, stopped, writer.id, gone, _record_sample(random.Random(23), gone, meter.low.id))
+    expired = [key for key in _table(meter, stopped, writer.id) if key[1] < _kept_from(key[0], clock)]
+    assert expired
+    [job] = [job for job in jobs.JOBS if job.name == "subscriptions.prune_steps"]
+    assert isinstance(job.run, jobs.StepSweep)
+    sweep = jobs.StepSweep()
+    context = SimpleNamespace(pool=keys.hub.pool, clock=lambda: clock)
+    assert sweep(context) >= len(expired)
+    assert (sweep.credential, sweep.device) == (None, None)  # one pass reached the end of both tables
+    assert all(ts >= _kept_from(length, clock) for length, ts in _table(meter, stopped, writer.id))
+    assert sweep(context) == 0
+
+
+def _sample_reads(keys: Keys, statement: str, params: dict[str, Any]) -> list[dict[str, Any]]:
+    """Every node of the executed plan of `statement` that reads a table of samples (`EXPLAIN (ANALYZE, FORMAT JSON)`),
+    with its result."""
+    with keys.hub.pool.connection() as connection:
+        found = connection.execute(statement, params).fetchone()
+        [(plan,)] = connection.execute(f"EXPLAIN (ANALYZE, FORMAT JSON) {statement}", params).fetchall()
+    nodes: list[dict[str, Any]] = []
+
+    def walk(node: dict[str, Any]) -> None:
+        if node.get("Relation Name") in ("subscription_sample", "operator_sample"):
+            nodes.append({**node, "found": found})
+        for child in node.get("Plans", []):
+            walk(child)
+
+    walk(plan[0]["Plan"])
+    return nodes
+
+
+def _bounded(nodes: list[dict[str, Any]], index: str) -> None:
+    """One read of at most two index rows, whatever the samples around it: no filter drops rows the scan read."""
+    assert [node["Index Name"] for node in nodes] == [index], nodes
+    [node] = nodes
+    assert node["Node Type"] in ("Index Scan", "Index Only Scan"), node
+    assert node["Actual Rows"] <= 2, node
+    assert node.get("Rows Removed by Filter", 0) == 0, node
+
+
+def test_the_lookups_of_a_sample_read_at_most_two_rows_when_none_matches(keys: Keys) -> None:
+    """Review 2 of #2448 at 812a5bfe, finding 3 (100 ms per statement, ADR-1191): the read sample before and after a
+    token file's sample probe the read samples in the order (`label`, `device_id`, `bucket`) (`operator_sample_read`)
+    and the owner's sample before and after a record's sample probe (`credential_id`, `owner_id`, `bucket`)
+    (`subscription_sample_owner_bucket`), so a device that never read the file between two devices that did, and the
+    first sample of a record's new owner, read two rows, not the kept history."""
+    meter = keys.bill.meter
+    writer, reader = meter.scene.writer, meter.scene.reader
+    clock = bucket_start(meter.hub.clock())
+    first = clock - timedelta(hours=40)
+    low, middle, high = sorted(UUID(new_id()) for _ in range(3))
+    unread = Jsonb(_subscription("seat-a", "usable"))
+    read = Jsonb(_subscription("seat-a", "usable", fetched_at=format_time(first)))
+    for device, entry in ((low, read), (middle, unread), (high, read)):
+        meter.execute(
+            "INSERT INTO hub.operator_sample (device_id, label, bucket, at, entry) SELECT %s, 'seat-a', b, b, %s"
+            " FROM generate_series(%s::timestamptz, %s::timestamptz, interval '5 minutes') b",
+            device,
+            entry,
+            first,
+            clock,
+        )
+    record = _further(meter, writer)
+    payload = Jsonb({"unreadable": True, "windows": []})
+    meter.execute(
+        "INSERT INTO hub.subscription_sample (credential_id, owner_id, bucket, at, reading, state, fable_state)"
+        " SELECT %s, %s, b, b, %s, %s, %s"
+        " FROM generate_series(%s::timestamptz, %s::timestamptz, interval '5 minutes') b",
+        record,
+        writer.id,
+        payload,
+        payload,
+        payload,
+        first,
+        clock,
+    )
+    meter.execute("ANALYZE hub.operator_sample")
+    meter.execute("ANALYZE hub.subscription_sample")
+    later = clock + timedelta(minutes=5)
+    for statement, moment in ((steps.FILE_BEFORE_READ, later), (steps.FILE_AFTER_READ, first)):
+        nodes = _sample_reads(keys, statement, {"device": middle, "label": "seat-a", "at": moment, "bucket": moment})
+        assert nodes[0]["found"] is None
+        _bounded(nodes, "operator_sample_read")
+    for statement, moment in ((steps.RECORD_BEFORE, later), (steps.RECORD_AFTER, first)):
+        params = {"id": UUID(record), "owner": UUID(reader.id), "at": moment, "bucket": moment}
+        nodes = _sample_reads(keys, statement, params)
+        assert nodes[0]["found"] is None
+        _bounded(nodes, "subscription_sample_owner_bucket")
 
 
 def test_the_step_tables_have_one_covering_key_and_vacuum_by_fixed_thresholds(keys: Keys) -> None:
