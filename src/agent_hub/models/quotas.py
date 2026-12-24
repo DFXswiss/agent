@@ -54,6 +54,7 @@ import psycopg
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.log.platform import PlatformState
 from agent_hub.models import limits
+from agent_hub.subscriptions.shared import ADMIN_PRIVATE_LIMIT, admin_reading
 from agent_hub.usage.routes import quota_rows
 
 Connection = psycopg.Connection[Any]
@@ -370,15 +371,37 @@ def platform_available(connection: Connection, org: UUID, now: datetime, window:
 
 
 def org_quotas(
-    connection: Connection, org: UUID, user: UUID, *, now: datetime, window: int, platform: PlatformState | None
+    connection: Connection,
+    org: UUID,
+    user: UUID,
+    *,
+    now: datetime,
+    window: int,
+    platform: PlatformState | None,
+    admin: bool = False,
 ) -> dict[str, Any]:
-    """The answer of `GET /v1/orgs/{org}/quotas` (module docstring)."""
-    granted = platform is not None and platform.operator_subscribed(str(org))
-    return {
+    """The answer of `GET /v1/orgs/{org}/quotas` (module docstring). For the owner of an admin's private organization
+    while the switch `admin_private_accesses` is on (`admin`, ADR-1907) the operator's subscriptions are granted when
+    one of the organizations its sessions are served for is granted (`shared.admin_orgs`, the first granted one's
+    snapshots), as the decision places its sessions; never the other way, and nobody else's answer changes. While the
+    rule names such organizations the answer says whether they serve it (`admin_private`: `state` `served`, or
+    `withheld` while its candidates exceed the volume bound `bound`, `shared.ADMIN_PRIVATE_LIMIT`; then nothing of
+    theirs counts here); every other answer stays as before."""
+    reading = admin_reading(connection, org, user, on=admin)
+    served = [org, *(UUID(found) for found in reading.orgs)]
+    granted_to = [found for found in served if platform is not None and platform.operator_subscribed(str(found))]
+    granted = bool(granted_to)
+    answer: dict[str, Any] = {
         "own": _own(connection, user),
         "operator": {
             "granted": granted,
-            "subscriptions": operator_subscriptions(connection, org, now) if granted else [],
+            "subscriptions": operator_subscriptions(connection, granted_to[0], now) if granted else [],
         },
         "platform": {"available": platform_available(connection, org, now, window)},
     }
+    if reading.paired:
+        answer["admin_private"] = {
+            "state": "withheld" if reading.withheld else "served",
+            "bound": ADMIN_PRIVATE_LIMIT,
+        }
+    return answer

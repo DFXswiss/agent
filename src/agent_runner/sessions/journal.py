@@ -63,8 +63,10 @@ the host, 00-overview.md section 3 B4: a guest never speaks for another VM's ses
   the hub decides and answers (`agent_hub.movedtarget`).
 - The early-stop check (#2194): a `session.state idle` of a main session's normal turn end that names `early_stop
   {rule, cause}` - the version of the hub's rule the final text matched in the guest and the kind of the early stop -
-  also becomes the outbox audit `session.stopped_early {rule, cause, at}` (`stopped_early`); the runner only carries
-  it, never the text, and the hub decides and continues the session (`agent_hub.earlystop`).
+  also becomes the outbox audit `session.stopped_early {rule, cause, at, turn}` (`stopped_early`); the runner only
+  carries it, never the text, and the hub decides and continues the session (`agent_hub.earlystop`). `turn` is the
+  number of the turn that ended: every `prompt_accepted` of a main session counts one more turn in the runner's store
+  (`records.turn_began`, `runner.session_turn`), and the hub's continuation carries the number back (#2310).
 
 A record whose body cannot be turned into an item (`JournalRecordInvalid`, a draft refused by the seal checks) is
 skipped with a fact line; the cursor moves on, so one bad record never blocks the journal. Not so a `session.state`
@@ -217,18 +219,23 @@ async def target_moved(journal: Any, conn: AsyncConnection[Any], session: LocalS
 async def stopped_early(
     journal: Any, conn: AsyncConnection[Any], session: LocalSession, record: JournalRecord, at: str
 ) -> None:
-    """The outbox audit `session.stopped_early {rule, cause, at}` of a main session whose guest found that the final
-    text of the turn ended early (module docstring; #2194): the rule's version and the kind the guest named
+    """The outbox audit `session.stopped_early {rule, cause, at, turn}` of a main session whose guest found that the
+    final text of the turn ended early (module docstring; #2194): the rule's version and the kind the guest named
     (`early_stop`), `at` the device time of the `idle` transition of that very turn end, enqueued before it in the same
-    transaction, which the hub binds the case to - never the text. Nothing for a subagent, a failed turn or a record
-    without a usable `early_stop`; the hub decides whether the session is continued (`agent_hub.earlystop`)."""
+    transaction, which the hub binds the case to, and `turn` the number of the turn that ended
+    (`records.turn_of`, #2310), which the hub's continuation carries back - never the text. Nothing for a subagent, a
+    failed turn, a turn the store counted none of, or a record without a usable `early_stop`; the hub decides whether
+    the session is continued (`agent_hub.earlystop`)."""
     early = record.body.get("early_stop")
     if session.depth != 0 or record.body.get("stop_error") is not None or not isinstance(early, Mapping):
         return
     version, cause = early.get("rule"), early.get("cause")
     if type(version) is not int or version < 1 or cause not in EARLY_CAUSES:
         return  # the guest's contract names a positive version and a known kind; the hub checks the rest
-    detail: dict[str, object] = {"rule": version, "cause": cause, "at": at}
+    turn = await records.turn_of(conn, session.id)
+    if turn < 1:
+        return  # no turn began on this store (a store wiped since): nothing names the turn the hub would answer
+    detail: dict[str, object] = {"rule": version, "cause": cause, "at": at, "turn": turn}
     await _audit(journal, conn, session, action=STOPPED_EARLY, result="ok", detail=detail)
 
 
@@ -414,6 +421,8 @@ async def _apply_state(
             reason = kind or reason
             if session.depth == 0:
                 await _turn_began(journal, conn, session, record.body.get("prompt_id"), kind)
+                # every accepted prompt is a new turn, also typed text and a platform prompt (#2310)
+                await records.turn_began(conn, session.id)
         elif session.depth == 0 and target in TURN_ENDS:
             # the turn ended: it is never cut (ADR-631 section 6), only the next one that begins
             moves_of(journal.env.context).turns.pop(session.id, None)

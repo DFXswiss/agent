@@ -48,8 +48,9 @@ EMPTY_SECTIONS: dict[str, Any] = {
         # 2026-12-19: the model of a Review 2 in `review_once` (7); ADR-1905: `merge_target` in a registration of
         # `github.merge`, answered with the hub's own merge request (8); WP-29b of ADR-1932: `ready_target` in a
         # registration of `github.update_pull_request`, decided and written by the hub (9); the
-        # `task_todo` of `task.complete` (10); PR-2279: `pull_page` in a registration of a pull request write (11)
-        "api": 11,
+        # `task_todo` of `task.complete` (10); PR-2279: `pull_page` in a registration of a pull request write (11);
+        # pull request records: `review_record` in a registration of `review.verdict` (12)
+        "api": 12,
         "subagent_max_depth": 5,
         "subagent_max_running": 0,  # no number running at once (ADR-075 addendum 2)
         "subagent_max_total": 0,
@@ -57,11 +58,17 @@ EMPTY_SECTIONS: dict[str, Any] = {
         "release_bases": ["staging", "main"],
         "release_heads": ["develop", "staging", "main"],
         "pull_page_link": True,  # PR-2279: the switch of the tests' hub (every feature on)
+        "finding_classes": True,  # ADR-2294: the switch of the tests' hub (every feature on)
+        # pull-request-records.md: the other switches of the session rules (every feature on)
+        "pull_records": True,
+        "task_todos": True,
+        "records_decide": True,
     },
     "orchestrators": [],  # KOR-57 (ADR-082 section 6)
     "remote_children": [],  # ADR-631 section 7
-    # KOR-69 (ADR-090 sections 3 and 4), KOR-75 (ADR-103), HOT-39 (ADR-081 section 8)
-    "subscriptions": {"api": 8, "shared": [], "duplicates": []},
+    # KOR-69 (ADR-090 sections 3 and 4), KOR-75 (ADR-103), HOT-39 (ADR-081 section 8); ADR-1907: the switch
+    # `admin_private_accesses` (on in the tests' feature file)
+    "subscriptions": {"api": 8, "shared": [], "duplicates": [], "admin_private": True},
     "vm_switch": [],  # KOR-70 (ADR-093 section 5)
     "vm_switch_at": {},  # HOT-24 (ADR-093 addendum)
     "vm_upgrade_version": 2,
@@ -133,9 +140,14 @@ PLATFORM_DECISIONS: dict[str, Any] = {
     "browser": {"live_max_kbps": 3000, "search_url": ""},
     "guest_operator_root": True,
     "default_models": {"opus": "claude-opus-5-5", "sonnet": "claude-sonnet-5-5"},
+    "model_guest_changes": {
+        "claude-opus-5-6": "CLI-355-default-models",
+        "claude-sonnet-5-6": "CLI-355-default-models",
+    },
 }
 """The decisions of a platform device without a class (ADR-820, migration 20261221211500_device_decision), with the
-first program's default models of the test catalog (`agent_hub.models.decisions`, decisions/CLI-355.md decision 9)."""
+first program's default models of the test catalog and the guest changes its models need (`agent_hub.models.decisions`,
+decisions/CLI-355.md decision 9 and its amendment of 2026-12-23)."""
 
 
 def test_the_limits_section_carries_the_subagent_settings(fleet: Fleet) -> None:
@@ -150,7 +162,7 @@ def test_the_limits_section_carries_the_subagent_settings(fleet: Fleet) -> None:
     finally:
         app_state.hub = original
     assert answer["limits"] == {
-        "api": 11,
+        "api": 12,
         "subagent_max_depth": 0,
         "subagent_max_running": 0,
         "subagent_max_total": 100,
@@ -158,7 +170,47 @@ def test_the_limits_section_carries_the_subagent_settings(fleet: Fleet) -> None:
         "release_bases": ["staging", "main"],
         "release_heads": ["develop", "staging", "main"],
         "pull_page_link": True,  # PR-2279: the switch of the tests' hub (every feature on)
+        "finding_classes": True,  # ADR-2294: the switch of the tests' hub (every feature on)
+        "pull_records": True,
+        "task_todos": True,
+        "records_decide": True,
     }
+
+
+@pytest.mark.parametrize(
+    "switch", [features.PULL_RECORDS, features.TASK_TODOS, features.FINDING_CLASSES, features.RECORDS_DECIDE]
+)
+def test_the_limits_name_each_switch_of_the_session_rules_on_its_own(fleet: Fleet, switch: str) -> None:
+    """pull-request-records.md: each switch the session rules are stated by is false while it alone is off, and the
+    others stay as the hub runs them."""
+    device, _ = fleet.platform_device()
+    app_state = fleet.hub.app.state
+    original = app_state.hub
+    switches = original.config.features
+    off = features.Switches(switches.environment, switches.on - {switch})
+    app_state.hub = replace(original, config=replace(original.config, features=off))
+    try:
+        limits = fleet.client(device).get("/v1/device/state").json()["limits"]
+    finally:
+        app_state.hub = original
+    named = (features.PULL_RECORDS, features.TASK_TODOS, features.FINDING_CLASSES, features.RECORDS_DECIDE)
+    assert {name: limits[name] for name in named} == {name: name != switch for name in named}
+
+
+def test_the_limits_name_the_switch_finding_classes_as_the_hub_runs_it(fleet: Fleet) -> None:
+    """ADR-2294: `limits.finding_classes` is the hub's switch, false while it is off, from the config alone."""
+    device, _ = fleet.platform_device()
+    app_state = fleet.hub.app.state
+    original = app_state.hub
+    switches = original.config.features
+    off = features.Switches(switches.environment, switches.on - {features.FINDING_CLASSES})
+    app_state.hub = replace(original, config=replace(original.config, features=off))
+    try:
+        answer = fleet.client(device).get("/v1/device/state").json()
+    finally:
+        app_state.hub = original
+    assert answer["limits"]["finding_classes"] is False
+    assert fleet.client(device).get("/v1/device/state").json()["limits"]["finding_classes"] is True
 
 
 def test_the_contexts_section_carries_the_object_limits(fleet: Fleet) -> None:
@@ -209,6 +261,8 @@ def test_unassigned_platform_device(fleet: Fleet) -> None:
         "question_rule": question_rule.rule(fleet.hub.config.features),
         # ADR-1824: the warm reserve VMs follow the hub's switch `warm_vm_pool`
         "warm_pool": fleet.hub.config.features.enabled(features.WARM_VM_POOL),
+        # ML-06: a platform device may link its work VMs' guests while `guest_hub_link` is on (the test hub's state)
+        "guest_links": True,
         # ADR-1836: the cores of an ordinary work VM, and that this hub takes a work VM's purpose
         "work_max_cpus": work_cap.work_max_cpus(fleet.hub.config.features),
         "work_cap_scopes": work_cap.work_cap_scopes(fleet.hub.config.features),
@@ -218,6 +272,8 @@ def test_unassigned_platform_device(fleet: Fleet) -> None:
         "review2_models": review2.models(),
         # ADR-1882 amendment of 2026-12-23: no session, no task whose Review 2 fell back
         "review2_fallbacks": {},
+        # ADR-1882 second amendment of 2026-12-23: no session, no task that cannot start the preferred model
+        "review2_task_models": {},
         # ADR-1316 P9b: the version of the hub's moved-target text rule (`agent_hub.movedtarget.rule.RULE`)
         "moved_target_rule_version": moved_rule.VERSION,
         # #2194 (ADR-2194): the version of the hub's early-stop text rule, only while the switch `work_through` is on

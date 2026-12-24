@@ -71,7 +71,14 @@ Hook = Callable[[Json | None, "Request"], tuple[Any, ...] | None]
 # The states of a task at the hub (agent_hub/sessions/derive.py TASK_STATES).
 TASK_STATES = ("scheduling", "starting", "working", "idle", "failed", "closed")
 # The models the fake's catalog allows for some access kind (ADR-641 section 1: the union of `/v1/config.models`).
-CATALOG_MODELS = ("claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2", "claude-opus-4-8")
+CATALOG_MODELS = (
+    "claude-opus-5-5",
+    "claude-sonnet-5-5",
+    "claude-haiku-5-5",
+    "claude-fable-5-2",
+    "claude-opus-4-8",
+    "claude-opus-5-6",
+)
 
 
 def now_ms_text(offset: timedelta = timedelta()) -> str:

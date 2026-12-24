@@ -1449,6 +1449,12 @@ bearing on keys).
     No new key, no new key holder.
   - Status: none
   - Section: –
+- Concept: [E-99](KONZEPT.md#e-99)
+  - Bearing on the key model: The default model of a session without a chosen model is the 5.6 Opus model, and the hub's rule keeps a model away from a VM whose golden lacks the guest change it needs: a rule on models, not on keys.
+    The release that brings the rule ships with the former default, the 5.5 Opus model, and a later change sets the 5.6 Opus model once every runner device is updated.
+    No new key, no new key holder.
+  - Status: none
+  - Section: –
 - Concept: [A1](KONZEPT.md#a-1)
   - Bearing on the key model: Subagents have the parent's rights and no keys.
   - Status: carried

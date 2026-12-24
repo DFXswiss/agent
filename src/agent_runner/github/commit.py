@@ -5,8 +5,10 @@ Pre-check (before the dedupe tag, so the snapshot decides the dedupe fields):
 
 1. `GET /repos/{r}` (access); the parent = the head of `branch` at GitHub now (`GET /repos/{r}/git/ref/heads/{b}`),
    or - when the branch does not exist - the commit of the session's latest checkout of the repository
-   (`checkout.base_sha`; none -> `not_found`); `GET /repos/{r}/git/commits/{parent}` -> its tree;
-   `GET /repos/{r}/git/trees/{tree}?recursive=1` -> the parent's files (a truncated listing is `size_exceeded`); the
+   (`checkout.base_sha`; none -> `not_found`); `GET /repos/{r}/git/trees/{parent}?recursive=1` -> its tree (the
+   one the listed entries make, every subtree as listed, `gitobj.listing_root`; GitHub names the commit in the answer's
+   `sha`, and one that is neither the commit nor that tree is `upstream_error`) and the parent's files (a truncated
+   listing is `size_exceeded`); the
    length of the parent's object ID is the repository's object format (`gitobj.object_format`: SHA-1 or SHA-256), the
    format every blob and tree SHA of the commit is computed in;
 2. **one** export snapshot of `repos/<owner>/<name>` (the commit's `paths` below it) into `tmp/op-<id>`
@@ -349,25 +351,24 @@ async def _parent(github: GitHubClient, request: PrecheckRequest, source: str, b
 async def _parent_files(
     github: GitHubClient, repo: str, parent: str, fmt: str | None = None
 ) -> tuple[str, dict[str, tuple[str, str]]]:
-    """The parent's tree and its leaf entries. `fmt` is the repository's object format (the branch head's); a commit,
-    tree or entry ID of another format is an invalid answer (`upstream_error`)."""
+    """The parent's tree and its leaf entries, from one listing of the commit's tree (`merge_base.commit_listing`).
+    `fmt` is the repository's object format (the branch head's); a commit, tree or entry ID of another format is an
+    invalid answer (`upstream_error`). The tree is the one the listed entries make, every subtree as listed
+    (`merge_base.listing_tree`): a commit without a changed file keeps that tree, so an answer that names another one is
+    invalid as well, and so is a listing without a boolean `truncated` (`merge_base.listed_entries`)."""
     if fmt is None:
         fmt = gitobj.object_format(parent)
     elif gitobj.object_format(parent) != fmt:
         raise ops.invalid()
-    answer = await github.request("GET", f"/repos/{repo}/git/commits/{parent}")
-    tree = ops.text(ops.obj(ops.obj(answer.data).get("tree")).get("sha"), ops.SHA_RE)
-    if gitobj.object_format(tree) != fmt:
-        raise ops.invalid()
-    answer = await github.request("GET", f"/repos/{repo}/git/trees/{tree}", params={"recursive": "1"})
-    listing = ops.obj(answer.data)
-    if listing.get("truncated") is True:
+    named, listing = await merge_base.commit_listing(github, repo, parent, fmt)
+    items = merge_base.listed_entries(listing)
+    if items is None:
         raise CheckFailed("size_exceeded", message="The parent tree is too large to compare.")
-    items = listing.get("tree")
     try:
-        return tree, gitobj.flatten(items if isinstance(items, list) else [None], fmt)
+        files = gitobj.flatten(items, fmt)
     except ValueError:
         raise ops.invalid() from None
+    return await merge_base.listing_tree(named, items, parent, fmt), files
 
 
 async def _modes_kept(request: PrecheckRequest, repo: str) -> bool:
@@ -755,7 +756,7 @@ async def _check(request: PrecheckRequest, progress: merge_base.Progress) -> Pre
                 found = merged.plan
                 upload = sorted({merged.new[path][1] for path in merged.upload})
             if found.files_changed == 0 and prep is None and request.params.get("allow_empty") is True:
-                found = Plan(parent_tree, [], 0)
+                found = Plan(parent_tree, [], 0)  # the parent's tree, which its listed entries make (`_parent_files`)
             elif found.files_changed == 0 and prep is None:
                 below = " below the listed paths" if request.params.get("paths") else ""
                 message = (
@@ -912,7 +913,7 @@ async def _create(ctx: OperationContext, github: GitHubClient, scratch: Any) -> 
     entries: list[dict[str, Any]] = list(data.get("entries", []))
     if entries:
         await _upload(github, repo, data, scratch, tree_sha=tree_sha)
-    elif tree_sha != data["parent_tree"]:  # a merge commit without change keeps the head's tree
+    elif tree_sha != data["parent_tree"]:  # a commit without a changed file keeps the parent's tree
         raise OperationFailed("tree_mismatch", message="GitHub built another tree than the snapshot.")
     merge = data.get("merge_parent")
     parents = [parent] if merge is None else [parent, ops.text(merge, ops.SHA_RE)]

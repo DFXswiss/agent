@@ -209,8 +209,8 @@ def test_a_question_without_a_reason_of_the_rule_is_refused(
 def test_without_a_rule_every_question_passes_as_before(
     monkeypatch: pytest.MonkeyPatch, store: str, desired: dict[str, Any] | None, op_type: str
 ) -> None:
-    """The switch off, an older hub without the field, or no device state yet: nothing is handed or checked, and a
-    reason a session sends is accepted and ignored."""
+    """The switch off, an older hub without the field, or no device state yet: nothing is handed or checked; a reason
+    a session sends is not checked (it still travels with the operation and is shown, `operations.register`)."""
     ctx = device(monkeypatch, store, desired)
     assert start(ctx) == {}
     assert check(ctx, op_type, params(op_type)) == PrecheckResult()
@@ -318,6 +318,108 @@ def test_the_record_follows_only_a_start_the_guest_accepted(monkeypatch: pytest.
     assert check(off, "human.question", params("human.question")) == PrecheckResult()
 
 
+def accept_named(context: Any, named: Any, sess: LocalSession | None = None) -> None:
+    """The `sandbox_ready` record of a guest with the change `WORK-THROUGH-ACCEPTED`: it names the rule of the start it
+    accepted (`question_rule`, null for none; #2310)."""
+    [observer] = [found for found in state_observers() if found.name == "rules.questions"]
+    body = {"state": questions.ACCEPTED_STATE, "at": "2026-12-23T00:00:00.000Z", guest_rule.FIELD: named}
+
+    async def observed() -> None:
+        async with context.pool.connection() as conn:
+            await observer.handle(None, conn, sess or session(), body)
+
+    asyncio.run(observed())
+
+
+def stored(store: str, sess: LocalSession | None = None) -> tuple[Any, Any]:
+    """The record of the session: what its guest holds (`reasons`) and the start prepared and not accepted yet."""
+    found = (sess or session()).id
+    with psycopg.connect(store, autocommit=True) as conn:
+        row = conn.execute(
+            "SELECT reasons, pending FROM runner.session_question_rule WHERE session_id = %s", (found,)
+        ).fetchone()
+    assert row is not None
+    return row[0], row[1]
+
+
+def _rule(desired: dict[str, Any]) -> Any:
+    return desired["question_rule"]
+
+
+@pytest.mark.parametrize(("first", "second"), [(ON, OFF), (OFF, ON)], ids=["on_then_off", "off_then_on"])
+def test_the_record_is_the_rule_the_guest_names_after_a_lost_answer_and_a_changed_retry(
+    monkeypatch: pytest.MonkeyPatch, store: str, first: dict[str, Any], second: dict[str, Any]
+) -> None:
+    """#2310, Review 2 of #2194 finding 2, in both directions: the answer to the first start was lost; the switch
+    changed and the runner prepared the start again with the other rule; the guest refused that conflicting retry
+    (`id_conflict`, which the resume takes as accepted), so it holds the first start's rule; its `sandbox_ready` of the
+    first start comes only after the retry was prepared. The record is the rule the guest names - the first start's -,
+    and the retry's rule stays prepared and is never promoted by that record."""
+    held = _rule(first)
+    ctx = device(monkeypatch, store, first)
+    assert start(ctx, accepted=False) == ({} if held is None else {"question_rule": held})
+    retried = device(monkeypatch, store, second)
+    assert start(retried, accepted=False) == ({} if _rule(second) is None else {"question_rule": _rule(second)})
+    accept_named(retried, held)  # the delayed acceptance of the first start
+    assert stored(store) == (None if held is None else list(REASONS), {"reasons": _rule(second) and list(REASONS)})
+    if held is None:
+        assert check(retried, "human.question", params("human.question")) == PrecheckResult()
+    else:
+        assert refused(retried, "human.question", params("human.question"))["code"] == "question_needs_reason"
+
+
+@pytest.mark.parametrize("desired", [ON, OFF], ids=["on", "off"])
+def test_a_retry_with_the_same_rule_is_settled_by_the_named_acceptance(
+    monkeypatch: pytest.MonkeyPatch, store: str, desired: dict[str, Any]
+) -> None:
+    """The answer was lost and the start prepared again with the same rule: the guest names it, the record takes it
+    and nothing stays prepared."""
+    held = _rule(desired)
+    ctx = device(monkeypatch, store, desired)
+    start(ctx, accepted=False)
+    start(ctx, accepted=False)
+    accept_named(ctx, held)
+    assert stored(store) == (None if held is None else list(REASONS), None)
+
+
+@pytest.mark.parametrize(("first", "second"), [(ON, OFF), (OFF, ON)], ids=["on_then_off", "off_then_on"])
+def test_a_guest_that_accepted_the_retry_names_its_rule(
+    monkeypatch: pytest.MonkeyPatch, store: str, first: dict[str, Any], second: dict[str, Any]
+) -> None:
+    """The first start was never taken and the guest accepted the retry with the changed rule: the record is the
+    retry's rule, and nothing stays prepared."""
+    ctx = device(monkeypatch, store, first)
+    start(ctx, accepted=False)
+    retried = device(monkeypatch, store, second)
+    start(retried, accepted=False)
+    accept_named(retried, _rule(second))
+    assert stored(store) == (_rule(second) and list(REASONS), None)
+
+
+def test_an_older_guests_record_promotes_the_start_prepared_last(monkeypatch: pytest.MonkeyPatch, store: str) -> None:
+    """A guest with `WORK-THROUGH` alone names no rule in its `sandbox_ready`: the start prepared last becomes the
+    record, as on develop - the documented limit of ADR-2194 (question gate decision 6): after a lost answer and a
+    retry with another rule the record can differ from what such a guest holds until its next start."""
+    start(device(monkeypatch, store, ON), accepted=False)
+    retried = device(monkeypatch, store, OFF)
+    start(retried, accepted=False)
+    accept(retried)  # no `question_rule` in the record
+    assert stored(store) == (None, None)
+    assert check(retried, "human.question", params("human.question")) == PrecheckResult()
+
+
+@pytest.mark.parametrize("named", [{"reasons": []}, {"reasons": "sign_in"}, "sign_in", ["sign_in"]])
+def test_a_named_rule_out_of_form_changes_nothing(monkeypatch: pytest.MonkeyPatch, store: str, named: Any) -> None:
+    """A rule out of the contract's form in the guest's record is taken for nothing: the record and the prepared start
+    stay as they were."""
+    ctx = device(monkeypatch, store, ON)
+    start(ctx)
+    start(ctx, accepted=False)
+    before = stored(store)
+    accept_named(ctx, named)
+    assert stored(store) == before
+
+
 def test_a_subagents_record_is_never_written(monkeypatch: pytest.MonkeyPatch, store: str) -> None:
     ctx = device(monkeypatch, store, ON)
     child = session(depth=1, session_id="0193000b-0000-7000-8000-0000000000cc")
@@ -384,6 +486,7 @@ def test_the_amender_is_registered_also_for_a_resumed_session() -> None:
     assert found["rules.questions"].on_resume
     assert [item.name for item in session_request.AMENDERS] == [
         "rules.personal",
+        "rules.switches",
         "rules.questions",
         "rules.early_stop",
         "rules.moved_target",

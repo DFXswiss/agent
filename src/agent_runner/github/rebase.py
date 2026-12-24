@@ -168,11 +168,6 @@ async def upstream_head(client: GitHubClient, upstream: str, onto: str) -> str |
         raise
 
 
-async def _commit_tree(github: GitHubClient, repo: str, sha: str) -> str:
-    answer = await github.request("GET", f"/repos/{repo}/git/commits/{sha}")
-    return ops.text(ops.obj(ops.obj(answer.data).get("tree")).get("sha"), ops.SHA_RE)
-
-
 def _line(data: Mapping[str, Any], base: str) -> list[dict[str, Any]]:
     """The commits after the merge base as one line (module docstring, executor step 1)."""
     items = data.get("commits")
@@ -408,8 +403,9 @@ async def rebase(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
     line = _line(compared, base)
     reads = _Reads(github, repo)
     labels = merge3.Labels(head=onto, base=branch)
-    current, tree = tip, await _commit_tree(github, repo, tip)
     fmt = gitobj.object_format(head)  # the repository's format: every commit read below must have it
+    # the tip's tree and its files from one listing (`merge_base.commit_tree`; `tree_files` gets it from the cache)
+    current, tree = tip, await merge_base.commit_tree(github, repo, tip, fmt)
     files = await merge_base.tree_files(github, repo, tip, fmt)
     app_signs = data["commit"]["signing"] == commit.GITHUB_SIGNS
     before = await written_before(github, repo, branch, head, tip) if app_signs else {}

@@ -1,12 +1,14 @@
-"""#2194, Review 2 at 60f3a92: the hub's continuation of an early stop goes to its session only while that session is
-idle at the very turn end it answers (`agent_runner.notices.delivery.IDLE_ONLY`).
+"""#2194, Review 2 at 60f3a92, and #2310: the hub's continuation of an early stop goes to its session only while that
+session is idle at the very turn it answers (`agent_runner.notices.delivery.IDLE_ONLY`, `at_turn`).
 
-Every case runs the real hand-over - `delivery.hand` and `modes.drivers.deliver` on the runner's store - with only the
-guest and the session's VM stood in for (`tests/platform/runner/modes/test_drivers.py`): a suspended session is never
-resumed for it, a waiting instruction of a person is never handed first and followed by it, and a prompt of a person
-accepted or waiting while the hand-over waited for the session's lock leaves the continuation `held`, which the hub
-then stops listing. Red on the old state: the hand-over admitted `suspended`, resumed the session for the continuation,
-handed a waiting instruction first and then the continuation, and read the turn only before it took the lock.
+Every case runs the real hand-over - `delivery.hand` and `modes.drivers.deliver` on the runner's store, the turn count
+of `agent_runner.sessions.records` - with only the guest and the session's VM stood in for
+(`tests/platform/runner/modes/test_drivers.py`): a suspended session is never resumed for it, a waiting instruction of
+a person is never handed first and followed by it, an instruction handed to the guest and not accepted yet holds it,
+and a turn that began after the reported one - a person's prompt, text typed into the pane or a prompt of the platform,
+also one that ended again before the hand-over - leaves the continuation `held`, which the hub then stops listing.
+Red on the state of #2194: the hand-over compared the newest accepted prompt of the queue, which a typed turn never
+changes, and let an instruction in the queue states `registered` and `typed` pass (Review 2 of #2194, finding 1).
 """
 
 from __future__ import annotations
@@ -14,6 +16,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any
 
@@ -32,7 +35,12 @@ PROMPT = "0193000c-0000-7000-8000-0000000000e2"
 EVENT = "0193000c-0000-7000-8000-0000000000e3"
 TEXT = "You ended your turn with a question. Decide it yourself by the principle and go on."
 LINE = "the platform continues the work."
-NOTICE = delivery.Notice(KEY, "early_stop", MAIN, PROMPT, TEXT, LINE, (KEY,))
+TURN = 1
+"""The turn the hub's case names: the session's first accepted prompt (`records.turn_began`)."""
+NOTICE = delivery.Notice(KEY, "early_stop", MAIN, PROMPT, TEXT, LINE, (KEY,), TURN)
+OUTSTANDING = ("pending", "registered", "typed")
+"""The queue states of an instruction that has not begun its turn (`queue.OPEN`): it waits in the runner, or the guest
+holds it and its agent has not accepted it yet."""
 
 
 class Locking(Deliverer):
@@ -72,13 +80,25 @@ def rig(monkeypatch: pytest.MonkeyPatch) -> Callable[[Locking], None]:
 
 
 async def _idle(pool: AsyncConnectionPool[Any], state: str = "idle") -> None:
+    """The main session after the turn the case names: one accepted prompt counted, then `state`."""
     async with pool.connection() as conn:
         await session(conn)
+        assert await records.turn_began(conn, MAIN) == TURN
         await records.update(conn, MAIN, state=state)
 
 
+async def _turn(pool: AsyncConnectionPool[Any], *, ended: bool) -> None:
+    """A newer turn the session's guest accepted - a person's prompt, typed text or a prompt of the platform, which the
+    journal counts alike (`records.turn_began`) - still running, or ended again (`idle`)."""
+    async with pool.connection() as conn:
+        assert await records.turn_began(conn, MAIN) == TURN + 1
+        await records.update(conn, MAIN, state="working")
+        if ended:
+            await records.update(conn, MAIN, state="idle")
+
+
 async def _person(pool: AsyncConnectionPool[Any], state: str) -> None:
-    """A prompt of a person in the runner's queue: `pending` (waits), or `accepted` (its turn began)."""
+    """A prompt of a person in the runner's queue in `state` (`OUTSTANDING`, or `accepted`: its turn began)."""
     async with pool.connection() as conn:
         await conn.execute(
             "INSERT INTO runner.prompt_delivery (event_id, session_id, task_id, scope_seq, state)"
@@ -91,7 +111,7 @@ def _context() -> Any:
     return SimpleNamespace(log=SimpleNamespace(write=lambda _text: None, flush=lambda: None))
 
 
-def test_an_idle_session_at_its_turn_end_gets_the_continuation(store_dsn: str, rig: Any) -> None:
+def test_an_idle_session_at_its_turn_gets_the_continuation(store_dsn: str, rig: Any) -> None:
     async def body(pool: AsyncConnectionPool[Any]) -> None:
         env = Env(pool)
         rig(Locking(env))
@@ -114,30 +134,72 @@ def test_a_suspended_session_is_never_resumed_for_it(store_dsn: str, rig: Any) -
     _run(store_dsn, body)
 
 
-def test_a_waiting_instruction_of_a_person_is_not_handed_first_and_followed(store_dsn: str, rig: Any) -> None:
+@pytest.mark.parametrize("state", OUTSTANDING)
+def test_an_outstanding_instruction_of_a_person_holds_it(store_dsn: str, rig: Any, state: str) -> None:
+    """Waiting in the runner (`pending`), or handed to the guest and not accepted by its agent yet (`registered`,
+    `typed`): the continuation is neither handed first nor after it."""
+
     async def body(pool: AsyncConnectionPool[Any]) -> None:
         env = Env(pool)
         deliverer = Locking(env)
         rig(deliverer)
         await _idle(pool)
-        await _person(pool, "pending")
+        await _person(pool, state)
         assert await delivery.hand(_context(), NOTICE) == delivery.HELD
         assert (env.prompts, deliverer.advanced) == ([], [])
 
     _run(store_dsn, body)
 
 
-@pytest.mark.parametrize("meanwhile", ["accepted", "pending", "wanted", "suspended"])
+@pytest.mark.parametrize("queued", [True, False])
+def test_a_turn_that_began_and_ended_before_the_hand_over_holds_it(store_dsn: str, rig: Any, queued: bool) -> None:
+    """A newer turn ran to its end before the hand-over: a person's prompt through the queue (`queued`, its row
+    `accepted`, so nothing waits), or text a person typed into the pane, which no queue row names. The session is
+    `idle` again, but at another turn: the continuation answers a turn that is gone."""
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Env(pool)
+        rig(Locking(env))
+        await _idle(pool)
+        if queued:
+            await _person(pool, "accepted")
+        await _turn(pool, ended=True)
+        assert await delivery.hand(_context(), NOTICE) == delivery.HELD
+        assert env.prompts == []
+
+    _run(store_dsn, body)
+
+
+def test_a_notice_without_a_turn_is_held(store_dsn: str, rig: Any) -> None:
+    """A case an older runner reported names no turn: nothing tells which turn it answers, so it is never handed."""
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Env(pool)
+        rig(Locking(env))
+        await _idle(pool)
+        assert await delivery.hand(_context(), replace(NOTICE, turn=None)) == delivery.HELD
+        assert env.prompts == []
+
+    _run(store_dsn, body)
+
+
+@pytest.mark.parametrize("meanwhile", ["turn", "typed_turn", *OUTSTANDING, "wanted", "suspended"])
 def test_what_came_while_the_hand_over_waited_for_the_lock_holds_it(store_dsn: str, rig: Any, meanwhile: str) -> None:
-    """Between the turn read before the lock and the hand-over under it: a person's prompt accepted (a newer turn), one
-    waiting, one waiting for the lock itself, or a suspension - the continuation is held and stored for nobody."""
+    """Between the check before the lock and the hand-over under it: a newer turn (a person's prompt accepted, or text
+    typed into the pane, which ended again), an outstanding instruction, one waiting for the lock itself, or a
+    suspension - the continuation is held and stored for nobody."""
 
     async def body(pool: AsyncConnectionPool[Any]) -> None:
         env = Env(pool)
         deliverer = Locking(env)
 
         async def entered() -> None:
-            if meanwhile in ("accepted", "pending"):
+            if meanwhile == "turn":
+                await _person(pool, "accepted")
+                await _turn(pool, ended=False)
+            elif meanwhile == "typed_turn":
+                await _turn(pool, ended=True)
+            elif meanwhile in OUTSTANDING:
                 await _person(pool, meanwhile)
             elif meanwhile == "wanted":
                 deliverer.wanted[MAIN] = 1
@@ -223,33 +285,33 @@ def test_running_vm_of_an_idle_session_is_its_running_vm(store_dsn: str, rig: An
     _run(store_dsn, body)
 
 
-def test_idle_turn_without_a_deliverer_is_none(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_at_turn_without_a_deliverer_is_false(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(delivery, "deliverer_for", lambda _context: None)
 
     async def body() -> None:
-        assert await delivery.idle_turn(_context(), MAIN) is None
+        assert await delivery.at_turn(_context(), MAIN, TURN) is False
 
     asyncio.run(body())
 
 
-def test_idle_turn_of_a_session_the_runner_does_not_know_is_none(store_dsn: str, rig: Any) -> None:
+def test_at_turn_of_a_session_the_runner_does_not_know_is_false(store_dsn: str, rig: Any) -> None:
     async def body(pool: AsyncConnectionPool[Any]) -> None:
         rig(Locking(Env(pool)))
-        assert await delivery.idle_turn(_context(), MAIN) is None
+        assert await delivery.at_turn(_context(), MAIN, TURN) is False
 
     _run(store_dsn, body)
 
 
-def test_idle_turn_names_the_state_and_the_last_accepted_prompt(store_dsn: str, rig: Any) -> None:
+def test_at_turn_follows_the_count_of_accepted_prompts(store_dsn: str, rig: Any) -> None:
+    """The turn count, not the queue: one more with every turn the guest began, also one no queue row names."""
+
     async def body(pool: AsyncConnectionPool[Any]) -> None:
         rig(Locking(Env(pool)))
         await _idle(pool)
-        before = await delivery.idle_turn(_context(), MAIN)
-        await _person(pool, "accepted")
-        after = await delivery.idle_turn(_context(), MAIN)
-        assert before is not None
-        assert after is not None
-        assert (before[0], after[0]) == ("idle", "idle")
-        assert before != after
+        assert await delivery.at_turn(_context(), MAIN, TURN) is True
+        assert await delivery.at_turn(_context(), MAIN, TURN + 1) is False
+        await _turn(pool, ended=True)
+        assert await delivery.at_turn(_context(), MAIN, TURN) is False
+        assert await delivery.at_turn(_context(), MAIN, TURN + 1) is True
 
     _run(store_dsn, body)

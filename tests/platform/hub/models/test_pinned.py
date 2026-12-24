@@ -58,6 +58,9 @@ from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.tasks.support import Desk, audit_rows
 
 SUBSCRIPTION_MODEL = CATALOG["access"]["subscription"]["allowed"][0]
+ROLE_MODEL = handling_settings.DEFAULTS["session_model"]
+"""The organization's role model of a task handled by one session while it has no setting of its own (DFX's
+`session_model`, ADR-1012 section 4)."""
 CODEX_KEY = {"agent_program": "codex-app-server", "provider_family": "openai", "access_kind": "api_key"}
 CODEX_LOGIN = {"agent_program": "codex-app-server", "provider_family": "openai", "access_kind": "subscription"}
 GOOGLE_KEY = {"agent_program": "antigravity-cli", "provider_family": "google", "access_kind": "api_key"}
@@ -152,7 +155,7 @@ def test_a_new_task_takes_the_workgroups_default_and_keeps_it(keys: Keys) -> Non
     # the creator holds no record and the organization no subscription nor DFX access: `auto` starts on `subscription`;
     # a default without a model leaves the task the organization's role model of its handling, which the combination
     # allows (ADR-1012 section 4 with the owner's decisions of 2026-12-13: DFX's single-session model)
-    assert desk.task(first)["combination"] == {**ALLOWED[0].as_json(SUBSCRIPTION_MODEL)}
+    assert desk.task(first)["combination"] == {**ALLOWED[0].as_json(ROLE_MODEL)}
     # an admin changes the default: audited, and the task created before keeps its combination
     response = _put(keys, CODEX_KEY)
     assert response.status_code == 200, response.text
@@ -238,9 +241,9 @@ def test_the_migrated_default_takes_the_creators_current_access(keys: Keys, monk
     _dfx(keys)
     assert current(writer.id) == platform
     # ... unless the organization's subscriptions serve it (released for it, or the operator's)
-    monkeypatch.setattr(defaults, "released_in", lambda *_args: ["a release"])
+    monkeypatch.setattr(defaults, "released_in", lambda *_args, **_kwargs: ["a release"])
     assert current(writer.id) == ALLOWED[0]
-    monkeypatch.setattr(defaults, "released_in", lambda *_args: [])
+    monkeypatch.setattr(defaults, "released_in", lambda *_args, **_kwargs: [])
 
     class Granted:
         @staticmethod
@@ -1153,7 +1156,7 @@ def test_a_window_of_the_agent_tool_runs_only_the_first_program(keys: Keys) -> N
     assert opened.status_code == 200, opened.text
     # it starts its agent now, so it takes the organization's role model of its handling, which the first program's
     # combination allows (ADR-1012 section 7 (a) and (c)); a captured task gets none before its first agent
-    assert opened.json()["task"]["combination"] == {**ALLOWED[0].as_json(SUBSCRIPTION_MODEL)}
+    assert opened.json()["task"]["combination"] == {**ALLOWED[0].as_json(ROLE_MODEL)}
     for named in (CODEX_KEY, GOOGLE_KEY):
         refused = window(**named)
         assert refused.status_code == 409, refused.text

@@ -7,18 +7,26 @@ routes are unknown paths, the types unknown types, and `task.complete` books as 
 
 from __future__ import annotations
 
+import threading
+from dataclasses import replace
 from typing import Any
 from uuid import UUID
 
 import pytest
 
+from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.contexts import jobs as context_jobs
 from agent_hub.crypto.encoding import format_time
+from agent_hub.features import TASK_TODOS
+from agent_hub.records import operations as todo_ops
 from agent_hub.records import store
 from agent_hub.records.store import Finding, NewRecord
+from agent_hub.sessions import taskstate
+from tests.platform import feature_switches
 from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.contexts.test_pr_links import TAG
 from tests.platform.hub.events.support import Json
+from tests.platform.hub.lock_waits import LIMIT, until_waiting
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import new_id
 
@@ -49,7 +57,8 @@ def _open(ops: Ops, task: str) -> int:
 
 
 def _repo(ops: Ops) -> str:
-    """A listed core repository of the scene's organization with an open pull request `NUMBER` at `HEAD`."""
+    """A listed and coordinated core repository of the scene's organization with an open pull request `NUMBER` at
+    `HEAD`."""
     repo = new_id()
     now = ops.hub.clock()
     ops.desk.execute(
@@ -76,11 +85,34 @@ def _repo(ops: Ops) -> str:
     return repo
 
 
+def _overview_only(ops: Ops, repo: str) -> None:
+    """The listed repository `repo` read only for the overview: what an unlisted one is (ADR-1516 section 2)."""
+    ops.desk.execute("UPDATE hub.core_repo SET coordinated = false WHERE id = %s", repo)
+
+
 def _done(ops: Ops, session: str, todo: str, **changed: Any) -> Json:
     fields = {"todo_id": todo, "repo": REPO, "number": NUMBER, "head_sha": HEAD, **changed}
     _body, answer = _register(ops, session, "task.todo_done", task_todo=fields)
     assert answer["state"] == "accepted", answer
     return dict(answer["todo"])
+
+
+def _ours(ops: Ops, repo: str, task: str) -> str:
+    """The task's link of the pull request `NUMBER` of `repo` (`hub.core_pull_task`, a push of the task's session): the
+    hub then keeps the task as the pull request's responsible task (`core_pull.responsible_task`), so a to-do of the
+    task is done by it (`todos.done_pull`)."""
+    ops.desk.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, operation_id, role, source, at)"
+        " VALUES (%s, %s, %s, %s, %s, %s, 'pushed', 'operation', %s)",
+        new_id(),
+        ops.desk.org,
+        repo,
+        NUMBER,
+        task,
+        new_id(),
+        ops.hub.clock(),
+    )
+    return repo
 
 
 def _audits(ops: Ops, task: str) -> list[tuple[Any, ...]]:
@@ -99,7 +131,7 @@ def _audits(ops: Ops, task: str) -> list[tuple[Any, ...]]:
 
 def test_a_session_adds_lists_and_marks_its_todos_done(ops: Ops) -> None:
     task, session = ops.session()
-    _repo(ops)
+    _ours(ops, _repo(ops), task)
     first, second = _added(ops, session), _added(ops, session)
     assert [(todo["position"], todo["origin"], todo["session_id"], todo["state"]) for todo in (first, second)] == [
         (1, "session", session, "open"),
@@ -140,7 +172,7 @@ def test_a_session_adds_lists_and_marks_its_todos_done(ops: Ops) -> None:
 
 def test_a_refused_work_writes_nothing_and_names_its_reason(ops: Ops) -> None:
     task, session = ops.session()
-    _repo(ops)
+    _ours(ops, _repo(ops), task)
     todo = _added(ops, session)
     assert _done(ops, session, todo["id"], repo="example-org/unlisted") == {"error": "not_found", "reason": "repo"}
     assert _done(ops, session, new_id()) == {"error": "not_found"}
@@ -155,6 +187,16 @@ def test_a_refused_work_writes_nothing_and_names_its_reason(ops: Ops) -> None:
     _body, full = _register(ops, session, "task.todo_add", task_todo={})
     assert full["todo"] == {"error": "limit_exceeded", "reason": "open_todos_limit"}
     assert len(ops.desk.rows("SELECT id FROM hub.task_todo_item WHERE task_id = %s", task)) == 1
+
+
+def test_a_session_marks_no_todo_done_by_a_repository_read_only_for_the_overview(ops: Ops) -> None:
+    task, session = ops.session()
+    # the task's own pull request at its head: the coordination alone refuses
+    _overview_only(ops, _ours(ops, _repo(ops), task))
+    todo = _added(ops, session)
+    assert _done(ops, session, todo["id"]) == {"error": "not_found", "reason": "repo"}
+    assert _open(ops, task) == 1
+    assert [action for action, _actor, _detail in _audits(ops, task)] == ["task.todo_add"]
 
 
 def test_a_session_never_drops_a_todo(ops: Ops) -> None:
@@ -185,7 +227,7 @@ def test_a_registration_without_its_fitting_field_is_rejected(ops: Ops, op_type:
 
 def test_a_repetition_writes_nothing_and_answers_as_it_stands(ops: Ops) -> None:
     task, session = ops.session()
-    _repo(ops)
+    _ours(ops, _repo(ops), task)
     body = ops.request(session, "task.todo_add")
     body["task_todo"] = {}
     assert ops.register(body).status_code == 200
@@ -207,7 +249,7 @@ def test_a_repetition_writes_nothing_and_answers_as_it_stands(ops: Ops) -> None:
 
 def test_a_person_adds_marks_done_and_drops(ops: Ops) -> None:
     task, _session = ops.session()
-    _repo(ops)
+    _ours(ops, _repo(ops), task)
     writer = ops.scene.writer
     added = writer.browser.post(f"/v1/tasks/{task}/todos", json={"todo_id": new_id()})
     assert added.status_code == 200, added.text
@@ -238,6 +280,20 @@ def test_a_person_adds_marks_done_and_drops(ops: Ops) -> None:
         ("task.todo_done", "user"),
         ("task.todo_drop", "user"),
     ]
+
+
+def test_a_person_marks_no_todo_done_by_a_repository_read_only_for_the_overview(ops: Ops) -> None:
+    task, _session = ops.session()
+    # the task's own pull request at its head: the coordination alone refuses
+    _overview_only(ops, _ours(ops, _repo(ops), task))
+    writer = ops.scene.writer
+    todo = writer.browser.post(f"/v1/tasks/{task}/todos", json={"todo_id": new_id()}).json()["todo"]
+    done = writer.browser.post(
+        f"/v1/tasks/{task}/todos/{todo['id']}/done", json={"repo": REPO, "number": NUMBER, "head_sha": HEAD}
+    )
+    assert (done.status_code, done.json()) == (404, {"error": "not_found", "detail": {"reason": "repo"}})
+    assert _open(ops, task) == 1
+    assert [action for action, _actor, _detail in _audits(ops, task)] == ["task.todo_add"]
 
 
 def test_a_reader_lists_and_may_not_write_and_a_stranger_sees_nothing(ops: Ops) -> None:
@@ -307,6 +363,15 @@ def test_the_todos_a_pull_request_left_for_members_only(ops: Ops) -> None:
     assert ops.scene.reader.browser.get(f"/v1/orgs/{ops.desk.org}/pulls/example-org/other/1/todos").status_code == 404
 
 
+def test_the_todos_of_a_pull_request_of_a_repository_read_only_for_the_overview_are_not_found(ops: Ops) -> None:
+    repo = _repo(ops)
+    path = f"/v1/orgs/{ops.desk.org}/pulls/{REPO}/{NUMBER}/todos"
+    assert ops.scene.reader.browser.get(path).status_code == 200
+    _overview_only(ops, repo)
+    response = ops.scene.reader.browser.get(path)
+    assert (response.status_code, response.json()) == (404, {"error": "not_found", "detail": {"reason": "repo"}})
+
+
 # ------------------------------------------------------------------------------------------ the finished condition
 
 
@@ -322,7 +387,7 @@ def _state(ops: Ops, task: str) -> str:
 
 def test_an_open_todo_refuses_task_complete_and_holds_the_booking(ops: Ops) -> None:
     task, session = ops.session()
-    _repo(ops)
+    _ours(ops, _repo(ops), task)
     todo = _added(ops, session)
     _body, answer = _register(ops, session, "task.complete", task_todo={})
     assert answer["todo"] == {"error": "params_invalid", "reason": "open_todos", "open_todos": 1}
@@ -343,7 +408,7 @@ def test_an_open_todo_refuses_task_complete_and_holds_the_booking(ops: Ops) -> N
 
 def test_an_open_todo_holds_the_booking_of_a_merged_pull_request(ops: Ops) -> None:
     task, session = ops.session()
-    _repo(ops)
+    _ours(ops, _repo(ops), task)
     response = ops.fleet.client(ops.device).post(
         "/v1/device/pr-links", json={"session_id": session, "epoch": 1, "tag": TAG}
     )
@@ -386,3 +451,339 @@ def test_everything_is_as_before_while_the_switch_is_off(ops: Ops) -> None:
     ops.finish(body["operation_id"])
     _end_turn(ops, session)
     assert _state(ops, task) == "closed"
+
+
+# ------------------------------------------------------------------ the pull request of a done to-do and a repetition
+
+OTHER_HEAD = "b" * 40
+
+
+def _actions(ops: Ops, task: str) -> list[str]:
+    return [str(action) for action, _actor, _detail in _audits(ops, task)]
+
+
+def test_a_session_marks_no_todo_done_by_a_pull_request_of_another_task(ops: Ops) -> None:
+    """`todos.done_pull`: the hub's facts decide, not the session's word - a pull request the task is not responsible
+    for (another task's, or one the hub does not know) is `not_found` with the reason `pull`, and nothing is written."""
+    task, session = ops.session()
+    other, _other_session = ops.session()
+    _ours(ops, _repo(ops), other)
+    todo = _added(ops, session)
+    assert _done(ops, session, todo["id"]) == {"error": "not_found", "reason": "pull"}
+    assert _done(ops, session, todo["id"], number=NUMBER + 1) == {"error": "not_found", "reason": "pull"}
+    assert _open(ops, task) == 1
+    assert [action for action, _actor, _detail in _audits(ops, task)] == ["task.todo_add"]
+
+
+def test_a_session_names_the_head_the_hub_keeps_for_its_pull_request(ops: Ops) -> None:
+    task, session = ops.session()
+    _ours(ops, _repo(ops), task)
+    todo = _added(ops, session)
+    assert _done(ops, session, todo["id"], head_sha=OTHER_HEAD) == {"error": "params_invalid", "reason": "head"}
+    assert _open(ops, task) == 1
+    assert _done(ops, session, todo["id"])["todo"]["state"] == "done"
+
+
+def test_a_person_marks_a_todo_done_only_by_a_pull_request_of_its_task_at_its_head(ops: Ops) -> None:
+    task, _session = ops.session()
+    repo = _repo(ops)
+    writer = ops.scene.writer
+    todo = writer.browser.post(f"/v1/tasks/{task}/todos", json={"todo_id": new_id()}).json()["todo"]
+    path = f"/v1/tasks/{task}/todos/{todo['id']}/done"
+    body = {"repo": REPO, "number": NUMBER, "head_sha": HEAD}
+    unlinked = writer.browser.post(path, json=body)
+    assert (unlinked.status_code, unlinked.json()) == (404, {"error": "not_found", "detail": {"reason": "pull"}})
+    _ours(ops, repo, task)
+    for changed, expected in (({"head_sha": OTHER_HEAD}, (409, "head")), ({"number": NUMBER + 1}, (404, "pull"))):
+        refused = writer.browser.post(path, json={**body, **changed})
+        assert (refused.status_code, refused.json()["detail"]["reason"]) == expected
+    assert _open(ops, task) == 1
+    done = writer.browser.post(path, json=body)
+    assert done.status_code == 200, done.text
+    assert [action for action, _actor, _detail in _audits(ops, task)] == ["task.todo_add", "task.todo_done"]
+
+
+def test_a_repetition_of_a_done_todo_is_bound_to_the_todo_it_did(ops: Ops) -> None:
+    """`operations.replayed`: the repetition answers the to-do the first registration did; a repetition that names
+    another open to-do is `409 id_conflict`, and a refused first registration answers its refusal again."""
+    task, session = ops.session()
+    _ours(ops, _repo(ops), task)
+    first, second = _added(ops, session), _added(ops, session)
+    fields = {"todo_id": first["id"], "repo": REPO, "number": NUMBER, "head_sha": HEAD}
+    body, _answer = _register(ops, session, "task.todo_done", task_todo=fields)
+    again = ops.register(body).json()
+    assert again["replayed"] is True
+    assert (again["todo"]["todo"]["id"], again["todo"]["todo"]["state"]) == (first["id"], "done")
+    body["task_todo"] = {**fields, "todo_id": second["id"]}
+    other = ops.register(body)
+    assert (other.status_code, other.json()["error"]) == (409, "id_conflict")
+    wrong = {**fields, "todo_id": second["id"], "head_sha": OTHER_HEAD}
+    refused_body, refused = _register(ops, session, "task.todo_done", task_todo=wrong)
+    assert refused["todo"] == {"error": "params_invalid", "reason": "head"}
+    assert ops.register(refused_body).json()["todo"] == {"error": "params_invalid", "reason": "head"}
+    assert _open(ops, task) == 1
+    assert _actions(ops, task) == ["task.todo_add", "task.todo_add", "task.todo_done"]
+
+
+def test_an_unchanged_repetition_after_the_facts_changed_is_no_conflict(ops: Ops) -> None:
+    """`operations.fingerprint`: the first registration keeps the digest of its field in its audit row. Its work was
+    refused (`head`); the hub then reads the push (`core_pull.head_sha` moves to the named head) and the device sends
+    the identical body again: `replayed: true` with `first_refused`, never `409` for an unchanged request, and nothing
+    is written. Another field after that is `409 id_conflict`, and so is the same operation without its field."""
+    task, session = ops.session()
+    repo = _ours(ops, _repo(ops), task)
+    todo = _added(ops, session)
+    fields = {"todo_id": todo["id"], "repo": REPO, "number": NUMBER, "head_sha": OTHER_HEAD}
+    body, first = _register(ops, session, "task.todo_done", task_todo=fields)
+    assert first["todo"] == {"error": "params_invalid", "reason": "head"}
+    (kept,) = ops.desk.rows(
+        "SELECT detail->>'task_todo' FROM hub.audit WHERE target_kind = 'operation' AND target_id = %s"
+        " AND action = 'operation.accepted'",
+        body["operation_id"],
+    )[0]
+    assert kept == todo_ops.fingerprint("task.todo_done", todo_ops.TaskTodo(**fields))
+    ops.desk.execute("UPDATE hub.core_pull SET head_sha = %s WHERE repo_id = %s", OTHER_HEAD, repo)
+    again = ops.register(body)
+    assert again.status_code == 200, again.text
+    assert again.json()["replayed"] is True
+    assert again.json()["todo"] == {"error": "params_invalid", "reason": "first_refused"}
+    assert _open(ops, task) == 1
+    assert _actions(ops, task) == ["task.todo_add"]
+    for changed in ({**fields, "head_sha": HEAD}, None):
+        body["task_todo"] = changed
+        other = ops.register(body)
+        assert (other.status_code, other.json()["error"]) == (409, "id_conflict"), changed
+
+
+def _kept(ops: Ops, operation: str) -> tuple[Any, ...]:
+    """What the operation's audit row `operation.accepted` kept of its to-do work: the digest and the outcome."""
+    return tuple(
+        ops.desk.rows(
+            "SELECT detail->>'task_todo', detail->'task_todo_refused' FROM hub.audit WHERE target_kind = 'operation'"
+            " AND target_id = %s AND action = 'operation.accepted'",
+            operation,
+        )[0]
+    )
+
+
+def _registered_before(ops: Ops, monkeypatch: pytest.MonkeyPatch, session: str, fields: Json) -> tuple[Json, Json]:
+    """A `task.todo_done` registered as a row written before `task_todo` and `task_todo_refused`: its audit row keeps
+    neither, so its repetition falls back to the to-do's own facts (`operations._bound`)."""
+    with monkeypatch.context() as patch:
+        patch.setattr(todo_ops, "fingerprint", lambda _kind, _field: None)
+        patch.setattr(todo_ops, "refused", lambda _answer: None)
+        body, answer = _register(ops, session, "task.todo_done", task_todo=fields)
+    assert _kept(ops, body["operation_id"]) == (None, None)
+    return body, answer
+
+
+def test_a_repetition_answers_what_its_own_operation_did(ops: Ops) -> None:
+    """`operations.refused`: two operations of a session with the same field - the first marks the to-do done, the
+    second is refused `todo_state`. Each audit row keeps its own outcome, and each repetition answers what its own
+    operation did: the second never answers the first one's success."""
+    task, session = ops.session()
+    _ours(ops, _repo(ops), task)
+    todo = _added(ops, session)
+    fields = {"todo_id": todo["id"], "repo": REPO, "number": NUMBER, "head_sha": HEAD}
+    done_body, done = _register(ops, session, "task.todo_done", task_todo=fields)
+    assert done["todo"]["todo"]["state"] == "done"
+    late_body, late = _register(ops, session, "task.todo_done", task_todo=fields)
+    assert late["todo"] == {"error": "params_invalid", "reason": "todo_state"}
+    digest = todo_ops.fingerprint("task.todo_done", todo_ops.TaskTodo(**fields))
+    assert _kept(ops, done_body["operation_id"]) == (digest, False)
+    assert _kept(ops, late_body["operation_id"]) == (digest, True)
+    again = ops.register(late_body).json()
+    assert (again["replayed"], again["todo"]) == (True, {"error": "params_invalid", "reason": "todo_state"})
+    assert ops.register(done_body).json()["todo"]["todo"]["state"] == "done"
+    assert _actions(ops, task) == ["task.todo_add", "task.todo_done"]
+
+
+def test_a_done_operation_answers_its_todo_after_it_was_opened_again(ops: Ops) -> None:
+    """`operations.replayed`: an operation whose work was done answers its to-do as it stands now, also when the to-do
+    was opened again since - never `409` for an unchanged request, and nothing is written."""
+    task, session = ops.session()
+    _ours(ops, _repo(ops), task)
+    todo = _added(ops, session)
+    fields = {"todo_id": todo["id"], "repo": REPO, "number": NUMBER, "head_sha": HEAD}
+    body, _answer = _register(ops, session, "task.todo_done", task_todo=fields)
+    with ops.hub.pool.connection() as connection:
+        store.reopen_todo(connection, UUID(ops.desk.org), UUID(task), UUID(todo["id"]), now=ops.hub.clock())
+    again = ops.register(body)
+    assert again.status_code == 200, again.text
+    assert (again.json()["todo"]["todo"]["state"], again.json()["todo"]["open_todos"]) == ("open", 1)
+    assert _actions(ops, task) == ["task.todo_add", "task.todo_done"]
+
+
+def test_a_refused_add_never_answers_a_persons_todo_of_its_id(ops: Ops) -> None:
+    """`operations._replayed_add`: a person's to-do already has the ID of a session's `task.todo_add` (the to-do's ID
+    is the operation's); the work is refused `todo_exists` and its audit row keeps that, so the identical registration
+    repeated answers that refusal again - never the person's to-do as the session's success."""
+    task, session = ops.session()
+    clash = new_id()
+    person = ops.scene.writer.browser.post(f"/v1/tasks/{task}/todos", json={"todo_id": clash})
+    assert person.status_code == 200, person.text
+    body = ops.request(session, "task.todo_add", operation=clash)
+    body["task_todo"] = {}
+    first = ops.register(body)
+    assert first.status_code == 200, first.text
+    refusal = {"error": "params_invalid", "reason": "todo_exists"}
+    assert (first.json()["state"], first.json()["todo"]) == ("accepted", refusal)
+    assert _kept(ops, clash)[1] is True
+    again = ops.register(body)
+    assert again.status_code == 200, again.text
+    assert (again.json()["replayed"], again.json()["todo"]) == (True, refusal)
+    assert _open(ops, task) == 1
+    assert _actions(ops, task) == ["task.todo_add"]
+
+
+def test_a_refused_add_answers_the_limit_while_it_holds(ops: Ops) -> None:
+    """`operations._replayed_add`: an add refused at the limit of open to-dos answers `open_todos_limit` again while
+    the task is at the limit, and `first_refused` once it is not; nothing is written."""
+    task, session = ops.session()
+    ops.desk.execute("UPDATE hub.task SET open_todos = 200 WHERE id = %s", task)
+    body, first = _register(ops, session, "task.todo_add", task_todo={})
+    limit = {"error": "limit_exceeded", "reason": "open_todos_limit"}
+    assert first["todo"] == limit
+    assert ops.register(body).json()["todo"] == limit
+    ops.desk.execute("UPDATE hub.task SET open_todos = 0 WHERE id = %s", task)
+    assert ops.register(body).json()["todo"] == {"error": "params_invalid", "reason": "first_refused"}
+    assert _actions(ops, task) == []
+
+
+def test_a_repetition_of_a_refused_work_answers_the_facts_as_they_stand(ops: Ops) -> None:
+    """`operations.replayed` of a work that was refused: a to-do that does not exist, or one of another task, is
+    `not_found` again; a to-do another actor - a person - did since answers `todo_state`."""
+    task, session = ops.session()
+    repo = _ours(ops, _repo(ops), task)
+    todo = _added(ops, session)
+    _other_task, other_session = ops.session()
+    foreign = _added(ops, other_session)
+    for missing in (new_id(), foreign["id"]):
+        named = {"todo_id": missing, "repo": REPO, "number": NUMBER, "head_sha": HEAD}
+        body, first = _register(ops, session, "task.todo_done", task_todo=named)
+        assert first["todo"] == {"error": "not_found"}
+        assert ops.register(body).json()["todo"] == {"error": "not_found"}
+    fields = {"todo_id": todo["id"], "repo": REPO, "number": NUMBER, "head_sha": OTHER_HEAD}
+    body, first = _register(ops, session, "task.todo_done", task_todo=fields)
+    assert first["todo"] == {"error": "params_invalid", "reason": "head"}
+    ops.desk.execute("UPDATE hub.core_pull SET head_sha = %s WHERE repo_id = %s", OTHER_HEAD, repo)
+    path = f"/v1/tasks/{task}/todos/{todo['id']}/done"
+    person = ops.scene.writer.browser.post(path, json={"repo": REPO, "number": NUMBER, "head_sha": OTHER_HEAD})
+    assert person.status_code == 200, person.text
+    assert ops.register(body).json()["todo"] == {"error": "params_invalid", "reason": "todo_state"}
+    assert _actions(ops, task) == ["task.todo_add", "task.todo_done"]
+
+
+@pytest.mark.parametrize(
+    ("changed", "refusal"),
+    [
+        ({"head_sha": OTHER_HEAD}, {"error": "params_invalid", "reason": "head"}),
+        ({"number": NUMBER + 1}, {"error": "not_found", "reason": "pull"}),
+    ],
+)
+def test_a_repetition_written_before_is_not_bound_to_another_completion_of_the_session(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, changed: Json, refusal: Json
+) -> None:
+    """`operations._bound` (a row written before `task_todo_refused`): the session's first registration named another
+    head or number and was refused; the session then did the to-do at its pull request's head. The repetition is not
+    bound to that completion: it answers the refusal of the facts again."""
+    task, session = ops.session()
+    _ours(ops, _repo(ops), task)
+    todo = _added(ops, session)
+    fields = {"todo_id": todo["id"], "repo": REPO, "number": NUMBER, "head_sha": HEAD, **changed}
+    body, first = _registered_before(ops, monkeypatch, session, fields)
+    assert first["todo"] == refusal
+    _done(ops, session, todo["id"])
+    assert ops.register(body).json()["todo"] == refusal
+    assert _actions(ops, task) == ["task.todo_add", "task.todo_done"]
+
+
+def test_a_repetition_written_before_answers_by_the_todos_facts(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`operations.replayed` on rows written before `task_todo_refused`: a work the session did answers its to-do
+    (`_bound`); a refused one whose facts hold now and whose to-do is open cannot tell its first outcome and stays
+    `409 id_conflict`."""
+    task, session = ops.session()
+    repo = _ours(ops, _repo(ops), task)
+    first, second = _added(ops, session), _added(ops, session)
+    fields = {"todo_id": first["id"], "repo": REPO, "number": NUMBER, "head_sha": HEAD}
+    did, _answer = _registered_before(ops, monkeypatch, session, fields)
+    assert ops.register(did).json()["todo"]["todo"]["state"] == "done"
+    wrong = {**fields, "todo_id": second["id"], "head_sha": OTHER_HEAD}
+    refused_body, refused = _registered_before(ops, monkeypatch, session, wrong)
+    assert refused["todo"] == {"error": "params_invalid", "reason": "head"}
+    ops.desk.execute("UPDATE hub.core_pull SET head_sha = %s WHERE repo_id = %s", OTHER_HEAD, repo)
+    again = ops.register(refused_body)
+    assert (again.status_code, again.json()["error"]) == (409, "id_conflict")
+    assert _open(ops, task) == 1
+
+
+def test_a_repetition_whose_field_does_not_fit_is_a_protocol_error(ops: Ops) -> None:
+    """`operations.replay_refusal`: a repetition with a clear field its type cannot have - an empty one for
+    `task.todo_done` among them - is `400 params_invalid` naming `/task_todo`, never a server error, and reads
+    nothing."""
+    task, session = ops.session()
+    _ours(ops, _repo(ops), task)
+    todo = _added(ops, session)
+    fields = {"todo_id": todo["id"], "repo": REPO, "number": NUMBER, "head_sha": HEAD}
+    body, _answer = _register(ops, session, "task.todo_done", task_todo=fields)
+    refusal = (400, {"error": "params_invalid", "detail": {"pointers": ["/task_todo"]}})
+    for wrong in ({}, {"todo_id": todo["id"]}, {**fields, "after": 1}):
+        body["task_todo"] = wrong
+        refused = ops.register(body)
+        assert (refused.status_code, refused.json()) == refusal, wrong
+    added, _added_answer = _register(ops, session, "task.todo_add", task_todo={})
+    added["task_todo"] = {"after": 1}
+    refused = ops.register(added)
+    assert (refused.status_code, refused.json()) == refusal
+    assert _actions(ops, task) == ["task.todo_add", "task.todo_done", "task.todo_add"]
+
+
+@pytest.mark.parametrize("op_type", ["task.todo_list", "task.todo_add"])
+def test_a_repetition_reads_no_todo_while_the_switch_is_off(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, op_type: str
+) -> None:
+    """`register._replayed_todo` is gated like the types (H3): a registration accepted while `task_todos` was on and
+    repeated after it went off answers without `todo` and reads no to-do."""
+    _task, session = ops.session()
+    body, first = _register(ops, session, op_type, task_todo={})
+    assert (first["state"], "todo" in first) == ("accepted", True)
+
+    def unread(*_args: Any, **_kwargs: Any) -> None:
+        raise AssertionError("a repetition read the to-do list while the switch was off")
+
+    monkeypatch.setattr(todo_ops, "replayed", unread)
+    state = ops.hub.app.state
+    original = state.hub
+    state.hub = replace(original, config=replace(original.config, features=feature_switches.without(TASK_TODOS)))
+    try:
+        again = ops.register(body)
+    finally:
+        state.hub = original
+    assert again.status_code == 200, again.text
+    assert again.json()["replayed"] is True
+    assert "todo" not in again.json()
+
+
+def test_a_persons_write_takes_the_audit_lock_before_the_tasks_row(ops: Ops) -> None:
+    """The lock order of every writer of `hub.task` (02-data-model.md, `hub.core_pull`): the global audit lock, then
+    the task's row. A registration holds the audit lock and then locks the task (`agent_hub.operations.register`); a
+    person's write that meets it waits for the audit lock and holds nothing of the task meanwhile (`todos.lock_audit`),
+    so the two never wait for each other in a circle. The race is deterministic: this test holds the audit lock as the
+    registration does, sees the person's add wait for a lock (`until_waiting`), takes the task's row at once (`NOWAIT`,
+    the registration's next step) and only then lets the add go on."""
+    task, _session = ops.session()
+    writer = ops.scene.writer
+    answers: list[Any] = []
+    path = f"/v1/tasks/{task}/todos"
+    add = threading.Thread(target=lambda: answers.append(writer.browser.post(path, json={"todo_id": new_id()})))
+    with ops.hub.pool.connection() as holder, holder.transaction():
+        holder.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+        add.start()
+        until_waiting(ops.hub.pool, what="the person's add")
+        held = holder.execute(f"SELECT id FROM hub.task WHERE id = %s {taskstate.ROW_LOCK} NOWAIT", (task,)).fetchone()
+        assert held is not None
+    add.join(LIMIT)
+    assert not add.is_alive()
+    (answer,) = answers
+    assert answer.status_code == 200, answer.text
+    assert _open(ops, task) == 1
