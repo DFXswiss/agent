@@ -57,13 +57,14 @@ url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
 api="repos/$GITHUB_REPOSITORY"
 jobs="$api/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs"
 now=$(date -u +%s)
-# the earliest start of the attempt's jobs that ran, this job (by its runner) and the IDs of all its jobs
-read -r start job ids < <(gh api "$jobs" \
+# the earliest start of the attempt's jobs that ran and the IDs of all its jobs; this job's ID is `OWN_JOB`
+# (`job.check_run_id`, the ID the jobs API lists for this job)
+read -r start ids < <(gh api "$jobs" \
   --jq '([.jobs[] | select(.conclusion != "skipped") | .started_at // empty | fromdate] | min // "none") as $s
-    | ([.jobs[] | select(.runner_name == $ENV.RUNNER_NAME) | .id][0] // "none") as $j
-    | "\($s) \($j) \([.jobs[].id | tostring] | join(" "))"' \
+    | "\($s) \([.jobs[].id | tostring] | join(" "))"' \
   2> /dev/null || true) || true
 if ! [[ "$start" =~ ^[0-9]+$ ]] || [ "$start" -gt "$now" ]; then start=""; fi
+job="${OWN_JOB:-}"
 if ! [[ "$job" =~ ^[0-9]+$ ]]; then job=""; fi
 case "$RESULT" in
   pending)
@@ -134,13 +135,13 @@ job `check`, which starts after the parts (ADR-1998, amendment of 2026-12-24 on 
 workflow, rounded, at least 1 (the workflow's file from `GITHUB_WORKFLOW_REF` up to its first `@`, so a branch name with
 `@` keeps it); `success` reads `passed in M:SS`; without a read start both say only `running` or `passed`, never a time
 they could not read. `failure` names the part `FAILED_PART` the job `check` wrote, fixed words (`failed: web checks`),
-else the first failed step of this job (`failed: <step>`, the attempt's job whose runner is this one), never a step of
-another job; `cancelled` reads `cancelled by a newer commit` when the tip of the branch (`BRANCH`, the run's
-`github.ref_name`) is no longer the head, `cancelled by the time limit` when GitHub's annotation of any job of the
-attempt says it exceeded its maximum execution time, else `cancelled`; it reads no limit of its own, so a change of
-`timeout-minutes` needs no change here. Every read is `|| true`: a read that fails leaves the shorter text, never a
-failed step. The description is cut to the 140 characters GitHub keeps; the post, its three tries and the end are those
-of `STATUS_RUN`. The context names stay."""
+else the first failed step of this job (`failed: <step>`, the attempt's job whose ID is `OWN_JOB`, GitHub's
+`job.check_run_id` of this job, not a match by runner or name), never a step of another job; `cancelled` reads
+`cancelled by a newer commit` when the tip of the branch (`BRANCH`, the run's `github.ref_name`) is no longer the head,
+`cancelled by the time limit` when GitHub's annotation of any job of the attempt says it exceeded its maximum execution
+time, else `cancelled`; it reads no limit of its own, so a change of `timeout-minutes` needs no change here. Every read
+is `|| true`: a read that fails leaves the shorter text, never a failed step. The description is cut to the 140
+characters GitHub keeps; the post, its three tries and the end are those of `STATUS_RUN`. The context names stay."""
 
 LIGHT_PERMISSIONS = {"actions": "read", "checks": "read", "contents": "read", "statuses": "write"}
 """The job permissions of a light job that posts a status: `actions: read` for the reads of its own run's jobs and of
@@ -339,6 +340,7 @@ commit or its time limit), so the description says why, else the job's own resul
 def _light(kind: str, name: str, job_name: str) -> dict[str, Any]:
     step = status_step(kind, LIGHT_CONTEXTS[(name, job_name)], head_input=True)
     step["env"]["BRANCH"] = "${{ github.ref_name }}"
+    step["env"]["OWN_JOB"] = "${{ job.check_run_id }}"
     step["run"] = LIGHT_RUN
     return step
 

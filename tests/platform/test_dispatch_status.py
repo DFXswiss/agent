@@ -415,7 +415,7 @@ if [ -n "$FAKE_READ_FAIL" ]; then exit 1; fi
 case "$2" in
   */jobs)
     case "$4" in
-      *started_at*) echo "$FAKE_START ${FAKE_JOB:-77} ${FAKE_IDS-77}" ;;
+      *started_at*) echo "$FAKE_START ${FAKE_IDS-77}" ;;
       *) if [ "$JOB_ID" = 77 ]; then echo "$FAKE_PART"; fi ;;
     esac ;;
   */check-runs/*/annotations)
@@ -427,8 +427,9 @@ case "$2" in
 esac
 """
 """The reads answer with the value the step's `--jq` filter would give: the earliest start of the attempt's jobs
-(epoch seconds, or `none`), this job's ID (`FAKE_JOB`) and the IDs of all its jobs (`FAKE_IDS`), the first failed step
-of the job whose ID the step hands over in `JOB_ID` (none for another job), the count of a job's time limit annotations
+(epoch seconds, or `none`) and the IDs of all its jobs (`FAKE_IDS`), the first failed step of the job whose ID the step
+hands over in `JOB_ID` (none for another job; the step takes this job's own ID from `OWN_JOB`, 77 unless a test says
+otherwise), the count of a job's time limit annotations
 (`FAKE_LIMIT` for the job `FAKE_LIMIT_JOB`, 0 for every other), the usual minutes and the branch's tip; the jq filters
 themselves run on GitHub's runner, shown on #2526."""
 
@@ -455,6 +456,7 @@ def run_light(tmp_path: Path, env: dict[str, str]) -> tuple[int, list[str], str]
         "HEAD_INPUT": HEAD,
         "FAKE_TIP": HEAD,
         "FAKE_START": _ago(0),
+        "OWN_JOB": "77",
     } | env
     if "AGO" in full:
         full["FAKE_START"] = _ago(int(full.pop("AGO")))
@@ -529,12 +531,32 @@ def test_a_branch_name_with_an_at_sign_keeps_the_usual_duration(tmp_path: Path) 
     assert "read repos/DFXswiss/agent/actions/workflows/platform-static.yml/runs?" in "\n".join(calls)
 
 
-def test_a_failed_step_is_named_only_from_the_own_job(tmp_path: Path) -> None:
-    """The step hands its own job's ID to the filter; the fake has a failed step only in job 77, and this job is 78."""
+@pytest.mark.parametrize("own", ["78", "", "none", "77x", "$(touch y)"])
+def test_a_failed_step_is_named_only_from_the_own_job(tmp_path: Path, own: str) -> None:
+    """The step hands its own job's ID to the filter; the fake has a failed step only in job 77, and this job is
+    another one, or its ID is no number: then no step is named and nothing is run."""
     assert "select((.id | tostring) == $ENV.JOB_ID)" in ds.LIGHT_RUN
-    code, calls, _output = run_light(tmp_path, {"RESULT": "failure", "FAKE_PART": "Lint", "FAKE_JOB": "78"})
+    code, calls, _output = run_light(tmp_path, {"RESULT": "failure", "FAKE_PART": "Lint", "OWN_JOB": own})
     assert code == 0
     assert "-f description=failed -f target_url=" in _posted(calls)[0]
+    assert not (tmp_path / "y").exists()
+
+
+def test_the_own_job_is_the_job_context_s_check_run_id_not_a_runner_match() -> None:
+    """Review 2 of #2602: a match by `runner_name` named the job by a value two jobs of an attempt could share in
+    principle; the job context's `check_run_id` is this job's own ID in the jobs API (ADR-2111, amendment of
+    2026-12-24), so the script reads no runner or job name at all."""
+    assert ds.light_final("platform-static.yml", "static")["env"]["OWN_JOB"] == "${{ job.check_run_id }}"
+    assert 'job="${OWN_JOB:-}"\n' in ds.LIGHT_RUN
+    for word in ("runner_name", "RUNNER_NAME", ".name =="):
+        assert word not in ds.LIGHT_RUN, word
+
+
+def test_the_own_job_names_the_failed_step_of_exactly_that_job(tmp_path: Path) -> None:
+    """With `OWN_JOB` 77, the job of the fake that has the failed step, the description names it."""
+    code, calls, _output = run_light(tmp_path, {"RESULT": "failure", "FAKE_PART": "Lint"})
+    assert code == 0
+    assert "-f description=failed: Lint -f target_url=" in _posted(calls)[0]
 
 
 @pytest.mark.parametrize(("result", "word"), [("pending", "running"), ("success", "passed")])

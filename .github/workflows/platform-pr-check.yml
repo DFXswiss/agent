@@ -159,6 +159,7 @@ jobs:
           HEAD_INPUT: ${{ inputs.head }}
           COMMIT: ${{ github.sha }}
           BRANCH: ${{ github.ref_name }}
+          OWN_JOB: ${{ job.check_run_id }}
         run: |
           # ADR-2111: values come through env or a read of the run; a failed read only shortens the text
           sha="$COMMIT"
@@ -167,13 +168,14 @@ jobs:
           api="repos/$GITHUB_REPOSITORY"
           jobs="$api/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs"
           now=$(date -u +%s)
-          # the earliest start of the attempt's jobs that ran, this job (by its runner) and the IDs of all its jobs
-          read -r start job ids < <(gh api "$jobs" \
+          # the earliest start of the attempt's jobs that ran and the IDs of all its jobs; this job's ID is `OWN_JOB`
+          # (`job.check_run_id`, the ID the jobs API lists for this job)
+          read -r start ids < <(gh api "$jobs" \
             --jq '([.jobs[] | select(.conclusion != "skipped") | .started_at // empty | fromdate] | min // "none") as $s
-              | ([.jobs[] | select(.runner_name == $ENV.RUNNER_NAME) | .id][0] // "none") as $j
-              | "\($s) \($j) \([.jobs[].id | tostring] | join(" "))"' \
+              | "\($s) \([.jobs[].id | tostring] | join(" "))"' \
             2> /dev/null || true) || true
           if ! [[ "$start" =~ ^[0-9]+$ ]] || [ "$start" -gt "$now" ]; then start=""; fi
+          job="${OWN_JOB:-}"
           if ! [[ "$job" =~ ^[0-9]+$ ]]; then job=""; fi
           case "$RESULT" in
             pending)
@@ -458,10 +460,10 @@ jobs:
   # The release build checks of the web client (Makefile `platform-web-check`, web/scripts/build-check.mjs). A dispatch
   # skips them only when the branch changes neither the web client nor a file its build reads. A run of the merge
   # queue of develop (merge_group, ADR-1458) always runs them on the merge result, and a dispatch on develop or main
-  # always runs them (on develop the comparison would compare the tip with itself). A push skips them (ADR-1998): develop
-  # gets the same `npm ci` and `npm run build:check` in the job `web` of platform-web.yml, of which both releases
-  # require a fresh pass (ADR-2559), and every release build runs build-check.mjs itself and refuses a failing build
-  # (web/scripts/build.mjs).
+  # always runs them (on develop the comparison would compare the tip with itself). A push skips them (ADR-1998):
+  # develop gets the same `npm ci` and `npm run build:check` in the job `web` of platform-web.yml, of which both
+  # releases require a fresh pass (ADR-2559), and every release build runs build-check.mjs itself and refuses a failing
+  # build (web/scripts/build.mjs).
   build:
     name: release build
     # the condition of the light jobs (the job `platform`); the second step decides whether the run needs this part
@@ -577,10 +579,6 @@ jobs:
           }
           web_build() {
             paths=(web src/agent_platform/guide.md Makefile .github/workflows/platform-pr-check.yml)
-            if [ "$EVENT" = push ]; then
-              echo "a push runs no release build check (ADR-1998): an ordered run of the heavy suites runs it on develop"
-              exit 0
-            fi
             if unchanged "${paths[@]}"; then
               echo "the branch changes nothing the release build reads: no release build check needed"
               exit 0
@@ -691,7 +689,9 @@ jobs:
           # Every part runs on every run of the light check: a part whose work this run does not need (a push, a
           # dispatch on staging) decides so itself and ends green within seconds, since the release gate judges every
           # job of the run and a skipped job is no `success`. So every part has to pass here; a skipped part, or one
-          # without a result, counts as missing.
+          # without a result, counts as missing. A step cannot end `cancelled`: a cancelled part (a newer commit, its
+          # time limit) ends this job red like a failed one, and the verdict says that it was cancelled, as the commit
+          # status of the last step does (ADR-2111, amendment of 2026-12-24).
           failed=""
           verdict() {
             local title="$1" result="$2"
@@ -701,7 +701,11 @@ jobs:
             esac
             echo "${title}: ${result}"
             if [ "$result" = success ]; then return 0; fi
-            echo "::error title=${title}::${result}, but this run needs it green"
+            if [ "$result" = cancelled ]; then
+              echo "::error title=${title}::cancelled by a newer commit or its time limit; the run did not finish, so it is not green (its status reads cancelled)"
+            else
+              echo "::error title=${title}::${result}, but this run needs it green"
+            fi
             if [ -z "$failed" ]; then failed="$title"; fi
           }
           verdict "platform tests" "$PLATFORM"
@@ -722,6 +726,7 @@ jobs:
           HEAD_INPUT: ${{ inputs.head }}
           COMMIT: ${{ github.sha }}
           BRANCH: ${{ github.ref_name }}
+          OWN_JOB: ${{ job.check_run_id }}
         run: |
           # ADR-2111: values come through env or a read of the run; a failed read only shortens the text
           sha="$COMMIT"
@@ -730,13 +735,14 @@ jobs:
           api="repos/$GITHUB_REPOSITORY"
           jobs="$api/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs"
           now=$(date -u +%s)
-          # the earliest start of the attempt's jobs that ran, this job (by its runner) and the IDs of all its jobs
-          read -r start job ids < <(gh api "$jobs" \
+          # the earliest start of the attempt's jobs that ran and the IDs of all its jobs; this job's ID is `OWN_JOB`
+          # (`job.check_run_id`, the ID the jobs API lists for this job)
+          read -r start ids < <(gh api "$jobs" \
             --jq '([.jobs[] | select(.conclusion != "skipped") | .started_at // empty | fromdate] | min // "none") as $s
-              | ([.jobs[] | select(.runner_name == $ENV.RUNNER_NAME) | .id][0] // "none") as $j
-              | "\($s) \($j) \([.jobs[].id | tostring] | join(" "))"' \
+              | "\($s) \([.jobs[].id | tostring] | join(" "))"' \
             2> /dev/null || true) || true
           if ! [[ "$start" =~ ^[0-9]+$ ]] || [ "$start" -gt "$now" ]; then start=""; fi
+          job="${OWN_JOB:-}"
           if ! [[ "$job" =~ ^[0-9]+$ ]]; then job=""; fi
           case "$RESULT" in
             pending)

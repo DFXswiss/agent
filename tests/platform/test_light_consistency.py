@@ -637,6 +637,38 @@ def test_the_job_check_is_green_only_when_every_part_is_green(
         assert "web checks: missing\n" in done.stdout
 
 
+CANCELLED_ERROR = (
+    "cancelled by a newer commit or its time limit; the run did not finish, so it is not green (its status reads "
+    "cancelled)"
+)
+"""What the verdict says of a cancelled part: a step cannot end `cancelled`, so the job ends red, and the annotation
+says what the commit status says (ADR-2111, amendment of 2026-12-24)."""
+
+
+@pytest.mark.parametrize(
+    ("results", "errors"),
+    [
+        (("success", "cancelled", "success"), [f"::error title=web checks::{CANCELLED_ERROR}"]),
+        (
+            ("cancelled", "success", "failure"),
+            [
+                f"::error title=platform tests::{CANCELLED_ERROR}",
+                "::error title=release build::failure, but this run needs it green",
+            ],
+        ),
+    ],
+)
+def test_a_cancelled_part_is_named_cancelled_and_keeps_the_check_red(
+    tmp_path: Path, results: tuple[str, str, str], errors: list[str]
+) -> None:
+    """A cancelled part is no failed part: the verdict names it cancelled, the step still fails (the check run is never
+    green without its parts), and the part goes to `FAILED_PART` like a failed one."""
+    done, written = run_verdict(tmp_path, results)
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert errors_of(done.stdout) == errors
+    assert written == f"FAILED_PART={errors[0].split('::')[1].removeprefix('error title=')}\n"
+
+
 @pytest.mark.parametrize(
     ("old", "new", "results"),
     [

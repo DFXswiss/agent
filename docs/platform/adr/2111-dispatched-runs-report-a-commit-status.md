@@ -164,6 +164,10 @@ This amendment changes decision 1 and the amendment of 2026-12-24 above for that
    The parts `web` and `build` post nothing and hold only `contents: read`; the two jobs that post keep `actions: read`, `checks: read`, `contents: read` and `statuses: write`.
    Every job of the workflow starts with the head check of ADR-902.
 3. The result of the last step is `cancelled` when a part was cancelled, by a newer commit or by its time limit, and else the job's own result.
+   The check run of the job `check` cannot say the same: a step ends `success` or `failure`, never `cancelled`, and the job `check` must not be green without its parts, so its verdict fails and the check run concludes `failure`.
+   Its annotation names the part as cancelled by a newer commit or its time limit and says that the commit status reads `cancelled`, so the two never contradict each other in words.
+   Cancelling the run from inside instead would need `actions: write` for every dispatched run and would end the other parts as well, so the difference stays.
 4. The script of both light workflows (`LIGHT_RUN`) reads its times from the earliest start of the attempt's jobs that ran, since the job `check` starts after the parts; without a start read, `running` and `passed` stand alone, never with a time.
-5. `failed: <part>` names the part the job `check` found red (`FAILED_PART`, the fixed name of the part's job, written to `GITHUB_ENV`), else the first failed step of the attempt.
+5. `failed: <part>` names the part the job `check` found red (`FAILED_PART`, the fixed name of the part's job, written to `GITHUB_ENV`), else the first failed step of the job that posts.
+   The script knows that job by its own ID, GitHub's `job.check_run_id` in the step's `env` (`OWN_JOB`), which is the ID the jobs API lists for it; it matches no runner name and no job name.
 6. `cancelled by the time limit` reads the annotations of every job of the attempt, so the limit of a part counts as well as the limit of the job that posts.

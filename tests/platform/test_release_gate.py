@@ -60,7 +60,10 @@ RECORD_CONTEXTS = {
 }
 SUITE_CONTEXTS = {workflow: f"{CONTEXT} / {name}" for workflow, name in LIGHT.items()}
 ALL_CONTEXTS = {CONTEXT, HEAVY_CONTEXT, *SUITE_CONTEXTS.values(), *RECORD_CONTEXTS.values()}
-JOBS = {"platform-static.yml": ["static"], "platform-pr-check.yml": ["platform tests", "web checks", "release build", "check"]}
+JOBS = {
+    "platform-static.yml": ["static"],
+    "platform-pr-check.yml": ["platform tests", "web checks", "release build", "check"],
+}
 """The jobs a green run of each workflow has (names as the jobs API gives them)."""
 NOT_STARTED_TEXT = "not started - start the workflow by hand on staging"
 

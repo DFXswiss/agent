@@ -7155,15 +7155,12 @@ def test_the_required_light_check_runs_the_release_build_checks_of_the_web_clien
     # the part has its runner to itself, so nothing steps back with `nice` any more
     assert build.rstrip().endswith("\nmake platform-web-check")
     assert "nice" not in step["run"]
-    # A push skips it (ADR-1998); the job `web` of platform-web.yml runs the same check in an ordered run of the heavy
-    # suites (ADR-2559), and every other event reaches the comparison below.
+    # A push never reaches this step: the part's deciding step skips it (`NEED_CONDITION`), and the job `web` of
+    # platform-web.yml runs the same check in an ordered run of the heavy suites (ADR-2559). So the part keeps no branch
+    # for a push, and every run that reaches it goes to the comparison.
     lines = build.split("\n")
-    assert lines[5:9] == ['if unchanged "${paths[@]}"; then', f'  echo "{BUILD_EQUAL.rstrip()}"', "  exit 0", "fi"]
-    assert lines[1:4] == [
-        'if [ "$EVENT" = push ]; then',
-        '  echo "a push runs no release build check (ADR-1998): an ordered run of the heavy suites runs it on develop"',
-        "  exit 0",
-    ]
+    assert lines[1:5] == ['if unchanged "${paths[@]}"; then', f'  echo "{BUILD_EQUAL.rstrip()}"', "  exit 0", "fi"]
+    assert "push" not in build
     for path in WEB_CHECK_PATHS:
         assert path in lines[0]
     # the step runs the launcher check and then the release build part, each in a group of its own
@@ -7750,10 +7747,8 @@ def run_web_check(
         ({"event": DISPATCH, "changed": "docs/a.md", "ref": "refs/heads/main"}, True),
         # bash compares with case, as the first step does: `Develop` is compared like any feature branch
         ({"event": DISPATCH, "changed": "docs/a.md", "ref": "refs/heads/Develop"}, False),
-        # a push run of develop, staging or main skips them (ADR-1998): the job `web` of platform-web.yml runs them on
-        # develop (ADR-2559), and every release build runs build-check.mjs itself
-        ({"event": "push", "changed": "web/src/a.ts", "ref": "refs/heads/develop"}, False),
-        ({"event": "push", "changed": "web/src/a.ts", "ref": "refs/heads/staging"}, False),
+        # a push run of develop, staging or main never reaches this step: the deciding step of the part skips it
+        # (ADR-1998; `test_both_parts_decide_alike_and_every_later_step_follows_the_decision`), so it has no case here
         # every run of the merge queue of develop runs them on the merge result (ADR-1458): it is no dispatch, so it
         # never compares and never skips
         (

@@ -137,6 +137,7 @@ jobs:
           HEAD_INPUT: ${{ inputs.head }}
           COMMIT: ${{ github.sha }}
           BRANCH: ${{ github.ref_name }}
+          OWN_JOB: ${{ job.check_run_id }}
         run: |
           # ADR-2111: values come through env or a read of the run; a failed read only shortens the text
           sha="$COMMIT"
@@ -145,13 +146,14 @@ jobs:
           api="repos/$GITHUB_REPOSITORY"
           jobs="$api/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs"
           now=$(date -u +%s)
-          # the earliest start of the attempt's jobs that ran, this job (by its runner) and the IDs of all its jobs
-          read -r start job ids < <(gh api "$jobs" \
+          # the earliest start of the attempt's jobs that ran and the IDs of all its jobs; this job's ID is `OWN_JOB`
+          # (`job.check_run_id`, the ID the jobs API lists for this job)
+          read -r start ids < <(gh api "$jobs" \
             --jq '([.jobs[] | select(.conclusion != "skipped") | .started_at // empty | fromdate] | min // "none") as $s
-              | ([.jobs[] | select(.runner_name == $ENV.RUNNER_NAME) | .id][0] // "none") as $j
-              | "\($s) \($j) \([.jobs[].id | tostring] | join(" "))"' \
+              | "\($s) \([.jobs[].id | tostring] | join(" "))"' \
             2> /dev/null || true) || true
           if ! [[ "$start" =~ ^[0-9]+$ ]] || [ "$start" -gt "$now" ]; then start=""; fi
+          job="${OWN_JOB:-}"
           if ! [[ "$job" =~ ^[0-9]+$ ]]; then job=""; fi
           case "$RESULT" in
             pending)
@@ -236,6 +238,7 @@ jobs:
           HEAD_INPUT: ${{ inputs.head }}
           COMMIT: ${{ github.sha }}
           BRANCH: ${{ github.ref_name }}
+          OWN_JOB: ${{ job.check_run_id }}
         run: |
           # ADR-2111: values come through env or a read of the run; a failed read only shortens the text
           sha="$COMMIT"
@@ -244,13 +247,14 @@ jobs:
           api="repos/$GITHUB_REPOSITORY"
           jobs="$api/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs"
           now=$(date -u +%s)
-          # the earliest start of the attempt's jobs that ran, this job (by its runner) and the IDs of all its jobs
-          read -r start job ids < <(gh api "$jobs" \
+          # the earliest start of the attempt's jobs that ran and the IDs of all its jobs; this job's ID is `OWN_JOB`
+          # (`job.check_run_id`, the ID the jobs API lists for this job)
+          read -r start ids < <(gh api "$jobs" \
             --jq '([.jobs[] | select(.conclusion != "skipped") | .started_at // empty | fromdate] | min // "none") as $s
-              | ([.jobs[] | select(.runner_name == $ENV.RUNNER_NAME) | .id][0] // "none") as $j
-              | "\($s) \($j) \([.jobs[].id | tostring] | join(" "))"' \
+              | "\($s) \([.jobs[].id | tostring] | join(" "))"' \
             2> /dev/null || true) || true
           if ! [[ "$start" =~ ^[0-9]+$ ]] || [ "$start" -gt "$now" ]; then start=""; fi
+          job="${OWN_JOB:-}"
           if ! [[ "$job" =~ ^[0-9]+$ ]]; then job=""; fi
           case "$RESULT" in
             pending)
