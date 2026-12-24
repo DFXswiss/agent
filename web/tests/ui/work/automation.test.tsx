@@ -787,6 +787,81 @@ describe('the full lists of the rules', () => {
   });
 });
 
+describe('a rule archived between the two reads of a full list', () => {
+  /** A hub whose `n`-th answer of the live and of the archived rules (from 0) is `answer(archived, n)`. */
+  function interleaved(t: World, answer: (archived: boolean, n: number) => Record<string, unknown>) {
+    const asked = { live: 0, archived: 0 };
+    t.client.on(`GET /v1/orgs/${t.org}/rules`, (_body, target) => {
+      const archived = new URL(target, 'https://hub').searchParams.get('archived') === 'true';
+      const n = archived ? asked.archived++ : asked.live++;
+      return { next_before: null, ...answer(archived, n) };
+    });
+    t.client.on(`GET /v1/orgs/${t.org}/rules/${RULE}`, () => ({ rule: rule(t, RULE) }));
+    return asked;
+  }
+  const shown = () => screen.getAllByTestId('automation.org.all.item').map((item) => item.getAttribute('data-rule'));
+  const loaded = () =>
+    waitFor(() => expect(screen.getByTestId('automation.org.all.page.read')).toHaveAttribute('data-read', 'true'));
+
+  it('shows a rule both answers name once, as the archived one', async () => {
+    const t = await world();
+    const gone = id(7);
+    // the live rules were read before the rule was archived, the archived ones after: both name it (a hub of before the
+    // figures, so nothing tells the reads apart)
+    interleaved(t, (archived) =>
+      archived
+        ? { rules: [rule(t, gone, { state: 'archived', archived_at: AT })] }
+        : { rules: [rule(t, id(1)), rule(t, gone)] },
+    );
+    mount(t, `${org(t)}/all`);
+    await loaded();
+    expect(shown()).toEqual([id(1), gone]);
+    const row = screen.getAllByTestId('automation.org.all.item')[1]!;
+    expect(within(row).getByTestId('automation.rule.facts')).toHaveTextContent('Archived');
+  });
+
+  it('reads both again once when their figures differ, so a rule neither answer named is shown', async () => {
+    const t = await world();
+    const gone = id(7);
+    const before = { enabled: 2, disabled: 0, archived: 0, live: 2 };
+    const after = { enabled: 1, disabled: 0, archived: 1, live: 1 };
+    // the archived rules were read before the rule was archived, the live ones after: neither names it, and their
+    // figures differ; the second reads agree
+    const asked = interleaved(t, (archived, n) =>
+      n > 0
+        ? archived
+          ? { rules: [rule(t, gone, { state: 'archived', archived_at: AT })], figures: after }
+          : { rules: [rule(t, id(1))], figures: after }
+        : archived
+          ? { rules: [], figures: before }
+          : { rules: [rule(t, id(1))], figures: after },
+    );
+    mount(t, `${org(t)}/all`);
+    await waitFor(() => expect(shown()).toEqual([id(1), gone]));
+    await loaded();
+    expect(asked).toEqual({ live: 2, archived: 2 });
+  });
+
+  it('reads again at most once, however often the figures differ, and never shows a rule twice', async () => {
+    const t = await world();
+    const gone = id(7);
+    const asked = interleaved(t, (archived, n) =>
+      archived
+        ? {
+            rules: [rule(t, gone, { state: 'archived', archived_at: AT })],
+            figures: { enabled: 1, disabled: 0, archived: 1 + n, live: 1 },
+          }
+        : { rules: [rule(t, id(1)), rule(t, gone)], figures: { enabled: 2, disabled: 0, archived: 0, live: 2 } },
+    );
+    mount(t, `${org(t)}/all`);
+    await loaded();
+    await waitFor(() => expect(asked).toEqual({ live: 2, archived: 2 }));
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(asked).toEqual({ live: 2, archived: 2 });
+    expect(shown()).toEqual([id(1), gone]);
+  });
+});
+
 describe('the automation of a topic', () => {
   it('shows the rules of the topic and of the organization, and saves a new rule for the topic', async () => {
     const t = await world();
