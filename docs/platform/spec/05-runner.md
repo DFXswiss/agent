@@ -3562,7 +3562,7 @@ Otherwise the runner provisions the direct form:
   A failed delivery of the holder the row names, or while it is empty, keeps the session and the next renewal tries
   again; a failed delivery of another holder and one while the holder is not known are withdrawn
   (`model.gateways._undelivered`).
-  The same holder decides, without a stamp, which owner's record the gateway holds (`model.gateways.installed_owner`):
+  The same holder decides, without a stamp, which owner's record the gateway holds (`model.gateways.Holding.owner`):
   a renewal without an order keeps another owner's record or an unknown one (`KEEP`), an own order opens the own
   record as a start does and is refused when it does not open, and a purge withdraws the session from the owner its
   row names - an unknown holder from a purge of its owner or of its organization.
@@ -3582,7 +3582,7 @@ Otherwise the runner provisions the direct form:
   confirmed and its holder kept, and dropped on every other exit; without a proposed stamp nothing is sent and the start
   fails `model_access_unavailable` (`sessions.start.Starter._provision`).
   The proposal lives only for its attempt (`model.access.attempt`): from the resolution through the delivery, every exit of a start, a set-up-again start or a resume - a failure before the guest session exists, a retry, a cancellation - leaves no proposal (Review 2 of #2349, finding 4).
-  A binding to an entry of the organization's pool proves no delivery (an order writes it before its delivery): without an order the renewal renews the entry the gateway holds - the confirmed stamp's or the one the row keeps - and never delivers the bound entry on a guess (`model.gateways._installed_entry`).
+  A binding to an entry of the organization's pool proves no delivery (an order writes it before its delivery): without an order the renewal renews the entry the gateway holds - the confirmed stamp's or the one the row keeps - and never delivers the bound entry on a guess (`model.gateways.Holding.entry`).
   The record of a shared entry a session's row keeps as its holder is opened by the pool's refresh whatever the binding says (`model.operator.refresh_shared`), so its sealed use is checked for the session's organization also after its binding was replaced or dropped (Review 2 of #2349, finding 2).
   A bound session without an order whose holder is not known is withdrawn: an ended release (`ENDED`) or a revoked approval of the bound entry withdraws it for that cause, and otherwise it is withdrawn as `holder_unknown`, because the guest may still hold an entry an earlier binding named, which no check reaches (Review 2 of #2349, finding 3).
   A subagent whose order waits tests the entry its gateway holds (the installed one, never the binding) for an ended release, and one whose holder is not known on a device with a pool is withdrawn as `holder_unknown` (`model.gateways._waiting`).
@@ -3595,6 +3595,9 @@ Otherwise the runner provisions the direct form:
   An expired token is never published into the pool, a record whose check fails leaves the pool the moment its check ends, and two refreshes of the shared subscriptions never overlap (`model.operator.Pool.refreshing`, Review 2 of #2371 at 2fa4fcf3, finding 3).
   A renewal of the owner's own record reuses the stamp the gateway holds only for the same access kind, so an order for the own subscription never keeps the API key of the same version live, nor the reverse (`model.gateways.owner_target`, finding 1).
   A desired state without a list of shared subscriptions (absent, not empty) is no evidence of an ended release: a session that holds or may hold an entry of the pool keeps it without an order, also on a daemon that cannot make a pool, and never gets the owner's own record in its place (`model.gateways._subscription_target`, `model.gateways._not_served`, finding 2).
+  What the gateway of a session holds - its holder, its access kind, or that either is not known - is answered in one place (`model.gateways.holding`): the confirmed stamp, else the holder and kind the session's row keeps.
+  The target selection, the renewal by the held kind, the reuse of the owner's stamp, the order's checks, a purge and a reprovisioning read only that answer (owner order on #2371 after Review 2 at 2fa4fcf3).
+  A holder that may hold an entry of the pool while the evidence to decide on is missing (no pool can be made, no list of shared subscriptions) is kept without an order: neither replaced by the owner's record nor withdrawn (`pool_unknown_kept`).
   A purge decides on the installed holder alone, so a matching or unknown holder is withdrawn despite a binding.
   A withdrawal or a purge that waited for the session's lock reads the session's row again under it
   (`model.gateways._current`): its credential and its stop reach the VM a resume moved the session to meanwhile.

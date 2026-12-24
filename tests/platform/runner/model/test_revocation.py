@@ -537,7 +537,7 @@ def test_a_renewal_on_this_device_reaches_the_bound_sessions_first(store_dsn: st
         pool.uses[SHARED] = Use(owner=ALICE, pool=False, orgs=frozenset({desired().org_id}), version=1)
         pool.released = {SHARED: frozenset({desired().org_id})}  # the hub releases it for the organization
         await operator.bind(found.context, pool, sid, SHARED)
-        # the gateway holds that entry (a binding alone proves no delivery, `gateways._installed_entry`): as after a
+        # the gateway holds that entry (a binding alone proves no delivery, `gateways.Holding.entry`): as after a
         # restart of the daemon whose last confirmed delivery was the entry
         access.provisions(found.context).stamps.pop(sid, None)
         await access.keep_held(found.kit.session_env, sid, "entry:" + SHARED, "subscription")

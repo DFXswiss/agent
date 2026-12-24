@@ -697,9 +697,9 @@ def test_a_waiting_subagent_without_a_daemon_context_keeps_what_it_holds() -> No
 def test_a_renewal_without_an_order_or_a_daemon_context_follows_the_stored_kind(
     monkeypatch: pytest.MonkeyPatch, kind: str
 ) -> None:
-    """`gateways._installed_kind` without a daemon context: no stamp and no row can be read, so the stored kind
-    decides (`_held_session` keeps the session as it is), and `target` without an order renews the session itself
-    through its owner's path (`owner_target`), for an API key and for a subscription alike."""
+    """`gateways.holding` without a daemon context: no stamp and no row can be read, so the session's owner on the
+    stored kind is the answer (`_held_session` keeps the session as it is), and `target` without an order renews the
+    session itself through its owner's path (`owner_target`), for an API key and for a subscription alike."""
     session = SimpleNamespace(id=SID, org_id=ORG, owner_id=ALICE, model_access=kind, depth=1, vm_id=None)
     env = SimpleNamespace(context=None, desired=None, log=lambda _text: None)
     owner = (access.Stamp(kind, ALICE), None)
@@ -709,8 +709,44 @@ def test_a_renewal_without_an_order_or_a_daemon_context_follows_the_stored_kind(
         return owner
 
     monkeypatch.setattr(gateways, "owner_target", owner_target)
-    assert asyncio.run(gateways._installed_kind(cast(Any, env), cast(Any, session))) == kind
+    held = asyncio.run(gateways.holding(cast(Any, env), cast(Any, session)))
+    assert held == gateways.Holding("owner:" + ALICE, kind)
+    assert held.owner(cast(Any, session)) == ALICE
     assert asyncio.run(gateways.target(cast(Any, env), cast(Any, session), (None, None))) == owner
+
+
+@pytest.mark.parametrize("kept", ["unknown", "entry", "own_key", "own_unknown_kind", "stamp"])
+def test_what_the_gateway_holds_is_answered_in_one_place(store_dsn: str, kept: str) -> None:
+    """`gateways.holding`, the one answer of what the gateway of a session holds (owner order on #2371 after Review 2
+    at 2fa4fcf3): through the real store after a restart of the daemon, the holder and access kind the session's row
+    keeps - not known (`unknown`), an entry of the pool (`entry`, on a subscription), the owner's own API key
+    (`own_key`), an owner holder whose kind is not known (`own_unknown_kind`) -, and a stamp the guest confirmed in this
+    daemon over the row (`stamp`). Its `entry` and `owner` are what every comparison, renewal and target reads."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        name = "sub-01930005-0000-7000-8000-0000000000a1"
+        holder = {"entry": "entry:" + name, "own_key": "owner:" + ALICE, "own_unknown_kind": "owner:" + ALICE}
+        session = await holding(env, holder.get(kept, "entry:" + name if kept == "stamp" else None))
+        senv: Any = SimpleNamespace(context=env.context)
+        if kept in ("own_key", "own_unknown_kind"):
+            await access.keep_held(senv, SID, "owner:" + ALICE, "api_key" if kept == "own_key" else None)
+        stamp = access.Stamp("api_key", ALICE, version=3)
+        if kept == "stamp":
+            access.provisions(env.context).stamps[SID] = stamp
+        found = await gateways.holding(senv, session)
+        expected = {
+            "unknown": gateways.Holding(None, None),
+            "entry": gateways.Holding("entry:" + name, "subscription"),
+            "own_key": gateways.Holding("owner:" + ALICE, "api_key"),
+            "own_unknown_kind": gateways.Holding("owner:" + ALICE, None),
+            "stamp": gateways.Holding(access.holder_of(stamp), "api_key", stamp),
+        }[kept]
+        assert found == expected
+        assert found.entry == {"unknown": access.UNKNOWN_HOLDER, "entry": name}.get(kept)
+        owner = {"unknown": access.UNKNOWN_HOLDER, "entry": None}.get(kept, ALICE)
+        assert found.owner(session) == owner
+
+    run(store_dsn, body)
 
 
 RESTARTED = [
@@ -806,12 +842,14 @@ def test_a_move_off_the_pool_interrupted_before_its_delivery_withdraws_the_sessi
     run(store_dsn, body)
 
 
-def test_an_unknown_holder_on_a_device_without_a_pool_or_identity_takes_the_owners_path(
+def test_an_unknown_holder_on_a_device_without_a_pool_or_identity_keeps_what_it_holds(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`gateways._pool_evidence` on a context with the store but without a pool and without a device identity: no
-    pool can be made there (`operator.ensure`), so an unknown holder gives no evidence - even with an origin on the
-    pool - and `target` renews the session by its stored kind (`owner_target`) without making a pool."""
+    """`gateways._pool_evidence` on a context with the store but without a pool and without a device identity: the
+    unknown holder's origin on the pool is evidence that it may hold an entry, but no pool can be made there
+    (`operator.ensure`), so the evidence to decide on is missing and `target` without an order keeps what the gateway
+    holds (`KEEP`, `pool_unknown_kept`) - neither the owner's record in its place (`owner_target` is never called) nor
+    a withdrawal - and makes no pool (owner order on #2371 after Review 2 at 2fa4fcf3)."""
 
     async def body(env: Env, hub: SubscriptionHub) -> None:
         context = env.context
@@ -822,15 +860,17 @@ def test_an_unknown_holder_on_a_device_without_a_pool_or_identity_takes_the_owne
         monkeypatch.setattr(context, "identity", None)
         assert operator.pool_for(context) is None
         session = SimpleNamespace(id=SID, org_id=ORG, owner_id=ALICE, model_access="api_key", depth=1, vm_id=None)
-        assert await gateways._pool_evidence(cast(Any, senv), cast(Any, session), access.UNKNOWN_HOLDER) is False
-        owner = (access.Stamp("api_key", ALICE), None)
+        held = await gateways.holding(cast(Any, senv), cast(Any, session))
+        assert held == gateways.Holding(None, None)
+        assert held.entry == access.UNKNOWN_HOLDER
+        assert await gateways._pool_evidence(cast(Any, senv), cast(Any, session), held) is True
 
-        async def owner_target(_env: Any, renewed: Any, _wanted: Any) -> Any:
-            assert renewed is session
-            return owner
+        async def owner_target(_env: Any, _renewed: Any, _wanted: Any) -> Any:
+            raise AssertionError("the owner's record must not replace a holder whose evidence is missing")
 
         monkeypatch.setattr(gateways, "owner_target", owner_target)
-        assert await gateways.target(cast(Any, senv), cast(Any, session), (None, None)) == owner
+        assert await gateways.target(cast(Any, senv), cast(Any, session), (None, None)) == gateways.KEEP
+        assert f"pool_unknown_kept session_id={SID}" in context.log.getvalue()
         assert operator.pool_for(context) is None
 
     run(store_dsn, body)

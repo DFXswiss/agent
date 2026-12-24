@@ -823,7 +823,7 @@ def test_after_a_restart_the_kept_organizations_holder_decides_the_renewal_and_t
     organization's record of the family (`held_holder` `owner:<org>:<record>`), or no known holder. Without an order
     the renewal of the owner's own record never replaces it (`KEEP`, also with the own record cached and opening), and
     an own order whose record does not open is refused (`REFUSED`, the organization's credential withdrawn by
-    `refresh`) - never `KEEP` for a holder that is not the session's owner (`gateways.installed_owner`)."""
+    `refresh`) - never `KEEP` for a holder that is not the session's owner (`gateways.Holding.owner`)."""
     from agent_runner.model import gateways, operator  # noqa: PLC0415
 
     env, session = _switch_env(monkeypatch)
@@ -1263,7 +1263,7 @@ def _purge_world(
 
 def test_a_purge_withdraws_the_record_the_gateway_holds_not_the_sessions_owner(monkeypatch: pytest.MonkeyPatch) -> None:
     """Review 2 of #2227: a member's session on the organization's record keeps it when the member's own login is
-    purged (also a transfer's notice), and a purge of the organization's record withdraws it (`gateways.holder_of`)."""
+    purged (also a transfer's notice), and a purge of the organization's record withdraws it (`gateways.holding`)."""
     from agent_runner.model import gateways  # noqa: PLC0415
 
     org = desired().org_id
@@ -1286,7 +1286,7 @@ def test_a_purge_withdraws_the_record_the_gateway_holds_not_the_sessions_owner(m
 def test_a_purge_of_the_owners_record_by_the_provisioning_the_gateway_holds(
     monkeypatch: pytest.MonkeyPatch, stamp: access.Stamp | None, withdrawn: bool
 ) -> None:
-    """`holder_of` for every other form: no stamp and the relay form take the session's owner, the own record its
+    """`gateways.holding` for every other form: no stamp and the relay form take the session's owner, the own record its
     stamp's owner, and an entry of the organization's pool names nobody here (its binding has its own rule)."""
     from agent_runner.model import gateways  # noqa: PLC0415
 
@@ -1294,8 +1294,9 @@ def test_a_purge_of_the_owners_record_by_the_provisioning_the_gateway_holds(
     asyncio.run(gateways.on_purge(context, OWNER, "openai_subscription"))
     assert done == ([("s1", "credential_deleted")] if withdrawn else [])
     assert ("s1" in access.provisions(context).withdrawn) is withdrawn
-    session = SimpleNamespace(id="s1", owner_id=OWNER)
-    assert gateways.holder_of(None, session) == OWNER  # type: ignore[arg-type]
+    session: Any = SimpleNamespace(id="s1", owner_id=OWNER, model_access="subscription")
+    bare: Any = SimpleNamespace(context=None)
+    assert asyncio.run(gateways.holding(bare, session)).owner(session) == OWNER
     # a second purge of a withdrawn session withdraws nothing again
     asyncio.run(gateways.on_purge(context, OWNER, "openai_subscription"))
     assert done == ([("s1", "credential_deleted")] if withdrawn else [])
