@@ -42,7 +42,8 @@ Connection = psycopg.Connection[Any]
 READ_AUDIT = "read.workgroup.merge_conditions"
 
 PULL = (
-    "SELECT r.id, r.org_id, p.state, p.base, p.head_sha, p.mergeable, p.read_at, p.created_at,"
+    "SELECT r.id, r.org_id, p.state, p.base, p.head_sha,"
+    " CASE WHEN p.mergeable_current THEN p.mergeable END, p.read_at, p.created_at,"
     " f.head_sha, CASE WHEN f.facts IS NULL THEN NULL ELSE jsonb_build_object('approvals', f.facts -> 'approvals',"
     " 'head_at', f.facts -> 'head_at', 'check_details', f.facts -> 'check_details') END, f.failure, f.built_at,"
     " f.source_read_at, p.changed_at, r.reader, r.read_error, r.read_failure, f.checks_read, f.merge_sha,"

@@ -7,7 +7,9 @@ rows and their task links of one core pull request, 30 links per pull request wi
 task), every `UNMAPPED_EVERY`-th link without task links (the worst case of a link's probe), a tenth of the links set
 `off` and a tenth `on`, `ENDED_OFF` ended links of other workgroups set `off` on the same pull requests (Review 2
 of #2085 at 2791950c: the cases its first form grew with), and `HELD_UNMAPPED` open links of other workgroups set `off`
-without task links (Review 2 of #2085 at 982bf3ce: the case the set of every held pull request grew with).
+without task links (Review 2 of #2085 at 982bf3ce: the case the set of every held pull request grew with). The links
+of other workgroups lie in `OTHER_WORKGROUPS` workgroups and `MARKED` open links are marked with the other open link of
+their pull request, as in production: the planner's estimate of a workgroup's links rests on both.
 
 Measured, each call asserted below 100 ms (ADR-1191 section 1): the open counts of the workgroup's open list
 (`contexts.store._open_counts`, `WAITING_SQL` over every open link - the statement of `GET
@@ -53,6 +55,10 @@ HELD_UNMAPPED = 5_000
 """Open links of other workgroups set `off`, each with `NEWEST_ROWS` involvement rows and no task link (a repository the
 hub does not keep as core): the set of every pull request held `off` walked all their rows; the probe of a pull request
 never meets them (Review 2 of #2085 at 982bf3ce)."""
+OTHER_WORKGROUPS = 5
+"""The workgroups that hold the links of `ENDED_OFF` and `HELD_UNMAPPED`: a few with many links each."""
+MARKED = 100
+"""Open links marked with the older open link of their pull request (`same_epoch`, `same_tag`; PR-LINK-SAME)."""
 CALLS, WARM = 200, 20
 V7 = "overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid"
 SEEDED = (
@@ -76,6 +82,7 @@ def seed(checkpoints: Checkpoints, owner: psycopg.Connection[Any]) -> int:
     desk, scene = checkpoints.outbox.desk, checkpoints.scene
     tasks = [checkpoints.outbox.session()[0] for _ in range(TASKS)]
     wg, org, repo = str(scene.wg), str(desk.org), str(uuid7())
+    others = [str(uuid7()) for _ in range(OTHER_WORKGROUPS)]
     owner.execute(
         "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, reader, reconcile_seconds)"
         " VALUES (%s, %s, %s, now(), 'ok', 60)",
@@ -88,6 +95,14 @@ def seed(checkpoints: Checkpoints, owner: psycopg.Connection[Any]) -> int:
         " ELSE 'closed' END, CASE WHEN i %% %s = 0 THEN NULL ELSE now() END,"
         " CASE WHEN i %% %s = 0 THEN NULL ELSE now() END FROM generate_series(1, %s) i",
         (wg, tasks, TASKS, OPEN_EVERY, OPEN_EVERY, OPEN_EVERY, LINKS),
+    )
+    # the two open links of a pull request are `2 * OPEN_EVERY * k` and the older one `OPEN_EVERY` after it
+    first = f"{2 * OPEN_EVERY} * k"
+    owner.execute(
+        f"UPDATE hub.pr_link l SET same_epoch = 1, same_tag = m.root FROM (SELECT {TAG.format(i=f'({first})')} AS tag,"
+        f" {TAG.format(i=f'({first} + {OPEN_EVERY})')} AS root FROM generate_series(1, %s) k) m"
+        " WHERE l.wg_id = %s AND l.epoch = 1 AND l.tag = m.tag",
+        (MARKED, wg),
     )
     owner.execute(
         "INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, checked_at, polled_at)"
@@ -118,9 +133,10 @@ def seed(checkpoints: Checkpoints, owner: psycopg.Connection[Any]) -> int:
     # the ended links set `off` of other workgroups, one involvement and task link each
     owner.execute(
         "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at, outcome, outcome_at,"
-        f" outcome_seen_at) SELECT {V7}, 1, {TAG.format(i='(i + 1000000)')}, (%s::uuid[])[1 + i %% %s], {V7}, now(),"
-        " CASE WHEN i %% %s = 0 THEN 'closed' ELSE 'merged' END, now(), now() FROM generate_series(1, %s) i",
-        (tasks, TASKS, CLOSED_EVERY, ENDED_OFF),
+        f" outcome_seen_at) SELECT (%s::uuid[])[1 + i %% %s], 1, {TAG.format(i='(i + 1000000)')},"
+        f" (%s::uuid[])[1 + i %% %s], {V7}, now(), CASE WHEN i %% %s = 0 THEN 'closed' ELSE 'merged' END, now(), now()"
+        " FROM generate_series(1, %s) i",
+        (others, OTHER_WORKGROUPS, tasks, TASKS, CLOSED_EVERY, ENDED_OFF),
     )
     owner.execute(
         "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at, created_at)"
@@ -143,9 +159,9 @@ def seed(checkpoints: Checkpoints, owner: psycopg.Connection[Any]) -> int:
     # the open links of other workgroups held `off` without task links (`HELD_UNMAPPED`)
     owner.execute(
         "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at)"
-        f" SELECT {V7}, 1, {TAG.format(i='(i + 2000000)')}, (%s::uuid[])[1 + i %% %s], {V7}, now()"
+        f" SELECT (%s::uuid[])[1 + i %% %s], 1, {TAG.format(i='(i + 2000000)')}, (%s::uuid[])[1 + i %% %s], {V7}, now()"
         " FROM generate_series(1, %s) i",
-        (tasks, TASKS, HELD_UNMAPPED),
+        (others, OTHER_WORKGROUPS, tasks, TASKS, HELD_UNMAPPED),
     )
     owner.execute(
         "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at, created_at)"

@@ -34,6 +34,12 @@ TEXTS = {
 }
 """What each reason of `starts.REASONS` (and `moving`) means for the session; an unknown reason is named as it is."""
 
+AGAIN = "the disk figures of this device are being measured again before the hub judges it"
+"""The reason `disk` where the free disk the hub names holds the need: `disk.judge` waited without a measured shortfall
+- its figures changed between the reads of the figures and of the reservations (`Reserved.measured`, a heartbeat in
+between), or an image build's promise lies beside figures that are not measured - and the next judgement reads both
+again; "does not hold the VM" would contradict the figures of the same sentence."""
+
 DISK, MEMORY, CORES = "disk", "memory", "cores"
 RESOURCES = (DISK, MEMORY, CORES)
 """The figures of `held_back`, in the order the sentence names them."""
@@ -71,7 +77,8 @@ def held_back(
     """The field `held_back` of a `waiting` answer (module docstring) for a start of `cpus` cores whose class gives it
     `memory_mib` of RAM and `disk_mib` of disk, on a caller with `capacity` and the disk `reserved` there since its
     measurement. `short` names the resources whose figure is below the need: the disk also whenever the hub's reason
-    is `disk` (incomplete figures wait for the disk as well, `disk.judge_measured`)."""
+    is `disk` (incomplete figures wait for the disk as well, `disk.judge_measured`). A `disk` wait whose free figure
+    holds the need says that the figures are being measured again (`AGAIN`)."""
     disk_need = disk.clone_mib(capacity, disk_mib)
     disk_free = disk_free_mib(capacity, reserved)
     memory_free = capacity.host_free_mib if "memory_free_mib" in capacity.optional else None
@@ -85,7 +92,8 @@ def held_back(
         )
         if below
     ]
-    why = TEXTS.get(reason, f"the reason {reason}")
+    measuring = reason == "disk" and disk_free is not None and disk_free >= disk_need
+    why = AGAIN if measuring else TEXTS.get(reason, f"the reason {reason}")
     message = (
         f"Waiting for central VM assignment: {why}. This device has {_gib(disk_free)} of disk free for"
         f" {_gib(disk_need)} needed, {_gib(memory_free)} of memory free for {_gib(memory_mib)} needed,"

@@ -4,13 +4,17 @@ organization") answer within 100 ms for every single call with 201 records - the
 the most an organization holds (`agent_hub.credentials.records.MAX_SUBSCRIPTIONS`) -, each with a limit that ended, a
 limit that holds and a reading, so every read of the choice finds rows for every record; all but one are used up.
 
-The records are the fixtures of three more files, each of its own so every file stays within one part of the job
+The records are the fixtures of five more files, each of its own so every file stays within one part of the job
 `timing` (`scripts/affected_tests.py`, `TIMING_SECONDS`): an admin's private organization that is served for the
 organization, at the most candidates the volume bound lets through (`shared.ADMIN_PRIVATE_LIMIT`) and above it
 (`test_org_program_records_private_timing.py`, the fixture `alone`); `DEVICES` devices assigned to `WORKGROUPS`
 workgroups of the organization each, of which none - every deployment before the runner's part - or every one opens
 further records (`shared.TAKES_FURTHER`; `test_org_program_records_devices_timing.py`, the fixture
-`assigned_devices`); and the requests of a review 2 (`test_org_program_records_review2_timing.py`).
+`assigned_devices`) - or of which every one opens them but works for other organizations alone
+(`test_org_program_records_elsewhere_timing.py`, the fixture `devices_elsewhere`); the requests of a review 2
+(`test_org_program_records_review2_timing.py`); and the next attempt of a refused reviewer, which judges the 201 records
+again (`agent_hub.sessions.child_retry`): in the device's report of the refusal, and in the sweep for each of `WAITING`
+waiting attempts (`test_org_program_records_retry_timing.py`).
 
 The volume behind them is the one of `test_review_child_timing` (`estate`: sessions of many owners, a long log of
 decisions, limits and observations). Both devices announce `model.program_records` and hold the organization's key.
@@ -80,7 +84,8 @@ WITH d AS (
   SELECT gen_random_uuid(), 'device', %(now)s FROM generate_series(1, %(devices)s) RETURNING id
 ), g AS (
   INSERT INTO hub.wg (id, org_id, is_default, created_seq)
-  SELECT gen_random_uuid(), %(org)s, false, 0 FROM generate_series(1, %(workgroups)s) RETURNING id
+  SELECT gen_random_uuid(), CASE WHEN %(elsewhere)s THEN gen_random_uuid() ELSE %(org)s END, false, 0
+  FROM generate_series(1, %(workgroups)s) RETURNING id
 ), v AS (
   INSERT INTO hub.device SELECT (jsonb_populate_record(NULL::hub.device, to_jsonb(t) || jsonb_build_object('id', d.id,
     'state', 'active', 'features', array_remove(t.features, %(feature)s)))).*
@@ -91,6 +96,9 @@ WITH d AS (
 )
 INSERT INTO hub.wg_device (wg_id, device_id, assigned_seq) SELECT g.id, d.id, 0 FROM g, d
 """
+"""`elsewhere`: each of the workgroups belongs to another organization of its own, and the devices are still members of
+`org`."""
+_FLEET_TABLES = ("hub.wg_device", "hub.wg", "hub.device", "hub.org_member", "hub.principal")
 
 
 def _load(keys: Keys, statement: str, **values: Any) -> None:
@@ -155,11 +163,31 @@ def assigned_devices(keys: Keys, alone: str, migrated_db: HubDatabase) -> None:
     """`DEVICES` devices assigned to each of `WORKGROUPS` workgroups of the organization, none of which announced the
     feature."""
     with statement_budget.fixture_setup("assigned_devices"):
-        _load(
-            keys, _FLEET, org=_desk(keys).org, now=keys.hub.clock(), devices=DEVICES, workgroups=WORKGROUPS,
-            device=keys.device.id, feature=PROGRAM_RECORDS,
-        )  # fmt: skip
-        quiet(migrated_db, "hub.wg_device", "hub.wg", "hub.device", "hub.org_member", "hub.principal")
+        _fleet(keys, elsewhere=False)
+        quiet(migrated_db, *_FLEET_TABLES)
+
+
+def _fleet(keys: Keys, *, elsewhere: bool) -> None:
+    _load(
+        keys, _FLEET, org=_desk(keys).org, now=keys.hub.clock(), devices=DEVICES, workgroups=WORKGROUPS,
+        device=keys.device.id, feature=PROGRAM_RECORDS, elsewhere=elsewhere,
+    )  # fmt: skip
+
+
+@pytest.fixture
+def devices_elsewhere(keys: Keys, alone: str, migrated_db: HubDatabase) -> list[str]:
+    """`DEVICES` devices of the organization that all announced the feature, none assigned to a workgroup of it, each to
+    `WORKGROUPS` workgroups of other organizations; their IDs."""
+    with statement_budget.fixture_setup("devices_elsewhere"):
+        _fleet(keys, elsewhere=True)
+        with migrated_db.admin() as admin:
+            made = admin.execute(
+                "UPDATE hub.device SET features = array_append(features, %s) WHERE id <> ALL(%s::uuid[]) AND id IN"
+                " (SELECT principal_id FROM hub.org_member WHERE org_id = %s) RETURNING id::text",
+                (PROGRAM_RECORDS, [keys.device.id, keys.issuer.id], _desk(keys).org),
+            ).fetchall()
+        quiet(migrated_db, *_FLEET_TABLES)
+        return [str(row[0]) for row in made]
 
 
 def _own_used_up(keys: Keys) -> None:
