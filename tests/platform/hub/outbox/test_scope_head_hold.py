@@ -17,13 +17,16 @@ is answered without a lock and without a write.
 from __future__ import annotations
 
 import threading
+import time
 from typing import Any
 
 import pytest
 
+from agent_hub.errors import HubError
 from agent_hub.events import store
 from agent_hub.http import timing
 from agent_hub.outbox import bodies
+from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.outbox.support import Outbox
 
 ROUTE = "/v1/device/outbox"
@@ -171,3 +174,67 @@ def test_a_push_of_only_resends_is_answered_without_a_lock_or_a_write(outbox: Ou
     response = outbox.push(outbox.event(2, outbox.scene.session_event(outbox.device, session)))
     assert (response.status_code, response.json()) == (409, {"error": "origin_seq_conflict"})
     assert outbox.position() == 3
+
+
+def test_a_run_named_with_two_tasks_in_one_push_keeps_its_first_task(outbox: Outbox) -> None:
+    """ADR-691: the events of a push are written together after their checks; the second `ci.check` of a run with
+    another task is refused all the same (`author_not_writer`, the one-by-one pass of the push), and the run stays
+    bound to the task of its first event."""
+    task, session = outbox.session()
+    other_task, other_session = outbox.session()
+    run = new_id()
+    first = outbox.scene.wg_event(outbox.device, store.CI_CHECK, task=task, session=session, ref=run)
+    second = outbox.scene.wg_event(outbox.device, store.CI_CHECK, task=other_task, session=other_session, ref=run)
+    assert outbox.statuses(outbox.event(1, first), outbox.event(2, second)) == [
+        (1, "ok", None),
+        (2, "rejected", "author_not_writer"),
+    ]
+    stored = outbox.desk.rows("SELECT task_id::text FROM hub.event WHERE kind = %s AND ref = %s", store.CI_CHECK, run)
+    assert stored == [(task,)]
+
+
+def test_a_concurrent_identical_event_gives_its_seq_back_and_the_new_ones_follow_without_a_gap(
+    outbox: Outbox,
+) -> None:
+    """The give-back path of `_store`: the second call takes the head for two events, finds one of them stored by the
+    first call (which committed while the second waited for the head) and gives that one seq back while it keeps the
+    other; every event of the scope keeps a gapless `scope_seq` in the order it was stored."""
+    session = outbox.session()[1]
+    hub, scene = outbox.hub, outbox.scene
+    shared, own, new = (scene.session_event(outbox.device, session) for _ in range(3))
+    later = scene.session_event(outbox.device, session)
+    root = hub.config.platform_root_key
+    entered = threading.Event()
+    pid: list[int] = []
+    outcome: dict[str, Any] = {}
+
+    def second() -> None:
+        try:
+            with hub.pool.connection() as connection, connection.transaction():
+                pid.append(connection.info.backend_pid)
+                entered.set()
+                stored = store.append_events(
+                    connection, [shared, new], outbox.device.id, now=hub.clock(), root_key=root
+                )
+                outcome["replayed"] = [event.replayed for event in stored]
+        except HubError as error:  # reported by the assertion below
+            outcome["error"] = error.code
+
+    with hub.pool.connection() as connection, connection.transaction():
+        store.append_events(connection, [shared, own], outbox.device.id, now=hub.clock(), root_key=root)
+        thread = threading.Thread(target=second)
+        thread.start()
+        assert entered.wait(10)
+        deadline = time.monotonic() + 10
+        with hub.pool.connection() as probe:  # the second call passed its checks and waits for the scope head
+            while probe.execute("SELECT 1 FROM pg_locks WHERE pid = %s AND NOT granted", pid).fetchone() is None:
+                assert time.monotonic() < deadline, "the second call never waited for the first one's head"
+                time.sleep(0.002)
+    thread.join(10)
+    assert outcome == {"replayed": [True, False]}
+    scene.append(outbox.device, later)
+    rows = outbox.desk.rows(
+        "SELECT id::text, scope_seq FROM hub.event WHERE scope_id = %s ORDER BY scope_seq", outbox.desk.wg
+    )
+    assert rows == [(event["header"]["id"], seq) for seq, event in enumerate((shared, own, new, later), start=1)]
+    assert outbox.desk.rows("SELECT seq FROM hub.scope_head WHERE scope_id = %s", outbox.desk.wg) == [(4,)]

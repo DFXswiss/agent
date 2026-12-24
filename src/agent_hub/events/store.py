@@ -50,7 +50,9 @@ the first scope head is locked, so that under the locks only statements run (ADR
 scopes are created if missing, locked in sorted order and raised by the number of the call's events of each scope, in
 one statement for all scopes (`TAKE_HEADS`; no deadlock between two calls that touch the same scopes); E9 is repeated
 under that lock for every event in one read (a concurrent identical submission that committed meanwhile is a replay,
-not a unique violation, and the seqs taken for it are given back at once, `GIVE_BACK`); the new events of each scope
+not a unique violation, and the seqs taken for it are given back at once, `GIVE_BACK`); the binding of every new
+`ci.check` is checked again under its run's lock, also against the earlier new `ci.check` events of the same call,
+which are not stored yet (`_check_locked`); the new events of each scope
 take the next `scope_seq`s in their order (gapless per scope: a rollback undoes the increment), and their rows are
 inserted with a `pg_notify` each on `agent_hub.events.notify.CHANNEL` (delivered by PostgreSQL only at commit, in the
 order of the events) in one statement (`_write`). Then the audit row `event.append`
@@ -187,15 +189,6 @@ def stored_event(connection: Connection, event_id: str) -> tuple[dict[str, Any],
     return event, str(record[3]), int(record[4])
 
 
-def rotated_at(connection: Connection, scope: str, scope_id: str) -> datetime | None:
-    """The receipt time of the scope's current epoch (E6 grace period), None for an unknown scope."""
-    record = connection.execute(
-        "SELECT created_at FROM hub.scope_epoch WHERE scope = %s AND scope_id = %s ORDER BY epoch DESC LIMIT 1",
-        (scope, scope_id),
-    ).fetchone()
-    return None if record is None else cast(datetime, record[0])
-
-
 LATE_KINDS = frozenset({"test.run"})
 """Records a device may still bring for a moved session: the end of a test run it ran there (its log reference, ADR-087
 section 5) is a record of the past, not output beside the successor."""
@@ -235,8 +228,8 @@ EPOCHS = (
     " AND e.scope_id = s.scope_id ORDER BY e.epoch DESC LIMIT 1)"
     " FROM unnest(%s::text[], %s::uuid[]) AS s (scope, scope_id)"
 )
-"""The receipt time of the current epoch of every scope of a call (`rotated_at` for each), in one read by the primary
-key (`_Facts`)."""
+"""The receipt time of the current epoch of every scope of a call (E6 grace period; null for an unknown scope), in one
+read by the primary key (`_Facts`)."""
 
 
 def _as_uuid(value: object) -> UUID | None:
@@ -250,8 +243,8 @@ def _as_uuid(value: object) -> UUID | None:
 class _Facts:
     """What the checks of a call read per event - the session of a session event (E7) and the current epoch of a scope
     (E6) - read for every event of the call at once, before the first check (ADR-1191: no statement per event). A
-    header value that is no UUID is read one by one with the statement of before (`session_device`, `rotated_at`), so
-    its answer stays the same."""
+    session header whose `session` or `task` is empty is read one by one with the statement of before
+    (`session_device`), so its answer stays the same."""
 
     def __init__(self, connection: Connection, headers: Sequence[Mapping[str, object]]) -> None:
         self._connection = connection
@@ -262,8 +255,9 @@ class _Facts:
         if sessions:
             for session, task, wg, device, moved, ended in connection.execute(SESSIONS, (sessions,)):
                 self._sessions[UUID(str(session))] = (UUID(str(task)), UUID(str(wg)), device, moved, ended)
+        # `scope_id` is a UUID in every checked header (E1, `event_format.check_header`)
         scopes = sorted(
-            {(cast(str, h["scope"]), key) for h in headers if (key := _as_uuid(h["scope_id"])) is not None},
+            {(cast(str, h["scope"]), UUID(cast(str, h["scope_id"]))) for h in headers},
             key=lambda pair: (pair[0], str(pair[1])),
         )
         self._epochs: dict[tuple[str, UUID], datetime | None] = {}
@@ -281,10 +275,9 @@ class _Facts:
         return _device_of(found[2:], header)
 
     def rotated_at(self, scope: str, scope_id: str) -> datetime | None:
-        key = _as_uuid(scope_id)
-        if key is None or (scope, key) not in self._epochs:
-            return rotated_at(self._connection, scope, scope_id)
-        return self._epochs[(scope, key)]
+        """The receipt time of the current epoch of a scope of the call (E6): `EPOCHS` answers one row for every scope
+        it was asked, null for an unknown scope."""
+        return self._epochs[(scope, UUID(scope_id))]
 
 
 CI_CHECK = "ci.check"
@@ -761,18 +754,14 @@ def _event_of(header_text: str, ct: bytes, sig: bytes) -> dict[str, Any]:
 
 
 class _Known:
-    """The stored events with the IDs of a call (E9), read at once before the first check (ADR-1191); an ID that is no
-    UUID is looked up one by one with the statement of before (`stored_event`)."""
+    """The stored events with the IDs of a call (E9), read at once before the first check (ADR-1191); the `id` of a
+    checked header is a UUID (E1, `event_format.check_header`)."""
 
-    def __init__(self, connection: Connection, found: dict[UUID, tuple[dict[str, Any], str, int]]) -> None:
-        self._connection = connection
+    def __init__(self, found: dict[UUID, tuple[dict[str, Any], str, int]]) -> None:
         self._found = found
 
     def find(self, event_id: str) -> tuple[dict[str, Any], str, int] | None:
-        key = _as_uuid(event_id)
-        if key is None:
-            return stored_event(self._connection, event_id)
-        return self._found.get(key)
+        return self._found.get(UUID(event_id))
 
 
 def _known(connection: Connection, headers: Sequence[dict[str, Any] | Exception]) -> _Known:
@@ -780,18 +769,16 @@ def _known(connection: Connection, headers: Sequence[dict[str, Any] | Exception]
     off = switched_off()
     ids = sorted(
         {
-            key
+            UUID(cast(str, header["id"]))
             for header in headers
-            if not isinstance(header, Exception)
-            and header["kind"] not in off
-            and (key := _as_uuid(header["id"])) is not None
+            if not isinstance(header, Exception) and header["kind"] not in off
         }
     )
     found: dict[UUID, tuple[dict[str, Any], str, int]] = {}
     if ids:
         for event_id, header_text, ct, sig, scope_id, scope_seq in connection.execute(STORED_EVENTS, (ids,)):
             found[UUID(str(event_id))] = (_event_of(header_text, ct, sig), str(scope_id), int(scope_seq))
-    return _Known(connection, found)
+    return _Known(found)
 
 
 def append_events(
@@ -901,8 +888,9 @@ def _store(
         taken, kept = _counts(list(checked.values())), _counts([row.item for row in fresh])
         heads = sorted(head for head in taken if taken[head] != kept.get(head, 0))
         connection.execute(GIVE_BACK, (heads, [taken[head] - kept.get(head, 0) for head in heads]))
+    runs: dict[str, tuple[str, str]] = {}
     for row in fresh:
-        _check_locked(connection, row.item)
+        _check_locked(connection, row.item, runs)
     written = _write(connection, fresh, before, now=now) if fresh else []
     stored.update((row.item.index, event) for row, event in zip(fresh, written, strict=True))
     # the audit rows of every stored event in one append, after the last event: the audit lock stays last
@@ -910,11 +898,21 @@ def _store(
     return stored
 
 
-def _check_locked(connection: Connection, item: _Checked) -> None:
-    """The checks of an event that hold only under the locks (`append_events`): a `ci.check` again under its run's
-    lock - a first event of the run that a concurrent call stored has committed now."""
-    if item.header["kind"] == CI_CHECK:
-        ci_run_binding(connection, item.header)
+def _check_locked(connection: Connection, item: _Checked, runs: dict[str, tuple[str, str]]) -> None:
+    """The checks of an event that hold only under the locks (`_store`): a `ci.check` again under its run's lock - a
+    first event of the run that a concurrent call stored has committed now. The new events of the call are written
+    together after all of these checks (`_write`), so a run is also checked against the earlier new `ci.check` events
+    of the same call (`runs`: run -> its author and task): the first binds the run, and a later one of the same run with
+    another author or task is `author_not_writer`, as when each event was stored before the next one was checked
+    (ADR-691: a run never moves to another task). No other check of an event reads events stored by the same call."""
+    header = item.header
+    if header["kind"] != CI_CHECK:
+        return
+    run, bound = cast(str, header["ref"]), (cast(str, header["author"]), cast(str, header["task"]))
+    if runs.get(run, bound) != bound:
+        raise HubError("author_not_writer")
+    ci_run_binding(connection, header)
+    runs[run] = bound
 
 
 def _resolve(item: StoredEvent | tuple[bool, int], stored: Mapping[int, StoredEvent]) -> StoredEvent:
