@@ -877,11 +877,17 @@ def test_the_records_of_a_head_and_of_a_pull_request(writer: psycopg.Connection[
 def test_the_todos_of_a_task_and_of_a_pull_request_by_page(writer: psycopg.Connection[Any], scene: Scene) -> None:
     for _ in range(lists.PAGE):
         store.add_todo(writer, scene.org, scene.task, origin="order", now=NOW)
-    stored = store.insert_record(writer, review(scene, *[Finding("task_todo")] * 2), todo_task=scene.task)
+    stored = store.insert_record(writer, review(scene, *[Finding("task_todo")] * 2, run=2), todo_task=scene.task)
     page = store.todos_of_task(writer, scene.org, scene.task)
     assert ([todo.position for todo in page.rows], page.next) == (list(range(1, 51)), 50)
     rest = store.todos_of_task(writer, scene.org, scene.task, after=page.next)
     assert ([todo.position for todo in rest.rows], rest.next) == ([51, 52], None)
+    # the page reads the run of each to-do's review record with it (#2413); a to-do without a record has none
+    assert {todo.run for todo in page.rows} == {None}
+    assert [(todo.record, todo.run) for todo in rest.rows] == [(stored.record.id, 2)] * 2
+    # a read of the pull request's to-dos reads no run, and no answer of a to-do names it
+    assert {todo.run for todo in store.todos_of_pull(writer, scene.org, scene.repo, NUMBER).rows} == {None}
+    assert "run" not in rest.rows[0].api()
     left = store.todos_of_pull(writer, scene.org, scene.repo, NUMBER)
     assert ([todo.id for todo in left.rows], left.next) == (stored.opened[::-1], None)
     assert (
@@ -1069,6 +1075,8 @@ def test_every_statement_reads_by_key_or_one_index_range(
         if query in expected:
             assert expected[query] in plan, plan
     assert "pull_record_review" in dict(explaining.plans)[store.PULL_COUNTS]
+    # the run of each to-do's record: one probe of the record's primary key per row of the page (#2413)
+    assert "pull_record_pkey" in dict(explaining.plans)[store.TODOS_OF_TASK]
 
 
 # ------------------------------------------------------------------------------------------- the switches off
