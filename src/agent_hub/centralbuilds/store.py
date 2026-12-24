@@ -484,6 +484,7 @@ def ranked_device(
     unmeasured: set[str] | None = None,
     admits: Callable[[list[Any], Mapping[str, str | None]], list[Any]] = admitted,
     found: list[Any] | None = None,
+    reads: diskroom.Reads | None = None,
 ) -> str | None:
     """The first of the platform runner devices the scheduler offers the workgroup `wg_id` that announced `feature` and
     has room for a VM of `cores` (module docstring, point 4: the order of ADR-1452), or None while none has room; the
@@ -510,21 +511,25 @@ def ranked_device(
 
     `found` (the images' placement, `agent_hub.images.store.place_pass`): the workgroup's candidates the caller read
     before it took the placement lock, without their reservations (`load.candidates` with `reserved_now` false, the
-    plan). Then the workgroup's candidates are not read again here: the plan's candidates get their occupancy, round and
-    disk reservations read now, after the lock (`load.refreshed`, as `capacity.room.pick` and `capacity.balance.consider`
-    decide on a plan read before their lock), and the classes, the admission (`admits`) and the announced feature are
-    read now as without it, so every promise another transaction committed between the plan and the lock counts. The
-    reported figures of a candidate are the plan's: while the hub counts the image builds, a heartbeat between the plan
-    and the lock that changed a stamped disk figure makes that device take none in this call (`Reserved.measured` in
-    `capacity.disk.judge`). Without
-    `found` (the central builds, `device_for`) the candidates are read here, after the caller's lock, as before."""
+    plan). Then the workgroup's candidates are not read again here: the plan's candidates get their occupancy, round
+    and disk reservations read now, after the lock (`load.refreshed`, as `capacity.room.pick` and
+    `capacity.balance.consider` decide on a plan read before their lock), and the classes, the admission (`admits`) and
+    the announced feature are read now as without it, so every promise another transaction committed between the plan
+    and the lock counts. The reported figures of a candidate are the plan's: while the hub counts the image builds, a
+    heartbeat between the plan and the lock that changed a stamped disk figure makes that device take none in this call
+    (`Reserved.measured` in `capacity.disk.judge`). Without `found` (the central builds, `device_for`) the candidates
+    are read here, after the caller's lock, as before. `reads` (with `sized`, the images' placement): the disk
+    reservations of the caller's hold of the placement lock, read once per device for all the builds it ranks
+    (`diskroom.Reads`, its own placed builds counted with `Reads.placed_image`); without it each call reads them
+    anew."""
     from agent_hub.scheduler import core, load, occupancy  # noqa: PLC0415 - the scheduler imports the central area
 
     taken = placed or {}
     classes: dict[str, str | None] = {}
     blocked: set[str] = set()
     run = sized is not None
-    reads = diskroom.Reads(connection, now) if run else None
+    if run and reads is None:
+        reads = diskroom.Reads(connection, now)
 
     def room(candidate: Any) -> bool:
         if sized is not None:

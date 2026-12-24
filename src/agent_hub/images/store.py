@@ -89,8 +89,9 @@ LOCKED` with the state and placements read; a build a report holds or changed me
    tried, with the reason `UNMEASURED_DISK` and a log line while devices that would take it report no measured disk
    figures (`_waits`). So no device or executor is ever given more builds than its read (`device_view`) names. A pass
    that finds the lock held places nothing; the next pass places. A build none of whose planned candidates fits any
-   more under the lock is marked tried and waits for the next pass, which plans it anew. While the switch is on, every live build counts as a
-   work unit on its device in the scheduler's occupancy (`agent_hub.scheduler.occupancy.IMAGE_BUILDS`, ADR-1452).
+   more under the lock is marked tried and waits for the next pass, which plans it anew. While the switch is on, every
+   live build counts as a work unit on its device in the scheduler's occupancy
+   (`agent_hub.scheduler.occupancy.IMAGE_BUILDS`, ADR-1452).
 
 No request waits for a build's row: a report's claim (`_MINE_LOCKED`, `FOR UPDATE SKIP LOCKED`) skips a row a pass or
 another report holds and answers `503 unavailable` with `Retry-After` (**Reports**), and an order claims the waiting
@@ -176,8 +177,8 @@ from agent_hub.errors import HubError, busy
 from agent_hub.images.states import BUILT, LIVE, LIVE_SQL, PLACED, STARTED
 from agent_hub.launcher import orders
 from agent_hub.launcher.models import ADDRESS_MAX, ADDRESS_PATTERN
+from agent_hub.scheduler import diskroom, occupancy
 from agent_hub.scheduler import load as scheduler_load
-from agent_hub.scheduler import occupancy
 from agent_hub.stream import presence
 
 Connection = psycopg.Connection[Any]
@@ -1275,10 +1276,15 @@ def _plans(
 
 def _place(connection: Connection, plans: list[_Plan], load: _Load, *, now: datetime, online_seconds: int) -> int:
     """Phase B of `place_pass`, under the placement's lock whenever a plan has candidates: each build ranked on its
-    plan (`ranked_device` with `found`: the plan's candidates refreshed after the lock, its disk reservations read now
-    by a `diskroom.Reads` of its own, so the second build sees the first one's), claimed and written; a build without a
-    device or an executor is marked tried (`_waits` says why). A plan whose candidates no longer fit is not ranked
-    again: the build waits for the next pass."""
+    plan (`ranked_device` with `found`: the plan's candidates refreshed after the lock), claimed and written; a build
+    without a device or an executor is marked tried (`_waits` says why). A plan whose candidates no longer fit is not
+    ranked again: the build waits for the next pass. The disk reservations are read after the lock once per device for
+    the whole pass (one `diskroom.Reads`, `ranked_device` with `reads`): every promise of another transaction is
+    written under this lock, so none can come between the rankings of one hold, and each build placed here is counted
+    on its device with the disk and the RAM it records (`Reads.placed_image`), as a read again would count it, so the
+    second build sees the first one's without the statement of the live image builds once more (its slowest under the
+    lock, `diskroom.IMAGE_RESERVED_SQL`)."""
+    reads = diskroom.Reads(connection, now)
     placed = 0
     for plan in plans:
         build = plan.build
@@ -1301,6 +1307,7 @@ def _place(connection: Connection, plans: list[_Plan], load: _Load, *, now: date
                 unmeasured=unmeasured,
                 admits=_booking(connection, build.cpus, now, memories),
                 found=plan.found,
+                reads=reads,
             )
         if not _claim(connection, build):
             continue  # a report or an order holds it: the next pass tries it
@@ -1320,6 +1327,7 @@ def _place(connection: Connection, plans: list[_Plan], load: _Load, *, now: date
             disk=disks[device],
             memory=memories[device],
         )
+        reads.placed_image(device, disks[device], memories[device])
         load.take(device, executor, build.cpus)
         placed += 1
     return placed
