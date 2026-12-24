@@ -68,11 +68,12 @@ null when only the operator's pool makes it usable; `Shared.owner_shown`), its n
 reading without the measuring device, the hub's `state` and `fable_state` by the rule of a further subscription
 (`agent_hub.models.quotas.further_usage`; not usable while no device runs sessions on it, `unopened`), `mine`: per
 running window (`five_hour`, `week`, as above) the caller's requests, tokens, sessions, `token_share` and
-`estimated_percent` (the caller's row; zero without use, `estimated_percent` null without a measured window), and `tasks`: the caller's tasks with their sessions on it in the
-running week, the newest use first (at most `MAX_SESSIONS` sessions, `tasks_truncated` when that bound left some
-out; only tasks whose workgroup the caller reads, as `readable` of `by_session`; `last_used_at` the end of the newest
-slot, as `last_at` of `by_session`), and `address`: the subscription's address sealed for the members of one of the
-caller's organizations through which the caller sees it, or why there is none (`agent_hub.subscriptions.addresses`,
+`estimated_percent` (the caller's row; zero without use, `estimated_percent` null without a measured window),
+and `tasks`: the caller's tasks with their sessions on it in the running week, the newest use first
+(at most `MAX_SESSIONS` sessions, `tasks_truncated` when that bound left some out;
+only tasks whose workgroup the caller reads, as `readable` of `by_session`; `last_used_at` the end of the newest slot,
+as `last_at` of `by_session`), and `address`: the subscription's address sealed for the members of one of the caller's
+organizations through which the caller sees it, or why there is none (`agent_hub.subscriptions.addresses`,
 ADR-1892 section 6c). Nothing else about the owner (no name - the caller's client reads it in the organization's member
 list -, no plain address, no device, no owner ID of a pool-only one) and nothing of other people but the measured
 percentage of the whole subscription. Every such subscription is listed, with no bound: what a session
