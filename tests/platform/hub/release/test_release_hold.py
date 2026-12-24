@@ -100,11 +100,17 @@ class GitHub:
 class Scene:
     """An ordered release, GitHub and the hub's own executor with its own assessor."""
 
-    def __init__(self, checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, *, sealed: bool = True) -> None:
+    def __init__(
+        self, checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, *, sealed: bool = True, before: Any = None
+    ) -> None:
+        """`before` changes the scene, and the reader builds its facts, before the person approves."""
         self.release = Release(checkpoints)
+        self.github = GitHub(checkpoints, monkeypatch)
+        if before is not None:
+            before(self)
+            self.github.build()
         self.envelope = self.release.ordered(gate.REQUIRED, sealed=sealed)
         self.release.desk.execute("UPDATE hub.merge_request SET policy_version = %s", engine.VERSION)
-        self.github = GitHub(checkpoints, monkeypatch)
         self.writer = Writer()
         hub = self.release.hub
         self.assessor = engine.HubAssessor(hub.pool, hub.clock, criteria_on_hub=True, criteria=KeptCriteria(hub.clock))
@@ -171,8 +177,32 @@ def _red(scene: Scene) -> None:
     scene.github.gate("failure")
 
 
+def _pending(scene: Scene) -> None:
+    scene.github.gate("pending")
+
+
 def _missing(scene: Scene) -> None:
     scene.github.gate(None)
+
+
+@pytest.mark.parametrize("review_first", [True, False])
+@pytest.mark.parametrize("checks", [_red, _pending, _missing])
+def test_checks_that_are_not_green_hold_the_merge_and_never_the_review(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, asked: int, checks: Any, review_first: bool
+) -> None:
+    """The approval of a head whose checks are not green is accepted and releases the person's GitHub approval, before
+    and after the executor looked; the review replaces no check, also when GitHub itself would merge."""
+    scene = Scene(checkpoints, monkeypatch, before=checks)
+    assert [found[1:3] for found in scene.release.requests()] == [("github.release_review", "pending")]
+    if not review_first:
+        assert scene.run()[0] == "refused"
+    assert scene.release.answer(scene.envelope, "given") == (200, {})
+    assert scene.release.shown()["state"] == "given"
+    scene.github.approve(scene.release.hub.clock())
+    scene.github.answers(True, "clean")
+    assert scene.run()[0] == "refused"
+    assert "release_gate" in scene.blockers()
+    assert scene.writer.calls == []
 
 
 def _other_rule(scene: Scene) -> None:
