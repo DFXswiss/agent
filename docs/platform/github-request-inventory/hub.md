@@ -215,7 +215,7 @@ One row per distinct call site: one endpoint in one function.
 | H-94 | src/agent_platform/githubapp.py | `describe` | REST | `GET /users/{slug}[bot]` | Same command | Once per command | No credential, limit per address | Bot user ID | Immediate |
 | H-95 | src/agent_platform/githubapp.py | `_installations` | REST | `GET /app/installations/{id}` or `GET /app/installations?per_page=100` | Same command | Once per named installation, else one list page | App JWT of the company App | Installations stored with the record | Immediate |
 | H-96 | src/agent_platform/prwho.py | `github_author` | REST | `GET /repos/{o}/{r}/pulls/{n}` | Person: command `pr who`, only when no platform session made the pull | Once per command | No credential, limit per address | Author login in the answer | Immediate |
-| H-97 | src/agent_hub/pulls/reader.py | `_merge_batch` | GraphQL | `Merges`: merge state of ≤ 100 pulls of one repository (section 4) | Keys `pull` with only `base_moved` or `mergeable`, while the switch is on | One per repository and pass; ≥ 3 s apart per key | Reader guard, GraphQL points (note 1) | `store.write_merge_state`: merge columns of `hub.core_pull` | Seconds; feeds merge readiness |
+| H-97 | src/agent_hub/pulls/reader.py | `_merge_batch` | GraphQL | `Merges`: merge state of ≤ 100 pulls of one repository (section 4) | Keys `pull` with only `base_moved` or `mergeable` (section 4) | One per repository and pass; ≥ 3 s apart per key | Reader guard, GraphQL points (note 1) | `store.write_merge_state`: merge columns of `hub.core_pull` | Seconds; feeds merge readiness |
 
 Notes:
 
@@ -340,13 +340,20 @@ What each queued read fetches:
   An answer is written only for the stored head and base branch, and for the stored tip of a listed base branch; `MERGEABLE` counts only when the test merge commit's parents are exactly the head and that tip (ADR-1417).
   It is written only when its draft state, title and labels equal the stored ones, and never when the row would derive `merge_ready` from it: readiness also rests on the CI and the reviews, which only H-11 reads.
   A key a reconciliation still waits for is never batched, and a write of H-97 never completes a reconciliation.
+  H-97 runs only while the switch `records_decide` is on, and only for a repository with an entry of `core_repos.json`: there the review records decide the review columns, written with each record (`records.write_reviews`), and a review comment edited at GitHub decides nothing (`store.recorded_runs`).
+  Every other key keeps H-11, because where the comments decide, a review comment corrected in place whose delivery and full read were lost is found by no reconciliation, which compares no review content (`reader._differs`), but only by a full read.
+  So switching `pull_merge_state_batched` on saves requests only where the review records decide; elsewhere it changes nothing.
   It writes only the merge columns, the changed files, `class` and `merge_ready` (`store.write_merge_state`), never `store.write_pull`, the review rows or the checks.
   H-97 reads no CI and no review, so a row it writes keeps the stored ones and derives `class` from them; it is not equal to H-11, which reads both at once.
-  A CI or review change it missed reaches the row through its own delivery (`handoff._check`, `handoff._review`, `handoff._comment`), or without one through the next reconciliation of the repository, which compares the stored CI, comment count and `updated_at` with GitHub's list and queues H-11 on a difference (`reader._differs`).
-  H-97 changes neither the schedule of that reconciliation nor what it compares: each reconciliation sets the next one of its repository at the interval in force when it runs (`Reader._reconcile_due`), so the next one is due at most `RECONCILE_SECONDS` 60 s after the write, or `SLOW_RECONCILE_SECONDS` 300 s when the one before it ran in slow mode, also right after slow mode ended.
-  It runs in the first pass at or after that time, and its H-11 follows in the same pass, or up to `DEFAULT_MIN_INTERVAL` 3 s later (`queue.DirtyQueue.min_interval`, the queue's interval per key) when the key was read less than that before, and in a later pass when more than `TAKE` 100 due keys wait before it.
-  No bound holds while the reader is held, while that reconciliation or H-11 fails, or while a pass runs longer than `PASS_SECONDS` 1 s; after a hold every repository is reconciled at once, before any queued read.
-  So H-97 never reports `merge_ready` falsely and leaves no pull request on an outdated `waiting` or `red` past that reconciliation.
+  A review reaches the row with its record, without GitHub.
+  A CI change it missed reaches the row through its own delivery (`handoff._check`), or without one through a later reconciliation of the repository, which compares the stored CI, comment count and `updated_at` with GitHub's list and queues H-11 on a difference (`reader._differs`).
+  H-97 changes neither the schedule of the reconciliation nor what it compares: each reconciliation sets the next one of its repository at the interval in force when it runs (`Reader._reconcile_due`), so the next one is due at most `RECONCILE_SECONDS` 60 s after the write, or `SLOW_RECONCILE_SECONDS` 300 s when the one before it ran in slow mode, also right after slow mode ended.
+  It runs in the first pass at or after that due time, and a pass starts `PASS_SECONDS` 1 s after the previous one ended (`jobs.runner`), not on a fixed beat.
+  `DEFAULT_MIN_INTERVAL` 3 s (`queue.DirtyQueue.min_interval`) is the earliest time a key read before may be taken again, not an upper bound: the queued H-11 runs in the first pass that takes the key at or after that time, which can start more than 3 s after the reconciliation, and later still while more than `TAKE` 100 due keys wait before it.
+  The queue refuses a new key while `DEFAULT_BOUND` 10,000 keys wait (`DirtyQueue.enqueue` answers False and counts it as `dropped`), also when a key read during the pass or put back after it is added again, and it loses every key when the hub process restarts.
+  The reconciliation does not check that answer: a refused key gets no H-11, and its reconciliation stays incomplete until the next reconciliation of the repository replaces it (`Reader.reconcile`), finds the difference again and queues the key again.
+  No upper bound on the time to the H-11 holds at all: the due time of the reconciliation is bounded, the start of the read is not, and no bound holds while the reader is held or while that reconciliation or H-11 fails; after a hold every repository is reconciled at once, before any queued read.
+  So H-97 never reports `merge_ready` falsely and leaves no pull request on an outdated `waiting` or `red` for good: the next reconciliation that finds the difference and whose H-11 succeeds brings the row up to date.
   It leaves `read_at` and `written_by` as they are, because it read nothing else of the pull request, so no reader takes the row as fresher than its last full read, delivery or reconciliation.
   When a merge column or the changed files changed, it moves `changed_at` to the hub's time like a check or review comment does, so the facts build takes the pull request again (note 7).
   A missing, failed or differing node, an error outside the asked nodes and an answer that cannot be read run H-11 for that key in the same pass; a rate limit ends the pass and keeps the keys with their reasons.
@@ -395,7 +402,7 @@ B is at most 18,000 (`PER_PASS` 5 × 3,600 passes).
 | H-71 to H-82 | 0 (not wired) |
 | H-83 to H-92 | One per call of the named legacy route |
 | H-93 to H-96 | One per command |
-| H-97 | Per pass, one per repository with merge-only keys and 100 of them; 0 while `pull_merge_state_batched` is off |
+| H-97 | Per pass, one per repository with merge-only keys and 100 of them; 0 while `pull_merge_state_batched` or `records_decide` is off |
 
 Notes to the formulas:
 
@@ -409,7 +416,8 @@ Notes to the formulas:
     Only in the ideal case, where every reconciliation completes without delay at its interval, does H-97 change nothing for the devices at 60 s and let a device read a pull request at GitHub itself for at most 180 s per interval of 300 s when no full read or delivery fell into it.
     Those figures are an estimate of that ideal case by construction, not a bound and not a measurement.
     H-97 never completes a reconciliation and never batches a key one waits for, but it runs before the pass's H-11 reads, so it can delay an awaited read or meet a hold before it; no bound on that added delay is established.
-    The CI and the reviews of a row H-97 wrote are brought up to date by their delivery or by the H-11 that the next reconciliation of its repository queues, within the bounds and with the exceptions section 4 names.
+    The CI of a row H-97 wrote is brought up to date by its delivery or by the H-11 that a later reconciliation of its repository queues, at the earliest times and with the exceptions section 4 names, and its reviews come with their records.
+    H-97 runs only where the review records decide (section 4), so its saving is limited to the keys of repositories with an entry of `core_repos.json` while `records_decide` is on.
 17. A steady rebuild of H-14 to H-56 is almost all `304`.
 18. In H-57 to H-60 each task is judged once per head.
 19. H-45 since 2026-12-22, ahead of package S6 of ADR-2032 (which later replaces this read by the mirror; the row's verdict stays `c-event` for S6, this change only removes the counted `404` until then).

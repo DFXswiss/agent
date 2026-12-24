@@ -162,6 +162,7 @@ Rotating the webhook secret (a platform operator and an owner of DFXswiss togeth
 A webhook missed in step 2 is refused (`401 signature_invalid`, counted per reason) once the older secret ended; the reconciliation keeps the core repositories at most 60 seconds behind meanwhile, but every other use of the deliveries (ADR-798) waits for its fallback.
 
 The switch `pull_merge_state_batched` (ADR-2032 part S6a, off by default) lets the job read the merge state of the pull requests queued only for a moved base or an unanswered merge state with one GraphQL query per repository and up to 100 of them, instead of one full read each (H-97 of [hub.md](../github-request-inventory/hub.md)).
+It acts only while the switch `records_decide` is on, and only for a repository with an entry of `core_repos.json`; switched on without `records_decide`, it reads every key in full as before.
 Switching it off restores the full read per key at the next pass; it changes no table and no answer of a route.
 While it is on, the job's GraphQL requests show the query under the reader's counter like every other read, and a key whose answer the job cannot trust is read in full in the same pass.
 

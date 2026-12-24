@@ -472,12 +472,17 @@ class Reader:
         of `pending` that ask only for the merge state, one query per repository and batch; every key whose answer was
         written leaves `pending` and is done, every other one stays for the full read of this pass. A key a
         reconciliation still waits for (`reconciling`, also one whose `reconcile` mark the full queue refused) is
-        never batched: only its full read completes that reconciliation (`_written`). A hold ends the pass (`Held`),
-        and `_read_queue` puts the keys still in `pending` back with their reasons."""
+        never batched: only its full read completes that reconciliation (`_written`). Only where the review records
+        decide (the switch `records_decide` and an entry of `core_repos.json`, as for `read_pull`) are keys batched:
+        elsewhere the comments decide the reviews, and no reconciliation compares their content (`_differs`), so a
+        review corrected in place is read only by a full read. A hold ends the pass (`Held`), and `_read_queue` puts
+        the keys still in `pending` back with their reasons."""
+        if not context.config.features.enabled(RECORDS_DECIDE):
+            return
         awaited = frozenset(key for waiting in self.reconciling.values() for key in waiting.keys)
         for repo_id, numbers in merge_state.batches(pending, awaited):
             repo = repos.get(repo_id)
-            if repo is None:
+            if repo is None or self.entries.get(repo.key) is None:
                 continue
             done: set[int] = set()
             await self._guarded(context, self._merge_batch(context, repo, numbers, done), repo, changed)

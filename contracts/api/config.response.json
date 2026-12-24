@@ -465,7 +465,7 @@
         },
         "pull_merge_state_batched": {
           "type": "boolean",
-          "description": "ADR-2032 package S6a: the hub's pull reader reads the merge state of the pull requests it holds only because their base moved or GitHub still computed it in one query per repository instead of one full read each, and writes only the answers it may trust; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+          "description": "ADR-2032 package S6a: the hub's pull reader reads the merge state of the pull requests it holds only because their base moved or GitHub still computed it in one query per repository instead of one full read each, and writes only the answers it may trust; it acts only while records_decide is on and only for a coordinated repository, where the review records decide; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
         }
       },
       "required": [

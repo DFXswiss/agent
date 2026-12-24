@@ -540,7 +540,10 @@ request the dirty queue holds only for the reasons `base_moved` and `mergeable` 
 requests of its repository in one GraphQL query of its merge state instead of one full `Pull` query each, and every
 answer the reader may trust is written to the merge columns of `hub.core_pull` through the reader's own merge state
 path (`agent_hub.pulls.store.write_merge_state`); every other answer leaves its key to the full read of the same pass.
-Off, every queued pull request is read in full as before. No route, no table and no event kind is behind it."""
+It acts only where the review records decide: while `RECORDS_DECIDE` is off it batches nothing, and a repository
+without an entry of `core_repos.json` keeps the full read, because there a review comment corrected at GitHub is read
+only by a full read. Off, every queued pull request is read in full as before. No route, no table and no event kind is
+behind it."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,

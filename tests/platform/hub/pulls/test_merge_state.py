@@ -19,10 +19,11 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 from agent_hub.automerge import hubfacts
-from agent_hub.features import PULL_MERGE_STATE_BATCHED, Switches
-from agent_hub.pulls import device_pull, github_app, merge_state, reader, store
+from agent_hub.features import PULL_MERGE_STATE_BATCHED, RECORDS_DECIDE, Switches
+from agent_hub.pulls import core_repos, device_pull, github_app, merge_state, reader, store
 from agent_hub.pulls.github_app import GraphQLAnswer, GraphQLIssue
 from agent_hub.pulls.queue import Item, Key
+from agent_hub.pulls.records import write_reviews
 from agent_hub.stream.publish import MemoryPublisher
 from agent_hub.supervision import facts as supervision_facts
 from tests.platform.hub.conftest import FIXED_NOW
@@ -48,6 +49,20 @@ OTHER_COLUMNS = (
     " comment_at, counted, release, delivery_seq, review2_model"
 )
 """Every column of `hub.core_pull` the merge-only write never writes."""
+RECORDS = (
+    "WITH p AS (SELECT org_id, repo_id, number, head_sha FROM hub.core_pull WHERE repo_id = %s AND number = %s),"
+    " r AS (INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id, at,"
+    " run, passes, models, blockers, todos, hints) SELECT gen_random_uuid(), p.org_id, gen_random_uuid(), p.repo_id,"
+    " p.number, 'review', p.head_sha, gen_random_uuid(), gen_random_uuid(), now(), k.run, 1, ARRAY['model-one'], 0,"
+    " 0, 0 FROM p CROSS JOIN (VALUES (1::smallint), (2::smallint)) k(run)"
+    " RETURNING id, org_id, repo_id, number, head_sha, run)"
+    " INSERT INTO hub.core_review (id, org_id, repo_id, number, record_id, run, head_sha, result, defects, model,"
+    " model_read, author, at, read_at, blocks_merge) SELECT gen_random_uuid(), r.org_id, r.repo_id, r.number, r.id,"
+    " r.run, r.head_sha, 'no_defect', 0, CASE WHEN r.run = 2 THEN 'model-one' END, true, 'dev-one', now(), now(),"
+    " CASE WHEN r.run = 2 THEN false END FROM r"
+)
+"""The review records of a clean Review 1 and Review 2 of one pull request's head with their review rows, as
+`records.store.decide_review` writes them (the statement of `test_hubfacts_lifecycle`, for one pull request)."""
 
 
 @pytest.fixture
@@ -61,7 +76,15 @@ def scene(
 
 
 def switch_on(scene: Scene) -> None:
-    scene.context.config.features = Switches("dev", frozenset({PULL_MERGE_STATE_BATCHED}))
+    """The batch with the review records deciding, as it acts only then, and the first pass; then #11's clean Review 1
+    and Review 2 as records of its head, whose review columns `records.write_reviews` writes as a record does: with
+    `records_decide` a review comment counts for nothing."""
+    scene.context.config.features = Switches("dev", frozenset({PULL_MERGE_STATE_BATCHED, RECORDS_DECIDE}))
+    scene.run()
+    repo = scene.repo().id
+    with scene.writer.transaction():
+        scene.writer.execute(RECORDS, (repo, 11))
+        write_reviews(scene.writer, repo, 11, scene.clock())
 
 
 def base_moved(scene: Scene, *numbers: int, repo: str = NAME) -> None:
@@ -116,7 +139,6 @@ def test_a_base_push_is_answered_by_one_query_and_writes_only_the_merge_columns(
     scene: Scene, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     switch_on(scene)
-    scene.run()
     assert scene.pull(11, "mergeable, class, merge_ready") == ("clean", "merge_ready", True)
     before = untouched(scene)
     scene.github.repos[NAME].pulls[11].mergeable = "CONFLICTING"
@@ -164,7 +186,6 @@ def test_no_statement_of_the_merge_only_write_names_a_review_or_check_table() ->
 def merge_only_write(scene: Scene) -> None:
     """A base push of #11 at GitHub that the batched read answers `CONFLICTING`, three seconds after the first pass."""
     switch_on(scene)
-    scene.run()
     scene.github.repos[NAME].pulls[11].mergeable = "CONFLICTING"
     base_moved(scene, 11)
 
@@ -227,9 +248,39 @@ def test_with_the_switch_off_every_base_push_is_read_in_full(scene: Scene) -> No
     assert scene.operations()[count:] == ["pull", "pull", "pull"]
 
 
+def test_where_the_comments_decide_a_review_corrected_in_place_is_read_in_full(scene: Scene) -> None:
+    """Without `records_decide` the comments decide the reviews, and no reconciliation compares their content
+    (`reader._differs`): the batch takes no key, and the full read of a base push reads #11's Review 2 comment that
+    was edited in place at GitHub without a delivery, with the count of comments unchanged."""
+    scene.context.config.features = Switches("dev", frozenset({PULL_MERGE_STATE_BATCHED}))
+    scene.run()
+    assert scene.pull(11, "class, merge_ready") == ("merge_ready", True)
+    pull = scene.github.repos[NAME].pulls[11]
+    pull.comments[2] = comment(103, "Withdrawn.", at="2026-11-21T11:20:00Z")
+    base_moved(scene, 11)
+    count = len(scene.github.queries)
+    scene.run(3)
+    assert scene.operations()[count:] == ["pull"]
+    assert scene.pull(11, "comments, merge_ready") == (3, False)
+
+
+def test_a_repository_without_an_entry_of_the_core_repositories_is_read_in_full(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A repository the hub reads only for the overview keeps its comments also while `records_decide` is on
+    (`reader.Reader.read_pull`), so the batch takes none of its keys."""
+    switch_on(scene)
+    monkeypatch.setattr(core_repos, "load", lambda path=core_repos.PATH: ())
+    scene.github.repos[NAME].pulls[11].mergeable = "CONFLICTING"
+    base_moved(scene, 11, 12)
+    count = len(scene.github.queries)
+    scene.run(3)
+    assert scene.operations()[count:] == ["pull", "pull"]
+    assert scene.pull(11, "mergeable, written_by") == ("conflict", "read")
+
+
 def test_a_key_with_another_reason_is_read_in_full(scene: Scene) -> None:
     switch_on(scene)
-    scene.run()
     base_moved(scene, 11, 12)
     scene.reader.queue.enqueue(Key.pull(scene.repo().id, 11), "comment")
     count = len(scene.github.queries)
@@ -241,7 +292,6 @@ def test_a_key_with_another_reason_is_read_in_full(scene: Scene) -> None:
 
 def test_an_unknown_merge_state_is_read_again_after_the_existing_delays(scene: Scene) -> None:
     switch_on(scene)
-    scene.run()
     pull = scene.github.repos[NAME].pulls[11]
     pull.mergeable = "UNKNOWN"
     base_moved(scene, 11)
@@ -302,7 +352,6 @@ def test_an_answer_that_cannot_be_trusted_falls_back_to_the_full_read_and_stores
     scene: Scene, monkeypatch: pytest.MonkeyPatch, change: Any
 ) -> None:
     switch_on(scene)
-    scene.run()
     base_moved(scene, 11)
     stored = rows(scene)
     change(scene)
@@ -317,7 +366,6 @@ def test_an_answer_that_cannot_be_trusted_falls_back_to_the_full_read_and_stores
 
 def test_a_secondary_limit_ends_the_pass_and_keeps_the_key(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
     switch_on(scene)
-    scene.run()
     base_moved(scene, 11)
     stored = rows(scene)
     scene.github.answers.append(httpx.Response(429, headers={"retry-after": "30"}))
@@ -345,7 +393,6 @@ def test_a_draft_state_title_or_label_changed_without_a_delivery_is_left_to_the_
     """The class and readiness derived with the merge state rest on them: the batch writes nothing for a pull request
     whose answer names another draft state, title or labels than the row, and the full read of the same pass does."""
     switch_on(scene)
-    scene.run()
     pull = scene.github.repos[NAME].pulls[number]
     pull.mergeable = "CONFLICTING"
     for name, value in change.items():
@@ -361,7 +408,6 @@ def test_a_draft_state_title_or_label_changed_without_a_delivery_is_left_to_the_
 def test_a_merge_state_that_makes_a_pull_request_ready_is_written_only_by_the_full_read(scene: Scene) -> None:
     """Readiness also rests on the CI and the reviews, which the batch does not read."""
     switch_on(scene)
-    scene.run()
     base_moved(scene, 11)
     count = len(scene.github.queries)
     scene.run(3)
@@ -384,7 +430,6 @@ def test_an_outdated_ci_state_a_batch_wrote_is_brought_up_to_date_by_the_next_re
     pull.contexts = [check_run("test", 2, status="IN_PROGRESS", conclusion=None, workflow="platform-pr-check")]
     pull.rollup = "PENDING"
     switch_on(scene)
-    scene.run()
     assert scene.pull(11, "ci, class, merge_ready") == ("pending", "waiting", False)
     pull.contexts = [check_run("test", 2, workflow="platform-pr-check")]
     pull.rollup = "SUCCESS"
@@ -405,7 +450,6 @@ def test_a_key_a_reconciliation_waits_for_is_read_in_full(scene: Scene) -> None:
     arrives for it: the batch leaves #11 to the full read, which reads its new comment and alone completes the
     reconciliation."""
     switch_on(scene)
-    scene.run()
     repo = scene.repo()
     pull = scene.github.repos[NAME].pulls[11]
     pull.mergeable = "CONFLICTING"
@@ -426,7 +470,6 @@ def test_a_merge_only_write_completes_no_reconciliation(scene: Scene) -> None:
     """A reconciliation waits for #11 alone; the batch writes #12 and leaves the reconciliation waiting and the
     repository's mark of its last complete reconciliation where it was."""
     switch_on(scene)
-    scene.run()
     repo = scene.repo()
     reconciled = scene.one("SELECT reconciled_at FROM hub.core_repo WHERE id = %s", repo.id)
     waiting = reader.Reconciling(scene.clock() + timedelta(seconds=2), {Key.pull(repo.id, 11)})
@@ -444,7 +487,6 @@ def test_a_failed_node_is_read_in_full_with_its_pages_and_the_others_are_written
     """One batch with a node error and two written nodes, on the real full read: only #11 is read in full, over two
     pages of its comments, and #12 and #13 keep the read marks of their last full read."""
     switch_on(scene)
-    scene.run()
     marks = [scene.pull(number, "read_at, written_by") for number in (12, 13)]
     scene.github.repos[NAME].pulls[11].mergeable = "CONFLICTING"
     scene.github.node_errors.add(11)
@@ -462,7 +504,6 @@ def test_a_failed_node_is_read_in_full_with_its_pages_and_the_others_are_written
 
 def test_a_batch_and_its_full_read_both_refused_store_only_the_read_error(scene: Scene) -> None:
     switch_on(scene)
-    scene.run()
     base_moved(scene, 11)
     stored = rows(scene)
     scene.github.errors[NAME] = "NOT_FOUND"
@@ -475,7 +516,6 @@ def test_a_batch_and_its_full_read_both_refused_store_only_the_read_error(scene:
 
 def test_a_key_of_a_repository_the_pass_does_not_read_is_neither_batched_nor_read(scene: Scene) -> None:
     switch_on(scene)
-    scene.run()
     scene.reader.queue.enqueue(Key.pull(uuid4(), 5), "base_moved")
     count = len(scene.github.queries)
     scene.run(3)
@@ -484,11 +524,10 @@ def test_a_key_of_a_repository_the_pass_does_not_read_is_neither_batched_nor_rea
 
 
 def test_no_query_asks_two_repositories(scene: Scene) -> None:
-    switch_on(scene)
     docs = scene.github.repos[DOCS]
     docs.branches = {"main": FakeBranch("a" * 40)}
     docs.pulls = {21: FakePull(21, "1" * 40, base="main")}
-    scene.run()
+    switch_on(scene)
     scene.run(60)
     assert scene.one("SELECT count(*) FROM hub.core_pull WHERE number = 21") == (1,)
     base_moved(scene, 12, 13)

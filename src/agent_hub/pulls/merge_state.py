@@ -7,7 +7,10 @@ switch is on, the reader (`agent_hub.pulls.reader.Reader._read_queue`) takes suc
 
 - **Batches** (`batches`): the keys whose reasons are only those two (`MERGE_ONLY`), grouped by repository in the order
   the queue gave them, at most `PULLS_MAX` per batch. A key a reconciliation still waits for (`reader.Reconciling`) is
-  never batched: only its full read completes that reconciliation. A batch names one repository only, so one query
+  never batched: only its full read completes that reconciliation. The reader batches only while the switch
+  `records_decide` is on, and only for a repository with an entry of `core_repos.json`, where the review records
+  decide the reviews and a review comment edited at GitHub decides nothing (`store.recorded_runs`); every other key
+  keeps the full read, which parses the current comments. A batch names one repository only, so one query
   never asks two repositories, and the reader's client reads it within the scope of the installation it reads that
   repository with (`agent_hub.github_access`, ADR-1778), as every other read of the reader.
 - **The query** (`merge_query`): per pull request its number, state, draft state, title and labels, GitHub's merge

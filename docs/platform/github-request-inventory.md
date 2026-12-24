@@ -873,6 +873,7 @@ A new capability stands behind the feature switch named with it (`src/agent_hub/
 - Part S6a (#2385): the pull reader reads the merge state of the keys queued only for `base_moved` and `mergeable` with one query per repository for up to 100 such keys of a pass (H-97 of [hub.md](github-request-inventory/hub.md)), instead of the full read H-11 per key.
   It writes through the reader's own merge state path into `hub.core_pull` and needs no table, no comparison and no migration; every answer it cannot trust falls back to H-11 in the same pass.
   Its switch is `pull_merge_state_batched`; with the switch off the reader reads as before.
+  It acts only while `records_decide` is on and only for a repository with an entry of `core_repos.json`, where the review records decide the reviews; every other key keeps H-11.
 
 ### S7: the hub's pull reader stops reading after a delivery
 
