@@ -832,8 +832,8 @@ def test_a_refresh_that_raised_after_one_that_returned_keeps_no_slot(rig: Rig, m
             monkeypatch.setattr(reconcile_wraps, "sync_wraps", down)
             await inbox.pull_all()
             assert f"runner.inbox begin_failed scope={wg}" in env.log()
-            assert inbox.asked is None
             assert inbox.missing == {}, "a slot was kept with the state of an earlier refresh"
+            assert inbox.asked is None
             monkeypatch.setattr(reconcile_wraps, "sync_wraps", original)
             world.wraps.append(wrap_for("alice", "org", spec.org, 2))
             before = asked(env)
