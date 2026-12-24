@@ -23,7 +23,7 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.agents import acceptance, review_child
+from agent_hub.agents import acceptance, review2_fallback, review_child
 from agent_hub.agents.review2_fallback import Fallback
 from agent_hub.automerge.rules import policy
 from agent_hub.credentials.records import MAX_SUBSCRIPTIONS
@@ -305,6 +305,7 @@ def test_the_question_whether_a_device_opens_further_records_answers_within_100_
     keys.bill.scene.sessions[session] = (task, desk.wg)
     _other_device(keys, MODEL_ACCESS_ORDER)
     asked: list[bool] = []
+    named: list[dict[str, dict[str, str]]] = []
     ops, review = keys.bill.meter.ops, {"child_model": ASTRA, "child_profile": "review"}
 
     def ask() -> None:
@@ -315,6 +316,10 @@ def test_the_question_whether_a_device_opens_further_records_answers_within_100_
         response = ops.register({**ops.request(session, "subagent.request"), **review})
         assert response.status_code == 200, response.text
 
+    def unstartable() -> None:
+        with keys.hub.pool.connection() as connection:
+            named.append(review2_fallback.of_tasks_and_models(connection, [task])[1])
+
     def read(path: str) -> None:
         response = keys.bill.scene.reader.browser.get(path)
         assert response.status_code == 200, response.text
@@ -322,7 +327,8 @@ def test_the_question_whether_a_device_opens_further_records_answers_within_100_
     figures = {
         "takes_further (60,000 assignments, no device)": _slowest(ask),
         "POST /v1/device/operations subagent.request (no device opens the records)": _slowest(register),
-        "GET /v1/device/state (no device opens the records)": _slowest(lambda: keys.bill.meter.state(keys.device)),
+        # the read of `GET /v1/device/state` for the tasks of its device; the route itself is measured below
+        "review2_fallback.of_tasks_and_models (no device opens the records)": _slowest(unstartable),
         "GET /v1/orgs/{org}/models (no device opens the records)": _slowest(
             lambda: read(f"/v1/orgs/{desk.org}/models")
         ),
@@ -332,6 +338,7 @@ def test_the_question_whether_a_device_opens_further_records_answers_within_100_
         ),
     }
     assert asked == [False] * TRIES
+    assert [set(item) for item in named] == [{task}] * TRIES
     assert keys.rows("SELECT DISTINCT reason FROM hub.review2_fallback WHERE task_id = %s", task) == [("credential",)]
     with migrated_db.admin() as admin:
         admin.execute("UPDATE hub.device SET features = array_append(features, %s)", (PROGRAM_RECORDS,))

@@ -470,7 +470,9 @@ def test_the_log_tells_a_record_that_refuses_the_model_from_a_used_up_one(keys: 
     """The words of the first program (`candidates`): `refuses_model` until the refusal's time has passed, `used_up`
     once the record is used up as well."""
     session, primary, further = _sessions(keys)
-    keys.execute("UPDATE hub.session SET model_id = %s WHERE id = %s", ASTRA, session)  # as its runner reported it
+    keys.execute(
+        "UPDATE hub.task SET model_id = %s WHERE id = (SELECT task_id FROM hub.session WHERE id = %s)", ASTRA, session
+    )
     _mark(keys, primary, limits.REFUSED_MODEL, model=ASTRA)
     [(until,)] = keys.rows("SELECT until FROM hub.access_limit WHERE access_key = %s", primary)
     _again(keys, session)
