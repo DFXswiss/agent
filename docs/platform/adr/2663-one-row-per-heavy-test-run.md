@@ -35,7 +35,7 @@ It amends [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md) poi
    It also fails for a run without a row, a row without a run, a heavy test in no run and a test file it cannot read.
 6. No row of the old file is converted, because none stands for a whole run of the new definition; every row starts as one that never ran.
 7. Three runs are a job of `platform-web`, because they hold checks without a test: the build with lint and types, the unit tests with their coverage thresholds, and the static checks of the end-to-end tests.
-   Their rows come from the list of jobs of a run of `heavy-results`.
+   Their rows come from their own commands, or from the list of jobs of a run of `heavy-results`.
 8. The jobs `pytest`, `combine` and `e2e merge` have no row any more.
    They judge the coverage and the inventory of a whole suite, which no single run has; they still run and fail with their suite.
 
