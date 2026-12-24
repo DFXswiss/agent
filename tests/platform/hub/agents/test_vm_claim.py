@@ -141,12 +141,13 @@ def test_a_lost_claim_revokes_the_agent_and_the_page_connects_anew(
     assert [item.data for item in published.items() if item.frame == CLOSE_KEYS] == [{"key_ids": [agent.key_id]}]
     assert hints(published, scene.device) == [{"type": "session.orchestrator", "session_id": scene.session}]
     # the guest ends the revoked orchestrator, and the owner's page can connect the session anew
-    assert state_work(scene) == [{"session_id": scene.session, "step": "revoked", "pairing_id": str(agent.agent_id)}]
+    revoked = {"session_id": scene.session, "step": "revoked", "pairing_id": str(agent.agent_id)}
+    assert state_work(scene) == [revoked]
     after = status_of(scene)
     assert (after["phase"], after["reason"]) == ("connecting", None)  # the page pairs anew
     scene.hub.clock.advance(1)
     assert scene.request().json()["available"] is True
-    assert state_work(scene) == [{"session_id": scene.session, "step": "keys", "pairing_id": None}]
+    assert state_work(scene) == [revoked, {"session_id": scene.session, "step": "keys", "pairing_id": None}]
     # a later report of the revoked pairing changes nothing
     assert device.claim(agent, "claimed")["status"] == "ok"
     assert claim_of(scene, agent) == ("lost", "state_missing")

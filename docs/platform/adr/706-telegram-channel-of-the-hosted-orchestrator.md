@@ -300,8 +300,9 @@ The legacy
   `resuming` and every text to a paused orchestrator ended "not delivered").
   It never resumes while `billing.pause.deferred`
   holds the session (the organization's credit is used up, or a model pause holds it), as a prompt delivery and a wake
-  do not: the session stays paused, the update is held, and after `MAX_HOLDS` passes the chat is told that the
-  message is kept (amendment of 2026-12-24 below).
+  do not: the session stays paused and the message is kept.
+  Used-up credit is told at once (`texts.NO_CREDIT`), a model pause after `MAX_HOLDS` passes (`texts.KEPT`;
+  amendment of 2026-12-24 below).
   **Amended 2026-12-11 (not connected):** only the owner's browser connects a session's orchestrator
   (the request, the keys, the approval and the handover of the page "Orchestrator", ADR-082 §6, ADR-320 §2), so a main
   session of the hosted orchestrator that started without that page has no orchestrator, and no text can become its
@@ -344,8 +345,8 @@ The legacy
   Where the hub names the row's own pairing `active` with its claim stored as `missing`
   (`pairing.claim` of its device view: the hub's own measurement that the session's VM lost the claim after a move,
   which it restores, ADR-320 §4), the chat gets at once the fixed text that the orchestrator is reconnecting after a
-  change of its machine and that the message should be sent again in a moment (reason `pairing_claim_missing`, log
-  word `reconnecting`), instead of a silent hold that ended "not delivered" after 60 passes.
+  change of its machine and that the message is kept (until 2026-12-24: should be sent again in a moment;
+  reason `pairing_claim_missing`, log word `reconnecting`), instead of a silent hold that ended "not delivered" after 60 passes.
   Any other answer of the
   hub - also an `active` pairing whose claim the hub does not store as `missing` - keeps the earlier behaviour: an
   expired pairing or one that is not the row's gets the not-connected text at once, everything else is held; the
@@ -420,9 +421,13 @@ The legacy
   - *What the chat is told:* once per message and reason, that it is kept and what happens next.
     Where only a visit helps (not running, not connected, approval, first message) the text names the reason and ends
     with the link of the page "Orchestrator" at the hub's address (`texts.with_page`).
+    A pause because the organization's credit is used up is told at once too (`texts.NO_CREDIT`), with the link of the page "Billing" in its form without an organization's ID.
     A short hold stays silent for `MAX_HOLDS` passes (about five minutes) and is then told "kept" (`texts.KEPT`).
     The messages behind a kept one are told "kept" once each and never overtake it; what the bridge answers itself
-    (`/status`, `/help`, a `/start`, a sticker) is answered at once.
+    (`/status`, `/help`, a `/start`, a sticker) is answered at the next pass, within 30 seconds.
+    The chat of another linked account gets the reason itself, as it is at that pass, with the first of its messages
+    behind a kept one.
+    A paused session whose orchestrator the user revoked is not woken for a message.
   - *The bounds:* age - 23 hours after the message's date (`inbound.KEPT_MAX_S`; Telegram drops an unconfirmed update
     after 24), then the chat gets `texts.NOT_KEPT` with the link, or "may not have arrived" after an unknown outcome.
     Number: Telegram returns 20 updates at a time (`client.UPDATE_LIMIT`); the last message kept among them is told that later ones
@@ -430,8 +435,11 @@ The legacy
     passes 24 hours before that is dropped by Telegram without a word.
     Size: a message's own bounds as before (§1, ADR-835, ADR-908).
   - *What still ends a message:* the guest's `request_invalid` (this message can never be handed over), a voice message
-    or file too long, too large or not given by Telegram, five failed transcriptions in a row, and a daemon that stops
-    at each of 81 tries.
+    or file too long, too large or not given by Telegram, five failed transcriptions in a row, a file for a guest too
+    old to take files (`texts.FILES_NOT_YET`), an account unlinked meanwhile (its message is ignored without a word),
+    and a daemon that stops at each of 81 tries.
+  - *A text that says a message is kept* is recorded before it is sent and never repeated after an unknown outcome:
+    when that one send fails, or the daemon stops in between, the chat lacks the word, not the message.
   - *Which device tells it:* `agents.hosted.channel` names the newest main session *that has a device*: while a new
     session waits for its device, or fails before it gets one, the device of the one before keeps polling and tells the
     chat (before, no device served the bot then, and nobody answered).
@@ -500,7 +508,9 @@ The legacy
   connection waits for the approval - open that page to approve it (a pairing still open, §4); it has started but waits
   for its first message in the
   web client - write to it there once (a main session
-  waiting in its terminal, §4) - each of these four with the same promise and the link of the page; the message is kept
+  waiting in its terminal, §4) - each of these four with the same promise and the link of the page; it is paused because
+  the credit of the private organization is used up, with the same promise and the link of the page "Billing"
+  (`texts.NO_CREDIT`, also as the answer to `/status` then); the message is kept
   and passed on as soon as possible, also as the last one that gets an answer; it was not passed on within 23 hours,
   with the link (§4, amendment of 2026-12-24); "Your orchestrator is reconnecting after a change of its machine.
   Your message is kept and passed on by itself in a moment."
@@ -737,6 +747,7 @@ This section takes over the parts that need no new right and no hub change:
   with a row whose keys are only registered, it asks the hub once and answers the text a message would get where
   waiting cannot connect its orchestrator - not connected, or waiting for the approval -, and for a main session
   waiting in its terminal the first-message text of §6 (§4, amendments of 2026-12-11).
+  A session paused while its organization has no credit left gets the text of a message then (`texts.NO_CREDIT`, §6).
   With more text, or addressed to another bot, they are prompts like any text.
   Strangers stay refused silently (§6).
 - **Receipt** (nanobot's `react_emoji`): a prompt or voice message, and since ADR-908 a picture or a file, the
