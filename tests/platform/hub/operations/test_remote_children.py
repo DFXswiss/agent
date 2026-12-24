@@ -22,7 +22,7 @@ from uuid import UUID
 import psycopg
 import pytest
 
-from agent_hub.audit.chain import AUDIT_LOCK
+from agent_hub.audit.chain import AUDIT_LOCK, try_audit_lock
 from agent_hub.capacity import room as capacity_room
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
@@ -1523,6 +1523,19 @@ def test_with_the_switch_off_the_sweep_still_ends_a_first_child_whose_request_en
         assert remote.busy(connection, task) is None
 
 
+def test_waiting_answers_none_for_a_main_session_and_reads_its_waiting_child(ops: Ops) -> None:
+    """`child_retry.waiting` (`WAITING_SQL`, joined to the parent and to the `subagent.request`) answers None for a
+    session without a parent - the main session of the task - and reads its waiting first child: the parent's device,
+    a first child (no attempt) whose request still lives."""
+    _task, _operation, child = _first_child_waiting(ops)
+    [(parent,)] = ops.desk.rows("SELECT parent_session_id::text FROM hub.session WHERE id = %s", child)
+    with ops.hub.pool.connection() as connection:
+        assert child_retry.waiting(connection, parent) is None
+        read = child_retry.waiting(connection, child)
+    assert read is not None
+    assert (read.parent_device, read.attempt, read.live) == (ops.device.id, False, True)
+
+
 @pytest.mark.parametrize("parent_room", [True, False], ids=["parent_has_room", "no_room"])
 def test_with_the_switch_off_a_first_child_left_waiting_is_ended_with_its_reason_never_placed(
     ops: Ops, monkeypatch: pytest.MonkeyPatch, parent_room: bool
@@ -1805,7 +1818,7 @@ def test_the_sweep_never_waits_for_the_audit_lock_of_a_registration_that_waits_f
 
     with psycopg.connect(migrated_db.writer_url) as holder, psycopg.connect(migrated_db.writer_url) as watcher:
         registering = threading.Thread(target=lambda: lock_task(holder, task))
-        real = scheduler_reschedule.try_audit_lock
+        real = try_audit_lock
 
         def tried(connection: Any) -> None:
             """The sweep holds the child's task row: the registration asks for it and waits, then the sweep tries."""

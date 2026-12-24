@@ -22,6 +22,7 @@ import pytest
 
 from agent_hub.operations import placement
 from agent_hub.operations.register import CHILD_MODEL_REFUSAL
+from agent_hub.scheduler import load
 from agent_hub.sessions.taskstate import TaskRow, lock_task
 from agent_runner.operations.extensions import OPERATION_ERROR_CODES
 from agent_runner.operations.register import parse_decision
@@ -138,9 +139,14 @@ def test_a_child_bound_to_its_parent_is_refused(ops: Ops) -> None:
     _assert_refused(ops, operation, answer)
 
 
-def test_the_placement_answers_no_device_for_an_outdated_parent(ops: Ops) -> None:
+@pytest.mark.parametrize("anywhere", [True, False], ids=["on", "off"])
+def test_the_placement_answers_no_device_for_an_outdated_parent(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, anywhere: bool
+) -> None:
     """`placement.device_for` answers None whenever the parent's device does not run the task's model, also for a
-    child bound to its parent and while another device runs the model and has room; it never places such a child."""
+    child bound to its parent and while another device runs the model and has room; it never places such a child -
+    with the hub switch `child_anywhere` on (`placement._by_order`) and off (`placement._beside_parent`)."""
+    monkeypatch.setitem(load._bound, "child_anywhere", anywhere)
     task, _parent = _parent_on_old(ops)
     now = ops.hub.clock()
     with ops.hub.pool.connection() as connection:
@@ -291,9 +297,12 @@ def test_choosing_the_model_keeps_a_waiting_child_on_a_device_that_runs_it_switc
 
 @pytest.mark.usefixtures("child_anywhere_off")
 def test_a_child_of_a_parent_on_a_device_that_runs_the_model_stays_there_switch_off(ops: Ops) -> None:
-    """The parent's device runs the model and no device reports room for a child: the child starts there as before."""
+    """The parent's device runs the model and no device reports room for a child: the child starts there as before
+    (`placement._beside_parent`: no candidate with room, so the parent's device). The parent's device states its free
+    RAM below one child, so `Ops.register` gives it no room (`Ops.child_room`); the other device keeps its default."""
     task, parent = ops.session()
     _announce(ops, ops.device)
     _choose_model(ops, task)
+    _room(ops, ops.device, children=0.5)
     operation, _answer = ops.decide(parent, SUBAGENT)
     assert _children(ops, operation) == [(ops.device.id,)]
