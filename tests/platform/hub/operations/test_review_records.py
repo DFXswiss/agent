@@ -31,10 +31,12 @@ from agent_hub.errors import HubError
 from agent_hub.features import Switches
 from agent_hub.operations import register, review_records, reviews
 from agent_hub.operations.device_state import API
-from agent_hub.pulls import a38_reviews
+from agent_hub.pulls import a38_reviews, handoff
+from agent_hub.pulls import signals as pull_signals
 from agent_hub.pulls import store as pull_store
 from agent_hub.pulls.a38_reviews import Review
 from agent_hub.pulls.graphql import Comment, Pull
+from agent_hub.pulls.queue import DirtyQueue, Item, Key
 from agent_hub.records import lists, store
 from agent_runner.operations import checks, failures
 from agent_runner.operations import review_record as runner_record
@@ -421,7 +423,7 @@ def test_the_reader_compares_no_comment_with_a_record(ops: Ops, monkeypatch: pyt
     repo = seed(ops, task)
     assert told(ops.register(verdict(ops, session)).json()) == ACCEPTED
     parsed = {"agrees": Review(1, HEAD, "defects", 2), "differs": Review(1, HEAD, "no_defect", 0)}
-    monkeypatch.setattr(a38_reviews, "read_comment_once", parsed.get)
+    monkeypatch.setattr(a38_reviews, "read_comment_once", lambda body, **_: parsed.get(body))
     read_pull(ops, repo, "agrees", "differs")
     assert pull_counts(ops) == (0, 0, 1)
     assert ops.desk.rows("SELECT count(*) FROM hub.core_review WHERE comment_id IS NOT NULL") == [(2,)]
@@ -501,6 +503,43 @@ def test_with_records_decide_the_record_writes_its_review_row_and_the_review_col
     ]
     assert ops.desk.rows(REVIEW_COLUMNS) == [(1, "defects", HEAD, 1, "no_defect", HEAD)]
     assert ops.desk.rows("SELECT count(*) FROM hub.core_review WHERE comment_id IS NOT NULL") == [(1,)]
+
+
+@pytest.mark.parametrize("switches", [None, IN_ADDITION], ids=["records-decide-on", "records-decide-off"])
+def test_a_record_puts_its_pull_request_into_the_readers_queue_after_its_commit(
+    ops: Ops, switches: Switches | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Cause 2 of #2474 (develop e539dff8a): the record's review row moves the pull request's `changed_at`, which makes
+    the kept facts of the head stale (`hubfacts.fresh`), and nothing on GitHub changes after a record, so the sweep said
+    `assessment_pending` until the reader read the pull request by chance. With `records_decide` on, the accepted
+    record puts the pull request into the central reader's queue after the commit (`pulls.signals.RECORDED`, reason
+    `review`) and nothing more; a repetition writes no row and queues nothing, nor does a record while the comment
+    decides."""
+    monkeypatch.setattr(pull_store, "review2_model", lambda repo, base: None)
+    waiting = DirtyQueue()
+    monkeypatch.setattr(handoff, "QUEUE", waiting)
+    task, session = ops.session()
+    repo = seed(ops, task)
+    first = verdict(ops, session)
+    assert told(ops.register(first).json()) == ACCEPTED
+    queued = [Item(Key.pull(repo, 7), frozenset({"review"}))] if switches is None else []
+    assert waiting.take() == queued
+    for item in queued:
+        waiting.done(item.key)
+    assert told(ops.register(first).json()) == (*ACCEPTED[:3], True)
+    assert waiting.stats() == {"waiting": 0, "reading": 0, "dropped": 0}
+
+
+def test_the_signal_of_a_record_queues_the_pull_request_and_nothing_more(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`pulls.signals.on_recorded`, as `agent_hub.signals` delivers it: the key of the pull request with the reason
+    `review` into the dirty queue (`handoff.enqueue`), in memory, no statement; the signal is the area's subscriber."""
+    waiting = DirtyQueue()
+    monkeypatch.setattr(handoff, "QUEUE", waiting)
+    repo = UUID(str(uuid7()))
+    pull_signals.on_recorded(pull_signals.RECORDED, {"repo_id": repo, "number": 7})
+    pull_signals.on_recorded(pull_signals.RECORDED, {"repo_id": repo, "number": 7})  # coalesced into one read
+    assert waiting.take() == [Item(Key.pull(repo, 7), frozenset({"review"}))]
+    assert dict(pull_signals.SUBSCRIBERS) == {pull_signals.RECORDED: [pull_signals.on_recorded]}
 
 
 @pytest.mark.parametrize("switches", [None, IN_ADDITION], ids=["records-decide-on", "records-decide-off"])

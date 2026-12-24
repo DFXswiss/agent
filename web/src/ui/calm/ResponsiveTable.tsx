@@ -429,12 +429,14 @@ export function ResponsiveTable<T>(props: ResponsiveTableProps<T>) {
   );
   const framed =
     scroll || capped ? (
-      // a keyboard reaches the frame to scroll it; its name is the table's
+      // a keyboard reaches the frame to scroll it; its name is the table's. The frame is positioned where it scrolls
+      // sideways, so it clips the visually hidden head of the menu column too: an absolute element is clipped only by
+      // a frame that contains its containing block, and past the last column it widened the whole page (ADR-796 C12)
       <div
         role="region"
         aria-label={label}
         tabIndex={0}
-        className={`min-w-0${scroll ? ' md:overflow-x-auto' : ''}${
+        className={`min-w-0${scroll ? ' md:relative md:overflow-x-auto' : ''}${
           capped ? ` md:max-h-[480px] md:overflow-y-auto${card ? ` ${INNER.frame}` : ''}` : ''
         } focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700`}
         {...(scroll && { 'data-scroll-ok': '' })}
