@@ -22,7 +22,7 @@ decides which records exist; the device judges them against the repository's job
 **Statements** (ADR-1191): the device's view (`_device_work`), and nothing else while a switch is off; else the
 repository by the key `core_repo_listed_name`, the pull request by the key `core_pull_repo_id_number_key` and at most
 `MAX_RUNS` records of the head by the partial index `pull_record_local_ci` (its prefix repository, number and head,
-then `ran_at`, read backwards: newest run first).
+then `ran_at` and the session, read backwards: newest run first, no sort).
 Nothing is written, no GitHub request is made.
 """
 
@@ -51,7 +51,7 @@ _PULL = "SELECT head_sha FROM hub.core_pull WHERE repo_id = %s AND number = %s"
 _RECORDS = (
     "SELECT base_sha, ran_at, runner_version, ci_private, ci_omitted, ci_jobs, ci_outcomes, ci_exits, ci_durations_ms,"
     " ci_timeouts_ms FROM hub.pull_record WHERE repo_id = %s AND number = %s AND head_sha = %s AND kind = 'local_ci'"
-    " ORDER BY ran_at DESC, id DESC LIMIT %s"
+    " ORDER BY ran_at DESC, session_id DESC LIMIT %s"
 )
 """The local CI records of the head, newest run first (`pull_record_local_ci`), at most `MAX_RUNS`."""
 
