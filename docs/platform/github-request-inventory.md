@@ -954,12 +954,13 @@ The comparison drafts #2250, #2251, #2253 and #2254 are deferred as they are; th
   2. The keeper's conflict watch: a round woken by a `push` or `pull_request` event reads only the links of the repositories the events named.
      The tick of 120 seconds still reads every uncovered link (`src/agent_runner/github/events.py:133` to `:144`, `:255` to `:257`, `:341` to `:347`; `src/agent_runner/github/tasks.py:33` to `:39`; `src/agent_runner/github/watch.py:1860` to `:1906`).
      Planned switch: `keeper_event_scope` (#2405); this is the largest remaining load.
-  3. `github.update_pull_request` drops the first read R-062 of an update that names neither `draft` nor `labels`, where the hub has no facts or on a retry (`src/agent_runner/github/pull_update.py:104` to `:125`, `:239` to `:247`); this saves little.
-     Planned switch: `pull_update_no_first_read`; it follows only after the change that moves the review comments to records has merged, because both change the same file.
-  4. The batched read of the merge state (switch `pull_merge_state_batched`, #2385).
-  5. The installation scope from deliveries (#2251), after S5b.
-  6. The session reads from the mirror, S9b to S9e, on the routes of #2255.
+  3. The batched read of the merge state (switch `pull_merge_state_batched`, #2385).
+  4. The installation scope from deliveries (#2251), after S5b.
+  5. The session reads from the mirror, S9b to S9e, on the routes of #2255.
 
+  - `github.update_pull_request` without the first read R-062 of an update that names neither `draft` nor `labels` is not built (`src/agent_runner/github/pull_update.py:104` to `:125`, `:239` to `:247`): it saves at most one request per executed update.
+    How many updates name neither `draft` nor `labels` cannot be counted, because the meter books the pre-check's read, the first read and the read after the writes under the same labels, so the gain is not shown.
+    The labels are the type the pre-check and the executor set alike (`src/agent_runner/operations/pipeline.py:686`, `:1299`) and the endpoint without the number (`src/agent_runner/github/quota.py:262` to `:268`).
   - `github.push` without the comparison R-090 is not built: the comparison's answer also gives the verification of each pushed commit (`src/agent_runner/github/push.py:134` to `:169`).
     Without it one read of the commit replaces it (`src/agent_runner/github/push.py:245` to `:260`), so no request is saved; the answer of the commit's creation does not keep its verification (`src/agent_runner/github/commit.py:922` to `:924`).
   - `github.commit` without the parent's tree listing R-085 is not built: the listing gives the mode and type of every entry, the entries that are no regular files, the parent's tree and whether GitHub cut the listing (`src/agent_runner/github/commit.py:238` to `:306`, `:363` to `:371`).

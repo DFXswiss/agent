@@ -276,11 +276,12 @@ The plan's section 8 names the code of each step; the load named below is an est
 1. The first read of `github.update_pull_request` is already answered from the hub's facts through the existing switch `hub_pull_facts`, for the first attempt of an update that sets no draft state and writes its labels, if any, as one replacement; no new change.
 2. A round of the keeper's conflict watch woken by a `push` or `pull_request` event reads only the links of the repositories the events named, while the tick of 120 seconds still reads every uncovered link.
    Planned switch: `keeper_event_scope` (#2405); this is the largest remaining load.
-3. `github.update_pull_request` drops the first read R-062 of an update that names neither `draft` nor `labels`, where the hub has no facts or on a retry; this saves little.
-   Planned switch: `pull_update_no_first_read`; it follows only after the change that moves the review comments to records has merged, because both change the same file.
-4. The batched read of the merge state (switch `pull_merge_state_batched`, #2385).
-5. The installation scope from deliveries (#2251), after S5b.
-6. The session reads from the mirror, S9b to S9e, on the routes of #2255.
+3. The batched read of the merge state (switch `pull_merge_state_batched`, #2385).
+4. The installation scope from deliveries (#2251), after S5b.
+5. The session reads from the mirror, S9b to S9e, on the routes of #2255.
+
+`github.update_pull_request` without the first read R-062 of an update that names neither `draft` nor `labels` is not built: it saves at most one request per executed update.
+How many updates name neither `draft` nor `labels` cannot be counted, because the meter books the pre-check's read, the first read and the read after the writes under the same labels, so the gain is not shown.
 
 `github.push` without the comparison R-090 is not built: the comparison's answer also gives the verification of each pushed commit, and without it one read of the commit replaces it, so no request is saved; the answer of the commit's creation does not keep its verification.
 `github.commit` without the parent's tree listing R-085 is not built: the listing gives the mode and type of every entry, the entries that are no regular files, the parent's tree and whether GitHub cut the listing, while the runner's own record holds only path and blob per session, so it cannot serve the listing exactly.
