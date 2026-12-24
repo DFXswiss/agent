@@ -18,6 +18,7 @@
 //   merge request's state. There is no second round for a request, the page never signs by itself, and a sign-in is
 //   never an approval. A key is "registered", never "ready", since nobody here confirms that it is allowlisted; and the
 //   page never says that two devices or two people are needed - two distinct keys are.
+// - Once a request is ordered, the steps of its rollout as the target reports them (`RolloutSteps`, section 11).
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { CeremonyCancelled } from '../../core/account/ceremony';
 import { listTargets } from '../../core/deploy/targets';
@@ -58,6 +59,7 @@ import { BUTTON as KIT_BUTTON, PRIMARY as KIT_PRIMARY } from '../screens/members
 import { useAppEnv } from '../shell/context';
 import { ApprovalKeys } from './ApprovalKeys';
 import { useReleaseGrant } from './ReleaseCard';
+import { RolloutSteps } from './RolloutSteps';
 import '../../core/i18n/lazy/merge';
 import '../../core/i18n/lazy/release';
 
@@ -379,6 +381,12 @@ function Flow({
         />
       )}
       {notice !== null && <NoticeLine notice={notice} />}
+      <RolloutSteps
+        org={org}
+        wg={wg}
+        number={number}
+        refresh={`${attempt} ${view.kind === 'ready' ? (view.approval?.state ?? '') : ''}`}
+      />
       {view.kind !== 'loading' && view.kind !== 'failed' && view.kind !== 'keys' && (
         <button type="button" className={BUTTON} onClick={reread} disabled={busy} data-testid="release.approve.reload">
           {t('release.approve.reload')}
