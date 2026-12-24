@@ -466,8 +466,8 @@ def test_a_failed_read_of_one_start_never_ends_the_pass(
     caplog: pytest.LogCaptureFixture,
     read: str,
 ) -> None:
-    """The order of #2461: a start whose hold or trusted workflows cannot be read is that start's `error`, logged with
-    its reason, without a record, and the pass goes on with the next start in the same pass; with `LIMIT` 1 the error
+    """The order of #2461: a start whose hold or trusted workflows cannot be read is that start's `read_failed`, logged
+    with its reason, without a record, and the pass goes on with the next start in the same pass; with `LIMIT` 1 it
     is no outcome that ends the pass. A later pass carries the failed start out once its read works."""
     repo = _seed(owner)
     failing = _start(owner, repo, clock() - timedelta(seconds=2))  # the oldest, read first
@@ -480,7 +480,7 @@ def test_a_failed_read_of_one_start_never_ends_the_pass(
         dispatcher = Dispatching()
         _failing_trusted(monkeypatch, {failing})
     with caplog.at_level("ERROR", logger="agent_hub.prflow"):
-        assert dispatch.run_pass(hub_pool, clock(), dispatcher, Assessing()) == {"error": 1, "done": 1}
+        assert dispatch.run_pass(hub_pool, clock(), dispatcher, Assessing()) == {"read_failed": 1, "done": 1}
     assert f"key={failing}" in caplog.text
     assert "the read before the claim failed" in caplog.text
     assert ("could not be read" if read == "held" else "statement timeout") in caplog.text
@@ -509,14 +509,33 @@ def test_held_or_failing_oldest_starts_never_hide_newer_ones(
     monkeypatch.setattr(dispatch, "LIMIT", 2)
     monkeypatch.setattr(dispatch, "PAGES", 2)
     dispatcher = Dispatching(listed=frozenset({REPO.lower()}))
-    assert dispatch.run_pass(hub_pool, clock(), dispatcher, Assessing()) == {"held:no_light_workflows": 2, "error": 2}
+    assert dispatch.run_pass(hub_pool, clock(), dispatcher, Assessing()) == {
+        "held:no_light_workflows": 2,
+        "read_failed": 2,
+    }
     assert _position() is not None
     assert dispatch.run_pass(hub_pool, clock(), dispatcher, Assessing()) == {"done": 1}
     assert _position() is None
     assert _runs(owner) == {newer: "done"}
     assert set(held + failing).isdisjoint(_claims(owner))
     # the next pass starts with the oldest again: the held and failing starts are tried again
-    assert dispatch.run_pass(hub_pool, clock(), dispatcher, Assessing()) == {"held:no_light_workflows": 2, "error": 2}
+    assert dispatch.run_pass(hub_pool, clock(), dispatcher, Assessing()) == {
+        "held:no_light_workflows": 2,
+        "read_failed": 2,
+    }
+
+
+def test_an_error_after_the_claim_still_counts_towards_the_limit(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #2461, hint 1: a failure inside `live._one` may follow a committed claim, so the start may have been
+    sent; it stays `error` and counts towards `LIMIT`, so such failures never let a pass send more than `LIMIT`."""
+    repo = _seed(owner)
+    for n in range(2):
+        _start(owner, repo, clock() - timedelta(seconds=2 - n))
+    monkeypatch.setattr(dispatch, "LIMIT", 1)
+    monkeypatch.setattr(live, "_one", lambda *_args: "error")
+    assert dispatch.run_pass(hub_pool, clock(), Dispatching(), Assessing()) == {"error": 1}
 
 
 def test_a_pass_that_stops_after_its_outcomes_goes_on_after_them_next_time(
