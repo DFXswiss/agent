@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import ipaddress
 import itertools
+import operator
 import re
 import subprocess
 from collections.abc import Iterator
@@ -112,18 +113,40 @@ TOKEN_MARKS = (
     "-----BEGIN ",
     "xo" + "x",
 )
-PRAGMA_MARKS = (_COVER, "ignore", "no" + "qa")
-"""Lower case: `PRAGMA_RE` ignores case (`_may_hold_pragma`). Three of its five alternatives end with the second."""
+PRAGMA_MARKS = (
+    ("#", _COVER),
+    ("istanbul", "ignore"),
+    ("v8", "ignore"),
+    ("c8", "ignore"),
+    ("#", "type:", "ignore"),
+    ("#", "no" + "qa"),
+)
+"""Lower case: `PRAGMA_RE` ignores case (`_may_hold_pragma`). One entry per alternative of the pattern (two for the
+one that reads two names): the literal parts a text must hold, all of them, for that alternative to match. A text
+that holds the word of the second part alone, as thousands of files do, is no longer read by the pattern."""
 _FORBIDDEN_NAME_PREFIXES = frozenset(bytes.fromhex(digest) for digest in FORBIDDEN_NAME_DIGESTS)
 """The digests as bytes: the first 16 bytes of a SHA-256 are its first 32 hex digits."""
-_DIGITS = "0123456789"
+_DIGITS = b"0123456789"
+_NO_WORD_TO_BLANK = bytes(byte if chr(byte) in "abcdefghijklmnopqrstuvwxyz0123456789" else 32 for byte in range(256))
+"""Every byte that is no lower-case letter and no digit of ASCII becomes a blank (`_words`)."""
 NO_NAMES_KEPT = 400_000
 """How many candidates the scan remembers as no internal name, so their digest is not computed again in the next
 file: the files share most of their words and pairs of words. Remembered is only what a digest showed to be no name,
 so nothing is ever left out of a finding; the bound keeps the memory of a test worker small (some tens of MiB)."""
-_NO_NAMES: set[str] = set()
+_NO_NAMES: set[bytes] = set()
+"""With every candidate it also holds that candidate without its trailing digits (`name_findings` adds both or
+neither, `test_the_memory_of_no_names_holds_the_stripped_candidates`)."""
+IPV4_MARK = re.compile(r"\.\d{1,3}\.\d{1,3}\.\d")
+"""Three dots with one to three digits between them and a digit after the last: part of every match of `IPV4_RE`.
+It starts with a literal, so the search goes from dot to dot instead of asking the pattern at every character."""
 IPV6_MARK = re.compile(r":[0-9A-Fa-f]{0,4}:")
 """Two colons with at most four hex digits between them: part of every match of `IPV6_RE`, and found much faster."""
+IPV6_INTERNAL_MARK = re.compile(r"[Ff][C-Ec-e][0-9A-Fa-f]{2}:")
+"""How every match of `IPV6_RE` begins that is an address of `FORBIDDEN_IPV6_NETS`: both networks lie in the top
+sixteenth of the address space, so the first group of such an address is written with all four hex digits, an f
+and then c, d or e (c and d for the unique-local addresses, e for the link-local ones), and the pattern has a colon
+after its first group. A text without it holds no finding of `IPV6_RE`, whatever else that pattern matches there
+(times of day, the double colon of other languages, documentation addresses)."""
 
 
 def _net(first: int, second: int, third: int, prefix: int) -> ipaddress.IPv4Network:
@@ -149,12 +172,15 @@ IPV6_RE = re.compile(r"(?<![\w:.])([0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{0,4}){2,7})(?
 def name_findings(text: str) -> list[str]:
     """Internal names by digest: each word, and each two neighbouring words written together (a name spelled with a
     blank, as in a concept quotation, KOR-38)."""
-    words = re.findall(r"[a-z0-9]+", text.lower())
-    tokens = set(words) | {first + second for first, second in itertools.pairwise(words)}
+    words = _words(text)
+    tokens = set(words)
+    tokens.update(map(operator.add, words, itertools.islice(words, 1, None)))
     # Nearly every text names none: one digest per distinct candidate of the whole text says so, instead of two per
-    # token, and a candidate another text already showed to be no name needs none. Only a text that names one is read
-    # token by token, for the same findings as before.
-    unknown = (tokens | {token.rstrip(_DIGITS) for token in tokens}) - _NO_NAMES
+    # token, and a candidate another text already showed to be no name needs none. A remembered token needs no look
+    # at its form without trailing digits either: the memory holds that form with it. Only a text that names one is
+    # read token by token, for the same findings as before.
+    unknown = tokens - _NO_NAMES
+    unknown |= {token.rstrip(_DIGITS) for token in unknown} - _NO_NAMES
     if not any(_forbidden_name(candidate) for candidate in unknown):
         if len(_NO_NAMES) < NO_NAMES_KEPT:
             _NO_NAMES.update(unknown)
@@ -163,24 +189,32 @@ def name_findings(text: str) -> list[str]:
     for token in tokens:
         for candidate in {token, token.rstrip(_DIGITS)}:
             if _forbidden_name(candidate):
-                found.append(f"internal name (digest of {candidate[:2]}…)")
+                found.append(f"internal name (digest of {candidate[:2].decode()}…)")
     return found
 
 
-def _forbidden_name(candidate: str) -> bool:
-    return hashlib.sha256(candidate.encode()).digest()[:16] in _FORBIDDEN_NAME_PREFIXES
+def _words(text: str) -> list[bytes]:
+    """The words of `[a-z0-9]+` in the lower-cased text, in their order, as bytes: what `re.findall` returns for
+    that pattern, read four times faster. The text is lower-cased as text (outside ASCII that yields letters of
+    ASCII, a capital I with a dot for one), then every byte of its UTF-8 that is no letter and no digit of ASCII
+    becomes a blank - every byte of a character outside ASCII is one - and the blanks split it."""
+    return text.lower().encode("utf-8", "surrogatepass").translate(_NO_WORD_TO_BLANK).split()
+
+
+def _forbidden_name(candidate: bytes) -> bool:
+    return hashlib.sha256(candidate).digest()[:16] in _FORBIDDEN_NAME_PREFIXES
 
 
 def address_findings(text: str) -> list[str]:
     found = []
-    for literal in IPV4_RE.findall(text):
+    for literal in IPV4_RE.findall(text) if IPV4_MARK.search(text) else ():
         try:
             v4 = ipaddress.IPv4Address(literal)
         except ValueError:
             continue
         if v4 not in ALLOWED_IPV4 and not any(v4 in net for net in ALLOWED_IPV4_NETS):
             found.append(f"IP address {literal}")
-    for literal in IPV6_RE.findall(text) if IPV6_MARK.search(text) else ():
+    for literal in IPV6_RE.findall(text) if IPV6_MARK.search(text) and IPV6_INTERNAL_MARK.search(text) else ():
         try:
             v6 = ipaddress.IPv6Address(literal)
         except ValueError:
@@ -191,7 +225,7 @@ def address_findings(text: str) -> list[str]:
 
 
 def reference_addresses(text: str) -> list[str]:
-    """`address_findings` without the mark of `IPV6_RE` (`reference_findings`)."""
+    """`address_findings` without the marks of `IPV4_RE` and `IPV6_RE` (`reference_findings`)."""
     found = []
     for literal in IPV4_RE.findall(text):
         try:
@@ -232,7 +266,7 @@ def _may_hold_pragma(text: str) -> bool:
     if not text.isascii():
         return True
     lowered = text.lower()
-    return any(mark in lowered for mark in PRAGMA_MARKS)
+    return any(all(part in lowered for part in parts) for parts in PRAGMA_MARKS)
 
 
 def reference_findings(text: str, *, code: bool) -> list[str]:
@@ -346,6 +380,7 @@ PRAGMAS = (
     "# " + _COVER.upper() + ": NO BRANCH",
     "/* istanbul" + " ignore next */",
     "/* v8" + " ignore next */",
+    "/* c8" + " ignore next */",
     "x = 1  # type" + ": ignore",
     "x = 1  # no" + "qa",
 )
@@ -375,16 +410,26 @@ TOKENS = (
     *("xox" + letter + "-" + "1" * 12 for letter in "abposr"),
 )
 """A match of every alternative of `TOKEN_RE`, with every letter its two classes allow."""
-VIOLATIONS = (
-    "ssh runner" + DOT + "local",
+IPV4_VIOLATIONS = (
     "10" + DOT + "1.2.3",
     "192" + DOT + "168.1.20",
     "172" + DOT + "20.0.1",
     "169" + DOT + "254.1.1",
     "100" + DOT + "64.0.9",
     "8" + DOT + "8.4.4",
+)
+IPV6_VIOLATIONS = (
     "fd" + "12:3456::1",
     "fe" + "80::1%en0",
+    "fc" + "00::",
+    "x=FE" + "BF:0:0:0:0:0:0:1,",
+    "fd" + "ff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+)
+"""Among them the first and the last address of the forbidden networks, and one in capitals between other signs."""
+VIOLATIONS = (
+    "ssh runner" + DOT + "local",
+    *IPV4_VIOLATIONS,
+    *IPV6_VIOLATIONS,
     "/" + "Users/someone/x",
     "claude" + "-abo2",
     *TOKENS,
@@ -481,18 +526,59 @@ def test_every_pattern_with_marks_has_a_sample_that_needs_them(monkeypatch: pyte
         assert all(reference_findings(sample, code=False) for sample in needing), mark
         monkeypatch.undo()
     assert all(any(mark in sample for mark in token_marks) for sample in TOKENS)
-    for mark in pragma_marks:
-        needing = [sample for sample in PRAGMAS if mark in sample.lower()]
-        assert needing, mark
-        monkeypatch.setitem(module, "PRAGMA_MARKS", tuple(other for other in pragma_marks if other != mark))
+    for parts in pragma_marks:
+        needing = [sample for sample in PRAGMAS if all(part in sample.lower() for part in parts)]
+        assert needing, parts
+        monkeypatch.setitem(module, "PRAGMA_MARKS", tuple(other for other in pragma_marks if other != parts))
         lost = [sample for sample in needing if text_findings(sample, code=True) == []]
-        assert lost, mark
-        assert all(reference_findings(sample, code=True) for sample in lost), mark
+        assert lost, parts
+        assert all(reference_findings(sample, code=True) for sample in lost), parts
         monkeypatch.undo()
+    assert all(any(all(part in sample.lower() for part in parts) for parts in pragma_marks) for sample in PRAGMAS)
     host = VIOLATIONS[0]
     monkeypatch.setitem(module, "LOCAL_HOST_MARK", "no such text")
     assert text_findings(host, code=False) == []
     assert reference_findings(host, code=False)
+    monkeypatch.undo()
+    never = re.compile("(?!)")
+    marked = {"IPV4_MARK": IPV4_VIOLATIONS, "IPV6_MARK": IPV6_VIOLATIONS, "IPV6_INTERNAL_MARK": IPV6_VIOLATIONS}
+    for mark, samples in marked.items():
+        monkeypatch.setitem(module, mark, never)
+        assert all(text_findings(sample, code=False) == [] for sample in samples), mark
+        assert all(reference_findings(sample, code=False) for sample in samples), mark
+        monkeypatch.undo()
+
+
+TRICKY_WORDS = (
+    chr(0x130) + "stanbul and " + chr(0x212A) + "9 and a" + chr(0x17F) + "b",
+    "ü7é8 naïve\tfaçade\x0b\x0c\x1f\x7f\xa0end",
+    "A_b-C.d/e:f\r\ng0h" + chr(0x660) + chr(0xFF11) + "i" + chr(0x1F600) + "j",
+    "x" + chr(0xD800) + "y" + chr(0) + "z",
+)
+"""Texts whose lower case differs outside ASCII (a capital I with a dot, the Kelvin sign, a long s), digits and
+blanks outside ASCII, control characters and a lone surrogate: `_words` reads them as the pattern does."""
+
+
+def test_the_words_are_those_of_the_pattern() -> None:
+    """`_words` returns what the scan read before: every match of `[a-z0-9]+` in the lower-cased text, in order."""
+    texts = [*SAMPLES, *TRICKY_WORDS, "".join(chr(point) for point in range(0x3000))]
+    texts += [path.read_text(encoding="utf-8") for path in sorted(Path(__file__).parent.glob("*.py"))[:12]]
+    for text in texts:
+        assert [word.decode() for word in _words(text)] == re.findall(r"[a-z0-9]+", text.lower()), text[:40]
+
+
+def test_the_memory_of_no_names_holds_the_stripped_candidates() -> None:
+    """`name_findings` does not strip the digits of a token it remembers as no name, because the memory holds the
+    stripped form as well. So a name with digits behind it is found after its text without the name was read."""
+    name = NAMES[1].rstrip("0123456789")
+    assert name_findings("some words7 before 12 and after3x 45") == []
+    assert name_findings(name[:-1] + " 77 " + name[1:] + "8") == []
+    assert _NO_NAMES
+    assert all(token.rstrip(_DIGITS) in _NO_NAMES for token in _NO_NAMES)
+    assert len(name_findings("some words7 before " + name + "77 and after3x")) == len(
+        reference_findings("some words7 before " + name + "77 and after3x", code=False)
+    )
+    assert name_findings("some words7 before " + name + "77 and after3x")
 
 
 def test_scan_reports_and_skips(tmp_path: Path) -> None:

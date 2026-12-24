@@ -1475,6 +1475,67 @@ def test_many_requests_on_a_parents_device_with_room_for_one_spread(ops: Ops) ->
         assert placement.booked_mib(connection, other.id) == 3 * placement.CHILD_MIB
 
 
+# --- the parent's device kept on the child (hub migration 20261224133000_session_parent_device_kept) -----------------
+
+
+def _parent_device(ops: Ops, session: str) -> str | None:
+    """`parent_device_id` of the session, the column `remote.LISTING_SQL` reads the device's remote children by."""
+    [(found,)] = ops.desk.rows("SELECT parent_device_id::text FROM hub.session WHERE id = %s", session)
+    return None if found is None else str(found)
+
+
+def _remote_of(ops: Ops, device: Actor) -> list[str]:
+    """The children the device's state lists as its remote children (`remote_children`)."""
+    return [item["session_id"] for item in _state(ops, device)["remote_children"]]
+
+
+def test_a_child_keeps_its_parents_device_and_a_main_session_none(ops: Ops) -> None:
+    """The trigger `session_parent_device` writes the parent's device into a new child (ADR-1191, V1); a main session
+    has no parent and keeps NULL; the parent's device lists the child as its remote child."""
+    _task, parent, _operation, child = _remote_child(ops)
+    assert _parent_device(ops, parent) is None
+    assert _parent_device(ops, child) == ops.device.id
+    assert child in _remote_of(ops, ops.device)
+
+
+def test_a_parent_that_moves_takes_its_children_to_its_new_devices_list(ops: Ops) -> None:
+    """The trigger `session_children_device` follows a parent to its new device: the child leaves the old device's
+    remote children and appears in the new device's."""
+    _task, parent, _operation, child = _remote_child(ops)
+    third = _third(ops)
+    ops.desk.execute("UPDATE hub.session SET device_id = %s WHERE id = %s", third.id, parent)
+    assert _parent_device(ops, child) == third.id
+    assert child not in _remote_of(ops, ops.device)
+    assert child in _remote_of(ops, third)
+
+
+def test_a_parent_placed_after_its_child_gives_the_child_its_device(ops: Ops) -> None:
+    """A parent without a device (NULL) leaves its children's `parent_device_id` NULL - they are no device's remote
+    children -, and its placement writes its device into them."""
+    _task, parent, _operation, child = _remote_child(ops)
+    ops.desk.execute("UPDATE hub.session SET device_id = NULL WHERE id = %s", parent)
+    assert _parent_device(ops, child) is None
+    assert child not in _remote_of(ops, ops.device)
+    ops.desk.execute("UPDATE hub.session SET device_id = %s WHERE id = %s", ops.device.id, parent)
+    assert _parent_device(ops, child) == ops.device.id
+    assert child in _remote_of(ops, ops.device)
+
+
+def test_a_written_parent_device_is_always_the_parents(ops: Ops) -> None:
+    """No statement can store another device than the parent's: the trigger replaces a written value, and a changed
+    `parent_session_id` takes the new parent's device."""
+    _task, parent, _operation, child = _remote_child(ops)
+    third = _third(ops)
+    ops.desk.execute("UPDATE hub.session SET parent_device_id = %s WHERE id = %s", third.id, child)
+    assert _parent_device(ops, child) == ops.device.id
+    _other_task, other_parent = ops.session()
+    ops.desk.execute("UPDATE hub.session SET device_id = %s WHERE id = %s", third.id, other_parent)
+    ops.desk.execute("UPDATE hub.session SET parent_session_id = %s WHERE id = %s", other_parent, child)
+    assert _parent_device(ops, child) == third.id
+    ops.desk.execute("UPDATE hub.session SET parent_session_id = %s WHERE id = %s", parent, child)
+    assert _parent_device(ops, child) == ops.device.id
+
+
 @pytest.mark.usefixtures("child_anywhere_off")
 def test_without_room_on_another_device_the_child_stays_with_its_parent_switch_off(ops: Ops) -> None:
     _task, parent = ops.session()
@@ -2328,7 +2389,13 @@ def test_a_first_child_waits_only_while_its_task_is_below_the_setting_and_the_co
     now = ops.hub.clock()
     with ops.hub.pool.connection() as connection:
         remote.listing(cast(Any, _Counted(connection, sent)), UUID(ops.device.id), now)
-    params = (remote.INSTRUCT, remote.LIST_MAX, remote.INSTRUCT, remote.LIST_MAX, ops.device.id, now - remote.RECENT)
+    params = {
+        "instruct": remote.INSTRUCT,
+        "max": remote.LIST_MAX,
+        "since": now - remote.RECENT,
+        "until": remote.UNTIL,
+        "device": ops.device.id,
+    }
     _indexes, read = _examined(ops, sent[0][0], params)
     # the sessions of the parent's device and their children - here two parents with two waiting children each and the
     # main session of the task below its bound - each at most once as a child and once as a parent, whatever join the

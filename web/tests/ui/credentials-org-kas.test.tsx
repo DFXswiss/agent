@@ -23,6 +23,8 @@ import {
   seedOrgKas,
 } from '../core/credentials/org-kas-hub';
 import { meOrgs } from '../../src/core/account/session';
+import type { PlatformConfig } from '../../src/core/config/check';
+import { setConfig } from '../../src/core/store/slices/config';
 import { setProfile } from '../../src/core/store/slices/me';
 import { frames as connectionFrames } from '../../src/core/store/slices/connection';
 import { ensureOrg, setLog } from '../../src/core/store/slices/orgs';
@@ -408,6 +410,21 @@ describe("the user's own KAS login from before", () => {
     show(w);
     expect(await screen.findByTestId('credentials.item.kas.detail')).toHaveTextContent(`Login ${KAS.login}`);
     expect(screen.queryByTestId('credentials.item.kas.move-needed')).toBeNull();
+    expect(screen.queryByTestId('orgkas')).toBeNull();
+    expect(w.t.client.calls.some((call) => call.target.includes('/kas') && call.target.startsWith('/v1/orgs/'))).toBe(
+      false,
+    );
+  });
+
+  it('is listed as today with org_kas on and org_subscriptions off: no notice, no move, no organization card', async () => {
+    const w = await kasWorld();
+    // the organization's KAS login is on exactly while both switches are on (as at the hub and in the agent tool)
+    setConfig(w.t.store, { features: { org_subscriptions: false, org_kas: true } } as unknown as PlatformConfig);
+    await seed(w.t, 'kas', KAS);
+    show(w);
+    expect(await screen.findByTestId('credentials.item.kas.detail')).toHaveTextContent(`Login ${KAS.login}`);
+    expect(screen.queryByTestId('credentials.item.kas.move-needed')).toBeNull();
+    expect(screen.queryByTestId('credentials.item.kas.move')).toBeNull();
     expect(screen.queryByTestId('orgkas')).toBeNull();
     expect(w.t.client.calls.some((call) => call.target.includes('/kas') && call.target.startsWith('/v1/orgs/'))).toBe(
       false,
