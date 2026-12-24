@@ -5697,6 +5697,36 @@ The parts are `web/src/ui/screens/topic-settings/` and their reads and writes `w
   nothing of them is read; a reader whose verified log gives no right on the organization's scope is told that the
   configuration is open to members only, and nothing is read.
 
+### 12.1f The boards of a topic in its settings (WM-19d; [ADR-906](../adr/906-work-management.md) §§3, 4, 10)
+
+The section "Boards" of the view "Settings" of a topic (§12.1e), below its types, with no address of its own.
+Its part is `web/src/ui/screens/topic-settings/BoardsSection.tsx` and its reads and writes `web/src/core/work/boards.ts`, which also holds the form of a board and of its sealed profile for every part of the web client that reads a board.
+
+- **What it shows.**
+  The topic's live boards in the hub's order, each by its name with its mode, the unit it counts in and its swimlanes.
+  While the topic has no live board of its own it shows the computed default board, named "Default board" by the client, with a sentence that a board of its own replaces it; otherwise the hub's numbers of live and archived boards.
+  A board's name is the newest `board.profile` body in its contract; a board whose name cannot be opened here and one without a profile are each said in words of their own.
+  A status is named by its category in the client's words for a default status, else by the sealed name of its workflow.
+  The section counts nothing of its own: no tasks per column, no figure the hub does not answer.
+- **What an admin does.**
+  "Add a board" (while the topic has fewer than ten live boards) opens a dialog with the name, the mode (Scrum or Kanban), the swimlanes (none, by assignee, by epic, by urgency) and the unit (points, time, tasks).
+  The new board starts with one column per status the topic's boards show, the first ten, and takes an ID the client chose once, so a save repeated after a lost answer is the same board.
+  A board's row menu offers "Name and mode", "Columns" and "Quick filters".
+  "Columns" edits the live columns in their order - name, limit (empty or 1 to 9999), up, down, remove - adds a column (at most ten live) and sets the column each live status stands in, or none.
+  A removed column is archived and stays named in the body, as the hub requires; it is never restored.
+  "Quick filters" edits at most ten filters, each a name, a query of the query language and "Pinned"; a query the client's parser cannot read is said with its place, and one with an order is refused, because the board takes none.
+  Column names and quick filters are kept with the board's name, so a board without a profile is named first, and a board whose profile cannot be opened here keeps its name, column names and filters unchanged.
+  Not offered, and said in the section: the archive and restore of a board and the change of a Scrum board to Kanban, which settles its planned sprints inside the request (hub-call inventory `V31`, `V40`); they stay the agent tool's (`agent-platform boards`).
+  The change of a Kanban board to Scrum is offered.
+- **The writes.**
+  The hub's row first (`PUT /v1/orgs/{org}/boards/{board}`, the whole configuration with every stored column), then the sealed `board.profile` (`{name, columns, quick_filters}`) over the newest profile read first, as the agent tool's `board save` writes them.
+  A change sends the version the section read (`expected_version`); the hub refuses it with `409 version_conflict` when the board changed since, and the dialog says calmly that nothing was saved, with "Reload", which closes it and reads the section again; nothing is overwritten.
+  When the row is stored and the names fail, the line says that the columns are saved and their names are not.
+- **The reads.**
+  The topic's boards (`GET /v1/orgs/{org}/topics/{topic}/boards`) and every `board.profile` of the organization read to the start, at every visit and after every write, apart from the view's own read: a failed read is said in the section with "Reload" and the rest of the view stays.
+- **The switch** (invariants 10 and 11).
+  The section is part of the view of §12.1e: with `work_management` off (`src/agent_hub/features.json`) it is not offered and nothing of it is read; a reader without the organization's scope reads nothing (invariant 16).
+
 ### 12.1g The automation rules (WM-15a; [ADR-906](../adr/906-work-management.md) §§8, 10)
 
 The organization's page "Automation" `/o/:org/settings/automation` of the category "Organization" (after the issue

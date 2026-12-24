@@ -23,7 +23,7 @@ import { uuid7 } from '../encoding/ids';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import type { ScopeEvents } from '../store/slices/events';
-import { changeOrgEvent, readKindToStart, refEntries, refLocked } from '../tasks/org-events';
+import { changeOrgEvent, refEntries, refLocked } from '../tasks/org-events';
 import type { TasksContext } from '../tasks/pull';
 import { SendError } from '../tasks/send';
 import { QueryError, parse } from '../query/parse';
@@ -429,11 +429,6 @@ export function profileBody(profile: BoardProfile): {
     columns: Object.fromEntries(profile.columns),
     quick_filters: profile.quickFilters.map((item) => ({ ...item })),
   };
-}
-
-/** Reads every profile of the boards of `org` to the start (module comment). */
-export function readBoardNames(context: TasksContext, org: string): Promise<number> {
-  return readKindToStart(context, org, BOARD_KIND);
 }
 
 /** Seals the profile `change` builds from the newest profile of `board` (null: none in form), read first and refused

@@ -1325,7 +1325,10 @@ The change that builds each adds its rows, its route mappings and its guide exam
   - Command: `topic list --org`, `task key --key --org`, `task search --org --query`, `task overview --search`, `task capture --wg --topic` followed by `task hierarchy --task --type --parent`
   - State: done
 - Action: boards
-  - Screen: – (agent only until the board page of work package WM-20 and the configuration pages of WM-19: the boards of a topic with their columns, status map, WIP limits, swimlane and quick filters, the computed default board, and the board the hub computes with its columns, counts, WIP marks, cards by rank and lanes; sealed `board.profile`; behind the feature `work_management`; ADR-906 §3)
+  - Screen: screens/topic-settings for the configuration of a topic's boards (WM-19d: the section Boards of the topic's view Settings with the computed default board and the live boards,
+    a board added, named, given its mode, swimlane and unit, its columns with their names, WIP limits and status map, and its quick filters, by an admin through `GET /v1/orgs/{org}/topics/{topic}/boards`, `PUT /v1/orgs/{org}/boards/{board}` with the version read and the sealed `board.profile`;
+    the archive and restore of a board and the change of a Scrum board to Kanban stay the agent tool's `board archive`, `board unarchive` and `board save --mode`, hub-call inventory V31, V40);
+    agent only until the board page of work package WM-20: the board the hub computes with its columns, counts, WIP marks, cards by rank and lanes; behind the feature `work_management`; ADR-906 §3, 06-web.md §12.1f)
   - Command: `board list --org --topic --archived`, `board show --org --board`, `board save --org --board --topic --name --columns --mode --swimlane --quick-filters --unit`, `board archive --org --board`, `board unarchive --org --board`, `board view --org --board --lane --column --lanes --sprint`
   - State: done
 - Action: sprints
@@ -1760,6 +1763,10 @@ The change that builds each adds its rows, its route mappings and its guide exam
   - Actions: task-time
 - Route: `POST /v1/tasks/{task}/worklogs/{worklog}/void`
   - Actions: task-time
+- Route: `GET /v1/orgs/{org}/topics/{topic}/boards`
+  - Actions: boards
+- Route: `PUT /v1/orgs/{org}/boards/{board}`
+  - Actions: boards
 - Route: `GET /v1/orgs/{org}/boards/{board}/sprints`
   - Actions: sprints
 - Route: `GET /v1/orgs/{org}/sprints/{sprint}`
