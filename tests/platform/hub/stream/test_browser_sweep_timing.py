@@ -45,8 +45,9 @@ _SEED = (
 )
 _FRAMES = (
     "INSERT INTO hub.browser_live (session_id, browser_id, seq, frame, received_at)"
-    " SELECT session_id, 'br-0123456789ab', 0, '{}', %(now)s FROM hub.browser_watch WHERE until > %(now)s"
-    " UNION ALL SELECT gen_random_uuid(), 'br-0123456789ab', 0, '{}', %(now)s FROM generate_series(1, %(orphans)s)"
+    " SELECT session_id, 'br-0123456789ab', 0, '{}'::jsonb, %(now)s FROM hub.browser_watch WHERE until > %(now)s"
+    " UNION ALL SELECT gen_random_uuid(), 'br-0123456789ab', 0, '{}'::jsonb, %(now)s"
+    " FROM generate_series(1, %(orphans)s)"
 )
 
 
