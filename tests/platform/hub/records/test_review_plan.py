@@ -25,6 +25,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub import features
+from agent_hub.audit.chain import WAIT_AUDIT_LOCK
 from agent_hub.errors import HubError
 from agent_hub.features import Switches
 from agent_hub.operations import review_records
@@ -201,7 +202,9 @@ def test_the_two_task_rows_are_held_in_the_order_of_their_ids() -> None:
 def test_the_task_rows_are_locked_in_one_statement_in_the_order_of_their_ids() -> None:
     connection = Connection()
     taskstate.lock_tasks(cast(Any, connection), review.held_tasks(TASK, LOWER))
-    (statement,) = connection.sent
+    # the global audit lock right before the rows: the one lock order of `taskstate` (#2562)
+    audit_lock, statement = connection.sent
+    assert audit_lock == WAIT_AUDIT_LOCK
     assert statement.endswith("ORDER BY id FOR NO KEY UPDATE")
 
 

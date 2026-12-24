@@ -2149,6 +2149,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   unter beliebigem Namen, die CI-Prüfungen des Pull Requests) läuft erst, wenn der Kommentar von Review 1 für
   denselben Head veröffentlicht ist und keine Mängel meldet.
   Vorher laufen nur gezielte Tests der geänderten Dateien.
+  Geändert am 2026-12-24: Was ein Pull Request testet und misst, steht nur in [`images/harness/RULES.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures).
   Ein neuer Head braucht vor seinem nächsten ganzen Lauf einen neuen mängelfreien Review 1.
   Review 2 darf parallel zur
   Testsuite oder danach laufen.
@@ -2201,6 +2202,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   der Kommentar `/agent-ci run <Head-SHA>` einer Person mit Schreibrecht); ein neuer Commit bricht die CI des älteren
   sofort ab.
   Ausnahme seit 2026-12-21 (ADR-1929, unten): auf dem Head des Release-Pull-Requests `staging` → `main` startet der CI-Controller die aufwendigen Plattform-Prüfungen selbst.
+  Für `DFXswiss/agent` gilt diese Ausnahme seit 2026-12-24 nicht (ADR-2559, unten).
   Der Halt bis zum Review-1-Kommentar gilt auf der Plattform nur noch für die aufwendigen Prüfungen (durch
   ADR-902 ersetzt).
   Das
@@ -2223,6 +2225,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Aufwendige Prüfungen starten weiter nur von Hand, und ein neuer Commit bricht alles des älteren
   sofort ab.
   Die eine Ausnahme für die Plattform-Prüfungen ist seit 2026-12-21 der Head des Release-Pull-Requests `staging` → `main` (ADR-1929, unten).
+  Für `DFXswiss/agent` gilt sie nicht (ADR-2559, unten).
   Ausgenommen sind nur die vom Bot eröffneten Release-Pull-Requests.
   Zwei Grenzen: Erstens wirken eigene
   Änderungen eines Pull Requests an Workflow-Dateien schon vor dem Review 1 (ein neuer oder geänderter Workflow mit
@@ -2276,6 +2279,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Vor jedem Merge von `staging` → `main` sind auf genau seinem Head jede aufwendige Suite (von
   Hand gestartet), ein Release-Review und das Cloudflare-Security-Review bestanden.
   Die aufwendigen Plattform-Prüfungen des CI-Controllers startet dort seit 2026-12-21 der Controller selbst (ADR-1929, unten).
+  Geändert seit 2026-12-24 für `DFXswiss/agent` (ADR-2559, unten): statt eines Laufs auf genau diesem Head zählen frische Ergebnisse der aufwendigen Tests.
   Keine Regel dieses Abschnitts wird
   dadurch aufgehoben oder abgeschwächt.
 - **Seit 2026-12-15 [ADR-1065](adr/1065-a38-test-and-review-protocol.md)** (Entscheid des Owners, wörtlich: „ja, entfernen, auch für docs“, auf die Frage, ob das Release-Gate aus `DFXswiss/packages` und auch aus `DFXswiss/docs` entfernt wird):
@@ -2285,6 +2289,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   In `DFXswiss/agent` startet das Release-Gate jede aufwendige Suite auf dem neuesten Head von `staging` selbst, einmal pro Head, auf GitHub Actions.
   Seit 2026-12-17 (Abschnitt 9) führt der Push nach `staging` die aufwendigen Suiten als aufgerufene Workflows eines Laufs von `release suites` aus, dessen Jobs in den Checks des Release-Pull-Requests stehen; der Start durch das Release-Gate bleibt der Rückfall.
   Der Pflichtlauf des Release-Pull-Requests endet grün, und den Merge nach `main` hält allein der Status `release gate`.
+  Überholt seit 2026-12-24 (ADR-2559, unten): `release suites` ist entfernt, und nichts startet eine aufwendige Suite selbst.
 - **Seit 2026-12-17 [ADR-1478](adr/1478-coordinator-light-checks-on-push.md)** (Entscheid des Owners, wörtlich: „macht das alles sinn? falls ja dann go“):
   ADR-902 ist eng gelockert: eine Aufgabe in der Arbeitsweise `coordinator` startet die leichten Prüfungen ihres eigenen Branches (nie eines Forks) beim Push mit `github.workflow_dispatch`, parallel zu Review 1 und ohne das Label `ci`, solange der Schalter `coordinator_light_on_push` an ist.
   Jeder anderen Aufgabe verweigert der Hub diesen Start (`light_not_coordinated`).
@@ -2296,6 +2301,15 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Der CI-Controller startet auf dem Head des Release-Pull-Requests `staging` → `main` einer Release-Regel `staging>main` jede aufwendige Prüfung der Basis selbst, einmal pro Head, wie ein Kommentar `/agent-ci run <Head-SHA>`; ein neuer Head ersetzt sie, ein Entwurf ohne das Label `ci` startet keine.
   Die Sätze oben, dass aufwendige Prüfungen der Plattform nur von Hand starten, gelten für jeden anderen Head weiter: `develop` → `staging`, Feature-Pull-Requests, Forks; der Befehl `/agent-ci run` bleibt unverändert, und die GitHub-Workflows von `DFXswiss/agent` behalten ADR-863 und ADR-1065 Abschnitt 11.
   Die Startregel liegt auf Anordnung des Owners im CI-Controller, der heute auf einem Runner-Gerät läuft: eine enge Ausnahme von [E-76](#e-76), die als Teil von EE-02 mit dem Arbeitspaket WP-20 an den Hub wandert.
+  Seit 2026-12-24 nennt der Eintrag von `DFXswiss/agent` diese Release-Regel nie (ADR-2559).
+- **Seit 2026-12-24 [ADR-2559](adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)** (Konzept des Owners vom selben Tag):
+  In `DFXswiss/agent` laufen die aufwendigen Suiten nur auf Anordnung einer Person, auf einem Commit von `develop` (`heavy-results.yml`), und ihre Ergebnisse stehen in `docs/platform/test-results.csv`.
+  Beide Release-Pull-Requests brauchen dort jeden aufwendigen Test als bestanden, mit einem Lauf, der zum Zeitpunkt der Prüfung weniger als 72 Stunden alt ist; ein aufwendiger Lauf auf dem Release-Head entfällt.
+  Für `develop` → `staging` startet eine Person die Prüfung von Hand (Status `heavy results check`); für `staging` → `main` macht sie das Release-Gate selbst.
+  Die Grenze gilt genau, ohne Reserve; ein grüner Status endet mit der ersten Prüfung nach Ablauf der 72 Stunden und kann sie in einer Lücke des Zeitplans von GitHub überdauern (ADR-2559 Punkt 14).
+  Ergebnisse dürfen auch einzeln nachgereicht werden, nur aus echten Läufen.
+  Ohne Anordnung läuft nichts, und nach 72 Stunden ist der Release gesperrt; das ist so gewollt.
+  Release-Review und Cloudflare-Security-Review bleiben Pflicht, und ein Feature-Pull-Request nach `develop` hat keine solche Prüfung.
 
 <a id="e-60"></a>
 
@@ -4837,7 +4851,8 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Geschlossen ist G4: Abschnitt 11a von [11-agent-access.md](spec/11-agent-access.md) und die Zeilen `telegram-unlink` und `telegram-disconnect` von [agent-parity.md](agent-parity.md) beschreiben den gebauten Stand.
     Geschlossen sind G3 (die Inventur der Operationen findet keine offene Lücke), G6 (`tests/platform/hub/agents/test_local_hosted_parity.py` hält die Gleichstellung fest) und die Merge-Steuerung des gehosteten Orchestrators ([ADR-1750](adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) Abschnitt 5).
     G1 ist hinter dem Schalter `step_confirmation` geschlossen (Entscheid vom 2026-12-19 in ADR-1750 Abschnitt 5): jeder Agent eines Nutzers mit Passkey, lokal oder gehostet, macht diese Schritte nur mit der einmaligen Bestätigung der Person per frischer Passkey-Assertion für genau diese Anfrage; ohne den Schalter bleibt der gebaute Stand.
-    Von G1 offen bleiben `recovery new`, `vnc`, die Befehle des KAS-Zugangs der Organisation (`credentials show-kas`, `reveal-kas`, `move-kas`, `delete-kas`, `set-kas` bei eingeschaltetem `org_kas` und `subscriptions org-rotate` einer Organisation mit KAS-Zugang; ADR-418 in der Fassung vom 2026-12-23: nie an eine Session) und die Abo-Optionen `--vnc`, `--click` und `--from-kas` des Werkzeugs.
+    Von G1 offen bleiben `recovery new`, `vnc`, die Befehle des KAS-Zugangs der Organisation
+    (`credentials show-kas`, `reveal-kas`, `move-kas`, `delete-kas`, `set-kas`, solange `org_kas` und `org_subscriptions` beide eingeschaltet sind, und `subscriptions org-rotate` einer Organisation mit KAS-Zugang; ADR-418 in der Fassung vom 2026-12-23: nie an eine Session) und die Abo-Optionen `--vnc`, `--click` und `--from-kas` des Werkzeugs.
   - Schließt: die Lücken G1 bis G7 von [ADR-1750](adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) Abschnitt 4, je mit einer eigenen Änderung, die keine Bestätigung und keinen hardwaregestützten Nachweis abschwächt; `AGENTS.md` ergänzt eine Person
 - Regel / Stelle: [E-92](#e-92) In sich geschlossene VMs und unabhängige Platzierung
   - Gebauter Stand heute (`develop` 0e570ae): Die VMs einer Session hängen an deren Gerät: die Arbeits-VM (ihr Spiegel kommt vom Gerät der Session), die Browser-VM und, solange es nicht stärker belegt ist, der Subagent; eine Arbeits-VM, die dort nicht passt, kommt nur auf ein anderes Gerät, wenn die ganze Session umzieht, sonst bleibt sie auf dem Gerät der Session.

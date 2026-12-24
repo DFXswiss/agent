@@ -311,8 +311,10 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     # pull request in one workgroup (its section "Heavy checks"); and the status board of a topic, a view of the topic
     # shell, with the full list of one of its columns and the list of its lanes (WM-20), routes of work management too;
     # and the full list of the runs of the rules on a task (WM-15b), a route of work management as well; and the deploy
-    # requests waiting for the reader (ADR-849 section 7)
-    assert len(SPA_ROUTES) == 131
+    # requests waiting for the reader (ADR-849 section 7); and the full to-do list of a task and the full list of the
+    # organizations' KAS logins (ADR-418): a direct load of either was answered 404
+    assert len(SPA_ROUTES) == 133
+    assert {"/o/{org}/t/{task}/todos", "/subscriptions/access/kas"} <= set(SPA_ROUTES)
     assert {
         "/o/{org}/topics/{topic}/board",
         "/o/{org}/topics/{topic}/board/columns/{column}",

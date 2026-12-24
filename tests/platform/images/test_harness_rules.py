@@ -393,14 +393,28 @@ MANDATORY = [
     # ADR-692: the repository re-runs a run held for Review 1 itself, a limited number of times
     "Never re-run a run held for Review 1: the repository re-runs it itself once the Review 1 comment of its head"
     " exists",
-    # ADR-655: the full test suite of a pull request runs only after its defect-free Review 1 comment
-    "## The full test suite runs only after Review 1",
-    "The full test suite of a pull request runs only after the Review 1 comment of the same head is posted and reports"
-    " no defect",
-    "A new head needs a new Review 1 comment before its next full run.",
-    "Review 2 may run in parallel to the full suite or after it.",
-    "The platform holds `agent a38 run` and `agent a38 job` in `workvm_exec` and `test.run` (`params_invalid`)",
-    "The A38 guard refuses a local CI report whose run started before that comment.",
+    # what a pull request tests and measures and what a release needs: the one place of the rule; other repositories
+    # link to the anchor of this heading, so it never changes
+    "## What a pull request tests and measures",
+    "This section is the whole rule for every repository that works this way.",
+    "Never run a whole suite: not in a test VM, not on GitHub, not once at the end, in no repository.",
+    "(`test,last_run,duration_seconds,cpu_cores,result`)",
+    "(`endpoint,duration_ms,measured_at`)",
+    "A time of 0, or none, means never run or never measured, and such a row is due.",
+    "Values come only from a real run and only through the repository's script, never by hand or estimated.",
+    "It is not finished while such a row is not renewed or such a run is red;",
+    "An endpoint, when it changes the endpoint's handler or code that handler calls directly;",
+    "A test run, when it changes one of its test files or code of the topic the run belongs to by its definition;",
+    "touches no row by itself: a check names it as a hint and turns nothing red.",
+    "On the finished state of your change and before Review 1: run, enter the rows, push,",
+    "In a test VM with `test.run`, never on a GitHub runner, one run at a time.",
+    "Each run is complete in itself:",
+    "It needs every row of both lists renewed within the last 72 hours, without a margin, and every run green.",
+    "Do not run the suite and look for no way around the check:",
+    # ADR-655: what the platform and the guard still enforce
+    "The platform holds `agent a38 run` and `agent a38 job` in `workvm_exec` and `test.run` (`params_invalid`) before"
+    " Review 1 of the head, and the A38 guard refuses a local CI report whose run started before it;",
+    "## No CI before Review 1",
     # ADR-902 (superseding the start parts of ADR-889): no CI before Review 1 - nothing that takes a runner and no
     # platform check before the head's Review 1 comment, the label ci does not lift it, a new commit voids it; then only
     # light checks (a draft with ci), heavy suites only by hand, a newer commit cancels the older CI; only the release
@@ -429,7 +443,8 @@ MANDATORY = [
     "A pull request becomes ready on its light checks alone;",
     "that a heavy suite did not run is no failure and no defect of the change",
     "Never set a label to start a heavy suite, and never start one yourself",
-    "Its own CI checks of a pull request head, light and heavy, are released by that comment",
+    "The platform's own CI checks of a pull request head, light and heavy, are released by a Review 1 comment of that"
+    " head posted through `github.comment`",
     "Before the Review 1 comment of a head, DFXswiss/agent starts no check of it at all (ADR-902);",
     "In DFXswiss/agent nothing is held, and no re-run or label starts a heavy suite there;",
 ]
@@ -1029,7 +1044,7 @@ SWITCHED = {
         "The hub also takes a finished draft out of draft once both reviews are recorded at its head",
         "Into `develop` of DFXswiss/agent the hub merges on a clean Review 1 and green checks alone",
         'Into `develop` of DFXswiss/agent Review 2 follows the merge (section "Working mode: auto_merge"): there the'
-        " next sentence asks for a valid Review 1 of exactly the current head alone;",
+        " sentence on `draft` false below asks for a valid Review 1 of exactly the current head alone;",
     ],
 }
 """Sentences each switch adds (line breaks of the Markdown source are spaces)."""
@@ -1066,7 +1081,7 @@ COMMENT_RULES = [
     "The titles read `First review with <model>` / `Erster Review mit <model>`",
     "every pass lane records `Provider: <provider>`, `Model: <model>` and `Model number: <model ID>`",
     "you post that text unchanged with `github.comment`",
-    "runs only after the Review 1 comment of the same head is posted",
+    "are released by a Review 1 comment of that head posted through `github.comment`",
     "On a draft, a person sets the label `ci` first, then the Review 1 comment is posted.",
     "So an agent sets `ci` on a draft only after that comment",
     "and post its defect-free result as the Review 1 comment of the head",
