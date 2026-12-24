@@ -18,8 +18,9 @@ develop.
 - `web`: the listed Vitest files of `web/tests` in the project `node` (no jsdom), after `npm ci` in `web/`.
 - `ui`: both selected jsdom tests; a dispatch on a feature branch runs them only when the branch changed `web/`
   against develop or the comparison fails, every other run runs both (`ui_tests`). The job `check` runs `web` and
-  `ui` on a dispatch and in the merge queue; a push runs neither (ADR-1998), and the release head gets both in the job
-  `vitest` of platform-web.yml, which runs every Vitest file.
+  `ui` in the merge queue and on a dispatch whose branch changes what the web checks read (ADR-2546); a push runs
+  neither (ADR-1998), and the release head gets both in the job `vitest` of platform-web.yml, which runs every Vitest
+  file.
 - `launcher`: the one guard of `tests/platform/launcher` that reads the launcher's build (`LAUNCHER_GUARD`), alone.
   The launcher part of the job `check` runs it right after `make launcher-check` wrote that build, in the copy of the
   checkout; the platform tests of the job skip that guard (`LAUNCHER_CHECK=skipped`), so it waits for no build.

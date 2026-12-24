@@ -947,7 +947,7 @@ This repository itself runs no guard since ADR-871
 phase 3; that sentence holds for the repositories of the rule that install it.
 A shard of `tests/platform` collects only its own test files below a directory argument (`pytest_ignore_collect` of `scripts/pytest_shard.py`), because each of its four xdist workers would otherwise import and rewrite the whole suite before its first test.
 
-The one narrow exception to the next paragraph is [ADR-1478](../adr/1478-coordinator-light-checks-on-push.md): a task in the working mode `coordinator` starts the light workflows of its own pull request's branch on push, in parallel with Review 1, while the switch `coordinator_light_on_push` is on.
+The next paragraph holds for a task in the working mode `coordinator` as well ([ADR-1478](../adr/1478-coordinator-light-checks-on-push.md) as amended on 2026-12-24); the code of its former start on push runs only while the switch `coordinator_light_on_push` is on.
 
 No CI before Review 1 ([ADR-902](../adr/902-no-ci-before-review-1.md)): no light check
 starts on an ordinary pull request before a Review 1 comment names its current head; the gate `ci after review 1`
@@ -994,7 +994,7 @@ A fork's pull request gets no CI from the gate, and no workflow approves a held 
 The organization shares 20 concurrent GitHub-hosted jobs (Free plan) with its other repositories, so a pull request
 starts only the jobs that decide something about it: `platform-static`, which the gate dispatches for every ordinary pull request (a release pull request takes it from the push run of its head on every commit), and
 `platform-pr-check`, one job of a few minutes that also runs the fast consistency tests of `tests/platform/light-consistency.json` and, when the change touches what the release build reads, the release build checks of the web client (`make platform-web-check`).
-For a feature PR `platform-pr-check` runs the web consistency and UI tests and the static checks of the web client and E2E harness (`make platform-static-web`).
+For a feature PR that changes what they read, `platform-pr-check` runs the web consistency and UI tests and the static checks of the web client and E2E harness (`make platform-static-web`); for any other it runs only the Python checks of the E2E harness ([ADR-2546](../adr/2546-the-web-checks-run-when-a-pull-request-changes-what-they-read.md)).
 A release branch push runs only light checks ([ADR-1998](../adr/1998-only-light-checks-run-automatically-on-a-push.md)): `platform-static` runs the Python lint and types alone, `platform-pr-check` the JSON, Markdown and platform consistency checks; the web release build checks run there only on a dispatch and in the merge queue.
 The release head gets those commands in the jobs `web`, `vitest` and `e2e static` of `platform-web.yml`, which the release suites call on `staging` and the release gate requires before `main`.
 The check of the launcher (`make launcher-check`) follows the same rule: the merge queue and a feature PR that changes what the check reads run it in `platform-pr-check`, no push runs it, and the release head gets it in the job `e2e static`.

@@ -195,10 +195,10 @@
     },
     "coordinator_light_on_push": {
       "environments": {
-        "dev": true,
-        "stg": true,
-        "prd": true,
-        "local": true
+        "dev": false,
+        "stg": false,
+        "prd": false,
+        "local": false
       }
     },
     "open_pull_guard": {
@@ -593,6 +593,14 @@
         "local": true
       }
     },
+    "pull_records_outside_hub": {
+      "environments": {
+        "dev": false,
+        "stg": false,
+        "prd": false,
+        "local": false
+      }
+    },
     "work_through": {
       "environments": {
         "dev": true,
@@ -636,6 +644,14 @@
     "pr_outcomes_book": {
       "environments": {
         "dev": false,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
+    },
+    "central_images": {
+      "environments": {
+        "dev": true,
         "stg": false,
         "prd": false,
         "local": true

@@ -332,6 +332,30 @@ def test_an_idle_reporter_of_an_ended_window_first_in_an_hour_keeps_the_device_s
     assert budget["hours"][-1]["used"] == 2750  # W's limit 6750 minus its remaining 4000
 
 
+def test_a_word_of_an_earlier_live_window_with_more_used_reaches_the_hour(watch: Watch) -> None:
+    """GitHub keeps two overlapping windows of one budget (observed, not documented by GitHub), both count the same
+    calls, and the one that binds is the one with the most used. Production, 2026-12-24, 09 to 10 UTC (limit 7 850):
+    the lowest remaining in `hub.github_budget_count` was 2 384 in the window to 09:58, while the hour's
+    `remaining_min` was 4 611 of the window to 10:20. A device names the later window first (4 611 left, reset in
+    1 500 s), then the earlier one, still live, with 2 384 left (reset in 300 s): the hour shows 2 384, and the
+    device's row keeps the later window as before (`WORD_UPSERT`). Red before: `_merged_word` took the device's row of
+    the later window for the earlier word, so the hour kept 4 611."""
+    _hour(watch, 0)
+    later = {**item(watch, 4611, reset_in=1500), "limit": 7850}
+    report(watch, watch.shared, later)
+    watch.hub.clock.advance(10)
+    earlier = {**item(watch, 2384, reset_in=290), "limit": 7850}
+    report(watch, watch.shared, earlier)
+    assert [row[:2] for row in _hours(watch)] == [(7850, 2384)]
+    assert watch.desk.rows("SELECT rate_limit, remaining FROM hub.github_budget_word") == [(7850, 4611)]
+    [budget] = admin(watch).browser.get(CAPACITY, params={"hours": "1"}).json()["budgets"]
+    assert budget["hours"][-1]["used"] == 7850 - 2384
+    watch.hub.clock.advance(10)
+    less = {**item(watch, 6000, reset_in=280), "limit": 7850}  # the earlier window, less used than the device's row
+    report(watch, watch.shared, less)
+    assert [row[:2] for row in _hours(watch)] == [(7850, 2384)]  # the hour keeps its most used
+
+
 def test_each_report_adds_to_its_hour_and_the_view_names_peak_p95_and_margin(watch: Watch) -> None:
     _hour(watch, 0)
     # hour 1: two reports, the lower remaining and the summed counts win
@@ -758,12 +782,18 @@ def test_a_failed_write_of_the_hub_meter_keeps_its_figures_for_the_next_pass() -
     assert (kept.remaining, kept.read) == (3980, True)
 
 
+ENDED = 10_000.0
+"""A time after every reset of the two tests below: their earlier windows have ended, so they change nothing (a word
+of an earlier window that is still live and shows more used binds:
+`test_the_meter_keeps_the_word_of_the_binding_one_of_two_live_windows`)."""
+
+
 def test_the_meter_keeps_github_s_newest_word_and_names_only_installations() -> None:
     calls = github_calls.Calls()
-    meter = hub_meter.Meter(calls)
+    meter = hub_meter.Meter(calls, wall=lambda: ENDED)
     sent(calls, HUB_APP)
     meter.reading(HUB_APP, "core", limit=5000, remaining=10, reset=200)
-    meter.reading(HUB_APP, "core", limit=5000, remaining=50, reset=100)  # earlier window
+    meter.reading(HUB_APP, "core", limit=5000, remaining=50, reset=100)  # an earlier window that ended
     meter.reading(HUB_APP, "core", limit=5000, remaining=20, reset=200)  # higher, same
     meter.reading(None, "core", limit=5000, remaining=1, reset=300)  # no identity
     meter.held(HUB_APP, "core", lane="other", seconds=5)  # no lane
@@ -778,21 +808,50 @@ def test_the_meter_keeps_limit_and_remaining_of_one_answer() -> None:
     """Review 2 of 0070dd5: the meter took the limit of every answer and the remaining only of the same or a later
     window, so a late answer of an earlier window with another limit paired its limit with the newer remaining (5 000
     with 59 left: an hour `used` 4 941 instead of 101, and limit changes 5 000 -> 60 -> 5 000 kept forever). Red
-    before."""
-    meter = hub_meter.Meter(github_calls.Calls())
+    before. The earlier windows here have ended (`ENDED`)."""
+    meter = hub_meter.Meter(github_calls.Calls(), wall=lambda: ENDED)
     meter.reading(HUB_APP, "core", limit=5000, remaining=4900, reset=1000)
     meter.reading(HUB_APP, "core", limit=60, remaining=59, reset=3400)  # a later window: its whole word
     meter.reading(HUB_APP, "core", limit=5000, remaining=4899, reset=1000)  # late, of the earlier window: nothing
     [taken] = meter.drain()
     assert (taken.limit, taken.remaining, taken.reset) == (60, 59, 3400)
-    later = hub_meter.Meter(github_calls.Calls())
+    later = hub_meter.Meter(github_calls.Calls(), wall=lambda: ENDED)
     later.reading(HUB_APP, "core", limit=15000, remaining=14990, reset=3600)
-    later.reading(HUB_APP, "core", limit=5000, remaining=100, reset=1800)  # an earlier window: nothing
+    later.reading(HUB_APP, "core", limit=5000, remaining=100, reset=1800)  # an earlier window that ended: nothing
     later.reading(HUB_APP, "core", limit=15000, remaining=14995, reset=3600)  # less used in the window: nothing
     later.reading(HUB_APP, "core", limit=15100, remaining=15080, reset=3600)  # a raise in the window, more used
     later.reading(HUB_APP, "core", limit=None, remaining=10, reset=3600)  # no whole word: nothing
     [word] = later.drain()
     assert (word.limit, word.remaining, word.reset) == (15100, 15080, 3600)
+
+
+def test_the_meter_keeps_the_word_of_the_binding_one_of_two_live_windows() -> None:
+    """GitHub keeps two overlapping windows of one budget (observed, not documented by GitHub), both count the same
+    calls, and its answers name either in turn; the one that binds is the one with the most used (the recorded figures
+    of 2026-12-24: 2 384 left in the window to 09:58, 4 611 in the window to 10:20). While both windows are live, a word
+    of the other window replaces the meter's word only when it shows more used, in either order; once the kept word's
+    window ended, a later window replaces it as before. Red before: a word of an earlier window changed nothing, and
+    every later one replaced the word, so a pass named the window to 10:20 with 4 611 left."""
+    now = [1000.0]
+    meter = hub_meter.Meter(github_calls.Calls(), wall=lambda: now[0])
+    meter.reading(HUB_APP, "core", limit=7850, remaining=4611, reset=2500)  # the later window
+    meter.reading(HUB_APP, "core", limit=7850, remaining=2384, reset=1300)  # the earlier one, live, more used
+    [taken] = meter.drain()
+    assert (taken.limit, taken.remaining, taken.reset) == (7850, 2384, 1300)
+    meter.reading(HUB_APP, "core", limit=7850, remaining=4600, reset=2500)  # the later window, less used: nothing
+    meter.reading(HUB_APP, "core", limit=7850, remaining=6000, reset=1250)  # an earlier one, less used: nothing
+    [kept] = meter.drain()
+    assert (kept.remaining, kept.reset) == (2384, 1300)
+    meter.reading(HUB_APP, "core", limit=7850, remaining=2300, reset=2500)  # the later window, more used: it binds
+    [moved] = meter.drain()
+    assert (moved.remaining, moved.reset) == (2300, 2500)
+    meter.reading(HUB_APP, "core", limit=7850, remaining=2000, reset=900)  # a window that ended: nothing
+    [same] = meter.drain()
+    assert (same.remaining, same.reset) == (2300, 2500)
+    now[0] = 2600.0
+    meter.reading(HUB_APP, "core", limit=7850, remaining=7800, reset=4100)  # the kept window ended: as before
+    [after] = meter.drain()
+    assert (after.remaining, after.reset) == (7800, 4100)
 
 
 def test_a_401_names_no_word_of_the_credential(monkeypatch: pytest.MonkeyPatch) -> None:

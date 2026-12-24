@@ -26,11 +26,7 @@ Measured, `TRIES` calls each, at the hub (`HubTime`):
 - `device state, caller` and `device state, target`: `GET /v1/device/state` with the section `run_placements`;
 - `occupancy counted, before` and `occupancy counted, after`: the work units of every device of the workgroup
   (`agent_hub.scheduler.occupancy.counts` under the placement lock, which every placement path reads), once with the
-  statement of the base without the branch of running placed runs and once with it;
-- `run above the cap, not started` and `run above the cap, started and ended`: the poll of a run of two cores while
-  `work_vm_one_core_all` is on (ADR-2054; the suite's hub runs with it off, so `starts.dispatch` is called with every
-  switch on, timed from the start of its transaction to its end, `_capped`): a waiting ticket is refused with the
-  rule, a run whose attempt started and ended goes on to its outcome.
+  statement of the base without the branch of running placed runs and once with it.
 
 The estate also holds `RUNNING` running and `ENDED` ended attempts of earlier placed runs, so every call above runs
 with them.
@@ -66,6 +62,7 @@ from tests.platform.hub.capacity.test_work_start_timing import (
 )
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet, org_device_scene
+from tests.platform.hub.images.occupancy_switch import Switched
 from tests.platform.hub.orgs.support import World
 from tests.platform.hub.quiet import quiet
 from tests.platform.hub.scheduler.test_runner_version_timing import SEEDED, HubTime
@@ -167,12 +164,17 @@ def estate(world: World, fleet: Fleet, migrated_db: HubDatabase) -> tuple[Desk, 
 @pytest.mark.timeout(1800)
 def test_the_calls_of_placed_runs_answer_within_100_ms_at_production_volume(
     world: World,
+    *,
     fleet: Fleet,
     estate: tuple[Desk, list[str], dict[str, str]],
     monkeypatch: pytest.MonkeyPatch,
+    migrated_db: HubDatabase,
+    central_images: Switched,
 ) -> None:
     desk, mains, operations = estate
     scene, hub = desk.scene, desk.hub
+    with statement_budget.fixture_setup("image builds"):
+        central_images.seed(migrated_db)  # ML-05: the run with the switch on counts the live image builds too
     values = {"now": hub.clock(), "caller": scene.device.id}
     stack = hub.app.middleware_stack
     assert stack is not None
@@ -236,6 +238,7 @@ def test_the_calls_of_placed_runs_answer_within_100_ms_at_production_volume(
     finally:
         _report(figures, answers)
     assert all(max(found) < BOUND for found in figures.values()), figures
+    central_images.check()  # switch on: one `IMAGE_BUILDS` per occupancy count; off: none
 
 
 @pytest.mark.timing
@@ -451,48 +454,6 @@ def _measure(
     )
     assert set(answers["run admission, ineligible"]) == {"ineligible"}, answers
     _occupancy(desk, figures=figures, answers=answers)
-    _capped(desk, figures=figures, answers=answers, mains=mains, operations=operations)
-
-
-def _capped(
-    desk: Desk,
-    *,
-    figures: dict[str, list[float]],
-    answers: dict[str, list[str]],
-    mains: list[str],
-    operations: dict[str, str],
-) -> None:
-    """The one-core rule of ADR-2054 meeting a run of two cores (module docstring): the open tickets that waited
-    `busy` (no attempt) are refused, the runs of the report phase (started and ended) go on to their outcome."""
-    from agent_hub.capacity import starts  # noqa: PLC0415
-    from agent_hub.sessions.effects import Effects  # noqa: PLC0415
-    from tests.platform import feature_switches  # noqa: PLC0415
-
-    hub, caller = desk.hub, desk.scene.device.id
-    every = feature_switches.without()
-    for name, first, ticket in (
-        ("run above the cap, not started", 2 * TRIES, 3000),
-        ("run above the cap, started and ended", 4 * TRIES, 5000),
-    ):
-        figures[name], answers[name] = [], []
-        for index in range(TRIES):
-            session = mains[first + index]
-            request = starts.Request(
-                session_id=UUID(session),
-                ticket=f"{ticket + index:016x}",
-                cpus=2,
-                kind="run",
-                action="poll",
-                operation_id=UUID(operations[session]),
-                declared=None,
-            )
-            started = time.perf_counter()
-            with hub.pool.connection() as connection, connection.transaction():
-                found = starts.dispatch(
-                    connection, UUID(caller), request, hub.clock(), 90, effects=Effects(), switches=every
-                )
-            figures[name].append(time.perf_counter() - started)
-            answers[name].append(str(found.get("reason") or found.get("placement_state")))
 
 
 _GONE = {

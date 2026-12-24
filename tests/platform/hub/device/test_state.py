@@ -144,7 +144,7 @@ PLATFORM_DECISIONS: dict[str, Any] = {
     },
     "queue": {"workvm_s": 900, "mac_s": 3600},
     "pool": {"session": 1, "workvm": 1},
-    "workvm": {"max_size": 8},
+    "workvm": {"max_size": 8, "max_size_by_person": False},
     "context": {"interval_s": 600, "workspace_mib": 4096, "transcript_mib": 4096, "wait_s": 180},
     "log_max_mib": 256,
     "browser": {"live_max_kbps": 3000, "search_url": ""},

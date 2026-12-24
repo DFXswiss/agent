@@ -28,7 +28,7 @@ NO_GUEST_LINK = 127
 program is checked before it is run, and neither the job helper nor the program answers it."""
 LINK_SCRIPT = f'test -x "$1" || exit {NO_GUEST_LINK}; exec sudo -n "$1" link'
 """The script of `link_argv`: the program's path is its one argument, so nothing of it is quoted into the script."""
-HELPER_VERSION = 8
+HELPER_VERSION = 9
 """The helper this runner was written for (`HELPER_VERSION` of `images/workvm/files/usr/local/sbin/workvm-job`); the
 work image's smoke step checks it (HOT-60). Whether the image in use is the one of the runner's sources decides its
 source tag (`image.source_tag`)."""
@@ -38,9 +38,9 @@ items starts only in a VM whose helper answers `version` with at least this (`he
 SSH_HELPER = 7
 """The first helper that relays a job's SSH agent socket to the runner (`agent`, ADR-904 stage S1d): a job with SSH keys
 starts only in a VM whose helper answers `version` with at least this."""
-COLLECT_HELPER = 8
-"""The first helper that packs the result files of a run (`collect`, ADR-2488): a run that names files starts only in
-a VM whose helper answers `version` with at least this."""
+COLLECT_HELPER = 9
+"""The first helper that packs the result files of a run and names all it leaves out (`collect`, ADR-2488): a run
+that names files starts only in a VM whose helper answers `version` with at least this."""
 PACK_TOO_LARGE = 3
 """The exit code of `workvm-job pack` for a directory beyond its entries or bytes, and of `collect` beyond its limits
 (`TOO_LARGE_EXIT` of the helper, ADR-524); a helper of an older image answers it with 2, like any other refusal."""

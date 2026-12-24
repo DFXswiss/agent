@@ -43,6 +43,8 @@ from tests.platform.hub.release.support import (
 )
 from tests.platform.hub.workitems.support import second_wg
 
+pytestmark = pytest.mark.usefixtures("two_keys")
+
 RP = "agent.dfx.swiss"
 ORIGIN = "https://agent.dfx.swiss"
 ME = os.getuid()

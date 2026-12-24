@@ -1,13 +1,44 @@
-# ADR-2054: Every work VM has exactly one core, the test VM of test.run included
+# ADR-2054: Every work VM has exactly one core
 
-Status: Proposed (2026-12-22); the owner's decision of 2026-12-22 behind the switch `work_vm_one_core_all`; amends [ADR-1836](1836-ordinary-work-vms-have-one-core-test-vms-count-apart.md) and [ADR-1085](1085-vm-sizes-are-cpu-packages.md).
+Status: Proposed (2026-12-22), corrected on 2026-12-24 (section "Correction of 2026-12-24"); the owner's decision of 2026-12-22 behind the switch `work_vm_one_core_all`; amends [ADR-1836](1836-ordinary-work-vms-have-one-core-test-vms-count-apart.md) and [ADR-1085](1085-vm-sizes-are-cpu-packages.md).
 
 - [KONZEPT](../KONZEPT.md): [E-97](../KONZEPT.md#e-97), [E-84](../KONZEPT.md#e-84), [E-76](../KONZEPT.md#e-76), [E-87](../KONZEPT.md#e-87), [E-89](../KONZEPT.md#e-89)
 - Deviates from DESIGN.md: no
-- Summary: While the switch `work_vm_one_core_all` is on, every work VM has exactly one core: the hub names the cap for the scopes `task`, `session`, `browser` and `run` in the device state, and its admission of work starts refuses a start of the kind `work` above one core, whatever the device asks.
-  This rule does not touch the VM of one CI check, which keeps its cores, or a login VM.
+- Summary: While the switch `work_vm_one_core_all` is on, every work VM has exactly one core: the hub names the cap for the scopes `task`, `session` and `browser` in the device state, and its admission of work starts refuses a start of the kind `work` above one core, whatever the device asks.
+  This rule does not touch the test VM of one `test.run`, the VM of one CI check or a login VM; they keep their cores.
 
-(Numbered after its pull request, `adr/README.md`.)
+(Numbered after its pull request, `adr/README.md`; the file name keeps its first wording, because other documents link it.)
+
+## Correction of 2026-12-24 (#2481): the test VM of test.run is no work VM of this rule
+
+This decision counted the test VM of `test.run` among the work VMs.
+That was a wrong reading of the owner's words, corrected on 2026-12-24: the words of 2026-12-22 (section "The order") are about work VMs only, and #2054 extended them to the test VM on its own.
+The owner's words of 2026-12-24: "test vm sollen beliegib viele kerne haben dürfen".
+
+This section replaces everything below that holds the test VM of `test.run` (the scope `run`, the kind `run`) to one core or calls it a work VM; the text below stays as the record of what #2054 built.
+
+1. **The request.**
+   `cpus` of `test.run` (`params_test_run`) is `common.json#/$defs/vm_cpus`, and the guest takes the same sizes (`agent_guest.vmsize.TEST_SIZES`); without `cpus` and without a declaration a test VM has exactly 1 core as before.
+   The owner's words of the same day: "standardwert ist 1 kern! wenn mehr benötigt wird soll es explizit angegeben werden wieviele benötigt werde".
+   More cores come only from an explicit number, in the request (`cpus`) or in the repository's resource declaration of the command; the platform never chooses more on its own, never rounds and never falls back to another number.
+   `workvm.request`, `workvm_exec` and `workvm_browse` keep `work_vm_cpus` (only 1).
+2. **The device state.**
+   `work_cap_scopes` never names `run`; a runner of every version that knows the field then sizes a test VM by the class table.
+3. **The admission.**
+   The kind `run` (ADR-1776) is not capped.
+   The local start of a test VM has the kind `work`, like every other work VM, so the hub tells it apart by its own record: a ticket above one core is judged as before while the session has an accepted or executing `test.run` that the asking device registered (`starts.TEST_RUNNING`, one indexed statement, read only for a ticket above one core).
+   Every other ticket of the kind `work` above one core is refused as before.
+   While a `test.run` runs, the runner alone holds the session's other VMs to one core (`work_cap_scopes`).
+4. **The lifetime.**
+   The lifetime of a test VM (ADR-1849) does not depend on its cores.
+5. **The limit of the device.**
+   The limit the hub names for a device (`decisions.workvm.max_size`, 8 by default) does not hold a test VM: it is bounded by what the device physically has (`service.run_max_cpus`: the largest size of the class table whose cores the machine has and whose RAM fits beside the host's base need) and by what is free, judged with its real RAM and disk.
+   More is refused at once with the largest size the device gives; what is only not free now waits.
+   A platform operator can set the limit for one device (`PUT /v1/platform/decisions`, scope `device`); such a value, set by a person, still holds a test VM, a platform or kind default never.
+   The hub tells the two apart with `decisions.workvm.max_size_by_person`; while an older hub does not name it, the limit holds as before.
+   For every other VM the limit is unchanged.
+6. **What stays open for a later pull request.**
+   Numbers of cores outside the class table and an admission that counts cores are not built here; the admission counts RAM and disk, as for every VM.
 
 ## The order
 
@@ -95,8 +126,7 @@ It is not enough that the hub refuses a larger request: no surface offers a work
 
 ## Open decision of the owner
 
-A test that cannot run on one core and its 2 GiB of RAM cannot run in a work VM while the switch is on.
-Which such tests exist and what happens to them is a decision of the owner; this decision weakens the rule for none of them.
+Settled by the correction of 2026-12-24: a test that needs more than one core and its 2 GiB of RAM names more cores for its test VM.
 The CI checks of `.agent/ci.json` are no work VMs: they keep their cores, and this rule does not change their size.
 
 ## Activation, compatibility and rollback
