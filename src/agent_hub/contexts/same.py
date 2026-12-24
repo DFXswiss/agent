@@ -7,9 +7,9 @@ another tag, and a session that registers it again - its `github.create_pull_req
 module the open list of a workgroup and its figures counted each of those links: the same pull request two or three
 times, and the age of its newest link (seen on 2026-12-22: 37 rows older than 24 hours of one person held 11 repeats).
 
-The hub cannot see from two tags that they name one pull request. A device or client that holds the keys computes
-the tag of the pull request under every epoch it holds, as `pr who` (ADR-930) and the repository overview (ADR-1035) do, and names
-the other tags as `aliases` of the one it sends: a device with a link or an involvement row (`POST
+The hub cannot see from two tags that they name one pull request. A device or client that holds the keys computes the
+tag of the pull request under every epoch it holds, as `pr who` (ADR-930) and the repository overview (ADR-1035) do, and
+names the other tags as `aliases` of the one it sends: a device with a link or an involvement row (`POST
 /v1/device/pr-links`, `POST /v1/device/pr-involvement`), a member for links stored before (`POST
 /v1/workgroups/{wg}/pr-links/same`, `agent-platform pr same`). `record` then marks every link of the workgroup among
 those tags - and every link marked with one of them before - with the oldest of them (`same_epoch`, `same_tag`): its
