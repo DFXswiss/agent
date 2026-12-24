@@ -20,8 +20,11 @@
 # commit, once with the test database on the runner's disk `/mnt` as always and once in memory (the runner's tmpfs
 # `/dev/shm`), and nothing else runs. A file with a test marked `timing` runs in the job `timing`, every other one in the
 # job `realhub`, whose command and two workers are those of a shard. Every limit holds in both. Such a run is no result
-# of the suite: `combine` fails in it, because the shards did not run.
+# of the suite: `combine` fails in it, because the shards did not run, it posts no commit status, and the release gate
+# does not count it. Its red check runs stay on the commit it ran on, so that commit is never a pull request's head.
 name: platform-runner
+# a storage comparison has a title of its own, by which the release gate passes it over (platform-release-gate.yml)
+run-name: ${{ inputs.storage_comparison && 'platform-runner storage comparison' || 'platform-runner' }}
 
 on:
   workflow_dispatch:
@@ -71,7 +74,7 @@ jobs:
     steps:
       # the suite's commit status (ADR-2111): GitHub lists no check run of a dispatched run in a pull request
       - name: Report the dispatched run as a commit status
-        if: github.event_name == 'workflow_dispatch'
+        if: inputs.storage_comparison == '' && github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
           CONTEXT: platform-runner (workflow_dispatch)
@@ -118,7 +121,7 @@ jobs:
         run: python scripts/ci_plan.py platform >> "$GITHUB_OUTPUT"
       # a cancelled run leaves no pending status where this job ran (ADR-2111)
       - name: Report the cancelled run as a commit status
-        if: cancelled() && github.event_name == 'workflow_dispatch'
+        if: cancelled() && inputs.storage_comparison == '' && github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
           CONTEXT: platform-runner (workflow_dispatch)
@@ -304,7 +307,7 @@ jobs:
           if-no-files-found: error
       # a cancelled run leaves no pending status where this job ran (ADR-2111)
       - name: Report the cancelled run as a commit status
-        if: cancelled() && github.event_name == 'workflow_dispatch'
+        if: cancelled() && inputs.storage_comparison == '' && github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
           CONTEXT: platform-runner (workflow_dispatch)
@@ -445,18 +448,16 @@ jobs:
           coverage run --rcfile=.coveragerc-platform -m pytest -c tests/platform/pytest.ini
           --confcutdir=tests/platform --import-mode=importlib -p pytest_shard -n 2
           -m "not linux and not live and not timing" --junitxml=results.xml $REALHUB_TARGETS
-      # observability of a storage comparison only: the file system that held the data, and every statement the server
-      # itself timed at 50 ms or more, to set beside the hub's `hub.statement` lines of the step above (same text, the
-      # line's time near the hub's `ended=`)
-      - name: The storage and the server's slow statements
+      # observability of a storage comparison only: the file system that held the data, and beside every `hub.statement`
+      # line of the tests the server's own time for the same statement (scripts/slow_statements.py)
+      - name: The storage and the server's time of the hub's slow statements
         if: ${{ always() && matrix.pgdata }}
         env:
           POSTGRES: ${{ job.services.postgres.id }}
         run: |
           docker exec "$POSTGRES" df -hT /var/lib/postgresql/data || true
           docker logs "$POSTGRES" > postgres.log 2>&1
-          awk '/ LOG:  duration: / { split($0, part, "duration: "); n++; slow = part[2] + 0 > 100; over += slow; if (slow || n <= 400) print substr($0, 1, 200) }
-            END { printf "%d statement(s) of 50 ms or more at the server, %d over 100 ms\n", n, over }' postgres.log
+          python scripts/slow_statements.py results.xml postgres.log
       # the measured seconds per test file, also of a part that ran out of time, on the public run page
       - name: Seconds per test file
         if: always()
@@ -480,7 +481,7 @@ jobs:
           if-no-files-found: error
       # a cancelled run leaves no pending status where this job ran (ADR-2111)
       - name: Report the cancelled run as a commit status
-        if: cancelled() && github.event_name == 'workflow_dispatch'
+        if: cancelled() && inputs.storage_comparison == '' && github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
           CONTEXT: platform-runner (workflow_dispatch)
@@ -634,18 +635,16 @@ jobs:
           code=$?
           if [ "$code" -eq 5 ]; then exit 0; fi
           exit "$code"
-      # observability of a storage comparison only: the file system that held the data, and every statement the server
-      # itself timed at 50 ms or more, to set beside the hub's `hub.statement` lines of the step above (same text, the
-      # line's time near the hub's `ended=`)
-      - name: The storage and the server's slow statements
+      # observability of a storage comparison only: the file system that held the data, and beside every `hub.statement`
+      # line of the tests the server's own time for the same statement (scripts/slow_statements.py)
+      - name: The storage and the server's time of the hub's slow statements
         if: ${{ always() && matrix.pgdata }}
         env:
           POSTGRES: ${{ job.services.postgres.id }}
         run: |
           docker exec "$POSTGRES" df -hT /var/lib/postgresql/data || true
           docker logs "$POSTGRES" > postgres.log 2>&1
-          awk '/ LOG:  duration: / { split($0, part, "duration: "); n++; slow = part[2] + 0 > 100; over += slow; if (slow || n <= 400) print substr($0, 1, 200) }
-            END { printf "%d statement(s) of 50 ms or more at the server, %d over 100 ms\n", n, over }' postgres.log
+          python scripts/slow_statements.py results.xml postgres.log
       # whether the runner swapped during the tests (its swap file shares `/mnt` with the service's data directory):
       # the counters against those of the step "The disks of the test database"
       - name: Swap during the tests
@@ -675,7 +674,7 @@ jobs:
           if-no-files-found: warn
       # a cancelled run leaves no pending status where this job ran (ADR-2111)
       - name: Report the cancelled run as a commit status
-        if: cancelled() && github.event_name == 'workflow_dispatch'
+        if: cancelled() && inputs.storage_comparison == '' && github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
           CONTEXT: platform-runner (workflow_dispatch)
@@ -776,7 +775,7 @@ jobs:
           coverage report --rcfile=.coveragerc-platform ${COVER:+--include="$COVER"}
       # the suite's result as its commit status (ADR-2111); a failed post fails the job
       - name: Report the result of the dispatched run as a commit status
-        if: always() && github.event_name == 'workflow_dispatch'
+        if: always() && inputs.storage_comparison == '' && github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
           CONTEXT: platform-runner (workflow_dispatch)
@@ -821,7 +820,7 @@ jobs:
     timeout-minutes: 2
     steps:
       - name: Report the cancelled run as a commit status
-        if: (needs.combine.result == 'skipped' || needs.combine.result == 'cancelled') && github.event_name == 'workflow_dispatch'
+        if: (needs.combine.result == 'skipped' || needs.combine.result == 'cancelled') && inputs.storage_comparison == '' && github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
           CONTEXT: platform-runner (workflow_dispatch)

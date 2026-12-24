@@ -121,7 +121,8 @@
 # platform-runner with platform-guest-linux, platform-web, platform-web-e2e) the newest run of the workflow file at
 # that head SHA among the runs of event `push` or `workflow_dispatch` of this repository decides (a `pull_request` run
 # runs the workflow file of another branch and never counts; a newer queued, running or cancelled run is never passed
-# over for an older green one). The head must be staging of this repository (compared with case). For a heavy suite a
+# over for an older green one; only a storage comparison of platform-runner, named by its run title, is no run of the
+# suite and does not count). The head must be staging of this repository (compared with case). For a heavy suite a
 # run of the release suites at that head (push or dispatch of this repository on staging, compared with case) counts as
 # well, and the newest of both decides: there the suite's jobs `<suite> / ...` of the latest attempt decide once the
 # suite ended (its job `report <suite>` started, or the run ended) - while it runs the status shows `queued` or how many
@@ -253,6 +254,9 @@ jobs:
           VIA_APP = "record posted through an App - post a new record comment"
           MALFORMED = "malformed record - post a new record comment"
           EVENTS = ("push", "workflow_dispatch")
+          # the title (`run-name`) of a manual run of platform-runner.yml that measures the storage of the test database
+          # for a few named files: no run of the suite, so it neither fails nor passes it, and an older run still decides
+          COMPARISON = "platform-runner storage comparison"
           NOT_FOUND = re.compile(r"\(HTTP 404\)")
           LIMIT = 140
           RERUN = "start a new run by hand"
@@ -461,12 +465,13 @@ jobs:
           def counted_runs(repo, workflow, head):
               """The runs of `workflow` that count at `head`: only a push or a dispatch of this repository runs the
               workflow file at the head itself; a pull_request run (into a crafted base, or from a fork) runs another
-              file and must never count."""
+              file and must never count. A storage comparison (`COMPARISON`) runs no suite and does not count."""
               runs = api(f"repos/{repo}/actions/workflows/{workflow}/runs?head_sha={head}&per_page=100")
               return [
                   run for run in runs.get("workflow_runs") or []
                   if run.get("head_sha") == head and run.get("event") in EVENTS
                   and (run.get("head_repository") or {}).get("full_name") == repo
+                  and run.get("display_title") != COMPARISON
               ]
 
 

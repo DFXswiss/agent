@@ -1036,7 +1036,10 @@ A manual run of `platform-runner` tests everything: its job `plan` (`scripts/ci_
 pull request.
 The one exception is a storage comparison, a manual run with the input `storage_comparison`: `plan` then selects only the test files it names, each twice on the same commit, in a part `disk` (the test database on `/mnt`, as in every run) and a part `tmpfs` (the test database in the runner's memory).
 A file with a test marked `timing` runs in the job `timing`, every other one in the job `realhub`, which runs the command of a shard with as many workers.
-Every limit holds in both parts, each prints the server's own statements of 50 ms or more, and the run never counts as a result of the suite, because `combine` fails without the shards.
+Every limit holds in both parts, and the run never counts as a result of the suite: `combine` fails without the shards, no commit status is posted, and the release gate passes the run over by its title.
+Its red check runs stay on the commit it ran on, so that commit is never a pull request's head.
+Each part ends with `scripts/slow_statements.py`: per `hub.statement` line of its tests the hub's time, the server's own time for the same statement, the CPU and I/O pressure and the time the garbage collector held the process.
+A statement only the server's log names is SQL of the tests' own connections or one within the budget, and is not counted as slow.
 The part `tmpfs` does not measure the flush of a `COMMIT` to a disk; the hub's own measurement in operation does ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md)).
 The shards deal out the test files by their measured seconds (`SHARD_SECONDS`, 180 measured worker-seconds of
 `tests/platform/shard_seconds/` for the two workers of a shard, `SHARD_WORKERS`: 90 per worker, as each of the four

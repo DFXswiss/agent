@@ -673,7 +673,9 @@ The runbook `docs/platform/runbooks/ci-controller.md` describes it.
   - The job `realhub`: the tests of `tests/platform/tool/realhub` (a hub, the agent tool and device doubles in one test process) with two workers per part, in as many parts as `plan` computes from their measured seconds (`realhub_parts`); the shards `--ignore` that directory, and their count leaves it out.
   - Start by hand: `gh workflow run platform-runner.yml --ref <branch>` (Actions -> platform-runner -> Run workflow)
   - With `-f storage_comparison="<test files>"` it runs only these files, once with the test database on the runner's disk and once in memory; such a run measures the storage and is never a result of the suite.
-    It always ends red (`combine`) and cancels a running `platform-runner` of the same ref, so start it on a branch of its own, never on `staging`.
+    It always ends red (`combine`), posts no commit status, and the release gate does not count it.
+    Its red check runs stay on the commit it ran on, and auto-merge counts every check run of a head, so start it on a commit of its own that is no pull request's head.
+    It cancels a running `platform-runner` of the same ref, so never start it on `staging`.
 - Suite: `platform-guest-linux`
   - What it is: The Linux-only guest tests (Landlock, systemd, nftables, cgroup v2) as root, and the other tests marked `linux` (the terminal over a real sshd and tmux, the installation block for a new user) in the job `linux-root`; also part of `platform-runner`.
   - Start by hand: `gh workflow run platform-guest-linux.yml --ref <branch>` (Actions -> platform-guest-linux -> Run workflow)
