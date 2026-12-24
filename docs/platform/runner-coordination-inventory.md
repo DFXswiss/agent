@@ -180,7 +180,11 @@ Paths are below `src/agent_runner`, except where a path names its package.
     A pull request the task opened from its own fork and moved into the repository is found in this device's journal (`watch.moved`, `Memory.own_forks`), not at GitHub.
   - Still read at GitHub by the watch for a covered link, only where the hub asks: while `text_due` (the hub's head, base, base tip or GitHub's `updated_at` moved since the last judgement), the watch also reads the pull request itself (`GET /pulls/{n}`, for title, text and author), the base tip and, when that tip is new, the rule (`CONTRIBUTING.md`) on it,
   and the changed files when the text key changed (P7).
-  - Still read at GitHub as before: a link of another organization, of a repository the reader does not read (D-2 of ADR-1316 is decided but not built).
+  - Still read at GitHub as before: a link of another organization or of a repository the reader does not read.
+    D-2 of ADR-1316, state of 2026-12-22 (contracts/changes/PR-LINK-PULLS.md): only its first part is built.
+    The hub keeps the pull request of every link a device's involvement row or a member names (`hub.pr_link_pull`; the device's list of `GET /v1/device/core-repos` names every repository the installation reaches).
+    It reads, with its own installation, whether one of a closed task's links ended (`agent_hub.pulls.linked`, job `pulls.linked`), so such a link leaves the open list.
+    The watch of an open task's link of such a repository, its conflict, text, merge and reviews stay as they are (the device's reads above).
   - So `github/watch.py` keeps both entries of `P3.json` (its GitHub calls and the route): the guard counts a module once, and moving them to `P7.json` or `P9.json` would raise those files' counts (`test_runner_coordination_ceiling.py`); they go once D-2's reader covers every linked repository and P7 and P9 leave the module.
 - **Branch keeper** (P9a, done, pull request #1965): `github/keeper.py` and `github/keeper_migrations.py`, which ran in the task `github_branch_keeper`, are gone with their GitHub reads and writes (the keeper's merges of a base, its conflict and migration notices, its merge round of every candidate).
   - Moved to: the hub, which only detects a conflict and instructs the responsible session (decision D-4, ADR-1088's order "fix merge conflicts"); the session makes every commit itself; the watch tells every watching session of a conflict in every live state (`github/watch.py`, P3).

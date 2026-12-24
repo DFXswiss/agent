@@ -51,6 +51,10 @@ class Pinned:
     org: str = ""
 
 
+OUTSIDE = "records_outside"
+"""The origin of a request for a pull request outside the core repositories (switch `pull_records_outside_hub`,
+`agent_hub.merging.requests.OUTSIDE`): the hub's assessor judges it on the hub's own build of its row
+(`agent_hub.records.outside_merge`)."""
 FACTS_PENDING = "facts_pending"
 """The one reason of an assessment that could not judge the head because the hub has no fresh facts of it yet
 (`agent_hub.mergepolicy.engine.HubAssessor`; the engine's verdict `unknown` on its rule `facts`): no fact of the head

@@ -51,6 +51,10 @@
   new policy - the writer first takes it out of the merge queue, and it is settled only once GitHub no longer holds it
   there and has not merged it; while that is not known it stays enqueued.
 - **Audited**: every transition is one `pr.merge_request` row (`requests.audit`).
+- **Outside the core repositories** (switch `pull_records_outside_hub`): a request of the origin `requests.OUTSIDE`
+  takes the same claim, checks, assessment and write; only its pull request's facts are the row of
+  `hub.pull_record_pull` (`requests.OUTSIDE_PULL` in `_facts`), and the assessor judges it on the hub's own build of
+  that row (`agent_hub.records.outside_merge`).
 
 What stays open between the second check and the write (a cancel, a revoke or a freeze in that moment) is not honoured;
 GitHub's expected head still refuses a moved head. Nothing here runs inside a request; every statement is keyed by an
@@ -267,7 +271,8 @@ def _authority(connection: Connection, row: tuple[Any, ...], now: datetime) -> s
 
 def _facts(connection: Connection, row: tuple[Any, ...]) -> str | None:
     """The first difference between the pinned pull request and the hub reader's facts of it, None when they agree."""
-    found = requests.pull(connection, org=row[ORG], wg=row[WG], repo=row[REPO], number=row[NUMBER])
+    outside = row[ORIGIN] == requests.OUTSIDE  # a pull request outside the core repositories: its own row
+    found = requests.pull(connection, org=row[ORG], wg=row[WG], repo=row[REPO], number=row[NUMBER], outside=outside)
     if found is None or not found.linked:
         return "pull_unknown"
     for reason, differs in (

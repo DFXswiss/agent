@@ -294,6 +294,7 @@
   "origin.merge_order": "vom Hub ausgelöst (Merge-Auftrag)",
   "origin.coordinator": "vom Hub ausgelöst (Koordinator)",
   "origin.release": "durch die Release-Freigabe beauftragt",
+  "origin.records_outside": "vom Hub ausgelöst (ausserhalb der Kern-Repositories)",
   "progress.live": "Wird laufend aktualisiert, solange der Merge wartet oder läuft.",
   "history": "Entscheidungsverlauf",
   "history.col.state": "Stand",

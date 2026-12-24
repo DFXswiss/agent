@@ -635,6 +635,25 @@ def test_the_reader_s_token_is_exactly_the_one_app_s_reads() -> None:
     assert client._permissions == dict(READ_PERMISSIONS)
 
 
+def test_the_linked_pull_requests_are_read_in_every_repository_the_installation_reaches(pool: Any) -> None:
+    """ADR-1316 D-2 (`linked_client_for`): the same installation and token of exactly the reads, bound to what the
+    installation reaches (`Scope.reaches`) instead of what the organization lists; none without an installation."""
+    context = _context(pool, FixedClock(), "prd")
+    client = github_access.linked_client_for(context.config)
+    scope = github_access.scope_of(context)
+    assert client is not None
+    assert scope is not None
+    assert (scope.installed, scope.known) == (frozenset(), False)
+    scope.set_installed(frozenset({"Synthetic-Org/Beta"}))
+    assert scope.installed == frozenset({"synthetic-org/beta"})
+    assert (scope.reaches("synthetic-org/BETA"), scope.covers("synthetic-org/beta")) == (True, False)
+    assert not scope.reaches("synthetic-other/gamma")
+    assert client._permissions == dict(READ_PERMISSIONS)
+    assert client._scope is not None
+    assert client._scope("synthetic-org/beta")
+    assert github_access.linked_client_for(_context(pool, FixedClock(), "prd", org=None).config) is None
+
+
 @pytest.mark.parametrize("case", ["exact", *EXCHANGE_CASES])
 def test_the_reader_reads_only_with_exactly_the_asked_token(case: str) -> None:
     """The reader App's client of a provisioned installation (`client_for`): GitHub's answer must be an installation

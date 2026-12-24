@@ -146,8 +146,16 @@ def has_room(item: Candidate, need_mib: int, booked: int) -> bool:
     (`diskroom.Reserved.image_memory_mib`, read with the candidate's reservations after the placement lock, or again
     under it by `with_image_memory` where the candidates were judged before it; 0 with the switch off, so the judgement
     is the one before)."""
-    capacity = item.capacity
-    return not capacity.low and capacity.host_free_mib >= need_mib + booked + item.reserved.image_memory_mib
+    return covers(item.capacity, item.reserved, need_mib, booked)
+
+
+def covers(capacity: Capacity, reserved: diskroom.Reserved, need_mib: int, booked: int) -> bool:
+    """The RAM test of `has_room` on a device's `capacity` and its `reserved` (read after the placement lock), for an
+    admission that judges a device without its candidate - a work start beside the grants open on its caller
+    (`agent_hub.capacity.starts._beside`): the capacity warning off and the free RAM covering the need, the bookings and
+    the RAM of the live image builds placed there that the report does not show yet (`Reserved.image_memory_mib`, 0
+    with the switch `central_images` off). The one formula of both, so they never judge the same device apart."""
+    return not capacity.low and capacity.host_free_mib >= need_mib + booked + reserved.image_memory_mib
 
 
 def with_image_memory(connection: Connection, items: list[Candidate]) -> list[Candidate]:

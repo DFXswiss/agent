@@ -27,6 +27,7 @@ SPEC_HINTS = (
     " github_events"  # ADR-798 addendum 1: GitHub's webhooks delivered something new (platform devices)
     " fix_order_now"  # ADR-1088 section 6: read the hub's orders to fix a conflict now
     " notice_now"  # ADR-1316 P4: read the hub's notices to the device's sessions now
+    " work.call"  # ML-18: join the calls stream of a work VM placed on the device now
 )
 # 03-api.md section 6.2 (ADR-1776): the frames of a placed run's stream from the hub - no hints, sealed fragments only
 SPEC_RUN_FRAMES = "run.paired run.data run.credit run.closed"
@@ -232,6 +233,7 @@ def test_hints_carry_no_content(contracts: Contracts, hint: str) -> None:
         "level",
         "entry_id",
         "via_agent",  # a flag of the prompt hint (ADR-083), no content
+        "placement_id",  # the work placement of the hint `work.call` (ML-18), an ID
     }
     definition = defs(contracts, "ws/device/objects.json")[f"hint_{hint.replace('.', '_')}"]
     for variant in definition.get("oneOf", [definition]):

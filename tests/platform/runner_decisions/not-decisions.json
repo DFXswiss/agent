@@ -551,8 +551,13 @@
       "WAIT_LOG_S": "format",
       "_budget": "transport"
     },
+    "agent_runner.workvm.calls": {
+      "BUSY_SECONDS": "transport",
+      "KEY_SECONDS": "transport"
+    },
     "agent_runner.workvm.remote": {
       "ATTEMPTS": "transport",
+      "IDLE_SECONDS": "transport",
       "MARGIN": "transport",
       "TIMEOUT_MAX": "transport"
     },

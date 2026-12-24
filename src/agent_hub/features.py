@@ -339,9 +339,9 @@ other with no preference and no fallback, and with none it waits without a devic
 (`agent_hub.scheduler.reschedule`) or ends it after `agent_hub.sessions.child_retry.OVERDUE`, or its request is denied
 `workvm_unavailable` where no device could ever start it, or `limit_exceeded` where its task holds as many sessions
 that have not ended as the hub setting `AGENT_HUB_SUBAGENT_MAX_TASK_LIVE` allows or as many first children of the
-sessions of its parent's device wait as `AGENT_HUB_SUBAGENT_MAX_DEVICE_WAITING` allows; `PUT /v1/tasks/{task}/placement`
-runs no re-run of the scheduler itself but queues it on the scheduler's signal thread
-(`agent_hub.scheduler.signals.on_workgroup`) and does not wait for it.
+sessions of its parent's device wait as `AGENT_HUB_SUBAGENT_MAX_DEVICE_WAITING` allows. `PUT /v1/tasks/{task}/placement`
+runs no re-run of the scheduler itself, with the switch on or off (ADR-2431): it queues it on the scheduler's signal
+thread after its commit (`agent_hub.scheduler.signals.on_waiting`, `on_workgroup`) and does not wait for it.
 Off, the decision of before decides (`agent_hub.operations.placement._beside_parent`, `docs/platform/spec/03-api.md`
 section 4.6.2); no new child waits without a device, no read of the
 waiting sessions or of their workgroups takes a first child left without a device from a time the switch was on, and
@@ -435,7 +435,7 @@ is off) and books the hub's outcome of each covered link of an open task whose k
 /v1/device/pr-outcomes` leaves a link the hub booked alone: the device's item for it is counted per day as agreeing or
 differing in `hub.pr_link_outcome_report_day`, never written, until the pass writes that the link left coverage (then
 the device's report takes it again, except over a merge the hub booked). The pass books an end once the link's watch
-row shows it.
+row shows it, or once no device's watch can report it (`agent_hub.tasks.hub_outcomes.unwatched`).
 On, the assignment of `GET /v1/device/pr-watch` names each covered link `covered` with GitHub's time of its end
 (`agent_hub.contexts.watch._covered`), and a device of ADR-2032 reads nothing of such a link at GitHub. Off, nothing is
 booked from the hub's state, no link is named covered and every device report books and every device reads as before;
@@ -550,17 +550,21 @@ such a pull request from that read and its review records instead of `not_coordi
 `records.outside_write` marks an accepted one ready, a clean Review 1 record of such a pull request marks the start of
 its light checks, which the job `records.outside_light` dispatches (`agent_hub.records.outside_light`), and the hub's
 start registers the Ready-only writer of the installation's organization (`agent_hub.prflow.ready_writer`, not while
-`hub_pr_live` is on), which also lets the hub write Ready in the core repositories. Off, all of that is exactly as
-before: nothing reads GitHub for such a pull request, H3e answers `not_coordinated`, no record marks a start and no
-writer is registered."""
+`hub_pr_live` is on), which also lets the hub write Ready in the core repositories. While `merge_executor` is on as
+well, the reader builds the facts of auto-merge of such a pull request and the job `records.outside_merge` asks the one
+merge executor for its merge on the rule and the conditions of a core pull request (`agent_hub.records.outside_merge`).
+Off, all of that is exactly as before: nothing reads GitHub for such a pull request, H3e answers `not_coordinated`, no
+record marks a start, no writer is registered and nothing is merged."""
 ORG_KAS = "org_kas"
 """The KAS login of the mail provider belongs to the organization (the owner decision of 2026-12-23, ADR-418 and
 ADR-1892 as amended, `agent_hub.credentials.orgkas`): every active admin of an organization stores, replaces, reads,
 reveals (each reveal audited without the value) and removes the organization's one `kas` record and moves its own `kas`
 record from before to the organization (the routes `/v1/orgs/{org}/kas`, `/kas/reveal` and `/kas/move`); a user's
 `PUT /v1/me/credentials/kas` is `403 forbidden` with reason `org_owned`, while the user's stored record stays readable,
-deletable and rotated with the user's `CK`. The routes work together with `org_subscriptions`, whose wraps give the
-admins the organization's key: without it they answer `404 not_found`. Off, nothing new is stored, moved or shown: the
+deletable and rotated with the user's `CK`. The organization's KAS login is on exactly while both this switch and
+`org_subscriptions`, whose wraps give the admins the organization's key, are on (`routes.org_kas_on`; the agent tool
+and the web client read both alike): with either off everything is as with this switch off - the routes answer
+`404 not_found` and a user stores a `kas` record as before. Off, nothing new is stored, moved or shown: the
 routes do not exist and a user stores a `kas` record as before; a record of an organization stored while it was on
 stays stored, is listed in `program_records` and sealed again by every rotation of the organization's key, is kept from
 sessions (the list leaves it out for an agent paired to a session, and such an agent's rotation stays refused while it
