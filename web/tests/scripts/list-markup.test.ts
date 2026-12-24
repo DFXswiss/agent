@@ -521,6 +521,16 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'the closed list of the dialog that adds a type to a topic: native <option>s of the types its list does not ' +
       'name yet (at most the five built-in types and the 50 live own types)',
   },
+  'src/ui/screens/automation/RuleScreen.tsx': {
+    count: 3,
+    reason:
+      'the closed list of the workgroups whose runs of a rule are shown (native <option>s of the workgroups of the ' +
+      "organization the reader reads) and the numbered list of a rule's actions in their order (at most ten)",
+  },
+  'src/ui/screens/automation/parts.tsx': {
+    count: 1,
+    reason: 'the ready rules of the catalog as radio buttons of the dialog of a new rule (at most 20)',
+  },
 
   'src/ui/screens/members/MembersScreen.tsx': { count: 1, reason: 'native <option>s of the org workgroups' },
   'src/ui/screens/messages/MessagesScreen.tsx': {
