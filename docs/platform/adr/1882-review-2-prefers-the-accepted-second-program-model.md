@@ -10,7 +10,7 @@ Amended by the [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-
 Amended on 2026-12-23 by the owner's decision on the fallback (section "Amendment of 2026-12-23: Review 2 falls back to the base's model"): it replaces decision 1 as far as it forbids the base's model once the preferred one is decided, and decision 9.
 Amended a second time on 2026-12-23 by the owner's decision on a missing model (section "Amendment of 2026-12-23: a task that cannot start the preferred model"): for a pull request whose task cannot start the preferred model at all, the hub's one decision is the base's model before any reviewer is asked for.
 Amended on 2026-12-23 on production logs (section "Amendment of 2026-12-23: production logs are no reason"): with [ADR-775](775-production-logs-through-the-hub.md) section 3 as amended that day, a task that has read production logs gets the reviewer of the second program like any task; the fallback reason `logs_read` is no longer decided.
-Amended on 2026-12-24 by the owner's order on several subscriptions of the second program (section "Amendment of 2026-12-24: several subscriptions of the second program per organization"): an organization may hold several of them, treated like its first-program subscriptions; so far only the store admits them.
+Amended on 2026-12-24 by the owner's order on several subscriptions of the second program (section "Amendment of 2026-12-24: several subscriptions of the second program per organization"): an organization may hold several of them, treated like its first-program subscriptions; so far the store admits them and the hub's routes manage them by ID.
 Amends [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) decision 3 (the model of Review 2) and, for one narrow case, [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) section 6 (the pin of a task's sessions);
 its amendment of 2026-12-21 also amends ADR-1027's amendment of 2026-12-14 point 2, the amendment of 2026-12-14 of [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) and section 1 of [ADR-1892](1892-subscriptions-owned-by-an-organization.md);
 builds on [ADR-021](021-single-agent-software-v1.md) (the attack-suite gate) and keeps [ADR-775](775-production-logs-through-the-hub.md) section 3 (as amended on 2026-12-23: the second program's family is a permitted provider family).
@@ -448,7 +448,7 @@ It supersedes the sentence "one record per organization, not a list" of the amen
    - `credential_primary_check`: a record of this kind that is not primary belongs to an organization; a person keeps one login of it, the primary one.
 2. It writes no stored record: the organization's existing record keeps its ID, its bytes, its version and its primary mark, so it needs no new login, and the orders of running sessions, which name its ID, stay valid.
 3. The trigger function `subscription_transfer_item_further` marks a transfer item of a further record of either program, so the bound of a start counts both; an item of a primary record stays unmarked.
-4. No route, no command and no page creates a further record, and every reader still reads the primary one only.
+4. The migration creates no further record, and every reader that chooses a record reads the primary one only.
    The previous hub code runs on this schema unchanged.
 
 ### Design
@@ -487,6 +487,28 @@ These points bind the changes that build the rest; "Not built" below names what 
 8. **One account, one record.**
    The hub cannot see that two records are logins of one account, which share one quota; the admin's client, which opens them, refuses such a login or move with its reason.
 
+### Built: the records are managed by ID
+
+1. **The rights and the forms.**
+   The routes by ID (`GET`, `PUT` and `DELETE /v1/subscriptions/{id}` and its `/limits`) serve every record of the organization, the primary one included, for every active admin, by the code of the first program (`orgowned.manageable`).
+   A rename, a note and a logout are writes of the next version; the logged-out form is a body without a token and with `relogin` `logged_out`.
+   This closes the gap that the organization's record had no route to log it out or to remove it.
+2. **The switch.**
+   `org_program_subscriptions` is on in `dev` and `local` and off in `stg` and `prd`.
+   It is asked only where a further record is created: the browser's `PUT`, the device's `PUT` and a `program.login` for a new record.
+   A stored record is read, written and removed whatever it says, and a removal is possible even while `multi_agent` is off.
+3. **The list.**
+   `program_records` of `GET /v1/orgs/{org}/subscriptions` names every record with its reading, state and need, the primary one first; an older client reads `kind` and `record` as before.
+4. **The login.**
+   A `program.login` may name its subscription (`subscription_id`, and `slot` in plaintext); without one it is the primary record's.
+   Logins of different records run side by side.
+   The hub binds the request to the record, so it creates that record once and never again after its removal.
+   It stores such a login only for a device that announced `model.program_records`: an older runner would write it into the primary record.
+5. **The devices.**
+   A holder of the organization's key lists the records with `kind`, reads each by its ID, and renews a further one by the rules of the first program (`renewal.may_renew`); the primary one keeps its own route and rule (`renewal.measures_owner`).
+6. **The bound.**
+   `MAX_SUBSCRIPTIONS` counts the first program's records and the further ones of the second together (`records.held_subscriptions`), for a client, a login and a transfer.
+
 ### Decisions of the orchestrator
 
 The session that runs this task took these decisions under the owner's order; they are no owner decisions.
@@ -506,9 +528,8 @@ The session that runs this task took these decisions under the owner's order; th
 ### Not built
 
 - The choice among several records and the fallback over all of them (points 2 and 3): the readers take the primary record only.
-- The routes by record ID - add, rename, note, log out, remove -, the list of several and the switch (points 1 and 7).
-- The runner's records and renewals by ID, the report of a needed login and the device feature (points 4 to 6).
-- The transfer to and from a further record, and a rotation of the organization's key with several.
+- The runner's records and renewals by ID, the report of a needed login and the announcement of the device feature (points 4 to 6); until a runner announces it, no login of a named subscription starts.
+- The transfer to and from a further record.
 - The commands of the agent tool and the rows of the web, with the check of point 8.
 - The reading of the quota per record and the precedence of the first program.
 

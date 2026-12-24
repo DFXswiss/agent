@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/org-subscriptions.response.json",
   "title": "GET /v1/orgs/{org}/subscriptions response",
-  "description": "The organization's subscriptions (ADR-1892), each as a row of the owner's list (objects.json subscription_row), for every active admin of the organization; program_records (ADR-1882 as amended on 2026-12-21): the organization's subscription of the second agent program, its primary openai_subscription record sealed under the organization's credential key, at most one per kind, which an admin's client opens and seals again with every rotation of the key (absent in the answer of a hub before it); rotation_due: a holder of the current epoch of the organization's credential key is no reader any more, so an admin's client rotates it (POST /v1/orgs/{org}/credentials/rotate).",
+  "description": "The organization's subscriptions (ADR-1892), each as a row of the owner's list (objects.json subscription_row), for every active admin of the organization; program_records (ADR-1882 as amended on 2026-12-21): the organization's subscriptions of the second agent program, its openai_subscription records sealed under the organization's credential key - the primary one first, then the further ones (ADR-1882, amendment of 2026-12-24), newest change first -, which an admin's client opens and seals again with every rotation of the key (absent in the answer of a hub before it); rotation_due: a holder of the current epoch of the organization's credential key is no reader any more, so an admin's client rotates it (POST /v1/orgs/{org}/credentials/rotate).",
   "type": "object",
   "properties": {
     "subscriptions": {
@@ -26,16 +26,69 @@
           },
           "record": {
             "$ref": "../common.json#/$defs/credential_record"
+          },
+          "id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "owner_id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "primary": {
+            "type": "boolean",
+            "description": "the one record the endpoints without a record ID address; first in the list"
+          },
+          "version": {
+            "$ref": "../common.json#/$defs/positive"
+          },
+          "epoch": {
+            "$ref": "../common.json#/$defs/epoch"
+          },
+          "created_at": {
+            "$ref": "../common.json#/$defs/time"
+          },
+          "updated_at": {
+            "$ref": "../common.json#/$defs/time"
+          },
+          "reading": {
+            "anyOf": [
+              {
+                "$ref": "objects.json#/$defs/subscription_reading"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "anyOf": [
+              {
+                "$ref": "objects.json#/$defs/subscription_state"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "need": {
+            "anyOf": [
+              {
+                "$ref": "objects.json#/$defs/subscription_need"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
           "kind",
           "record"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "description": "ADR-1882, amendment of 2026-12-24: beside the kind and the sealed record the metadata, reading, state and need of a first-program row (objects.json subscription_row); absent from an older hub, which lists the primary record alone"
       },
       "minItems": 0,
-      "maxItems": 1
+      "maxItems": 201
     },
     "records": {
       "description": "only with the query records=sealed (ADR-1892 amendment of 2026-12-23): every claude_subscription record of the organization sealed under its credential key, by ID, in one answer, so an admin's client opens them all with one request - to name the subscriptions that wait for a login and to seal their addresses for the members (addresses) - instead of one request per record",

@@ -271,6 +271,13 @@ changes and removes the organization's subscriptions, sees their cases waiting f
 subscriptions to the organization (the routes of `agent_hub.subscriptions.orgowned`). Off, the hub stores no wrap of
 an organization's `cred` scope for a person, an organization's subscription is neither written nor listed, and the
 routes do not exist; records stored while it was on stay stored."""
+ORG_PROGRAM_SUBSCRIPTIONS = "org_program_subscriptions"
+"""An organization stores further subscriptions of the second agent program beside its primary one (ADR-1882, amendment
+of 2026-12-24). It guards the creation alone: off, no route stores a new further record - the browser's and the device's
+`PUT` of a record by its ID and a `program.login` for a new one refuse it -, while the records stored before are listed,
+renamed, logged in again, renewed, logged out and removed, and the primary record is created as before. It goes on only
+once every device that holds an organization's credential key announces `model.program_records`
+(`agent_hub.device.features.PROGRAM_RECORDS`): an older runner opens the primary record alone. No route is behind it."""
 FLEET_DEVICE_HARDWARE = "fleet_device_hardware"
 """The real hardware of every device in the table of the platform overview (contracts/changes/FLEET-HARDWARE.md): the
 column RAM with the physical RAM of the host and the RAM in use measured there, the column disk with the used share and
@@ -634,6 +641,7 @@ FEATURES = (
     CI_START_ACTION,
     GITHUB_OWNER_MAP,
     GUEST_HUB_LINK,
+    ORG_PROGRAM_SUBSCRIPTIONS,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(

@@ -5630,7 +5630,7 @@
         "updated_at"
       ],
       "additionalProperties": false,
-      "description": "metadata of a Claude subscription (a claude_subscription credential record, ADR-090); never the token, address, name or note"
+      "description": "metadata of a subscription record (claude_subscription, ADR-090, or openai_subscription, ADR-1882); never the token, address, name or note"
     },
     "operator_subscription": {
       "type": "object",
