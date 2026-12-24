@@ -998,8 +998,17 @@ SWITCHED = {
         " subagent was started with.",
         "The platform takes the model of a Review 2 from these numbers of its record.",
     ],
+    "pull_records_all_repositories": [
+        "its reviews are records only, and no review comment is asked for, posted or needed for it;",
+        "The repository's workflows run on their own triggers, as before: no review comment and no record starts them.",
+        "Such a pull request leaves draft only by a person: `draft` false is refused with `ready_rule=not_coordinated`",
+        "A repository its organization lists for the overview only keeps its review comments",
+    ],
 }
 """Sentences each switch adds (line breaks of the Markdown source are spaces)."""
+TOGETHER = dict.fromkeys(SWITCHED["pull_records_all_repositories"], ("pull_records", "pull_records_all_repositories"))
+"""Sentences that hold only while every one of their switches is on: the records outside the core repositories
+(`agent_hub.records.outside.on`) need `pull_records` as well."""
 CASES = {
     "a": "Case (a), a pull request of a listed, coordinated core repository: its reviews are records only, and no"
     " review comment is asked for, posted or needed.",
@@ -1064,9 +1073,9 @@ def flat_of(switches: frozenset[str]) -> str:
 
 
 def test_the_rules_name_exactly_the_switches_the_guest_knows() -> None:
-    """Every switch of the rules is one of the four of the concept, the guest takes them in `harness.rule_switches`,
-    and every one of them states something."""
-    names = {"pull_records", "finding_classes", "task_todos", "records_decide"}
+    """Every switch of the rules is one of the four of the concept or `pull_records_all_repositories`, the guest takes
+    them in `harness.rule_switches`, and every one of them states something."""
+    names = {"pull_records", "finding_classes", "task_todos", "records_decide", "pull_records_all_repositories"}
     assert names == harness.RULE_SWITCHES == set(SWITCHED)
     schema = json.loads((REPO_ROOT / "contracts" / "guest" / "sessions-create.request.json").read_text("utf-8"))
     field = schema["properties"]["harness"]["properties"]["rule_switches"]
@@ -1118,6 +1127,9 @@ def test_each_switch_on_its_own_states_its_rules(text: str, switch: str) -> None
     today = " ".join(text.split())
     for sentence in SWITCHED[switch]:
         assert sentence not in today, sentence
+        if sentence in TOGETHER:
+            assert sentence not in flat, sentence
+            continue
         held = BOTH.get(sentence, (switch,))
         assert (sentence in flat) == (held[0] == switch), sentence
     for sentence in REPLACED.get(switch, []):
@@ -1125,7 +1137,8 @@ def test_each_switch_on_its_own_states_its_rules(text: str, switch: str) -> None
 
 
 def test_every_switch_on_states_every_new_rule() -> None:
-    """The one activation turns all four on: a session reads every new rule and none that a switch replaces."""
+    """The one activation turns all four on, and the step outside the core repositories the fifth: a session reads
+    every new rule and none that a switch replaces."""
     flat = flat_of(harness.RULE_SWITCHES)
     for switch, sentences in SWITCHED.items():
         for sentence in sentences:
@@ -1186,7 +1199,11 @@ def test_the_three_cases_of_records_decide_are_stated_while_it_is_on(switches: f
 
 @pytest.mark.parametrize(
     "switches",
-    [frozenset(on) for count in range(5) for on in itertools.combinations(sorted(harness.RULE_SWITCHES), count)],
+    [
+        frozenset(on)
+        for count in range(len(harness.RULE_SWITCHES) + 1)
+        for on in itertools.combinations(sorted(harness.RULE_SWITCHES), count)
+    ],
     ids=lambda on: "+".join(sorted(on)) or "off",
 )
 def test_the_reading_of_a_comment_follows_finding_classes_alone(switches: frozenset[str]) -> None:
@@ -1222,12 +1239,16 @@ def _headings(rules: str) -> set[str]:
 
 @pytest.mark.parametrize(
     "switches",
-    [frozenset(on) for count in range(5) for on in itertools.combinations(sorted(harness.RULE_SWITCHES), count)],
+    [
+        frozenset(on)
+        for count in range(len(harness.RULE_SWITCHES) + 1)
+        for on in itertools.combinations(sorted(harness.RULE_SWITCHES), count)
+    ],
     ids=lambda on: "+".join(sorted(on)) or "off",
 )
 def test_every_section_a_state_names_is_a_heading_of_that_state(switches: frozenset[str]) -> None:
     """Review 1 of #2364, D3: every `section "..."` the rules name is a heading of the rules a session reads in the same
-    state of the switches (all sixteen); only the placeholder of the working modes names none."""
+    state of the switches (every combination); only the placeholder of the working modes names none."""
     rules = harness.switched(raw(), switches)
     headings = _headings(rules)
     named = set(re.findall(r'section "([^"]+)"', " ".join(rules.split())))
@@ -1248,3 +1269,21 @@ def test_the_rules_of_a_switch_keep_the_form_of_the_rules(switches: frozenset[st
     assert on.count("\n## Orchestrator session\n") == 1
     assert on.count("\n## Work your task through to the end\n") == 1
     assert [statement for statement in FORBIDDEN if statement in on] == []
+
+
+@pytest.mark.parametrize(
+    "switches",
+    [frozenset({"pull_records"}), frozenset({"pull_records_all_repositories"}), harness.RULE_SWITCHES],
+    ids=["pull_records", "pull_records_all_repositories", "all"],
+)
+def test_the_records_outside_the_core_repositories_need_both_switches(switches: frozenset[str]) -> None:
+    """The rules outside the core repositories are read only with `pull_records` and `pull_records_all_repositories`
+    on; there the question for Ready names its reason of the closed list, and the repository's workflows keep their own
+    triggers."""
+    flat = flat_of(switches)
+    on = {"pull_records", "pull_records_all_repositories"} <= switches
+    for sentence in TOGETHER:
+        assert (sentence in flat) is on, sentence
+    asked = "ask a person with `human.question` and the reason `reserved_approval` once both records of the head exist"
+    assert (asked in flat) is on
+    assert "reserved_approval" in REASONS

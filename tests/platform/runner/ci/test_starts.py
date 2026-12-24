@@ -175,6 +175,39 @@ def test_the_area_relays_an_end_and_refuses_one_that_does_not_fit(short_dir: Pat
     ]
 
 
+def test_the_area_relays_whether_the_hub_offers_the_start_action() -> None:
+    """`action` is what ends the comment command in the controller: false while the hub answers `404` (its switch
+    `ci_start_action` off) and while the read rests, true once the hub answers the starts, also without any."""
+    hub, clock = FakeHub(), [0.0]
+    starts = _starts(hub, clock)
+    area = Area(workvms=None, enqueue_audit=None, log=[].append, starts=starts)  # type: ignore[arg-type]
+    hub.answers = [HubRefusal(404, "not_found")]
+    assert asyncio.run(area.handle("starts", {})) == {"starts": [], "action": False}
+    clock[0] = OFF_S - 1
+    assert asyncio.run(area.handle("starts", {})) == {"starts": [], "action": False}
+    clock[0] = OFF_S
+    hub.answers = [{"starts": [], "cut": False}, HubRefusal(404, "not_found")]
+    assert asyncio.run(area.handle("starts", {})) == {"starts": [], "action": True}
+    clock[0] = OFF_S + 1  # the way back: the hub answers `404` again
+    assert asyncio.run(area.handle("starts", {})) == {"starts": [], "action": False}
+
+
+def test_a_fresh_read_asks_the_hub_while_the_read_rests() -> None:
+    """The activation within `OFF_S` of a `404`: the plain read still rests and relays `action` false, a read with
+    `fresh` (the controller's, before it accepts a comment command) asks the hub and relays `action` true."""
+    hub, clock = FakeHub(), [0.0]
+    starts = _starts(hub, clock)
+    area = Area(workvms=None, enqueue_audit=None, log=[].append, starts=starts)  # type: ignore[arg-type]
+    hub.answers = [HubRefusal(404, "not_found")]
+    assert asyncio.run(area.handle("starts", {})) == {"starts": [], "action": False}
+    clock[0] = 1.0  # the activation: the hub offers the starts from now on
+    hub.answers = [{"starts": [], "cut": False}]
+    assert asyncio.run(area.handle("starts", {})) == {"starts": [], "action": False}
+    assert len(hub.calls) == 1  # the plain read rests
+    assert asyncio.run(area.handle("starts", {"fresh": True})) == {"starts": [], "action": True}
+    assert len(hub.calls) == 2
+
+
 def test_an_area_without_the_hub_starts_answers_unknown_op() -> None:
     area = Area(workvms=None, enqueue_audit=None, log=[].append)  # type: ignore[arg-type]
     for op, body in (("starts", {}), ("start_end", {"start_id": START, "outcome": "taken", "reason": None})):

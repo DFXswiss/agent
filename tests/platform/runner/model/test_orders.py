@@ -19,10 +19,12 @@ from agent_runner.credentials import cache
 from agent_runner.model import access, fallback, gateways, limits, operator, ordered, orders, pauses, revocation, served
 from agent_runner.model.operator import Entry, Use
 from agent_runner.model.orders import Order
+from agent_runner.model.provision import OPENAI
 from agent_runner.prompts.resume import desired_of
 from agent_runner.quota import after_limit
 from agent_runner.reconcile import wire as reconcile_wire
 from agent_runner.sessions import desired as desired_module
+from agent_runner.sessions import records as session_records
 from agent_runner.sessions.records import time_text
 from agent_runner.subagents import controller
 from agent_runner.vm import records as vm_records
@@ -41,12 +43,14 @@ from .kit import (
     TOKEN,
     api_key_body,
     model_env,
+    openai_login_body,
     own_records,
     program_fields,
     store_record,
     subscription_body,
 )
 from .test_operator import pool_dir, put, token
+from .test_program_provision import OWNER, _purge_world
 
 RECORD = "01930060-0000-7000-8000-000000000060"
 SHARED = orders.SHARED_PREFIX + RECORD
@@ -2647,3 +2651,596 @@ def test_the_size_of_a_child_is_forgotten_once_the_state_lists_it_or_it_ended() 
     orders.forget(context, {"running"}, {"sessions": [{"session_id": "starting"}]})
     assert (orders.remembered(context, "starting"), orders.remembered_cpus(context, "starting")) == (None, None)
     assert orders.remembered_cpus(context, "running") == 8
+
+
+def renewal_of_all(monkeypatch: pytest.MonkeyPatch, env: Any, sessions: list[Any], done: list[Any]) -> list[Any]:
+    """`gateways.refresh_all` over `sessions` without the hub and the pool (`orders.forget`, `operator.prune`): each
+    session's renewal (`refresh`) is replaced by a record of the withdrawals made before it; returns those records."""
+    renewed: list[Any] = []
+
+    async def live(*_args: Any) -> list[Any]:
+        return list(sessions)
+
+    async def prune(*_args: Any) -> None:
+        return None
+
+    async def refresh(_env: Any, session: Any) -> None:
+        renewed.append((session.id, list(done)))
+
+    env.desired = None
+    monkeypatch.setattr(gateways, "live_sessions", live)
+    monkeypatch.setattr(orders, "forget", lambda *_args: None)
+    monkeypatch.setattr(operator, "prune", prune)
+    monkeypatch.setattr(gateways, "refresh", refresh)
+    return renewed
+
+
+@pytest.mark.parametrize(
+    ("holder", "failing"),
+    [("kept", "_current"), ("changed", "_current"), ("replaced", "_current"), ("kept", "_withdraw")],
+)
+def test_a_deferred_purge_that_failed_is_decided_by_the_next_renewal_of_all_sessions(
+    monkeypatch: pytest.MonkeyPatch, holder: str, failing: str
+) -> None:
+    """Review 2 of #2266 at 7b4bf2a0, finding 9: a purge left to a task of its own (`gateways._later`) fails before it
+    decided the session - its read of the session's row under the lock (`gateways._current`) fails once, as a store
+    error would, or (Review 2 of #2375, finding 1) its withdrawal (`gateways._withdraw`) fails once after the session
+    was marked withdrawn and before anything reached the guest, which takes the mark back. The cache deleted the
+    record already, so no second deletion calls the listener again: the failed purge stays as the session's obligation
+    (`Provisions.purges`, bound to the record the stamp named), and the next `refresh_all` decides it under the
+    session's lock before its renewal (`retry_purges`), with the real `_purge_one`. A gateway that still holds the
+    purged record is withdrawn (`kept`); one whose holder changed before the retry - the organization's record
+    installed meanwhile (`changed`), or another record of the same owner, family and kind (`replaced`, Review 2 of
+    #2375, finding 2) - keeps what it holds now. Either way the obligation is gone afterwards, and no cache deletion
+    happens again."""
+    owner, org = OWNER, "01930001-0000-7000-8000-0000000000a1"
+    session: Any = SimpleNamespace(id="s1", owner_id=owner, model_access="subscription", state="working")
+    stamp = access.Stamp(access="subscription", owner_id=owner, record="record-a")
+    context, done = _purge_world(monkeypatch, stamp, sessions=[session])
+    service = gateways.running_service(context)
+    assert service is not None
+    real, failures = getattr(gateways, failing), [RuntimeError("store")]
+
+    async def once(*args: Any) -> Any:
+        if failures:
+            raise failures.pop()
+        return await real(*args)
+
+    async def no_second_deletion(*_args: Any) -> bool:
+        raise AssertionError("the record was deleted once")
+
+    monkeypatch.setattr(gateways, failing, once)
+    monkeypatch.setattr(cache, "purge", no_second_deletion)
+    monkeypatch.setattr(gateways, "_line", lambda *_args: None)
+    purged = (owner, OPENAI, "subscription", "record-a")  # the listener's owner and `(family, kind)`, the record
+    after = {
+        "changed": access.Stamp(access="subscription", owner_id=org),
+        "replaced": access.Stamp(access="subscription", owner_id=owner, record="record-b"),
+    }
+
+    async def scene() -> list[Any]:
+        gateways._later(context, service.env, session, owner, (OPENAI, "subscription"))
+        await asyncio.gather(*access.provisions(context).later, return_exceptions=True)
+        await asyncio.sleep(0)
+        assert (done, access.provisions(context).purges) == ([], {"s1": {purged}})
+        assert access.provisions(context).withdrawn == set()  # an interrupted withdrawal keeps no mark
+        if holder in after:
+            access.provisions(context).stamps["s1"] = after[holder]
+        renewed = renewal_of_all(monkeypatch, service.env, [session], done)
+        await gateways.refresh_all(service.env, set())
+        return renewed
+
+    renewed = asyncio.run(scene())
+    withdrawn = [("s1", "credential_deleted")] if holder == "kept" else []
+    assert done == withdrawn
+    assert renewed == [("s1", withdrawn)]  # decided before the session's renewal
+    assert access.provisions(context).purges == {}
+
+
+def test_a_kept_purge_of_an_ended_session_is_dropped_and_one_that_fails_again_stays(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review 1 of #2375 at 958d6415: `refresh_all` drops the kept purge of a session that is neither live nor busy
+    (it ended) without deciding it, and a kept purge of a live session whose decision fails again (`_purge_one` raises
+    in `retry_purges`) stays for the next run: the failure is logged (`refresh_failed`) and that session is not
+    renewed in this run."""
+    session: Any = SimpleNamespace(id="s1", owner_id=OWNER, model_access="subscription", state="working")
+    context, done = _purge_world(monkeypatch, access.Stamp(access="subscription", owner_id=OWNER), sessions=[session])
+    service = gateways.running_service(context)
+    assert service is not None
+    lines: list[str] = []
+    decided: list[str] = []
+
+    async def broken(_context: Any, _env: Any, found: Any, *_args: Any, **_kwargs: Any) -> None:
+        decided.append(found.id)
+        raise RuntimeError("store")
+
+    monkeypatch.setattr(gateways, "_purge_one", broken)
+    monkeypatch.setattr(gateways, "_line", lambda _env, text: lines.append(text))
+    purged: tuple[str, str, str, str | None] = (OWNER, OPENAI, "subscription", None)
+    kept = access.provisions(context).purges
+    kept.update({"ended": {purged}, "s1": {purged}})
+    renewed = renewal_of_all(monkeypatch, service.env, [session], done)
+    asyncio.run(gateways.refresh_all(service.env, set()))
+    assert decided == ["s1"]  # the ended session's purge was dropped, never decided
+    assert kept == {"s1": {purged}}
+    assert lines == ["refresh_failed session_id=s1 error=RuntimeError"]
+    assert (renewed, done) == ([], [])
+
+
+def test_a_deferred_purge_cancelled_before_it_decided_leaves_no_obligation(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 1 of #2375 at 958d6415: a purge left to a task of its own (`gateways._later`) that is cancelled while it
+    waits for the session's lock - held here - leaves `Provisions.later`, keeps no obligation (`Provisions.purges`)
+    and logs no `purge_failed`: a cancellation is the daemon stopping, not a failed decision."""
+    session: Any = SimpleNamespace(id="s1", owner_id=OWNER, model_access="subscription", state="working")
+    context, done = _purge_world(monkeypatch, access.Stamp(access="subscription", owner_id=OWNER), sessions=[session])
+    service = gateways.running_service(context)
+    assert service is not None
+    lines: list[str] = []
+    monkeypatch.setattr(gateways, "_line", lambda _env, text: lines.append(text))
+
+    async def scene() -> None:
+        async with gateways.session_lock(context, "s1"):
+            gateways._later(context, service.env, session, OWNER, (OPENAI, "subscription"))
+            [task] = access.provisions(context).later
+            await asyncio.sleep(0)  # the task now waits for the session's lock
+            assert not task.done()
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        await asyncio.sleep(0)
+
+    asyncio.run(scene())
+    assert task_state(context) == (set(), {})
+    assert (lines, done) == ([], [])
+
+
+def task_state(context: Any) -> tuple[set[Any], dict[str, Any]]:
+    """`(Provisions.later, Provisions.purges)` of the daemon `context`."""
+    found = access.provisions(context)
+    return found.later, found.purges
+
+
+@pytest.mark.parametrize("path", ["refresh", "withdraw"])
+def test_a_withdrawal_that_fails_takes_its_mark_back_and_the_next_pass_withdraws(
+    monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
+    """Sibling of finding 1 of Review 2 of #2375 at d6f36543: a renewal that finds the record deleted (`refresh`) and a
+    withdrawal of a running session (`withdraw`) mark the session withdrawn before the guest's side of the withdrawal
+    (`gateways._withdraw_marked`). When that side fails once - after the mark, before anything reached the guest - the
+    mark is taken back, so the next pass is not skipped and really withdraws the session."""
+    session: Any = SimpleNamespace(id="s1", owner_id=OWNER, model_access="subscription", state="working")
+    context, done = _purge_world(monkeypatch, access.Stamp(access="subscription", owner_id=OWNER), sessions=[session])
+    service = gateways.running_service(context)
+    assert service is not None
+    real, failures = gateways._withdraw, [RuntimeError("store")]
+
+    async def once(*args: Any) -> Any:
+        if failures:
+            raise failures.pop()
+        return await real(*args)
+
+    async def not_misbound(*_args: Any) -> bool:
+        return False
+
+    async def deleted(*_args: Any) -> None:
+        return None  # the record is gone: the renewal withdraws
+
+    monkeypatch.setattr(gateways, "_withdraw", once)
+    monkeypatch.setattr(gateways, "_ended_misbound", not_misbound)
+    monkeypatch.setattr(gateways, "read_order", lambda *_args: None)
+    monkeypatch.setattr(gateways, "target", deleted)
+
+    async def one_pass() -> None:
+        if path == "refresh":
+            await gateways.refresh(service.env, session)
+        else:
+            await gateways.withdraw(service.env, session, "credential_deleted")
+
+    with pytest.raises(RuntimeError):
+        asyncio.run(one_pass())
+    assert (done, access.provisions(context).withdrawn) == ([], set())
+    asyncio.run(one_pass())
+    assert (done, access.provisions(context).withdrawn) == ([("s1", "credential_deleted")], {"s1"})
+
+
+def test_a_withdrawal_of_a_session_whose_row_is_gone_marks_it_and_reaches_no_guest(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review 1 of #2375 at 1c64733a: `withdraw` of a session whose row is deleted (`gateways._current` answers None)
+    marks it withdrawn at once and returns without an error; nothing reaches a guest (`gateways._withdraw`)."""
+    context, done = _purge_world(monkeypatch, None)  # its rows hold `s1` only
+    service = gateways.running_service(context)
+    assert service is not None
+    gone: Any = SimpleNamespace(id="gone", owner_id=OWNER, model_access="subscription", state="working")
+    asyncio.run(gateways.withdraw(service.env, gone, "credential_deleted"))
+    assert (done, access.provisions(context).withdrawn) == ([], {"gone"})
+
+
+def failing_once(monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+    """`gateways.<name>` raises a store error on its first call, as a transient failure would, then runs as before."""
+    real, failures = getattr(gateways, name), [RuntimeError("store")]
+
+    async def once(*args: Any) -> Any:
+        if failures:
+            raise failures.pop()
+        return await real(*args)
+
+    monkeypatch.setattr(gateways, name, once)
+
+
+@pytest.mark.parametrize("transient", [False, True])
+def test_a_deferred_purge_of_the_record_a_renewal_is_delivering_withdraws_it(
+    monkeypatch: pytest.MonkeyPatch, transient: bool
+) -> None:
+    """Review 2 of #2375 at 89988fd5, finding 1: the gateway holds `record-a`, and a renewal of the session delivers
+    `record-b` of the same owner, family and kind - under the session's lock, its stamp only once the guest took it
+    (`gateways._renew`). The cache purges `record-b` while that guest write is in flight, and the purge is left to a
+    task of its own (`gateways._later`). It binds no record while the session's lock is held, so once the delivery
+    ended the decision withdraws `record-b` - at once, or (`transient`) after the task failed once and the next
+    `refresh_all` retried it (`retry_purges`). A replacement of a record purged with no delivery in flight is kept
+    (`replaced` of `test_a_deferred_purge_that_failed_is_decided_by_the_next_renewal_of_all_sessions`)."""
+    session: Any = SimpleNamespace(id="s1", owner_id=OWNER, model_access="subscription", state="working")
+    stamp = access.Stamp(access="subscription", owner_id=OWNER, record="record-a")
+    context, done = _purge_world(monkeypatch, stamp, sessions=[session])
+    service = gateways.running_service(context)
+    assert service is not None
+    if transient:
+        failing_once(monkeypatch, "_current")  # the deferred task's read of the session's row
+    monkeypatch.setattr(gateways, "_line", lambda *_args: None)
+
+    async def scene() -> list[Any]:
+        written = asyncio.Event()
+
+        async def renewal() -> None:
+            async with gateways.session_lock(context, "s1"):
+                await written.wait()  # the guest write of `record-b`
+                access.provisions(context).stamps["s1"] = access.Stamp(
+                    access="subscription", owner_id=OWNER, record="record-b"
+                )
+
+        delivering = asyncio.create_task(renewal())
+        await asyncio.sleep(0)  # the renewal holds the session's lock now
+        gateways._later(context, service.env, session, OWNER, (OPENAI, "subscription"))  # the purge of `record-b`
+        written.set()
+        await delivering
+        await asyncio.gather(*access.provisions(context).later, return_exceptions=True)
+        await asyncio.sleep(0)
+        renewed = renewal_of_all(monkeypatch, service.env, [session], done)
+        await gateways.refresh_all(service.env, set())
+        return renewed
+
+    renewed = asyncio.run(scene())
+    withdrawn = [("s1", "credential_deleted")]
+    assert (done, renewed) == (withdrawn, [("s1", withdrawn)])
+    assert access.provisions(context).purges == {}
+
+
+def test_a_purge_inside_a_reprovisioning_withdraws_once_and_its_mark_stays(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of #2375 at 89988fd5, finding 2: the fetch of a reprovisioning (`gateways.target`) purges the record
+    the session holds, and the listener withdraws the session under the lock the reprovisioning holds; the
+    reprovisioning then sees the mark and withdraws nothing more, although its target names a withdrawal
+    (`gateways.REFUSED`). A later withdrawal that fails (`gateways.withdraw`) leaves the mark of the one that went
+    through (`gateways._withdraw_marked` takes back only a mark it set)."""
+    session: Any = SimpleNamespace(id="s1", owner_id=OWNER, model_access="subscription", state="working")
+    context, done = _purge_world(monkeypatch, access.Stamp(access="subscription", owner_id=OWNER), sessions=[session])
+    service = gateways.running_service(context)
+    assert service is not None
+
+    async def purging_target(*_args: Any) -> str:
+        await gateways.on_purge(context, OWNER, "openai_subscription")  # the fetch purged the session's record
+        return gateways.REFUSED
+
+    monkeypatch.setattr(gateways, "read_order", lambda *_args: None)
+    monkeypatch.setattr(gateways, "target", purging_target)
+    asyncio.run(gateways.reprovision(service.env, "s1"))
+    assert (done, access.provisions(context).withdrawn) == ([("s1", "credential_deleted")], {"s1"})
+    failing_once(monkeypatch, "_withdraw")
+    with pytest.raises(RuntimeError):
+        asyncio.run(gateways.withdraw(service.env, session, "credential_deleted"))
+    assert (done, access.provisions(context).withdrawn) == ([("s1", "credential_deleted")], {"s1"})
+
+
+def once_failing(monkeypatch: pytest.MonkeyPatch, owner: Any, name: str, failures: list[Exception]) -> None:
+    """`owner.<name>` (a store function) raises the next of `failures` while there is one, then runs as before."""
+    real = getattr(owner, name)
+
+    async def once(*args: Any, **kwargs: Any) -> Any:
+        if failures:
+            raise failures.pop()
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(owner, name, once)
+
+
+async def transitioned(found: FKit, sid: str) -> bool:
+    """The session's withdrawal reached its row: paused for its order (`runner.pause`) or failed."""
+    return await found.pause_row(sid) is not None or (await found.stored(sid)).state == "failed"
+
+
+def withdrawals(found: FKit, sid: str) -> int:
+    """The withdrawn credentials the session's guest got (`provision.withdrawn_credential`)."""
+    return sum(1 for target, body in found.credentials() if target == sid and secret(body) == "withdrawn")
+
+
+@pytest.mark.parametrize("path", ["direct", "deferred"])
+def test_a_failed_purge_of_one_session_leaves_the_others_decided_or_kept_over_the_real_store(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
+    """Review 2 of #2375 at f77e22bd, finding 1, over the real runner store: two sessions hold the owner's own
+    subscription, and the cache purges it. The first session's decision fails once at the store - its row read under
+    its lock (`direct`, the listener decides each session itself), or the read of the holder its row keeps in the
+    unlocked check of a listener inside another session's renewal (`deferred`, before the second session's task is
+    started). The second session is still decided or left to its task, the first is kept as its obligation
+    (`Provisions.purges`, `purge_failed`), and after the next `refresh_all` both guests got the withdrawal, hold
+    nothing and are paused or failed; no obligation is left."""
+
+    async def body(found: FKit) -> None:
+        owner = desired().owner_id
+        sids = [await started(found, n, order(1, "subscription")) for n in (1, 2)]
+        if path == "direct":
+            once_failing(monkeypatch, session_records, "get", [RuntimeError("store")])
+            await gateways.on_purge(found.context, owner, "claude_subscription")
+        else:
+            restart(found)  # the holder comes from the session's row (`access.held`)
+            once_failing(monkeypatch, access, "held", [RuntimeError("store")])
+            async with gateways.session_lock(found.context, "renewal-of-another-session"):
+                await gateways.on_purge(found.context, owner, "claude_subscription")
+            await asyncio.gather(*access.provisions(found.context).later)
+        [kept] = access.provisions(found.context).purges
+        assert kept in sids
+        assert f"purge_failed session_id={kept} error=RuntimeError retry=true" in found.log()
+        [decided] = [sid for sid in sids if sid != kept]
+        assert (withdrawals(found, kept), withdrawals(found, decided)) == (0, 1)
+        await gateways.refresh_all(found.kit.session_env, set())
+        for sid in sids:
+            assert (withdrawals(found, sid), await held_holder(found, sid)) == (1, access.HELD_NONE)
+            assert await transitioned(found, sid)
+        assert access.provisions(found.context).purges == {}
+
+    case(store_dsn, tmp_path, body)
+
+
+@pytest.mark.parametrize("failing", ["transition", "holder", "committed"])
+def test_a_withdrawal_interrupted_after_its_guest_write_is_finished_over_the_real_store(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failing: str
+) -> None:
+    """Review 2 of #2375 at f77e22bd, finding 2, and at d796df62, finding 2, over the real runner store: the cache
+    purges the owner's own subscription a session holds; its guest takes the withdrawal, and then a store write fails
+    once - the session's pause or failure (`transition`, after the holder `HELD_NONE` was kept), the holder update
+    before it wrote (`holder`), or the holder update after it committed, its answer lost (`committed`). The purge is
+    kept (`Provisions.purges`), and the store part of the withdrawal is kept apart from the moment the guest took it
+    (`Provisions.transitions`) with the mark: although the gateway holds nothing any more, the next `refresh_all` keeps
+    the holder `HELD_NONE` and stores the pause or failure (`gateways.finish_withdrawal`) and withdraws nothing again.
+    The session ends paused or failed, holding nothing, after exactly one withdrawal."""
+
+    async def body(found: FKit) -> None:
+        sid = await started(found, 1, order(1, "subscription"))
+        failures: list[Exception] = [RuntimeError("store")]
+        if failing == "transition":
+            once_failing(monkeypatch, pauses, "record", failures)
+            once_failing(monkeypatch, gateways, "fail", failures)
+        else:
+            real = access.keep_held
+
+            async def keep_held(env: Any, session: str, holder: str | None, kind: str | None = None) -> None:
+                if holder == access.HELD_NONE and failures and failing == "holder":
+                    raise failures.pop()
+                await real(env, session, holder, kind)
+                if holder == access.HELD_NONE and failures:
+                    raise failures.pop()  # the update committed, its answer is lost
+
+            monkeypatch.setattr(access, "keep_held", keep_held)
+        await gateways.on_purge(found.context, desired().owner_id, "claude_subscription")
+        held = access.provisions(found.context)
+        assert (sid in held.purges, withdrawals(found, sid), await transitioned(found, sid)) == (True, 1, False)
+        assert (sid in held.transitions, sid in held.withdrawn) == (True, True)
+        assert (await held_holder(found, sid) == access.HELD_NONE) == (failing != "holder")
+        await gateways.refresh_all(found.kit.session_env, set())
+        assert (withdrawals(found, sid), await held_holder(found, sid)) == (1, access.HELD_NONE)
+        assert await transitioned(found, sid)
+        assert (held.purges, held.transitions) == ({}, {})
+
+    case(store_dsn, tmp_path, body)
+
+
+def test_a_withdrawal_interrupted_during_a_resume_is_finished_by_the_next_renewal_over_the_real_store(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #2375 at d796df62, finding 1, over the real runner store and the real resume: while the guest
+    creates the session of a resume, the cache purges the owner's own subscription the session's row names as its
+    holder; the listener withdraws the `resuming` session, its guest takes the withdrawal, and its failure is not
+    stored once. The resume sees the withdrawal under the session's lock, delivers nothing and ends (`ended`), the
+    session still `resuming`. The next `refresh_all`, which renews no `resuming` session, still finishes the
+    withdrawal: the session fails `model_access_unavailable`, holds nothing, got exactly one withdrawal, and nothing
+    is kept."""
+
+    async def body(found: FKit) -> None:
+        sid = await started(found, 1, order(1, "subscription"))
+        await found.state(sid, "suspended")
+        once_failing(monkeypatch, gateways, "fail", [RuntimeError("store")])
+        create = found.guest.create_session
+
+        async def created_while_purged(request: Any) -> Any:
+            answer = await create(request)
+            await gateways.on_purge(found.context, desired().owner_id, "claude_subscription")
+            return answer
+
+        monkeypatch.setattr(found.guest, "create_session", created_while_purged)
+        assert await found.deliverer.resumer.resume(await found.stored(sid)) == "ended"
+        held = access.provisions(found.context)
+        assert ((await found.stored(sid)).state, sid in held.transitions, withdrawals(found, sid)) == (
+            "resuming",
+            True,
+            1,
+        )
+        await gateways.refresh_all(found.kit.session_env, set())
+        assert (await found.stored(sid)).state == "failed"
+        assert ("failed", access.UNAVAILABLE) in await found.kit.transitions(sid)
+        assert (withdrawals(found, sid), await held_holder(found, sid)) == (1, access.HELD_NONE)
+        assert (held.purges, held.transitions) == ({}, {})
+
+    case(store_dsn, tmp_path, body)
+
+
+OTHER_LOGIN = "test-other-login-TOKENMARKER-0123456789abcdef"
+"""The token of another subscription login of the owner's second-program family (a replacement record)."""
+
+
+async def program_login_replaced(found: FKit) -> None:
+    """Another subscription login record of the owner's second-program family - a new record ID at version 2 - sealed
+    at the hub and cached by this device (`cache._store`, the row a fetch or a new connection writes)."""
+    kind = "openai_subscription"
+    store_record(found.env, kind, openai_login_body(OTHER_LOGIN), version=2)
+    async with found.env.pool.connection() as conn:
+        await cache._store(conn, ALICE, kind, 2, found.env.hub.records[(ALICE, kind)])
+
+
+async def program_session(found: FKit) -> tuple[str, str | None]:
+    """A second-program session on its owner's own subscription login: `(session ID, record its stamp names)`."""
+    own_records(found.env, SECOND)
+    sid = await started(found, 1, order(1, "subscription"), **program_fields(SECOND))
+    record = access.provisions(found.context).stamps[sid].record
+    assert record is not None
+    return sid, record
+
+
+def test_a_failed_deferred_purge_keeps_a_replacement_login_the_real_renewal_delivered_over_the_real_store(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #2375 at d796df62, finding 3, over the real runner store: the purge of a second-program session's
+    own login A is left to a task of its own by a listener inside another session's renewal (the session's lock
+    free: bound to record A), and the task fails once at the session's row read. A replacement login B of the same
+    owner, family and kind is cached and delivered by the real renewal. The next `refresh_all` decides the kept
+    purge on B's stamp: B is kept, no withdrawal reaches the guest, and nothing is kept."""
+
+    async def body(found: FKit) -> None:
+        sid, record_a = await program_session(found)
+        once_failing(monkeypatch, session_records, "get", [RuntimeError("store")])
+        async with gateways.session_lock(found.context, "renewal-of-another-session"):
+            await gateways.on_purge(found.context, ALICE, "openai_subscription")
+        await asyncio.gather(*access.provisions(found.context).later, return_exceptions=True)
+        held = access.provisions(found.context)
+        [(_owner, _family, _kind, bound)] = held.purges[sid]
+        assert bound == record_a
+        await program_login_replaced(found)
+        await renew(found, sid)
+        assert held.stamps[sid].record not in (None, record_a)
+        await gateways.refresh_all(found.kit.session_env, set())
+        assert (withdrawals(found, sid), sid in held.withdrawn, held.purges) == (0, False, {})
+        assert (await found.stored(sid)).state == "working"
+
+    case(store_dsn, tmp_path, body)
+
+
+def test_a_purge_during_the_real_delivery_of_a_replacement_login_withdraws_it_over_the_real_store(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #2375 at d796df62, finding 3, over the real runner store: the real renewal of a second-program
+    session delivers a replacement login B, and while the guest write of B is in flight (the session's lock held)
+    another session's renewal purges B. The listener leaves the session to a task of its own, bound to no record;
+    once the delivery ended, the task withdraws B. The guest got exactly one withdrawal and holds nothing, the session
+    is paused or failed, and nothing is kept, also after the next `refresh_all`."""
+
+    async def body(found: FKit) -> None:
+        sid, _record_a = await program_session(found)
+        await program_login_replaced(found)
+        real = gateways.put
+        in_flight, release = asyncio.Event(), asyncio.Event()
+
+        async def held_put(env: Any, session: Any, credential: Any) -> Any:
+            if not in_flight.is_set():
+                in_flight.set()
+                await release.wait()
+            return await real(env, session, credential)
+
+        monkeypatch.setattr(gateways, "put", held_put)
+        renewal = asyncio.create_task(renew(found, sid))
+        await in_flight.wait()
+        async with gateways.session_lock(found.context, "renewal-of-another-session"):
+            await gateways.on_purge(found.context, ALICE, "openai_subscription")
+        release.set()
+        await renewal
+        await asyncio.gather(*access.provisions(found.context).later, return_exceptions=True)
+        held = access.provisions(found.context)
+        assert (sid in held.purges, withdrawals(found, sid)) == (False, 1)
+        await gateways.refresh_all(found.kit.session_env, set())
+        assert (withdrawals(found, sid), await held_holder(found, sid)) == (1, access.HELD_NONE)
+        assert await transitioned(found, sid)
+        assert (held.purges, held.transitions) == ({}, {})
+
+    case(store_dsn, tmp_path, body)
+
+
+def test_a_purge_whose_sessions_could_not_be_listed_is_decided_for_every_session_over_the_real_store(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #2375 at c40d6018, finding 1, over the real runner store: the cache purges the owner's own
+    subscription while the listing of the live sessions fails once (`gateways.live_sessions`, `records.listed`). The
+    purge is kept for every session (`gateways.ANY_SESSION`), and the next `refresh_all` gives it to each session it
+    keeps (`_prune_kept`): the session on the owner's login is withdrawn exactly once, the session on an entry of the
+    organization's pool keeps its credential, and no obligation is left."""
+
+    async def body(found: FKit) -> None:
+        owner = desired().owner_id
+        own = await started(found, 1, order(1, "subscription"))
+        pooled = await started(found, 2, on_file("a"))
+        once_failing(monkeypatch, session_records, "listed", [RuntimeError("store")])
+        await gateways.on_purge(found.context, owner, "claude_subscription")
+        held = access.provisions(found.context)
+        assert set(held.purges) == {gateways.ANY_SESSION}
+        assert f"purge_failed session_id={gateways.ANY_SESSION} error=RuntimeError retry=true" in found.log()
+        assert (withdrawals(found, own), withdrawals(found, pooled)) == (0, 0)
+        for _run in range(2):
+            await gateways.refresh_all(found.kit.session_env, set())
+        assert (withdrawals(found, own), await held_holder(found, own)) == (1, access.HELD_NONE)
+        assert await transitioned(found, own)
+        assert (withdrawals(found, pooled), await held_holder(found, pooled)) == (0, "entry:a")
+        assert (await found.stored(pooled)).state == "working"
+        assert held.purges == {}
+
+    case(store_dsn, tmp_path, body)
+
+
+async def deleted_row(found: FKit, sid: str) -> None:
+    """The session's row is gone (`runner.session`), as after its end."""
+    async with found.env.pool.connection() as conn:
+        await conn.execute("DELETE FROM runner.session WHERE id = %s", (sid,))
+
+
+@pytest.mark.parametrize("gone", ["before", "during"])
+def test_an_unfinished_withdrawal_of_a_session_whose_row_is_gone_is_dropped_over_the_real_store(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, gone: str
+) -> None:
+    """Review 1 of #2375 at c40d6018, finding 1, over the real runner store: a session's guest took the withdrawal of
+    a purged subscription, and its pause or failure failed once, so its transition is pending
+    (`Provisions.transitions`). Its row is then deleted - before `refresh_all` (`before`: `_prune_kept` drops the
+    transition and the purge of a session that ended), or after `refresh_all` listed the sessions (`during`:
+    `finish_withdrawal` finds no row under the session's lock and drops it). Either way nothing is recorded for it:
+    no pause, no failure, no second withdrawal and no `refresh_failed`."""
+
+    async def body(found: FKit) -> None:
+        sid = await started(found, 1, order(1, "subscription"))
+        failures: list[Exception] = [RuntimeError("store")]
+        once_failing(monkeypatch, pauses, "record", failures)
+        once_failing(monkeypatch, gateways, "fail", failures)
+        await gateways.on_purge(found.context, desired().owner_id, "claude_subscription")
+        held = access.provisions(found.context)
+        assert (sid in held.transitions, sid in held.purges, withdrawals(found, sid)) == (True, True, 1)
+        if gone == "before":
+            await deleted_row(found, sid)
+        else:
+            real = operator.prune
+
+            async def prune(context: Any, keep: set[str]) -> None:
+                await deleted_row(found, sid)  # after both listings of `refresh_all`, before its loop
+                await real(context, keep)
+
+            monkeypatch.setattr(operator, "prune", prune)
+        await gateways.refresh_all(found.kit.session_env, set())
+        assert (held.transitions, held.purges, withdrawals(found, sid)) == ({}, {}, 1)
+        assert f"access_withdrawn session_id={sid}" not in found.log()
+        assert f"refresh_failed session_id={sid}" not in found.log()
+        assert ("failed", access.UNAVAILABLE) not in await found.kit.transitions(sid)
+        assert await found.pause_row(sid) is None
+
+    case(store_dsn, tmp_path, body)
