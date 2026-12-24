@@ -392,16 +392,14 @@ def test_a_commit_that_is_not_on_develop_is_refused(tmp_path: Path, origin: dict
 
 # --- the job `enter` ------------------------------------------------------------------------------------------------
 
-FAKE_ENTRY = """import sys
-arguments = sys.argv[1:]
-with open("calls", "a") as calls:
-    print(*arguments, file=calls)
-if any("bad" in argument for argument in arguments):
-    sys.exit("a report the script refuses")
+FAKE_ENTRY = """import json, sys
+with open("call", "w") as call:
+    json.dump(sys.argv[1:], call)
+print("hub/tasks: pass")
 """
 
 
-def test_a_refused_report_holds_back_only_itself_and_no_older_result_stays(tmp_path: Path) -> None:
+def test_one_call_enters_every_report_and_no_older_result_stays(tmp_path: Path) -> None:
     reports, lists = tmp_path / "reports", tmp_path / "lists"
     good = [
         "e2e-shard-main-1/report.json",
@@ -409,7 +407,7 @@ def test_a_refused_report_holds_back_only_itself_and_no_older_result_stays(tmp_p
         "results-test-1/results.xml",
         "results-vitest/vitest-results.json",
     ]
-    for name in (*good, "results-bad/results.xml", "e2e-shard-main-1/coverage/other.json"):
+    for name in (*good, "e2e-shard-main-1/coverage/other.json"):
         (reports / name).parent.mkdir(parents=True, exist_ok=True)
         (reports / name).touch()
     lists.mkdir()
@@ -418,29 +416,22 @@ def test_a_refused_report_holds_back_only_itself_and_no_older_result_stays(tmp_p
     (tmp_path / "scripts" / "last_test_results.py").write_text(FAKE_ENTRY, encoding="utf-8")
     file = tmp_path / RESULTS
     file.parent.mkdir(parents=True)
-    launcher = "launcher/cmd::TestRuns,2026-12-01T00:00:00Z,0.1,4,pass"
-    outside = "e2e/platform/specs/a.spec.ts > opens,2026-12-01T00:00:00Z,0.1,4,pass"
-    older = "tests/test_a.py::test_b,2026-12-01T00:00:00Z,0.1,4,pass"
-    file.write_text(f"{HEADER}\n{outside}\n{launcher}\n{older}\n", encoding="utf-8")
-    env = {"RESULTS": RESULTS, "REPORTS": str(reports), "LISTS": str(lists), "RUNNER_TEMP": str(tmp_path)}
+    file.write_text(f"{HEADER}\nhub/tasks,2026-12-01T00:00:00Z,0.1,4,pass\n", encoding="utf-8")
+    summary = tmp_path / "summary"
+    env = {"RESULTS": RESULTS, "REPORTS": str(reports), "LISTS": str(lists), "GITHUB_STEP_SUMMARY": str(summary)}
     done = bash(step("enter", "Enter the reports")["run"], tmp_path, env)
     assert done.returncode == 0, done.stderr
-    assert file.read_text(encoding="utf-8") == f"{HEADER}\n{outside}\n{launcher}\n"
-    assert done.stdout.count("::warning::") == 1
-    assert "::warning::results-bad/results.xml cannot be entered" in done.stdout
-    calls = (tmp_path / "calls").read_text(encoding="utf-8").splitlines()
-    # all at once, each one alone, then those the script takes; always with the lists
-    assert len(calls) == 1 + len(good) + 1 + 1
-    assert all(call.startswith("--cores ") and call.endswith("/lists/legacy.txt") for call in calls)
-    entered = [word.removeprefix(f"{reports}/") for word in calls[-1].split()[2:-1]]
-    assert entered == sorted(good)
-    assert not any("other.json" in call for call in calls)
+    assert file.read_text(encoding="utf-8") == f"{HEADER}\n"
+    option, _cores, leave_out, *given = json.loads((tmp_path / "call").read_text(encoding="utf-8"))
+    assert (option, leave_out) == ("--cores", "--leave-out")
+    assert given == [*(f"{reports}/{name}" for name in good), f"{lists}/legacy.txt"]
+    assert summary.read_text(encoding="utf-8") == "hub/tasks: pass\n"
+    (tmp_path / "scripts" / "last_test_results.py").write_text("raise SystemExit(1)", encoding="utf-8")
+    assert bash(step("enter", "Enter the reports")["run"], tmp_path, env).returncode == 1
 
 
-FAKE_CHECK = """import pathlib, sys
-if "--list" in sys.argv:
-    pathlib.Path(sys.argv[-1]).touch()
-print("Heavy tests: 1 failed")
+FAKE_CHECK = """import sys
+print("Heavy test runs: 1 failed")
 sys.exit({code})
 """
 
@@ -450,20 +441,18 @@ def test_a_red_verdict_is_a_result_but_a_file_that_cannot_be_judged_is_not(
     tmp_path: Path, code: int, ends: int
 ) -> None:
     (tmp_path / "scripts").mkdir()
-    (tmp_path / "scripts" / "last_test_results.py").write_text(FAKE_ENTRY, encoding="utf-8")
     (tmp_path / "scripts" / "heavy_results_check.py").write_text(FAKE_CHECK.format(code=code), encoding="utf-8")
     summary = tmp_path / "summary"
     env = {"RUNNER_TEMP": str(tmp_path), "GITHUB_STEP_SUMMARY": str(summary)}
-    done = bash(step("enter", "Drop the rows")["run"], tmp_path, env)
+    done = bash(step("enter", "Judge the file")["run"], tmp_path, env)
     assert done.returncode == ends, done.stderr
     if ends == 0:
-        assert (tmp_path / "calls").read_text(encoding="utf-8") == f"--prune {tmp_path / 'source.csv'}\n"
-        assert summary.read_text(encoding="utf-8") == "Heavy tests: 1 failed\n"
+        assert summary.read_text(encoding="utf-8") == "Heavy test runs: 1 failed\n"
 
 
 # --- the job `open` -------------------------------------------------------------------------------------------------
 
-MESSAGE = "Heavy tests: 1 failed"
+MESSAGE = "Heavy test runs: 1 failed"
 FAKE_GH = """#!/bin/sh
 printf '%s\\n' "$*" >> "$CALLS"
 case "$*" in

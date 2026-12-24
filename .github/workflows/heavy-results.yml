@@ -13,10 +13,11 @@
 # The run takes longer for it, which is accepted.
 #
 # A suite waits for the end of the one before it, never for its success, so a failed suite stops nothing. The job
-# `enter` then enters what the reports say: a failed test as failed, and a test without a report - its part was cut off
-# by a limit, or never started - without a result, never with an older one. It runs code of the tested commit and holds
-# no write right. The job `open` runs none of it, checks the file `enter` hands over and opens one draft pull request into
-# develop that changes only that file; a person merges it. A pull request the workflow token opens starts no workflow.
+# `enter` then enters one row per run of tests/platform/heavy-suites.json: a run with a failed test as failed, and a run
+# without the report of each of its tests - a part was cut off by a limit, or never started - without a result, never
+# with an older one. It runs code of the tested commit and holds no write right. The job `open` runs none of it, checks
+# the file `enter` hands over and opens one draft pull request into develop that changes only that file; a person merges
+# it. A pull request the workflow token opens starts no workflow.
 name: heavy-results
 
 on:
@@ -178,7 +179,7 @@ jobs:
           fi
           pip install --no-index --no-deps .opaque-wheel/agent_opaque-*.whl
       - run: npm ci --prefix web
-      # The names of all cases of every test: a test with cases gets a result only when the reports hold each of them
+      # The names of all cases of every test: a test with cases counts only when the reports hold each of them
       # (scripts/last_test_results.py). No test runs here.
       - name: The lists of the tests
         run: |
@@ -201,35 +202,19 @@ jobs:
       - name: Enter the reports
         run: |
           set -euo pipefail
-          # Every suite ran in this run, so every row comes from it or stays empty: a test whose part was cut off keeps
-          # no older pass. Only the rows of the launcher stay, whose light check writes no report, and those of
-          # e2e/platform, which no workflow runs.
-          rows=$(grep -E '^(test,last_run,|launcher/|e2e/platform/)' "$RESULTS")
-          printf '%s\n' "$rows" > "$RESULTS"
-          enter() { python3 scripts/last_test_results.py --cores "$(nproc)" "$@" "$LISTS"/*; }
+          # Every suite ran in this run, so every row comes from it or stays empty: a run whose part was cut off keeps
+          # no older pass. A report the script refuses (a test file that did not load) is named and holds back no other.
+          header=$(head -n 1 "$RESULTS")
+          printf '%s\n' "$header" > "$RESULTS"
           mapfile -t reports < <(find "$REPORTS" -type f \( -name '*.xml' -o -name 'vitest-results.json' \
             -o -name jobs.json -o -path '*/e2e-shard-*/report.json' \) | sort)
-          if ! enter "${reports[@]}"; then
-            # A report the script refuses (a test file that did not load) must not hold back the others: its tests stay
-            # without a result, so the check below names them.
-            readable=()
-            for report in "${reports[@]}"; do
-              if enter --file "$RUNNER_TEMP/probe.csv" "$report"; then
-                readable+=("$report")
-              else
-                echo "::warning::${report#"$REPORTS/"} cannot be entered; its tests stay without a result"
-              fi
-            done
-            enter "${readable[@]}"
-          fi
-      - name: Drop the rows without a test and judge the file
+          python3 scripts/last_test_results.py --cores "$(nproc)" --leave-out "${reports[@]}" "$LISTS"/* \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Judge the file
         run: |
           set -euo pipefail
-          # exit code 1 says that a heavy test has no fresh pass, which is a result; 2 that the file cannot be judged
-          judge() { python3 -I scripts/heavy_results_check.py "$@" || [ "$?" -eq 1 ]; }
-          judge --list "$RUNNER_TEMP/source.csv" > /dev/null
-          python3 scripts/last_test_results.py --prune "$RUNNER_TEMP/source.csv"
-          judge > "$RUNNER_TEMP/check.md"
+          # exit code 1 says that a run has no fresh pass, which is a result; 2 that the file cannot be judged
+          python3 -I scripts/heavy_results_check.py > "$RUNNER_TEMP/check.md" || [ "$?" -eq 1 ]
           cat "$RUNNER_TEMP/check.md" >> "$GITHUB_STEP_SUMMARY"
       - name: Hand over the result file and the first line of the verdict
         run: |
@@ -360,7 +345,7 @@ jobs:
             "- Tested commit: $COMMIT" \
             "- Run: $RUN_URL (attempt $GITHUB_RUN_ATTEMPT)" \
             "- Verdict of the heavy results check: \`${verdict:-none}\`" \
-            "- The summary of the run names each test that did not pass." \
+            "- The summary of the run names each heavy test run that did not pass; its report names the tests." \
             "" \
             "</details>" > "$RUNNER_TEMP/body.md"
           url=$(gh pr create --repo "$GH_REPO" --draft --base develop --head "$branch" --title "$title" \
