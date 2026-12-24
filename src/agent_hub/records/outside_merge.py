@@ -24,7 +24,12 @@ the one merge executor carries it out.
    `approval`) where the head has no guard status at all and the repository has no A38 guard - the hub's read found no
    trusted `.github/pr-guard.json` on its default branch (`guard_file` false) -, since there the records stand in for
    the comments a guard would count; a repository with the file waits for its guard's status as a core pull request
-   does. `assess.assess` judges it with `conditions()` - the hub's merge of every finished pull request
+   does. In such a repository the build found no file (`config` `{}`), so the profile of the trusted state would be
+   `undeclared` or `main_direct` and no head a `feature`: there the assessment takes the profile the records stand in
+   for (`stand_in`, `assess.Inputs.profile`, #2687), whose stage of a feature branch is `feature`, and the rules of
+   auto-merge admit only an allowed base (`develop` without the file). A file that exists but does not read or judge,
+   and a read that does not name `guard_file` false, keep the profile of the trusted state, so the head waits (fail
+   closed). `assess.assess` judges it with `conditions()` - the hub's merge of every finished pull request
    (`Conditions.self_merge`, switch `hub_self_merge`) - and with the merge blockers of the head's records;
    `engine.passes` and `engine.failing` read the verdict as for a core pull request. A head without any check run or
    status fails the rule `checks` and is named `no_checks` (`NO_CHECKS`): nothing is green without a check, so the hub
@@ -32,7 +37,8 @@ the one merge executor carries it out.
 3. **The request** (`run_pass`, the job `records.outside_merge` every `INTERVAL_SECONDS`): a row with a build of its
    current head that was not asked yet (`CANDIDATES`, one range of `pull_record_pull_merge_ready`) is held by its
    primary key without waiting (`HELD`); when the installation still reaches its repository, the organization does not
-   list it, its base is no release base (`merging.is_release`, which `requests.enqueue_automatic` refuses as well), the
+   list it, its base is no release base (`released`: `main`, `master`, `staging` and `merging.is_release`, which
+   `requests.enqueue_automatic` refuses as well), the
    hub's newest read names the build's base (`base_refusal`: a pull request retargeted after its build, also to a
    release base, is held `base_moved` or `release_base`) and the assessment passes, the merge executor is asked once per
    head (`requests.enqueue_automatic`, origin `requests.OUTSIDE`, `ASKED`); else the row keeps why (`HOLD`,
@@ -82,6 +88,7 @@ from agent_hub.mergepolicy import contract as merge_contract
 from agent_hub.mergepolicy import engine as merge_engine
 from agent_hub.mergepolicy import inputs as merge_inputs
 from agent_hub.mergepolicy.constraints import UNREAD
+from agent_hub.mergepolicy.profile import Profile
 from agent_hub.merging import is_release, requests
 from agent_hub.merging.policy import FACTS_PENDING, Assessment, Pinned
 from agent_hub.pulls.github_app import GitHubAppError
@@ -100,6 +107,41 @@ NO_CHECKS = outside_ready.NO_CHECKS
 SELF_MERGE = "agent_hub.automerge.selfmerge"
 """The module of #2550 that keeps the switch `hub_self_merge` (`conditions`)."""
 HELD_PREFIX = "held:"
+RELEASE_BASES = ("main", "master", "staging")
+"""The bases the hub's own merge outside the core list never asks for (`released`): the release bases of
+`merging.is_release` and `master`, the default branch of many repositories outside it, which stays with a person."""
+STAND_IN_PATH = (("develop", "staging"), ("staging", "main"))
+"""The release path of the profile the records stand in for (`stand_in`): the platform's own path, so a pull request
+from a branch of it, or into a release base, is never a feature."""
+STAND_IN_REASON = (
+    "no trusted .github/pr-guard.json outside the core list: the review records stand in for the guard, and only a"
+    " feature branch into an allowed base is a feature"
+)
+
+
+def released(base: str) -> bool:
+    """`base` is one of `RELEASE_BASES` or a release base of `merging.is_release`, compared in lower case."""
+    return base.lower() in RELEASE_BASES or is_release(base)
+
+
+def stand_in(default_branch: str) -> Profile:
+    """The profile of a repository outside the core list without a trusted `.github/pr-guard.json` (module docstring,
+    step 2): the records stand in for the guard (`guard_source` `approval`), no CI is declared beyond the checks of the
+    head, and the path is `STAND_IN_PATH`. A feature branch into any other base is a `feature`, whose rules of
+    auto-merge then admit only an allowed base (`auto_merge.bases`, `develop` without the file); a branch of the path or
+    a release base is not."""
+    return Profile("three_stage", default_branch, STAND_IN_PATH, False, "approval", False, STAND_IN_REASON)
+
+
+def _profile(config: object, read: Mapping[str, Any]) -> Profile | None:
+    """The profile `inputs_of` names: `stand_in` only where the build found no file (`config` `{}`) and the hub's newest
+    read agrees (`guard_file` false); None, the profile of the trusted state, everywhere else, so a file that exists
+    but does not read or judge holds the head."""
+    if config != {} or read.get("guard_file") is not False:
+        return None
+    return stand_in(str(read.get("default_branch") or ""))
+
+
 _BLOCKERS_1: LiteralString = (
     "(SELECT r.blockers FROM hub.pull_record r WHERE r.pull_id = p.id AND r.head_sha = p.head_sha"
     " AND r.kind = 'review' AND r.run = 1)"
@@ -115,18 +157,20 @@ BUILD_DUE: LiteralString = (
     " AND (p.facts ->> 'head_sha') = p.head_sha AND p.open_blockers = 0"
     " AND (p.merge_built_at IS NULL OR p.merge_built_at < p.updated_at OR (p.merge_built_at < %(stale)s"
     " AND NOT (p.merge_head IS NOT DISTINCT FROM p.head_sha AND (p.merge_asked IS NOT DISTINCT FROM p.head_sha"
-    " OR COALESCE(p.merge_failure, '') IN ('held:release_base', 'held:person')))))"
+    " OR COALESCE(p.merge_failure, '') IN ('held:release_base', 'held:person', 'held:stage')))))"
     " AND " + _BLOCKERS_1 + " = 0 AND " + _BLOCKERS_2 + " = 0"
     " ORDER BY p.merge_built_at NULLS FIRST, p.id LIMIT %(limit)s"
 )
 """The rows of one organization due for a build (module docstring, step 1), a row never built first, then the oldest
 build: one range of `pull_record_pull_merge_due` (made anew on `merge_built_at` by migration
 `20261224160514_pull_record_pull_merge_built`), each record one probe of `pull_record_outside_review`. A build of the
-row's head that is held for good (`HELD_FOR_GOOD`: its head asked already, a release base or a merge only a person
-gives) is not rebuilt for its age, only once the row changed (the review findings of #2558)."""
-HELD_FOR_GOOD = ("held:release_base", "held:person")
-"""The holds of a build `BUILD_DUE` rebuilds only once the row changed: neither changes while the head and the read
-stay (the base of the build, and the verdict `person` of a head in no class)."""
+row's head that is held for good (`HELD_FOR_GOOD`: its head asked already, a release base, a merge only a person
+gives or a pair of branches off the profile's path) is not rebuilt for its age, only once the row changed (the review
+findings of #2558 and #2665)."""
+HELD_FOR_GOOD = ("held:release_base", "held:person", "held:stage")
+"""The holds of a build `BUILD_DUE` rebuilds only once the row changed: none changes while the head and the read stay
+(the base of the build, the verdict `person` of a head in no class, and the stage of the profile the build's trusted
+state and the read decide)."""
 KEEP: LiteralString = (
     "UPDATE hub.pull_record_pull SET merge_head = COALESCE(%(head)s, merge_head),"
     " merge_base = COALESCE(%(base)s, merge_base), merge_facts = COALESCE(%(facts)s, merge_facts),"
@@ -248,6 +292,7 @@ def inputs_of(row: Any, repo: str, now: datetime) -> merge_assess.Inputs:
         release_gate=gate if isinstance(gate, str) else None,
         classes=True,
         open_blockers=_blockers(row),
+        profile=None if facts is None else _profile(config, read),
     )
 
 
@@ -382,7 +427,7 @@ def base_refusal(read: object, base: str) -> str | None:
     found = read.get("base_ref") if isinstance(read, Mapping) else None
     if not isinstance(found, str):
         return "base_unread"
-    if is_release(found):
+    if released(found):
         return "release_base"
     return None if found == base else "base_moved"
 
@@ -393,7 +438,7 @@ def _refusal(connection: Any, row: Any, now: datetime, scope: Any) -> str | None
     org, repo, base, head = UUID(str(row[1])), str(row[3]), str(row[6]), str(row[5])
     if not outside_ready.reached(scope, org, repo) or outside.listed(connection, org, repo) is not None:
         return outside_read.OUT_OF_SCOPE
-    if is_release(base):
+    if released(base):
         return "release_base"
     found = connection.execute(ROW, (org, repo, int(row[4]))).fetchone()
     if found is None:

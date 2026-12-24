@@ -6,7 +6,12 @@ local streams. The live service (`agent_hub.stream.service`) writes the row when
 watching, renews it every `RENEW_SECONDS` and deletes it when the last local stream stops watching; a process that
 dies leaves a row that ends with its `until`. Every written lease sends the session's device the hint
 `browser {session_id}` (a runner that already streams ignores it). When no valid lease of a session remains, its
-stored frame is deleted. The renewal also removes expired rows of other processes and the frames they leave behind.
+stored frame is deleted. The renewal also sweeps (`sweep`): expired rows of every process and the frames without a
+valid lease, one page of `SWEEP_LIMIT` rows of each table per renewal, forward by the primary key from where the
+process's last sweep stopped, and only rows no other transaction holds (`FOR UPDATE SKIP LOCKED`): the job never waits
+for a row lock - a frame post that holds a lease, another process's renewal - and its statements do not grow with the
+tables (ADR-1191, F-PR2681 of the hub call inventory). A row it skips or does not reach is taken when its pages come
+round again; meanwhile it is expired or without a valid lease, which every reader filters (`until > now`).
 
 **Frames** (`POST /v1/device/sessions/{session}/browser/live`, `post_live`). The session must run on the calling
 device in a workgroup it is assigned to (`403 forbidden`, unknown `404 not_found`); a frame must pass
@@ -50,6 +55,8 @@ LEASE_SECONDS = 30
 RENEW_SECONDS = 10
 HINT = "browser"
 FRAMES_PER_SECOND = 10
+SWEEP_LIMIT = 500
+"""The leases, and apart the frames, one round of `sweep` reads at most (one page of each table)."""
 
 
 @dataclass
@@ -106,12 +113,75 @@ def drop_unwatched(connection: Connection, session: UUID, now: datetime) -> None
     )
 
 
+@dataclass(frozen=True)
+class Swept:
+    """Where the next sweep of a process starts (`sweep`): after the lease key `lease` and after the frame of the
+    session `frame`, each at the start of its table when None; with what the sweep that returned it deleted."""
+
+    lease: tuple[UUID, str] | None = None
+    frame: UUID | None = None
+    leases: int = 0
+    frames: int = 0
+
+
+_FIRST_LEASE = (UUID(int=0), "")
+"""Below every lease key: no instance is empty."""
+_SWEEP_LEASES = (
+    "WITH page AS (SELECT session_id, instance FROM hub.browser_watch"
+    " WHERE (session_id, instance) > (%(session)s, %(instance)s) ORDER BY session_id, instance LIMIT %(limit)s),"
+    " gone AS (DELETE FROM hub.browser_watch w USING (SELECT x.session_id, x.instance FROM hub.browser_watch x"
+    " JOIN page p ON p.session_id = x.session_id AND p.instance = x.instance WHERE x.until <= %(now)s"
+    " FOR UPDATE OF x SKIP LOCKED) d WHERE w.session_id = d.session_id AND w.instance = d.instance RETURNING 1)"
+    " SELECT (SELECT count(*) FROM page), (SELECT count(*) FROM gone), last.session_id, last.instance"
+    " FROM (SELECT 1) one LEFT JOIN (SELECT session_id, instance FROM page"
+    " ORDER BY session_id DESC, instance DESC LIMIT 1) last ON true"
+)
+"""One page of leases by the primary key after the position; of them the expired ones no transaction holds are
+deleted (`SKIP LOCKED`); the page's size, the deleted count and its last key."""
+_SWEEP_FRAMES = (
+    "WITH page AS (SELECT session_id FROM hub.browser_live WHERE session_id > %(after)s"
+    " ORDER BY session_id LIMIT %(limit)s),"
+    " gone AS (DELETE FROM hub.browser_live l USING (SELECT f.session_id FROM hub.browser_live f"
+    " JOIN page p ON p.session_id = f.session_id WHERE NOT EXISTS (SELECT 1 FROM hub.browser_watch w"
+    " WHERE w.session_id = f.session_id AND w.until > %(now)s) FOR UPDATE OF f SKIP LOCKED) d"
+    " WHERE l.session_id = d.session_id RETURNING 1)"
+    " SELECT (SELECT count(*) FROM page), (SELECT count(*) FROM gone), last.session_id"
+    " FROM (SELECT 1) one LEFT JOIN (SELECT session_id FROM page ORDER BY session_id DESC LIMIT 1) last ON true"
+)
+"""One page of frames by the primary key after the position; of them those without a valid lease that no transaction
+holds are deleted (`SKIP LOCKED`); the page's size, the deleted count and its last session."""
+
+
+def sweep(connection: Connection, now: datetime, after: Swept) -> Swept:
+    """One round of the sweep of every process's leases and frames (module docstring): one page of `SWEEP_LIMIT`
+    leases and one of frames, each forward by its primary key from `after`, deletes the expired leases and the frames
+    without a valid lease among them that no other transaction holds. It never waits for a row lock and reads at most
+    one page per table, however large the tables are; what it skips or does not reach is taken when the pages come
+    round again (a short page starts the next round at the start). A lease left over meanwhile is expired, and every
+    reader of the leases asks for `until > now`, so it is valid for none of them; a frame left over is never sent
+    (`post_live` answers `not_watched` without a valid lease, `_deliver_live` serves only watching streams)."""
+    session, instance = after.lease or _FIRST_LEASE
+    # each statement answers exactly one row: the page's size and deleted count beside its last key
+    leases = connection.execute(
+        _SWEEP_LEASES, {"session": session, "instance": instance, "now": now, "limit": SWEEP_LIMIT}
+    ).fetchall()[0]
+    frames = connection.execute(
+        _SWEEP_FRAMES, {"after": after.frame or _FIRST_LEASE[0], "now": now, "limit": SWEEP_LIMIT}
+    ).fetchall()[0]
+    return Swept(
+        None if int(leases[0]) < SWEEP_LIMIT else (UUID(str(leases[2])), str(leases[3])),
+        None if int(frames[0]) < SWEEP_LIMIT else UUID(str(frames[2])),
+        int(leases[1]),
+        int(frames[1]),
+    )
+
+
 def write_leases(
-    connection: Connection, instance: str, wishes: Mapping[UUID, int | None], now: datetime, *, sweep: bool = False
+    connection: Connection, instance: str, wishes: Mapping[UUID, int | None], now: datetime
 ) -> list[tuple[UUID, UUID]]:
     """Write this process's leases: a wish (kbps) writes or renews the session's row, None deletes it (and the frame
-    when no valid lease remains); `sweep` also removes expired rows and frames without a valid lease. Returns the
-    `(session, device)` pairs to hint (every written lease of a session placed on a device)."""
+    when no valid lease remains). Returns the `(session, device)` pairs to hint (every written lease of a session
+    placed on a device). The expired rows of every process are `sweep`'s."""
     until = now + timedelta(seconds=LEASE_SECONDS)
     written: list[UUID] = []
     for session, kbps in sorted(wishes.items(), key=lambda item: str(item[0])):
@@ -127,13 +197,6 @@ def write_leases(
             (session, instance, until, kbps),
         )
         written.append(session)
-    if sweep:
-        connection.execute("DELETE FROM hub.browser_watch WHERE until <= %s", (now,))
-        connection.execute(
-            "DELETE FROM hub.browser_live l WHERE NOT EXISTS"
-            " (SELECT 1 FROM hub.browser_watch w WHERE w.session_id = l.session_id AND w.until > %s)",
-            (now,),
-        )
     if not written:
         return []
     rows = connection.execute(

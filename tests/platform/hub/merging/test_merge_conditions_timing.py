@@ -5,7 +5,7 @@ Volume: 20,000 pull requests of the repository, each linked to a task, with fact
 runs, among them 20,000 successful runs of each of the measured head's running checks; 60 checks of the measured head,
 ten of them running; 20,000 merge requests of the repository, 200 of them of the measured pull request; both review
 records of the head with 50 merge blockers each, and 20,000 links of the workgroup with extra conditions, 20 of them of
-the measured pull request.
+the measured pull request. The coordinator leads the measured pull request as the last of 20 kept ones of its task.
 
 The calls are measured as ADR-1191 section 2 says, by the auto-fix timing test's timer around the hub app's whole ASGI
 stack, the statements one by one on a connection of the hub's pool; the printed 99th percentile and median are an aid
@@ -27,7 +27,16 @@ from tests.platform.hub.automerge.test_opt_out_timing import TAG
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.merging.support import HEAD, pull, repo_id
-from tests.platform.hub.merging.test_merge_conditions import NUMBER, decided, facts, path, review, rules, started
+from tests.platform.hub.merging.test_merge_conditions import (
+    NUMBER,
+    decided,
+    facts,
+    leads,
+    path,
+    review,
+    rules,
+    started,
+)
 from tests.platform.hub.pulls.routes.test_pulls_read_timing import V7
 from tests.platform.hub.quiet import quiet
 
@@ -80,6 +89,7 @@ SEEDED = (
     "hub.merge_request",
     "hub.pr_link",
     "hub.pr_link_auto_merge",
+    "hub.task_mode",
 )
 STATEMENT_CALLS = 200
 
@@ -97,6 +107,7 @@ def test_the_tree_and_each_of_its_statements_stay_below_100_ms(
     for run in (1, 2):
         review(checkpoints, run, ("regression",) * 50)
     started(checkpoints, "done")
+    leads(checkpoints, task, older=20)
     repo, now = repo_id(checkpoints), hub.clock()
     values = {"org": desk.org, "wg": desk.wg, "repo": repo, "task": task, "head": HEAD, "number": NUMBER, "now": now}
     values["user"] = checkpoints.scene.writer.id
@@ -113,6 +124,7 @@ def test_the_tree_and_each_of_its_statements_stay_below_100_ms(
         response = checkpoints.scene.reader.browser.get(path(checkpoints))
         assert response.status_code == 200, response.text
         assert len(response.json()["points"]) == 10
+        assert "driver_waits_review_running" in response.text
 
     bench.routes = {ROUTE: call}
     measured = {ROUTE: bench.measure(ROUTE)}

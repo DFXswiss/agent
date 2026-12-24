@@ -142,8 +142,9 @@ subscription of an organization its owner is an active admin of (`ADMIN_PRIVATE`
 it; a device without it gets the orders it got before.
 
 `model.program_records` (ADR-1882): the runner keeps an organization's subscriptions of the second agent program by
-their record ID and opens each of them (`PROGRAM_RECORDS`). The hub orders a further one only on such a device; every
-other device gets the organization's primary record, as before.
+their record ID and opens each of them (`PROGRAM_RECORDS`). The hub orders a further one only on such a device, and
+stores a `program.login` that names one of them only for such a device; every other device gets the organization's
+primary record and logs that one in, as before.
 
 `wait.self_pull` (ADR-1191): the runner asks for its own pull wherever it waits for one, so the hub leaves out the
 `events` hint of a kind no device consumes for a connection that announced it (`SELF_PULL`); a device without it gets
@@ -260,14 +261,15 @@ older runner or executor would refuse the order, and its refusal would bar the r
 (`runner_refused`, `agent_hub.models.limits`)."""
 PROGRAM_RECORDS = "model.program_records"
 """The runner keeps the subscriptions of the second agent program an organization holds by their record ID, renews and
-opens each of them (ADR-1882, "One organization holds several subscriptions of the second program"). An older runner
-keeps one per organization, the primary one, so the hub judges and orders a further record only for a session on a
-device that announced this (`agent_hub.models.access.org_program_steps`). While no device of the organization did
-(`agent_hub.subscriptions.shared.taking_further`), it counts none for a reviewer, for the question whether a task can
-start the preferred Review 2 model or for the model picker, and the lists of subscriptions show it as not usable. A
-reviewer that needs one, and its next attempt after a refusal, goes only to such a device
-(`agent_hub.operations.placement.device_for`, `agent_hub.sessions.child_retry`). No runner announces it yet: the
-runner's part of ADR-1882 does."""
+opens each of them (ADR-1882, "Amendment of 2026-12-24: several subscriptions of the second program per organization").
+An older runner keeps one per organization, the primary one, so the hub judges and orders a further record only for a
+session on a device that announced this (`agent_hub.models.access.org_program_steps`). While no device of the
+organization did (`agent_hub.subscriptions.shared.taking_further`), it counts none for a reviewer, for the question
+whether a task can start the preferred Review 2 model or for the model picker, and the lists of subscriptions show it as
+not usable. A reviewer that needs one, and its next attempt after a refusal, goes only to such a device
+(`agent_hub.operations.placement.device_for`, `agent_hub.sessions.child_retry`). It stores a `program.login` that names
+a subscription only for such a device (`agent_hub.requests.store._program_slot`, `409 peer_outdated` otherwise). No
+runner announces it yet: the runner's part of ADR-1882 does."""
 WORK_PLACED = "work.placed"
 """The runner holds a work VM the hub placed on another device and serves one placed on itself (ML-18 of
 docs/platform/runner-host-inventory.md, second part; `agent_runner.workvm.remote`): as the source it takes the answer

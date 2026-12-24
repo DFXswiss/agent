@@ -314,6 +314,10 @@ every pull request a person set `off`.
   - Meaning: the hub's job `prflow.ready` ended without the write; the hub asks for it again, at most three times per
     head
   - Remedy: nothing to do; after the third, `not_ready` with `stopped` above
+- Audited, not told: `readied` with `merge_outdated` or `upstream_error`
+  - Meaning: the hub's own pass asked for the Ready of the head again after an attempt that ended without the write with
+    this code (`automerge.store._ready_failed`), without a device's report
+  - Remedy: nothing to do; the same bound of three per head holds
 - Shown: `review2`, `checks`, `draft_hold`, …
   - Meaning: a condition of §3 is missing on the head
   - Remedy: the task's session goes on as usual; nothing to do (missing light checks are started by the hub, "Missing light checks")
