@@ -116,7 +116,9 @@ from agent_platform.devicereq import (
 )
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import rows_of, uuid_argument
+from agent_platform.hub import segment
 from agent_platform.resign import Resigner
+from agent_platform.subscriptions import explain_login
 from agent_runner.crypto.credential import open_credential, verify_credential
 from agent_runner.crypto.encoding import parse_json
 from agent_runner.crypto.errors import CryptoError
@@ -645,27 +647,70 @@ def program_login(account: Account, args: Any, context: Context) -> dict[str, An
     organization's `openai_subscription` record under that key. Every session of the organization pinned to the
     program's family then runs on it before its owner's own record; its renewal is the elected key holder's, and only
     the reading of its quota stays with a central executor (the decision of 2026-12-22)."""
-    if not multi_agent_on(account):
-        raise PlatformError("hub_refused", reason="multi_agent_off")
     org = getattr(args, "org", None)
     org = None if org is None else uuid_argument(org)
-    if args.request is not None:
-        prepared = resume(account, args.request, (PROGRAM_LOGIN,), org=org)
-        return finish(prepared, wait(account, prepared, args.wait, frozenset({"done", "failed"})))
+    if args.request is None:
+        return run_program_login(account, context, device=args.device, seconds=args.wait, org=org)
+    if not multi_agent_on(account):
+        raise PlatformError("hub_refused", reason="multi_agent_off")
+    prepared = resume(account, args.request, (PROGRAM_LOGIN,), org=org)
+    return _ended(account, prepared, wait(account, prepared, args.wait, frozenset({"done", "failed"})), prepared["org"])
+
+
+def _ended(account: Account, prepared: dict[str, Any], found: dict[str, Any], org: str | None) -> dict[str, Any]:
+    """The result of a step of a `program.login` (`finish`). Once an organization's login is `done`, the admin's client
+    compares its account with those of the organization's other subscriptions of the program and refuses a second login
+    of one account (ADR-1882 point 8, `orgsubs.refuse_same_account`); the hub names the record the login wrote
+    (`subscription_id` of the request; an older hub names none, and the list alone marks such a record). The ones it
+    could not compare, because their records do not open here, are named in the result (`not_compared`)."""
+    from agent_platform import orgsubs  # noqa: PLC0415 - orgsubs builds on modules that import this one
+
+    result = finish(prepared, found)
+    if org is not None and found["step"] == "done":
+        written = account.call("GET", f"/v1/device-requests/{segment(prepared['id'])}").get("subscription_id")
+        if isinstance(written, str):
+            skipped = orgsubs.refuse_same_account(account, org, written)
+            if skipped:
+                result["not_compared"] = skipped
+    return result
+
+
+def run_program_login(
+    account: Account,
+    context: Context,
+    *,
+    device: str | None,
+    seconds: int,
+    org: str | None = None,
+    record_id: str | None = None,
+    words: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
+    """Send a login of the second program and follow it for `seconds` (`program_login`). With `record_id` it names the
+    organization's subscription it is for (`subscription_id` and the plaintext `slot`), with `words` the name and note
+    of a new one (ADR-1882, amendment of 2026-12-24); the hub refuses a device whose runner keeps only one record.
+    Without `record_id` nothing but the kind and the owner is sent, which every device takes."""
+    if not multi_agent_on(account):
+        raise PlatformError("hub_refused", reason="multi_agent_off")
     body: dict[str, Any] = {"kind": PROGRAM_KIND}
     if org is None:
         # only a device that runs this login (`program_login`: its runner announced `login.program`), as the web
         # chooses it
-        device, keys, _can = serving_device(account, args.device, PROGRAM_LOGIN_PURPOSE, assign=True)
+        chosen, keys, _can = serving_device(account, device, PROGRAM_LOGIN_PURPOSE, assign=True)
     else:
-        device, keys, _can = org_serving_device(account, org, args.device, PROGRAM_LOGIN_PURPOSE)
+        chosen, keys, _can = org_serving_device(account, org, device, PROGRAM_LOGIN_PURPOSE)
         body["owner"] = org
-    prepared = submit(account, (device, keys), PROGRAM_LOGIN, body, org=org)
-    found = wait(account, prepared, args.wait, frozenset({"authorize", "done", "failed"}))
+    if record_id is not None:
+        body.update(words or {}, subscription_id=record_id)
+    try:
+        prepared = submit(account, (chosen, keys), PROGRAM_LOGIN, body, org=org, slot=record_id)
+    except PlatformError as error:
+        explain_login(error)
+        raise
+    found = wait(account, prepared, seconds, frozenset({"authorize", "done", "failed"}))
     if found["step"] == "authorize":
         code = found.get("user_code")
         show_in_browser(context.environ, found["url"], "sign in" if code is None else f"enter the code {code} at")
-    return finish(prepared, found)
+    return _ended(account, prepared, found, org)
 
 
 # --- commands ---

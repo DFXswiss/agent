@@ -58,7 +58,7 @@ import asyncio
 from dataclasses import dataclass, replace
 from typing import Any
 
-from agent_runner.credentials import cache
+from agent_runner.credentials import cache, program_records
 from agent_runner.loki import claims as log_claims
 from agent_runner.model import access, hosted, limits, operator, orders, pauses, provision, relay, selection
 from agent_runner.model.access import AccessRefused, Resolved, Stamp, Wait
@@ -176,10 +176,11 @@ async def _program_own(env: Any, desired: Desired, order: Order, choice: selecti
 async def _program_org(env: Any, desired: Desired, order: Order, choice: selection.Choice, family: str) -> Resolved:
     """The organization's subscription of a further program's family on the direct path (ADR-1882 amendment of
     2026-12-23: held, released and opened like the organization's first-program subscriptions): the session's
-    organization's primary record of the family's subscription kind, opened with the organization's credential key
-    this device holds (`cache.opened_header`), only when it is exactly the ordered record (`subscription_id`); else
-    `unreadable` - never another record and never the owner's own. Without an organization or a record ID the order is
-    `order_invalid`. For a session of an admin's private organization while the hub's switch `admin_private_accesses`
+    organization's record of the family's subscription kind the order names (`subscription_id`), its primary or a
+    further one, opened by that ID with the organization's credential key this device holds
+    (`program_records.opened`); else `unreadable` - never another record and never the owner's own. Without an
+    organization or a record ID the order is `order_invalid`. For a session of an admin's private organization
+    while the hub's switch `admin_private_accesses`
     is on, the record of an organization its owner is an active admin of by this device's verified logs serves as well
     (`hosted.private_served`, ADR-1907; inventory AP-01), opened the same way with that organization's credential key
     and only when it is exactly the ordered record - asked only after the session's own organization, as before."""
@@ -211,9 +212,7 @@ async def _org_opened(context: Any, org: str, kind: str, record: str) -> tuple[s
     """`(secret, account, version)` of the organization's record `record` of `kind`, opened with its credential key
     this device holds (`_program_org`); `Refused` when it is not exactly that record or does not open."""
     try:
-        async with cache.opened_header(context, org, kind) as (header, opened):
-            if header.get("id") != record:
-                raise Refused(orders.UNREADABLE)
+        async with program_records.opened(context, org, kind, record) as (header, opened):
             secret = provision.owner_secret(kind, opened)
             account_id = provision.owner_account(kind, opened)
             version = int(header.get("version", access.UNKNOWN_VERSION))

@@ -6,8 +6,8 @@ section 6c as amended; the web's twins are `web/src/core/subscriptions/addresses
 Every subscription is named by its e-mail address, never by its owner's member name and never by a placeholder:
 
 - an own record by the address its opened record names (`subscriptions list` opens it);
-- the own login of the second program by the address its access token names (`token_address`), read from the opened
-  own record (`orgsubs._own_program`), never from an address stored for the members;
+- a login of the second program by the address its access token names (`token_address`), or, where it names none, the
+  one its record keeps (`program_address`), read from the opened record, never from an address stored for the members;
 - a subscription of another owner - an organization's, a person's share, one of the operator's pool - by the address
   the hub returns with its row (`address`: sealed for one of the reader's organizations,
   `agent_hub.subscriptions.addresses`), opened with that organization's member key (`Opener`;
@@ -145,6 +145,14 @@ def token_address(token: object) -> str | None:
     return email if is_address(email) else None
 
 
+def program_address(body: dict[str, Any]) -> str | None:
+    """The address of an opened login of the second program: the one its access token names (`token_address`), else the
+    `email` the record keeps, for a token that names no address as for a logged-out login without one (ADR-1882,
+    amendment of 2026-12-24)."""
+    kept = body.get("email")
+    return token_address(body.get("token")) or (kept if is_address(kept) else None)
+
+
 def hub_address(value: object) -> tuple[dict[str, Any] | None, str | None] | None:
     """The hub's `address` of a row as `(sealed, None)` or `(None, reason)`; None for an answer without one (an older
     hub) or a malformed one."""
@@ -227,9 +235,9 @@ def own_title(entry: dict[str, Any]) -> dict[str, Any]:
 
 
 def program_title(found: tuple[str, str | None] | str | None, record_id: str) -> dict[str, Any]:
-    """The title of the own login of the second program (`programAddress` of the web) from `own_program`: its token's
-    address, `program` for a token that names none, `unopened` for a login that does not open, `unloaded` for another
-    or no login."""
+    """The title of the own login of the second program (`programAddress` of the web) from `own_program`: its
+    address (`program_address`), `program` for a record that names none, `unopened` for a login that does not open,
+    `unloaded` for another or no login."""
     if found == "unopened":
         return missing("unopened", record_id)
     if not isinstance(found, tuple) or found[0] != record_id:
@@ -261,7 +269,7 @@ def _own_program_opened(account: Any) -> tuple[str, tuple[int, str, str | None]]
     try:
         if not valid_program_subscription(body):
             return "unopened"
-        return record_id, (version, sig, token_address(body.get("token")))
+        return record_id, (version, sig, program_address(body))
     finally:
         body.clear()
 
@@ -434,7 +442,7 @@ def _org_program(log: Any, readers: frozenset[str], keys: dict[int, bytes], org:
     try:
         if not valid_program_subscription(body):
             return {}
-        return {str(header.get("id")): (version, str(record["sig"]), token_address(body.get("token")))}
+        return {str(header.get("id")): (version, str(record["sig"]), program_address(body))}
     finally:
         body.clear()
 

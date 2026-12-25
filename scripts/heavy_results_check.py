@@ -278,8 +278,8 @@ def run(args: argparse.Namespace, root: Path, empty: Path, now: datetime | None)
         # the bytes: reading as text would turn other line ends into the ones of the script
         text = (root / results.RESULTS.relative_to(results.ROOT)).read_bytes().decode("utf-8")
         rows = results.table(text)
-        if results.text_of(rows) != text:
-            why = "a row twice, the order or the line ends"
+        if results.text_of(rows, results.apart(text)) != text:
+            why = "a row twice, the order, the blank lines or the line ends"
             raise results.ReportError(f"not as `scripts/last_test_results.py` writes it ({why})")
         inventory = heavy.tests_of(root, definition)
         verdict = judge(rows, definition, inventory, now or datetime.now(UTC).replace(microsecond=0))

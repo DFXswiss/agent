@@ -558,7 +558,7 @@ def test_the_checks_of_an_ignored_workflow_are_kept_for_the_release_alone(
         read.pulls = [pull(head=found, base={"ref": base, "repo": {"default_branch": "develop"}})]
         facts = build(read).facts
         assert (facts["checks"], facts["red_checks"]) == (other, True)
-        kept = {"runs": [21], "red_checks": other == "failure"}
+        kept = {"runs": [21], "suites": [9], "red_checks": other == "failure"}
         assert facts.get(checks.IGNORED) == (kept if head == "staging" else None)
 
 

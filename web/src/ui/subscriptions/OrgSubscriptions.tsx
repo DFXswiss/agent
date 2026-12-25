@@ -37,6 +37,7 @@ import { BUTTON } from '../settings/sections/credentials/DevicePicker';
 import { useReason } from '../settings/sections/github/reason';
 import { useAppEnv } from '../shell/context';
 import { type AddressIssue, AddressNote, AddressOutcomes, notesById } from './AddressOutcomes';
+import { OrgProgramLogin } from './OrgProgramLogin';
 import { SubscriptionLogin } from './SubscriptionLogin';
 import { SubscriptionMailbox } from './SubscriptionMailbox';
 import { useTexts } from './texts';
@@ -115,8 +116,8 @@ interface Entry {
   readonly onChanged: () => void;
   /** Why the admin's write could not store its address for the members (`AddressNote`), empty when it could. */
   readonly issues: readonly AddressIssue[];
-  /** The row waits for an admin (the hub's set): it has "Log in now" and "Own mailbox". A row only there for its
-   *  address has none - the page read nothing of it beyond the address. */
+  /** The row waits for an admin (the hub's set): it has "Log in now" and, of the first program, "Own mailbox". A row only
+   *  there for its address has none - the page read nothing of it beyond the address. */
   readonly waits: boolean;
 }
 
@@ -135,6 +136,10 @@ function Row({ row, now, open, onOpen, onChanged, issues, waits }: Entry) {
   // a second click on the open action closes it (`onOpen` toggles), as "Close" of its dialog does
   const toggleLogin = () => onOpen(row.key, 'login');
   const toggleMailbox = () => onOpen(row.key, 'mailbox');
+  const done = () => {
+    toggleLogin();
+    onChanged();
+  };
   // titled with its e-mail address by the one naming rule of every subscription (`recordTitle` of `texts.ts`, the twin
   // of `orgsubs.py`), its own name as second line; one that did not open or names none says why with its ID
   const title = recordTitle(row.key, row.email, row.code);
@@ -167,13 +172,23 @@ function Row({ row, now, open, onOpen, onChanged, issues, waits }: Entry) {
             <button type="button" className={BUTTON} onClick={toggleLogin} data-testid="orgsubs.row.login">
               {t('subscription-login.login-now')}
             </button>
-            <button type="button" className={BUTTON} onClick={toggleMailbox} data-testid="orgsubs.row.mailbox">
-              {t('subscription-login.org.mailbox')}
-            </button>
+            {row.program === 'claude' && (
+              <button type="button" className={BUTTON} onClick={toggleMailbox} data-testid="orgsubs.row.mailbox">
+                {t('subscription-login.org.mailbox')}
+              </button>
+            )}
           </div>
         )
       )}
-      {running?.what === 'login' && (
+      {running?.what === 'login' && row.program === 'openai' && (
+        <OrgProgramLogin
+          key={`${row.key}:${running.round}`}
+          target={{ org: row.org, ...(row.byId && { subscriptionId: row.key }) }}
+          onDone={done}
+          onClose={toggleLogin}
+        />
+      )}
+      {running?.what === 'login' && row.program === 'claude' && (
         <SubscriptionLogin
           key={`${row.key}:${running.round}`}
           org={row.org}
@@ -183,10 +198,7 @@ function Row({ row, now, open, onOpen, onChanged, issues, waits }: Entry) {
             mode: row.mailbox !== null ? 'automatic' : 'manual',
             ...(row.mailbox !== null && { ownMailbox: true }),
           }}
-          onDone={() => {
-            toggleLogin();
-            onChanged();
-          }}
+          onDone={done}
           onClose={toggleLogin}
         />
       )}
@@ -273,6 +285,9 @@ function addressRow(org: string, key: string, opened: OpenedAddress | undefined)
   return {
     key,
     org,
+    // a row without actions: nothing of it depends on its program
+    program: 'claude',
+    byId: true,
     name: null,
     email: opened?.email ?? null,
     mailbox: null,

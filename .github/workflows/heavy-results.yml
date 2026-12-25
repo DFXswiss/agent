@@ -312,7 +312,8 @@ jobs:
           if width < 2:
               refuse("its first line is no header")
           for number, line in enumerate(lines, 1):
-              if columns(line) != width:
+              # a blank line may stand between two rows
+              if line and columns(line) != width:
                   refuse(f"line {number} has not the {width} columns of the header")
           CHECK
       - name: Open the pull request with the result file

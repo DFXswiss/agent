@@ -212,8 +212,11 @@ def _state(kind: str, status: str, conclusion: str | None) -> str:
 
 
 def _dropped(row: Sequence[Any], ignored: Mapping[str, Any], required: Collection[str]) -> bool:
-    """A check run of a workflow the trusted lifecycle ignores, as the build of the facts read it (`rules.IGNORED`):
-    the merge leaves it out, so the page does too - unless GitHub requires its name (`required`)."""
+    """A check run or check suite of a workflow the trusted lifecycle ignores, as the build of the facts read it
+    (`rules.IGNORED`): the merge leaves it out, so the page does too - a run only unless GitHub requires its name
+    (`required`)."""
+    if row[1] == "check_suite":
+        return row[6] in ignored.get("suites", ())
     return row[1] == "check_run" and row[6] in ignored.get("runs", ()) and row[3] not in required
 
 
@@ -285,7 +288,7 @@ def _ignored(facts: Mapping[str, Any]) -> dict[str, Any]:
     kept = facts.get(rules.IGNORED)
     if not isinstance(kept, dict):
         return {}
-    return {**kept, "runs": frozenset(kept["runs"])}
+    return {**kept, "runs": frozenset(kept["runs"]), "suites": frozenset(kept.get("suites", ()))}  # older facts: none
 
 
 def _lifecycle(facts: dict[str, Any]) -> dict[str, Any]:

@@ -388,7 +388,7 @@ def test_a_capture_whose_values_fail_names_its_task(monkeypatch: pytest.MonkeyPa
     monkeypatch.setattr(tickets, "_check_unique", lambda *_args: None)
     captured: list[str] = []
 
-    def capture(_account: Any, place: tuple[str, str, str], *_args: Any) -> dict[str, Any]:
+    def capture(_account: Any, place: tuple[str, str, str], *_args: Any, **_kwargs: Any) -> dict[str, Any]:
         captured.append(place[2])
         return {}
 
