@@ -389,7 +389,7 @@ GET /v1/device/contexts/{object},185.5,2026-12-24T08:58:08.098Z
 
 GET /v1/device/contexts/{object}/chunks/{index},163.1,2026-12-24T08:58:08.308Z
 
-PUT /v1/device/contexts/{object}/chunks/{index},185.8,2026-12-24T08:58:05.509Z
+PUT /v1/device/contexts/{object}/chunks/{index},9.4,2026-12-25T09:15:42.367Z
 
 POST /v1/device/contexts/{object}/commit,372.4,2026-12-24T08:58:05.907Z
 
@@ -523,9 +523,9 @@ GET /v1/device/sessions/{session}/orchestrator,5.0,2026-12-24T20:17:28.092Z
 
 GET /v1/device/state,486.5,2026-12-24T08:58:09.087Z
 
-GET /v1/device/subscriptions,3.0,2026-12-24T20:17:41.967Z
+GET /v1/device/subscriptions,3.4,2026-12-24T20:31:30.995Z
 
-GET /v1/device/subscriptions/{id},2.0,2026-12-24T20:19:12.994Z
+GET /v1/device/subscriptions/{id},2.8,2026-12-24T20:31:46.883Z
 
 PUT /v1/device/subscriptions/{id},14.3,2026-12-24T22:32:50.320Z
 
@@ -809,7 +809,11 @@ GET /v1/orgs/{org}/costs/value/settings,0,0
 
 PUT /v1/orgs/{org}/costs/value/settings,0,0
 
-POST /v1/orgs/{org}/credentials/rotate,26.1,2026-12-24T22:33:00.824Z
+POST /v1/orgs/{org}/credentials/rotate,23.2,2026-12-25T03:15:33.021Z
+
+POST /v1/orgs/{org}/credentials/rotations/{id}/finish,4.8,2026-12-25T02:13:51.118Z
+
+POST /v1/orgs/{org}/credentials/rotations/{id}/records,2.2,2026-12-25T02:13:46.270Z
 
 GET /v1/orgs/{org}/deploy-attention,2.3,2026-12-24T20:27:47.727Z
 
@@ -989,7 +993,7 @@ GET /v1/orgs/{org}/subscription-transfers/{id},4.5,2026-12-24T20:32:03.158Z
 
 PUT /v1/orgs/{org}/subscription-transfers/{id}/items/{subscription},13.7,2026-12-24T22:33:17.347Z
 
-GET /v1/orgs/{org}/subscriptions,6.5,2026-12-24T20:36:12.876Z
+GET /v1/orgs/{org}/subscriptions,3.7,2026-12-25T01:07:38.732Z
 
 GET /v1/orgs/{org}/support,3.8,2026-12-24T17:54:47.861Z
 
@@ -1155,7 +1159,7 @@ GET /v1/subscriptions/{id},59.2,2026-12-24T08:58:08.394Z
 
 PUT /v1/subscriptions/{id},120.2,2026-12-19T04:00:54.091Z
 
-PUT /v1/subscriptions/{id}/addresses,4.2,2026-12-24T21:10:34.670Z
+PUT /v1/subscriptions/{id}/addresses,3.5,2026-12-25T09:15:46.910Z
 
 GET /v1/subscriptions/{id}/limits,2.9,2026-12-24T20:40:02.499Z
 
@@ -1165,7 +1169,7 @@ POST /v1/tasks,21.4,2026-12-25T00:16:59.690Z
 
 POST /v1/tasks/rank,0,0
 
-GET /v1/tasks/{task},285.4,2026-12-24T08:58:09.290Z
+GET /v1/tasks/{task},3.9,2026-12-25T09:02:05.547Z
 
 PUT /v1/tasks/{task}/agent-profile,0,0
 
@@ -1301,7 +1305,7 @@ PUT /v1/workgroups/{wg}/agent-profiles/{name},0,0
 
 GET /v1/workgroups/{wg}/attachments/{object}/chunks/{index},0,0
 
-PUT /v1/workgroups/{wg}/attachments/{object}/chunks/{index},2.5,2026-12-24T19:45:39.984Z
+PUT /v1/workgroups/{wg}/attachments/{object}/chunks/{index},2.6,2026-12-25T09:15:51.175Z
 
 POST /v1/workgroups/{wg}/attachments/{object}/commit,3.7,2026-12-24T19:45:39.984Z
 

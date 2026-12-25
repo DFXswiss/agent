@@ -62,6 +62,8 @@ FILTERS: tuple[dict[str, Any], ...] = (
     {"session": SESSIONS[0], "task": TASKS[0]},
     {"ref": REFS[0]},
     {"ref": REFS[1], "kinds": {"operation.params", "prompt"}, "task": TASKS[1]},
+    {"ref": REFS[0], "session": SESSIONS[0]},
+    {"ref": REFS[1], "session": SESSIONS[1], "kinds": {"operation.params", "prompt"}},
     {"min_epoch": 3},
     {"min_epoch": 3, "kinds": {"prompt", "task.meta"}},
     {"min_epoch": 3, "kinds": {"prompt", "task.meta"}, "any_epoch_kinds": {"task.meta"}},
@@ -297,7 +299,6 @@ class Planned:
         # `PREPARE` and `EXECUTE`: only so `plan_cache_mode` decides the plan (not in an `EXPLAIN` with values)
         used = [name for name in params if f"%({name})s" in query]
         numbered = re.sub(r"%\((\w+)\)s", lambda found: f"${used.index(found.group(1)) + 1}", query)
-        self.connection.execute("DEALLOCATE ALL", prepare=False)
         self.connection.execute(f"PREPARE segment AS {numbered}", prepare=False)
         text = psycopg.ClientCursor(self.connection).mogrify(
             f"EXPLAIN (ANALYZE, FORMAT JSON) EXECUTE segment ({', '.join(['%s'] * len(used))})",
@@ -305,6 +306,7 @@ class Planned:
         )
         begun = len(self.nodes)
         self._walk(self.connection.execute(text, prepare=False).fetchone()[0][0]["Plan"])
+        self.connection.execute("DEALLOCATE segment", prepare=False)  # never `ALL`: the driver prepares its own
         if "kind0" in params:
             scans = [node for node in self.nodes[begun:] if node.get("Index Name", "event_pkey") != "event_pkey"]
             read_of_index = sum(int(node["Actual Rows"] * node["Actual Loops"]) for node in scans)
@@ -339,6 +341,8 @@ RARE: tuple[tuple[dict[str, Any], str], ...] = (
     ({"kinds": {"task.meta"}, "session": SESSIONS[0]}, "event_session_kind"),
     ({"kinds": {"task.meta"}, "ref": REFS[0], "task": TASKS[0]}, "event_kind_ref"),
     ({"ref": REFS[0]}, "event_kind_ref"),
+    ({"ref": REFS[0], "session": SESSIONS[0]}, "event_kind_ref"),
+    ({"kinds": {"task.meta"}, "ref": REFS[0], "session": SESSIONS[0]}, "event_kind_ref"),
     ({"task": TASKS[0]}, "event_task_kind"),
     ({"session": SESSIONS[0]}, "event_session_kind"),
     ({"kinds": read.KINDS - {"session.tool"}}, "event_scope_kind"),

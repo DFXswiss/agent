@@ -25,7 +25,7 @@
     },
     "short": {
       "const": true,
-      "description": "only when the page ended before limit events although further matching events exist (its bytes or its time, ADR-1191): the reader goes on behind it"
+      "description": "only when the page ended before limit events although further matching events exist (its bytes or its time, ADR-1191): the reader goes on behind it; a read with session may answer an empty page with it, its cursor at a position it passed"
     }
   },
   "required": [
