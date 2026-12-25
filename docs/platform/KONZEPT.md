@@ -1064,6 +1064,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Reihe zwingen: Was ein Vorgang braucht, gehört zu ihm.
   So hat jedes Abo sein eigenes Postfach statt eines einzigen je
   Konto.
+- **Abgrenzung (Vorgabe des Owners vom 2026-12-24):** Die schweren Testläufe eines Pull Requests sind in diesem Sinn nicht unabhängig voneinander; was für sie gilt, steht allein in den [Harness-Regeln](../../images/harness/RULES.md), Abschnitt „What a pull request tests and measures“.
 - **Wortlaut:** „agent sollte doch so augebaut sein dass es parallel solche dinge machen kann in parallellen sandboxen“
   (zur Anmeldung von fünf neuen Abos, die nur nacheinander ging, weil die Plattform nur ein Postfach je Konto hält)
 - **Bezug:** präzisiert [§16 Punkt 1](#k-16-b1) (Hunderte parallele Hauptagenten und temporäre Umgebungen) für die
@@ -2279,7 +2280,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   die leichten Prüfungen.
   Vor jedem Merge von `staging` → `main` sind auf genau seinem Head ein Release-Review und das Cloudflare-Security-Review bestanden.
   Dazu braucht er seit 2026-12-24 in jedem Kern-Repository frische Ergebnisse der aufwendigen Tests, wie [What a pull request tests and measures](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures) sagt.
-  Die aufwendigen Plattform-Prüfungen des CI-Controllers startet dort seit 2026-12-21 der Controller selbst (ADR-1929, unten).
+  Die aufwendigen Plattform-Prüfungen des CI-Controllers startet der Controller dort seit 2026-12-21 selbst, aber nur für ein Repository, dessen Eintrag die Release-Regel `staging>main` nennt, also nie für `DFXswiss/agent` (ADR-1929 und ADR-2559, unten).
   Keine andere Regel dieses Abschnitts wird
   dadurch aufgehoben oder abgeschwächt.
 - **Seit 2026-12-15 [ADR-1065](adr/1065-a38-test-and-review-protocol.md)** (Entscheid des Owners, wörtlich: „ja, entfernen, auch für docs“, auf die Frage, ob das Release-Gate aus `DFXswiss/packages` und auch aus `DFXswiss/docs` entfernt wird):
@@ -5092,7 +5093,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
   - Schließt: Paket P4 von [ADR-538](adr/538-a-runner-is-only-hardware.md) (der zentrale Ausführungsdienst hält das Token und schiebt die Images), Neuausstellung mit P6
     Geändert am 2026-12-16 durch [ADR-538](adr/538-a-runner-is-only-hardware.md) Abschnitt 4c (Pull Request #1396): der zentrale Ausführer erhält ein eigenes neues Token; das Token eines Pool-Geräts wird beim Rollout von Abschnitt 4c Punkt 9, spätestens mit P6, widerrufen und nicht neu ausgestellt.
 - Regel / Stelle: [E-62](#e-62) Telegram-Brücke des gehosteten Orchestrators
-  - Gebauter Stand heute: Der Runner des Geräts, auf dem die neueste Haupt-Session des gehosteten Orchestrators einer Person läuft, öffnet ihren Datensatz `telegram_bot` mit ihrem `CK`, hält das Bot-Token im Klartext im Speicher, ruft Telegram damit auf (`getMe`, `getUpdates`, `sendMessage` und `deleteWebhook`, Letzteres nur, um einen anderswo gesetzten Webhook zu entfernen;
+  - Gebauter Stand heute: Der Runner des Geräts, auf dem die neueste Haupt-Session mit einem Gerät des gehosteten Orchestrators einer Person läuft, öffnet ihren Datensatz `telegram_bot` mit ihrem `CK`, hält das Bot-Token im Klartext im Speicher, ruft Telegram damit auf (`getMe`, `getUpdates`, `sendMessage` und `deleteWebhook`, Letzteres nur, um einen anderswo gesetzten Webhook zu entfernen;
     seit [ADR-835](adr/835-telegram-voice-messages-and-files.md) auch `getFile` und den Download einer Sprachnachricht, seit [ADR-908](adr/908-telegram-pictures-and-files-as-attachments.md) auch eines Bildes oder einer Datei;
     seit ADR-706 §11 und §12 auch `sendChatAction`, `setMessageReaction` und `setMyCommands`), liest die Texte der verknüpften Chats im Klartext, lädt deren Sprachnachrichten (seit ADR-908 auch Bilder und Dateien) herunter und trägt den Ton (bei einem Bild oder einer Datei deren Bytes) (im Speicher, nur für die Übergabe) zum Gast der VM des Orchestrators, der ihn transkribiert,
     und spiegelt die Antworten des Orchestrators im Klartext dorthin; er beantwortet auch die Geräteanfrage `telegram.link` und schreibt dabei neue Versionen des Datensatzes.

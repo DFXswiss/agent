@@ -249,6 +249,41 @@ def test_the_tests_of_an_endpoint_the_timed_ones_first(tmp_path: Path) -> None:
     assert measure.candidates("GET /v1/thing", tmp_path) == []
 
 
+def test_an_endpoint_with_a_line_is_measured_by_its_line_alone(tmp_path: Path) -> None:
+    directory = tmp_path / measure.TESTS
+    (directory / "calls").mkdir(parents=True)
+    (directory / "test_b.py").write_text(HUB_TEST, "utf-8")
+    line = 'def test_of(endpoint):\n    return "test_line[1]" if endpoint == "POST /v1/things" else None\n'
+    (tmp_path / measure.LINES).write_text(line, "utf-8")
+    assert measure.candidates("POST /v1/things", tmp_path) == [f"{measure.CALLS}test_line[1]"]
+    assert measure.candidates("POST /v1/other", tmp_path) == [
+        "tests/platform/hub/test_b.py::TestThings::test_other",
+    ]
+
+
+def test_every_line_belongs_to_an_endpoint_of_the_hub() -> None:
+    """And runs the test of its own endpoint: no line is left behind when a route goes."""
+    lines = measure.loaded(measure.ROOT / measure.LINES)
+    named = [*lines.CALLS, *lines.PAGES]
+    assert set(named) <= measure.times.endpoints()
+    assert len(named) == len(set(named))
+    for endpoint in lines.CALLS:
+        assert measure.line_of(endpoint) == f"{measure.CALLS}test_the_call_is_answered[{endpoint}]"
+    assert {measure.line_of(endpoint) for endpoint in lines.PAGES} == {f"{measure.CALLS}test_the_pages_are_answered"}
+
+
+def test_without_the_packages_of_the_tests_the_run_names_what_to_install(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def loaded(file: Path) -> ModuleType:
+        raise ModuleNotFoundError("No module named 'agent_hub'")
+
+    monkeypatch.setattr(measure, "loaded", loaded)
+    monkeypatch.setattr(measure.times, "endpoints", lambda: {"GET /a"})
+    assert measure.main(["GET /a", "--dry-run"]) == 2
+    assert "pip install -e '.[platform,platform-test]'" in capsys.readouterr().err
+
+
 @contextlib.contextmanager
 def no_server() -> Iterator[str]:
     yield "postgresql://none"
@@ -336,7 +371,46 @@ def test_what_was_not_measured_is_said_and_writes_nothing(
     assert measure.main(["GET /a", "--dry-run"]) == 0
     assert capsys.readouterr().out == "first\n"
     assert measure.main(["GET /a", "--file", str(file)]) == 2
-    assert "no successful answer in the 1 tests that name it" in capsys.readouterr().err
+    assert f"no successful answer in the 1 tests that name it: add a line to {measure.LINES}" in capsys.readouterr().err
+    assert not file.exists()
+
+
+def test_a_measurement_older_than_the_row_is_not_said_to_be_entered(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    file = tmp_path / "times.csv"
+    file.write_text(f"{HEADER}GET /a,1.0,{NEW}\n", "utf-8")
+
+    def run_test(test: str, postgres: str, log: Path) -> int:
+        log.write_text(request(OLD, "/a", "2.0") + "\n", "utf-8")
+        return 0
+
+    monkeypatch.setattr(measure, "server", no_server)
+    monkeypatch.setattr(measure, "run_test", run_test)
+    monkeypatch.setattr(measure, "candidates", lambda endpoint: ["first"])
+    monkeypatch.setattr(measure.times, "endpoints", lambda: {"GET /a"})
+    assert measure.main(["GET /a", "--file", str(file)]) == 2
+    said = capsys.readouterr()
+    assert (said.out, "holds a newer row" in said.err) == ("", True)
+    assert file.read_text("utf-8") == f"{HEADER}GET /a,1.0,{NEW}\n"
+
+
+def test_a_line_whose_call_fails_is_no_measurement(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An answer the hub gave while the state was prepared is not the call of the line."""
+    file = tmp_path / "times.csv"
+
+    def run_test(test: str, postgres: str, log: Path) -> int:
+        log.write_text(request(NEW, "/a", "1.0") + "\n", "utf-8")
+        return 1
+
+    monkeypatch.setattr(measure, "server", no_server)
+    monkeypatch.setattr(measure, "run_test", run_test)
+    monkeypatch.setattr(measure, "candidates", lambda endpoint: [f"{measure.CALLS}test_the_call_is_answered[GET /a]"])
+    monkeypatch.setattr(measure.times, "endpoints", lambda: {"GET /a"})
+    assert measure.main(["GET /a", "--file", str(file)]) == 2
+    assert "was not answered as the line says" in capsys.readouterr().err
     assert not file.exists()
 
 

@@ -1,0 +1,49 @@
+{
+  "pull": 2274,
+  "head": "2222222222222222222222222222222222222222",
+  "base": "1111111111111111111111111111111111111111",
+  "read_at": "2026-12-24T09:00:00.000Z",
+  "pulls": [
+    {
+      "number": 2270,
+      "title": "A change"
+    },
+    {
+      "number": 2269,
+      "title": null
+    }
+  ],
+  "pulls_total": 2,
+  "migrations": [
+    {
+      "series": "hub",
+      "names": [
+        "20261224111936_release_page"
+      ]
+    },
+    {
+      "series": "runner",
+      "names": []
+    }
+  ],
+  "switches": [
+    "merge_requests"
+  ],
+  "checks": [
+    {
+      "name": "a",
+      "state": "odd",
+      "run": null
+    }
+  ],
+  "checks_state": "red",
+  "open": [
+    "platform / unit",
+    "release gate"
+  ],
+  "exception": {
+    "reason": null,
+    "checks": []
+  },
+  "lock": "checks_red"
+}

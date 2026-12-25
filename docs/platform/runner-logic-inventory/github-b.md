@@ -360,11 +360,11 @@
 - risk: low
 
 ### GB-26  Widening an App token by `workflows: write`
-- where: `src/agent_runner/github/push.py` `check`, `_workflows`, `workflows_between`, `app_widens`, `app_widens_new_ref`, `execute` (56-111, 256-262)
-- names: `agent_runner.github.push:workflows_between`, `agent_runner.github.push:_workflows`, `agent_runner.github.push:app_widens`, `agent_runner.github.push:app_widens_new_ref`, `agent_runner.github.push:execute`, `agent_runner.github.push:MAX_COMPARE_FILES`
+- where: `src/agent_runner/github/push.py` `check`, `_workflows`, `workflows_between`, `_beyond_default`, `_workflow_files`, `app_widens`, `app_widens_new_ref`, `execute` (61-179, 355-361)
+- names: `agent_runner.github.push:workflows_between`, `agent_runner.github.push:_workflows`, `agent_runner.github.push:app_widens`, `agent_runner.github.push:app_widens_new_ref`, `agent_runner.github.push:execute`, `agent_runner.github.push:MAX_COMPARE_FILES`, `agent_runner.github.push:_beyond_default`, `agent_runner.github.push:_workflow_files`, `agent_runner.github.push:MAX_DIRECTORY_FILES`
 - kind: choose, fallback, threshold
-- decides: whether a ref move by a company App asks for `workflows: write`; no base, an unanswerable compare or 300 listed files count as "yes".
-- inputs: GitHub's compare of base and target.
+- decides: whether a ref move by a company App asks for `workflows: write` (a changed workflow, or one that differs from the default branch's); no base, an unanswerable compare or 300 listed files count as "yes".
+- inputs: GitHub's compare of base and target, and its lists of `.github/workflows` at the target and at the default branch.
 - hub knows today: nothing.
 - two devices differ: versions grant a wider token for the same push (rights difference), or a push fails for a missing permission on one version.
 - verdict: moves

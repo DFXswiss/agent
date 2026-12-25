@@ -30,6 +30,7 @@ import { NS_PROPOSAL, signedData, verifyDeviceSignature, wrapAssertion } from '.
 import type { DeployTarget } from '../deploy/targets';
 import type { Envelope } from '../crypto/request';
 import type { ApprovalKey } from './approvalKeys';
+import type { ExceptedCheck } from './overview';
 import { type GithubApproval, githubApprovalOf } from './releaseReview';
 import {
   checkTime,
@@ -254,6 +255,9 @@ export interface ApproveInput {
   readonly key: ApprovalKey;
   readonly rpId: string;
   readonly origin: string;
+  /** The open checks the person excepted, as the hub names them, each in the state the page showed (`overview.ts`,
+   *  ADR-1821 section 12). */
+  readonly exception?: readonly ExceptedCheck[];
 }
 
 /** The request options of the approval gesture: exactly the shown text's signed-data blob, exactly one key, personal
@@ -282,6 +286,7 @@ export interface Signed {
   readonly signature: string;
   readonly entry: Entry;
   readonly stored: number | null;
+  readonly exception?: readonly ExceptedCheck[];
 }
 
 /** The person's gesture over exactly the shown text with exactly `input.key`, wrapped and sealed (module comment).
@@ -301,7 +306,8 @@ export async function sign(context: Context, credentials: Credentials, input: Ap
     },
   );
   const entry = await signatureEntry(proposal.target, requestId, key.fingerprint, signature, context.now());
-  return { wg: input.wg, proposal, key, signature, entry, stored: null };
+  const { exception } = input;
+  return { wg: input.wg, proposal, key, signature, entry, stored: null, ...(exception !== undefined && { exception }) };
 }
 
 /** A send of a kept approval that did not finish: `signed` holds what the hub took so far (the entry's `seq`), and
@@ -323,7 +329,8 @@ export class SendFailed extends Error {
 export const UNDELIVERED = 'signature_undelivered';
 
 /** The reasons of a refused merge request after which the hub takes a new approval of the same release text
- *  (`agent_hub.release.review.RENEWABLE`, ADR-1821 section 7): only the GitHub approval was missing. */
+ *  (`agent_hub.release.review.RENEWABLE`, ADR-1821 section 7): the GitHub approval was missing, or the head did not pass
+ *  the merge assessment - a check, an exception that no longer held, or GitHub's own word on the merge. */
 export const RENEWABLE: readonly string[] = [
   'review_not_connected',
   'review_no_access',
@@ -334,9 +341,11 @@ export const RENEWABLE: readonly string[] = [
   'review_facts_missing',
   'review_unanswered',
   'approvals_missing',
+  'assessment_failed',
+  'checks_not_green',
 ];
 
-/** Whether the ordered request may be approved again: its merge request ended for want of the GitHub approval. */
+/** Whether the ordered request may be approved again: its merge request was refused for a reason of `RENEWABLE`. */
 export const renewable = (request: ApprovalRequest | null): boolean => {
   const merge = request?.mergeRequest ?? null;
   return merge !== null && merge.state === 'refused' && merge.reason !== null && RENEWABLE.includes(merge.reason);
@@ -369,7 +378,7 @@ export async function send(
       unsealed();
       return null;
     });
-    const { proposal, key, signature } = current;
+    const { proposal, key, signature, exception } = current;
     const answer = await context.client.request('POST', approvalsPath(current.wg), {
       body: {
         target: proposal.target.id,
@@ -378,6 +387,7 @@ export async function send(
         proposal_sig: proposal.sig,
         credential_id: key.credentialId,
         signature,
+        ...(exception !== undefined && { exception }),
         ...(review && { review }),
       },
     });

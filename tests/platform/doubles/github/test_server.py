@@ -298,7 +298,10 @@ def test_contents_serve_a_file_or_a_directory_at_a_ref(github: Any) -> None:
     assert base64.b64decode(readme["content"]) == b"hello\nworld\n"
     feature = github.get(f"{REPO}/contents/src/app.py?ref=feature")
     assert (feature["name"], base64.b64decode(feature["content"])) == ("app.py", b"x = 2\n")
-    assert github.get(f"{REPO}/contents/src?ref=main") == [{"type": "file", "name": "app.py", "path": "src/app.py"}]
+    blob = github.get(f"{REPO}/contents/src/app.py?ref=main")["sha"]
+    assert github.get(f"{REPO}/contents/src?ref=main") == [
+        {"type": "file", "name": "app.py", "path": "src/app.py", "sha": blob}
+    ]
     root = github.api("GET", f"{REPO}/contents/src/").json()
     assert [item["name"] for item in root] == ["app.py"]
     for missing in (f"{REPO}/contents/nope", f"{REPO}/contents/README.md?ref=nope", f"{REPO}/contents/READ"):

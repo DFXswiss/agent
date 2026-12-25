@@ -5,24 +5,25 @@
 A consistency test checks files of the repository - closed lists, contracts, ADR anchors, documentation, hygiene, pins -
 alone, together with the code they describe or through a double on the loopback interface, and needs no PostgreSQL,
 browser, Docker or internet, so it runs in seconds. The heavy suites
-(`platform-runner`, `platform-web`) start only on a person's order (ADR-2559); the job `check` of
-`platform-pr-check.yml`, the required check
-of every pull request, runs every test of `tests/platform/light-consistency.json` with this script before a merge into
-develop.
+(`platform-runner`, `platform-web`) start only on a person's order (ADR-2559); the parts of
+`platform-pr-check.yml`, whose job `check` is the required check
+of every pull request, run every test of `tests/platform/light-consistency.json` with this script before a merge into
+develop, each part on a runner of its own (ADR-1998, amendment on runners of their own).
 
 - `platform`: the listed pytest paths or node IDs of `tests/platform`, with the configuration of the suite
   (`tests/platform/pytest.ini`) and four workers; run it in a checkout without `web/node_modules`, since the hygiene
-  scan walks `web/` and skips `node_modules` only after reading its tree (the job runs `npm ci` and the web parts in a
-  copy of the checkout, at the same time as these tests).
+  scan walks `web/` and skips `node_modules` only after reading its tree (the part `platform` runs no `npm ci`; the
+  part `web` runs it in its own checkout).
 - `web`: the listed Vitest files of `web/tests` in the project `node` (no jsdom), after `npm ci` in `web/`.
 - `ui`: both selected jsdom tests; a dispatch on a feature branch runs them only when the branch changed `web/`
-  against develop or the comparison fails, every other run runs both (`ui_tests`). The job `check` runs `web` and
+  against develop or the comparison fails, every other run runs both (`ui_tests`). The part `web` runs `web` and
   `ui` in the merge queue and on a dispatch whose branch changes what the web checks read (ADR-2546); a push runs
   neither (ADR-1998). The job `vitest` of platform-web.yml runs every Vitest file, and the release into main needs
   its fresh result (ADR-2559).
 - `launcher`: the one guard of `tests/platform/launcher` that reads the launcher's build (`LAUNCHER_GUARD`), alone.
-  The launcher part of the job `check` runs it right after `make launcher-check` wrote that build, in the copy of the
-  checkout; the platform tests of the job skip that guard (`LAUNCHER_CHECK=skipped`), so it waits for no build.
+  The job `e2e static` of platform-web.yml, a heavy suite started by hand, runs it right after `make launcher-check`
+  wrote that build; no light job builds the launcher (ADR-1998, amendment on runners of their own), so the part
+  `platform` skips that guard in its tests (`LAUNCHER_CHECK=skipped`) and waits for no build.
 
 Every listed file must exist (a renamed test would otherwise drop out of the run unnoticed); the exit code is the one of
 the test run, 2 for a missing file, a wrong argument or an unfit environment. `tests/platform/test_light_consistency.py`
@@ -79,7 +80,7 @@ LAUNCHER_GUARD = (
     "tests/platform/launcher/test_no_directory_lookup.py::test_the_built_binary_imports_no_directory_function"
 )
 """The one guard that reads the launcher's build. `launcher` runs it alone, right after `make launcher-check` wrote
-the build (the launcher part of the job `check`); the platform tests of that job skip it (`LAUNCHER_CHECK`)."""
+the build (the job `e2e static` of platform-web.yml); the part `platform` skips it in its tests (`LAUNCHER_CHECK`)."""
 LAUNCHER_SKIP = "LAUNCHER_CHECK"
 """The variable by which the job tells its platform tests to skip that guard; `launcher` runs the guard without it."""
 INSTALL = 'python3 -m pip install -e ".[platform,platform-test]"'
@@ -307,7 +308,12 @@ def raise_guard() -> int:
 
 def touched_guard(what: str) -> int:
     """What this change touches, each measured or run again (`TOUCHED_GUARDS`). It reads the history `raise_guard`
-    fetched. Without that history (exit 2) a run outside GitHub Actions goes on, as there."""
+    fetched. Without that history (exit 2) a run outside GitHub Actions goes on, as there. A merge queue tests one
+    squashed commit, which no longer shows the rows the branch entered, so the heavy test runs are judged on the head of
+    the pull request only."""
+    if what == "heavy test runs" and os.environ.get("GITHUB_EVENT_NAME") == "merge_group":
+        print(f"touched {what}: judged on the head of the pull request")
+        return 0
     done = subprocess.run([sys.executable, *TOUCHED_GUARDS[what]], cwd=ROOT, check=False)
     if done.returncode == 2 and os.environ.get("GITHUB_ACTIONS") != "true":
         print(f"touched {what} not checked: no git history of origin/develop here", file=sys.stderr)
