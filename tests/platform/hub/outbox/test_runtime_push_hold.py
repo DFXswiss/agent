@@ -55,8 +55,13 @@ class Push:
     ended: float = 0.0
 
     def locked(self, text: str) -> tuple[float, float] | None:
-        """When the first statement with `text` began and ended."""
-        return next(((begun, ended) for begun, ended, shape in self.statements if text in shape), None)
+        """When the first statement with `text` began and ended; the stream row's goes out in a pipeline, so it is held
+        at the latest when the wait of that pipeline ends."""
+        for at, (begun, ended, shape) in enumerate(self.statements):
+            if text in shape:
+                later = self.statements[at + 1 :] if text == STREAM else []
+                return begun, next((until for _b, until, sent in later if sent == timing.PIPELINE_WAIT), ended)
+        return None
 
     def held(self, lock: tuple[float, float] | None) -> tuple[float, float, int] | None:
         """The wait for the lock, its hold up to the commit (both ms) and the statements run under it."""

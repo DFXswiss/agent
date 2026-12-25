@@ -13,8 +13,10 @@ import pytest
 
 from agent_hub.config import SubagentLimits
 from agent_hub.operations import limits
+from agent_hub.operations.placement import CHILD_MIB
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.conftest import contracts_registry
+from tests.platform.hub.device.support import CAPACITY
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import frames, hints
@@ -156,17 +158,47 @@ def test_0_is_no_limit(ops: Ops, settings: Settings) -> None:
     assert ops.decide(session, SUBAGENT)[1]["state"] == "accepted"
 
 
+def _defaults() -> dict[str, int]:
+    """The hub's own defaults of the settings the hub enforces."""
+    return {name: value for name, value in vars(SubagentLimits()).items() if name != "max_runtime_seconds"}
+
+
+def _room(ops: Ops, children: float) -> None:
+    """The requesting device reports the free RAM of `children` children; the scene's other device has none."""
+    ops.desk.set_capacity(ops.device, {**CAPACITY, "memory_free_mib": int(children * CHILD_MIB)})
+
+
 def test_the_default_settings_are_generous(ops: Ops, settings: Settings) -> None:
+    """The defaults of ADR-088 section 2: depth 5, no limit per task, and any number of running children while a device
+    has room for the next one."""
     task, session = ops.session()
-    settings(**{name: value for name, value in vars(SubagentLimits()).items() if name != "max_runtime_seconds"})
+    settings(**_defaults())
     _children(ops, task, session, ["working"] * 100 + ["stopped"] * 100)
     deep = _children(ops, task, session, ["working"], depth=4)[0]
+    _room(ops, children=200)
     assert ops.decide(deep, SUBAGENT)[1]["state"] == "accepted"  # depth 5, any number of running children
     assert ops.decide(session, SUBAGENT)[1]["state"] == "accepted"
     assert ops.decide(_children(ops, task, session, ["working"], depth=5)[0], SUBAGENT)[1] == {
         "state": "denied",
         "error_code": "limit_exceeded",
     }
+
+
+def test_without_room_a_child_waits_only_below_the_default_of_20_live_sessions(ops: Ops, settings: Settings) -> None:
+    """`AGENT_HUB_SUBAGENT_MAX_TASK_LIVE` (ADR-088 section 2, rule E-92): 20 sessions of a task that have not ended
+    while a first child waits. No device has room: with 19 the next child is accepted and waits without a device, which
+    makes 20; the request after it is denied. Ended sessions never count."""
+    assert SubagentLimits().max_task_live == 20
+    task, session = ops.session()
+    settings(**_defaults())
+    _children(ops, task, session, ["working"] * 18 + ["stopped"] * 100)
+    _room(ops, children=0.5)
+    child = ops.decide(session, SUBAGENT)[1]
+    assert child["state"] == "accepted"
+    assert ops.desk.rows("SELECT device_id, state FROM hub.session WHERE id = %s", child["child_session_id"]) == [
+        (None, "requested")
+    ]
+    assert ops.decide(session, SUBAGENT)[1] == {"state": "denied", "error_code": "limit_exceeded"}
 
 
 def test_total_limit(ops: Ops) -> None:

@@ -4,7 +4,8 @@ use per hour of a whole workspace.
 
 **Recording.** Every `usage` item adds its delta to the row of its slot (the five-minute slot of its request time, the
 slot of `hub.subscription_usage`), session, person (`triggered_by` when that person wrote a prompt of the task, else the
-session's owner - the rule of `subscription_usage`), access kind and model (`record`). The access kind (`access_of`):
+session's owner - the rule of `subscription_usage`), access kind and model (`row_of`, `add`). The access
+kind (`access_of`):
 
 - a Claude subscription record named by the item (`subscription_id`): `pool` when its use names the operator's pool,
   `own_subscription` when it is the primary record of the session's owner, `shared` when its use names the session's
@@ -34,6 +35,7 @@ organization never counts here (`org_id`), so a member's own subscription stays 
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -88,6 +90,8 @@ HOURS = (
 the index `token_usage_org` (organization and slot)."""
 
 
+Key = tuple[datetime, UUID, UUID, str, str, str]
+"""The slot, session, organization, person, access kind and model of a row of `hub.token_usage`."""
 BY_ORIGIN = {"operator": POOL, "platform": PLATFORM}
 """The access kind of a runner's `access_origin` other than `own` (whose kind is the session's)."""
 BY_SESSION = {"api_key": OWN_KEY, "subscription": OWN_SUBSCRIPTION, "platform": PLATFORM}
@@ -124,7 +128,7 @@ def access_of(
     return BY_SESSION.get(session_access or "", UNKNOWN)
 
 
-def record(
+def row_of(
     connection: Connection,
     *,
     slot: datetime,
@@ -132,11 +136,11 @@ def record(
     person: str | None,
     body: Any,
     orgs: list[str] | None = None,
-) -> None:
-    """Add the delta of the `usage` item `body` to its row (module docstring). `session`: the session's ID,
-    organization, owner, reported access kind and model; `person` the attributed person (None: the session's owner);
-    `orgs` for a session of an admin's private organization its organization and those of the rule alone
-    (`shared.admin_orgs` with `devices` false; `RECORD_SERVED`; None: every other session, `RECORD`)."""
+) -> tuple[Key, list[int]]:
+    """The row the `usage` item `body` adds to and its counts (`COUNTS`) for `add` (module docstring).
+    `session`: the session's ID, organization, owner, reported access kind and model; `person` the attributed person
+    (None: the session's owner); `orgs` for a session of an admin's private organization its organization and those of
+    the rule alone (`shared.admin_orgs` with `devices` false; `RECORD_SERVED`; None: every other session, `RECORD`)."""
     session_id, org, owner, session_access, session_model = session
     found = None
     if body.subscription_id is not None:
@@ -149,20 +153,16 @@ def record(
             row = connection.execute(RECORD_SERVED, names).fetchone()
         found = None if row is None else (bool(row[0]), bool(row[1]), bool(row[2]))
     access = access_of(found, body.access_origin, session_access, body.cost_basis)
-    delta = body.delta
-    connection.execute(
-        UPSERT,
-        (
-            slot,
-            session_id,
-            org,
-            person or owner,
-            access,
-            # the base handler kept the same model in `usage_model_counter` (1-200 characters), or none
-            body.model or session_model or "",
-            *(getattr(delta, name) for name in COUNTS),
-        ),
-    )
+    # the base handler keeps the same model in `usage_model_counter` (1-200 characters), or none
+    model = body.model or session_model or ""
+    key = (slot, session_id, org, str(person or owner), access, model)
+    return key, [getattr(body.delta, name) for name in COUNTS]
+
+
+def add(connection: Connection, rows: Mapping[Key, Sequence[int]]) -> None:
+    """Add the counts (`COUNTS`) to their rows, in the order of their keys (ADR-1191); no answer is read."""
+    for key, counts in sorted(rows.items()):
+        connection.execute(UPSERT, (*key, *counts))
 
 
 def _line(values: dict[int, int], count: int) -> list[int]:

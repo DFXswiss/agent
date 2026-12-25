@@ -4,12 +4,15 @@ the scope heads.
 A runner's meter sends one `runtime` item per holder of every running VM in one push every 5 s
 (`agent_runner.billing.meter`). Each item used to read its session, the device's class and the price of each resource,
 and to write each counter row and hour row, in statements of its own under the scope head of the workgroup: 15 per
-item. Now `prepare` reads the sessions, the device's row and the market prices for all of them, and what they consumed
-is written together at the end of the push (`ItemContext.together`, `agent_hub.consumption.outbox.write`).
+item. Now `prepare_sent` reads the sessions, the device's row and the market prices for all of them, and what they
+consumed is written together at the end of the push (`ItemContext.together`, `agent_hub.consumption.outbox.write`).
 
-- A session's organization, workgroup and task never change, so an ID read before the locks stays right; a session
-  `prepare` did not find is looked up again by its item. Whether the device serves the organization is still judged
-  when the item runs (`agent_hub.billing.outbox.served_session`), after the event phase.
+- The three reads go out in one pipeline behind the lock of the device's stream row
+  (`agent_hub.outbox.process._position`): they lock nothing, and the server runs each one with its own snapshot once
+  the lock before it is held, as when the hub sent them after the lock's answer.
+- A session's organization, workgroup and task never change, so an ID read before the scope heads' locks stays right; a
+  session `prepare_sent` did not find is looked up again by its item. Whether the device serves the organization is
+  still judged when the item runs (`agent_hub.billing.outbox.served_session`), after the event phase.
 - The market prices are append-only and never start in the past, so an entry added meanwhile starts after every
   interval that has ended.
 - `PushContext.quiet` names the items whose chain runs no statement of its own (`_quiet`): they need no savepoint.
@@ -17,7 +20,7 @@ is written together at the end of the push (`ItemContext.together`, `agent_hub.c
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import datetime
 from uuid import UUID
 
@@ -31,25 +34,40 @@ from agent_hub.outbox.bodies import RuntimeBody
 SESSIONS = "SELECT org_id, wg_id, task_id, id FROM hub.session WHERE id = ANY(%s::uuid[])"
 
 
-def prepare(push: PushContext, parsed: Mapping[int, object]) -> None:
-    """Read for the push's `runtime` items among the checked bodies `parsed` (by `origin_seq`) what the module docstring
-    names; nothing for a push without one. An interval with an impossible date is left to its item."""
-    bodies = {seq: body for seq, body in parsed.items() if isinstance(body, RuntimeBody)}
-    if not bodies:
-        return
-    push.device_row()
-    _read_sessions(push, {body.bearer_id for body in bodies.values() if body.bearer_kind == "session"})
+def runtime_bodies(parsed: Mapping[int, object]) -> dict[int, RuntimeBody]:
+    """The `runtime` items among the checked bodies `parsed` (by `origin_seq`)."""
+    return {seq: body for seq, body in parsed.items() if isinstance(body, RuntimeBody)}
+
+
+def prepare_sent(push: PushContext, bodies: Mapping[int, RuntimeBody]) -> Callable[[], None]:
+    """Send the reads for the push's `runtime` items `bodies` (`runtime_bodies`, at least one) the module docstring
+    names; the returned call takes their answers into the push. The items may be more than the push then runs (another
+    push of the device stored some meanwhile): what is read for them is used by nobody. An interval with an impossible
+    date is left to its item."""
+    device = push.device_row_sent()
+    sessions = _sessions_sent(push, {body.bearer_id for body in bodies.values() if body.bearer_kind == "session"})
     times = [moment for body in bodies.values() for moment in _interval(body)]
-    if times:
-        push.market = prices.market(push.connection, min(times), max(times))
-    if push.together:
-        push.quiet.update(seq for seq, body in bodies.items() if _quiet(push, body))
+    market = prices.market_sent(push.connection, min(times), max(times)) if times else None
+
+    def read() -> None:
+        device()
+        sessions()
+        if market is not None:
+            push.market = market()
+        if push.together:
+            push.quiet.update(seq for seq, body in bodies.items() if _quiet(push, body))
+
+    return read
 
 
-def _read_sessions(push: PushContext, wanted: set[str]) -> None:
-    if wanted:
-        for org, wg, task, session in push.connection.execute(SESSIONS, (sorted(wanted),)):
+def _sessions_sent(push: PushContext, wanted: set[str]) -> Callable[[], None]:
+    asked = push.connection.execute(SESSIONS, (sorted(wanted),)) if wanted else None
+
+    def read() -> None:
+        for org, wg, task, session in () if asked is None else asked.fetchall():
             push.sessions[str(session)] = (org, wg, task, session)
+
+    return read
 
 
 def _interval(body: RuntimeBody) -> tuple[datetime, ...]:
@@ -72,7 +90,7 @@ def _quiet(push: PushContext, body: RuntimeBody) -> bool:
 def session_ids(push: PushContext, session_id: str) -> tuple[UUID, UUID, UUID, UUID] | None:
     """`(org_id, wg_id, task_id, session_id)` of a session, None for an unknown one; read once per push."""
     if session_id not in push.sessions:
-        _read_sessions(push, {session_id})
+        _sessions_sent(push, {session_id})()
     return push.sessions.get(session_id)
 
 

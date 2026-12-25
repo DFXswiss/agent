@@ -12,6 +12,7 @@ Decisions taken where `03-api.md` sections 1, 3, 6.1 and 6.2, `04-crypto.md` sec
    member of its `owner_org` → `401 key_revoked`.
    Nobody writes the state `removed` yet; an org device removed by a
    `remove` entry is recognised from `org_member` (no projection of another area is changed).
+   The read runs on its own, without a `BEGIN` and a `COMMIT` around it (ADR-1191): nothing rests on that `COMMIT`, because the nonce is recorded after the signature check in a transaction of its own (`http/nonces.py`).
 2. **`device:any` vs `device`.**
    A resolver does not know the route, so the gate admits a pending device and the
    routes ask for the right with the dependencies `AnyDevice` (only `GET /v1/device/state`) and `ActiveDevice`

@@ -84,10 +84,12 @@ def balance(connection: Connection, org_id: UUID | str) -> int:
     return balances(connection, [org_id])[str(org_id)]
 
 
-def exhausted_orgs(connection: Connection, org_ids: Iterable[UUID | str], now: datetime) -> dict[str, bool]:
-    """`exhausted` of several orgs (module docstring)."""
+def exhausted_orgs(
+    connection: Connection, org_ids: Iterable[UUID | str], now: datetime, *, priced: bool | None = None
+) -> dict[str, bool]:
+    """`exhausted` of several orgs (module docstring); `priced` is `active` at `now` when the caller read it already."""
     wanted = list(org_ids)
-    if not active(connection, now):
+    if not (active(connection, now) if priced is None else priced):
         return {str(org): False for org in wanted}
     return {org: value <= 0 for org, value in balances(connection, wanted).items()}
 
