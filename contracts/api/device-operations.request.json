@@ -823,6 +823,45 @@
             }
           },
           "additionalProperties": false
+        },
+        "task_capture": {
+          "type": "object",
+          "description": "for task.capture (ADR-2778), exactly then: the task the hub captures when it accepts and no open task of the workgroup repairs the entry - its ID, the entry as keyed tags (one per epoch of the workgroup key the device holds, each epoch once; 04-crypto.md section 4.10) and its title and text as a task.meta sealed and signed by the device (task = task_id, session and ref empty)",
+          "properties": {
+            "task_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "entry": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "epoch": {
+                    "$ref": "../common.json#/$defs/epoch"
+                  },
+                  "tag": {
+                    "$ref": "../common.json#/$defs/b64u_32"
+                  }
+                },
+                "required": [
+                  "epoch",
+                  "tag"
+                ],
+                "additionalProperties": false
+              },
+              "minItems": 1,
+              "maxItems": 64
+            },
+            "meta_event": {
+              "$ref": "../events/objects.json#/$defs/event_device"
+            }
+          },
+          "required": [
+            "task_id",
+            "entry",
+            "meta_event"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [

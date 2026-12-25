@@ -2462,6 +2462,9 @@
           "$ref": "#/$defs/result_task_todo_drop"
         },
         {
+          "$ref": "#/$defs/result_task_capture"
+        },
+        {
           "$ref": "#/$defs/result_github_list_identities"
         },
         {
@@ -4165,6 +4168,65 @@
       "properties": {
         "task_id": {
           "$ref": "../common.json#/$defs/uuid"
+        }
+      },
+      "required": [
+        "task_id"
+      ],
+      "additionalProperties": false
+    },
+    "params_task_capture": {
+      "type": "object",
+      "description": "task.capture (ADR-2778): a session captures the task that repairs one ignored entry of the list of test results or of response times of a repository, in the workgroup of its own task and on behalf of that task's owner; at most one open task per entry and workgroup: while one is open, the answer names it",
+      "properties": {
+        "repo": {
+          "$ref": "#/$defs/repo",
+          "description": "the repository whose list holds the ignored entry"
+        },
+        "list": {
+          "type": "string",
+          "enum": [
+            "test-results",
+            "response-times"
+          ],
+          "description": "which of the two lists of the repository holds the entry"
+        },
+        "entry": {
+          "type": "string",
+          "description": "the entry's name exactly as in the first column of the list (the test run or the endpoint), 1-200 printable ASCII characters without a space at either end; the hub gets it only as keyed tags (04-crypto.md section 4.10)",
+          "pattern": "^[!-~]([ -~]{0,198}[!-~])?$"
+        },
+        "title": {
+          "type": "string",
+          "description": "the task's title: 1-120 characters, single line (no control characters, no line or paragraph separator); sealed in operation.params and in the task.meta of the captured task",
+          "pattern": "^[^\u0000-\u001f  ]{1,120}$"
+        },
+        "text": {
+          "type": "string",
+          "description": "what is to be repaired, with the evidence, 1-4000 characters (line breaks allowed); sealed in operation.params and, followed by a line that names the entry, in the task.meta of the captured task",
+          "minLength": 1,
+          "maxLength": 4000
+        }
+      },
+      "required": [
+        "repo",
+        "list",
+        "entry",
+        "title",
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "result_task_capture": {
+      "type": "object",
+      "description": "the task that repairs the entry: the captured one, or with existing the open one that already does (nothing was captured)",
+      "properties": {
+        "task_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "existing": {
+          "type": "boolean",
+          "const": true
         }
       },
       "required": [

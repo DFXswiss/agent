@@ -1018,6 +1018,10 @@
    "SESSIONS_MAX": "open",
    "RANK_CURSOR_MAX": "size"
   },
+  "src/agent_hub/tasks/requests.py": {
+   "MAX_OPEN_REPAIRS": "open",
+   "MAX_TAGS": "answer"
+  },
   "src/agent_hub/tasks/routes.py": {
    "EXCLUDED_MAX": "answer",
    "WG_MAX": "answer"
@@ -1647,6 +1651,7 @@
    "RETRY_AFTER_MAX_S": "time"
   },
   "src/agent_runner/operations/register.py": {
+   "MAX_TAGS": "answer",
    "TYPE_MAX": "size"
   },
   "src/agent_runner/operations/rules.py": {
@@ -3401,6 +3406,7 @@
    "/oneOf/0/properties/release_record/properties/findings/maximum": "answer",
    "/oneOf/0/properties/release_record/properties/number/maximum": "integer",
    "/oneOf/0/properties/task_todo/properties/after/maximum": "integer",
+   "/oneOf/0/properties/task_capture/properties/entry/maxItems": "answer",
    "/oneOf/0/properties/local_ci_record/oneOf/0/properties/number/maximum": "integer",
    "/oneOf/0/properties/local_ci_record/oneOf/0/properties/jobs/maxItems": "answer",
    "/oneOf/0/properties/local_ci_record/oneOf/0/properties/jobs/items/properties/exit_code/maximum": "integer",

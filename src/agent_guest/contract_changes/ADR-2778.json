@@ -1,0 +1,7 @@
+{
+  "summary": "The result of task.capture: the captured task, or the open one that already repairs the entry (ADR-2778).",
+  "parts": [
+    "contracts/ops/objects.json#/$defs/result",
+    "contracts/ops/objects.json#/$defs/result_task_capture"
+  ]
+}

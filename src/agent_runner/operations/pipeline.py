@@ -242,6 +242,8 @@ def _answered(op: Operation, decision: register.Decision) -> dict[str, Any]:
         kept[register.MILESTONE_ANSWER] = decision.milestone
     if decision.todo is not None:
         kept[register.TODO_ANSWER] = decision.todo  # a to-do type's answer, or the refusal of a `task.complete`
+    if decision.request_task_id is not None and op.type == register.TASK_CAPTURE:
+        kept[register.REQUEST_TASK] = decision.request_task_id  # ADR-2778: the executor returns it
     if decision.merge_request is not None and op.type == merge_release.TYPE:
         kept[merge_release.ANSWER] = decision.merge_request  # ADR-1905: the executor returns it
     if decision.mac_booking is not None and op.type in register.MAC_TYPES:

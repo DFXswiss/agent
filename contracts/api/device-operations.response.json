@@ -54,7 +54,7 @@
         },
         "request_task_id": {
           "$ref": "../common.json#/$defs/uuid",
-          "description": "person.request (ADR-351): the task the hub captured for the person"
+          "description": "person.request (ADR-351): the task the hub captured for the person; task.capture (ADR-2778): the task that repairs the entry, the captured one or the open one that already does (then it is not the task_id of the request)"
         },
         "child_elsewhere": {
           "type": "boolean",

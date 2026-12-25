@@ -781,6 +781,15 @@ Operation types and parameter examples:
 - `milestone.link_task` – add your own task to a milestone; unlinking, ticking items, editing and cancelling are acts
   of people:
   `{"type": "milestone.link_task", "params": {"milestone_id": "0193002d-0000-7000-8000-0000000000d1"}}`
+- `task.capture` – capture the task that repairs one ignored entry of a repository's list of test results (`list`
+  `test-results`) or response times (`response-times`), in your own workgroup and for your task's owner; `entry` is
+  the entry's name exactly as in the first column of the list, `title` and `text` say what is to be repaired and name
+  the evidence.
+  An entry has at most one open task: while one is open, the result names it with `existing` true and nothing is
+  captured; once it is closed, a new one is possible.
+  Your own task never waits for it, and at most 50 tasks your task captured this way are open at once
+  (`limit_exceeded` beyond):
+  `{"type": "task.capture", "params": {"repo": "example-org/example-repo", "list": "test-results", "entry": "hub/tasks", "title": "Repair the test run hub/tasks", "text": "The run is red on develop as well: two tests of the queue fail."}}`
 <!-- switch: task_todos -->
 - `task.todo_list` – the to-do list of your own task, 50 by position (`after` the `next_after` of the page before),
   with each to-do's state and the count of open ones; an open to-do keeps your task from being finished

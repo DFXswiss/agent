@@ -1056,6 +1056,8 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     "task.todo_add": ("text", "todo open_todos", "", None),
     "task.todo_done": ("todo_id repo number head_sha", "todo open_todos", "", None),
     "task.todo_drop": ("todo_id", "todo open_todos", "", None),
+    # ADR-2778: the hub captures the task, or names the entry's open one, when it accepts the registration
+    "task.capture": ("repo list entry title text", "task_id existing", "", None),
 }
 SPEC_REPO = "^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$"
 # 03-api.md section 9: (type, field, longest valid value length).
@@ -1073,6 +1075,9 @@ SPEC_TEXT_LIMITS = [
     ("human.approval", "question", 4000),
     ("person.request", "text", 4000),
     ("person.request", "title", 120),
+    ("task.capture", "text", 4000),
+    ("task.capture", "title", 120),
+    ("task.capture", "entry", 200),
     ("mail.find", "from", 200),
     ("mail.find", "subject", 200),
     ("mac.request", "purpose", 500),

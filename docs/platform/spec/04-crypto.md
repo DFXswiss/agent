@@ -458,7 +458,7 @@ Event kinds, scopes and allowed authors (hub and readers enforce; bodies in `03-
 - Kind: `task.meta`
   - Scope: wg
   - Author: user or device
-  - Right required at `lh` and at receipt: user: wg write; device: assigned to wg (only as result of `task.set_title`, or of `person.request` for the task it captures, ADR-351); at the hub also: `task` names a task of the event's workgroup, for a task created in the same request the workgroup it is created in, while no stored event of another workgroup names that task ID (`header_invalid`)
+  - Right required at `lh` and at receipt: user: wg write; device: assigned to wg (only as result of `task.set_title`, or of `person.request` or `task.capture` for the task it captures, ADR-351, ADR-2778); at the hub also: `task` names a task of the event's workgroup, for a task created in the same request the workgroup it is created in, while no stored event of another workgroup names that task ID (`header_invalid`)
 - Kind: `task.fields` (`task` set, `session` and `ref` empty; the custom field values and labels of a task, ADR-455 §2)
   - Scope: wg
   - Author: user
@@ -965,6 +965,10 @@ Only a type without dedupe fields gets a slot from the key, `fields =
 {"idempotency_key":key,"task":task_id}`.
 The hub stores `(wg, epoch, tag)`; tags of different epochs never
 match (documented limitation: a rotation inside a window re-allows one duplicate).
+
+The ignored entry of a `task.capture` (ADR-2778) is a tag of the same construction with `type` `task.capture` and `fields = {"repo":repo,"list":list,"entry":entry}`, the repository in lower case.
+It is keyed because the hub needs equality only, and names of repositories and tests are few enough to be guessed from a plain hash.
+The device names one tag per epoch it holds, so a rotation opens no second task; the hub stores `(wg, epoch, tag)` with the task.
 
 ### 4.11 Context checkpoint and pull-request tag **(new, KOR-33)**
 
@@ -2309,7 +2313,7 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   - Purpose: the hub's choice of the subscription, its log, the explanation on the session
 - Data: Main agents (ADR-095): the task's number in its organization (`task.number`), a child session's place below its main agent (`agent_path`), the ID of the newest `task.agent_name` event, and in audit rows the agent as actor and the person it acted for (`on_behalf_of`, a user ID) – counters and IDs; the name itself is sealed like the title
   - Purpose: handles, responsibility view, audit actor
-- Data: Operation type, state, decision, error code, dedupe tag, timestamps, actor; the GitHub identity (record ID) an operation acted with and the human who triggered it (ADR-078)
+- Data: Operation type, state, decision, error code, dedupe tag, the tag of an ignored entry with its repair task (ADR-2778), timestamps, actor; the GitHub identity (record ID) an operation acted with and the human who triggered it (ADR-078)
   - Purpose: duplicate protection, audit, limits, traceability
 - Data: The routing metadata of handed-over operations (ADR-538 §4b): the routes and the record of the transfer relay (no item, seal or size), and the URL of each central executor's archive channel, an operator's address the executor reports (`hub.central_channel`)
   - Purpose: naming the executor and its channel to the session's device

@@ -31,6 +31,10 @@ steps 4-5; 04-crypto.md sections 4.10 and 5.12; ADR-012).
 - `person_request` (ADR-351): for a `person.request` that passed the local checks, the task the hub captures for the
   person when it accepts (`person_request`): a new task ID, the person, the urgency and the task's `task.meta`
   sealed by this device. The hub's answer names the task (`request_task_id`, `Decision.request_task_id`);
+- `task_capture` (ADR-2778): for a `task.capture` that passed the local checks, the task the hub captures when no open
+  task repairs the ignored entry yet (`task_capture`): a new task ID, the task's `task.meta` sealed by this device and
+  the entry as its tags (`entry_tag`), one per epoch of the workgroup key this device holds, so the hub finds the task
+  of an entry also after a rotation. The hub's answer names the task as above, another ID when one was open already;
 - `label_ci` (ADR-983): for a type that sets labels (`github.label_ci.LABEL_TYPES`) that passed the local checks, the
   facts its pre-check read - whether the labels it leaves contain `ci`, whether the target carries `ci` now and
   whether a defect-free Review 1 names the pull request's current head -, and for a `web.request` whether it would put
@@ -143,8 +147,10 @@ from agent_runner import vm_size
 from agent_runner.credentials import acting, identities
 from agent_runner.credentials.cache import RecordRefused
 from agent_runner.crypto import context as crypto_context
+from agent_runner.crypto.dedupe import dedupe_tag
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
+from agent_runner.crypto.kdf import dedupe_key
 from agent_runner.github import dispatch_facts as dispatch_pull
 from agent_runner.github import identity, label_ci, merge_release, pull_page, ready_target, review_once
 from agent_runner.model.orders import ChildModel, Order, parse_model
@@ -161,7 +167,7 @@ from agent_runner.operations import (
 from agent_runner.operations.dedupe import WINDOWS, dedupe_slot
 from agent_runner.operations.extensions import CheckFailed, known_code
 from agent_runner.operations.records import Operation
-from agent_runner.orgs.keys import load_scope_key
+from agent_runner.orgs.keys import held_slots, load_scope_key
 from agent_runner.profiles.model import Profile
 from agent_runner.profiles.model import parse as parse_profile
 from agent_runner.sync.backoff import Backoff
@@ -185,6 +191,10 @@ ORIGINAL_STATES = frozenset(
 )
 REFUSED = "refused"
 PERSON_REQUEST = "person.request"
+TASK_CAPTURE = "task.capture"
+REQUEST_TASK = "request_task_id"
+"""The key of the task the hub answered in the registration answer and, for a `task.capture`, in the operation's
+`checked`."""
 MAC_REQUEST = "mac.request"
 MAC_TYPES = frozenset({MAC_REQUEST, "mac.release"})
 MAC_BOOKING = "mac_booking"
@@ -224,7 +234,8 @@ class Decision:
     status: int | None = None
     """HTTP status of a `refused` request."""
     request_task_id: str | None = None
-    """`person.request` (ADR-351): the task the hub captured for the person."""
+    """`person.request` (ADR-351): the task the hub captured for the person; `task.capture` (ADR-2778): the task that
+    repairs the entry, the one this registration named or one that was open already."""
     child_access: Order | None = None
     """The access order of the child of a `subagent.request` (ADR-818 section 5); None also when the hub made no
     decision (`child_access_named` tells the two apart)."""
@@ -487,6 +498,8 @@ async def build(
         body.update(reviews if review_facts else {})
         if op.type == PERSON_REQUEST:
             body["person_request"] = await person_request(conn, sealer, op, at=at, params=params)
+        if op.type == TASK_CAPTURE:
+            body["task_capture"] = await task_capture(conn, sealer, op, at=at, params=params, storage_key=storage_key)
         body.update(mac_field(op.type, params) if mac_facts else {})
         body.update(
             milestone_fields(op.type, params, workgroup_key=key, epoch=epoch)
@@ -591,9 +604,20 @@ def described(params: Mapping[str, Any]) -> str:
 async def person_request(
     conn: AsyncConnection[Any], sealer: Sealer, op: Operation, *, at: str, params: Mapping[str, Any]
 ) -> dict[str, Any]:
-    """The `person_request` of a checked `person.request` (ADR-351): a new task ID, the person, the urgency and the
-    task's `task.meta` `{title, description}` sealed and signed by this device (the description with the request's
-    reason, `described`), written once with the registration so that every retry names the same task."""
+    """The `person_request` of a checked `person.request` (ADR-351): a new task (`new_task`; the description with the
+    request's reason, `described`), the person and the urgency."""
+    found = await new_task(conn, sealer, op, at=at, title=params["title"], description=described(params))
+    found["assignee_id"] = params["person"]
+    if "urgency" in params:
+        found["urgency"] = params["urgency"]
+    return found
+
+
+async def new_task(
+    conn: AsyncConnection[Any], sealer: Sealer, op: Operation, *, at: str, title: object, description: str
+) -> dict[str, Any]:
+    """The task a registration asks the hub to capture: a new task ID and the task's `task.meta` `{title, description}`
+    sealed and signed by this device, written once with the registration so that every retry names the same task."""
     task_id = uuid7()
     draft = event_draft(
         id=uuid7(),
@@ -604,14 +628,41 @@ async def person_request(
         task=task_id,
         kind="task.meta",
         ts=at,
-        body={"title": params["title"], "description": described(params)},
+        body={"title": title, "description": description},
     )
     meta = await sealer.seal(conn, draft)
     if meta is None:
         raise NoKey(op.wg_id)
-    found: dict[str, Any] = {"task_id": task_id, "assignee_id": params["person"], "meta_event": meta}
-    if "urgency" in params:
-        found["urgency"] = params["urgency"]
+    return {"task_id": task_id, "meta_event": meta}
+
+
+ENTRY_LINE = "\n\nIgnored entry: `{entry}` in the {list} list of {repo}."
+"""The end of the description of a task that repairs an ignored entry: whoever works on it reads what it is about."""
+MAX_TAGS = 64
+"""The most tags of one entry a registration names (`api/device-operations.request.json`), the newest epochs."""
+
+
+def entry_tag(workgroup_key: bytes, params: Mapping[str, Any]) -> str:
+    """The tag of an ignored entry under one workgroup key: the dedupe tag of `task.capture` over the entry alone
+    (04-crypto.md section 4.10), the repository in lower case. The hub compares it and reads nothing."""
+    fields = {"repo": str(params["repo"]).lower(), "list": params["list"], "entry": params["entry"]}
+    return dedupe_tag(dedupe_key(workgroup_key), TASK_CAPTURE, fields)
+
+
+async def task_capture(
+    conn: AsyncConnection[Any], sealer: Sealer, op: Operation, *, at: str, params: Mapping[str, Any], storage_key: bytes
+) -> dict[str, Any]:
+    """The `task_capture` of a checked `task.capture` (module docstring, ADR-2778): a new task (`new_task`; the
+    description ends with the entry, `ENTRY_LINE`) and the entry's tags, the newest epoch first."""
+    described_entry = str(params["text"]) + ENTRY_LINE.format_map(params)
+    found = await new_task(conn, sealer, op, at=at, title=params["title"], description=described_entry)
+    held = await held_slots(conn)
+    epochs = sorted((epoch for scope, scope_id, epoch in held if (scope, scope_id) == ("wg", op.wg_id)), reverse=True)
+    found["entry"] = []
+    for epoch in epochs[:MAX_TAGS]:
+        key = await load_scope_key(conn, storage_key, "wg", op.wg_id, epoch)
+        assert key is not None  # the device holds this slot
+        found["entry"].append({"epoch": epoch, "tag": entry_tag(key, params)})
     return found
 
 
@@ -735,7 +786,7 @@ DECISION_FIELDS = frozenset(
         "child_profile",
         "child_access",
         "child_model",
-        "request_task_id",
+        REQUEST_TASK,
         "child_elsewhere",
         "child_vm_cpus",
         "milestone",
@@ -820,7 +871,7 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
             raise ValueError("decision")
         child = data.get("child_session_id")
         named = "child_profile" in data
-        captured = data.get("request_task_id")
+        captured = data.get(REQUEST_TASK)
         ordered = data.get("child_access")
         elsewhere = data.get("child_elsewhere")
         if elsewhere is not None and (elsewhere is not True or child is None):

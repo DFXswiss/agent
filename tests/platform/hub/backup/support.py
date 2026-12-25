@@ -945,6 +945,12 @@ class Estate:
                 " VALUES (%s, 1, 'tag-1', %s, %s)",
                 (wg, operation, now + timedelta(days=1)),
             ),
+            # the task that repairs an ignored entry of a repository's lists (ADR-2778)
+            (
+                "INSERT INTO hub.repair_task (wg_id, epoch, tag, task_id, asking_task_id, taken_at)"
+                " VALUES (%s, 1, 'tag-1', %s, %s, %s)",
+                (wg, self.task, self.task, now),
+            ),
             # the review comment the operation posts, claimed for its pull request and head (ADR-1145)
             (
                 "INSERT INTO hub.review_claim (operation_id, wg_id, epoch, tag, head, run, defects, created_at)"

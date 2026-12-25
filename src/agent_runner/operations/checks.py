@@ -391,6 +391,7 @@ _TIME_RE = re.compile(
 )
 _MAILBOX_RE = re.compile(r"[A-Za-z0-9._-]{1,64}")
 _MAIL_TEXT_RE = re.compile(r"[ !#-\[\]-~]{1,200}")
+_ENTRY_RE = re.compile(r"[!-~]([ -~]{0,198}[!-~])?")
 _MAIL_ID_RE = re.compile(r"(inbox|spam):[1-9][0-9]{0,9}")
 # ADR-904 stage S2a (`contracts/ops/objects.json` `mail_address`, `mail_subject`, `mail_flag`)
 # an address of at most 254 characters (the contract's `maxLength`, RFC 5321); a subject without a character that ends
@@ -999,6 +1000,17 @@ TYPES: Mapping[str, TypeRules] = {
         {"todo_id": UUID, "repo": REPO, "number": _number, "head_sha": SHA}, ("todo_id", "repo", "number", "head_sha")
     ),
     "task.todo_drop": TypeRules({"todo_id": UUID}, ("todo_id",)),
+    # ADR-2778: the task that repairs an ignored entry of a repository's lists, captured by the hub
+    "task.capture": TypeRules(
+        {
+            "repo": REPO,
+            "list": _one_of("test-results", "response-times"),
+            "entry": _matches(_ENTRY_RE),
+            "title": rules.title_valid,
+            "text": QUESTION,
+        },
+        ("repo", "list", "entry", "title", "text"),
+    ),
 }
 """Parameter rules per type (`contracts/ops/<type>.params.json`; a test compares the key sets with the contracts)."""
 

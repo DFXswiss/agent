@@ -20,6 +20,10 @@ and the executor fails one a hub accepted anyway.
 (`register.person_request`), the result is `{task_id}` of that task. The session reads the answers on its whiteboard
 (`get_whiteboard` level task) and is pinged for each one and for the close.
 
+`task.capture` (ADR-2778): the hub answered the task that repairs the entry when it accepted the registration
+(`register.task_capture`); the result is `{task_id}`, with `existing: true` when that task was open already, which the
+pipeline answers as `duplicate`. A subagent may ask as well: the task asks nobody.
+
 `milestone.list`, `milestone.show`, `milestone.link_pr`, `milestone.link_task` (ADR-1049 section 8): the hub did the
 work when it accepted the registration (`register.milestone_fields` wrote its clear fields); the pipeline keeps the
 hub's answer in `checked`, and the result is that answer, or the operation fails with its error and reason.
@@ -37,7 +41,7 @@ from typing import Any
 
 from agent_runner.crypto.ids import uuid7
 from agent_runner.operations.extensions import OperationContext, OperationFailed
-from agent_runner.operations.register import MILESTONE_ANSWER, TODO_ANSWER
+from agent_runner.operations.register import MILESTONE_ANSWER, REQUEST_TASK, TODO_ANSWER
 from agent_runner.sync.outbox import event_draft
 
 
@@ -91,6 +95,16 @@ async def request_person(ctx: OperationContext) -> dict[str, Any]:
     if not isinstance(task_id, str):
         raise OperationFailed("params_invalid", message="The request names no task.")
     return {"task_id": task_id}
+
+
+async def captured_task(ctx: OperationContext) -> dict[str, Any]:
+    """`task.capture` (ADR-2778): the task the hub answered for the entry, with `existing` when it is not the one this
+    device wrote into the registration: a task for the entry was open already."""
+    found = (ctx.operation.checked or {}).get(REQUEST_TASK)
+    if not isinstance(found, str):
+        raise OperationFailed("upstream_error", message="The hub named no task for this entry.")
+    own = ((ctx.operation.registration or {}).get("task_capture") or {}).get("task_id")
+    return {"task_id": found} if found == own else {"task_id": found, "existing": True}
 
 
 MILESTONE_MESSAGES = {
@@ -170,4 +184,5 @@ EXECUTORS: dict[str, Callable[..., Any]] = {
     "task.todo_add": todo_answer,
     "task.todo_done": todo_answer,
     "task.todo_drop": drop_todo,
+    "task.capture": captured_task,
 }

@@ -227,6 +227,7 @@ TOOL_EQUIVALENT: dict[str, list[str]] = {
     "subagent.instruct": ["task", "prompt", "--task", "t", "--text", "x"],
     "subagent.request": ["task", "create", "--wg", "w", "--text", "x"],
     "subagent.stop": ["session", "stop", "--session", "s"],
+    "task.capture": ["task", "capture", "--wg", "w", "--title", "t"],
     "task.complete": ["task", "close", "--task", "t"],
     "task.mode": ["task", "mode", "on", "--task", "t", "--mode", "auto_merge"],
     "task.set_title": ["task", "edit", "--task", "t", "--title", "x"],

@@ -187,7 +187,7 @@ KIND_RULES: tuple[KindRule, ...] = (
         (DEVICE,),
         DEVICE_ASSIGNED_WG,
         _WG_TASK,
-        "only as result of the operation task.set_title or person.request",
+        "only as result of the operation task.set_title, person.request or task.capture",
     ),
     # the custom field values and labels of a task (ADR-455 section 2), written by people with the right of the title
     KindRule("task.fields", "wg", (USER,), WG_WRITE, _WG_TASK),
