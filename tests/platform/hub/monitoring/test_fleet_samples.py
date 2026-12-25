@@ -256,6 +256,7 @@ def test_the_answer_is_the_same_bytes_as_the_hub_writes_it(watch: Watch, monkeyp
     assert fast.status_code == 200
     by_database = list(computed)
     monkeypatch.setattr(fleet, "fragment_sql", lambda sample: "NULL::text")
+    routes._FLEET.clear()  # nothing changed in the database: without this the kept answer would serve the next read
     computed.clear()
     slow = reader.browser.get("/v1/platform/fleet")
     assert slow.status_code == 200
