@@ -727,7 +727,8 @@ def test_the_served_subscriptions_are_found_by_probes(ai: Value) -> None:
         (rare, other, top - H, 1_900),
         (rare, ai.org, start + H, 1),
     ):
-        ai.costs.execute(USAGE_ROWS, org, slot, count, record)
+        with seeding(ai.costs.hub.pool) as connection:  # the test's own bulk rows, off the hub's timed pool
+            connection.execute(USAGE_ROWS, (org, slot, count, record))
     with ai.costs.hub.pool.connection() as connection:
         connection.autocommit = True
         connection.execute("VACUUM ANALYZE hub.subscription_usage")
