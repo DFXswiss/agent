@@ -326,7 +326,8 @@ def test_a_connection_that_breaks_is_counted_and_replaced(
     fleet: Fleet, lane: HubPool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     connected(fleet)
-    read, broken = state.active_state, []
+    read = state.active_state
+    broken: list[int] = []
 
     def breaks(connection: psycopg.Connection[Any], *args: Any, **kwargs: Any) -> Any:
         if not broken:

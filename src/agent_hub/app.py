@@ -235,6 +235,16 @@ def _context_started(app: FastAPI, context: HubContext) -> None:
     runplace_store.started()
 
 
+async def _pools(given: Pool | None, config: HubConfig) -> tuple[Pool, HubPool | None]:
+    """The pool the hub works with, and the same pool once more when the hub opened it itself and closes it at its
+    stop: None for a pool of the caller."""
+    if given is not None:
+        return given, None
+    # the device calls and every other borrower each get their own connections (`agent_hub.db.pool.HubPool`)
+    own_pool = await asyncio.to_thread(open_served_pool, config.database, timeout=POOL_OPEN_TIMEOUT_SECONDS)
+    return own_pool, own_pool
+
+
 async def _first_requests_prepared(own_pool: HubPool | None, config: HubConfig, clock: Clock) -> None:
     """What every process does once and the first requests after its start did before (V1 of
     docs/platform/hub-call-inventory/V1.md, ADR-1191), before the hub listens: the asynchronous library loads its
@@ -271,14 +281,7 @@ def create_app(
 
     @asynccontextmanager
     async def serving(app: FastAPI) -> AsyncIterator[None]:
-        own_pool: HubPool | None = None
-        active: Pool
-        if pool is None:
-            # the device calls and every other borrower each get their own connections (`agent_hub.db.pool.HubPool`)
-            own_pool = await asyncio.to_thread(open_served_pool, config.database, timeout=POOL_OPEN_TIMEOUT_SECONDS)
-            active = own_pool
-        else:
-            active = pool
+        active, own_pool = await _pools(pool, config)
         read_log = ReadLog(active, window=read_log_window, clock=clock)
         context = HubContext(
             config=config,
