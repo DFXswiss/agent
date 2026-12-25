@@ -443,7 +443,8 @@ HEAD = ",".join(results.HEADER)
         (f"run,result\n{ONE},pass\n", "the first line is not"),
         (f"{HEAD}\n{ONE},{FRESH},{RUN}\n{ONE},{FRESH},{RUN}\n", "a row twice"),
         (f"{HEAD}\n{ONE},{FRESH},{RUN},more\n", "line 2: 6 columns instead of 5"),
-        (f"{HEAD}\n{ONE},{FRESH},{RUN}\n\n", "line 3: a blank line"),
+        (f"{HEAD}\n{ONE},{FRESH},{RUN}\n\n", "the blank lines"),
+        (f"{HEAD}\n{ONE},{FRESH},{RUN}\n\n\n{GROUP},{FRESH},{RUN}\n", "the blank lines"),
         (f"{HEAD}\r\n{ONE},{FRESH},{RUN}\r\n", "the line ends"),
     ],
 )
@@ -462,6 +463,20 @@ def test_a_result_file_out_of_its_form_is_not_judged(
     assert verdict["message"].startswith("Not judged: ")
     assert text in verdict["message"]
     assert len(verdict["message"]) <= 140
+
+
+@pytest.mark.parametrize(("run", "code"), [(f"{FRESH},{RUN}", 0), (NEVER_RAN, 1)])
+def test_a_file_with_a_blank_line_between_its_rows_is_judged_as_one_without(
+    repository: Repository, capsys: pytest.CaptureFixture[str], run: str, code: int
+) -> None:
+    repository.rows[ONE] = run
+    assert repository.check() == code
+    dense = capsys.readouterr().out
+    head, *rows = (repository.root / RESULTS).read_text(encoding="utf-8").splitlines(keepends=True)
+    assert len(rows) == len(ROWS)
+    repository.write(RESULTS, head + "\n".join(rows))
+    assert check.main([], repository.root, NOW) == code
+    assert capsys.readouterr().out == dense
 
 
 def test_a_file_the_system_refuses_is_not_judged(repository: Repository, capsys: pytest.CaptureFixture[str]) -> None:
@@ -983,7 +998,7 @@ def test_the_committed_file_has_one_row_per_run(committed: Any) -> None:
     text = results.RESULTS.read_text(encoding="utf-8")
     rows = results.table(text)
     assert sorted(rows) == sorted(run.name for run in committed.runs)
-    assert results.text_of(rows) == text
+    assert results.text_of(rows) == text, "one blank line between two rows, none elsewhere"
 
 
 def test_every_test_file_belongs_to_a_run_of_its_kind_or_is_light(committed: Any) -> None:

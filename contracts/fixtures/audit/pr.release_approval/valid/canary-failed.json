@@ -1,0 +1,7 @@
+{
+  "event": "canary_failed",
+  "pull": 1830,
+  "state": "ordered",
+  "reason": "no_commit",
+  "count": 1
+}

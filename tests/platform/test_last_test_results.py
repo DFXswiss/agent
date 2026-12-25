@@ -7,6 +7,7 @@ import fcntl
 import importlib.util
 import json
 import os
+import subprocess
 import sys
 import threading
 from datetime import UTC, datetime
@@ -465,11 +466,50 @@ def test_a_file_with_a_line_out_of_its_form_stays_as_it_is(root: Path, capsys: p
     table, listed = root / "results.csv", root / "list.txt"
     listed.write_text("hub/test_a.py::test_c\n", encoding="utf-8")
     text = results.text_of({OLD: EMPTY})
-    for line, why in (("\n", "a blank line"), ("a,b\n", "2 columns instead of 5")):
-        table.write_text(text + line, encoding="utf-8")
+    for blank, number in (("", 3), ("\n", 4)):
+        table.write_text(f"{text}{blank}a,b\n", encoding="utf-8")
         assert results.main(["--file", str(table), str(listed)], root) == 1
-        assert capsys.readouterr().err == f"{table}: line 3: {why}\n"
-        assert table.read_text(encoding="utf-8") == text + line
+        assert capsys.readouterr().err == f"{table}: line {number}: 2 columns instead of 5\n"
+        assert table.read_text(encoding="utf-8") == f"{text}{blank}a,b\n"
+
+
+THREE = {name: Run(AT, "1.000", "4", "pass") for name in ("a", "b", "c")}
+
+
+@pytest.mark.parametrize("blank", [False, True])
+def test_a_file_with_and_without_blank_lines_holds_the_same_rows_and_keeps_its_form(root: Path, blank: bool) -> None:
+    file, run, never = root / "results.csv", Run(LATER, "2.000", "4", "pass"), dict.fromkeys(sorted(RUNS), EMPTY)
+    lines = [f"{name},0,0,,\n" for name in never]
+    text = f"{','.join(results.HEADER)}\n" + ("\n" if blank else "").join(lines)
+    assert results.text_of(never, blank) == text
+    assert results.table(text) == never
+    file.write_text(text, encoding="utf-8")
+    results.enter(file, {OLD: run}, results.heavy_tests.load(root), NOW)
+    row = f"{OLD},{LATER},2.000,4,pass\n"
+    assert file.read_text(encoding="utf-8") == text.replace(f"{OLD},0,0,,\n", row)
+
+
+@pytest.mark.parametrize("rows", [None, {}, {OLD: EMPTY}])
+def test_a_file_that_shows_no_form_gets_the_blank_lines(root: Path, rows: dict[str, Any] | None) -> None:
+    file = root / "results.csv"
+    if rows is not None:
+        file.write_text(results.text_of(rows), encoding="utf-8")
+    results.enter(file, {}, results.heavy_tests.load(root), NOW)
+    assert file.read_text(encoding="utf-8") == results.text_of(dict.fromkeys(RUNS, EMPTY))
+
+
+@pytest.mark.parametrize("blank", [False, True])
+def test_two_changes_of_neighbouring_rows_merge_without_a_conflict(tmp_path: Path, blank: bool) -> None:
+    """Git joins changes of adjacent lines to one conflict; the blank line between two rows keeps them apart."""
+    new = Run(LATER, "2.000", "4", "fail")
+    sides = {"ours": THREE | {"a": new}, "base": THREE, "theirs": THREE | {"b": new}}
+    for name, rows in sides.items():
+        (tmp_path / name).write_text(results.text_of(rows, blank), encoding="utf-8")
+    command = ["git", "merge-file", "-p", *sides]
+    done = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True, check=False)
+    assert done.returncode == int(not blank), done.stderr
+    if blank:
+        assert done.stdout == results.text_of(THREE | {"a": new, "b": new})
 
 
 @pytest.mark.parametrize(

@@ -1,7 +1,7 @@
 # An organization's subscriptions of the second agent program by ID
 
 ADR-1882 as amended on 2026-12-24: an organization may hold several `openai_subscription` records, and each is managed by its ID with the rights and forms of its first-program subscriptions.
-The feature switch `org_program_subscriptions` (`dev` and `local` on, `stg` and `prd` off) guards one act alone, the creation of a further record.
+The feature switch `org_program_subscriptions` guards one act alone, the creation of a further record.
 
 - `GET`, `PUT` and `DELETE /v1/subscriptions/{id}` and `GET /v1/subscriptions/{id}/limits` take an organization's `openai_subscription` record, the primary one included, for every active admin of it; a person's own one stays behind `/v1/me/credentials`.
   A `PUT` that creates a further one is `400 request_invalid` at `/record/header/kind` while the switch is off, and at `/org_id` without an organization; it takes no `use`.

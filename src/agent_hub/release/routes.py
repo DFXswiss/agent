@@ -1,6 +1,8 @@
 """Routes of the release approvals of DFXswiss/agent (ADR-1821; feature `merge_requests`):
 
-- `GET /v1/workgroups/{wg}/release-approvals?repo=&number=` (`wg:read`): `approvals.list_requests`.
+- `GET /v1/workgroups/{wg}/release-approvals?repo=&number=` (`wg:read`): `approvals.list_requests` and `canary`,
+  whether a canary task of the caller would have a model access (`canary.access`, section 13), so the page can say so
+  before the approval, and which of the answered requests have their canary (`canary.created`).
 - `GET /v1/workgroups/{wg}/release-overview?repo=&number=` (`wg:read`): `overview.view`.
 - `POST /v1/workgroups/{wg}/release-approvals` (`wg:write`, never a session): `approvals.approve`. An approval needs
   the person's authenticator, so no agent - local or hosted - can give one (`agents.scope`).
@@ -22,7 +24,8 @@ from agent_hub.features import MERGE_REQUESTS
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.modes.choice import session_agent
-from agent_hub.release import approvals, exception, gate, overview
+from agent_hub.orgs import rights
+from agent_hub.release import approvals, canary, exception, gate, overview
 from agent_hub.release.models import ApprovalBody
 from agent_hub.stream.publish import hint
 from agent_hub.workgroups.routes import path_id
@@ -36,7 +39,13 @@ Number = Annotated[int, Query(ge=1, le=2_147_483_647)]
 
 def _list(context: HubContext, user: UUID, wg: UUID, repo: str, number: int) -> dict[str, Any]:
     with context.pool.connection() as connection:
-        return approvals.list_requests(connection, user, wg, repo=repo, number=number, now=context.clock())
+        found = approvals.list_requests(connection, user, wg, repo=repo, number=number, now=context.clock())
+        org = cast(UUID, rights.wg_org(connection, wg))  # before the click: could the caller's canary run at all
+        found["canary"] = {
+            "model_access": canary.access(connection, user, org, context.clock()),
+            "created": canary.created(connection, wg, [item["request_id"] for item in found["requests"]]),
+        }
+        return found
 
 
 @router.get(
