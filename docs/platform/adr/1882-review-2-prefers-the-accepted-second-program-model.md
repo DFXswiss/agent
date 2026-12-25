@@ -590,10 +590,11 @@ The owner decision of 2026-12-24 in point 1 of "Design", built before the switch
    - A part checks each signature, and that each record is the next version of one the organization holds, and stores it in `org_rotation_record` (migration `20261225014115_org_rotation_record`).
      The key and the stored records stay as they are.
    - The end writes the epoch, its wraps and every record in one transaction, the records by one statement from the table.
-     The upload must hold exactly the organization's records with their next versions, from the same author and under the signing key the author has now.
+     The upload must hold exactly the organization's records with their next versions, from the same person and under the signing key the caller has now.
      One missing, extra or stale record, or one of another rotation or another admin, is `409 version_conflict` and changes nothing.
      A record given twice is refused with its part; the same part again, after a lost answer, changes nothing.
-   - An author has one open upload per organization: the first part of a new rotation removes the former one.
+   - An upload belongs to the person (`user_id`), and the person's own agent counts as the person: a person has one open upload per organization, and the first part of a new rotation removes the former one, whoever of the two made it.
+     The records still carry the signature of the one that sealed them, so one finishes only what it signed itself.
      The job `subscriptions.prune_rotations` removes used uploads and those older than an hour, outside every request.
      It takes the lock of the organization that every step of a rotation holds and leaves out an organization whose lock is held (`SKIP LOCKED`), so the job and a request never wait for each other's rows in a circle.
    - One rotation holds at most 4 MiB of ciphertext over all of its parts (`orgowned.MAX_UPLOAD_BYTES`).
@@ -611,6 +612,7 @@ The owner decision of 2026-12-24 in point 1 of "Design", built before the switch
 The condition for the switch is point 2 of "Built: the records are managed by ID" above, and a second one: the list must check no signature in the request any more in the two cases that "The checks are made before the first request, not stored" below names.
 Until a change of its own does that, the switch stays off in staging and production.
 Test run tr-08a29fa158fa (2026-12-24, commit dac6882a) measured points 5 and 6 with 422 records, three times: the end of a rotation at most 20.1 ms, the list at most 56.1 ms, its first call right after a restart included ([M73](../hub-call-inventory/M73.md)).
+Test run tr-097b6594947e (2026-12-25, commit 05893774) measured them three times also at the largest size, 4 MiB of ciphertext: a part at most 33.2 ms, the end 43.7 ms with its longest statement at 32.9 ms, and the list at most 59.5 ms.
 
 ### Decisions of the orchestrator
 
@@ -624,7 +626,8 @@ The session that runs this task took these decisions under the owner's order; th
   Two cases still check in the request, as before: records beyond those 8,192, and the first read after an author's signing key changed.
   With both programs full that is up to 400 checks in one list, which took up to 125.7 ms.
   Taking them out needs an answer for a record whose check is not made yet, in the contract and in every client that shows a verdict, and a job that makes the check at once; a higher number of kept checks alone would not cover the changed key.
-  That is a change of its own and a condition for the switch `org_program_subscriptions` in staging and production ("Built: a limit per program").
+  With the checks kept, the list of 422 records took at most 41.9 ms and with `records=sealed` 59.5 ms (the slowest of test runs tr-08a29fa158fa and tr-097b6594947e), so the ordinary list keeps to 100 ms up to the limits in force.
+  The two cases are the follow-up "the list answers without a signature check in the request": a change of its own and a condition for the switch `org_program_subscriptions` in staging and production ("Built: a limit per program").
 - **An upload is bounded in bytes; its copy stays in the request that switches the key.**
   The choice of the orchestrator's developer for point 5 of "Built: a limit per program".
   Copying the records after the switch would leave the organization between two keys, with records its members cannot open; that all records switch at once is the rule of the rotation since [ADR-1892](1892-subscriptions-owned-by-an-organization.md).

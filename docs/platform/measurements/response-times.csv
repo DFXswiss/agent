@@ -809,11 +809,11 @@ GET /v1/orgs/{org}/costs/value/settings,0,0
 
 PUT /v1/orgs/{org}/costs/value/settings,0,0
 
-POST /v1/orgs/{org}/credentials/rotate,26.7,2026-12-25T01:07:22.521Z
+POST /v1/orgs/{org}/credentials/rotate,25.3,2026-12-25T02:13:40.306Z
 
-POST /v1/orgs/{org}/credentials/rotations/{id}/finish,4.7,2026-12-25T01:07:33.703Z
+POST /v1/orgs/{org}/credentials/rotations/{id}/finish,4.8,2026-12-25T02:13:51.118Z
 
-POST /v1/orgs/{org}/credentials/rotations/{id}/records,2.0,2026-12-25T01:07:28.689Z
+POST /v1/orgs/{org}/credentials/rotations/{id}/records,2.2,2026-12-25T02:13:46.270Z
 
 GET /v1/orgs/{org}/deploy-attention,2.3,2026-12-24T20:27:47.727Z
 

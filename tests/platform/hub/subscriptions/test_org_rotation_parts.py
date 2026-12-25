@@ -142,12 +142,34 @@ def test_an_upload_belongs_to_its_rotation_its_writer_and_the_writers_key(desk: 
     assert _upload(studio, rotation, theirs, by=other).status_code == 200
     assert _uploaded(studio) == 6
     # the hub's own role may not change an uploaded row
-    owner.execute(
-        "UPDATE hub.org_rotation_record SET author_key = %s WHERE author_id = %s", (bytes(32), scene.admin.id)
-    )
+    owner.execute("UPDATE hub.org_rotation_record SET author_key = %s WHERE user_id = %s", (bytes(32), scene.admin.id))
     _refused(_finish(studio, rotation, readers=readers), 409, "version_conflict")
     assert studio.org_epoch() == 1
     assert _finish(studio, rotation, by=other, readers=readers).json() == {"epoch": 2, "records": 3}
+
+
+def test_a_persons_agent_uploads_as_the_person(desk: Any) -> None:
+    """The person and the person's own agent share one open upload: a new rotation of either removes the former one of
+    both. Each finishes only the records signed with its own key; the audit row names the person and the agent."""
+    studio = _studio(desk)
+    scene, held = studio.scene, _held(studio)
+    agent = admin_agent(desk).actor
+    readers = [scene.device, scene.other_device, scene.admin, agent]
+    mine, theirs = str(uuid7()), str(uuid7())
+    sealed = [_again(studio, record_id) for record_id in held]
+    assert _upload(studio, mine, sealed).status_code == 200
+    signed = [_again(studio, record_id, by=agent) for record_id in held]
+    # under the same rotation the records of the other key are other bytes than it holds
+    _refused(_upload(studio, mine, signed, by=agent), 409, "version_conflict")
+    _refused(_finish(studio, mine, by=agent, readers=readers), 409, "version_conflict")
+    assert _upload(studio, theirs, signed, by=agent).status_code == 200
+    assert studio.rows("SELECT DISTINCT user_id::text, rotation_id::text FROM hub.org_rotation_record") == [
+        (scene.admin.id, theirs)
+    ]
+    _refused(_finish(studio, mine, readers=readers), 409, "version_conflict")  # the person's own upload is gone
+    _refused(_finish(studio, theirs, readers=readers), 409, "version_conflict")  # signed with the agent's key
+    assert studio.org_epoch() == 1
+    assert _finish(studio, theirs, by=agent, readers=readers).json() == {"epoch": 2, "records": 3}
 
 
 def test_a_part_is_judged_as_a_record_of_a_rotation(desk: Any) -> None:
@@ -223,7 +245,7 @@ def test_an_upload_holds_at_most_its_bytes(desk: Any, monkeypatch: pytest.Monkey
     rotation = str(uuid7())
     assert _upload(studio, rotation, sealed[:2]).status_code == 200
     refused = _upload(studio, rotation, sealed[2:])
-    assert refused.status_code == 413
+    assert refused.status_code == 400
     assert refused.json() == {"error": "size_exceeded", "detail": {"reason": "rotation_too_large"}}
     assert (_uploaded(studio), studio.org_epoch()) == (2, 1)
     monkeypatch.setattr(orgowned, "MAX_UPLOAD_BYTES", total)
@@ -283,8 +305,8 @@ def test_the_job_and_a_request_never_wait_for_each_others_rows(desk: Any, owner:
         (other, str(uuid7()), studio.org),
     )
     owner.execute(
-        f"INSERT INTO hub.org_rotation_record (org_id, author_id, rotation_id, credential_id, {columns}, created_at)"
-        f" SELECT %s, author_id, rotation_id, credential_id, {columns}, created_at FROM hub.org_rotation_record",
+        f"INSERT INTO hub.org_rotation_record (org_id, user_id, rotation_id, credential_id, {columns}, created_at)"
+        f" SELECT %s, user_id, rotation_id, credential_id, {columns}, created_at FROM hub.org_rotation_record",
         (other,),
     )
     age = orgowned.UPLOAD_KEPT + timedelta(seconds=1)

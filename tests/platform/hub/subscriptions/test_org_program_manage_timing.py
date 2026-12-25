@@ -131,7 +131,7 @@ class Routes:
 
 
 def _record(
-    studio: Studio, kind: str, record_id: str, version: int = 1, epoch: int = 1, size: int = 0
+    studio: Studio, kind: str, record_id: str, version: int = 1, epoch: int = 1, *, size: int = 0
 ) -> dict[str, Any]:
     """A record of the organization sealed by the admin under its key of `epoch`; with `size` its ciphertext holds
     exactly that many bytes (a padded body)."""
@@ -344,7 +344,7 @@ def _sealed_again(studio: Studio, epoch: int, sizes: list[int]) -> list[dict[str
     held = studio.rows("SELECT id::text, version, kind FROM hub.credential WHERE owner_id = %s", studio.org)
     assert len(held) == (len(sizes) or len(held))
     return [
-        _record(studio, kind, record_id, version + 1, epoch, size)
+        _record(studio, kind, record_id, version + 1, epoch, size=size)
         for (record_id, version, kind), size in zip(held, sizes or [0] * len(held), strict=True)
     ]
 

@@ -878,9 +878,11 @@ UPLOAD_KEPT = timedelta(hours=1)
 """How long an uploaded record waits for its `finish_rotation` before `prune_uploads` removes it."""
 PRUNE_ROWS = 500
 """The rows one statement of `prune_uploads` removes."""
-_UPLOADED = "org_id = %s AND author_id = %s AND rotation_id = %s"
+_UPLOADED = "org_id = %s AND user_id = %s AND rotation_id = %s"
+"""One upload: it belongs to the person, whoever signed it - the user or the user's own agent, which acts for its
+user. Whose signature its records carry is `author_key`."""
 _STORE_PART = (
-    "INSERT INTO hub.org_rotation_record (org_id, author_id, rotation_id, credential_id, kind, version, epoch,"
+    "INSERT INTO hub.org_rotation_record (org_id, user_id, rotation_id, credential_id, kind, version, epoch,"
     " header_text, ct, sig, author_key, created_at)"
     " SELECT %s, %s, %s, u.id, u.kind, u.version, %s, u.header_text, u.ct, u.sig, %b, %s"
     " FROM unnest(%b::uuid[], %b::integer[], %b::text[], %b::bytea[], %b::bytea[], %b::text[])"
@@ -920,9 +922,9 @@ def put_rotation_records(
     organization leave the request that switches the key). The gate and the checks of every record are those of
     `rotate_org`; a record the organization does not hold, of another kind or not the next version is `409
     version_conflict`, and so is one the rotation holds already with other bytes; the same bytes again change nothing.
-    A writer has one open upload per organization: a part of a new rotation removes the records of its former one. A
-    part with which the upload would hold more than `MAX_UPLOAD_BYTES` is `size_exceeded` with the reason
-    `rotation_too_large`, and nothing of it is stored. The number of records of the part."""
+    A person has one open upload per organization, the person's own agent included: a part of a new rotation removes the
+    records of the former one. A part with which the upload would hold more than `MAX_UPLOAD_BYTES` is `size_exceeded`
+    with the reason `rotation_too_large`, and nothing of it is stored. The number of records of the part."""
     _open_rotation(connection, org=org, user=user, epoch=epoch, session=session)
     sealed = _verified(record_list, org=org, author=author, epoch=epoch)
     ids, versions, headers, cts, sigs = _columns(sealed)
@@ -937,21 +939,21 @@ def put_rotation_records(
     if held != {record_id: (kind, version) for record_id, (kind, version, _parts) in sealed.items()}:
         raise HubError("version_conflict")
     connection.execute(
-        "DELETE FROM hub.org_rotation_record WHERE org_id = %s AND author_id = %s AND rotation_id <> %s",
-        (org, author.id, rotation),
+        "DELETE FROM hub.org_rotation_record WHERE org_id = %s AND user_id = %s AND rotation_id <> %s",
+        (org, user, rotation),
     )
     kinds = [kind for kind, _version, _parts in sealed.values()]
     stored = connection.execute(
         _STORE_PART,
-        (org, author.id, rotation, epoch, author.sig_public, now, ids, versions, headers, cts, sigs, kinds),
+        (org, user, rotation, epoch, author.sig_public, now, ids, versions, headers, cts, sigs, kinds),
     ).rowcount
     if stored < len(ids):
         same = connection.execute(
-            _SAME_PART, (ids, headers, cts, sigs, org, author.id, rotation, author.sig_public)
+            _SAME_PART, (ids, headers, cts, sigs, org, user, rotation, author.sig_public)
         ).fetchone()
         if same is None or int(same[0]) != len(ids):
             raise HubError("version_conflict")
-    total = connection.execute(_UPLOADED_BYTES, (org, author.id, rotation)).fetchone()
+    total = connection.execute(_UPLOADED_BYTES, (org, user, rotation)).fetchone()
     assert total is not None  # an aggregate always answers one row
     if int(total[0]) > MAX_UPLOAD_BYTES:
         raise HubError("size_exceeded", detail={"reason": "rotation_too_large"})
@@ -974,12 +976,13 @@ def finish_rotation(
     """Switch the organization to the next epoch of its credential key with the records the caller uploaded for
     `rotation` (`put_rotation_records`), all in this one transaction: `rotate_org` with its records read from the
     upload. The uploaded records must be exactly the organization's records, each with its next version, uploaded by the
-    same writer under the key it signs with now; one missing, extra or stale - also of another rotation, of another
-    admin, or removed since - is `409 version_conflict`, and nothing changes. The outcome and the number of
-    records; the job `subscriptions.prune_rotations` removes the used upload."""
+    same person and signed under the key the caller signs with now; one missing, extra or stale - also of another
+    rotation, of another admin, signed by the person's other identity (the user or the user's agent), or removed since -
+    is `409 version_conflict`, and nothing changes. The outcome and the number of records; the job
+    `subscriptions.prune_rotations` removes the used upload."""
     _open_rotation(connection, org=org, user=user, epoch=epoch, session=session)
     _check_wraps(connection, org, epoch, wraps, root_key)
-    upload = (org, author.id, rotation, epoch, author.sig_public)
+    upload = (org, user, rotation, epoch, author.sig_public)
     given = {
         row[0]: (str(row[1]), int(row[2]))
         for row in connection.execute(
@@ -1009,8 +1012,8 @@ def prune_uploads(connection: Connection, now: datetime) -> int:
     that is held (`SKIP LOCKED`; a later pass comes to it): the job and a request never each hold rows the other waits
     for. The weaker lock lets the writes of other tables that name the organization go on. The number removed."""
     return connection.execute(
-        "DELETE FROM hub.org_rotation_record WHERE (org_id, author_id, rotation_id, credential_id) IN"
-        " (SELECT r.org_id, r.author_id, r.rotation_id, r.credential_id FROM hub.org_rotation_record r"
+        "DELETE FROM hub.org_rotation_record WHERE (org_id, user_id, rotation_id, credential_id) IN"
+        " (SELECT r.org_id, r.user_id, r.rotation_id, r.credential_id FROM hub.org_rotation_record r"
         " JOIN hub.org o ON o.id = r.org_id"
         " WHERE r.created_at < %s OR EXISTS (SELECT 1 FROM hub.scope_epoch e WHERE e.scope = 'cred'"
         " AND e.scope_id = r.org_id AND e.epoch = r.epoch) LIMIT %s FOR NO KEY UPDATE OF o SKIP LOCKED)",

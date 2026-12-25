@@ -96,10 +96,10 @@ WARM_PAGE = 200
 _WARM = "SELECT id, owner_id FROM hub.credential WHERE kind = ANY(%s) AND id > %s ORDER BY id LIMIT %s"
 """The next page of the stored subscription records (`warm`), by the primary key."""
 _WARM_UPLOADED = (
-    "SELECT header_text, ct, sig, author_key, org_id, author_id, rotation_id, credential_id"
+    "SELECT header_text, ct, sig, author_key, org_id, user_id, rotation_id, credential_id"
     " FROM hub.org_rotation_record WHERE kind = ANY(%s)"
-    " AND (org_id, author_id, rotation_id, credential_id) > (%s, %s, %s, %s)"
-    " ORDER BY org_id, author_id, rotation_id, credential_id LIMIT %s"
+    " AND (org_id, user_id, rotation_id, credential_id) > (%s, %s, %s, %s)"
+    " ORDER BY org_id, user_id, rotation_id, credential_id LIMIT %s"
 )
 """The next page of the uploaded records of the open rotations (`warm`), which the switch of the key makes stored ones,
 by the primary key."""

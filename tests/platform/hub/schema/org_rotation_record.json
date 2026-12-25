@@ -1,7 +1,7 @@
 {
   "columns": [
     ["org_id", "uuid"],
-    ["author_id", "uuid"],
+    ["user_id", "uuid"],
     ["rotation_id", "uuid"],
     ["credential_id", "uuid"],
     ["kind", "text"],
@@ -13,7 +13,7 @@
     ["author_key", "bytea"],
     ["created_at", "timestamp with time zone"]
   ],
-  "primary_key": ["org_id", "author_id", "rotation_id", "credential_id"],
+  "primary_key": ["org_id", "user_id", "rotation_id", "credential_id"],
   "writer": ["SELECT", "INSERT", "DELETE"],
   "notes": {
     "columns": [
@@ -21,10 +21,10 @@
       "(ADR-1882, migration 20261225014115_org_rotation_record)"
     ],
     "primary_key": [
-      "one row per writer, rotation and record: a record given twice in a rotation is refused"
+      "one row per person, rotation and record: a record given twice in a rotation is refused"
     ],
     "writer": [
-      "never changed; removed by the job subscriptions.prune_rotations and by the writer's next rotation"
+      "never changed; removed by the job subscriptions.prune_rotations and by the person's next rotation"
     ]
   }
 }

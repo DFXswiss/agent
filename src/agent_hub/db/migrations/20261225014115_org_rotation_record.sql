@@ -5,8 +5,9 @@
 -- `finish_rotation` then switches the key and writes every record from here in one transaction; until then the records
 -- in `hub.credential` stay as they are.
 --
--- - One row per writer, rotation and record. A row is written only after the hub checked the record's signature under
---   `author_key`, the signing key the writer had then. Nothing changes a row.
+-- - One row per person, rotation and record. `user_id` is the admin, also when the admin's own agent uploaded the
+--   record (an agent acts for its user). A row is written only after the hub checked the record's signature under
+--   `author_key`, the key the signer had then. Nothing changes a row.
 -- - `credential_id` names a record without a foreign key: a record removed meanwhile makes the rotation incomplete,
 --   which the switch refuses, and the removal itself waits for nothing.
 -- - `subscriptions.prune_rotations` removes the rows of a finished rotation and those older than an hour.
@@ -15,7 +16,7 @@
 
 CREATE TABLE hub.org_rotation_record (
   org_id        uuid        NOT NULL REFERENCES hub.org (id),
-  author_id     uuid        NOT NULL,
+  user_id       uuid        NOT NULL,
   rotation_id   uuid        NOT NULL,
   credential_id uuid        NOT NULL,
   kind          text        NOT NULL,
@@ -26,7 +27,7 @@ CREATE TABLE hub.org_rotation_record (
   sig           bytea       NOT NULL,
   author_key    bytea       NOT NULL,
   created_at    timestamptz NOT NULL,
-  PRIMARY KEY (org_id, author_id, rotation_id, credential_id)
+  PRIMARY KEY (org_id, user_id, rotation_id, credential_id)
 );
 
 REVOKE ALL ON hub.org_rotation_record FROM PUBLIC;
