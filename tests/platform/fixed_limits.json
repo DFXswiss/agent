@@ -86,7 +86,9 @@
   },
   "src/agent_hub/subscriptions/orgowned.py": {
    "MAX_ITEMS": "answer",
-   "MAX_JOBS": "page"
+   "MAX_JOBS": "page",
+   "MAX_PART": "answer",
+   "MAX_ROTATED": "answer"
   },
   "src/agent_hub/autofix/detect.py": {
    "SWEEP_LIMIT": "page"
@@ -3227,6 +3229,12 @@
   "contracts/api/org-credentials-rotate.request.json": {
    "/properties/records/maxItems": "answer",
    "/properties/wraps/maxItems": "answer"
+  },
+  "contracts/api/org-credentials-rotation-finish.request.json": {
+   "/properties/wraps/maxItems": "answer"
+  },
+  "contracts/api/org-credentials-rotation-records.request.json": {
+   "/properties/records/maxItems": "answer"
   },
   "contracts/api/org-subscription-transfer-create.request.json": {
    "/properties/subscriptions/maxItems": "answer"
