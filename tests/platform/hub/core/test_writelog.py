@@ -98,6 +98,7 @@ async def stream_gone() -> StreamingResponse:
 
 @pytest.fixture
 def writes(hub_config: HubConfig, hub_pool: ConnectionPool[Any], clock: FixedClock) -> Iterator[HubHarness]:
+    UNAUDITED.clear()
     yield from start_hub(hub_config, hub_pool, clock, routers=[("test", router)])
     UNAUDITED.clear()
 

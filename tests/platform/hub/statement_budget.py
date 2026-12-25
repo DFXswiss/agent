@@ -54,7 +54,8 @@ evidence.
 **Process.** The line also names how long the garbage collector of this process stopped it while the statement was being
 timed (`gc=<ms>/<collections>`, `COLLECTIONS`), and when the statement ended (`ended=`, UTC), which finds its line in
 the server's log. The budget is measured in the hub's process: a collection holds every thread of it, so a statement the
-server answered at once is slow there by the length of the collection. For an `executemany` it adds that word
+server answered at once is slow there by the length of the collection. `tests/platform/heap.py` keeps it short, as the
+served hub does: a collection walks only what the running test built. For an `executemany` it adds that word
 (`batched`): the hub times the whole batch, while the server's log names each row's statement alone. This decides
 nothing and exempts nothing either.
 
@@ -192,6 +193,8 @@ COLLECTIONS: deque[tuple[float, float]] = deque(maxlen=256)
 COLLECTION_SECONDS = 0.001
 _COLLECTING: list[float] = []
 """The start of the collection that runs now."""
+LONGEST = [0.0]
+"""The seconds of the longest collection since `tests/platform/heap.py` set it to 0, before each test."""
 
 
 def collecting(phase: str, info: dict[str, int]) -> None:
@@ -202,6 +205,7 @@ def collecting(phase: str, info: dict[str, int]) -> None:
         _COLLECTING[:] = [now]
     elif _COLLECTING:
         begun = _COLLECTING.pop()
+        LONGEST[0] = max(LONGEST[0], now - begun)
         if now - begun >= COLLECTION_SECONDS:
             COLLECTIONS.append((begun, now))
 

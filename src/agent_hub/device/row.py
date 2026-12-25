@@ -14,7 +14,7 @@ kept, so no other route is touched.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -51,7 +51,10 @@ _KEPT: ContextVar[DeviceRow | None] = ContextVar("agent_hub_device_row", default
 
 def read(connection: Connection, device_id: UUID) -> DeviceRow | None:
     """The device's row, None without one."""
-    row = connection.execute(READ, (device_id,)).fetchone()
+    return _row(connection.execute(READ, (device_id,)).fetchone())
+
+
+def _row(row: Any) -> DeviceRow | None:
     if row is None:
         return None
     found, kind, features, version, vm_class, capacity, certified, state = row
@@ -89,3 +92,9 @@ def of(connection: Connection, device_id: UUID) -> DeviceRow | None:
     """The row of `device_id`: the kept one, else `read` (a section of the device state called on its own)."""
     found = kept_for(device_id)
     return found if found is not None else read(connection, device_id)
+
+
+def sent(connection: Connection, device_id: UUID) -> Callable[[], DeviceRow | None]:
+    """`read` with its answer read by the returned call, for a statement that goes out in a pipeline."""
+    asked = connection.execute(READ, (device_id,))
+    return lambda: _row(asked.fetchone())

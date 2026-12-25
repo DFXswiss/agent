@@ -744,6 +744,11 @@
   "src/agent_hub/device/pull.py": {
    "PAGE_MAX": "time"
   },
+  "src/agent_hub/device/rehearsal.py": {
+   "LIMIT_SECONDS": "time",
+   "PREPARED_MAX": "rate",
+   "limit_reached": "time"
+  },
   "src/agent_hub/device/routes.py": {
    "LIST_LIMIT_RE": "page",
    "LOG_LIMIT_RE": "page",
@@ -3183,6 +3188,10 @@
   }
  },
  "sql": {
+  "src/agent_hub/device/rehearsal.py": {
+   "LIMIT 21": "answer",
+   "LIMIT 50": "answer"
+  },
   "src/agent_hub/merging/conditions.py": {
    "LIMIT 10": "answer"
   },
