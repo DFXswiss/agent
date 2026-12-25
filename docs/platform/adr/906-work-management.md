@@ -3849,6 +3849,9 @@ of work management").
   10. **The full list of the runs names the hub's total** (C3, invariant 7): "Show all {n}" with the bounded `total` of
       the runs answer (#2407), "more than 10,000" past its bound, and the link without a number only from a hub of
       before it.
+      The rule's page shows the first five runs (`RUNS_SHOWN`), as many as the task page (`TASK_RUNS_SHOWN`), and links
+      the full list once the hub holds more than five: with ten runs of two lines each, the page of a rule with a long
+      description was 1,704 px high on the desktop, over the 1,385 px of a calm page (C2; volume gate, #2578).
   11. **A full list of rules shows one row per rule.**
       The hub answers the live and the archived rules in two requests; a rule archived between them is in both, and its archived row wins, and when the hub's figures of the
       two answers differ the list reads both once more, never more than once.
@@ -4639,14 +4642,14 @@ reused element of the web client a file of the package imports it and uses it be
 - Reused: `Overview`, `OverviewList`, `OVERVIEW_LIMIT` (`web/src/ui/calm/Overview.tsx:58`, `:158`, `:19`), `FullListPage` (`web/src/ui/calm/FullListPage.tsx:209`), `Page`, `PageHead` (`web/src/ui/calm/Page.tsx:72`, `:27`), `ReadState`, `StaleFailure` (`web/src/ui/calm/ReadState.tsx:37`, `:83`), `TimeLabel` (`web/src/ui/calm/TimeLabel.tsx:43`)
 - Reused: `Sheet`, `DialogActions`, `DIALOG_BUTTON` (`web/src/ui/responsive/Sheet.tsx:40`, `:83`, `:16`), `PRIMARY`, `FACTS`, `FACT_LABEL`, `FACT_VALUE` (`web/src/ui/screens/task/look.ts:75`, `:62`, `:65`, `:68`), `WORK_ROUTE` (`web/src/core/work/features.ts:56`), `lazyScreen` (`web/src/ui/lazy/screen.tsx:53`), `uuid7` (`web/src/core/encoding/ids.ts:14`)
   - For: ten rows at most with "Show all", the full lists with their search and "Load more", the facts of a rule, the times, the dialogs, the pages' routes behind the feature switch `work_management` (`WORK_ROUTE`; no switch of a rule, which follows #2277), the pages as lazy chunks, the ID of a new rule chosen once
-- Added: `RULE_KIND`, `RULE_NAME_MAX`, `RULE_DESCRIPTION_MAX`, `RULES_LIVE_MAX`, `PAGE_MAX`, `RULE_FIGURE_MAX`, `RUNS_SHOWN`, `RUNS_TOTAL_MAX`, `RUNS_TOTAL_BOUND`, `TRIGGERS`, `OUTCOMES`, `RULE_STATES`, `CATEGORIES`, `SET_FIELDS`, `NOTIFY_WORDS` (`web/src/core/work/automation.ts:21`, `:24`, `:25`, `:29`, `:30`, `:34`, `:37`, `:42`, `:43`, `:45`, `:56`, `:69`, `:73`, `:75`, `:88`)
+- Added: `RULE_KIND`, `RULE_NAME_MAX`, `RULE_DESCRIPTION_MAX`, `RULES_LIVE_MAX`, `PAGE_MAX`, `RULE_FIGURE_MAX`, `RUNS_SHOWN`, `RUNS_TOTAL_MAX`, `RUNS_TOTAL_BOUND`, `TRIGGERS`, `OUTCOMES`, `RULE_STATES`, `CATEGORIES`, `SET_FIELDS`, `NOTIFY_WORDS` (`web/src/core/work/automation.ts:21`, `:24`, `:25`, `:29`, `:30`, `:34`, `:38`, `:43`, `:44`, `:46`, `:57`, `:70`, `:74`, `:75`, `:89`)
 - Reused: `ActionGroup` (`web/src/ui/calm/ActionGroup.tsx:113`), with an opt-in added for it: `flipStart`, `opensStart` (`web/src/ui/calm/ActionGroup.tsx:41`, `:100`)
   - For: a rule's actions, the name in its menu and the archive in its destructive group (C13), the menu inside a phone's viewport
-- Added: `Trigger`, `Condition`, `Action`, `RuleSpec`, `Rule`, `Run`, `Template`, `Paged`, `RuleFigures`, `FullReason`, `FULL_REASONS` (`web/src/core/work/automation.ts:90`, `:97`, `:103`, `:113`, `:122`, `:138`, `:150`, `:156`, `:164`, `:173`, `:174`)
-- Added: `RunsPage`, `RulesPage`, `parseRule`, `parseRun`, `parseRules`, `parseRuns`, `parseTemplates` (`web/src/core/work/automation.ts:179`, `:186`, `:260`, `:289`, `:320`, `:350`, `:358`)
-- Added: `RulesQuery`, `readRulesPage`, `readRule`, `readTemplates`, `readRuns`, `Creation`, `holdsSpec`, `recheckRule`, `AccessLost`, `guardedClient`, `createRule`, `archiveRule` (`web/src/core/work/automation.ts:387`, `:394`, `:408`, `:415`, `:421`, `:439`, `:454`, `:469`, `:481`, `:490`, `:509`, `:528`)
+- Added: `Trigger`, `Condition`, `Action`, `RuleSpec`, `Rule`, `Run`, `Template`, `Paged`, `RuleFigures`, `FullReason`, `FULL_REASONS` (`web/src/core/work/automation.ts:91`, `:98`, `:104`, `:114`, `:123`, `:139`, `:151`, `:157`, `:165`, `:174`, `:175`)
+- Added: `RunsPage`, `RulesPage`, `parseRule`, `parseRun`, `parseRules`, `parseRuns`, `parseTemplates` (`web/src/core/work/automation.ts:180`, `:187`, `:261`, `:290`, `:322`, `:352`, `:360`)
+- Added: `RulesQuery`, `readRulesPage`, `readRule`, `readTemplates`, `readRuns`, `Creation`, `holdsSpec`, `recheckRule`, `AccessLost`, `guardedClient`, `createRule`, `archiveRule` (`web/src/core/work/automation.ts:389`, `:396`, `:410`, `:417`, `:423`, `:441`, `:456`, `:471`, `:483`, `:492`, `:511`, `:530`)
   - For: the rules, the catalog's ready rules and the runs with the hub's total read and checked against their contracts, a new rule stored under the client's ID only when none is stored under it and recovered only as submitted, a stored rule checked again before its name is sent again, archived; no stored rule written whole
-- Added: `RuleProfile`, `ruleProfile`, `ruleProfiles`, `checkedRuleName`, `checkedDescription`, `readRuleNames`, `writeRuleProfile`, `oneRowPerRule`, `RULES_INCONSISTENT`, `figuresDiffer`, `shownOrder` (`web/src/core/work/automation.ts:536`, `:549`, `:560`, `:568`, `:574`, `:580`, `:587`, `:615`, `:626`, `:630`, `:637`)
+- Added: `RuleProfile`, `ruleProfile`, `ruleProfiles`, `checkedRuleName`, `checkedDescription`, `readRuleNames`, `writeRuleProfile`, `oneRowPerRule`, `RULES_INCONSISTENT`, `figuresDiffer`, `shownOrder` (`web/src/core/work/automation.ts:538`, `:551`, `:562`, `:570`, `:576`, `:582`, `:589`, `:617`, `:628`, `:632`, `:639`)
   - For: the name and description of a rule as the reader sees them, counted in code points as the contract counts them; one row per rule of a full list, and a full list whose reads still differ said as such
 - Added: `ValueName`, `conditionText` (`web/src/core/work/rule-text.ts:29`, `:75`)
   - For: a rule's condition shown as text of the query language, an ID by its name or in words
@@ -4657,7 +4660,7 @@ reused element of the web client a file of the package imports it and uses it be
 - Added: `useHandOnFocus`, `useStillAllowed`, `HandsOnFocus` (`web/src/ui/screens/automation/parts.tsx:74`, `:90`, `:105`)
 - Added: `automationPath`, `automationAllPath`, `rulePath`, `runsPath`, `RuleItem`, `ruleItems`, `ruleKey`, `NamesFailure`, `RuleRow`, `templateWords`, `NewRuleDialog`, `ProfileDialog` (`web/src/ui/screens/automation/parts.tsx:37`, `:38`, `:39`, `:40`, `:44`, `:53`, `:66`, `:116`, `:130`, `:222`, `:249`, `:489`)
 - Added: `topicAllPath`, `AutomationScreen`, `AutomationAllScreen`, `TopicAutomationScreen`, `TopicAutomationAllScreen` (`web/src/ui/screens/automation/RulesScreen.tsx:58`, `:438`, `:454`, `:469`, `:485`)
-- Added: `DESCRIPTION_PREVIEW_CHARS`, `descriptionPreview`, `CONDITION_PREVIEW_CHARS`, `conditionPreview`, `RuleScreen`, `RuleRunsScreen` (`web/src/ui/screens/automation/RuleScreen.tsx:60`, `:67`, `:96`, `:100`, `:578`, `:693`)
+- Added: `DESCRIPTION_PREVIEW_CHARS`, `descriptionPreview`, `CONDITION_PREVIEW_CHARS`, `conditionPreview`, `RuleScreen`, `RuleRunsScreen` (`web/src/ui/screens/automation/RuleScreen.tsx:61`, `:68`, `:97`, `:101`, `:580`, `:695`)
 - Added: `nav` (`web/src/ui/screens/automation/nav.ts:9`), `routes` (`web/src/ui/screens/automation/routes.tsx:17`), `topicViews` (`web/src/ui/screens/automation/topic-views.ts:7`), the texts of the area automation, from `title` on (`web/src/core/i18n/lazy/automation.en.json:2`, `web/src/core/i18n/lazy/automation.de.json:2`)
 - Added: `page.automation` (`web/src/core/i18n/catalog/shell.en.json:59`) and `view.automation` of the area worknav (`web/src/core/i18n/lazy/worknav.en.json:7`)
 - Added: the list IDs `work.rules`, `work.rule-runs` (`web/src/core/lists/ids.ts:77`, `:78`)
@@ -4705,9 +4708,9 @@ reused element of the web client a file of the package imports it and uses it be
   - For: the full list with its search and "Load more", a failed read said with "Try again", the times, a refusal in words, the mark of an answer on its way and the focus kept off the body
 - Reused: `startAgent`, `startPrompt`, `selectMeta` (`web/src/core/tasks/tickets.ts:460`, `:153`, `:109`), `taskAction` (`web/src/core/tasks/details.ts:15`), `PROMPT_MAX`, `sendErrorCode` (`web/src/core/tasks/send.ts:74`, `:91`)
   - For: "Start an agent" as the task page's "Start agent" starts one, with the same prompt preset, offered only where the hub offers `start_agent`
-- Reused: `readRuleNames`, `ruleProfile`, `parseRun` (`web/src/core/work/automation.ts:581`, `:550`, `:289`), `ruleLabel`, `outcomeWord` (`web/src/ui/screens/automation/words.ts:57`, `:66`), `useOrgView` (`web/src/ui/screens/tasks/hooks.ts:28`), `personName` (`web/src/ui/names/names.tsx:16`), `WORK_ROUTE` (`web/src/core/work/features.ts:56`), `lazyScreen` (`web/src/ui/lazy/screen.tsx:53`)
+- Reused: `readRuleNames`, `ruleProfile`, `parseRun` (`web/src/core/work/automation.ts:582`, `:551`, `:290`), `ruleLabel`, `outcomeWord` (`web/src/ui/screens/automation/words.ts:57`, `:66`), `useOrgView` (`web/src/ui/screens/tasks/hooks.ts:28`), `personName` (`web/src/ui/names/names.tsx:16`), `WORK_ROUTE` (`web/src/core/work/features.ts:56`), `lazyScreen` (`web/src/ui/lazy/screen.tsx:53`)
   - For: a rule by its sealed name and a run's outcome in the words of the rule pages, the person of an offer by name, the new route behind the feature switch `work_management` as a lazy chunk
-- Changed: `parsePage` (`web/src/core/work/automation.ts:306`), now exported, unchanged otherwise
+- Changed: `parsePage` (`web/src/core/work/automation.ts:307`), now exported, unchanged otherwise
   - For: the pages of a task's runs and offers checked as the pages of a rule's runs are
 - Added: `OFFER_STATES`, `OfferState`, `OfferAnswer`, `TASK_RUNS_SHOWN`, `TASK_RUNS_PAGE`, `Offer`, `parseOffer`, `parseOffers`, `parseTaskRuns` (`web/src/core/work/task-automation.ts:25`, `:26`, `:29`, `:32`, `:35`, `:38`, `:63`, `:82`, `:87`)
 - Added: `readTaskRuns`, `readNewestOffer`, `answerOffer`, `OfferRefusal`, `offerRefusal`, `mayAnswer`, `ruleOfDetail` (`web/src/core/work/task-automation.ts:96`, `:110`, `:118`, `:134`, `:136`, `:146`, `:153`)
@@ -4768,6 +4771,9 @@ The backlog and the sprints (section 4, "Built by WM-21"; 06-web.md §12.1j) reu
 - Added: the section of the task page `SprintSection` with `useSprintChoices` (`web/src/ui/screens/task/work/SprintField.tsx:108`, `:69`) and the plan of "Create" `CapturePlan`, `capturePoints`, `captureSprint` (`web/src/ui/screens/tasks/CaptureWork.tsx:308`, `:300`, `:303`)
 - Added: the discovery files `routes` and `topicViews` (`web/src/ui/screens/backlog/routes.tsx:14`, `web/src/ui/screens/backlog/topic-views.ts:7`), the lazy text area `backlog` (`web/src/core/i18n/lazy/backlog.ts`, `backlog.en.json`, `backlog.de.json`) and `view.backlog` of the area worknav (`web/src/core/i18n/lazy/worknav.en.json:5`)
 - Added: the list IDs `topic.backlog.sprint`, `topic.backlog.tasks` (`web/src/core/lists/ids.ts:67`, `:68`) and the volume spec `web/e2e/volume/backlog.spec.ts`
+- Added: the lanes of the volume gate's board `LanesSeed`, `seedLanes` (`web/e2e/helpers/work.ts:458`, `:469`)
+  - For: `web/e2e/volume/board.spec.ts` measures the full list of the lanes on a stored board with the swimlane urgency, and the full list of a column on `inProgress`, where the data set's tasks stand
+- Changed: `RUNS_SHOWN` (`web/src/core/work/automation.ts:38`), now 5, as many as `TASK_RUNS_SHOWN` (`web/src/core/work/task-automation.ts:32`), and the overview of the runs on the page of a rule links its full list above it (`web/src/ui/screens/automation/RuleScreen.tsx:356`)
 
 ## 14. Open decisions of the owner
 

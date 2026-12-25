@@ -5986,12 +5986,14 @@ a condition `web/src/core/work/rule-text.ts`.
   100 values each, a topic by its name, can pass 10,000 characters).
   Who saved the rule last, with the version and the time: the rule acts with that person's rights.
   The runs on the tasks of one workgroup the reader reads (a choice when there are several, kept in the address as
-  `workgroup`): the first ten, newest first, each with its task (its key and title where the store holds them, else
-  "Task", as the link to the task), its outcome in words, its step in a chain of rules and its time, and the way to the
-  full list, read page by page: the shared overview's "Show all {n}" (§12.3c) with the hub's total of the rule's runs in
-  that workgroup (`total`, #2407) when it is more than ten, "Show all, more than 10,000" when the hub counted past its
-  bound, and from a hub of before that total "Show all runs on the tasks of this workgroup" without a number when there
-  are more than ten; the page counts no total of its own, and a total out of the contract's range is a failed read.
+  `workgroup`): the first five, newest first, as many as the task page shows (`RUNS_SHOWN`; with ten, two lines each,
+  the page of a rule with a long description was 1,704 px of the desktop's 1,385, C2), each with its task (its key and
+  title where the store holds them, else "Task", as the link to the task), its outcome in words, its step in a chain of
+  rules and its time, and the way to the full list, read page by page: the shared overview's "Show all {n}" (§12.3c)
+  with the hub's total of the rule's runs in that workgroup (`total`, #2407) when it is more than five, "Show all, more
+  than 10,000" when the hub counted past its bound, and from a hub of before that total "Show all runs on the tasks of
+  this workgroup" without a number when there are more than five; the page counts no total of its own, and a total out
+  of the contract's range is a failed read.
 - **What an admin does.**
   "New rule" reads the catalog's ready rules and opens the one dialog (`Sheet`): a choice of the ready rules, each with
   its name and a sentence of what it does, the rule's name (the ready rule's name until the person types one), an

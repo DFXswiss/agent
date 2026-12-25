@@ -87,7 +87,7 @@ hub/contexts: pull request watch,2026-12-25T01:25:46Z,307.262,4,pass,
 
 hub/coordinator,2026-12-25T11:34:53Z,340.032,4,pass,
 
-hub/core,2026-12-25T12:20:05Z,395.715,2,fail,
+hub/core,2026-12-25T12:52:00Z,357.791,2,pass,
 
 hub/credentials,2026-12-24T22:19:24Z,49.608,2,pass,
 
@@ -423,7 +423,7 @@ web core/pulls and records,2026-12-24T15:57:07Z,7.300,4,pass,
 
 web core/tasks,2026-12-24T23:38:46Z,3.801,4,pass,
 
-web core/work management,2026-12-25T11:40:51Z,1.718,1,pass,
+web core/work management,2026-12-25T13:10:59Z,2.226,2,pass,
 
 web e2e devices/agents,2026-12-19T07:26:57Z,525.582,4,pass,
 
@@ -447,7 +447,7 @@ web e2e devices/tasks,2026-12-24T23:30:56Z,199.338,4,pass,
 
 web e2e devices/tickets,2026-12-24T16:11:54Z,142.595,4,fail,
 
-web e2e volume/automation and boards,2026-12-25T11:56:52Z,203.894,4,fail,
+web e2e volume/automation and boards,2026-12-25T12:58:34Z,231.523,4,pass,
 
 web e2e volume/basics,2026-12-25T00:20:08Z,266.475,4,pass,
 
@@ -471,7 +471,7 @@ web e2e volume/topics and timeline,2026-12-24T23:41:09Z,534.281,4,pass,
 
 web e2e/account and passkeys,2026-12-19T07:28:53Z,110.829,4,pass,
 
-web e2e/automation and boards,2026-12-24T23:03:22Z,298.959,2,pass,
+web e2e/automation and boards,2026-12-25T13:07:40Z,261.784,4,pass,
 
 web e2e/basics,2026-12-25T11:37:45Z,228.748,2,pass,
 
@@ -509,7 +509,7 @@ web ui/task page,2026-12-24T22:47:41Z,18.472,1,pass,
 
 web ui/tasks,2026-12-24T22:48:20Z,31.649,1,pass,
 
-web ui/work management,2026-12-25T11:41:52Z,36.397,1,pass,
+web ui/work management,2026-12-25T13:11:23Z,37.691,2,pass,
 
 web/build lint and types,2026-12-24T15:56:44Z,148.000,4,pass,
 

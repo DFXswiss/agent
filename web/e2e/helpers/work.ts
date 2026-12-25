@@ -454,6 +454,41 @@ export async function seedFullestBacklog(user: PageUser, org: string): Promise<F
   return { topic, board, active };
 }
 
+/** What `seedLanes` wrote. */
+export interface LanesSeed {
+  readonly topic: string;
+  readonly board: string;
+}
+
+/**
+ * The lanes of a status board for the volume gate (WM-20): a topic "Lanes" of its own with a stored Kanban board whose
+ * swimlane is the urgency, as the hub's volume test of the boards has it (`test_boards_at_volume.py`), and a task of the
+ * default workgroup in every urgency, so the full list of the lanes has a lane of each. The data set's first topic has
+ * only its computed default board, which has no swimlane and so no lanes.
+ */
+export async function seedLanes(user: PageUser, org: string): Promise<LanesSeed> {
+  const log = await user.log(org);
+  const wg = log.state.defaultWg;
+  const topic = uuid7();
+  await writeOrgEvent(user, org, 'topic.profile', topic, { name: 'Lanes' });
+  const board = uuid7();
+  await user.request('PUT', `/v1/orgs/${org}/boards/${board}`, {
+    expected_version: 0,
+    topic_id: topic,
+    mode: 'kanban',
+    swimlane: 'urgency',
+    columns: [
+      { column_id: uuid7(), statuses: ['todo'] },
+      { column_id: uuid7(), statuses: ['inProgress'] },
+      { column_id: uuid7(), statuses: ['completed'] },
+    ],
+  });
+  for (const urgency of ['low', 'normal', 'high', 'urgent']) {
+    await captureTask(user, org, wg, { title: `Lane task ${urgency}` }, { topic_id: topic, urgency });
+  }
+  return { topic, board };
+}
+
 /** What `seedTaskPage` added to `seedWork`. */
 export interface TaskPageSeed extends WorkSeed {
   /** The resolution "Won't do" of the organization. */
