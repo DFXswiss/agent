@@ -387,9 +387,9 @@ async def fleet_for(context: HubContext, position: int) -> FleetAnswer:
     loop = asyncio.get_running_loop()
     state = _fleet_state(context, loop)
     while True:
-        if _fleet_serves(state.kept, position, context.clock()):
-            assert state.kept is not None
-            return state.kept.answer
+        kept = state.kept
+        if kept is not None and _fleet_serves(kept, position, context.clock()):
+            return kept.answer
         running = state.running
         if running is None or running.done():
             running = state.running = loop.create_task(
