@@ -78,9 +78,7 @@ def test_the_number_of_statements_is_the_same_for_one_organization_and_for_many(
         assert 0 < len(many[name]) <= MOST, (name, len(many[name]))
 
 
-def test_the_logs_no_request_read_yet_are_read_as_sets(
-    varied: Varied, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_the_logs_no_request_read_yet_are_read_as_sets(varied: Varied, monkeypatch: pytest.MonkeyPatch) -> None:
     varied.grow(4)
     _statements(varied, monkeypatch)
     warm = _statements(varied, monkeypatch)["runner device"]
@@ -204,8 +202,7 @@ def test_the_profiles_of_many_workgroups_are_those_of_each(varied: Varied) -> No
         expected = {}
         for org, wg in workgroups:
             named = {
-                name: profiles.Definition(model.SCOPE_BUILTIN, profile, None)
-                for name, profile in model.BUILTIN.items()
+                name: profiles.Definition(model.SCOPE_BUILTIN, profile, None) for name, profile in model.BUILTIN.items()
             }
             for scope, name, operations, reads, at in connection.execute(FORMER_DEFINITIONS, (org, wg)).fetchall():
                 named[name] = profiles.Definition(scope, model.Profile(name, frozenset(operations), reads), at)
@@ -280,7 +277,12 @@ def test_the_executors_are_those_of_the_reads_of_one_function(varied: Varied) ->
     assert UUID(varied.former.id) not in valid  # stored, but its device's certification does not hold
     assert len(seen) >= 4, seen
     with varied.connection() as connection:  # one key is sealed anew for another device only
-        connection.execute("UPDATE hub.central_secret SET version = 3 WHERE device_id = %s", (second,))
+        connection.execute(
+            "INSERT INTO hub.central_secret (id, version, device_id, kind, name, created_at, sealed, sig, stored_at)"
+            " SELECT id, 3, device_id, kind, name, created_at, sealed, sig, stored_at FROM hub.central_secret"
+            " WHERE device_id = %s AND version = (SELECT max(version) FROM hub.central_secret WHERE device_id = %s)",
+            (second, second),
+        )
         found = central.functions(connection, UUID(varied.runner.id), root, now=now, online_seconds=ONLINE_SECONDS)
         assert central.SECRETS not in found
         connection.rollback()
