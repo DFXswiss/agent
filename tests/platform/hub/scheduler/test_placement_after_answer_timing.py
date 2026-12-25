@@ -175,12 +175,9 @@ def _measured(
         delays.append(starts.at[session] - begun)
     after = _statements((route, WORKER))
     for owner in (route, WORKER):
-        count = after[owner][0] - before[owner][0]
-        seconds = after[owner][1] - before[owner][1]
-        print(
-            f"E-87 {name} statements of {owner}: {count / TRIES:.1f} per call, {seconds * 1000 / TRIES:.1f} ms per"
-            " call"
-        )
+        count = (after[owner][0] - before[owner][0]) / TRIES
+        ms = (after[owner][1] - before[owner][1]) * 1000 / TRIES
+        print(f"E-87 {name} statements of {owner}: {count:.1f} per call, {ms:.1f} ms per call")
     for owner, held in sorted(holds.held.items()):
         print(
             f"E-87 {name} audit lock held by {owner}: {len(held)} times, longest {max(held) * 1000:.1f} ms, every"

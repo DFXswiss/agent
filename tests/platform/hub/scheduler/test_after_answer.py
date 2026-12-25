@@ -20,16 +20,13 @@ and the scheduler's worker places them right after the answer, by the rule of `s
 While the worker is held (`held`) the answer and the database show the state before the placement; once it ran, the
 sessions are where the in-request path put them, with the same `session.start` hints, and a placement that fails
 shows its reason as before. Outside `held` the test client waits for the worker after the two routes above
-(`tests/platform/hub/conftest.placed_after_the_answer`). The starts of `POST /v1/device/pr-watch` are tested in
-`tests/platform/hub/contexts/test_pr_watch.py`."""
+(`tests/platform/hub/conftest.placed_after_the_answer`, `tests/platform/hub/scheduler_hold.py`). The starts of
+`POST /v1/device/pr-watch` are tested in `tests/platform/hub/contexts/test_pr_watch.py`."""
 
 from __future__ import annotations
 
 import logging
 import secrets
-import threading
-from collections.abc import Iterator
-from contextlib import contextmanager
 from datetime import timedelta
 from typing import Any
 from uuid import UUID
@@ -44,31 +41,15 @@ from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.scheduler.core import CATEGORIES, WAITING_FOR_DEVICE
 from agent_hub.sessions import model_retry, taskstate
 from agent_hub.stream.publish import MemoryPublisher
-from tests.platform.hub.conftest import SCHEDULER_HELD
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.placement.test_placement import grant_operator
 from tests.platform.hub.scheduler.test_capacity_refusal import mains
+from tests.platform.hub.scheduler_hold import held
 from tests.platform.hub.sessions.test_overflowed_of import _generic_plan
 from tests.platform.hub.tasks.support import Desk, hints
 
 MODEL_KIND = "anthropic_api_key"
 """The model credential the owner stores (`model_retry.MODEL_KINDS`); the scene's owner holds none."""
-
-
-@contextmanager
-def held() -> Iterator[None]:
-    """The scheduler's worker held until the block ends: what a request leaves for it is not done yet; then it runs
-    and is drained (`signals.wait`). The test client does not wait for it meanwhile (`SCHEDULER_HELD`)."""
-    gate = threading.Event()
-    blocker = scheduler_signals._worker.submit(gate.wait)
-    SCHEDULER_HELD.set()
-    try:
-        yield
-    finally:
-        SCHEDULER_HELD.clear()
-        gate.set()
-        blocker.result()
-        scheduler_signals.wait()
 
 
 def device_of(desk: Desk, session: str) -> str | None:
@@ -932,7 +913,7 @@ def test_the_worker_places_a_new_task_on_the_operators_chosen_device(desk: Desk,
             "task_id": task,
             "wg_id": desk.wg,
             "events": desk.task_events(writer, task, None),
-            "placement": {"device_id": device.id, "vm_id": None},
+            "placement": {"device_id": device.id},
         }
         response = writer.browser.post("/v1/tasks", json=body)
         assert response.status_code == 200, response.text

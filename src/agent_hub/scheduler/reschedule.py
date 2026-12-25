@@ -57,8 +57,8 @@ same, Review 2 of #2046 at 0420519e, finding 4): a request that would place a nu
 `PUT /v1/tasks/{task}/placement`, the attempts after a stored model credential (`agent_hub.sessions.model_retry`), the
 starts of `POST /v1/device/pr-watch` (`agent_hub.contexts.watch`) - and, since ADR-2431 decision 9 was amended, a
 request that creates one main session - `POST /v1/tasks` and a follow-up prompt (`agent_hub.tasks.service`) - creates
-them waiting (`core.AFTER_ANSWER`) or leaves the waiting ones as they are and records the signal `core.WAITING_SIGNAL` of
-their workgroup (`core.after_answer`); after its commit the subscriber queues this function for that workgroup on the
+them waiting (`core.AFTER_ANSWER`) or leaves the waiting ones as they are and records the signal `core.WAITING_SIGNAL`
+of their workgroup (`core.after_answer`); after its commit the subscriber queues this function for that workgroup on the
 scheduler's worker (`agent_hub.scheduler.signals.on_waiting`, which hands it to `on_workgroup`), which places them right
 after the answer, and the job `scheduler.reschedule` places them within 15 s when no context was bound or the hub
 process ended before the worker ran (its queue lives in memory; the waiting session is the durable mark). The callers
@@ -362,7 +362,7 @@ def _one(
     # the disk reservations are read once, after the lock (`load.refreshed`): the read of `candidates` was always
     # replaced unread (V7 of the hub call inventory, as `load.decide`)
     found = load.candidates(connection, wg, now, online_seconds, reserved_now=False)
-    owned =load.with_owner(connection, load.refreshed(connection, found), task.owner_id)
+    owned = load.with_owner(connection, load.refreshed(connection, found), task.owner_id)
     # a canary task goes only to the device its rollout named (ADR-1821 section 13, `load.held`)
     owned = load.held(connection, owned, task_id, now, online_seconds)
     # only the devices that run the task's program (ADR-1027, `load.with_runtime`)
@@ -433,10 +433,11 @@ attempt after a model credential, after a refusal for capacity and the start of 
 def _told_waiting(connection: Any, session_id: UUID, decision: NoPlacement, now: datetime, effects: Effects) -> None:
     """The notice the request of a follow-up gave before ADR-2431 decision 9 was amended: a follow-up's new main
     session that this worker leaves waiting for a device (a reason of the category `waiting_for_device`) - it waited
-    without a reason since the request (`core.AFTER_ANSWER`) - tells the authors of its prompts once
-    (`prompt.waiting_for_device`, `notifications.rules.waiting_rule`, KOR-46). The rows go out after the commit through
-    the notification worker (`rules.WRITTEN`). The main session of a new task notifies nobody, as before (its creator
-    sees the reason with the task); a session with another reason is told nothing here."""
+    without a reason since the request (`core.AFTER_ANSWER`) - tells the author of the prompt that created it once
+    (`prompt.waiting_for_device`, `notifications.rules.waiting_rule`, KOR-46): the newest of its pending prompts, as
+    the request told only the prompt it received, not an earlier one the session took over. The rows go out after the
+    commit through the notification worker (`rules.WRITTEN`). The main session of a new task notifies nobody, as before
+    (its creator sees the reason with the task); a session with another reason is told nothing here."""
     from agent_hub.notifications import rules  # noqa: PLC0415 - the notifications area reads the sessions modules
     from agent_hub.sessions import prompts  # noqa: PLC0415 - the routing imports the scheduler
 
@@ -445,6 +446,6 @@ def _told_waiting(connection: Any, session_id: UUID, decision: NoPlacement, now:
     found = connection.execute(FOLLOW_UP_SQL, (session_id,)).fetchone()
     if found is None or not found[0]:
         return
-    pending = [prompt.event_id for prompt in prompts.routing_of(connection, [session_id])[str(session_id)].pending]
-    for row in rules.waiting_rule(connection, pending, now):
+    pending = prompts.routing_of(connection, [session_id])[str(session_id)].pending
+    for row in rules.waiting_rule(connection, [pending[-1].event_id] if pending else [], now):
         effects.signal(rules.WRITTEN, notification_id=row.id)

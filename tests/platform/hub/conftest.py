@@ -72,6 +72,7 @@ from tests.platform.conftest import hard_limit
 from tests.platform.contracts.harness import CONTRACTS, Contracts
 from tests.platform.hub import io_figures, statement_budget
 from tests.platform.hub.contract_checks import held
+from tests.platform.hub.scheduler_hold import SCHEDULER_HELD
 
 with warnings.catch_warnings():
     # Starlette asks for `httpx2`; the platform extras pin httpx (00-overview.md section 4).
@@ -1008,9 +1009,6 @@ def start_hub(
 PLACING_ROUTES = re.compile(r"/v1/tasks(/[^/]+/prompts)?")
 """The paths of `POST /v1/tasks` and `POST /v1/tasks/{task}/prompts`: each leaves the main session it creates for the
 scheduler's worker right after its answer (ADR-2431 decision 9 as amended, `agent_hub.scheduler.core.AFTER_ANSWER`)."""
-SCHEDULER_HELD = threading.Event()
-"""Set while a test holds the scheduler's worker on purpose to see what a request left for it
-(`tests/platform/hub/scheduler/test_after_answer.held`): `placed_after_the_answer` then does not wait for it."""
 
 
 def placed_after_the_answer(response: httpx.Response) -> None:
@@ -1018,8 +1016,8 @@ def placed_after_the_answer(response: httpx.Response) -> None:
     wait until the worker ran (`agent_hub.scheduler.signals.wait`), so the caller reads the placement when the call
     returned, as `inline_decisions` does for the access worker. The worker runs on its own thread as in production, and
     its statements count under `signal scheduler`, never under the route. Not while a test holds the worker
-    (`SCHEDULER_HELD`). Only these routes: each takes the global audit lock itself, so a test that holds that lock calls
-    neither, and the wait never meets a placement that waits for the test."""
+    (`tests/platform/hub/scheduler_hold.SCHEDULER_HELD`). Only these routes: each takes the global audit lock itself,
+    so a test that holds that lock calls neither, and the wait never meets a placement that waits for the test."""
     from agent_hub.scheduler import signals as scheduler_signals  # noqa: PLC0415 - imported with the app's areas
 
     request = response.request
