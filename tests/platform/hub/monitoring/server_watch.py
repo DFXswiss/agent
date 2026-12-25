@@ -29,6 +29,7 @@ import threading
 import time
 from collections import Counter, deque
 from collections.abc import Callable
+from itertools import pairwise
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -233,7 +234,7 @@ class ServerWatch(logging.Filter):
         inside = [sample for sample in kept if begun < sample.at < ended]
         span = [*before, *inside, *after]
         first, last = span[0], span[-1]
-        gap = max((later.at - earlier.at for earlier, later in zip(span, span[1:], strict=False)), default=0.0)
+        gap = max((later.at - earlier.at for earlier, later in pairwise(span)), default=0.0)
         held = [
             min(end, ended) - max(start, begun)
             for start, end in list(statement_budget.COLLECTIONS)
