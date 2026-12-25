@@ -386,8 +386,11 @@ def test_the_light_jobs_run_every_listed_test() -> None:
     e2e = [str(step.get("run")) for step in web_suite["e2e-static"]["steps"]]
     guard = e2e.index("make launcher-check") + 1
     assert e2e[guard] == "python3 -I scripts/light_consistency.py launcher"
+    # platform-static runs no check since ADR-2775: the part `platform` runs its static checks before its consistency
+    # tests
     static = yaml.safe_load(WORKFLOW.with_name("platform-static.yml").read_text("utf-8"))["jobs"]["static"]["steps"]
     assert "light_consistency" not in yaml.safe_dump(static)
+    assert step_index(platform, name="Static checks for this branch") < step_index(platform, name=STEPS["platform"])
     vitest = yaml.safe_load(WORKFLOW.with_name("platform-web.yml").read_text("utf-8"))["jobs"]["vitest"]["steps"]
     assert {"run": "npm run test:coverage"} in vitest
 

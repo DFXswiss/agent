@@ -4,8 +4,11 @@
 # repository's JSON configuration files parse and that every tracked Markdown file keeps one sentence per line, no line
 # over 400 characters and no prose in table cells (scripts/check_markdown.py, ADR-1040, also for a pull request that
 # changes only Markdown) and runs the fast consistency tests of the platform and the web client
-# (a push runs only the platform ones; no PostgreSQL, browser, Docker or internet), in a few minutes; lint, format and
-# types of the platform's Python are platform-static.yml, the second required check (ADR-1921). The web and E2E static
+# (a push runs only the platform ones; no PostgreSQL, browser, Docker or internet), in a few minutes. Lint, format and
+# types of the platform's Python (`make platform-types platform-lint`) run in its part `platform tests` with the same
+# setup (ADR-2775), which also posts the commit status `platform-static / static (workflow_dispatch)` of a dispatch;
+# platform-static.yml, the second required check (ADR-1921), keeps its triggers and its job `static`, which ends within
+# seconds. The web and E2E static
 # checks and the web consistency and UI tests run here for the merge queue and for a pull request that changes what
 # they read (ADR-2546; the Python checks of the E2E harness for every pull request); a push runs none of them
 # (only light checks run automatically, ADR-1998), and develop gets them in platform-web.yml of an ordered run of the
@@ -93,9 +96,13 @@ concurrency:
   cancel-in-progress: ${{ github.event_name != 'push' || github.ref != 'refs/heads/develop' }}
 
 jobs:
-  # The JSON and Markdown checks and the fast consistency tests of the platform (tests/platform/light-consistency.json,
+  # The JSON and Markdown checks, the static checks of the platform's Python (lint, format, types, the migration series)
+  # and the fast consistency tests of the platform (tests/platform/light-consistency.json,
   # scripts/light_consistency.py): they check repository files and need no PostgreSQL, browser, Docker or internet.
-  # Every run has this part, a push and a dispatch on staging this part alone.
+  # Every run has this part, a push and a dispatch on staging this part alone. The static checks run here since
+  # ADR-2775, on every event platform-static.yml runs for, with one checkout, one Python and one environment; a failure
+  # of them fails this part and so `check`, and on a dispatch this part posts their commit status
+  # `platform-static / static (workflow_dispatch)` itself, `pending` before them and their result last.
   platform:
     name: platform tests
     # No CI before Review 1 (ADR-902): a push to develop, staging or main, the dispatch of the gate (or a person), or
@@ -108,7 +115,8 @@ jobs:
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'merge_group' && startsWith(github.ref, 'refs/heads/gh-readonly-queue/develop/'))
     runs-on: ubuntu-latest
-    # statuses: the pending commit status of a dispatched run (ADR-2111); a push or merge queue run posts none
+    # statuses: the pending commit status of a dispatched run and the status of its static checks (ADR-2111,
+    # ADR-2775); a push or merge queue run posts none
     permissions:
       actions: read
       checks: read
@@ -243,6 +251,96 @@ jobs:
           fi
           echo "::error::the commit status ${CONTEXT} (${state}) was not posted; the head may keep a pending status"
           exit 1
+      # The pending commit status of the static checks of this part (ADR-2775), the context platform-static.yml
+      # posted before; the last step of this part posts their result.
+      - name: Report the dispatched run as a commit status
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONTEXT: platform-static / static (workflow_dispatch)
+          RESULT: pending
+          HEAD_INPUT: ${{ inputs.head }}
+          COMMIT: ${{ github.sha }}
+          BRANCH: ${{ github.ref_name }}
+          OWN_JOB: ${{ job.check_run_id }}
+        run: |
+          # ADR-2111: values come through env or a read of the run; a failed read only shortens the text
+          sha="$COMMIT"
+          if [[ "$HEAD_INPUT" =~ ^[0-9a-f]{40}$ ]]; then sha="$HEAD_INPUT"; fi
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          api="repos/$GITHUB_REPOSITORY"
+          jobs="$api/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs"
+          now=$(date -u +%s)
+          # the earliest start of the attempt's jobs that ran and the IDs of all its jobs; this job's ID is `OWN_JOB`
+          # (`job.check_run_id`, the ID the jobs API lists for this job)
+          read -r start ids < <(gh api "$jobs" \
+            --jq '([.jobs[] | select(.conclusion != "skipped") | .started_at // empty | fromdate] | min // "none") as $s
+              | "\($s) \([.jobs[].id | tostring] | join(" "))"' \
+            2> /dev/null || true) || true
+          if ! [[ "$start" =~ ^[0-9]+$ ]] || [ "$start" -gt "$now" ]; then start=""; fi
+          job="${OWN_JOB:-}"
+          if ! [[ "$job" =~ ^[0-9]+$ ]]; then job=""; fi
+          case "$RESULT" in
+            pending)
+              state=pending description=running
+              if [ -n "$start" ]; then description="running since $(date -u -d "@$start" +%H:%M) UTC"; fi
+              file="${GITHUB_WORKFLOW_REF%%@*}"
+              usual=$(gh api "$api/actions/workflows/${file##*/}/runs?event=workflow_dispatch&status=success&per_page=10" \
+                --jq '[.workflow_runs[] | (.updated_at | fromdate) - (.run_started_at | fromdate)] | sort
+                  | if length > 0 then [(.[length / 2 | floor] / 60 | round), 1] | max else empty end' 2> /dev/null || true)
+              if [[ "$usual" =~ ^[0-9]+$ ]]; then description="$description, usually about $usual min"; fi
+              ;;
+            success)
+              state=success description=passed
+              if [ -n "$start" ]; then
+                took=$((now - start))
+                description="passed in $((took / 60)):$(printf %02d $((took % 60)))"
+              fi
+              ;;
+            failure)
+              state=failure description=failed
+              part="${FAILED_PART:-}"
+              if [ -z "$part" ] && [ -n "$job" ]; then
+                part=$(JOB_ID="$job" gh api "$jobs" --jq '[.jobs[] | select((.id | tostring) == $ENV.JOB_ID) | .steps[]?
+                  | select(.conclusion == "failure") | .name][0] // empty' 2> /dev/null || true)
+              fi
+              if [ -n "$part" ]; then description="failed: $part"; fi
+              ;;
+            cancelled)
+              state=error description=cancelled
+              tip=$(gh api "$api/git/ref/heads/$BRANCH" --jq .object.sha 2> /dev/null || true)
+              limit=""
+              read -ra list <<< "${ids:-}" || true
+              for one in "${list[@]}"; do
+                if [[ "$one" =~ ^[0-9]+$ ]] && [ -z "$limit" ]; then
+                  count=$(gh api "$api/check-runs/$one/annotations" \
+                    --jq '[.[] | select(.message | contains("exceeded the maximum execution time"))] | length' \
+                    2> /dev/null || true)
+                  if [[ "$count" =~ ^[1-9][0-9]*$ ]]; then limit=yes; fi
+                fi
+              done
+              if [[ "$tip" =~ ^[0-9a-f]{40}$ ]] && [ "$tip" != "$sha" ]; then
+                description="cancelled by a newer commit"
+              elif [ -n "$limit" ]; then
+                description="cancelled by the time limit"
+              fi
+              ;;
+            *) state=error description="unknown result" ;;
+          esac
+          description="${description:0:140}"
+          for try in 1 2 3; do
+            if gh api -X POST "$api/statuses/$sha" -f state="$state" -f context="$CONTEXT" \
+              -f description="$description" -f target_url="$url" > /dev/null; then
+              exit 0
+            fi
+            if [ "$try" -lt 3 ]; then sleep 2; fi
+          done
+          if [ "$state" = pending ]; then
+            echo "::warning::the commit status ${CONTEXT} (${state}) was not posted"
+            exit 0
+          fi
+          echo "::error::the commit status ${CONTEXT} (${state}) was not posted; the head may keep a pending status"
+          exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -262,17 +360,19 @@ jobs:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: pyproject.toml
-      # The cached Python environment (ADR-2775): the key step names the cache, the restore brings it back when one
-      # fits, the next step uses it only when it fits this Python and makes a new one otherwise, and the unchanged
-      # install command then only checks it. Rule of the scope: a run reads only caches written by its own ref and, on
-      # a branch other than develop, staging and main, those of develop; it saves only on a push or a dispatch and only
-      # under its own ref, after every check passed, and the merge queue only reads. So develop, staging and main never
-      # read a cache that a pull request's branch wrote.
+      # The cached Python environment and mypy's cache (ADR-2775): the key step names both caches, the restores bring
+      # them back when one fits, the environment is used only when it fits this Python and made anew otherwise, and the
+      # unchanged install command then only checks it. mypy checks its own cache: a module counts as checked only when
+      # its bytes, the bytes of every module it depends on, mypy's version and its options are those of the run that
+      # wrote the cache, and it still reports the errors it found there. Rule of the scope: a run reads only caches
+      # written by its own ref and, on a branch other than develop, staging and main, those of develop; it saves only on
+      # a push or a dispatch and only under its own ref, after every check passed, and the merge queue only reads. So
+      # develop, staging and main never read a cache that a pull request's branch wrote.
       - name: The keys of the caches of this job
         id: cachekey
         env:
           EVENT: ${{ github.event_name }}
-          EXTRAS: platform+platform-test
+          EXTRAS: platform+platform-test+login
           DEPS: ${{ hashFiles('pyproject.toml') }}
         run: |
           # ADR-2775: every value that defines the cached content is in its key, and the ref that wrote it; values come
@@ -309,6 +409,12 @@ jobs:
           path: ~/light-venv
           key: ${{ steps.cachekey.outputs.venv_key }}
           restore-keys: ${{ steps.cachekey.outputs.venv_restore }}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: mypy
+        with:
+          path: .mypy_cache
+          key: ${{ steps.cachekey.outputs.mypy_key }}
+          restore-keys: ${{ steps.cachekey.outputs.mypy_restore }}
       - name: The Python environment of the cache when it fits this Python, else a new one
         run: |
           # ADR-2775: a restored environment that does not fit costs a new one, never a check
@@ -322,7 +428,14 @@ jobs:
             python3 -m venv "$venv"
           fi
           echo "$venv/bin" >> "$GITHUB_PATH"
-      - run: python3 -m pip install -q -e ".[platform,platform-test]"
+      # login: mypy also checks the tests of the login automation, which import playwright
+      - run: python3 -m pip install -q -e ".[platform,platform-test,login]"
+      # The static checks first (ADR-2775): the step `static` decides the commit status of their dispatch, and a step
+      # after a failed one does not run (ADR-902), so their status always reports a run of them. Their command is the
+      # one of platform-static.yml before, on every event.
+      - name: Static checks for this branch
+        id: static
+        run: make -j2 --output-sync=target PYTHON=python3 MYPY_WORKERS=2 platform-types platform-lint
       # One guard of tests/platform/launcher reads the launcher's build. The platform tests never run it here
       # (`LAUNCHER_CHECK=skipped`, tests/platform/launcher/source.py): no light job builds the launcher, and the job
       # `e2e static` of platform-web.yml runs it right after `make launcher-check`, on that build
@@ -341,6 +454,13 @@ jobs:
         with:
           path: ~/light-venv
           key: ${{ steps.cachekey.outputs.venv_key }}
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: >-
+          steps.mypy.outputs.cache-hit != 'true' && (steps.cachekey.outputs.save == 'always' ||
+          (steps.cachekey.outputs.save == 'new' && steps.mypy.outputs.cache-matched-key == ''))
+        with:
+          path: .mypy_cache
+          key: ${{ steps.cachekey.outputs.mypy_key }}
       - name: The time of this part
         env:
           PART: platform tests
@@ -353,6 +473,99 @@ jobs:
           if [ "$took" -gt 420 ]; then
             echo "::warning title=${PART}::took ${took} s, over 7 minutes; move work to the manual suites before it nears the safety net of 10 minutes"
           fi
+      # The result of the static checks as their commit status (ADR-2775): `success` when the step `static` passed,
+      # also when a later step of this part fails or the part is cancelled after it; `cancelled` when the part was
+      # cancelled before it passed; else `failure`, also when a step before it failed.
+      - name: Report the result of the dispatched run as a commit status
+        if: always() && github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONTEXT: platform-static / static (workflow_dispatch)
+          RESULT: >-
+            ${{ steps.static.outcome == 'success' && 'success' || job.status == 'cancelled' && 'cancelled' ||
+            'failure' }}
+          HEAD_INPUT: ${{ inputs.head }}
+          COMMIT: ${{ github.sha }}
+          BRANCH: ${{ github.ref_name }}
+          OWN_JOB: ${{ job.check_run_id }}
+        run: |
+          # ADR-2111: values come through env or a read of the run; a failed read only shortens the text
+          sha="$COMMIT"
+          if [[ "$HEAD_INPUT" =~ ^[0-9a-f]{40}$ ]]; then sha="$HEAD_INPUT"; fi
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          api="repos/$GITHUB_REPOSITORY"
+          jobs="$api/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs"
+          now=$(date -u +%s)
+          # the earliest start of the attempt's jobs that ran and the IDs of all its jobs; this job's ID is `OWN_JOB`
+          # (`job.check_run_id`, the ID the jobs API lists for this job)
+          read -r start ids < <(gh api "$jobs" \
+            --jq '([.jobs[] | select(.conclusion != "skipped") | .started_at // empty | fromdate] | min // "none") as $s
+              | "\($s) \([.jobs[].id | tostring] | join(" "))"' \
+            2> /dev/null || true) || true
+          if ! [[ "$start" =~ ^[0-9]+$ ]] || [ "$start" -gt "$now" ]; then start=""; fi
+          job="${OWN_JOB:-}"
+          if ! [[ "$job" =~ ^[0-9]+$ ]]; then job=""; fi
+          case "$RESULT" in
+            pending)
+              state=pending description=running
+              if [ -n "$start" ]; then description="running since $(date -u -d "@$start" +%H:%M) UTC"; fi
+              file="${GITHUB_WORKFLOW_REF%%@*}"
+              usual=$(gh api "$api/actions/workflows/${file##*/}/runs?event=workflow_dispatch&status=success&per_page=10" \
+                --jq '[.workflow_runs[] | (.updated_at | fromdate) - (.run_started_at | fromdate)] | sort
+                  | if length > 0 then [(.[length / 2 | floor] / 60 | round), 1] | max else empty end' 2> /dev/null || true)
+              if [[ "$usual" =~ ^[0-9]+$ ]]; then description="$description, usually about $usual min"; fi
+              ;;
+            success)
+              state=success description=passed
+              if [ -n "$start" ]; then
+                took=$((now - start))
+                description="passed in $((took / 60)):$(printf %02d $((took % 60)))"
+              fi
+              ;;
+            failure)
+              state=failure description=failed
+              part="${FAILED_PART:-}"
+              if [ -z "$part" ] && [ -n "$job" ]; then
+                part=$(JOB_ID="$job" gh api "$jobs" --jq '[.jobs[] | select((.id | tostring) == $ENV.JOB_ID) | .steps[]?
+                  | select(.conclusion == "failure") | .name][0] // empty' 2> /dev/null || true)
+              fi
+              if [ -n "$part" ]; then description="failed: $part"; fi
+              ;;
+            cancelled)
+              state=error description=cancelled
+              tip=$(gh api "$api/git/ref/heads/$BRANCH" --jq .object.sha 2> /dev/null || true)
+              limit=""
+              read -ra list <<< "${ids:-}" || true
+              for one in "${list[@]}"; do
+                if [[ "$one" =~ ^[0-9]+$ ]] && [ -z "$limit" ]; then
+                  count=$(gh api "$api/check-runs/$one/annotations" \
+                    --jq '[.[] | select(.message | contains("exceeded the maximum execution time"))] | length' \
+                    2> /dev/null || true)
+                  if [[ "$count" =~ ^[1-9][0-9]*$ ]]; then limit=yes; fi
+                fi
+              done
+              if [[ "$tip" =~ ^[0-9a-f]{40}$ ]] && [ "$tip" != "$sha" ]; then
+                description="cancelled by a newer commit"
+              elif [ -n "$limit" ]; then
+                description="cancelled by the time limit"
+              fi
+              ;;
+            *) state=error description="unknown result" ;;
+          esac
+          description="${description:0:140}"
+          for try in 1 2 3; do
+            if gh api -X POST "$api/statuses/$sha" -f state="$state" -f context="$CONTEXT" \
+              -f description="$description" -f target_url="$url" > /dev/null; then
+              exit 0
+            fi
+            if [ "$try" -lt 3 ]; then sleep 2; fi
+          done
+          if [ "$state" = pending ]; then
+            echo "::warning::the commit status ${CONTEXT} (${state}) was not posted"
+            exit 0
+          fi
+          echo "::error::the commit status ${CONTEXT} (${state}) was not posted; the head may keep a pending status"
+          exit 1
 
   # The web part: on a feature run and in the merge queue the web and E2E static checks and the web and UI tests, then
   # the release build checks of the web client, on one runner with one checkout, one Python and one Node setup and one
@@ -470,14 +683,14 @@ jobs:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: pyproject.toml
-      # The cached Python environment of the part `platform`, the same three steps and rule (ADR-2775); this part only
-      # reads it and saves nothing
+      # The cached Python environment of the part `platform`, the same three steps and rule (ADR-2775), with the same
+      # extras, so both parts share one environment; this part only reads it and saves nothing
       - name: The keys of the caches of this job
         if: steps.need.outputs.needed == 'yes'
         id: cachekey
         env:
           EVENT: ${{ github.event_name }}
-          EXTRAS: platform+platform-test
+          EXTRAS: platform+platform-test+login
           DEPS: ${{ hashFiles('pyproject.toml') }}
         run: |
           # ADR-2775: every value that defines the cached content is in its key, and the ref that wrote it; values come
@@ -529,7 +742,7 @@ jobs:
             python3 -m venv "$venv"
           fi
           echo "$venv/bin" >> "$GITHUB_PATH"
-      - run: python3 -m pip install -q -e ".[platform,platform-test]"
+      - run: python3 -m pip install -q -e ".[platform,platform-test,login]"
         if: steps.need.outputs.needed == 'yes'
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: steps.need.outputs.needed == 'yes'
@@ -711,13 +924,14 @@ jobs:
           fi
       # The default CI budget counts the running time of every automatic job of the event (CONTRIBUTING.md), 600 s. The
       # step compares the whole event (ADR-2775): the running time of every job of this attempt so far, this one
-      # included, plus the jobs of the newest run of platform-static for the same head and event, read from the API,
-      # plus the longest measured other automatic work of the event (`other`: the gate's dispatch for a dispatch and the
-      # merge queue, the release pull request, the release source check and the release gate for a push). Where the
-      # run of platform-static cannot be read, its longest measured figure counts (`static`). It warns when that total
-      # passes `limit`, 600 s less a margin of 60 s. tests/platform/test_ci_budget.py derives `other` and `static` from
-      # its measurements, each event kind on its own line. The step never fails the job, and a failed read of this
-      # run's jobs only leaves the comparison out.
+      # included, so the static checks of the part `platform` as well, plus the jobs of the newest run of
+      # platform-static for the same head and event, read from the API (its one job ends within seconds since
+      # ADR-2775), plus the longest measured other automatic work of the event (`other`: the gate's dispatch for a
+      # dispatch and the merge queue, the release pull request, the release source check and the release gate for a
+      # push). Where the run of platform-static cannot be read, its figure of tests/platform/test_ci_budget.py counts
+      # (`static`, an estimate until it is measured). It warns when that total passes `limit`, 600 s less a margin of
+      # 60 s. tests/platform/test_ci_budget.py derives `other` and `static` from its figures, each event kind on its own
+      # line. The step never fails the job, and a failed read of this run's jobs only leaves the comparison out.
       - name: The running time of this event against the CI budget
         env:
           GH_TOKEN: ${{ github.token }}
@@ -725,8 +939,8 @@ jobs:
         run: |
           limit=540
           other=13
-          static=111
-          if [ "$EVENT" = push ]; then other=71; static=109; fi
+          static=5
+          if [ "$EVENT" = push ]; then other=71; static=5; fi
           api="repos/$GITHUB_REPOSITORY"
           now=$(date -u +%s)
           filter='[.jobs[] | select(.started_at != null and .conclusion != "skipped")
@@ -748,7 +962,7 @@ jobs:
             static="$found"
             basis="its run $run"
           else
-            basis="its longest measured run; its run of this head could not be read"
+            basis="its figure of the inventory; its run of this head could not be read"
           fi
           total=$((took + static + other))
           echo "this run ${took} s, platform-static ${static} s (${basis}), the other automatic jobs at most ${other} s (measured): ${total} s of the 600 s of the event"

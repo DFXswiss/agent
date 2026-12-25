@@ -2048,16 +2048,14 @@ CACHE_SAVE_ACTION = "actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
 """The restore and the save half of actions/cache v6.1.0, the commit the heavy workflows pin: each one's `runs` is
 `main` alone, no `pre` and no `post` (ADR-2775)."""
 LIGHT_ACTIONS: dict[str, frozenset[str]] = {
-    # ADR-1998: static runs Python lint and types alone, so it needs no setup-node any more; ADR-2775: it restores and
-    # saves its Python environment and mypy's cache
-    "platform-static.yml/static": frozenset(
-        {CHECKOUT_ACTION, SETUP_PYTHON_ACTION, CACHE_RESTORE_ACTION, CACHE_SAVE_ACTION}
-    ),
-    # setup-python v7.1.0 for the fast consistency tests of the platform, setup-node v7.2.0 for those of the web client
-    # and the release build checks of the web client (each one's `runs`: `main` and `post`, no `pre`); each part runs
-    # on a runner of its own, and the job `check` after them checks out nothing (ADR-1998, amendment on runners of
-    # their own). ADR-2775: the part `platform` restores and saves its Python environment, the part `web` only restores
-    # it.
+    # ADR-2775: the static checks run in the part `platform` of platform-pr-check; the job `static` checks out nothing
+    # and uses no action
+    "platform-static.yml/static": frozenset(),
+    # setup-python v7.1.0 for the static checks and the fast consistency tests of the platform, setup-node v7.2.0 for
+    # those of the web client and the release build checks of the web client (each one's `runs`: `main` and `post`, no
+    # `pre`); each part runs on a runner of its own, and the job `check` after them checks out nothing (ADR-1998,
+    # amendment on runners of their own). ADR-2775: the part `platform` restores and saves its Python environment and
+    # mypy's cache, the part `web` only restores the environment.
     "platform-pr-check.yml/platform": frozenset(
         {CHECKOUT_ACTION, SETUP_PYTHON_ACTION, CACHE_RESTORE_ACTION, CACHE_SAVE_ACTION}
     ),
@@ -4186,6 +4184,12 @@ def _status(workflow: str, state: str, description: str) -> list[str]:
 
 PENDING = "dispatched after Review 1; waiting for the run"
 REFUSED = "the gate's dispatch failed"
+REPORTING = frozenset(
+    name
+    for name in LIGHT_FILES
+    if f"CONTEXT: {dispatch_status.GATE_CONTEXTS[name]}" in (WORKFLOWS / name).read_text(encoding="utf-8")
+)
+"""The committed light workflows whose file names the context the gate posts, so the gate posts `pending` for them."""
 
 
 def test_each_dispatch_posts_pending_right_before_it_on_the_head(tmp_path: Path) -> None:
@@ -4196,8 +4200,12 @@ def test_each_dispatch_posts_pending_right_before_it_on_the_head(tmp_path: Path)
     assert _dispatched(calls) == sorted(LIGHT_FILES)
     expected: list[list[str]] = []
     for call in calls:
-        expected += [_status(call[2], "pending", PENDING), call]
+        # platform-static names no context since ADR-2775: the part `platform` of platform-pr-check posts it
+        if call[2] in REPORTING:
+            expected.append(_status(call[2], "pending", PENDING))
+        expected.append(call)
     assert writes == expected
+    assert sorted(REPORTING) == ["platform-pr-check.yml"]
 
 
 def test_a_refused_dispatch_posts_error_and_fails_the_gate(tmp_path: Path) -> None:
@@ -4220,12 +4228,12 @@ def test_an_already_dispatched_workflow_gets_no_status(tmp_path: Path) -> None:
         "head_repository": {"full_name": "DFXswiss/agent"},
         "head_branch": "feature",
         "head_sha": HEAD,
-        "display_title": f"platform-pr-check for {HEAD}",
+        "display_title": f"platform-static for {HEAD}",
     }
     writes: list[list[str]] = []
-    calls = run_gate(tmp_path, comments=[review_comment()], dispatches={"platform-pr-check.yml": [run]}, writes=writes)
-    assert _dispatched(calls) == ["platform-static.yml"]
-    assert writes == [_status("platform-static.yml", "pending", PENDING), calls[0]]
+    calls = run_gate(tmp_path, comments=[review_comment()], dispatches={"platform-static.yml": [run]}, writes=writes)
+    assert _dispatched(calls) == ["platform-pr-check.yml"]
+    assert writes == [_status("platform-pr-check.yml", "pending", PENDING), calls[0]]
 
 
 def test_a_skipped_workflow_and_a_stopped_gate_post_no_status(tmp_path: Path) -> None:
@@ -4241,10 +4249,11 @@ def test_a_skipped_workflow_and_a_stopped_gate_post_no_status(tmp_path: Path) ->
 
 def _without_report(name: str) -> str:
     """The committed light workflow as a branch from after ADR-902 but before ADR-2111 holds it: it declares the
-    input `head`, and no step posts the status of its dispatch."""
+    input `head`, and no step posts the status of its dispatch (platform-static posts none since ADR-2775)."""
     text = (WORKFLOWS / name).read_text(encoding="utf-8")
     kept = [line for line in text.splitlines(keepends=True) if not line.strip().startswith("CONTEXT: ")]
-    assert len(kept) == len(text.splitlines(keepends=True)) - 2
+    contexts = [job for file, job in dispatch_status.LIGHT_CONTEXTS if file == name]
+    assert len(kept) == len(text.splitlines(keepends=True)) - 2 * len(contexts)
     return "".join(kept)
 
 
@@ -4271,7 +4280,9 @@ def test_a_refused_dispatch_of_a_head_without_the_report_step_posts_no_status(tm
 
 def test_only_the_head_with_the_report_step_gets_the_pending(tmp_path: Path) -> None:
     writes: list[list[str]] = []
+    # the committed platform-static.yml names no context since ADR-2775, so it is its own copy without the report
     files = {"platform-static.yml": _without_report("platform-static.yml")}
+    assert files["platform-static.yml"] == (WORKFLOWS / "platform-static.yml").read_text(encoding="utf-8")
     calls = run_gate(tmp_path, comments=[review_comment()], workflow_files=files, writes=writes)
     by_name = {call[2]: call for call in calls}
     assert writes == [
@@ -5205,9 +5216,10 @@ ACTIONS_RULE = (
     "No action may run before it either: an action's `pre` hook (`runs.pre` of a JavaScript action, "
     "`pre-entrypoint` of a container action) runs before the first step and could write `BASH_ENV` or `PATH` "
     "through `$GITHUB_ENV` and `$GITHUB_PATH` or start a container, so each light job may use only the actions it "
-    "uses today, pinned by exact name and commit (`actions/checkout` in both, `actions/setup-python` in both and "
-    "`actions/setup-node` in both for web checks, and `actions/cache/restore` and `actions/cache/save` for the caches "
-    "of ADR-2775; none has a `pre` hook), and every other `uses:` - another "
+    "uses today, pinned by exact name and commit (`actions/checkout` and `actions/setup-python` in the parts of "
+    "platform-pr-check, `actions/setup-node` in its part for web checks, and `actions/cache/restore` and "
+    "`actions/cache/save` for the caches of ADR-2775, while the job `static` of platform-static uses none since "
+    "ADR-2775; none has a `pre` hook), and every other `uses:` - another "
     "action or ref, a local `./` "
     "action, a `docker://` image or a called workflow - is refused."
 )
@@ -7384,21 +7396,9 @@ def test_the_required_light_check_runs_the_static_checks_of_the_web_client() -> 
     verdict = _named_step(None, "check", "Every part that had to run passed")
     assert "alone" not in verdict["run"]
     assert set(verdict["env"]) == {"PLATFORM", "WEB"}
-    static = committed()["platform-static.yml"]["jobs"]["static"]["steps"]
-    # the last step after the checks posts a dispatched run's result as its commit status (ADR-2111); between them only
-    # the saves of the two caches (ADR-2775)
-    assert static[-1] == dispatch_status.light_final("platform-static.yml", "static")
-    assert static[-4] == {
-        "name": "Static checks for this branch",
-        "run": "make -j2 --output-sync=target PYTHON=python3 MYPY_WORKERS=2 platform-types platform-lint",
-    }
-    assert [step.get("uses") for step in static[-3:-1]] == [CACHE_SAVE_ACTION, CACHE_SAVE_ACTION]
-    assert [step for step in static if "uses" in step and step["uses"] == SETUP_NODE_ACTION] == []
-    runs = [str(step.get("run") or "") for step in static]
-    assert not any("npm" in run or "platform-static-web" in run or "light_consistency" in run for run in runs)
     index = steps.index(step)
     assert any(item.get("uses") == SETUP_NODE_ACTION for item in steps[:index])
-    install = {"if": NEED_CONDITION, "run": 'python3 -m pip install -q -e ".[platform,platform-test]"'}
+    install = {"if": NEED_CONDITION, "run": 'python3 -m pip install -q -e ".[platform,platform-test,login]"'}
     assert install in steps[:index]
     makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
     assert _make_rule(makefile, "platform-static-web") == (" ".join(WEB_STATIC_RECIPES), ())
@@ -7417,6 +7417,32 @@ def test_the_required_light_check_runs_the_static_checks_of_the_web_client() -> 
     )
     assert not HEAVY_COMMAND.search(step["run"])
     assert violations(committed()) == []
+
+
+def test_the_part_platform_runs_the_static_checks_and_platform_static_none() -> None:
+    """ADR-2775: the static checks run in the part `platform`, right after its install and before its consistency tests;
+    its last step posts their result as the commit status of a dispatched run (ADR-2111), after the saves of the two
+    caches and the time of the part. platform-static runs its head check and one shell step."""
+    platform = _pr_check_steps(job="platform")
+    checks = {
+        "name": "Static checks for this branch",
+        "id": "static",
+        "run": "make -j2 --output-sync=target PYTHON=python3 MYPY_WORKERS=2 platform-types platform-lint",
+    }
+    at = platform.index(checks)
+    assert platform[at - 1] == {"run": 'python3 -m pip install -q -e ".[platform,platform-test,login]"'}
+    assert platform[at + 1]["name"] == "The fast consistency tests of the platform"
+    assert [step.get("uses") for step in platform[at + 2 : at + 4]] == [CACHE_SAVE_ACTION, CACHE_SAVE_ACTION]
+    assert platform[-2]["name"] == "The time of this part"
+    assert platform[-1] == dispatch_status.light_final("platform-pr-check.yml", "platform")
+    assert [step for step in platform if "uses" in step and step["uses"] == SETUP_NODE_ACTION] == []
+    runs = [str(step.get("run") or "") for step in platform]
+    assert not any("npm" in run or "platform-static-web" in run for run in runs)
+    static = committed()["platform-static.yml"]["jobs"]["static"]["steps"]
+    assert static[0] == RACE_STEP
+    assert len(static) == 2
+    assert set(static[1]) == {"name", "run"}
+    assert static[1]["run"].startswith("echo ")
 
 
 def test_without_the_web_static_step_the_pin_fails() -> None:
