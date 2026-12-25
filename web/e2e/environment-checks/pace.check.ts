@@ -13,6 +13,7 @@ test('more API requests than the test names', async ({ request }) => {
   for (let count = 0; count < 4; count += 1) await request.get('/v1/health').catch(() => undefined);
 });
 
+// as many as the first test: with fewer, the requests of the old process leave the window without a wait
 test('a test in a new process', async ({ request }) => {
-  await request.get('/v1/health');
+  for (let count = 0; count < 3; count += 1) await request.get('/v1/health');
 });

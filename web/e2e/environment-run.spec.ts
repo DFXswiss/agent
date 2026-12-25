@@ -139,8 +139,8 @@ test('a run keeps its pace over the API requests', async ({ browserName: _browse
     const tests = of(log, 'test');
     expect(tests.map((line) => line.result)).toEqual(['passed', 'failed', 'passed']);
     expect(String(tests[1]!.error)).toContain('more than the 3 API requests the topic of the test names');
-    // the reporter's one, then three tests with 3, 3 and 1; the times of arrival differ a little from those of sending
-    expect(received).toHaveLength(8);
+    // the reporter's one, then three tests with 3 each; the times of arrival differ a little from those of sending
+    expect(received).toHaveLength(10);
     received.slice(4).forEach((time, index) => expect(time - received[index]!).toBeGreaterThan(5_900));
     // the wait is longer than the timeout of the tests and stands in no measured time
     expect(tests[1]!.waited_ms).toBeGreaterThan(4_000);
