@@ -16,9 +16,9 @@
   owner's own. For a session of an admin's private organization while the hub's switch `admin_private_accesses` is on,
   the record of an organization its owner is an active admin of by this executor's verified logs (`served`,
   `model.hosted.private_served`, ADR-1907) serves as well, opened the same way with that organization's credential key
-  and only when its cached record is the ordered one. Only the executor's cache of it follows the organization's
-  change notice (`credentials.identities.refresh`, `cache.ORG_KINDS`; KONZEPT E-95: no other device reads an
-  organization's key).
+  and only when its cached record is the ordered one. The executor's cache of the records follows the organization's
+  change notice and list like that of every device that holds the organization's key
+  (`credentials.program_records.reread`, `reread_regularly`; ADR-1882 as amended on 2026-12-23 and 2026-12-24).
 - `shared` (`subscription`) of the first program: the further subscription `subscription_id`, fetched and verified
   (`credentials.subscriptions`), its token current (`expires_at`), and its **sealed** use allowing the session's
   organization by the one rule of the runner (`model.operator.sealed_use_allows`: `orgs` names it, or `pool` while

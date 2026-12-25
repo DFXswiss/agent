@@ -261,7 +261,7 @@ def test_every_field_a_step_can_show_has_words_in_the_web_client() -> None:
     words = set(re.findall(r"'([a-z_]+)'", listed))
     assert words == decisive
     for language in ("en", "de"):
-        catalog = REPO / "web" / "src" / "core" / "i18n" / "catalog" / f"confirmations.{language}.json"
+        catalog = REPO / "web" / "src" / "core" / "i18n" / "lazy" / f"confirmations.{language}.json"
         keys = json.loads(catalog.read_text(encoding="utf-8"))
         assert {key.removeprefix("field.") for key in keys if key.startswith("field.")} == decisive, language
 

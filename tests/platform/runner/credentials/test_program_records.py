@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -16,8 +17,9 @@ import pytest
 from agent_runner.credentials import cache, program_records, subscriptions
 from agent_runner.credentials.cache import CredentialUnavailable
 from agent_runner.credentials.hints import HANDLERS as HINTS
+from agent_runner.credentials.reconcile import STEPS
 from agent_runner.crypto.ids import uuid7
-from agent_runner.model import access, ordered, orders
+from agent_runner.model import access, gateways, ordered, orders
 from agent_runner.relay.resolver import ExecutorResolver
 from agent_runner.sessions.records import time_text
 
@@ -227,6 +229,166 @@ def test_a_change_notice_reads_the_records_again_and_a_gone_one_is_purged_by_its
     run(store_dsn, body)
 
 
+def serve(monkeypatch: pytest.MonkeyPatch, desired: dict[str, Any] | None) -> None:
+    """The session service with this desired state, as the last reconcile left it."""
+    service = SimpleNamespace(env=SimpleNamespace(desired=desired))
+    monkeypatch.setattr(gateways, "running_service", lambda _context: service)
+
+
+def noticed(env: Env) -> None:
+    """The hub's notice of a change of the organization's records of the kind: one for all of them, cleared by the read
+    of the primary one and by the list (`agent_hub.credentials.notices`)."""
+    env.hub.changed = [ORG_A]
+    primary = f"/v1/device/credentials/{ORG_A}/{PROGRAM_KIND}"
+    clears = {primary, f"/v1/device/subscriptions?owner_id={ORG_A}&kind={PROGRAM_KIND}"}
+    original = env.hub.route
+
+    def route(method: str, target: str, body: Any) -> tuple[int, dict[str, Any]]:
+        status, answer = original(method, target, body)
+        if method == "GET" and target in clears and status in (200, 404):
+            env.hub.changed = []
+        return status, answer
+
+    env.hub.route = route  # type: ignore[method-assign]
+
+
+@pytest.mark.parametrize("case", ["no_state_yet", "list_refused", "list_lost"])
+def test_a_change_notice_stays_until_the_further_records_were_listed(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    """A device that renews nothing learns of a changed further record from the notice alone. When it cannot list the
+    records - before its first desired state, or the hub refuses or does not answer -, it leaves the primary one unread
+    as well: that read would clear the notice. The next reconcile reads every record."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        primary, second, third = three(hub)
+        await program_records.reread(env.context, ORG_A, DESIRED)
+        hub.add(login("one-new"), owner=ORG_A, kind=PROGRAM_KIND, primary=True, version=2, record_id=primary)
+        hub.add(login("two-new"), owner=ORG_A, kind=PROGRAM_KIND, version=2, record_id=second)
+        noticed(env)
+        serve(monkeypatch, None if case == "no_state_yet" else DESIRED)
+        with monkeypatch.context() as patched:
+            if case == "list_refused":
+                hub.list_refusals[ORG_A] = (503, {"error": "unavailable"})
+            elif case == "list_lost":
+
+                def lost(_query: dict[str, list[str]]) -> tuple[int, dict[str, Any]]:
+                    raise httpx.ReadError("connection lost")
+
+                patched.setattr(hub, "listing", lost)
+            await HINTS["credentials"](env.context, {"owner_id": ORG_A})
+        hub.list_refusals.clear()
+        assert env.hub.changed == [ORG_A]
+        assert [await token_of(env, record_id) for record_id in (primary, second, third)] == ["one", "two", "three"]
+        found = await env.desired()
+        found.desired = {**(found.desired or {}), **DESIRED}
+        assert found.desired["credentials_changed"] == [ORG_A]
+        (step,) = STEPS
+        await step.run(found)
+        assert env.hub.changed == []
+        assert [await token_of(env, record_id) for record_id in (primary, second, third)] == [
+            "one-new",
+            "two-new",
+            "three",
+        ]
+
+    run(store_dsn, body)
+
+
+@pytest.mark.parametrize("answer", ["refused", "lost"])
+@pytest.mark.parametrize("failing", ["further", "primary", "first_program"])
+def test_a_record_that_could_not_be_read_after_the_list_is_read_with_the_next_reconcile(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, failing: str, answer: str
+) -> None:
+    """The list clears the hub's notice before the listed records and the primary one are read. When one of these reads
+    fails, the device reads the owner's records again with each reconcile until all were read, and then no more."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        primary, second, _third = three(hub)
+        first = hub.add(subscription_body(), owner=ORG_A)
+        await program_records.reread(env.context, ORG_A, DESIRED)
+        hub.add(login("one-new"), owner=ORG_A, kind=PROGRAM_KIND, primary=True, version=2, record_id=primary)
+        hub.add(login("two-new"), owner=ORG_A, kind=PROGRAM_KIND, version=2, record_id=second)
+        hub.add(subscription_body(), owner=ORG_A, version=2, record_id=first)
+        noticed(env)
+        serve(monkeypatch, DESIRED)
+        failing_read = {
+            "further": f"/v1/device/subscriptions/{second}",
+            "primary": f"/v1/device/credentials/{ORG_A}/{PROGRAM_KIND}",
+            "first_program": f"/v1/device/subscriptions/{first}",
+        }[failing]
+        original = env.hub.route
+
+        def failed(method: str, target: str, body: Any) -> tuple[int, dict[str, Any]]:
+            if target != failing_read:
+                return original(method, target, body)
+            if answer == "lost":
+                raise httpx.ReadError("connection lost")
+            return 503, {"error": "unavailable"}
+
+        async def read() -> tuple[str, str, int]:
+            async with env.pool.connection() as conn:
+                found = await subscriptions.cached(conn, first)
+            assert found is not None
+            return await token_of(env, primary), await token_of(env, second), found.version
+
+        async def reconcile() -> int:
+            found = await env.desired()
+            found.desired = {**(found.desired or {}), **DESIRED}
+            assert found.desired["credentials_changed"] == []  # the hub names the owner no more
+            before = len(gets(env))
+            (step,) = STEPS
+            await step.run(found)
+            return len(gets(env)) - before
+
+        env.hub.route = failed  # type: ignore[method-assign]
+        await HINTS["credentials"](env.context, {"owner_id": ORG_A})
+        behind = {"further": ("one-new", "two", 2), "primary": ("one", "two-new", 2)}
+        assert await read() == behind.get(failing, ("one-new", "two-new", 1))
+        assert await reconcile() > 0  # still failing: asked again, and kept
+        assert await read() == behind.get(failing, ("one-new", "two-new", 1))
+        env.hub.route = original  # type: ignore[method-assign]
+        assert await reconcile() > 0
+        assert await read() == ("one-new", "two-new", 2)
+        assert await reconcile() == 0
+
+    run(store_dsn, body)
+
+
+def test_a_refused_record_is_not_asked_for_again(store_dsn: str) -> None:
+    """A refusal another round would not change - no right to the record - waits for the next notice."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        _primary, second, _third = three(hub)
+        hub.refusals[second] = (403, {"error": "forbidden"})
+        await program_records.reread(env.context, ORG_A, DESIRED)
+        assert cache.unread(env.context) == set()
+        hub.refusals[second] = (429, {"error": "rate_limited"})
+        await program_records.reread(env.context, ORG_A, DESIRED)
+        assert cache.unread(env.context) == {ORG_A}
+        await program_records.reread(env.context, ORG_A, None)  # without a desired state not every record is read
+        assert cache.unread(env.context) == {ORG_A}
+
+    run(store_dsn, body)
+
+
+def test_towards_an_older_hub_the_notice_reads_the_primary_record_alone(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        primary, _second, _third = three(hub)
+        noticed(env)
+        serve(monkeypatch, {"subscriptions": {"api": program_records.API - 1}})
+        await HINTS["credentials"](env.context, {"owner_id": ORG_A})
+        assert [target for target in gets(env) if "kind=" in target] == []
+        assert (env.hub.changed, await by_id(env)) == ([], [])
+        calls = len(gets(env))
+        assert await token_of(env, primary) == "one"
+        assert len(gets(env)) == calls  # read with the notice
+
+    run(store_dsn, body)
+
+
 def test_the_list_is_read_only_for_an_organization_and_from_a_hub_that_knows_it(store_dsn: str) -> None:
     async def body(env: Env, hub: SubscriptionHub) -> None:
         three(hub)
@@ -234,8 +396,6 @@ def test_the_list_is_read_only_for_an_organization_and_from_a_hub_that_knows_it(
         broken = {"subscriptions": {"api": True}}
         for owner, desired in ((ORG_A, older), (ORG_A, None), (ORG_A, broken), (ALICE, DESIRED)):
             assert await program_records.sync(env.context, owner, desired) is False
-        assert [target for target in gets(env) if "kind=" in target] == []
-        await HINTS["credentials"](env.context, {"owner_id": ORG_A})  # the kit's hub announces no such level
         assert [target for target in gets(env) if "kind=" in target] == []
 
     run(store_dsn, body)

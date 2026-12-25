@@ -10,7 +10,7 @@ kinds and days.
 Measured at the hub as ADR-1191 section 2 says (`Timer` around the app's whole ASGI stack), the slowest of `CALLS`
 calls each, after one warm call: `GET /v1/platform/fleet` (with `fleet.KIND_SQL`, and for the record with it
 replaced by the CI rule alone, the read from before the change) and `GET /v1/monitoring/runner-hours` of every
-range. The statements of one rollup pass that read `hub.test_vm` (the hours it recomputes, `TOUCHED_HOURS` and
+range. The statements of one rollup pass that read `hub.test_vm` (the hours it recomputes, `NAMED_VMS` and
 `_HOUR_KIND`) are timed one by one through `psycopg.Connection.execute`. Every figure is printed (`pytest -s`) and
 held to 100 ms; the tables are vacuumed and analyzed first (`tests.platform.hub.quiet`)."""
 
@@ -214,7 +214,9 @@ def test_the_test_vm_designation_holds_the_bound(seeded: tuple[Watch, str], monk
     # the hours of the pass (`rollup.fill_hours`, as `roll_up` runs them), whose statements read hub.test_vm; the rest
     # of the pass is unchanged by ADR-1836 and measured by its own tests
     with watch.hub.pool.connection() as connection, connection.transaction():
-        assert rollup.fill_hours(connection, watch.now()) > 0
+        cursor = connection.execute("SELECT received_through FROM hub.metric_rollup_cursor WHERE id = 1").fetchone()
+        assert cursor is not None
+        assert rollup.fill_hours(connection, watch.now(), rollup.read_touched(connection, cursor[0])) > 0
     monkeypatch.setattr(psycopg.Connection, "execute", execute)
     assert timed, "the pass read hub.test_vm"
     for seconds, text in timed:

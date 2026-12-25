@@ -25,12 +25,15 @@ Every decided claim is audited `loki.claim` (`ACTION`). A session that is not th
 
 Locks (ADR-1191; the order of the work start, `agent_hub.capacity.starts`, "Lock order"): the session is found without a
 lock, then the global audit lock is taken while the claim holds no row, then the session row without waiting
-(`taskstate.ROW_LOCK SKIP LOCKED`), then the lock of the log queries. A writer of the session holds its row and takes
-the audit lock after it (`agent_hub.sessions.transitions.apply`: task, session, then its audit row, the order of
-`agent_hub.sessions.taskstate`); a claim that took the audit lock first and then waited for that row closed a cycle
-(production 2026-12-24: `DeadlockDetected` at the claim's update of the row, answered `500` after the deadlock timeout).
-A held row now answers `agent_hub.errors.busy` (`503`, `Retry-After: 1`) at once: nothing changed, and the runner tries
-the start again (`agent_runner.loki.claims`, `UNANSWERED`).
+(`taskstate.ROW_LOCK SKIP LOCKED`), then the lock of the log queries. Every writer of the session takes the audit lock
+before its task and session rows (`agent_hub.sessions.transitions.apply` through `taskstate.lock_task`, the one order of
+`agent_hub.sessions.taskstate`), so the claim waits for the audit lock like every writer of the hub - only as long as
+another writer holds it, never more than its hold (ADR-1191) - and then finds the row free. Before that order a
+transition held the session row and took the audit lock only for its audit row; a claim that held the audit lock and
+waited for that row closed a cycle (production 2026-12-24: `DeadlockDetected` at the claim's update of the row,
+answered `500` after the deadlock timeout). A row held all the same (a writer outside that order) answers
+`agent_hub.errors.busy` (`503`, `Retry-After: 1`) at once: nothing changed, and the runner tries the start again
+(`agent_runner.loki.claims`, `UNANSWERED`).
 """
 
 from __future__ import annotations

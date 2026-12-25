@@ -25,11 +25,14 @@ ALL_ON = {
     "conflict_fixes": True,
     "due": True,
     "mentioned": True,
+    "offer": True,
+    "rule": True,
     "sprint": True,
     "status": True,
 }
 """Every preference key of the local hub: work management (`due` of WM-09 included) and auto-fix (ADR-1088,
-`pr.conflict_unfixable`) are on; `sprint` is the key of `sprint.state` (ADR-906 section 4, WM-07)."""
+`pr.conflict_unfixable`) are on; `sprint` is the key of `sprint.state` (ADR-906 section 4, WM-07),
+`offer` and `rule` are those of the automation rules (sections 8 and 9, WM-14)."""
 
 
 def _setup(real: RealHub) -> tuple[Person, Person, str, str]:

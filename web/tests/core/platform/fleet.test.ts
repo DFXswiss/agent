@@ -290,7 +290,11 @@ describe('parseFleet', () => {
     // the agent VM with its two sessions is the device's active work; the pool, stopped, set aside and stale work VM
     // are inventory only
     expect(fleet.devices[0]!.active).toEqual({ sessions: 2, vms: 1, tests: 0 });
-    expect(fleet.devices[0]!.pause).toBeNull();
+    // the pause of a production release: its time and reason, without the release's own fields
+    expect(fleet.devices[0]!.pause).toEqual({
+      at: '2026-12-04T11:00:00.000Z',
+      reason: 'Production release 0123456789ab',
+    });
     expect(fleet.vms.map((item) => item.group)).toEqual(['agent', 'pool', 'stopped', 'broken', 'work']);
     const device = fleet.devices[0]!;
     // its CPU fully in use is its load score and no reason of the capacity warning (ADR-819)
