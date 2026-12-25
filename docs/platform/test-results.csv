@@ -197,7 +197,7 @@ hub/scheduler: occupancy,2026-12-25T03:45:44Z,77.904,4,pass
 
 hub/scheduler: placement and reach,2026-12-24T23:43:10Z,104.989,4,pass
 
-hub/sessions,2026-12-25T01:38:42Z,50.297,4,pass
+hub/sessions,2026-12-25T08:58:46Z,53.811,2,pass
 
 hub/sessions: device state and recovery,2026-12-25T03:47:17Z,158.403,4,fail
 
@@ -215,7 +215,7 @@ hub/subscriptions,2026-12-25T04:46:50Z,189.288,2,pass
 
 hub/supervision,2026-12-25T03:54:23Z,134.678,4,pass
 
-hub/tasks,2026-12-25T02:16:36Z,210.377,4,pass
+hub/tasks,2026-12-25T09:20:38Z,219.095,2,pass
 
 hub/tasks: creation and prompts,2026-12-25T06:34:19Z,124.317,4,pass
 
