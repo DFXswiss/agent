@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import ast
 import threading
-import time
 import uuid
 from pathlib import Path
 from types import MappingProxyType
@@ -39,9 +38,8 @@ from tests.platform.hub.agents.test_orchestrator import Scene, confirm, hand_ove
 from tests.platform.hub.agents.test_scope import routes
 from tests.platform.hub.conftest import HubDatabase, HubHarness
 from tests.platform.hub.device.support import Fleet
+from tests.platform.hub.lock_waits import until_waiting
 from tests.platform.hub.orgs.support import World
-
-WAIT_SECONDS = 30
 
 
 @pytest.fixture
@@ -52,15 +50,6 @@ def world(hub: HubHarness) -> World:
 @pytest.fixture
 def fleet(world: World) -> Fleet:
     return Fleet(world)
-
-
-def waiting(holder: psycopg.Connection[Any]) -> int:
-    """The lock waits of other backends of the test database."""
-    found = holder.execute(
-        "SELECT count(*) FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid"
-        " WHERE NOT l.granted AND a.datname = current_database() AND l.pid <> pg_backend_pid()"
-    ).fetchone()
-    return int(found[0]) if found is not None else 0
 
 
 def test_two_concurrent_creations_of_one_user_store_one(world: World, migrated_db: HubDatabase) -> None:
@@ -79,10 +68,7 @@ def test_two_concurrent_creations_of_one_user_store_one(world: World, migrated_d
         holder.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (store.PAIRING_LOCK, user.id))
         for thread in threads:
             thread.start()
-        deadline = time.monotonic() + WAIT_SECONDS
-        while waiting(holder) < len(threads):
-            assert time.monotonic() < deadline, "both creations wait inside the hub"
-            time.sleep(0.05)
+        until_waiting(world.hub.pool, len(threads), what="the two creations")  # not a fixed sleep (`lock_waits`)
     for thread in threads:
         thread.join(timeout=60)
         assert not thread.is_alive()
