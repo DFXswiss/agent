@@ -407,7 +407,7 @@ PUT /v1/orgs/{org}/costs/value/settings,0,0
 POST /v1/orgs/{org}/credentials/rotate,0,0
 GET /v1/orgs/{org}/deploy-attention,0,0
 GET /v1/orgs/{org}/devices,80.5,2026-12-24T08:57:31.629Z
-PUT /v1/orgs/{org}/devices/{device}/operator-root,0,0
+PUT /v1/orgs/{org}/devices/{device}/operator-root,3.5,2026-12-25T01:44:11.685Z
 DELETE /v1/orgs/{org}/github-owners/{owner},0,0
 PUT /v1/orgs/{org}/github-owners/{owner},0,0
 GET /v1/orgs/{org}/invites,0,0
@@ -533,10 +533,10 @@ GET /v1/platform/central,0,0
 POST /v1/platform/central,0,0
 GET /v1/platform/central-secrets,0,0
 POST /v1/platform/central-secrets,0,0
-PUT /v1/platform/decisions,0,0
-PUT /v1/platform/devices/{device}/pause,0,0
-POST /v1/platform/devices/{device}/retire,0,0
-PUT /v1/platform/devices/{device}/vm-class,0,0
+PUT /v1/platform/decisions,4.5,2026-12-25T01:44:15.827Z
+PUT /v1/platform/devices/{device}/pause,52.1,2026-12-25T01:44:39.443Z
+POST /v1/platform/devices/{device}/retire,6.5,2026-12-25T01:44:43.883Z
+PUT /v1/platform/devices/{device}/vm-class,5.2,2026-12-25T01:44:48.238Z
 GET /v1/platform/enrollments,0,0
 GET /v1/platform/fleet,0,0
 GET /v1/platform/github-budgets,0,0
@@ -602,7 +602,7 @@ GET /v1/tasks/{task}/logs/{object}/chunks/{index},0,0
 POST /v1/tasks/{task}/mentions,0,0
 PUT /v1/tasks/{task}/model,0,0
 POST /v1/tasks/{task}/model-consent,0,0
-DELETE /v1/tasks/{task}/modes/{mode},0,0
+DELETE /v1/tasks/{task}/modes/{mode},20.5,2026-12-25T01:44:55.840Z
 PUT /v1/tasks/{task}/modes/{mode},0,0
 GET /v1/tasks/{task}/monitor,0,0
 PUT /v1/tasks/{task}/monitor,0,0
@@ -622,10 +622,10 @@ POST /v1/tasks/{task}/todos/{todo}/done,0,0
 POST /v1/tasks/{task}/todos/{todo}/drop,0,0
 POST /v1/tasks/{task}/todos/{todo}/reopen,0,0
 GET /v1/tasks/{task}/transitions,0,0
-DELETE /v1/tasks/{task}/watch,0,0
-PUT /v1/tasks/{task}/watch,0,0
+DELETE /v1/tasks/{task}/watch,3.3,2026-12-25T01:45:06.945Z
+PUT /v1/tasks/{task}/watch,18.8,2026-12-25T01:45:13.766Z
 GET /v1/tasks/{task}/watchers,0,0
-POST /v1/tasks/{task}/watchers,0,0
+POST /v1/tasks/{task}/watchers,6.4,2026-12-25T01:45:20.247Z
 GET /v1/tasks/{task}/worklogs,0,0
 POST /v1/tasks/{task}/worklogs,0,0
 POST /v1/tasks/{task}/worklogs/{worklog}/void,0,0

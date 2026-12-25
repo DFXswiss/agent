@@ -10,12 +10,12 @@ hostchrome/isolation,0,0,,
 hub volume/automation and boards,0,0,,
 hub volume/calls,0,0,,
 hub volume/tasks and topics,0,0,,
-hub/agents,0,0,,
+hub/agents,2026-12-25T01:31:23Z,96.912,4,fail
 hub/analysis and attachments,0,0,,
 hub/attention,0,0,,
 hub/audit,0,0,,
 hub/auth,0,0,,
-hub/autofix,0,0,,
+hub/autofix,2026-12-25T01:25:15Z,109.350,4,pass
 hub/automation,0,0,,
 hub/automerge,0,0,,
 hub/automerge: decided and handover reports,0,0,,
@@ -26,20 +26,20 @@ hub/backup: restore,0,0,,
 hub/backup: split and memory,0,0,,
 hub/basics,0,0,,
 hub/billing and costs,0,0,,
-hub/boards,0,0,,
+hub/boards,2026-12-25T00:43:00Z,93.559,4,pass
 hub/boards: room and unseen,0,0,,
 hub/capacity,0,0,,
 hub/capacity: rebalance and run placement,0,0,,
-hub/capacity: work start,0,0,,
+hub/capacity: work start,2026-12-25T00:34:54Z,421.108,4,fail
 hub/central,0,0,,
 hub/ci start,0,0,,
 hub/community and invites,0,0,,
-hub/contexts,0,0,,
+hub/contexts,2026-12-25T01:30:34Z,49.251,4,pass
 hub/contexts: core reads and reviews,0,0,,
 hub/contexts: device records and occupancy,0,0,,
 hub/contexts: hub bookings and outcomes,0,0,,
-hub/contexts: merge obligations,0,0,,
-hub/contexts: pull request links and people,0,0,,
+hub/contexts: merge obligations,2026-12-25T02:10:59Z,341.091,4,pass
+hub/contexts: pull request links and people,2026-12-25T02:18:54Z,335.923,4,fail
 hub/contexts: pull request watch,0,0,,
 hub/coordinator,0,0,,
 hub/core,0,0,,
@@ -47,35 +47,35 @@ hub/credentials,0,0,,
 hub/credentials: device login occupancy,0,0,,
 hub/credentials: own login occupancy,0,0,,
 hub/credentials: program login,0,0,,
-hub/crypto and db,0,0,,
+hub/crypto and db,2026-12-25T02:02:07Z,71.732,4,pass
 hub/dates and events,0,0,,
-hub/deploy and release,0,0,,
-hub/devices,0,0,,
+hub/deploy and release,2026-12-25T00:50:18Z,364.466,4,pass
+hub/devices,2026-12-25T00:55:54Z,93.283,4,pass
 hub/early stop,0,0,,
 hub/evaluation and glance,0,0,,
-hub/failover,0,0,,
+hub/failover,2026-12-25T01:02:04Z,91.200,4,pass
 hub/github,0,0,,
 hub/github mirror,0,0,,
 hub/guest link and host bridge,0,0,,
-hub/launcher and mac booking,0,0,,
-hub/logs,0,0,,
+hub/launcher and mac booking,2026-12-25T01:29:26Z,71.350,4,pass
+hub/logs,2026-12-25T00:57:11Z,176.156,4,pass
 hub/main agents and me,0,0,,
 hub/merging,0,0,,
 hub/merging: merge managers,0,0,,
 hub/messages,0,0,,
-hub/milestones and modes,0,0,,
-hub/models,0,0,,
-hub/models: access,0,0,,
+hub/milestones and modes,2026-12-25T01:35:05Z,89.430,4,pass
+hub/models,2026-12-25T00:41:44Z,116.459,4,pass
+hub/models: access,2026-12-25T01:32:29Z,104.692,4,fail
 hub/models: organization programs,0,0,,
 hub/models: private admin access,0,0,,
 hub/models: program limits and quotas,0,0,,
-hub/models: replay and refusals,0,0,,
+hub/models: replay and refusals,2026-12-25T01:36:17Z,89.245,4,fail
 hub/models: reviews,0,0,,
 hub/models: subscriptions,0,0,,
 hub/monitor operations,0,0,,
 hub/monitoring,0,0,,
 hub/monitoring: capacity and delivery,0,0,,
-hub/monitoring: fleet and devices,0,0,,
+hub/monitoring: fleet and devices,2026-12-25T01:39:26Z,119.750,4,fail
 hub/monitoring: github,0,0,,
 hub/moved target,0,0,,
 hub/operations,0,0,,
@@ -84,9 +84,9 @@ hub/operations: child sessions,0,0,,
 hub/operations: records,0,0,,
 hub/operations: register and dispatch,0,0,,
 hub/organizations,0,0,,
-hub/outbox,0,0,,
-hub/placement,0,0,,
-hub/platform,0,0,,
+hub/outbox,2026-12-25T01:03:08Z,136.359,4,pass
+hub/placement,2026-12-25T01:13:07Z,69.981,4,pass
+hub/platform,2026-12-25T01:23:39Z,53.766,4,pass
 hub/profiles and reports,0,0,,
 hub/pull request flow,0,0,,
 hub/pulls,0,0,,
@@ -97,23 +97,23 @@ hub/requests,0,0,,
 hub/scheduler,0,0,,
 hub/scheduler: occupancy,0,0,,
 hub/scheduler: placement and reach,0,0,,
-hub/sessions,0,0,,
+hub/sessions,2026-12-25T01:38:42Z,50.297,4,pass
 hub/sessions: device state and recovery,0,0,,
 hub/sessions: routing,0,0,,
 hub/sprints,0,0,,
 hub/storage,0,0,,
-hub/stream,0,0,,
+hub/stream,2026-12-25T01:00:00Z,163.896,4,pass
 hub/stream: terminal,0,0,,
 hub/subscriptions,0,0,,
-hub/supervision,0,0,,
-hub/tasks,0,0,,
+hub/supervision,2026-12-25T01:05:03Z,140.083,4,pass
+hub/tasks,2026-12-25T02:16:36Z,210.377,4,pass
 hub/tasks: creation and prompts,0,0,,
 hub/tasks: query,0,0,,
-hub/telegram and telemetry,0,0,,
+hub/telegram and telemetry,2026-12-25T01:20:07Z,70.887,4,pass
 hub/urgency,0,0,,
 hub/usage,0,0,,
-hub/watchers and whiteboards,0,0,,
-hub/work items,0,0,,
+hub/watchers and whiteboards,2026-12-25T01:24:23Z,67.061,4,pass
+hub/work items,2026-12-25T01:14:19Z,267.072,4,fail
 hub/workflows,0,0,,
 hub/worklogs,0,0,,
 legacy/a38,0,0,,
@@ -210,7 +210,7 @@ web core/monitoring and release,0,0,,
 web core/net and store,0,0,,
 web core/pulls and records,0,0,,
 web core/tasks,0,0,,
-web core/work management,0,0,,
+web core/work management,2026-12-25T01:44:03Z,1.703,4,pass
 web e2e devices/agents,0,0,,
 web e2e devices/attention,0,0,,
 web e2e devices/attention at volume,0,0,,

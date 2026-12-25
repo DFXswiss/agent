@@ -248,19 +248,22 @@ def _central_session(connection: Connection, view: DeviceView, item: Item) -> Se
 
 
 _LINKS = (
-    "SELECT k.n, s.org_id, s.wg_id, s.device_id, l.task_id, t.state = 'closed', l.outcome, l.outcome_at,"
-    " b.tag IS NOT NULL AND (c.covered IS NOT FALSE OR l.outcome = 'merged')"
+    "SELECT k.n, s.org_id, s.wg_id, s.device_id, l.task_id,"
+    " (SELECT t.state FROM hub.task t WHERE t.id = l.task_id) = 'closed', l.outcome, l.outcome_at,"
+    " (SELECT true FROM hub.pr_link_outcome_booking b WHERE b.wg_id = l.wg_id AND b.epoch = l.epoch AND b.tag = l.tag)"
+    " IS NOT NULL AND ((SELECT c.covered FROM hub.pr_link_outcome_compare c"
+    " WHERE c.wg_id = l.wg_id AND c.epoch = l.epoch AND c.tag = l.tag) IS NOT FALSE OR l.outcome = 'merged')"
     " FROM unnest(%b::uuid[], %b::int[], %b::text[])"
     " WITH ORDINALITY AS k(session_id, epoch, tag, n) JOIN hub.session s ON s.id = k.session_id"
     " LEFT JOIN hub.pr_link l ON l.wg_id = s.wg_id AND l.epoch = k.epoch AND l.tag = k.tag AND l.session_id = s.id"
-    " LEFT JOIN hub.task t ON t.id = l.task_id"
-    " LEFT JOIN hub.pr_link_outcome_booking b ON b.wg_id = l.wg_id AND b.epoch = l.epoch AND b.tag = l.tag"
-    " LEFT JOIN hub.pr_link_outcome_compare c ON c.wg_id = l.wg_id AND c.epoch = l.epoch AND c.tag = l.tag"
 )
 """The session of each item with the task of its link (none without one), in one statement for the whole page; with
 what `_quiet` decides by, read without a lock in the same statement, so that decision costs no wait of its own: whether
 the link's task is closed, the link's kept outcome and its time, and whether the hub holds the link's outcome (the
-expression of `_HELD`)."""
+expression of `_HELD`). The task, the booking and the comparison are scalar subqueries by their primary keys, one
+index probe per item each: a scalar subquery is never hashed or pulled up into a join, so no plan reads a whole table
+for them. As joins of the page they let the first report of a hub take 257.7 ms for a page of 50 tasks at
+production's volume, with one wait of 160.1 ms on this statement (`test_merge_obligations_timing`, ADR-1191)."""
 Quiet = tuple[bool, str | None, datetime | None, bool]
 """What `_LINKS` read of an item's link without a lock (`_quiet`): its task is closed, its kept outcome and that
 outcome's time, and whether the hub holds the outcome (`_HELD`)."""
