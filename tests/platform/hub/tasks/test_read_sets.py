@@ -200,8 +200,8 @@ def test_the_sets_are_read_by_the_key_at_the_volume_of_production(desk: Desk, mi
     limit = read.TASK_TRANSITIONS
     with migrated_db.admin() as connection:
         largest, longest = production(desk, connection)
-        for table in ("session", "usage_counter", "session_transition"):
-            connection.execute(f"ANALYZE hub.{table}")
+        for name in ("session", "usage_counter", "session_transition"):
+            connection.execute(f"ANALYZE hub.{name}")
         assert connection.execute("SELECT count(*) FROM hub.session_transition").fetchone() == (ALL_TRANSITIONS,)
         shown, one = (
             [UUID(session["session_id"]) for session in rows.task_sessions(connection, task, read.SESSIONS_MAX)]
