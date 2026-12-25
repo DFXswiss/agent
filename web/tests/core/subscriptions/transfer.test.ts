@@ -97,6 +97,8 @@ describe('a move to an organization', () => {
       [new HubError('conflict', 409, { reason: 'duplicate' }), 'transfer_pending'],
       [new HubError('size_exceeded', 413, { reason: 'second_program_full' }), 'second_program_full'],
       [new HubError('rights_denied', 403), 'rights_denied'],
+      // nobody moved it here yet, so the words of the way back would be wrong
+      [new HubError('request_invalid', 400, { pointers: ['/subscriptions'] }), 'request_invalid'],
     ];
     const w = await filled();
     for (const [error, code] of cases) {
@@ -215,8 +217,13 @@ describe('a move back to the user', () => {
 
   it('says that only the person who moved it may, and that a person holds one login of the second program', async () => {
     const w = await filled();
-    w.fail.start = [new HubError('request_invalid', 400, { pointers: ['/subscriptions'] })];
-    await expect(moveBack(w.t.context, w.t.org, 'claude', A)).rejects.toMatchObject({ code: 'not_moved_by_you' });
+    for (const [program, id] of [
+      ['claude', A],
+      ['openai', P2],
+    ] as const) {
+      w.fail.start = [new HubError('request_invalid', 400, { pointers: ['/subscriptions'] })];
+      await expect(moveBack(w.t.context, w.t.org, program, id)).rejects.toMatchObject({ code: 'not_moved_by_you' });
+    }
     w.fail.start = [new HubError('conflict', 409, { reason: 'exists' })];
     await expect(moveBack(w.t.context, w.t.org, 'openai', P2)).rejects.toMatchObject({ code: 'program_exists' });
   });

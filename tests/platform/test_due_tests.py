@@ -102,7 +102,9 @@ def test_a_run_is_started_alone_and_entered(repository: Repository, capfd: pytes
     assert not list(repository.root.rglob("results.xml"))
     assert not (repository.root / ".pytest_cache").exists()
     out, err = capfd.readouterr()
-    assert json.loads(out) == dict(zip(due.FIELDS, (due.SCHEMA, ONE, *run, json.loads(out)["sources"]), strict=True))
+    assert json.loads(out) == dict(
+        zip(due.FIELDS, (due.SCHEMA, ONE, *run[:-1], json.loads(out)["sources"]), strict=True)
+    )
     assert f"{ONE}: pass" in err
 
 
@@ -339,7 +341,7 @@ def test_what_a_change_touches(repository: Repository, capfd: pytest.CaptureFixt
     repository.rows[UNITS] = fresh
     base = repository.commit()
     assert call(repository, "list", "--base", base) == 0
-    assert capfd.readouterr().out == f"0 heavy test runs touched since {base[:12]}\n"
+    assert capfd.readouterr().out == f"0 heavy test runs touched since {base[:12]}, 0 ignored\n"
     repository.write("tests/test_a.py", TESTS + "\n")
     repository.write("src/group/new.py", "")
     repository.write("web/tests/unit.test.ts", "it('adds', () => {});\n\n")
@@ -349,7 +351,7 @@ def test_what_a_change_touches(repository: Repository, capfd: pytest.CaptureFixt
     repository.save()
     assert call(repository, "list", "--base", base) == 0
     assert capfd.readouterr().out.splitlines() == [
-        f"3 heavy test runs touched since {base[:12]}",
+        f"3 heavy test runs touched since {base[:12]}, 0 ignored",
         f"- {GROUP}: not renewed (src/group/new.py and 1 more)",
         f"- {ONE}: pass (tests/test_a.py)",
         # a fresh row from before the change does not count
@@ -369,7 +371,7 @@ def test_the_check_of_what_a_change_touches(repository: Repository, capfd: pytes
     capfd.readouterr()
     assert call(repository, "check", "--base", "develop") == 1
     assert capfd.readouterr().out.splitlines() == [
-        f"1 heavy test runs touched since {base[:12]}",
+        f"1 heavy test runs touched since {base[:12]}, 0 ignored",
         f"- {UNITS}: not renewed ({PAGE})",
         "",
         "Start each one alone, enter the line it prints, commit the row (a red run needs its repair first):",
@@ -384,6 +386,51 @@ def test_the_check_of_what_a_change_touches(repository: Repository, capfd: pytes
     assert call(repository, "check", "--base", "develop") == 0
     repository.commit()
     assert call(repository, "check", "--base", "develop") == 0
+
+
+def test_an_ignored_run_holds_no_change_back(repository: Repository, capfd: pytest.CaptureFixture[str]) -> None:
+    until = "2027-01-10T00:00:00Z"
+    base = repository.commit()
+    repository.write(PAGE, "it('adds', () => {});\\n\\n")
+    for run, state in (("0,0,,", "not renewed"), ("2026-12-24T09:00:00Z,1.000,4,fail", "fail")):
+        repository.rows[UNITS] = f"{run},{until}"
+        repository.commit()
+        capfd.readouterr()
+        assert call(repository, "check", "--base", base, now=NOW) == 0
+        assert capfd.readouterr().out.splitlines() == [
+            f"1 heavy test runs touched since {base[:12]}, 1 ignored",
+            f"- {UNITS}: {state}, ignored until {until} ({PAGE})",
+        ]
+        assert (
+            call(repository, "check", "--base", base, now=datetime(2027, 1, 10, tzinfo=UTC)) == 1
+        )  # its time has come
+        assert f"- {UNITS}: {state} ({PAGE})" in capfd.readouterr().out
+    repository.rows[UNITS] = "2026-12-24T10:00:00Z,1.000,4,pass"
+    repository.rows[ONE] = "0,0,,,2027-01-23T12:00:01Z"  # no run the change touches, and never valid
+    repository.commit()
+    assert call(repository, "check", "--base", base, now=NOW) == 1
+    assert f"- {ONE}: ignored for over 30 days" in capfd.readouterr().out
+
+
+def test_a_change_of_the_ignored_time_alone_is_no_run(
+    repository: Repository, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Neither one of the branch, nor does it hide that develop held the run."""
+    run = "2026-12-24T09:00:00Z,1.000,4,pass"
+    repository.rows[UNITS] = run
+    base = repository.commit()
+    repository.write(PAGE, "it('adds', () => {});\\n\\n")
+    repository.rows[UNITS] = f"{run},2026-12-24T11:00:00Z"
+    repository.commit()
+    assert call(repository, "check", "--base", base, now=NOW) == 1
+    assert f"- {UNITS}: not renewed ({PAGE})" in capfd.readouterr().out
+    repository.git("checkout", "--quiet", "-b", "develop", base)
+    repository.rows[UNITS] = f"2026-12-24T10:00:00Z,1.000,4,pass,{'2027-01-10T00:00:00Z'}"
+    develop = repository.commit()
+    repository.git("checkout", "--quiet", "-")
+    repository.rows[UNITS] = "2026-12-24T10:00:00Z,1.000,4,pass"  # copied from develop, not run here
+    repository.commit()
+    assert call(repository, "check", "--base", develop, now=NOW) == 1
 
 
 def test_a_newer_row_of_develop_leaves_a_run_renewed(repository: Repository, capfd: pytest.CaptureFixture[str]) -> None:
@@ -544,14 +591,33 @@ def test_what_a_release_needs(
     monkeypatch.setattr(due.times.times, "endpoints", lambda root: ["GET /a", "GET /b"])
     assert call(repository, "list", now=NOW) == 0
     assert capfd.readouterr().out.splitlines() == [
-        "4 of 5 heavy test runs are due",
+        "4 of 5 heavy test runs are due, 0 ignored",
         f"- {GROUP}: failed",
         f"- {UNITS}: too old",
         f"- {PAGES}: never ran",
         f"- {MERGE}: not in the file",
         "",
-        "1 of 2 endpoints are due",
+        "1 of 2 endpoints are due, 0 ignored",
         "- GET /b: not measured",
+    ]
+    until = "2027-01-10T00:00:00Z"
+    repository.rows |= {
+        GROUP: f"2026-12-24T09:00:00Z,1.000,4,fail,{until}",
+        UNITS: f"0,0,,,{until}",
+        PAGES: "0,0,,,soon",
+    }
+    repository.save()
+    repository.write("docs/platform/measurements/response-times.csv", text.replace("/b,0,0", f"/b,0,0,{until}"))
+    assert call(repository, "list", now=NOW) == 0
+    assert capfd.readouterr().out.splitlines() == [
+        "2 of 5 heavy test runs are due, 2 ignored",
+        f"- {PAGES}: with an unreadable ignored_until",
+        f"- {MERGE}: not in the file",
+        f"- {GROUP}: failed, ignored until {until}",
+        f"- {UNITS}: never ran, ignored until {until}",
+        "",
+        "0 of 2 endpoints are due, 1 ignored",
+        f"- GET /b: not measured, ignored until {until}",
     ]
     (repository.root / RESULTS).unlink()
     assert call(repository, "list") == 2

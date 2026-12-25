@@ -316,7 +316,8 @@ every pull request a person set `off`.
   - Remedy: nothing to do; after the third, `not_ready` with `stopped` above
 - Audited, not told: `readied` with `merge_outdated` or `upstream_error`
   - Meaning: the hub's own pass asked for the Ready of the head again after an attempt that ended without the write with
-    this code (`automerge.store._ready_failed`), without a device's report
+    this code (`automerge.store._ready_failed`), without a device's report and only while the head still meets the
+    conditions of the Ready (`conditions.ready_wanted`)
   - Remedy: nothing to do; the same bound of three per head holds
 - Shown: `waits_for`
   - Meaning: the pull request carries a label `waits-for:<login>`, so the hub neither sets it Ready nor merges it (ADR-695, addendum of 2026-12-25)

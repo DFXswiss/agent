@@ -49,7 +49,6 @@ function refusal(error: unknown): Refusal | null {
     return reason;
   if (error.code === 'conflict' && reason === 'in_use') return 'in_use';
   if (error.code === 'conflict' && reason === 'duplicate') return 'transfer_pending';
-  if (error.code === 'request_invalid' && names(error, '/subscriptions')) return 'not_moved_by_you';
   return null;
 }
 
@@ -57,6 +56,14 @@ function refusal(error: unknown): Refusal | null {
 export function refusalOf(error: unknown): unknown {
   const found = refusal(error);
   return found === null ? error : new RequestError(found);
+}
+
+/** `refusalOf` for the start of a move back to the user: the hub names the subscription another person moved. At the
+ *  start of a move to an organization the same pointer says something else, so it stays the hub's code there. */
+export function moveBackRefusal(error: unknown): unknown {
+  if (error instanceof HubError && error.code === 'request_invalid' && names(error, '/subscriptions'))
+    return new RequestError('not_moved_by_you');
+  return refusalOf(error);
 }
 
 /** `refusalOf` for a login of the second program, which names its record as the request's slot: a device that keeps no
