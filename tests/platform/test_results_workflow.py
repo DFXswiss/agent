@@ -652,7 +652,8 @@ def test_a_blob_id_of_another_form_is_refused(tmp_path: Path, blob: str) -> None
 
 def test_the_check_takes_the_file_of_the_repository_and_any_other_columns(tmp_path: Path) -> None:
     """The check knows the shape of a table and no name or form of a column, so a change of the rows needs none here."""
-    quoted = '"web/a.test.ts > ""é"", \U0001f600",,,,,\n'
+    commas = "," * (ROOT / RESULTS).read_text(encoding="utf-8").splitlines()[0].count(",")
+    quoted = f'"web/a.test.ts > ""é"", \U0001f600"{commas}\n'
     contents = ((ROOT / RESULTS).read_bytes() + quoted.encode(), b'suite,test,result\nx,"a, b",\n')
     for number, content in enumerate(contents):
         cwd = tmp_path / str(number)

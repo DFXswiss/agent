@@ -159,7 +159,8 @@ def kept_until(mine: Any, old: Any, base: Any, won: Any, good: bool) -> str:
 
 def sides(text: str) -> tuple[str, str, str]:
     """The two sides of a file with the conflict markers of a merge and their common ancestor: `(mine, ancestor,
-    base)`. A line outside of a conflict belongs to all three. ValueError for a conflict without its end."""
+    base)`. A line outside of a conflict belongs to all three; the ancestor is empty when the markers do not show it.
+    ValueError for a conflict without its end."""
     mine: list[str] = []
     old: list[str] = []
     base: list[str] = []
@@ -179,7 +180,8 @@ def sides(text: str) -> tuple[str, str, str]:
                 part.append(line)
     if here is not everywhere:
         raise ValueError("a conflict has no end marker")
-    return "".join(mine), "".join(old), "".join(base)
+    shown = "\n|||||||" in text
+    return "".join(mine), "".join(old) if shown else "", "".join(base)
 
 
 def newer(row: Row, held: Row | None) -> bool:
