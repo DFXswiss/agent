@@ -339,7 +339,7 @@ runner/prompts,2026-12-25T02:51:05Z,121.165,4,pass
 
 runner/queries,2026-12-25T02:28:13Z,43.654,4,pass
 
-runner/quota,2026-12-25T05:30:41Z,55.679,2,pass
+runner/quota,2026-12-25T11:40:34Z,62.584,2,pass
 
 runner/requests and reviews,2026-12-24T21:13:40Z,42.011,1,pass
 
@@ -387,7 +387,7 @@ tool/devices,2026-12-24T14:26:23Z,362.215,4,pass
 
 tool/github,2026-12-25T04:33:50Z,159.116,4,pass
 
-tool/identity and keys,2026-12-25T08:59:19Z,116.329,2,pass
+tool/identity and keys,2026-12-25T11:39:17Z,121.022,2,pass
 
 tool/pull requests,2026-12-24T14:04:18Z,378.028,4,pass
 
@@ -411,7 +411,7 @@ web core/agents and chat,2026-12-24T15:57:09Z,8.775,4,pass
 
 web core/basics,2026-12-25T04:40:00Z,3.962,4,pass
 
-web core/costs and subscriptions,2026-12-25T09:00:34Z,5.306,2,pass
+web core/costs and subscriptions,2026-12-25T11:38:53Z,6.648,2,pass
 
 web core/crypto and log,2026-12-25T04:12:58Z,17.498,2,pass
 
