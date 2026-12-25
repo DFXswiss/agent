@@ -251,15 +251,12 @@ CLOCKS = ["received_through", "recorded_at", "removed_at"]
 """The columns that hold the database's clock at the pass."""
 
 
-def test_a_pass_in_small_steps_writes_what_one_in_large_steps_writes(
-    watch: Watch, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """#2752: where a statement's chunk, slice, page or hours end changes nothing: three passes (two days of the
-    back-fills each) over the scene, with a CI VM named late and raw samples past their retention, write the same rows
-    to every table with the smallest steps as with the usual ones."""
+def pass_scene(watch: Watch) -> None:
+    """The scene with CI VMs named late and raw samples past their retention: those of a session without a rollup there
+    yet, whose egress the fold takes, of a work VM whose rollups there are complete, and of the device."""
     found = scene(watch)
     for minute in range(0, 60, 7):
-        raw(watch, "session", found["admin"][2], 8 * 60 + minute, 0.5, net_tx_bytes=9000 - minute * 100)
+        raw(watch, "session", found["admin"][3], 8 * 60 + minute, 0.5, net_tx_bytes=9000 - minute * 100)
         raw(watch, "workvm", "wvm-0b0b0b0b", 8 * 60 + minute, 0.75, session_id=found["admin"][2])
         raw(watch, "device", watch.own.id, 8 * 60 + minute, 0.25)
     for number, session in enumerate(found["admin"] + found["member"]):
@@ -272,19 +269,37 @@ def test_a_pass_in_small_steps_writes_what_one_in_large_steps_writes(
             "wvm-0b0b0b0b" if session == found["admin"][2] else f"wvm-1000000{number}",
         )
 
+
+def rows_of(connection: Any, tables: tuple[str, ...]) -> dict[str, list[str]]:
+    """Every row of `tables` without `CLOCKS`, in one order. The core-seconds of `metric_total` are a sum of floats
+    whose last bits depend on the order of adding, so they are taken to a millionth."""
+    rounded = " || jsonb_build_object('cpu_core_seconds', round(t.cpu_core_seconds::numeric, 6))"
+    return {
+        table: [
+            row[0]
+            for row in connection.execute(
+                f"SELECT ((to_jsonb(t) - %s::text[]){rounded if table == 'metric_total' else ''})::text"
+                f" FROM hub.{table} t ORDER BY 1",
+                (CLOCKS,),
+            ).fetchall()
+        ]
+        for table in tables
+    }
+
+
+def test_a_pass_in_small_steps_writes_what_one_in_large_steps_writes(
+    watch: Watch, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#2752: where a statement's chunk, slice, page or hours end changes nothing: three passes (two days of the
+    back-fills each) over `pass_scene` write the same rows to every table with the smallest steps as with the usual
+    ones."""
+    pass_scene(watch)
+
     def passes() -> tuple[list[dict[str, Any]], dict[str, list[str]]]:
         """What three passes answer and the rows they leave, rolled back."""
         with watch.hub.pool.connection() as connection, connection.transaction(force_rollback=True):
             done = [asdict(roll_up(connection, watch.now())) for _ in range(3)]
-            rows = {
-                table: [
-                    row[0]
-                    for row in connection.execute(
-                        f"SELECT (to_jsonb(t) - %s::text[])::text FROM hub.{table} t ORDER BY 1", (CLOCKS,)
-                    ).fetchall()
-                ]
-                for table in PASS_TABLES
-            }
+            rows = rows_of(connection, PASS_TABLES)
         for figures in done:
             figures.pop("usage")  # an entity touched in two buckets counts once per chunk that holds one of them
         return done, rows
@@ -292,7 +307,7 @@ def test_a_pass_in_small_steps_writes_what_one_in_large_steps_writes(
     done, rows = passes()
     assert done[0]["samples_pruned"] >= 27
     assert done[0]["folded"] > 0
-    assert all(rows[table] for table in PASS_TABLES if table != "metric_sample_removed")
+    assert [table for table in PASS_TABLES if not rows[table]] == []  # nothing is compared empty
     steps = {"CHUNK": 2, "SLICE_ROWS": 3, "FOLD_ROWS": 50, "PRUNE_CHUNK": 2, "CI_PAGE": 2, "HOURS_CHUNK": 1}
     for name, value in steps.items():
         monkeypatch.setattr(rollup, name, value)
@@ -300,6 +315,37 @@ def test_a_pass_in_small_steps_writes_what_one_in_large_steps_writes(
     assert small == done
     for table in PASS_TABLES:
         assert small_rows[table] == rows[table], table
+
+
+def test_a_backlog_of_the_fold_goes_in_steps_and_the_raw_samples_wait_for_it(
+    watch: Watch, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#2752: a pass folds at most about `FOLD_BATCH` rollups. The passes that fold the history step by step leave the
+    totals, the egress and the raw samples one pass leaves, and no raw sample goes before its bucket was folded."""
+    pass_scene(watch)
+    tables = ("metric_total", "reservation_counter", "cost_hour", "metric_sample", "metric_sample_removed")
+    through = "SELECT folded_through FROM hub.metric_rollup_cursor"
+
+    def passes() -> tuple[list[rollup.RollupPass], dict[str, list[str]]]:
+        """The passes until the fold reached the raw retention's edge, and the rows they leave, rolled back."""
+        done: list[rollup.RollupPass] = []
+        edge = bucket_start(watch.now() - rollup.RAW_RETENTION)
+        with watch.hub.pool.connection() as connection, connection.transaction(force_rollback=True):
+            while not done or connection.execute(through).fetchone() != (edge,):
+                done.append(roll_up(connection, watch.now()))
+                assert len(done) < 50, "the fold must end"
+            return done, rows_of(connection, tables)
+
+    done, rows = passes()
+    assert len(done) == 1
+    monkeypatch.setattr(rollup, "FOLD_ROWS", 50)
+    monkeypatch.setattr(rollup, "FOLD_BATCH", 500)
+    steps, step_rows = passes()
+    assert len(steps) > 3
+    assert steps[0].samples_pruned == 0  # the oldest rollups come first, so these samples are not folded yet
+    assert sum(step.samples_pruned for step in steps) == done[0].samples_pruned
+    for table in tables:
+        assert step_rows[table] == rows[table], table
 
 
 def test_the_back_fill_moves_a_ci_vm_known_since_and_counts_it_once(watch: Watch) -> None:

@@ -10,9 +10,9 @@ production's `ci_vm`: 3,536) and about every fifth work VM a test VM.
 
 The scenes follow each other on that database, each a pass as the job runs it, committed:
 
-- `history`: the derived tables are empty; the passes recompute the last 7 h, fold the whole history and back-fill until
-  nothing older is left. They were vacuumed while empty (`WRITTEN`): the plan PostgreSQL then keeps for a prepared
-  statement read the whole growing `runner_usage_entity` for each entity, up to 273 ms (`rollup.OWN_PLANS`).
+- `history`: the derived tables are empty; the passes recompute the last 7 h and fold and back-fill the history step by
+  step until nothing older is left. They were vacuumed while empty (`WRITTEN`): the plan PostgreSQL then keeps for a
+  prepared statement read the whole growing `runner_usage_entity` for each entity, up to 273 ms (`rollup.OWN_PLANS`).
 - `steady`: a pass finds what it finds every five minutes. The counter's rows of the CI VMs were counted on since the
   last vacuum (`COUNTED_ON`), so their index sends the pass to the table for each.
 - `named late`: the counter names `LATE` CI VMs only now, each of another hour of the last day, so the pass recomputes
@@ -271,10 +271,13 @@ def test_every_statement_of_a_pass_stays_within_the_bound_at_production_volume(
     now = seeded
     took: dict[str, dict[str, list[float]]] = defaultdict(dict)
     passes = 0
-    while passes == 0 or done.backfilled or done.steps_backfilled or done.usage_backfilled or done.hours_backfilled:
+    while True:
         done = _pass(watch, now, "history", took)
         passes += 1
-        assert passes < 40, "the back-fills must end"
+        left = done.backfilled, done.steps_backfilled, done.usage_backfilled, done.hours_backfilled, done.folded
+        if not any(left):
+            break
+        assert passes < 40, "the back-fills and the fold must end"
     assert passes > DAYS // 2  # two days of the history each
     with migrated_db.admin() as admin:  # `recorded_at` is the database's clock, ahead of the scene's: long ago instead
         admin.execute("UPDATE hub.ci_vm SET recorded_at = '1970-01-01T00:00:00Z'")

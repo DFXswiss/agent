@@ -34,12 +34,12 @@ replace the complete rollup by one built from that sample alone.
 
 The totals of a task (ADR-477 section 2): in the same transaction the pass folds the rollups of sessions and work VMs
 that became final - buckets that start before the start of the bucket at the raw retention's edge - into
-`metric_total` (`fold`, from `metric_rollup_cursor.folded_through` on) and prunes the raw samples only up to that same
-bucket start, so every bucket not yet folded keeps the raw samples that name a work VM's session. Folding exactly once
-per bucket keeps the totals of a task after the rollups are gone (90 days). The same fold adds the network egress of
-those buckets - the increase of the `net_tx_bytes` counter - to `reservation_counter` at the egress price of each
-bucket's start (`EGRESS_FOLD`, ADR-477 section 7), and the same bytes to `hub.cost_hour` at the UTC hour of each
-bucket's start (`EGRESS_HOURS`, ADR-1010 section 4).
+`metric_total` (`fold`, from `metric_rollup_cursor.folded_through` on, a backlog in steps of `FOLD_BATCH` rollups per
+pass) and prunes the raw samples only up to what it folded (`prune_bound`), so every bucket not yet folded keeps the
+raw samples that name a work VM's session. Folding exactly once per bucket keeps the totals of a task after the rollups
+are gone (90 days). The same fold adds the network egress of those buckets - the increase of the `net_tx_bytes`
+counter - to `reservation_counter` at the egress price of each bucket's start (`EGRESS_FOLD`, ADR-477 section 7), and
+the same bytes to `hub.cost_hour` at the UTC hour of each bucket's start (`EGRESS_HOURS`, ADR-1010 section 4).
 
 The two-hour rollups of devices, sessions and work VMs (`metric_rollup_2h`, migration
 `20261214200254_metric_rollup_2h`, read by `agent_hub.monitoring.capacity`): in the same transaction, right after the
@@ -553,6 +553,10 @@ FOLD_ROWS = 1_000
 """The rollups a slice of `fold` reads before the bucket that ends it (#2752): the fold adds up whole buckets, so a
 slice holds at most these and the rollups of one bucket. One statement over the whole span took 6 s for 1.5 million
 rollups."""
+FOLD_BATCH = 100_000
+"""The rollups one pass folds at most, to a slice (as `PRUNE_BATCH`, a backlog goes in steps, #2752): some 34 hours of
+production's, so only a history not folded yet takes several passes. All 1.9 million of one in a single pass kept its
+transaction open for about 30 s by hand, and what it wrote made the disk stall its own statements."""
 NEVER = datetime(1970, 1, 1, tzinfo=UTC)
 
 COARSE_SECONDS = 7200
@@ -1041,14 +1045,17 @@ def fold(connection: Connection, through: datetime) -> int:
     """Fold the final rollups since the cursor's `folded_through` up to `through` into `metric_total` and move the
     cursor (the caller holds the cursor row); how many entities. In slices of whole buckets (`FOLD_END`, #2752), each
     the egress first and then the totals, whose `net_tx_last` the next slice's egress continues from - as one pass's
-    fold continues the one before."""
+    fold continues the one before. At most about `FOLD_BATCH` rollups: the cursor then stops at the last slice's end,
+    and the next pass goes on from there."""
     found = connection.execute("SELECT folded_through FROM hub.metric_rollup_cursor WHERE id = 1").fetchone()
     assert found is not None  # `roll_up` inserted the row
     since = found[0] or NEVER
     if since >= through:
         return 0
     folded: set[tuple[str, str]] = set()
-    while since < through:
+    read = 0
+    while since < through and read < FOLD_BATCH:
+        read += FOLD_ROWS
         last = connection.execute(FOLD_END, {"since": since, "through": through, "rows": FOLD_ROWS}).fetchone()
         end = through if last is None else min(last[0] + timedelta(seconds=BUCKET_SECONDS), through)
         bounds = {"kinds": list(TOTAL_KINDS), "since": since, "through": end}
@@ -1056,7 +1063,7 @@ def fold(connection: Connection, through: datetime) -> int:
         connection.execute(EGRESS_HOURS, bounds)
         folded.update(connection.execute(FOLD, bounds).fetchall())
         since = end
-    connection.execute("UPDATE hub.metric_rollup_cursor SET folded_through = %s WHERE id = 1", (through,))
+    connection.execute("UPDATE hub.metric_rollup_cursor SET folded_through = %s WHERE id = 1", (since,))
     return len(folded)
 
 
@@ -1140,9 +1147,7 @@ def roll_up_buckets(connection: Connection, bounds: dict[str, Any], touched: Tou
 
 def fill_coarse(connection: Connection, touched: Touched, kept: datetime) -> int:
     """The two-hour buckets the pass touched (`COARSE_FILL`); how many rows."""
-    keys = {
-        (kind, entity, coarse_start(bucket)) for kind, entity, bucket in touched.buckets if kind in COARSE_KINDS
-    }
+    keys = {(kind, entity, coarse_start(bucket)) for kind, entity, bucket in touched.buckets if kind in COARSE_KINDS}
     return _chunks(connection, COARSE_FILL, KEY_NAMES, sorted(keys), {"kept": kept})
 
 
@@ -1201,11 +1206,11 @@ def roll_up(connection: Connection, now: datetime) -> RollupPass:
         connection.execute("UPDATE hub.metric_rollup_cursor SET received_through = %s WHERE id = 1", started)
         # the totals take the final buckets; the prune keeps the raw samples of every bucket not yet folded, which
         # name a work VM's session
-        final = bucket_start(complete)
-        folded = fold(connection, final)
+        folded = fold(connection, bucket_start(complete))
+        bound = prune_bound(connection, now)
         connection.execute(KEPT_PLANS)
-        samples = prune_samples(connection, final, PRUNE_BATCH)
-        rollups = prune_rollups(connection, kept)
+        samples = prune_samples(connection, bound, PRUNE_BATCH)
+        rollups = prune_rollups(connection, min(kept, bound))
     return RollupPass(
         rolled_up=rolled,
         samples_pruned=samples,
