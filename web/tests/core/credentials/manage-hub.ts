@@ -46,9 +46,7 @@ interface Job {
 const headerOf = (row: Row) => (row.record as Sealed).header as Record<string, unknown>;
 const isProgram = (row: Row) => headerOf(row).kind === 'openai_subscription';
 
-export async function manageWorld(
-  options: { member?: boolean; on?: boolean; multiAgent?: boolean } = {},
-) {
+export async function manageWorld(options: { member?: boolean; on?: boolean; multiAgent?: boolean } = {}) {
   const { t, hub, key, answer } = await orgWorld(options);
   setConfig(t.store, {
     models: {},
