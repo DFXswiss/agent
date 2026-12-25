@@ -460,7 +460,7 @@ It supersedes the sentence "one record per organization, not a list" of the amen
 ### Built: the hub chooses among the records
 
 1. **The device feature.**
-   A runner that keeps the organization's records by ID announces `model.program_records` (`features.PROGRAM_RECORDS`); no runner announces it yet.
+   A runner that keeps the organization's records by ID announces `model.program_records` (`features.PROGRAM_RECORDS`; "Built: the runner keeps the records by ID" below, point 9).
    The hub orders a further record only to a session on such a device (`Facts.takes_further`).
    Everything that says what can start counts one only while an active device that runs sessions, assigned to a workgroup of the organization, announced it (`shared.taking_further`).
    That holds for the reviewer's request, the live read of a task that cannot start the preferred model and the model picker, so what the hub names before a reviewer is asked for is what the request then decides.
@@ -496,6 +496,44 @@ It supersedes the sentence "one record per organization, not a list" of the amen
    The model picker offers the program on a further record alone once a device opens it.
    The statements that ask whether a task can start the preferred model at all name the tasks without a primary and an own record, and count a further record by the rule of point 1 (`review2_fallback.NO_ACCESS`, `HOLDS_FURTHER`, `_unstartable`).
 
+### Built: the runner keeps the records by ID
+
+1. **Where a record is kept.**
+   The organization's primary record stays where it was, in `runner.credential_cache` under the organization and the kind, and keeps its endpoint `/v1/device/credentials/{org}/openai_subscription`.
+   Every further record is kept by its ID in `runner.subscription_cache` and read and written by its ID, as the first program's further subscriptions are; no record evicts another.
+   Every reader of that table names the kind of record it reads, so no reader of one program meets a record of the other.
+2. **The opening** (`agent_runner.credentials.program_records.opened`).
+   An order opens exactly the record it names, from this device's store or read by its ID, with at most three reads of the hub and none repeated.
+   Another ID is `unreadable`, and `absent` when the organization holds no record at all; never another record and never the owner's own.
+   The sessions of the central model relay open the organization's record by the same function.
+3. **The upgrade stops no session.**
+   The primary record, its stamp and the holder in the session's row (`owner:<organization>:<record>`) are read and written exactly as before, and its row is not moved.
+   So a running session keeps its holder, nothing is withdrawn and nobody logs in again; a rollback finds the same row as well.
+4. **The pending renewals** (runner migration `20261224224035_program_renewal`).
+   `runner.program_renewal` holds one row per further record, by its ID, so two renewals of one organization never overwrite each other, and each rotated refresh token keeps its only copy until the hub confirmed it.
+   The pending renewal of a primary record, an organization's or a person's, stays in `runner.credential_renewal`, the table the release before reads.
+   So a rollback of the runner keeps a pending renewal of the primary record: the older runner finds it and writes it to the hub, and a renewal the older one leaves pending is found by the newer one.
+5. **The renewal.**
+   The elected device renews every record of the organization, the primary one as before and each further one by its ID, with the steps of the first program: store first, a write pinned to the replaced refresh token, a newer login wins.
+   It reads the organization's list again on the change notice and at the interval of the first program's list, and seals a record again after a rotation of the organization's key.
+6. **The withdrawal.**
+   A deleted record is purged by its ID and withdrawn from the sessions that hold exactly it.
+   A session that holds another record of the organization keeps it while this device still caches that one; an unknown holder is withdrawn, as before.
+7. **The login.**
+   `program.login` for an organization takes `subscription_id`, `name` and `note`; without `subscription_id` it writes the primary record, as before.
+   The logins of different records run side by side.
+   A new login keeps the record's `name` and `note` unless it names them, and its `email` while the account is the same one.
+   A person's request that names one of the three fails: a person holds one record.
+8. **The report of a needed login.**
+   The renewing device reports per record ID what the record needs (`quota.need` with `unavailable`), and reads no quota for it.
+   It sends a report once per change, and a report without a need clears that record's need.
+   The hub keeps it for the kind (`agent_hub.subscriptions.need`) and passes a record over whose renewal the provider refused (`access.NEEDS_LOGIN`).
+   It tells the organization's admins once per record, as for the first program's subscriptions.
+9. **The announcement.**
+   The runner announces `model.program_records`, with the raise file of the runner version (ADR-1299).
+   It lists, renews and reports records by ID only towards a hub that announces `subscriptions.api` 9; towards an older one it does what the release before did.
+   The hub announces 9 since the same change, while `multi_agent` is on: its routes by record ID exist ("Built: the records are managed by ID"), and the feature promises a renewal of each record.
+
 ### Design
 
 These points bind the changes that build the rest; "Not built" below names what is missing.
@@ -521,8 +559,8 @@ These points bind the changes that build the rest; "Not built" below names what 
 4. **A record that needs a login.**
    The device that renews the records reports the need per record ID; that report reads no quota.
 5. **The runner.**
-   It keeps the organization's records by ID (`runner.subscription_cache`), and its pending renewals by record ID.
-   Today a pending renewal is kept per owner and kind, so a second record could overwrite the only copy of a refresh token the provider rotated.
+   It keeps the organization's further records by ID (`runner.subscription_cache`), and its pending renewals by record ID.
+   A pending renewal kept per owner and kind would let a second record overwrite the only copy of a refresh token the provider rotated.
    The installed holder keeps its form `owner:<organization>` with the record in the stamp, so no running session changes its holder by the upgrade; the records do not move into `operator.Pool`.
 6. **Older versions.**
    A runner that keeps the records by ID announces it as a device feature, and the hub orders a further record only to such a device.
@@ -563,7 +601,7 @@ These points bind the changes that build the rest; "Not built" below names what 
 
 ### Built: a limit per program
 
-The owner decision of 2026-12-24 in point 1 of "Design", built before the switch `org_program_subscriptions` goes on in `stg` or `prd`.
+The owner decision of 2026-12-24 in point 1 of "Design"; it had to be built before the switch `org_program_subscriptions` may go on in a staging or production environment.
 
 1. **The count.**
    `records.held_subscriptions` counts the records of one kind: every one of the first program, the further ones of the second; the primary record of the second program takes no place.
@@ -610,7 +648,7 @@ The owner decision of 2026-12-24 in point 1 of "Design", built before the switch
    A failure in it is logged and never stops the start; a verdict that finds no kept check still makes it, so no record counts as verified without one.
 
 The condition for the switch is point 2 of "Built: the records are managed by ID" above, and a second one: the list must check no signature in the request any more in the two cases that "The checks are made before the first request, not stored" below names.
-Until a change of its own does that, the switch stays off in staging and production.
+So the switch goes on in no staging or production environment before a change of its own does that.
 Test run tr-08a29fa158fa (2026-12-24, commit dac6882a) measured points 5 and 6 with 422 records, three times: the end of a rotation at most 20.1 ms, the list at most 56.1 ms, its first call right after a restart included ([M73](../hub-call-inventory/M73.md)).
 Test run tr-097b6594947e (2026-12-25, commit 05893774) measured them three times also at the largest size, 4 MiB of ciphertext: a part at most 33.2 ms, the end 43.7 ms with its longest statement at 32.9 ms, and the list at most 59.5 ms.
 
@@ -653,7 +691,13 @@ The session that runs this task took these decisions under the owner's order; th
   The mark "not usable" is the existing state of a refused subscription, so no contract and no page changes.
 - **An only record that needs a login is judged as before.**
   A primary record that needs a login is refused at the request only once the organization holds a further one; alone it is still ordered, and the reviewer fails before it works.
-  Judging it alike alone would change what an organization with one record gets on every device of today, before the runner's part reports the need per record (point 4); it changes with that part.
+  Judging it alike alone changes what an organization with one record gets on every device; the runner's part reports the need of that record too, and the hub's judgement of it stays a change of its own ("Not built").
+- **The primary record stays in its cache of before.**
+  Moving it into the table by ID would need a copy, and a rollback would then find no record or an old one; the older endpoint addresses it by owner and kind anyway.
+- **The pending renewal of a primary record stays in its table of before.**
+  A copy in the new table would not do: the older runner would not find what the newer one stored, or the newer one not what the older one left, and either would send a refresh token the provider has replaced, which loses the login.
+- **A pending renewal of a further record waits during a rollback** in the table by record ID, which the release before does not read, and is written once the newer runner is back.
+- **The needed login of a record of the second program is always the admin's** (`blocker` `manual`): its login is a device code, which the platform cannot enter by itself.
 - **The further records are read by a second statement, only for a device that opens them**, so on every other device the choice reads the primary record alone, as before.
 - **The sentence "one record per organization, not a list" is superseded** by the order itself.
 - **The web offers for both programs what it offers for the first one**: the list, the login and the mailbox actions.
@@ -661,7 +705,7 @@ The session that runs this task took these decisions under the owner's order; th
 
 ### Not built
 
-- The runner's records and renewals by ID, the report of a needed login and the announcement of the device feature (points 4 to 6); until a runner announces it, no login of a named subscription starts.
+- The hub's judgement of an organization's only record by its reported need of a login (the decision "An only record that needs a login" above).
 - The transfer to and from a further record.
 - The commands of the agent tool and the rows of the web, with the check of point 8.
 - The reading of the quota per record and the precedence of the first program.

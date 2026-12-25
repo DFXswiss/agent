@@ -278,8 +278,9 @@ organization did (`agent_hub.subscriptions.shared.taking_further`), it counts no
 whether a task can start the preferred Review 2 model or for the model picker, and the lists of subscriptions show it as
 not usable. A reviewer that needs one, and its next attempt after a refusal, goes only to such a device
 (`agent_hub.operations.placement.device_for`, `agent_hub.sessions.child_retry`). It stores a `program.login` that names
-a subscription only for such a device (`agent_hub.requests.store._program_slot`, `409 peer_outdated` otherwise). No
-runner announces it yet: the runner's part of ADR-1882 does."""
+a subscription only for such a device (`agent_hub.requests.store._program_slot`, `409 peer_outdated` otherwise). The
+runner renews and reports a further record only towards a hub of `subscriptions.api` 9
+(`agent_hub.subscriptions.device_state.API`), which is raised in the same release."""
 WORK_PLACED = "work.placed"
 """The runner holds a work VM the hub placed on another device and serves one placed on itself (ML-18 of
 docs/platform/runner-host-inventory.md, second part; `agent_runner.workvm.remote`): as the source it takes the answer
@@ -349,7 +350,12 @@ the same four as before - neither reads it.
 Since `github.release_review` (ADR-1821 section 7) `agent_runner.sync.ws.FEATURES` holds 38, so the largest valid
 announcement is 54 tokens and 56 still leaves room for two. The new token sorts early and stays; a hub of 52 cuts `vnc`
 beside `wait.self_pull` and a hub of 48 `terminal` beside the five of before, both only of a fully configured central
-executor: until that hub is updated it offers no screen of a login there."""
+executor: until that hub is updated it offers no screen of a login there.
+
+Since `model.program_records` (ADR-1882) `agent_runner.sync.ws.FEATURES` holds 39, so the largest valid announcement is
+55 tokens and 56 still leaves room for one. This token stays as well; a hub of 52 cuts `vm.cpus` too and a hub of 48
+`telegram` too, again only of a fully configured central executor: until that hub is updated it names no size of a
+child's VM there, and one of 48 refuses a Telegram request to it (`409 peer_outdated`)."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 

@@ -471,7 +471,7 @@ POST /v1/device/notices/{id},337.3,2026-12-24T08:58:05.583Z
 
 POST /v1/device/operations,768.1,2026-12-24T08:58:08.345Z
 
-POST /v1/device/orchestrator-pairings,7.4,2026-12-24T20:54:20.072Z
+POST /v1/device/orchestrator-pairings,6.6,2026-12-25T04:15:15.267Z
 
 POST /v1/device/outbox,123.1,2026-12-25T00:06:15.712Z
 
@@ -491,7 +491,7 @@ POST /v1/device/pr-links,243.9,2026-12-24T08:52:20.837Z
 
 GET /v1/device/pr-links/{wg}/{epoch}/{tag},299.5,2026-12-24T08:55:31.953Z
 
-POST /v1/device/pr-outcomes,888.8,2026-12-24T08:56:53.299Z
+POST /v1/device/pr-outcomes,10.5,2026-12-25T04:15:06.020Z
 
 GET /v1/device/pr-watch,4.8,2026-12-25T01:24:54.475Z
 
@@ -523,9 +523,9 @@ GET /v1/device/sessions/{session}/orchestrator,5.0,2026-12-24T20:17:28.092Z
 
 GET /v1/device/state,486.5,2026-12-24T08:58:09.087Z
 
-GET /v1/device/subscriptions,3.0,2026-12-24T20:17:41.967Z
+GET /v1/device/subscriptions,3.4,2026-12-24T20:31:30.995Z
 
-GET /v1/device/subscriptions/{id},2.0,2026-12-24T20:19:12.994Z
+GET /v1/device/subscriptions/{id},2.8,2026-12-24T20:31:46.883Z
 
 PUT /v1/device/subscriptions/{id},14.3,2026-12-24T22:32:50.320Z
 
@@ -809,7 +809,7 @@ GET /v1/orgs/{org}/costs/value/settings,0,0
 
 PUT /v1/orgs/{org}/costs/value/settings,0,0
 
-POST /v1/orgs/{org}/credentials/rotate,25.3,2026-12-25T02:13:40.306Z
+POST /v1/orgs/{org}/credentials/rotate,23.2,2026-12-25T03:15:33.021Z
 
 POST /v1/orgs/{org}/credentials/rotations/{id}/finish,4.8,2026-12-25T02:13:51.118Z
 
@@ -1147,7 +1147,7 @@ POST /v1/sessions/{session}/control,21.3,2026-12-24T21:05:18.345Z
 
 GET /v1/sessions/{session}/orchestrator,4.1,2026-12-24T20:39:53.944Z
 
-POST /v1/sessions/{session}/orchestrator,8.8,2026-12-24T21:00:24.869Z
+POST /v1/sessions/{session}/orchestrator,7.8,2026-12-25T04:15:10.863Z
 
 GET /v1/sessions/{session}/terminal/{request},5.0,2026-12-24T19:16:06.431Z
 
@@ -1363,7 +1363,7 @@ POST /v1/workgroups/{wg}/merge-requests/{request}/cancel,182.0,2026-12-18T23:15:
 
 GET /v1/workgroups/{wg}/placement,2.8,2026-12-24T20:47:39.746Z
 
-PUT /v1/workgroups/{wg}/placement,4.8,2026-12-24T18:37:54.447Z
+PUT /v1/workgroups/{wg}/placement,5.4,2026-12-25T04:15:29.830Z
 
 POST /v1/workgroups/{wg}/pr-involvement,0,0
 
