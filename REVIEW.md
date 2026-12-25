@@ -112,6 +112,12 @@ Neither, and so no finding or a `hint`, is each of these:
 - Wording, a stricter test than the rules ask, comfort.
 - A defect that existed before the pull request and that it neither touches nor worsens: the review reports it once, and it becomes a task of its own, linked to this one, never a to-do of this task.
 
+How a review reads an ignored row of the two lists ([ADR-2777](docs/platform/adr/2777-a-row-of-the-two-lists-can-be-ignored-until-a-time.md)):
+
+- A row of `docs/platform/test-results.csv` or `docs/platform/measurements/response-times.csv` whose `ignored_until` lies ahead, at most 30 days, is no finding, whatever it says, and no pull request waits for it.
+- A failure the pull request causes itself and ignores is a `merge_blocker` with the harm `regression`.
+- A row the pull request ignores without naming its time, its evidence and who repairs it in the text is a `task_todo`.
+
 Where a reviewer cannot decide between `merge_blocker` and `task_todo`, the harms `security`, `data` and `money` decide for the merge blocker and every other case for the to-do.
 A check of the repository that fails, the coverage measurement among them, still holds the merge like every failed check.
 
