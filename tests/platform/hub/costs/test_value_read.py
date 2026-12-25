@@ -26,6 +26,7 @@ from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.costs.support import OPUS, SONNET, Costs
 from tests.platform.hub.costs.value_support import Value, even, month_cost
 from tests.platform.hub.orgs.support import PlatformLog, insert_platform_entries, new_id
+from tests.platform.hub.seeding import seeding
 
 H = timedelta(hours=1)
 
@@ -535,24 +536,20 @@ def test_day_buckets_of_a_half_hour_zone(ai: Value) -> None:
 def test_more_than_a_thousand_tasks_are_all_counted(ai: Value) -> None:
     costs = ai.costs
     top = ai.hour()
-    costs.execute(
-        "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at, number)"
-        " SELECT ('01930000-0000-7000-8000-' || lpad(to_hex(i), 12, '0'))::uuid, %s, %s, %s, 'idle', %s, %s, %s,"
-        " 100000 + i FROM generate_series(1, 1001) i",
-        ai.org,
-        ai.scene.wg,
-        ai.scene.writer.id,
-        top,
-        top,
-        top,
-    )
-    costs.execute(
-        "INSERT INTO hub.cost_hour (hour, session_id, task_id, org_id, wg_id, source, model_id, price_id, quantity,"
-        " value_micro_usd, spread) SELECT %s, ('01930000-0000-7000-9000-' || lpad(to_hex(t.number), 12, '0'))::uuid,"
-        " t.id, t.org_id, t.wg_id, 'tokens', '', 0, 1,"
-        " t.number - 100000, false FROM hub.task t WHERE t.number > 100000",
-        top - H,
-    )
+    with seeding(costs.hub.pool) as connection:  # the test's own bulk rows, off the hub's timed pool
+        connection.execute(
+            "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at, number)"
+            " SELECT ('01930000-0000-7000-8000-' || lpad(to_hex(i), 12, '0'))::uuid, %s, %s, %s, 'idle', %s, %s, %s,"
+            " 100000 + i FROM generate_series(1, 1001) i",
+            (ai.org, ai.scene.wg, ai.scene.writer.id, top, top, top),
+        )
+        connection.execute(
+            "INSERT INTO hub.cost_hour (hour, session_id, task_id, org_id, wg_id, source, model_id, price_id, quantity,"
+            " value_micro_usd, spread) SELECT %s, ('01930000-0000-7000-9000-' || lpad(to_hex(t.number), 12, '0'))"
+            "::uuid, t.id, t.org_id, t.wg_id, 'tokens', '', 0, 1,"
+            " t.number - 100000, false FROM hub.task t WHERE t.number > 100000",
+            (top - H,),
+        )
     params = {"period": "range", "from": format_time(top - 2 * H), "to": format_time(top)}
     body = ai.read(**params)
     assert (body["totals"]["tasks"], body["totals"]["tokens"]) == (1001, 1001)
