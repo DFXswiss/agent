@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from agent_runner import registry
-from agent_runner.billing import meter, tasks
+from agent_runner.billing import meter, state, tasks
 
 from ..prompts.kit import run, setup
 from ..reconcile.rig import Rig
@@ -250,6 +250,22 @@ def test_the_items_of_a_vm_no_session_bears() -> None:
     alone = meter.MeteredVm("mac-2", "mac", "mac", (), bearer_kind="mac")
     [item] = meter._items(alone, T0, T0 + timedelta(seconds=1), fields)
     assert (item["bearer_kind"], item["mac_id"], item["vm_id"]) == ("mac", "mac-2", "mac-2")
+
+
+def test_a_booked_mac_names_its_booking_only_towards_a_hub_that_takes_it() -> None:
+    """ADR-1106, contracts/changes/MAC-BOOKING-RUNTIME.md (Review 2 of #1106, finding 15)."""
+    booked = meter.MeteredVm("mac-1", "mac", "mac", ("s",), ("u",), booking_id="b-1")
+    task_mac = meter.MeteredVm("mac-2", "mac", "mac", ("s",), ("u",))
+    taking = meter._Fields(triggered=True, capacity=True, vm_class="M6", device_id=DEVICE, bookings=True)
+    [item] = meter._items(booked, T0, T0 + timedelta(seconds=1), taking)
+    assert item["booking_id"] == "b-1"
+    [other] = meter._items(task_mac, T0, T0 + timedelta(seconds=1), taking)
+    assert "booking_id" not in other
+    older = meter._Fields(triggered=True, capacity=True, vm_class="M6", device_id=DEVICE)
+    [item] = meter._items(booked, T0, T0 + timedelta(seconds=1), older)
+    assert "booking_id" not in item  # an older hub refuses the field
+    assert (state.bookings({"billing": {"api": 4}}), state.bookings({"billing": {"api": 3}})) == (True, False)
+    assert state.BOOKING_API == 4
 
 
 def test_a_vm_without_capacity_names_none() -> None:

@@ -83,7 +83,7 @@ While the hub switch `mac_booking` is on and the runner announced `mac.booking`,
   `POST /v1/workgroups/{wg}/mac-booking/end` (`wg:write`) ends it once the minimum period passed (`409 conflict` `minimum_not_passed` before), or cancels a member's booking that still waits for its box at once (`void`, nothing charged; `booking_pending` while the creating request runs), audited `mac_booking.end` (`cancelled`).
 - **Billing:** section 9 with ADR-1106 §4 (`agent_hub.billing.mac`): the minimum period is charged once at the start (`minimum_hours` Mac hours, the Mac hour `mac_packages` × `per_package_hour`, else `per_hour.mac`).
   The meter's items inside it are not charged again, the time after it is charged at the Mac hour; all on the booking's organization, never while no price list is in force or on an organization's own device.
-  A member's booking starts with the first runtime item of its Mac.
+  A member's booking starts with the first runtime item of its Mac: towards a hub of `billing.api` 4 the runner names the booking on each item of the booked Mac (`booking_id`, feature `mac.booking_runtime`), and the hub starts and covers only the named booking (`agent_hub.billing.mac.booking_of`); an older runner's item is matched by workgroup and device.
 
 ## 3. Working on the Mac (03-api.md §8.1)
 - `workvm_exec`, `workvm_output`, `workvm_kill`, `workvm_status`, `workvm_sync` take the optional `target`

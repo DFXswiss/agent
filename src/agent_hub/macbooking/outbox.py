@@ -10,9 +10,14 @@ list is in force, the gating of every charge (`agent_hub.billing.outbox`); other
   `failed` or `expired`: no Mac was booked, the booking is `void`. A failed or expired `mac.request` that took a live
   booking (no booking of its own) ends the hold it took (`store.end_hold_of_request`, reason `request_failed`).
 - `runtime` (after the base handler checked and charged the item): a member's booking (`booked_by`, no operation) has
-  no operation that reports its start; the first runtime item of a dedicated Mac (`vm_kind` `mac`) of a session of the
-  workgroup from the booking's device starts it, at the item's `from` (never before the booking was made), with the
-  item's session and task. Its charge is part 1 of the item (part 0 is the item's own runtime charge).
+  no operation that reports its start; the first runtime item of the booking's Mac (`vm_kind` `mac`) of a session of
+  the workgroup from the booking's device starts it, at the item's `from` (never before the booking was made), with the
+  item's session and task. Its charge is part 1 of the item (part 0 is the item's own runtime charge). A runner of
+  `mac.booking_runtime` names the booking in the item (`booking_id`, `agent_hub.billing.mac.booking_of`): only the item
+  that names it starts it, never one of another Mac of the workgroup; an older runner's item of any Mac of the workgroup
+  on the device starts it as before. The handler reads the booking without a lock first and takes the audit lock and
+  then the booking's row only for an item that starts one ("Lock order" of `agent_hub.macbooking.store`), so a push of
+  runtime items never holds a booking's row while a member's write holds the audit lock.
 
 Every other item changes nothing; a repeated item finds the booking no longer `pending` and changes nothing either.
 """
@@ -24,6 +29,7 @@ from datetime import datetime
 from typing import cast
 from uuid import UUID
 
+from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK
 from agent_hub.billing import mac, prices
 from agent_hub.billing import outbox as billing
 from agent_hub.crypto.encoding import parse_time
@@ -101,11 +107,19 @@ def mac_runtime(item: ItemContext, body: RuntimeBody) -> None:
     agent's runtime, and the base handler records such an item as unheld consumption."""
     if body.vm_kind != "mac" or body.bearer_kind != "session":
         return
+    strict, named = mac.booking_of(item, body)
+    if strict and named is None:
+        return  # a Mac of no booking (a task or session Mac of the workgroup) starts none
     row = item.connection.execute("SELECT wg_id, task_id FROM hub.session WHERE id = %s", (body.session_id,)).fetchone()
     assert row is not None  # the base handler checked the session
-    booking = store.pending_booked(item.connection, row[0], item.device)
-    if booking is None:
+    waiting = store.pending_booked(item.connection, row[0], item.device, lock=False)
+    if waiting is None or (strict and waiting.id != named):
         return
+    # the one lock order of the bookings: the audit lock before the booking's row ("Lock order" of the store)
+    item.connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
+    booking = store.pending_booked(item.connection, row[0], item.device)
+    if booking is None or booking.id != waiting.id:
+        return  # a member cancelled it, or another item started it, meanwhile
     at = max(min(parse_time(body.from_), item.now), booking.created_at)
     started = store.activate(item.connection, booking, at)
     person = None if booking.booked_by is None else str(booking.booked_by)

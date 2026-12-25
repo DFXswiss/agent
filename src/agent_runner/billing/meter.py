@@ -38,6 +38,10 @@ session holds, idle before its idle stop), `device` (`device_id`, this device: a
 a login VM) or `mac` (`mac_id`, its `vm_id`: a dedicated Mac no session holds); and the device's class (`vm_class`,
 `vm.device_class`; not for a Mac, whose box is no VM of the device). The hub prices by its own record of the class.
 
+Towards a hub that takes the booking of a Mac (`state.bookings`, `billing.api >= 4`, ADR-1106) every item of a Mac held
+for a workgroup's booking names it (`booking_id`, `MeteredVm.booking_id`), so the hub starts and covers only that
+booking with it; an item of another Mac names none.
+
 One `runtime` item per session and interval (at most `MAX_ITEM_MS`; a longer gap is sent in pieces) and the new
 `measured_through` are written in one transaction: a crash measures nothing twice and loses nothing. A VM seen for
 the first time starts at now (a release never charges the past); a VM that is not running any more loses its row, so
@@ -98,6 +102,9 @@ class MeteredVm:
     `workgroup` - a workgroup VM no session holds (`wg_id`), `device` - a VM no workgroup holds (a warm pool VM, a
     login VM), `mac` - a dedicated Mac no session holds."""
     wg_id: str | None = None
+    booking_id: str | None = None
+    """The workgroup's booking a dedicated Mac is held for (ADR-1106, `runner.mac.booking_id`); its items name it
+    towards a hub of `state.bookings` (`billing.api >= 4`), None for every other VM."""
 
 
 @dataclass(frozen=True)
@@ -185,6 +192,8 @@ class _Fields:
     """The device's class, towards a hub of `state.bearers` (None: no bearer fields and no item without a session)."""
     device_id: str | None = None
     """This device, the ID of the bearer `device`."""
+    bookings: bool = False
+    """The hub takes `booking_id` on a Mac's item (`state.bookings`)."""
 
 
 def _bearer(vm: MeteredVm, fields: _Fields) -> dict[str, Any] | None:
@@ -232,6 +241,8 @@ def _items(vm: MeteredVm, begin: datetime, end: datetime, fields: _Fields) -> li
             item |= _capacity(vm)
         if fields.vm_class is not None and vm.vm_kind not in NO_CLASS_KINDS:
             item["vm_class"] = fields.vm_class
+        if fields.bookings and vm.booking_id is not None:
+            item["booking_id"] = vm.booking_id
         found.append(item)
     return found
 
@@ -246,12 +257,13 @@ async def measure(
     capacity: bool = False,
     vm_class: str | None = None,
     device_id: str | None = None,
+    bookings: bool = False,
 ) -> int:
     """One pass in the caller's transaction (module docstring); the number of `runtime` items written (with
     `triggered_by` when `triggered`, with the VM's capacity when `capacity`, with the bearer and the device's class
     `vm_class` - and for a VM no session bears, the device `device_id` bearing those no workgroup holds - when it is
-    given)."""
-    fields = _Fields(triggered, capacity, vm_class, device_id)
+    given, and with the booking of a booked Mac when `bookings`)."""
+    fields = _Fields(triggered, capacity, vm_class, device_id, bookings)
     vms: list[MeteredVm] = []
     for source in sources():
         vms.extend(await source(context, conn))
@@ -310,6 +322,7 @@ async def tick(context: Any, service: Any) -> int:
             capacity=state.reservations(env.desired),
             vm_class=_device_class(context) if state.bearers(env.desired) else None,
             device_id=getattr(env, "device_id", None),
+            bookings=state.bookings(env.desired),
         )
 
 

@@ -514,13 +514,28 @@ class RuntimeBody(Strict):
     disk_gib: Annotated[int, Field(ge=1, le=1_048_576)] | None = None
     """The VM's reserved capacity (ADR-477 section 7: the USD equivalent prices it); absent from an older runner and
     for a dedicated Mac, never null."""
+    booking_id: Uuid7 | None = None
+    """The workgroup's booking whose Mac the item measures (ADR-1106, `billing.api >= 4`,
+    contracts/changes/MAC-BOOKING-RUNTIME.md): only on an item of a dedicated Mac, absent for a Mac of no booking and
+    from an older runner, never null (`agent_hub.billing.mac.booking_of`)."""
 
     @model_validator(mode="after")
     def _optional(self) -> RuntimeBody:
-        optional = ("bearer_kind", *BEARER_IDS.values(), "vm_class", "size", "cpus", "memory_mib", "disk_gib")
+        optional = (
+            "bearer_kind",
+            *BEARER_IDS.values(),
+            "vm_class",
+            "size",
+            "cpus",
+            "memory_mib",
+            "disk_gib",
+            "booking_id",
+        )
         _absent_not_null(self, optional)
         if self.size is None and self.cpus is None:
             raise ValueError("a runtime item names its size or its capacity")
+        if self.booking_id is not None and self.vm_kind != "mac":
+            raise ValueError("only a dedicated Mac names its booking")
         named = {kind for kind, field in BEARER_IDS.items() if getattr(self, field) is not None}
         if named != {self.bearer_kind}:
             raise ValueError("a runtime item names exactly the id of its bearer")

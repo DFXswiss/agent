@@ -216,6 +216,12 @@ MAC_REFUSAL = "mac.refusal"
 names which of its two refusals `workvm_unavailable` of a `mac.request` it is (`pending` or `elsewhere`,
 `agent_hub.macbooking.registration.refused_field`) only to such a device, whose parser takes the field; an older
 runner's parser refuses it, so it reads the neutral reason of the code as before."""
+MAC_BOOKING_RUNTIME = "mac.booking_runtime"
+"""The runner names the booking (`booking_id`) in every `runtime` item of a Mac it holds for a workgroup's booking,
+towards a hub of `billing.api >= 4` (contracts/changes/MAC-BOOKING-RUNTIME.md): the hub then starts a member's booking
+and covers an item by a booking's minimum period only for the item of that booking's Mac, never for another Mac of the
+workgroup on the device (`agent_hub.billing.mac.booking_of`). An older runner names none, and its items are matched by
+workgroup and device as before."""
 VM_CPUS = "vm.cpus"
 """The runner reads `child_vm_cpus` of the registration answer of `subagent.request` (ADR-1085): the hub answers the
 field only to such a device, whose parser takes it."""

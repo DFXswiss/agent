@@ -1,0 +1,151 @@
+"""U-HUB-macbooking: a runtime item of a booked Mac names its booking (ADR-1106 sections 2 and 4,
+contracts/changes/MAC-BOOKING-RUNTIME.md) - for a runner of `mac.booking_runtime` only the item that names a member's
+booking starts it, and only the item of a booking's Mac is covered by its minimum period; another Mac of the workgroup
+on the device (a task or session Mac) is charged as every Mac; an older runner's items are matched by workgroup and
+device as before (Review 2 of #1106, finding 15)."""
+
+from __future__ import annotations
+
+from typing import Any
+from uuid import UUID
+
+import pytest
+from pydantic import ValidationError
+
+from agent_hub.billing import mac
+from agent_hub.billing.device_state import API
+from agent_hub.device.features import MAC_BOOKING_RUNTIME
+from agent_hub.outbox.bodies import RuntimeBody
+from tests.platform.hub.billing.support import Bill
+from tests.platform.hub.macbooking.test_booking import (
+    HOUR,
+    MINIMUM,
+    ask,
+    bookings,
+    charges,
+    mac_item,
+    member_scene,
+    scene,
+)
+from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.orgs.support import new_id
+
+
+def names_bookings(bill: Bill) -> None:
+    bill.execute(
+        "UPDATE hub.device SET features = array_append(features, %s) WHERE id = %s", MAC_BOOKING_RUNTIME, bill.device.id
+    )
+
+
+def booked_by_member(bill: Bill) -> tuple[str, str]:
+    path, session, _task = member_scene(bill)
+    booked = bill.scene.writer.browser.post(path, json={"session_id": session, "hours": 24})
+    assert booked.status_code == 200, booked.text
+    return session, str(booked.json()["booking"]["booking_id"])
+
+
+def mac_charges(bill: Bill) -> list[tuple[int, dict[str, Any]]]:
+    return [(amount, quantity) for amount, quantity in charges(bill) if quantity.get("vm_kind") == "mac"]
+
+
+def test_only_the_item_that_names_the_booking_starts_it(bill: Bill) -> None:
+    session, booking_id = booked_by_member(bill)
+    names_bookings(bill)
+    # another Mac of the workgroup on the device (no booking named): starts nothing, charged at the Mac hour
+    bill.hub.clock.advance(3600)
+    assert mac_item(bill, session, 3_600_000, vm_id="mac-0000ffff") == ("ok", None)
+    assert bookings(bill)[0][0] == "pending"
+    assert [amount for amount, _quantity in mac_charges(bill)] == [HOUR]
+    # an item that names another booking starts nothing either
+    bill.hub.clock.advance(3600)
+    assert mac_item(bill, session, 3_600_000, booking_id=new_id()) == ("ok", None)
+    assert bookings(bill)[0][0] == "pending"
+    # the item of the booked Mac starts it and its minimum period is charged once
+    bill.hub.clock.advance(3600)
+    assert mac_item(bill, session, 3_600_000, booking_id=booking_id) == ("ok", None)
+    assert bookings(bill) == [("active", 24, True, True, None)]
+    assert mac_charges(bill)[-1][0] == MINIMUM
+    # the booked Mac's next item is covered; another Mac's item still costs the Mac hour
+    count = len(mac_charges(bill))
+    bill.hub.clock.advance(3600)
+    assert mac_item(bill, session, 3_600_000, booking_id=booking_id) == ("ok", None)
+    assert len(mac_charges(bill)) == count
+    bill.hub.clock.advance(3600)
+    assert mac_item(bill, session, 3_600_000, vm_id="mac-0000ffff") == ("ok", None)
+    assert mac_charges(bill)[-1][0] == HOUR
+    assert "booking_id" not in mac_charges(bill)[-1][1]
+
+
+def test_an_older_runners_item_is_matched_by_workgroup_and_device(bill: Bill) -> None:
+    session, _booking_id = booked_by_member(bill)
+    # no `mac.booking_runtime`: the item of any Mac of the workgroup on the device starts the booking, as before
+    bill.hub.clock.advance(3600)
+    assert mac_item(bill, session, 3_600_000, vm_id="mac-0000ffff") == ("ok", None)
+    assert bookings(bill) == [("active", 24, True, True, None)]
+
+
+def test_a_request_booking_covers_only_its_own_mac(bill: Bill, ops: Ops) -> None:
+    scene(bill)
+    names_bookings(bill)
+    _task, session = bill.meter.session()
+    operation, answer = ask(ops, session)
+    ops.finish(operation)
+    booking_id = answer["mac_booking"]["booking_id"]
+    assert [amount for amount, _quantity in mac_charges(bill)] == [MINIMUM]
+    bill.hub.clock.advance(3600)
+    assert mac_item(bill, session, 3_600_000, booking_id=booking_id) == ("ok", None)
+    assert [amount for amount, _quantity in mac_charges(bill)] == [MINIMUM]
+    # a task Mac of the same workgroup on the device is no booking's: charged at the Mac hour
+    bill.hub.clock.advance(3600)
+    assert mac_item(bill, session, 3_600_000, vm_id="mac-0000ffff") == ("ok", None)
+    assert [amount for amount, _quantity in mac_charges(bill)] == [MINIMUM, HOUR]
+
+
+def test_a_cancelled_booking_is_not_started_by_a_late_item(bill: Bill) -> None:
+    session, booking_id = booked_by_member(bill)
+    names_bookings(bill)
+    path = f"/v1/workgroups/{bill.meter.desk.wg}/mac-booking"
+    assert bill.scene.writer.browser.post(f"{path}/end", json={"booking_id": booking_id}).status_code == 200
+    bill.hub.clock.advance(600)
+    assert mac_item(bill, session, 600_000, booking_id=booking_id) == ("ok", None)
+    assert bookings(bill)[0][0] == "void"
+    assert all(not quantity.get("minimum") for _amount, quantity in mac_charges(bill))
+
+
+def test_the_store_finds_only_the_named_booking(bill: Bill, ops: Ops) -> None:
+    scene(bill)
+    _task, session = bill.meter.session()
+    operation, answer = ask(ops, session)
+    ops.finish(operation)
+    now = bill.hub.clock()
+    wg, device, booking = UUID(bill.meter.desk.wg), UUID(bill.device.id), UUID(answer["mac_booking"]["booking_id"])
+    end = now + mac.MICROSECOND * 3_600_000_000
+    with bill.hub.pool.connection() as connection:
+        named = mac.uncovered_ms(
+            connection, wg, device, start=now, end=end, runtime_ms=3_600_000, named=(True, booking)
+        )
+        other = mac.uncovered_ms(
+            connection, wg, device, start=now, end=end, runtime_ms=3_600_000, named=(True, UUID(new_id()))
+        )
+        none = mac.uncovered_ms(connection, wg, device, start=now, end=end, runtime_ms=3_600_000, named=(True, None))
+    assert named == (0, booking)
+    assert other == none == (3_600_000, None)
+
+
+def test_only_a_mac_item_names_a_booking() -> None:
+    base = {
+        "session_id": new_id(),
+        "vm_id": "vm-0000abcd",
+        "size": "session",
+        "from": "2026-12-25T10:00:00.000Z",
+        "to": "2026-12-25T10:00:05.000Z",
+        "runtime_ms": 5000,
+    }
+    with pytest.raises(ValidationError, match="only a dedicated Mac names its booking"):
+        RuntimeBody.model_validate({**base, "vm_kind": "session", "booking_id": new_id()})
+    with pytest.raises(ValidationError):
+        RuntimeBody.model_validate({**base, "vm_kind": "mac", "size": "mac", "booking_id": None})
+    found = RuntimeBody.model_validate({**base, "vm_kind": "mac", "size": "mac", "booking_id": base["session_id"]})
+    assert found.booking_id == base["session_id"]
+    # the hub tells the runner that it takes the field
+    assert API >= 4

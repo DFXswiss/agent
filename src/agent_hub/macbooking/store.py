@@ -32,7 +32,9 @@ Every write is a new row or a change of a live row; nothing is deleted (KONZEPT 
 **Lock order.** Every writer of a booking takes the global audit lock (`agent_hub.audit.chain.AUDIT_LOCK`) first and
 the booking's row (`live(..., lock=True)`, `by_operation`, `pending_booked`) after it: the registration of `mac.request`
 and `mac.release` (`agent_hub.operations.register`, the audit lock before step 5c), the operation handler of the outbox
-(`agent_hub.outbox.handlers_operation`, the audit lock before `agent_hub.macbooking.outbox`) and the members' writes
+(`agent_hub.outbox.handlers_operation`, the audit lock before `agent_hub.macbooking.outbox`), the runtime handler that
+starts a member's booking (`agent_hub.macbooking.outbox.mac_runtime`, the audit lock before `pending_booked`) and the
+members' writes
 (`agent_hub.macbooking.routes`, the audit lock before the row). So no two writers of a workgroup's booking wait for
 each other.
 """
@@ -163,12 +165,13 @@ def by_operation(connection: Connection, operation_id: UUID) -> Booking | None:
     )
 
 
-def pending_booked(connection: Connection, wg_id: UUID, device_id: UUID) -> Booking | None:
-    """The workgroup's `pending` booking a member made on the device (no operation reports its start)."""
+def pending_booked(connection: Connection, wg_id: UUID, device_id: UUID, *, lock: bool = True) -> Booking | None:
+    """The workgroup's `pending` booking a member made on the device (no operation reports its start), its row locked
+    (only after the audit lock, "Lock order") unless `lock` is False."""
     return _booking(
         connection.execute(
             f"SELECT {COLUMNS} FROM hub.mac_booking WHERE wg_id = %s AND device_id = %s AND state = 'pending'"
-            " AND operation_id IS NULL FOR UPDATE",
+            f" AND operation_id IS NULL{' FOR UPDATE' if lock else ''}",
             (wg_id, device_id),
         ).fetchone()
     )

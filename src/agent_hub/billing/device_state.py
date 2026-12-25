@@ -6,8 +6,10 @@ to the device. `api` tells a runner that this hub accepts `runtime` items and th
 from 2 (ADR-477 section 7) that it records the reserved capacity of every device's runtime items for the USD
 equivalent, so the runner meters on every device kind, also while no price list is in force, and names the VM's
 `cpus`, `memory_mib` and `disk_gib`; from 3 (the VM packages, 13-work-vm.md section 2) that it takes a `runtime` item
-without a size name, which a runner of the packages leaves out (`agent_hub.outbox.bodies.RuntimeBody`). `active` tells
-that a price list is in force. The provider also binds the start credit (`agent_hub.billing.binding`).
+without a size name, which a runner of the packages leaves out (`agent_hub.outbox.bodies.RuntimeBody`); from 4
+(ADR-1106, contracts/changes/MAC-BOOKING-RUNTIME.md) that it takes `booking_id` on a `runtime` item of a dedicated Mac,
+which a runner of `mac.booking_runtime` names for the Mac of a workgroup's booking. `active` tells that a price list is
+in force. The provider also binds the start credit (`agent_hub.billing.binding`).
 """
 
 from __future__ import annotations
@@ -18,7 +20,7 @@ from typing import Any
 from agent_hub.billing import binding, credit
 from agent_hub.device.state import Section, StateRequest
 
-API = 3
+API = 4
 
 
 def provide(request: StateRequest) -> Mapping[str, Any]:
