@@ -80,8 +80,20 @@ _ELIGIBLE_OWNERS = (
     "SELECT DISTINCT a.user_id" + _RULE + " AND a.user_id = ANY(%(users)s::uuid[]) AND d.device_id = %(device)s"
 )
 """The users among some for whom one device is eligible (`eligible_owners`)."""
-_ELIGIBLE_USERS = "SELECT DISTINCT a.user_id" + _RULE + " AND d.device_id = %(device)s"
-"""Every user for whom one device is eligible (`eligible_users`)."""
+_ELIGIBLE_USERS = (
+    "WITH g AS MATERIALIZED (SELECT d.wg_id, w.org_id FROM hub.wg_device d"
+    " JOIN hub.wg w ON w.id = d.wg_id"
+    " JOIN hub.org_member md ON md.org_id = w.org_id AND md.principal_id = d.device_id AND md.removed_seq IS NULL"
+    " JOIN hub.device dv ON dv.id = d.device_id AND dv.state = 'active'"
+    " JOIN hub.principal p ON p.id = dv.id AND p.disabled_at IS NULL"
+    " WHERE d.device_id = %(device)s AND d.unassigned_seq IS NULL)"
+    " SELECT DISTINCT a.user_id FROM g"
+    " JOIN hub.wg_access a ON a.wg_id = g.wg_id AND a.revoked_seq IS NULL AND NOT a.inherited"
+    " JOIN hub.org_member mu ON mu.org_id = g.org_id AND mu.principal_id = a.user_id AND mu.removed_seq IS NULL"
+    " AND mu.consented"
+)
+"""Every user for whom one device is eligible (`eligible_users`): `_RULE` with the device's own part read once (`g`), as
+`_ELIGIBLE` reads the user's, so PostgreSQL does not search the join orders of seven relations."""
 
 
 @dataclass(frozen=True)
