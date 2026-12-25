@@ -346,8 +346,7 @@ def _fleet_state(context: HubContext, loop: asyncio.AbstractEventLoop) -> _Fleet
 
 
 BUILD_POSITION_SQL = (
-    "SELECT pg_current_wal_insert_lsn() - '0/0'::pg_lsn,"
-    " EXISTS (SELECT 1 FROM pg_snapshot_xip(pg_current_snapshot()))"
+    "SELECT pg_current_wal_insert_lsn() - '0/0'::pg_lsn, EXISTS (SELECT 1 FROM pg_snapshot_xip(pg_current_snapshot()))"
 )
 """The log position a build starts from, and whether a writing transaction was still running when it was read: such a
 transaction may have written its commit before the position and still be invisible to the build's reads."""
