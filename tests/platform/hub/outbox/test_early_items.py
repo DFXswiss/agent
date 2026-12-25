@@ -260,7 +260,7 @@ def test_the_early_items_of_a_push() -> None:
         item(9, "runtime", runtime_body(session, 10, end=end)),
         item(10, "metrics", body),
     )
-    parsed = parse_all(new)
+    parsed = parse_all([entry.item for entry in new])
     assert isinstance(parsed[3], RuntimeBody)
     assert isinstance(parsed[4], RuntimeBody)
     # no `runtime` item, of any device or VM: its rows are shared with the late `runtime` items of other devices

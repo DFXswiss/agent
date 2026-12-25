@@ -8,7 +8,8 @@
    position never moves back, and every receipt is committed with its position.
 1. **Order.** The device's `device_stream` row is created if missing and held `FOR UPDATE`, so two pushes of one
    device are processed one after the other (the second sees what the first stored). The items are taken in request
-   order. An item with `origin_seq` ≤ the stream position is a resend: the same item text as its receipt (or as an
+   order. The lock and the reads of the `runtime` items (rule 5) go out in one pipeline (`_position`), the lock first.
+   An item with `origin_seq` ≤ the stream position is a resend: the same item text as its receipt (or as an
    earlier item of the same push) is `replayed`, another text is `409 origin_seq_conflict`; a resend whose receipt
    was pruned (ADR-030) is `replayed`. The next item must be position + 1; anything else is `409 origin_seq_gap` with
    `detail.expected` = stored position + 1. Both refusals end the push before any write, so a refused push changes
@@ -31,7 +32,7 @@
    after them, as without early items, so nothing after the reseal is applied.
 3. **Handlers in order.** Every other new item up to the stop runs its handler chain (`agent_hub.outbox.chains`) in
    its own savepoint, with the checked body of its kind (`agent_hub.outbox.bodies`); the bodies of all new items are
-   checked before rule 2 runs anything (`parse_all`, ADR-1191), and a chain of handlers that run no statement
+   checked before the push takes its first lock (`parse_all`, ADR-1191), and a chain of handlers that run no statement
    (`NO_STATEMENTS`: the base handler of `event`; `PushContext.quiet`: a `runtime` item that finds everything read
    already) runs without a savepoint. A content refusal (`HubError` with a
    status below 500, a body that breaks its contract, a value the database refuses as data, an audit row of the item
@@ -43,7 +44,7 @@
 4. **Bookkeeping.** One receipt per stored item (`ok` or `rejected`, ADR-030) and `device_stream.last_origin_seq` =
    the last stored item, in one statement (`RECEIPTS`), then one `outbox.rejected` audit row per rejected item (all of
    them in one append, in the order of the items) - all in the same transaction.
-5. **What the items wrote together.** What the `runtime` items read is read once per push before rule 2
+5. **What the items wrote together.** What the `runtime` items read is read once per push with rule 1
    (`agent_hub.outbox.runtime`), and what the `runtime` and `usage` items add to counters
    (`ItemContext.together`) is written last, the rows of one key summed and in the order of their keys, the writers in
    one fixed order (ADR-1191). When the database refuses such a row as data, the push is rolled back and run once
@@ -223,19 +224,32 @@ def seen(connection: Connection, device: UUID, items: Sequence[RawItem]) -> Seen
     return Seen(int(rows[0][0]), {int(seq): bytes(digest) for _last, seq, digest in rows if seq is not None})
 
 
-def _position(connection: Connection, device: UUID, *, exists: bool) -> int:
+POSITION = "SELECT last_origin_seq FROM hub.device_stream WHERE device_id = %s FOR UPDATE"
+"""The first lock of a push: its device's stream row, held to the commit (`_position`)."""
+
+
+def _position(push: PushContext, parsed: dict[int, object], *, exists: bool) -> int:
     """The stream position of the device, its `device_stream` row created if missing (`exists` false) and held
-    `FOR UPDATE`."""
-    if not exists:
-        connection.execute(
-            "INSERT INTO hub.device_stream (device_id, last_origin_seq) VALUES (%s, 0)"
-            " ON CONFLICT (device_id) DO NOTHING",
-            (device,),
-        )
-    row = connection.execute(
-        "SELECT last_origin_seq FROM hub.device_stream WHERE device_id = %s FOR UPDATE", (device,)
-    ).fetchone()
-    return int(cast(tuple[int], row)[0])
+    `FOR UPDATE`. What the `runtime` items among `parsed` read (`agent_hub.outbox.runtime`) goes out behind the lock in
+    the same pipeline, so the push waits once for both (ADR-1191). The server runs the statements one after the other:
+    the reads run once the lock is held, each with a snapshot of its own (READ COMMITTED), so they see what a push of
+    the device that held the row before committed, as when they were sent after the lock's answer. They lock nothing:
+    the stream row stays the first lock of every push."""
+    connection = push.connection
+    bodies = runtime.runtime_bodies(parsed)
+    with connection.pipeline() if bodies else nullcontext():
+        if not exists:
+            connection.execute(
+                "INSERT INTO hub.device_stream (device_id, last_origin_seq) VALUES (%s, 0)"
+                " ON CONFLICT (device_id) DO NOTHING",
+                (push.device,),
+            )
+        locking = connection.execute(POSITION, (push.device,))
+        read = runtime.prepare_sent(push, bodies) if bodies else None
+    # the answers are here: the block's end waited for all of them
+    if read is not None:
+        read()
+    return int(cast(tuple[int], locking.fetchone())[0])
 
 
 def plan(
@@ -395,17 +409,20 @@ class Unparsed:
     error: Exception
 
 
-def parse_all(new: Sequence[Planned]) -> dict[int, object]:
-    """The checked body of every new item, by `origin_seq`, or `Unparsed` with what its parse raised, before the event
-    phase locks anything: the models' work never runs under the scope heads or the audit lock (ADR-1191). What a parse
-    raised is raised again where the item is processed (`run_item`, `store_events`), so the item is answered as
-    before and an item the push never reaches (after a reseal) is answered by nothing."""
+def parse_all(items: Sequence[RawItem]) -> dict[int, object]:
+    """The checked body of every item, by `origin_seq` (the first of several with one), or `Unparsed` with what its
+    parse raised, before the push locks anything: the models' work never runs under the device's stream row, the scope
+    heads or the audit lock (ADR-1191). What a parse raised is raised again where the item is processed (`run_item`,
+    `store_events`), so the item is answered as before, and an item the push never reaches (after a reseal, refused by
+    the order check, stored by another push meanwhile) is answered by nothing."""
     found: dict[int, object] = {}
-    for planned in new:
+    for item in items:
+        if item.origin_seq in found:
+            continue  # a resend within the push: the order check compares it with the first
         try:
-            found[planned.origin_seq] = parse(planned.item.item_kind, planned.item.body)
+            found[item.origin_seq] = parse(item.item_kind, item.body)
         except Exception as error:  # raised again where the item is processed
-            found[planned.origin_seq] = Unparsed(error)
+            found[item.origin_seq] = Unparsed(error)
     return found
 
 
@@ -419,7 +436,7 @@ def body_of(parsed: object) -> object:
 def store_events(push: PushContext, new: Sequence[Planned], parsed: dict[int, object] | None = None) -> EventPhase:
     """Rule 2 (module docstring); `parsed` holds the checked bodies of `parse_all` (None parses them here)."""
     phase = EventPhase()
-    bodies = parse_all([planned for planned in new if planned.item.item_kind == "event"]) if parsed is None else parsed
+    bodies = parse_all([entry.item for entry in new if entry.item.item_kind == "event"]) if parsed is None else parsed
     candidates: list[tuple[int, dict[str, Any]]] = []
     for planned in new:
         if planned.item.item_kind != "event":
@@ -674,9 +691,6 @@ def process(
         # and without a write - the position never moves back, and a receipt is written with its position
         replayed = plan(connection, device, items, found.last, found.receipts)
         return Outcome(acked_through=found.last, results=[Result(entry.origin_seq, "replayed") for entry in replayed])
-    last = _position(connection, device, exists=found.last is not None)
-    planned = plan(connection, device, items, last, found.receipts if last == found.last else None)
-    planned = claim_workvms(connection, now, planned)
     push = PushContext(
         connection=connection,
         device=device,
@@ -687,13 +701,14 @@ def process(
         admin=admin,
         together=together,
     )
+    # the models' checks of every body that may be new, before the push takes its first lock (ADR-1191)
+    parsed = parse_all([item for item in items if found.last is None or item.origin_seq > found.last])
+    last = _position(push, parsed, exists=found.last is not None)
+    planned = plan(connection, device, items, last, found.receipts if last == found.last else None)
+    planned = claim_workvms(connection, now, planned)
     new = [entry for entry in planned if not entry.resend]
-    # the models' checks of every new body before the event phase locks its scope heads (ADR-1191)
-    parsed = parse_all(new)
     # ADR-631 section 1: the rooms of the session transitions, before the event phase takes the audit lock
     handlers_session.prepare(push, [entry.item for entry in new])
-    # what all `runtime` items of the push read, once and before the scope heads are locked (ADR-1191)
-    runtime.prepare(push, parsed)
     # rule 2: the items that need none of its locks before the event phase, so the scope heads are held the shortest
     ran, phase = early_then_events(push, new, parsed, early_items(new, parsed))
     outcome = Outcome(acked_through=last, results=[])

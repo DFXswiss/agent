@@ -113,6 +113,15 @@ class PushContext:
             self._device_read = True
         return self._device_row
 
+    def device_row_sent(self) -> Callable[[], None]:
+        """`device_row` with its answer read by the returned call, for a statement that goes out in a pipeline."""
+        asked = device_rows.sent(self.connection, self.device)
+
+        def read() -> None:
+            self._device_row, self._device_read = asked(), True
+
+        return read
+
     def platform_device(self) -> bool:
         """The pushing device is a platform device (`device_row`)."""
         row = self.device_row()
