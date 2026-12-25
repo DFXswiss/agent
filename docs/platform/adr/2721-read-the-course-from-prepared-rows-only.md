@@ -56,6 +56,7 @@ Neither the page size nor autovacuum caused it; the first reads of a server that
 7. **The backfill.**
    The job `subscriptions.fill_steps` writes the newest rows of the samples kept before, after the steps: one sample per transaction, found by one probe of an index, backwards through the pairs of record and owner and then of device and token file, with a cursor moved in the same transaction.
    A transaction locks the row of one pair alone, so it never waits in a circle with a write that stores several samples.
+   Its commit does not wait for the disk (`synchronous_commit` off for that transaction only), and neither does one of `subscriptions.fill_usage_hours`, whose commits took up to 103.8 ms: a crash of the database forgets such a step as a whole, and the job does it again.
    It begins right after the hub's start.
    Until it is done a value may be missing, and the answer says so: `history_page.prepared` is false, the web and the agent tool name the course incomplete, and the card "Model availability" draws no past.
    The request never falls back to the samples.

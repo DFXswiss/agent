@@ -382,6 +382,8 @@ def test_the_backfill_of_a_hub_without_samples_is_done_at_once(keys: Keys) -> No
     _start(meter)
     with transaction(keys.hub.pool) as connection:
         assert steps.fill(connection, now) == 0
+        # its commit does not wait for the disk (ADR-1191); the setting ends with the transaction
+        assert connection.execute("SHOW synchronous_commit").fetchone() == ("off",)
     assert _cursor(meter) == (None, None, True, None, None, None, False)
     with transaction(keys.hub.pool) as connection:
         assert steps.fill(connection, now) == 0

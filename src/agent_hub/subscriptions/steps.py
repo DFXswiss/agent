@@ -264,11 +264,15 @@ FILLED = "SELECT done AND newest_done FROM hub.subscription_step_fill WHERE id =
 """Whether every sample kept before the write path has its steps and its newest row (no row: not started)."""
 FILL_STATE = (
     "SELECT record_id, record_bucket, records_done, device_id, label, file_bucket, file_read, done,"
-    " newest_record, newest_owner, newest_records_done, newest_device, newest_label"
+    " newest_record, newest_owner, newest_records_done, newest_device, newest_label,"
+    " pg_catalog.set_config('synchronous_commit', 'off', true)"
     " FROM hub.subscription_step_fill WHERE id = 1 AND NOT (done AND newest_done) FOR UPDATE SKIP LOCKED"
 )
 """The cursor of the backfill, locked by the step that moves it (another hub process, or the deletion of
-`auth.jobs.USER_ROWS` holding the row, makes the step skip); no row: the backfill is done or the row is locked."""
+`auth.jobs.USER_ROWS` holding the row, makes the step skip); no row: the backfill is done or the row is locked. The
+step's transaction commits without waiting for the disk (`synchronous_commit` off for it alone, as a step of
+`agent_hub.reports.projection`): its rows and the cursor change together, so a crash of the database before the next
+flush of the write-ahead log forgets the step as a whole, and it is done again."""
 NEXT_RECORD = (
     "SELECT s.credential_id FROM hub.subscription_sample s WHERE s.credential_id > %(after)s"
     " ORDER BY s.credential_id LIMIT 1"
@@ -628,7 +632,7 @@ def fill(connection: Connection, now: datetime, *, samples: int = FILL_SAMPLES) 
         return None
     record, bucket, records_done, device, label, file_bucket, file_read, done = state[:8]
     if done:
-        return _fill_newest(connection, state[8:])
+        return _fill_newest(connection, state[8:13])
     start = kept_from(STEPS[-1], now)
     if not records_done:
         return _fill_record(connection, now, (record, bucket), start=start, samples=samples)
