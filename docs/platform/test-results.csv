@@ -71,7 +71,7 @@ hub/ci start,2026-12-24T15:21:19Z,144.407,4,fail
 
 hub/community and invites,2026-12-24T13:40:12Z,202.853,4,fail
 
-hub/contexts,2026-12-24T13:41:48Z,167.938,4,fail
+hub/contexts,2026-12-25T00:43:14Z,51.952,4,pass
 
 hub/contexts: core reads and reviews,2026-12-24T13:40:10Z,240.972,4,fail
 
@@ -81,9 +81,9 @@ hub/contexts: hub bookings and outcomes,2026-12-24T15:22:22Z,111.695,4,fail
 
 hub/contexts: merge obligations,0,0,,
 
-hub/contexts: pull request links and people,2026-12-24T13:41:48Z,393.597,4,fail
+hub/contexts: pull request links and people,2026-12-25T00:43:55Z,342.494,4,pass
 
-hub/contexts: pull request watch,2026-12-24T13:40:12Z,291.630,4,fail
+hub/contexts: pull request watch,2026-12-25T00:37:49Z,342.275,4,pass
 
 hub/coordinator,2026-12-24T18:06:18Z,317.697,4,pass
 
@@ -97,7 +97,7 @@ hub/credentials: own login occupancy,2026-12-24T20:52:10Z,181.125,4,pass
 
 hub/credentials: program login,2026-12-24T14:22:44Z,231.924,4,fail
 
-hub/crypto and db,2026-12-24T23:46:15Z,56.752,4,pass
+hub/crypto and db,2026-12-25T00:48:25Z,110.848,4,pass
 
 hub/dates and events,2026-12-24T13:40:10Z,398.285,4,fail
 
