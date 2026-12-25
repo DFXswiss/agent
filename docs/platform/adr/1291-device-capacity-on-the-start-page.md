@@ -71,7 +71,7 @@ On the monitoring page the two charts stand below the two capacity charts, close
 
 `hub.runner_usage_hour` holds per workgroup, UTC hour, person and kind the core-seconds of the 5-minute rollups of the sessions and work VMs (the term `cpu_core_seconds` of `agent_hub.monitoring.rollup.COARSE_TERMS`, in `numeric`), each entity with its person and workgroup from `runner_usage_entity`; so the hours of a two-hour bucket add up exactly to its row of `runner_usage_2h`.
 `hub.runner_usage_hour_kind` holds its sums per workgroup, hour and kind, `hub.runner_usage_person_day` per workgroup, UTC day and person.
-The rollup pass recomputes every hour a received sample or a newly recorded CI VM touches, in the transaction of the rollups (`TOUCHED_HOURS`, `HOURS_FILL`), and the two sum tables from it; it back-fills the history the same way in bounded, restartable steps behind `runner_usage_entity` (`backfill_hours`, `metric_rollup_cursor.hours_before`).
+The rollup pass recomputes every hour a received sample or a newly recorded CI VM touches, in the transaction of the rollups (`NAMED_HOURS`, `HOURS_FILL`), and the two sum tables from it; it back-fills the history the same way in bounded, restartable steps behind `runner_usage_entity` (`backfill_hours`, `metric_rollup_cursor.hours_before`).
 A key an hour no longer holds (an entity whose kind changed) keeps its row with 0, in the pass and in the back-fill alike: no row is deleted (E-66), and nothing is counted twice.
 The route reads the rows only from the back-fill's bound on and answers an hour before it, and an hour the hub clock has not reached, with null, never 0.
 The newest hour counts what the rollup pass has written of it, so it lags up to one pass (5 minutes).

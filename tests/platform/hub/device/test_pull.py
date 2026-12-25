@@ -5,15 +5,18 @@ from __future__ import annotations
 from collections.abc import Iterator
 from typing import Any
 
+import psycopg
 import pytest
 
 from agent_hub.device import pull, routes
 from agent_hub.errors import HubError
+from agent_hub.events import read
 from agent_hub.events import store as event_store
 from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.events.support import Scene
 from tests.platform.hub.events.test_page_bytes import sized
+from tests.platform.hub.events.test_read_segments import STRETCHES, layout
 from tests.platform.hub.feed_reads import feed_reads
 from tests.platform.hub.orgs.support import World, new_id
 
@@ -192,6 +195,53 @@ def test_a_pull_is_bounded_in_bytes_over_its_scopes(
     assert pulled({"cursor": cursors}) == ([(scene.wg, 1)], True)
     # a scope read to its end leaves the rest of the bound to the next one, which serves at least one event
     assert pulled({"cursor": [f"{scene.wg}:1", f"{scene.org}:0"]}) == ([(scene.wg, 2), (scene.org, 1)], True)
+
+
+def test_a_pull_ends_when_its_time_is_over(world: World, fleet: Fleet, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-1191: one time over the reads of every scope. Once it is over the pull answers what it holds with `more`, a
+    pull that holds nothing yet still reads on, and the cursors behind each answer bring every event once."""
+    scene = org_device_scene(world)
+    fill(scene)
+    client = fleet.client(scene.device)
+    heads = {scene.wg: 0, scene.org: 0}
+
+    def pulled() -> tuple[list[tuple[str, int]], bool]:
+        params = {"cursor": [f"{scope}:{seq}" for scope, seq in heads.items()]}
+        answer = client.get("/v1/device/pull", params=params).json()
+        return [(item["scope_id"], item["scope_seq"]) for item in answer["events"]], answer["more"]
+
+    whole, more = pulled()
+    assert ({scope for scope, _ in whole}, more) == ({scene.wg, scene.org}, False)
+    monkeypatch.setattr(pull, "PAGE_SECONDS", -1.0)
+    answers: list[list[tuple[str, int]]] = []
+    while more or not answers:
+        found, more = pulled()
+        answers.append(found)
+        heads.update(dict(found))
+    assert [{scope for scope, _ in found} for found in answers] == [{scene.wg}, {scene.org}]
+    assert [item for found in answers for item in found] == whole
+
+
+@pytest.mark.parametrize("name", STRETCHES)
+def test_a_pull_reads_on_behind_a_stretch_of_other_events(
+    world: World, fleet: Fleet, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """A stretch of the workgroup's scope without an event a device reads (other kinds, removed rows) ends no scope: the
+    pull says `more` until the device holds every event behind it, also once its time is over."""
+    scene = org_device_scene(world)
+    layout(owner, scene.wg, STRETCHES[name])
+    client = fleet.client(scene.device)
+    expected = [n for n, kind in enumerate(STRETCHES[name], 1) if kind in pull.WG_KINDS]
+    for seconds, limit in ((read.PAGE_SECONDS, 200), (-1.0, 200), (-1.0, 50)):
+        monkeypatch.setattr(pull, "PAGE_SECONDS", seconds)
+        held, more = [0], True
+        while more:
+            params = {"cursor": f"{scene.wg}:{held[-1]}", "limit": str(limit)}
+            answer = client.get("/v1/device/pull", params=params, extensions={"contract": False}).json()
+            found, more = [item["scope_seq"] for item in answer["events"]], answer["more"]
+            assert found
+            held += found
+        assert held[1:] == expected
 
 
 def test_pull_a_kind_with_an_underscore(world: World, fleet: Fleet) -> None:

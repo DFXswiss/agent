@@ -164,7 +164,7 @@ runner or job fails until the owner's rule covers it and the pin is updated here
 CONTROL_SCRIPTS = {
     "scripts/release-ancestry.sh": "4c4beee89914e9cf149ad5b603d83dfab8402876c178db0bc32a364779b54d6c",
     "scripts/heavy_results_check.py": "3bcccd9b775a62b5832ef9df97d978a53a02d72b458e89936c30ad45002a34c2",
-    "scripts/heavy_tests.py": "3d4ca7715268adb7d06bf59e84586a5b4f1a2a03c53dc1790f717b99884296c7",
+    "scripts/heavy_tests.py": "d74b82d9a50aa4b4917fe19ea4145044f6aa40dede17d17a6d3ef361e79f4b77",
     "scripts/last_test_results.py": "aa5190f27d603342d044fed4f0d885208a68b6e1db664e8698469e742ce50359",
 }
 """SHA-256 of every repository script a control job runs, and of every script such a script names (Review 2 of #895):
@@ -189,8 +189,8 @@ CONTROL_FILE_PINS = {
     f"{WF}ci-cancel-platform-pr-check.yml": "efce5080f7d673c84c2d7a54b20146a6c45ee59a104abdda0c07023d1c7f1d87",
     f"{WF}ci-cancel-nothing.yml": "b14273d0af1bed28f763d0c98775c3f74dac1c1167a6db25c1655c0bc8b91a52",
     f"{WF}platform-release-source.yml": "57a715fc4cce8878337c4c01efe3e83272fbc3c88e9581af4b444413486efff8",
-    f"{WF}{RELEASE_GATE_FILE}": "a7a6a5d0cd2b82acdcad120b7cb65a9c042005c4ec7e890c258dfc55a861de4b",
-    f"{WF}{HEAVY_CHECK_FILE}": "758904110fdfebeb0a4adbcfab6ff6396d928525dd982f18d6303f691422aac2",
+    f"{WF}{RELEASE_GATE_FILE}": "47d781e8d2aafb5e5a7ef7501808dad98b2381de87c260ad04bc97f2bcee9eb0",
+    f"{WF}{HEAVY_CHECK_FILE}": "cc0a053e4727b97ae5d64b2bbf1a114a95e089f18a71a8a51277883fcda9f022",
     "examples/a38-guard.yml": "1b447fbacd6c65908fcbd2cd3111800fa4661ee8aa28a19946f9e54be1aebef6",
     "examples/a38-pr-event.yml": "5fc82bf9d7abc319af7aae11bfa161c58d3bc026ca7f64423048dc64182c979a",
 }

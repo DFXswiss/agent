@@ -15,6 +15,7 @@ import pytest
 from agent_guest import contract_version
 from agent_hub.contexts.device_state import EXCLUDE
 from agent_runner.contexts import store, vm_retire
+from agent_runner.contexts.archive import PIECE_BYTES
 from agent_runner.contexts.checkpoint import (
     MAX_ATTEMPTS,
     Checkpointer,
@@ -155,13 +156,13 @@ def test_only_main_sessions_in_ending_states_become_due(rig: Rig) -> None:
 
 def test_a_large_archive_is_split_into_many_chunks(rig: Rig) -> None:
     async def body(env: Any) -> None:
-        noise = random.Random(5).randbytes(5 * crypto.CHUNK_BYTES)
+        noise = random.Random(5).randbytes(5 * PIECE_BYTES)
         ck, sid = await prepared(env, data=bulky(noise))
         assert await taken(ck, sid) == "taken"
         [obj] = await objects(ck)
         assert obj.manifest["chunks"] == 6
         assert sorted(index for oid, index in ck.store.chunks if oid == obj.object_id) == list(range(6))
-        assert obj.bytes == obj.manifest["size"] > 5 * crypto.CHUNK_BYTES
+        assert obj.bytes == obj.manifest["size"] > 5 * PIECE_BYTES
 
     run(rig, body)
 

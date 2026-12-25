@@ -161,6 +161,7 @@ export async function sealed(
     key?: Secret;
     body?: unknown;
     kind?: string;
+    ts?: string;
   } = {},
 ): Promise<Sealed> {
   const header = newHeader({
@@ -170,7 +171,7 @@ export async function sealed(
     version: options.version ?? 1,
     epoch: options.epoch ?? 1,
     author: (options.author ?? t.me).id,
-    ts: TS,
+    ts: options.ts ?? TS,
   });
   return sealCredential(
     options.key ?? t.credKey,

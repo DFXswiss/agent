@@ -129,6 +129,24 @@ describe('bodies', () => {
     expect(isCredentialKind('ssh')).toBe(false);
   });
 
+  it("accepts the label, the note, the address and the logged-out state of the second program's login", () => {
+    const valid = (body: unknown) => validBody('openai_subscription', body);
+    expect(valid({ relogin: 'logged_out', name: 'Second', note: 'for reviews', email: 'two@example.com' })).toBe(true);
+    // the contract counts code points, not UTF-16 units
+    expect(valid({ relogin: 'renewal_refused', name: '😀'.repeat(64), note: 'x'.repeat(500) })).toBe(true);
+    for (const wrong of [
+      { relogin: 'other' },
+      { name: '' },
+      { name: 7 },
+      { name: 'x'.repeat(65) },
+      { name: 'a\nb' },
+      { note: 'x'.repeat(501) },
+      { email: 'no address' },
+      { label: 'x' },
+    ])
+      expect(valid({ relogin: 'logged_out', ...wrong })).toBe(false);
+  });
+
   it('summarizes without any secret', () => {
     expect(summarize('github', GITHUB)).toEqual({ kind: 'github', login: 'octo-cat' });
     expect(summarize('anthropic_api_key', API_KEY)).toEqual({ kind: 'anthropic_api_key' });

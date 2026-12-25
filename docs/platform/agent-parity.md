@@ -282,6 +282,18 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Screen: screens/subscriptions, the section per organization "Waiting for your login or check as an admin of the organization" on the landing page and on `/subscriptions/all?waiting=1`: for every active admin the waiting subscriptions of `owner_requests`, opened with the organization's key, with "Log in now" (its check for humans in the picture) and the own mailbox (ADR-1892 §6a)
   - Command: `subscriptions org --org` (then `subscriptions login --id`, `subscriptions check --request`, `subscriptions mailbox --id`, `vnc --login`)
   - State: done
+- Action: subscriptions-org-manage
+  - Screen: settings/subscription-logins on the page "Manage subscriptions" (`/subscriptions/manage`, all of them on `/subscriptions/manage/all?org=<id>`): an organization's subscriptions of both agent programs for its active admins, each logged in, named, logged out and removed like an own one (ADR-1882 as amended on 2026-12-25)
+  - Command: `subscriptions org --org` (then `subscriptions login --id`, `subscriptions rename --id --name`, `subscriptions note --id --note|--clear`, `subscriptions logout --id`, `subscriptions remove --id`)
+  - State: done
+- Action: subscriptions-org-add
+  - Screen: settings/subscription-logins, "Add a subscription" of an organization, of either agent program (ADR-1882 as amended on 2026-12-25)
+  - Command: `subscriptions add --for-org --program --name --note` (then `program login --request --wait` for the second program)
+  - State: done
+- Action: subscriptions-transfer
+  - Screen: settings/subscription-logins and settings/credentials: "Move to an organization" of an own subscription of either agent program and "Move back to me" (ADR-1882 as amended on 2026-12-25)
+  - Command: `subscriptions transfer --org --id --back --program --domain --job --dry-run`
+  - State: done
 - Action: subscriptions-addresses
   - Screen: screens/subscriptions (no button: a visit of the page stores the e-mail address of each own subscription, and of each subscription of an organization for its admin, sealed for the members who see a row of it, where it is missing, cleared by a login, sealed under an older epoch or no longer the record's; ADR-1892 §6c)
   - Command: `subscriptions addresses --org` (without the option the own subscriptions)
@@ -1617,7 +1629,13 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
 - Route: `GET /v1/me/subscriptions/usage/hours`
   - Actions: subscriptions-hours
 - Route: `GET /v1/orgs/{org}/subscriptions`
-  - Actions: subscriptions-org
+  - Actions: subscriptions-org, subscriptions-org-manage, subscriptions-org-add, subscriptions-transfer
+- Route: `POST /v1/orgs/{org}/subscription-transfers`
+  - Actions: subscriptions-transfer
+- Route: `GET /v1/orgs/{org}/subscription-transfers/{id}`
+  - Actions: subscriptions-transfer
+- Route: `PUT /v1/orgs/{org}/subscription-transfers/{id}/items/{subscription}`
+  - Actions: subscriptions-transfer
 - Route: `GET /v1/orgs/{org}/kas`
   - Actions: org-kas-show, org-kas-reveal
 - Route: `PUT /v1/orgs/{org}/kas`
@@ -2461,6 +2479,15 @@ persons.
   - Kind: outside
 - Step: next:state
   - Way without a person: `mailbox signin` (the sign-in at a mailbox's provider is the provider's login of the mailbox's owner, ADR-904 stage S2c: an agent that drives a browser on the owner's computer - named by the variable AGENT_PLATFORM_BROWSER - completes it like the owner; a mailbox with an IMAP password needs none, `mailbox add`)
+  - Kind: outside
+- Step: next:not_moved_by_you
+  - Way without a person: `subscriptions transfer --org --back --id` (the agent of the account whose move brought the subscription to the organization, person or agent; the hub gives it back to no other account, ADR-1882)
+  - Kind: built
+- Step: next:program_exists
+  - Way without a person: `subscriptions transfer --org --program` (moves the own login to an organization) or `credentials delete --kind` (removes it), then the way back again; an organization holds several only where the platform switched them on (per environment, no setting of the account; ADR-1882)
+  - Kind: built
+- Step: next:program_options
+  - Way without a person: `subscriptions add --for-org --program --name --note` without the options of the first program's login; the code is entered at the provider, an account outside the platform, and `subscriptions transfer --org --program` moves a login that exists already without a new sign-in (ADR-1882)
   - Kind: outside
 - Step: next:mode_needs_instruction
   - Way without a person: `task mode on --task --mode` (the agent of an account outside a platform session, also of an account of an agent alone; a session switches a mode on with the operation task.mode and a quote of the instruction it was given, ADR-098 §3)

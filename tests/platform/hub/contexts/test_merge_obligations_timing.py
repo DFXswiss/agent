@@ -537,7 +537,7 @@ def test_a_page_of_pull_requests_of_tasks_that_fell_back_answers_within_100_ms(
     longest = max(statements, key=lambda kept: kept.largest)
     if live:
         texts = [kept.shape.text for kept in statements]
-        for start in ("SELECT t.id::text FROM hub.task t", "SELECT DISTINCT ct.repo_id, ct.number"):
+        for start in ("SELECT t.id::text, t.org_id::text", "SELECT DISTINCT ct.repo_id, ct.number"):
             assert any(text.startswith(start) for text in texts), (start, texts)
     print(
         f"reports of tasks that fell back ({'live' if live else 'recorded'}), ms: client first {first},"
