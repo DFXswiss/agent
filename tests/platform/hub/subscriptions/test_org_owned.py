@@ -982,9 +982,9 @@ def test_a_refused_part_of_the_organizations_rotation_changes_nothing(
     assert _rotation_state(studio) == before
 
 
-ROTATION_RECORDS = records.MAX_SUBSCRIPTIONS + records.MAX_GITHUB_RECORDS + len(records.ORG_SINGLE_KINDS)
-"""Every record an organization can hold: its subscriptions, its `github` records and one primary record per kind of
-`records.ORG_SINGLE_KINDS` (its KAS login included), which every rotation must carry."""
+ROTATION_RECORDS = 2 * records.MAX_SUBSCRIPTIONS + records.MAX_GITHUB_RECORDS + len(records.ORG_SINGLE_KINDS)
+"""Every record an organization can hold: the further subscriptions of both agent programs, its `github` records and
+one primary record per kind of `records.ORG_SINGLE_KINDS` (its KAS login included), which every rotation must carry."""
 
 
 def test_the_organizations_rotation_takes_every_record_the_organization_can_hold(desk: Any) -> None:
@@ -1098,9 +1098,9 @@ def test_a_transfer_never_takes_the_new_owner_beyond_its_bound(desk: Any) -> Non
             )
     url = f"/v1/orgs/{studio.org}/subscription-transfers/{job}/items/{record_id}"
     refused = admin.browser.put(url, json={"record": _org_record(studio, record_id, 2, admin), "expected_version": 1})
-    assert refused.json()["error"] == "size_exceeded"
+    assert refused.json() == {"error": "size_exceeded", "detail": {"reason": "first_program_full"}}
     # a job of another record beyond the bound (the pending record itself is reserved by its job: `duplicate`)
     second = {"id": uuid7(), "direction": "to_org", "filter": "", "subscriptions": [other_id]}
     over = admin.browser.post(f"/v1/orgs/{studio.org}/subscription-transfers", json=second)
-    assert over.json()["error"] == "size_exceeded"
+    assert over.json() == {"error": "size_exceeded", "detail": {"reason": "first_program_full"}}
     assert studio.rows("SELECT owner_kind FROM hub.credential WHERE id = %s", record_id) == [("user",)]

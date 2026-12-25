@@ -138,7 +138,9 @@ LOCKS: dict[str, Any] = {
     "checks_unread": lambda c: pull_facts(c, head=OTHER),
     "changes_requested": lambda c: pull_facts(c, changes_requested=True),
     "draft": lambda c: pull_facts(c, draft=True),
-    "release_blocked": lambda c: pull_facts(c, fork=True),
+    "fork": lambda c: pull_facts(c, fork=True),
+    "merge_method": lambda c: pull_facts(c, merge_methods=()),
+    "release_blocked": lambda c: pull_facts(c, open=False),
     "not_mergeable": lambda c: pull_facts(c, github=(False, "dirty")),
     "github_unclear": lambda c: pull_facts(c, github=(None, "unknown")),
     "github_behind": lambda c: pull_facts(c, github=(True, "behind")),
@@ -158,6 +160,13 @@ def test_the_page_and_the_route_name_the_same_reason(checkpoints: Checkpoints, r
     LOCKS[reason](checkpoints)
     assert found(checkpoints)["lock"] == reason
     assert refused(checkpoints) == reason
+
+
+@pytest.mark.parametrize("rule", ["release_reviews", "release_head", "fork", "merge_method"])
+def test_a_failing_rule_of_the_release_is_its_own_reason(rule: str) -> None:
+    """Red without the change: each of them was only `release_blocked`, "another rule"."""
+    found = exception.Found(HEAD, exception.GREEN, blockers=(rule,))
+    assert exception.refusal(found) == rule
 
 
 def test_the_missing_review_locks_neither_the_page_nor_the_route(checkpoints: Checkpoints) -> None:
