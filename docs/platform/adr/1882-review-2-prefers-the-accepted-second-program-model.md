@@ -601,7 +601,7 @@ These points bind the changes that build the rest; "Not built" below names what 
 
 ### Built: a limit per program
 
-The owner decision of 2026-12-24 in point 1 of "Design", built before the switch `org_program_subscriptions` goes on in `stg` or `prd`.
+The owner decision of 2026-12-24 in point 1 of "Design"; it had to be built before the switch `org_program_subscriptions` may go on in a staging or production environment.
 
 1. **The count.**
    `records.held_subscriptions` counts the records of one kind: every one of the first program, the further ones of the second; the primary record of the second program takes no place.
@@ -648,7 +648,7 @@ The owner decision of 2026-12-24 in point 1 of "Design", built before the switch
    A failure in it is logged and never stops the start; a verdict that finds no kept check still makes it, so no record counts as verified without one.
 
 The condition for the switch is point 2 of "Built: the records are managed by ID" above, and a second one: the list must check no signature in the request any more in the two cases that "The checks are made before the first request, not stored" below names.
-Until a change of its own does that, the switch stays off in staging and production.
+So the switch goes on in no staging or production environment before a change of its own does that.
 Test run tr-08a29fa158fa (2026-12-24, commit dac6882a) measured points 5 and 6 with 422 records, three times: the end of a rotation at most 20.1 ms, the list at most 56.1 ms, its first call right after a restart included ([M73](../hub-call-inventory/M73.md)).
 Test run tr-097b6594947e (2026-12-25, commit 05893774) measured them three times also at the largest size, 4 MiB of ciphertext: a part at most 33.2 ms, the end 43.7 ms with its longest statement at 32.9 ms, and the list at most 59.5 ms.
 

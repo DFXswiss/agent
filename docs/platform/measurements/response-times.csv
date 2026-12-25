@@ -809,7 +809,7 @@ GET /v1/orgs/{org}/costs/value/settings,0,0
 
 PUT /v1/orgs/{org}/costs/value/settings,0,0
 
-POST /v1/orgs/{org}/credentials/rotate,25.3,2026-12-25T02:13:40.306Z
+POST /v1/orgs/{org}/credentials/rotate,23.2,2026-12-25T03:15:33.021Z
 
 POST /v1/orgs/{org}/credentials/rotations/{id}/finish,4.8,2026-12-25T02:13:51.118Z
 

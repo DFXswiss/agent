@@ -868,6 +868,9 @@ def _columns(sealed: Mapping[UUID, tuple[str, int, records.Verified]]) -> tuple[
 
 MAX_ROTATED = records.MAX_SUBSCRIPTIONS + records.MAX_GITHUB_RECORDS + len(records.ORG_SINGLE_KINDS)
 """The most records of one `rotate_org`: what an organization held before each program got a limit of its own."""
+MAX_FULL = MAX_ROTATED + records.MAX_SUBSCRIPTIONS
+"""Every record an organization can hold: the further ones of the second program have a limit of their own. The most
+records the body of `rotate_org` names, so a longer list is refused before its items are read (ADR-1191)."""
 MAX_PART = 100
 """The most records of one part (`put_rotation_records`)."""
 MAX_UPLOAD_BYTES = 4 * 1024 * 1024
