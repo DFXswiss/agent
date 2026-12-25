@@ -14,8 +14,9 @@ from urllib.parse import urlsplit
 
 import pytest
 
+from agent_doubles.github import render
 from agent_doubles.github.objects import EXEC_MODE
-from agent_doubles.github.repos import SeedError, World
+from agent_doubles.github.repos import CheckRun, CommitStatus, Repo, Review, SeedError, World
 from agent_hub.pulls.graphql import PULL_QUERY
 from agent_runner.github import pullbatch, pullquery
 
@@ -97,6 +98,81 @@ def test_a_draft_says_draft_with_and_without_a_conflict(start_github: Callable[.
     advance(gh, "main", {"src/app.py": "x = 3\n"})
     assert mergeable(gh) == (None, "unknown")
     assert mergeable(gh) == (False, "draft")
+
+
+def rules(*contexts: str, strict: bool = False, approvals: int = 0) -> list[dict[str, Any]]:
+    """The rules of a branch as GitHub lists them (`GET …/rules/branches/{branch}`)."""
+    checks = [{"context": name} for name in contexts]
+    return [
+        {
+            "type": "pull_request",
+            "parameters": {"required_approving_review_count": approvals, "dismiss_stale_reviews_on_push": True},
+        },
+        {
+            "type": "required_status_checks",
+            "parameters": {"required_status_checks": checks, "strict_required_status_checks_policy": strict},
+        },
+    ]
+
+
+def test_the_word_names_what_the_checks_reviews_and_rules_leave() -> None:
+    """GitHub's `mergeable_state` of a pull request without a conflict, whose `mergeable` stays true: a check nothing
+    requires is `unstable`, a missing or failed required one and a missing review are `blocked`."""
+    world = World()
+    world.seed(seed())
+    repo = world.repo("octo-org", "hello")
+    assert repo is not None
+    pull = repo.pulls[1]
+    sha = repo.head_of(pull) or ""
+
+    def word() -> str:
+        found, state = render.mergeability(repo, pull, known=True)
+        assert found is True
+        return state
+
+    def run(name: str, status: str, conclusion: str | None) -> None:
+        repo.check_runs.append(CheckRun(world.new_id(), name, sha, status, conclusion))
+
+    assert word() == "clean"
+    run("unit", "in_progress", None)
+    assert word() == "unstable"
+    run("unit", "completed", "failure")
+    assert word() == "unstable"
+    repo.branch_rules["main"] = rules("unit")
+    assert word() == "blocked"
+    run("unit", "completed", "skipped")
+    assert word() == "clean"
+    repo.branch_rules["main"] = rules("unit", "gate")
+    assert word() == "blocked"  # it never ran
+    repo.statuses.append(CommitStatus(world.new_id(), sha, "gate", "success"))
+    assert word() == "clean"
+    repo.statuses.append(CommitStatus(world.new_id(), sha, "other", "pending"))
+    assert word() == "unstable"
+    repo.branch_rules["main"] = rules("unit", approvals=1)
+    assert word() == "blocked"
+    review(world, repo, "APPROVED", "0" * 40)  # of an older head
+    assert word() == "blocked"
+    review(world, repo, "APPROVED", sha)
+    assert word() == "unstable"
+    review(world, repo, "CHANGES_REQUESTED", sha)
+    assert word() == "blocked"
+
+
+def review(world: World, repo: Repo, state: str, commit: str) -> None:
+    repo.reviews.append(Review(world.new_id(), 1, "octo-user", state, commit, "", world.stamp()))
+
+
+def test_a_strict_rule_wants_the_tip_of_the_base_in_the_head() -> None:
+    world = World()
+    world.seed(seed())
+    repo = world.repo("octo-org", "hello")
+    assert repo is not None
+    repo.branch_rules["main"] = rules(strict=True)
+    assert render.mergeability(repo, repo.pulls[1], known=True) == (True, "clean")
+    world.add_commit({"repo": "octo-org/hello", "branch": "main", "commit": {"files": {"docs/b.md": "b\n"}}})
+    assert render.mergeability(repo, repo.pulls[1], known=True) == (True, "behind")
+    repo.branch_rules["main"] = rules()
+    assert render.mergeability(repo, repo.pulls[1], known=True) == (True, "clean")
 
 
 def test_a_closed_pull_request_has_no_mergeability(start_github: Callable[..., Any]) -> None:

@@ -39,6 +39,9 @@
   "unique": [
     "user_id, gen) WHERE (gen IS NOT NULL"
   ],
+  "indexes": [
+    "(device_id, revoked_at) WHERE ((state = 'revoked'::text) AND (session_id IS NOT NULL))"
+  ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "notes": {
     "columns": [
@@ -50,6 +53,9 @@
     ],
     "unique": [
       "ADR-432, migration 0087_agents_alongside"
+    ],
+    "indexes": [
+      "ADR-940 section 7, migration 20261224160720_agent_revoked_device: the withdrawn session orchestrators of a device"
     ]
   }
 }

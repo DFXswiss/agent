@@ -1989,13 +1989,12 @@ def test_a_deleted_record_ends_its_pending_item_and_the_bound_reads_only_outstan
             (UUID(outstanding), UUID(admin.id), UUID(studio.org), now),
         )
     with studio.hub.pool.connection() as connection, connection.transaction():
-        [(pending,)] = connection.execute(orgowned._PENDING_FURTHER, (UUID(studio.org),)).fetchall()
+        bound = (UUID(studio.org), orgowned.KIND)
+        [(pending,)] = connection.execute(orgowned._PENDING_FURTHER, bound).fetchall()
         assert pending == 1  # the outstanding further item alone
         connection.execute("SET LOCAL enable_seqscan = off")
-        plan = " ".join(
-            str(row[0]) for row in connection.execute("EXPLAIN " + orgowned._PENDING_FURTHER, (UUID(studio.org),))
-        )
-    assert "subscription_transfer_item_further_pending" in plan
+        plan = " ".join(str(row[0]) for row in connection.execute("EXPLAIN " + orgowned._PENDING_FURTHER, bound))
+    assert "subscription_transfer_item_further_kind_pending" in plan
     assert studio.rows(
         "SELECT state FROM hub.subscription_transfer_item WHERE transfer_id = %s AND credential_id = %s",
         outstanding,
@@ -2062,14 +2061,16 @@ def _further_program(studio: Studio) -> str:
 
 def test_an_item_of_a_further_record_of_either_program_is_marked(desk: Any) -> None:
     """The trigger `subscription_transfer_item_further` since the migration `20261224093007_org_program_subscriptions`:
-    an item of a further record is marked for either program, so the bound of a start counts it
-    (`orgowned._PENDING_FURTHER`); an item of a primary record of the second program and one of an unknown record are
-    not, and a mark the writer names (a backup restore) is kept."""
+    an item of a further record is marked for either program, since `20261224204425_transfer_item_program` with that
+    program, so the bound of a start counts it for its program alone (`orgowned._PENDING_FURTHER`); an item of a primary
+    record of the second program and one of an unknown record are not. A mark the writer names (a backup restore) is
+    kept, and one without its program (a backup from before) takes the program of its record, the first one's for a
+    record that is gone."""
     studio = Studio(desk)
     admin = studio.scene.admin
     _first_key(studio)
     first, second = _further(studio, admin), _further_program(studio)
-    primary, unknown, restored = _own(studio, admin), uuid7(), uuid7()
+    primary, unknown, restored, old = _own(studio, admin), uuid7(), uuid7(), _further_program(studio)
     job = UUID(_job(studio, admin, "to_org", first, "domain=example.com"))
     now = studio.hub.clock()
     insert = (
@@ -2077,12 +2078,28 @@ def test_an_item_of_a_further_record_of_either_program_is_marked(desk: Any) -> N
         " updated_at, further) VALUES (%s, %s, %s, %s, 'pending', %s, %s)"
     )
     with studio.hub.pool.connection() as connection, connection.transaction():
-        for record_id, further in ((second, None), (primary, None), (unknown, None), (restored, True)):
+        rows = ((second, None), (primary, None), (unknown, None), (restored, True), (old, True))
+        for record_id, further in rows:
             connection.execute(insert, (job, UUID(record_id), UUID(admin.id), UUID(studio.org), now, further))
-        [(pending,)] = connection.execute(transfers._PENDING_FURTHER, (UUID(studio.org),)).fetchall()
-    marks = dict(studio.rows("SELECT credential_id::text, further FROM hub.subscription_transfer_item"))
-    assert marks == {first: True, second: True, primary: False, unknown: False, restored: True}
-    assert pending == 3
+        pending = [
+            connection.execute(transfers._PENDING_FURTHER, (UUID(studio.org), kind)).fetchall()[0][0]
+            for kind in (transfers.KIND, KIND)
+        ]
+    marks = {
+        record_id: (further, kind)
+        for record_id, further, kind in studio.rows(
+            "SELECT credential_id::text, further, further_kind FROM hub.subscription_transfer_item"
+        )
+    }
+    assert marks == {
+        first: (True, transfers.KIND),
+        second: (True, KIND),
+        primary: (False, None),
+        unknown: (False, None),
+        restored: (True, transfers.KIND),
+        old: (True, KIND),
+    }
+    assert pending == [2, 2]
 
 
 def test_a_login_without_a_subscription_and_a_transfer_know_the_primary_record_alone(desk: Any) -> None:

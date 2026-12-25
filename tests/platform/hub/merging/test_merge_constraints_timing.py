@@ -216,10 +216,15 @@ def test_every_route_and_statement_of_the_merge_constraints_stays_below_100_ms(
         "SELECT wg_id FROM hub.wg_merge_constraints WHERE wg_id <> %s LIMIT %s", (wg, REPORT_WORKGROUPS - 1)
     ).fetchall()
     report = [UUID(str(wg)), *(UUID(str(row[0])) for row in others)]
+    named: dict[str, Any] = {"wg": wg, "org": checkpoints.outbox.desk.org, "base": "develop"}
+    named |= {"repo": "dfxswiss/agent", "number": NUMBER}
     statements: dict[str, tuple[str, Any]] = {
         "constraints.NEWEST": (constraints.NEWEST, (wg,)),
         "constraints.KEPT": (constraints.KEPT, (bench.task,)),
         "constraints.FACTS": (constraints.FACTS, (bench.task,)),
+        # the same judgement before a release is ordered (`hold_before_order`)
+        "constraints.KEPT_BEFORE": (constraints.KEPT_BEFORE, named),
+        "constraints.FACTS_BEFORE": (constraints.FACTS_BEFORE, named),
         # auto-merge's hand-over: the workgroups of one report's links at once (`store._judged`)
         "constraints.JUDGED": (constraints.JUDGED, (report,)),
     }

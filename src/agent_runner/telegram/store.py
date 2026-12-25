@@ -314,13 +314,14 @@ async def park(
 ) -> None:
     """Keep an update whose orchestrator cannot take it (`inbound._park`): `held` with its passes at 0 - they bound a
     short hold, the message's age a kept update -, `kept_at` set once, `unknown` once set stays set, and `told` added
-    to the words its chat got."""
+    to the words its chat got, whose order stays (the newest last)."""
     await conn.execute(
         "INSERT INTO runner.telegram_update AS u (owner_id, update_id, state, attempts, unknown, kept_at, told)"
         " VALUES (%s, %s, %s, 0, %s, now(), %s) ON CONFLICT (owner_id, update_id) DO UPDATE SET"
         " state = EXCLUDED.state, attempts = 0, unknown = u.unknown OR EXCLUDED.unknown,"
         " kept_at = COALESCE(u.kept_at, EXCLUDED.kept_at),"
-        " told = ARRAY(SELECT DISTINCT unnest(u.told || EXCLUDED.told)), updated_at = now()",
+        " told = u.told || ARRAY(SELECT word FROM unnest(EXCLUDED.told) word WHERE word <> ALL (u.told)),"
+        " updated_at = now()",
         (owner, update_id, HELD, unknown, list(told)),
     )
 

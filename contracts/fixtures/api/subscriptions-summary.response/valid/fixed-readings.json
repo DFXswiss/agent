@@ -1194,6 +1194,12 @@
       }
     ]
   },
+  "history_page": {
+    "counted": 6,
+    "next": null,
+    "restarted": false,
+    "total": 6
+  },
   "owner_requests": {
     "count": 0,
     "subscriptions": []

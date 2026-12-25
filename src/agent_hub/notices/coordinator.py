@@ -7,7 +7,9 @@
   the same prompt and the guest takes it once. The job of every other open pull request of the task (the driver
   state's `others`, ADR-1417 addendum "Every open pull request") is listed the same way, each its own prompt; the hub
   gives a task one job at a time (`agent_hub.coordinator.store._one_job`), so the jobs of a task are listed one after
-  another.
+  another. No job is listed while the early-stop check may still continue the session (ADR-1417 addendum "An early stop
+  no job continues"): the device takes a job before a continuation, and a hand-back, an urgent job or one ordered before
+  the person's instruction does not wait for the end of the turn.
 - `outcome`: `delivered` sets the job's `delivered_at` once (`agent_hub.coordinator.store.delivered`); `held` and
   `refused` change nothing - the job stays listed. A job that is no job of the task's newest or of another open pull
   request of it (ADR-1417 addendum "Every open pull request"), of a session the device runs, is `404 not_found`. A
@@ -31,6 +33,7 @@ from agent_hub.audit.recorder import unchanged
 from agent_hub.autofix.delivery import prompt_id
 from agent_hub.coordinator import store, texts
 from agent_hub.coordinator.machine import State
+from agent_hub.earlystop import store as earlystop
 from agent_hub.errors import HubError, busy
 
 KIND = "coordinator"
@@ -66,7 +69,14 @@ def _states(value: dict[str, Any]) -> list[State]:
 
 
 def listed(
-    connection: Any, device: UUID, limit: int, *, classes: bool = False, outside: bool = False, hub: bool = False
+    connection: Any,
+    device: UUID,
+    limit: int,
+    *,
+    classes: bool = False,
+    outside: bool = False,
+    hub: bool = False,
+    continued: datetime | None = None,
 ) -> list[dict[str, Any]]:
     """At most `limit` jobs the device is to hand now (module docstring), the oldest first: the room the route's answer
     leaves (`routes._listed`); none for a `limit` below one. A task with several open pull requests has its jobs one
@@ -74,11 +84,14 @@ def listed(
     `finding_classes` of the hub, which the review prompts follow (`texts.text`, ADR-2294); `outside` is
     `agent_hub.records.outside.on`, which the hand-back follows (`texts.HAND_BACK_OUTSIDE`), and `hub`
     `agent_hub.records.outside_read.acting`, with which it names the hub's own Ready and merge there
-    (`texts.HAND_BACK_OUTSIDE_HUB`)."""
+    (`texts.HAND_BACK_OUTSIDE_HUB`). `continued` is the time of the request while the switch `work_through` is on: the
+    jobs of a session whose early stop may still be continued then are left out (`earlystop.pending`); None while it
+    is off."""
     rows = connection.execute(_LISTED, (store.MODE, device, list(store.TURN_ENDED), max(limit, 0))).fetchall()
+    waiting = set() if continued is None else earlystop.pending(connection, [row[2] for row in rows], continued)
     found: list[tuple[datetime, dict[str, Any]]] = []
     for _task, value, session in rows:
-        for state in _states(value):
+        for state in () if session in waiting else _states(value):
             order = state.order
             if order is None or order.delivered_at is not None:
                 continue
