@@ -44,8 +44,8 @@ WHERE s.state = 'stopped'
 """
 _AUDIT = """
 INSERT INTO hub.audit (seq, at, actor_kind, action, result, org_id, task_id, session_id, detail, prev_hash, hash)
-SELECT top.seq + n, date_trunc('milliseconds', now()), 'device', 'session.usage', 'ok', p.org_id, p.task_id, p.id, '{}'::jsonb,
-  md5(n::text) || md5(n::text), md5((n + 1)::text) || md5((n + 1)::text)
+SELECT top.seq + n, date_trunc('milliseconds', now()), 'device', 'session.usage', 'ok', p.org_id, p.task_id, p.id,
+  '{}'::jsonb, md5(n::text) || md5(n::text), md5((n + 1)::text) || md5((n + 1)::text)
 FROM (SELECT max(seq) AS seq FROM hub.audit) top, generate_series(1, %(rows)s) n
   JOIN (SELECT id, task_id, org_id, row_number() OVER (ORDER BY id) AS r FROM hub.session WHERE state = 'stopped') p
   ON p.r = 1 + n %% %(sessions)s
