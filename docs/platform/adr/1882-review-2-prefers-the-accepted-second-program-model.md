@@ -516,9 +516,13 @@ It supersedes the sentence "one record per organization, not a list" of the amen
 5. **The renewal.**
    The elected device renews every record of the organization, the primary one as before and each further one by its ID, with the steps of the first program: store first, a write pinned to the replaced refresh token, a newer login wins.
    It reads the organization's list again on the change notice and at the interval of the first program's list, and seals a record again after a rotation of the organization's key.
+   A pending renewal goes with its record: the hub answers the write of a record it does not hold with `forbidden`, so the device then reads the record by its ID once, for both programs.
+   A pending renewal wins over the mark `renewal_refused` that another device wrote meanwhile, as in the first program.
 6. **The withdrawal.**
    A deleted record is purged by its ID and withdrawn from the sessions that hold exactly it.
    A session that holds another record of the organization keeps it while this device still caches that one; an unknown holder is withdrawn, as before.
+   The hub keeps one change notice for all records of the kind, and the read of the primary one clears it as the list does.
+   So a device reads the list first and the primary record only once the list was read (`program_records.reread`, since #2756 in place of the read in `identities.refresh`); a failed list leaves the notice to the next reconcile.
 7. **The login.**
    `program.login` for an organization takes `subscription_id`, `name` and `note`; without `subscription_id` it writes the primary record, as before.
    The logins of different records run side by side.
