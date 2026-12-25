@@ -200,6 +200,7 @@ def test_serve_in_process(
     monkeypatch.setattr(cli, "SERVER_OBSERVERS", [servers.append])
     gc.unfreeze()  # what the run froze before this test (`tests/platform/heap.py`): only the hub's own freeze counts
     assert gc.get_freeze_count() < 10_000
+    interval = sys.getswitchinterval()
     thread, result = run_in_thread(["serve"])
     deadline = time.monotonic() + 15
     body: dict[str, Any] = {}
@@ -209,6 +210,8 @@ def test_serve_in_process(
         except httpx.HTTPError:
             time.sleep(0.05)
     assert body.get("ok") is True
+    # ADR-414: the served hub runs with the short switch interval; this test process gets its own back at the end
+    assert sys.getswitchinterval() == pytest.approx(0.0002)
     response = httpx.get(f"http://127.0.0.1:{port}/v1/config", timeout=10)
     assert response.headers["content-security-policy"].startswith("default-src 'none'")
     assert "server" not in response.headers
@@ -229,6 +232,7 @@ def test_serve_in_process(
     thread.join(15)
     gc.unfreeze()
     assert result == [0]
+    assert sys.getswitchinterval() == interval
 
 
 def test_the_served_hub_takes_the_bound_of_a_slow_request(
@@ -251,11 +255,13 @@ def test_serve_fails_without_a_database(
     url = f"postgresql://writer:{'0' * 64}@127.0.0.1:{unreachable}/hub?sslmode=disable"
     set_environ(clean_environ, hub_environ(AGENT_HUB_DATABASE=url, AGENT_HUB_PORT=str(free_port(12))))
     monkeypatch.setattr(app_module, "POOL_OPEN_TIMEOUT_SECONDS", 0.5)
+    interval = sys.getswitchinterval()
     thread, result = run_in_thread([])
     thread.join(30)
     [stop] = result
     assert isinstance(stop, SystemExit)
     assert stop.code == cli.EXIT_START_FAILED
+    assert sys.getswitchinterval() == interval  # also after a failed start
     assert "0" * 64 not in caplog.text
 
 

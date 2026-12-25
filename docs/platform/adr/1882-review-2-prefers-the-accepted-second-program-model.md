@@ -11,6 +11,7 @@ Amended on 2026-12-23 by the owner's decision on the fallback (section "Amendmen
 Amended a second time on 2026-12-23 by the owner's decision on a missing model (section "Amendment of 2026-12-23: a task that cannot start the preferred model"): for a pull request whose task cannot start the preferred model at all, the hub's one decision is the base's model before any reviewer is asked for.
 Amended on 2026-12-23 on production logs (section "Amendment of 2026-12-23: production logs are no reason"): with [ADR-775](775-production-logs-through-the-hub.md) section 3 as amended that day, a task that has read production logs gets the reviewer of the second program like any task; the fallback reason `logs_read` is no longer decided.
 Amended on 2026-12-24 by the owner's order on several subscriptions of the second program (section "Amendment of 2026-12-24: several subscriptions of the second program per organization"): an organization may hold several of them, treated like its first-program subscriptions; so far the store admits them, the hub chooses among them and its routes manage them by ID.
+Amended on 2026-12-25 on the owner's order to manage them completely (section "Built: the transfer, the commands and the web"): the transfer, the commands of the agent tool and the web handle an organization's subscriptions of both programs alike.
 Amends [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) decision 3 (the model of Review 2) and, for one narrow case, [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) section 6 (the pin of a task's sessions);
 its amendment of 2026-12-21 also amends ADR-1027's amendment of 2026-12-14 point 2, the amendment of 2026-12-14 of [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) and section 1 of [ADR-1892](1892-subscriptions-owned-by-an-organization.md);
 builds on [ADR-021](021-single-agent-software-v1.md) (the attack-suite gate) and keeps [ADR-775](775-production-logs-through-the-hub.md) section 3 (as amended on 2026-12-23: the second program's family is a permitted provider family).
@@ -590,7 +591,7 @@ These points bind the changes that build the rest; "Not built" below names what 
    A rename, a note and a logout are writes of the next version; the logged-out form is a body without a token and with `relogin` `logged_out`.
    This closes the gap that the organization's record had no route to log it out or to remove it.
 2. **The switch.**
-   The switch `org_program_subscriptions` is asked only where a further record is created: the browser's `PUT`, the device's `PUT` and a `program.login` for a new record.
+   The switch `org_program_subscriptions` is asked only where a further record is created: the browser's `PUT`, the device's `PUT`, a `program.login` for a new record and a transfer that adds one (amendment of 2026-12-25).
    A stored record is read, written and removed whatever it says, and a removal is possible even while `multi_agent` is off.
    Wherever the switch is on, an organization can reach 422 records.
    At that volume the rotation in one request took up to 117.9 ms and the list right after a restart up to 125.7 ms (test run tr-935344490aab), until #2714 is in: the rotation in parts and the checks before the first request ("Built: a limit per program" points 5 and 6).
@@ -663,6 +664,49 @@ So the switch goes on in no staging or production environment before a change of
 Test run tr-08a29fa158fa (2026-12-24, commit dac6882a) measured points 5 and 6 with 422 records, three times: the end of a rotation at most 20.1 ms, the list at most 56.1 ms, its first call right after a restart included ([M73](../hub-call-inventory/M73.md)).
 Test run tr-097b6594947e (2026-12-25, commit 05893774) measured them three times also at the largest size, 4 MiB of ciphertext: a part at most 33.2 ms, the end 43.7 ms with its longest statement at 32.9 ms, and the list at most 59.5 ms.
 
+### Built: the transfer, the commands and the web (amendment of 2026-12-25)
+
+The owner's order of 2026-12-25: "good.
+Build it complete in one go: add, move, move back, list, delete for both programs, on the web and by command."
+
+1. **The transfer.**
+   A person's own login of the second program moves to an organization whether that holds one or not: it becomes the primary record while there is none, else a further one with the same ID.
+   What it becomes is judged at the write of the item (`orgowned`), under the lock of the organization, so two moves at once never make two primary records.
+   The way back takes a further record as well as the primary one, only for the person who moved it there; a person holds one login of the kind, so a second one is refused with `exists`.
+   No new switch guards it: where `org_program_subscriptions` is off, a move that would create a further record is refused with `exists`, as before.
+2. **The check of point 8.**
+   The client that opens both records compares them, since the hub cannot: the same address, ignoring case, and no two different accounts.
+   The account ID alone decides nothing, because the members of a team share it, each with a quota of their own; a login without an address is compared with none.
+   A move of such a login is refused before any job (`same_account`).
+   A login learns its account only at the provider, and the device stores the record itself, so the client that started the login compares it once it is stored.
+   When another record of the organization, written before this one, is a login of the same account, the client takes the new login back and says so with that record and the place to end the login at the provider (`same_account_login`): a record this login made is removed, and one that existed is logged out and keeps its name and note.
+   "Written before" is the time in the signed headers, which every renewal and every change of a name signs again.
+   Right after a login that is the new login; when the other record was written since, both stay and are marked in the lists, and a check repeated after a later write of its own record can take the earlier login back instead.
+   When the comparison itself fails, the command names the call that repeats it and the web offers to check again; neither says the login is fine.
+   A record of the organization that does not open at the client is not compared, and the client says so, for a move and for a login: the command names each with its reason (`not_compared`), and the web names them before it closes the form.
+   The move and the login stay, since the account of such a record is unknown and not known to be the same.
+   When the login's own record does not open, it was compared with none: the web says that the check failed, and the command names that record too.
+   A client that is closed before the login ends compares nothing, and a hub that names no `subscription_id` in the answered request gives it nothing to compare; such a record stays marked in the lists of the agent tool and the web.
+3. **The commands.**
+   `subscriptions add --for-org <org>` adds a subscription the organization owns, with `--program` one of the second program.
+   `subscriptions login`, `rename`, `note`, `logout` and `remove` take a record of either program by its ID, and `subscriptions org` lists both with name, note, state and need.
+   `subscriptions transfer --id <subscription>` moves one own subscription of either program, and `--back --id` brings one back that the caller moved, whichever client moved it.
+   `use` and `mailbox` refuse a record of the second program: its release is the ownership, and its login needs no mailbox.
+4. **The web.**
+   "Manage subscriptions" lists the subscriptions of one organization of both programs for its admins, with the same card and actions as the own ones, and adds one of either program (06-web.md section 8.2).
+   "Move to an organization" and "Move back to me" do what the command does.
+5. **The plain login.**
+   The primary record is logged in without its ID as long as it holds no name and no note, because every device takes that login.
+   Every other record is logged in by its ID, which only a device with `model.program_records` takes; another one is refused with its reason before anybody signs in.
+6. **The list of shared subscriptions.**
+   A row of `shared` of `GET /v1/me/subscriptions` names its provider family (`provider`), so a page never shows a record of the second program under the first one's name.
+7. **The waiting logins.**
+   `owner_requests` of `GET /v1/orgs/{org}/subscriptions`, the tile "Needs a decision" and the count of `GET /v1/health/subscriptions` name the waiting records of both programs by one rule, those of the second one while `multi_agent` is on.
+   So "Waiting for your login or check" on "My subscriptions" lists them with their login.
+8. **The place to end a login.**
+   `DELETE /v1/subscriptions/{id}` answers the kind of the removed record, so `subscriptions remove` names the page of the right provider, also while `multi_agent` is off.
+   When neither the hub nor the list names the kind, the command names no page.
+
 ### Decisions of the orchestrator
 
 The session that runs this task took these decisions under the owner's order; they are no owner decisions.
@@ -711,17 +755,16 @@ The session that runs this task took these decisions under the owner's order; th
 - **The needed login of a record of the second program is always the admin's** (`blocker` `manual`): its login is a device code, which the platform cannot enter by itself.
 - **The further records are read by a second statement, only for a device that opens them**, so on every other device the choice reads the primary record alone, as before.
 - **The sentence "one record per organization, not a list" is superseded** by the order itself.
-- **The web offers for both programs what it offers for the first one**: the list, the login and the mailbox actions.
-  Managing an organization's subscriptions fully in the web is separate work for both programs.
+- **The web offers for both programs what it offers for the first one.**
+  Managing an organization's subscriptions fully in the web, for both programs, is built since the amendment of 2026-12-25; before, the web offered the waiting ones of the first program with their login and mailbox actions.
 
 ### Not built
 
 - The hub's judgement of an organization's only record by its reported need of a login (the decision "An only record that needs a login" above).
-- The transfer to and from a further record.
-- The commands of the agent tool and the rows of the web, with the check of point 8.
 - The reading of the quota per record and the precedence of the first program.
 
 Until the runner's part runs on every device that holds the organization's key, no further record may exist, because of the pending renewal of point 5.
+While the switch `org_program_subscriptions` is off, neither a login nor a move creates one.
 
 ## What remains before the preferred model applies
 

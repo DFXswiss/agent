@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/org-subscription-transfer-create.request.json",
   "title": "POST /v1/orgs/{org}/subscription-transfers request",
-  "description": "Record a transfer job (ADR-1892 section 4): the caller (an active admin) names its own further subscriptions to move to the organization (to_org), or, as the rollback, the organization's subscriptions it moved there before (to_user); filter is the caller's text of how it chose them, for example domain=dfx.ag. The job moves nothing itself; an identical repeat of the job ID is answered with the stored job.",
+  "description": "Record a transfer job (ADR-1892 section 4): the caller (an active admin) names its own further subscriptions, or its own login of the second agent program (ADR-1882), to move to the organization (to_org), or, as the rollback, the organization's subscriptions it moved there before (to_user); filter is the caller's text of how it chose them, for example domain=dfx.ag. The job moves nothing itself; an identical repeat of the job ID is answered with the stored job.",
   "type": "object",
   "properties": {
     "id": {
