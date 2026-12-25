@@ -75,6 +75,10 @@ const VIEWS: Readonly<Record<string, string>> = {
   UsageOverview: 'src/ui/screens/subscriptions/SubscriptionUsageScreen.tsx',
   SubscriptionManager: 'src/ui/settings/sections/subscription-logins/index.tsx',
   AddSubscription: 'src/ui/subscriptions/SubscriptionManager.tsx',
+  // the subscriptions of one organization of both agent programs, for its admins (ADR-1882 as amended on 2026-12-25):
+  // below the own ones on "Manage subscriptions", with the one form that adds one; the full list is its sub-page
+  OrgManager: 'src/ui/subscriptions/SubscriptionManager.tsx',
+  AddOrgSubscription: 'src/ui/subscriptions/OrgManager.tsx',
   AddSeveral: 'src/ui/subscriptions/SubscriptionManager.tsx',
   SubscriptionRequests: 'src/ui/screens/home/HomeScreen.tsx',
   // the user's Telegram bot (its state, the linked accounts, the link and the notice): the section "Telegram" on

@@ -281,6 +281,18 @@ The records of open deploy requests and their notification `deploy.attention` (A
   - Screen: screens/subscriptions, the section per organization "Waiting for your login or check as an admin of the organization" on the landing page and on `/subscriptions/all?waiting=1`: for every active admin the waiting subscriptions of `owner_requests`, opened with the organization's key, with "Log in now" (its check for humans in the picture) and the own mailbox (ADR-1892 §6a)
   - Command: `subscriptions org --org` (then `subscriptions login --id`, `subscriptions check --request`, `subscriptions mailbox --id`, `vnc --login`)
   - State: done
+- Action: subscriptions-org-manage
+  - Screen: settings/subscription-logins on the page "Manage subscriptions" (`/subscriptions/manage`, all of them on `/subscriptions/manage/all?org=<id>`): an organization's subscriptions of both agent programs for its active admins, each logged in, named, logged out and removed like an own one (ADR-1882 as amended on 2026-12-25)
+  - Command: `subscriptions org --org` (then `subscriptions login --id`, `subscriptions rename --id --name`, `subscriptions note --id --note|--clear`, `subscriptions logout --id`, `subscriptions remove --id`)
+  - State: done
+- Action: subscriptions-org-add
+  - Screen: settings/subscription-logins, "Add a subscription" of an organization, of either agent program (ADR-1882 as amended on 2026-12-25)
+  - Command: `subscriptions add --for-org --program --name --note` (then `program login --request --wait` for the second program)
+  - State: done
+- Action: subscriptions-transfer
+  - Screen: settings/subscription-logins and settings/credentials: "Move to an organization" of an own subscription of either agent program and "Move back to me" (ADR-1882 as amended on 2026-12-25)
+  - Command: `subscriptions transfer --org --id --back --program --domain --job --dry-run`
+  - State: done
 - Action: subscriptions-addresses
   - Screen: screens/subscriptions (no button: a visit of the page stores the e-mail address of each own subscription, and of each subscription of an organization for its admin, sealed for the members who see a row of it, where it is missing, cleared by a login, sealed under an older epoch or no longer the record's; ADR-1892 §6c)
   - Command: `subscriptions addresses --org` (without the option the own subscriptions)
@@ -1608,7 +1620,13 @@ The records of open deploy requests and their notification `deploy.attention` (A
 - Route: `GET /v1/me/subscriptions/usage/hours`
   - Actions: subscriptions-hours
 - Route: `GET /v1/orgs/{org}/subscriptions`
-  - Actions: subscriptions-org
+  - Actions: subscriptions-org, subscriptions-org-manage, subscriptions-org-add, subscriptions-transfer
+- Route: `POST /v1/orgs/{org}/subscription-transfers`
+  - Actions: subscriptions-transfer
+- Route: `GET /v1/orgs/{org}/subscription-transfers/{id}`
+  - Actions: subscriptions-transfer
+- Route: `PUT /v1/orgs/{org}/subscription-transfers/{id}/items/{subscription}`
+  - Actions: subscriptions-transfer
 - Route: `GET /v1/orgs/{org}/kas`
   - Actions: org-kas-show, org-kas-reveal
 - Route: `PUT /v1/orgs/{org}/kas`

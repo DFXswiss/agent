@@ -347,6 +347,11 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "organization holds several only on a hub with `org_program_subscriptions` on, which the platform switches per "
         "environment."
     ),
+    ("hub_refused", "not_moved_by_you"): (
+        "The hub moves a subscription of an organization back only to the person whose move brought it there, so "
+        "nothing was moved: that person runs `agent-platform subscriptions transfer --org <org_id> --back --id <id>`. "
+        "`agent-platform subscriptions org --org <org_id>` lists what the organization holds."
+    ),
     ("hub_refused", "program_further_off"): (
         "The hub does not take a login for this subscription: it was removed, or a further subscription of the second "
         "agent program is not possible here yet (`org_program_subscriptions` is off, which the platform switches per "

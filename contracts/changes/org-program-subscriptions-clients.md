@@ -10,6 +10,11 @@ ADR-1882 as amended on 2026-12-25: the agent tool and the web add, list, name, l
   A person holds one login of the kind: a job back beside an own one, or with two of them, is `409 conflict` with the reason `exists`.
 - `objects.json#/$defs/shared_subscription_row`: optional `provider`, the provider family of the subscription's agent program, in every row of `shared` of `GET /v1/me/subscriptions`.
 
+In the clients, without a further change of a contract:
+
+- The agent tool: `subscriptions add --for-org <org> [--program]`, the commands by ID for records of the second program, `subscriptions transfer --id <subscription>` and `--back --id <subscription>`, and the reasons `same_account`, `first_program_full`, `second_program_full`, `program_exists`, `program_further_off`, `program_device_outdated`, `first_program_only` and `not_moved_by_you`.
+- The web: "Manage subscriptions" lists, adds, logs in, names, logs out, moves back and removes an organization's subscriptions of both programs, and moves an own one of either program to an organization.
+
 Roll-out: update the hub first, then the runners, then the agent tool and the web.
 
 - An older hub answers `409 conflict` with the reason `exists` for a move to an organization that holds a login, and `400 request_invalid` for the way back of a further record; the clients show the refusal and nothing moves.

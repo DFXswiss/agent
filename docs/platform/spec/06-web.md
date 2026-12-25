@@ -394,10 +394,11 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Screen: one subscription: its people, their tokens and their sessions (§4.0, ADR-796)
   - Right: user
 - Route: `/subscriptions/manage`
-  - Screen: manage the Claude subscriptions: add, and the ones that need attention first with their actions – log in, name, use, log out, remove (§8.2)
+  - Screen: manage the Claude subscriptions: add, and the ones that need attention first with their actions – log in, name, use, log out, move to an organization, remove (§8.2)
+    For an active admin of an organization also its subscriptions of both agent programs, with the same actions (§8.2, ADR-1882)
   - Right: user
 - Route: `/subscriptions/manage/all`
-  - Screen: its full list: every subscription with search, order and filters (§8.2, ADR-796)
+  - Screen: its full list: every subscription with search, order and filters (§8.2, ADR-796); with `?org=<id>` the full list of that organization's subscriptions, for its active admins
   - Right: user
 - Route: `/subscriptions/access`
   - Screen: model access, credentials, model access of the organization, and for an active admin the KAS login of each of its organizations (switches `org_kas` and `org_subscriptions`, §8.2)
@@ -4668,6 +4669,27 @@ subscriptions" (KOR-68) leads here (ADR-642), and its "Log in now" of a further 
 not readable opens the same login dialog.
 A login is started once per attempt; closing the dialog while it starts
 sends nothing more.
+
+**The subscriptions of an organization ([ADR-1892](../adr/1892-subscriptions-owned-by-an-organization.md), [ADR-1882](../adr/1882-review-2-prefers-the-accepted-second-program-model.md) as amended on 2026-12-25).**
+Below the own subscriptions, "Manage subscriptions" shows an active admin the section "Subscriptions of the organization" while the hub has `org_subscriptions` on (`ui/subscriptions/OrgManager.tsx`, core `core/subscriptions/orgmanage.ts`).
+
+- One list holds the organization's subscriptions of both agent programs, the primary one of the second program among them.
+  It is read with one request (`GET /v1/orgs/{org}/subscriptions?records=sealed`), and every record is verified and opened in the browser with the organization's key; a token is never shown.
+  The first ten that need attention stand on the landing page; "Show all {n}" leads to `/subscriptions/manage/all?org=<id>` with search, order and the filters program and state.
+  With several organizations the admin chooses one first, and only that one is read.
+- A row is the row of an own subscription (`SubscriptionCard`) with its program in words.
+  A subscription without a name is titled by its address; a second login of one account says whose quota it shares ("Same account as {title}").
+- "Add a subscription" asks for the program, a name (optional for the second program) and a note, and logs it in on an online device that holds the organization's key.
+  The first subscription of the second program without a name and note is the primary one and takes a plain `program.login`; every other one is logged in by its new record ID.
+- The actions are the same for both programs: "Log in now" or "Log in again", "Name and note", "Log out" (with the place to end the login at the provider), "Move back to me" and "Remove".
+  "Mailbox" is there for the first program only, which logs in through a mailbox; "Use" for none, because an organization's subscription serves its sessions by its ownership.
+  A record that does not verify offers only "Remove".
+- "Move to an organization" is an action of every own further subscription of the first program and of the own login of the second one (page "Model access").
+  It asks for the organization, says what changes, and moves the record without a new login (`core/subscriptions/transfer.ts`, `POST /v1/orgs/{org}/subscription-transfers`).
+  "Move back to me" is the way back, for the person whose move brought the subscription to the organization.
+  A move that ended half-way goes on with the same job when the button is pressed again.
+- A refusal says what to do in words of its own (`core/subscriptions/refusals.ts`, catalog `subscription-login.refusal.*`): the same account is there already, the login is renewed in the next minutes, the program's limit is reached, further subscriptions are not switched on here,
+  the devices cannot store one by its ID yet, another move or a login is running, or another person moved it.
 
 **Mailboxes (KOR-74, [ADR-099](../adr/099-mailboxes-read-by-the-platform.md)).**
 Settings section "Mailboxes"

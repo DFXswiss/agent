@@ -29,11 +29,16 @@ subscriptions, the own mailbox included; the other `subscriptions` commands (`lo
   subscription login of the second agent program (`openai_subscription`, its one primary record) moves to the
   organization without a new login - as its primary record, or as a further one beside it (amendment of 2026-12-25) -,
   by the same job; a login of an account the organization already holds is refused (`same_account`). It is opened
-  with the caller's `CK` (a device entitled to it logged it in), sealed again under the organization's newest epoch with the same ID and the next
-  version, one record - never two live copies of the login. A login whose access token is renewed within
+  with the caller's `CK` (a device entitled to it logged it in), sealed again under the organization's newest epoch
+  with the same ID and the next version, one record - never two live copies of the login. A login whose access
+  token is renewed within
   `RENEW_BEFORE_S` plus `MOVE_MARGIN_S` is not moved (`renewal_due` with `retry_after`; the dry run names it), and a
   renewal stored before the item's write is opened and sealed again (`version_conflict`, `_move`). `--job <id>` goes
   on with it, `--back --job <id>` moves it back to the caller.
+- `subscriptions transfer --org <org> --id <subscription> [--dry-run]` (ADR-1882 amendment of 2026-12-25): exactly this
+  one of the caller's own subscriptions moves, of either program - a further one of the first program by the job above,
+  the own login of the second one as `--program` moves it. `--back --id <subscription>` moves one of the organization's
+  back that the caller moved there, whatever job or client moved it (`not_moved_by_you` for any other).
 - `subscriptions transfer --org <org> --back --job <id>`: the rollback - the records the caller moved with that job go
   back under the caller's own `CK`, as a job of the direction `to_user`.
 - `subscriptions org-rotate --org <org>`: a new epoch of the organization's credential key, wrapped for every reader
@@ -626,6 +631,10 @@ def transfer(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     """`subscriptions transfer` (module docstring)."""
     org = uuid_argument(args.org)
     program = bool(getattr(args, "program", False))
+    if getattr(args, "id", None) is not None:
+        if args.job is not None or args.domain is not None or program or (args.back and args.dry_run):
+            raise PlatformError("invalid_argument", reason="transfer")
+        return _by_id(account, org, uuid_argument(args.id), args)
     if args.back:
         if args.job is None or args.domain is not None or args.dry_run or program:
             raise PlatformError("invalid_argument", reason="transfer")
@@ -659,6 +668,51 @@ def transfer(account: Account, args: Any, _context: Context) -> dict[str, Any]:
         subscriptions.explain(error)
         raise
     return _resume(account, org, job)
+
+
+def _by_id(account: Account, org: str, record_id: str, args: Any) -> dict[str, Any]:
+    """`subscriptions transfer --id` (module docstring): the way back, or the move of the own subscription it names."""
+    if args.back:
+        return _back_one(account, org, record_id)
+    if record_id in _program_ids(account, org, to_org=True):
+        return _program_transfer(account, org, dry_run=bool(args.dry_run))
+    return _transfer_one(account, org, record_id, dry_run=bool(args.dry_run))
+
+
+def _transfer_one(account: Account, org: str, record_id: str, *, dry_run: bool) -> dict[str, Any]:
+    """`subscriptions transfer --id` of an own further subscription of the first program (module docstring). One that is
+    not the caller's is `not_found`, the primary one `primary`, one that does not open names its code; each before any
+    job."""
+    answer = subscriptions.fetch(account, record_id)
+    if answer is None or answer.get("owner_id") != account.user_id:
+        raise PlatformError("not_found")
+    if answer.get("primary") is True:
+        raise PlatformError("invalid_argument", reason="primary")
+    try:
+        _header_of, body = subscriptions.open_own(account, record_id, answer, account.cred_keys())
+    except subscriptions.Unverifiable as error:
+        raise unverified(error.code) from None
+    entry = {"id": record_id, "name": body.get("name"), "email": body.get("email")}
+    body.pop("mailbox", {}).clear()
+    body.clear()
+    if dry_run:
+        return {"org_id": org, "dry_run": True, "subscriptions": [entry]}
+    ensure_key(account, org)
+    body_of_job = {"id": uuid7(), "direction": "to_org", "filter": f"id={record_id}", "subscriptions": [record_id]}
+    return _started_job(account, org, body_of_job)
+
+
+def _back_one(account: Account, org: str, record_id: str) -> dict[str, Any]:
+    """`subscriptions transfer --back --id` (module docstring): the hub takes it back only to the person whose move
+    brought it to the organization and refuses any other one (`not_moved_by_you`)."""
+    body = {"id": uuid7(), "direction": "to_user", "filter": f"id={record_id}", "subscriptions": [record_id]}
+    try:
+        return _started_job(account, org, body)
+    except PlatformError as error:
+        refused = error.fields.get("hub_error") == "request_invalid"
+        if refused and error.detail.get("pointers") == ["/subscriptions"]:
+            error.fields["reason"] = "not_moved_by_you"
+        raise
 
 
 def _resume(account: Account, org: str, job: str) -> dict[str, Any]:
@@ -953,13 +1007,14 @@ def register(tree: Tree, group: Any) -> None:
         group,
         "transfer",
         transfer,
-        "move your own subscriptions of an address domain to an organization without a new login (or --back)",
+        "move your own subscriptions to an organization without a new login: one, or an address domain (or --back)",
         writes=True,
         example="agent-platform subscriptions transfer --org <org_id> --domain example.com --dry-run",
         words="übertragen umziehen organisation domain abos transfer move organization domain subscriptions",
         then="agent-platform subscriptions org --org <org_id>",
     )
     sub.add_argument("--org", required=True)
+    sub.add_argument("--id", help="exactly this subscription, of either program (with --back: one you moved there)")
     sub.add_argument("--domain", help="the address domain, e.g. example.com (addresses ending in @<domain>)")
     sub.add_argument(
         "--program",
@@ -968,7 +1023,7 @@ def register(tree: Tree, group: Any) -> None:
     )
     sub.add_argument("--dry-run", action="store_true", help="only show which subscriptions would move")
     sub.add_argument("--job", help="go on with the pending items of this job (with --back: undo it)")
-    sub.add_argument("--back", action="store_true", help="move the subscriptions of --job back to you")
+    sub.add_argument("--back", action="store_true", help="move what --job moved, or the one of --id, back to you")
     sub = tree.command(
         group,
         "org-rotate",

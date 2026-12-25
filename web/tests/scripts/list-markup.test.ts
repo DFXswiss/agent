@@ -36,6 +36,7 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'the responsible part of each organisation the user belongs to that names the pull request, and its sections ' +
       '"Merge by the hub" and "Heavy checks" per organisation and workgroup that links it (a handful each, ADR-1660)',
   },
+  'src/ui/subscriptions/AddOrgSubscription.tsx': { count: 1, reason: 'the two agent programs (closed list)' },
   'src/ui/subscriptions/AddSeveral.tsx': {
     count: 2,
     reason: 'the rows and the progress of one batch of subscriptions (at most 200, ADR-090, ADR-100)',

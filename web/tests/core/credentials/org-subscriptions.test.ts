@@ -22,6 +22,7 @@ import { setLog } from '../../../src/core/store/slices/orgs';
 import { actor, T0 } from '../log/world';
 import {
   orgLoginDevices,
+  PROGRAM_LOGIN,
   setSubscriptionMailbox,
   startSubscriptionLogin,
 } from '../../../src/core/credentials/subscriptions';
@@ -286,6 +287,27 @@ describe("an organization's subscriptions in an admin's browser", () => {
     expect((await orgLoginDevices(t.context, t.org, true)).cause).toBe('device_outdated');
     t.client.on('GET /v1/me/devices', answer([], null));
     expect((await orgLoginDevices(t.context, t.org, true)).cause).toBeNull();
+  });
+
+  it("chooses for the second program's login a device that runs it, and never names the first one's program", async () => {
+    const { t } = await orgWorld();
+    const row = (can: string[], features: string[] = []) => ({
+      device_id: t.device.id,
+      kind: 'platform',
+      org_id: t.org,
+      wg_ids: [t.wg],
+      online: true,
+      last_seen_at: null,
+      can,
+      features,
+    });
+    const answer = (rows: unknown[], preferred: string | null) => () => ({ devices: rows, preferred });
+    t.client.on('GET /v1/me/devices', answer([row(['program_login'])], t.device.id));
+    const found = await orgLoginDevices(t.context, t.org, false, PROGRAM_LOGIN);
+    expect([found.preselected, found.cause]).toEqual([t.device.id, null]);
+    expect(t.client.of('GET /v1/me/devices').at(-1)!.target).toContain('purpose=program_login');
+    t.client.on('GET /v1/me/devices', answer([row(['subscription_login'], ['login.cli_missing'])], null));
+    expect((await orgLoginDevices(t.context, t.org, false, PROGRAM_LOGIN)).cause).toBe('device_outdated');
   });
 
   it('changes nothing of an organization whose key has not reached the user', async () => {

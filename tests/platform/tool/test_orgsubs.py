@@ -344,6 +344,76 @@ def test_a_transfer_moves_the_own_subscriptions_of_the_domain_and_back(account: 
     assert _opened(account, dfx, account.ck[1])["email"] == "seat@example.com"
 
 
+def _one_args(account: Account, rid: str, **changed: Any) -> SimpleNamespace:
+    found = {"org": account.org, "id": rid, "domain": None, "dry_run": False, "job": None, "back": False}
+    return SimpleNamespace(**{**found, **changed})
+
+
+def test_one_subscription_moves_by_its_id_and_back(account: Account) -> None:
+    """`subscriptions transfer --id`: exactly that one moves, of the first program with everything its record holds and
+    of the second one as `--program` does; `--back --id` brings it back without the job that moved it."""
+    one, other = account.own("one@example.com"), account.own("two@example.com")
+    planned = orgsubs.transfer(account, _one_args(account, one, dry_run=True), None)  # type: ignore[arg-type]
+    assert (planned["dry_run"], planned["subscriptions"][0]["id"]) == (True, one)
+    assert planned["subscriptions"][0]["email"] == "one@example.com"
+    assert account.hub.jobs == {}
+    moved = orgsubs.transfer(account, _one_args(account, one), None)  # type: ignore[arg-type]
+    assert [(item["id"], item["state"]) for item in moved["moved"]] == [(one, "done")]
+    assert account.hub.owners == {one: account.org, other: account.user_id}
+    assert _opened(account, one, account.ok[1])["mailbox"]["imap_password"] == "p"
+    returned = orgsubs.transfer(account, _one_args(account, one, back=True), None)  # type: ignore[arg-type]
+    assert returned["transfer"]["direction"] == "to_user"
+    assert account.hub.owners[one] == account.user_id
+    # the own login of the second program, named by its ID alone
+    account.hub.own_program = _own_program(account, _login())
+    rid = account.hub.own_program["header"]["id"]
+    assert orgsubs.transfer(account, _one_args(account, rid), None)["moved"][0]["state"] == "done"  # type: ignore[arg-type]
+    assert set(account.hub.program) == {rid}
+    orgsubs.transfer(account, _one_args(account, rid, back=True), None)  # type: ignore[arg-type]
+    assert account.hub.program == {}
+
+
+def test_a_refused_move_of_one_subscription_says_why(account: Account, monkeypatch: pytest.MonkeyPatch) -> None:
+    one = account.own("one@example.com")
+    for changed in ({"job": uuid7()}, {"domain": "example.com"}, {"program": True}, {"back": True, "dry_run": True}):
+        with pytest.raises(PlatformError) as refused:
+            orgsubs.transfer(account, _one_args(account, one, **changed), None)  # type: ignore[arg-type]
+        assert refused.value.fields["reason"] == "transfer"
+    with pytest.raises(PlatformError) as gone:
+        orgsubs.transfer(account, _one_args(account, uuid7()), None)  # type: ignore[arg-type]
+    assert gone.value.code == "not_found"
+    call = account.hub.call
+
+    def primary(method: str, path: str, body: Any = None) -> Json:
+        answer = call(method, path, body)
+        return {**answer, "primary": True} if path == f"/v1/subscriptions/{one}" else answer
+
+    monkeypatch.setattr(account.hub, "call", primary)
+    with pytest.raises(PlatformError) as own:
+        orgsubs.transfer(account, _one_args(account, one), None)  # type: ignore[arg-type]
+    assert own.value.fields["reason"] == "primary"
+
+    def refusing(method: str, path: str, body: Any = None) -> Json:
+        if method != "POST":
+            return call(method, path, body)
+        error = PlatformError("hub_refused", hub_error="request_invalid", status=400)
+        error.detail = {"pointers": ["/subscriptions"]}
+        raise error
+
+    monkeypatch.setattr(account.hub, "call", refusing)
+    with pytest.raises(PlatformError) as foreign:
+        orgsubs.transfer(account, _one_args(account, one, back=True), None)  # type: ignore[arg-type]
+    assert foreign.value.fields["reason"] == "not_moved_by_you"
+    assert "--back --id <id>" in str(foreign.value.to_json()["next"])
+    # a record that does not open is named with its code, before any job
+    monkeypatch.setattr(account.hub, "call", call)
+    account.ck = {2: account.ck[1]}
+    with pytest.raises(PlatformError) as unreadable:
+        orgsubs.transfer(account, _one_args(account, one), None)  # type: ignore[arg-type]
+    assert unreadable.value.fields["reason"] == "epoch_stale"
+    assert account.hub.jobs == {}
+
+
 def test_an_interrupted_transfer_goes_on_with_its_pending_items(account: Account) -> None:
     first, second = account.own("a@example.com"), account.own("b@example.com")
     account.ok = {1: secrets.token_bytes(32)}

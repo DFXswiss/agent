@@ -19,6 +19,7 @@ import {
   revokeUrl,
   sameAccount,
 } from '../../../src/core/subscriptions/orgmanage';
+import { openProgramRecord } from '../../../src/core/subscriptions/orgs';
 import { programLoginRefusal, refusalOf, REFUSALS, isRefusal } from '../../../src/core/subscriptions/refusals';
 import { REVOKE_URL } from '../../../src/core/credentials/subscriptions';
 import { fill, manageWorld, P1, P2, P3, programBody, PROGRAM_TOKEN, SEAT } from '../credentials/manage-hub';
@@ -100,6 +101,20 @@ describe("the organization's subscriptions of both programs", () => {
         'author_not_writer',
       ]);
     }
+  });
+
+  it('names why a record of the second program does not open', async () => {
+    const w = await manageWorld();
+    await w.put(P1, programBody(), { program: true, primary: true });
+    await w.put(P2, { relogin: 'other' }, { program: true });
+    const open = (id: string, org: string, keys: Parameters<typeof openProgramRecord>[3]) =>
+      openProgramRecord(w.t.context, org, w.hub.rows.get(id)!.record, keys);
+    const keys = [{ epoch: 1, key: w.key }];
+    expect((await open(P1, w.t.org, keys)).header.id).toBe(P1);
+    await expect(open(P1, w.t.wg, keys)).rejects.toMatchObject({ code: 'header_invalid' });
+    await expect(open(P1, w.t.org, [])).rejects.toMatchObject({ code: 'epoch_stale' });
+    await expect(open(P2, w.t.org, keys)).rejects.toMatchObject({ code: 'params_invalid' });
+    await expect(openProgramRecord(w.t.context, w.t.org, null, keys)).rejects.toMatchObject({ code: 'header_invalid' });
   });
 
   it('reads an older hub, skips what is no subscription and refuses a malformed answer', async () => {
