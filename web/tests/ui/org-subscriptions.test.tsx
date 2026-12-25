@@ -15,7 +15,7 @@ import { addKeys } from '../../src/core/store/slices/orgs';
 import type { AddressOutcome } from '../../src/core/subscriptions/addresses';
 import { issueLines } from '../../src/ui/subscriptions/AddressOutcomes';
 import { OrgSubscriptions, type OrgView } from '../../src/ui/subscriptions/OrgSubscriptions';
-import { ORG_MAILBOX, orgDevices, orgWorld } from '../core/credentials/org-hub';
+import { ORG_MAILBOX, orgDevices, orgPrograms, orgWorld } from '../core/credentials/org-hub';
 import { A, B, body, C } from '../core/credentials/sub-hub';
 import { sealed } from '../core/github/identity-hub';
 import { TS } from '../core/log/world';
@@ -88,6 +88,31 @@ describe('the subscriptions of an organization on My subscriptions (ADR-1892)', 
     await d.respond(0, { step: 'done', email: ORG_MAILBOX.email }, true);
     await waitFor(() => expect(screen.queryByTestId('sublogin.flow')).toBeNull());
     await waitFor(() => expect(t.client.of(list(t)).length).toBeGreaterThan(reads));
+  });
+
+  it('logs a waiting one of the second program in, which has no mailbox of its own', async () => {
+    const world = await orgWorld();
+    const { t } = world;
+    const { plain, named, shut } = await orgPrograms(world);
+    const d = device(t);
+    orgDevices(t, t.device.id, ['program_login']);
+    mount(t, page(), '/subscriptions');
+    await screen.findAllByTestId('orgsubs.row');
+    expect(screen.getAllByTestId('orgsubs.row').map((item) => item.dataset.key)).toEqual([A, plain, named, shut]);
+    expect(within(row(named)).getByTestId('orgsubs.row.name')).toHaveTextContent('second@example.com');
+    expect(within(row(named)).queryByTestId('orgsubs.row.mailbox')).toBeNull();
+    expect(within(row(shut)).queryByTestId('orgsubs.row.login')).toBeNull();
+    for (const [index, id] of [plain, named].entries()) {
+      fireEvent.click(within(row(id)).getByTestId('orgsubs.row.login'));
+      await waitFor(() => expect(d.sent).toHaveLength(index + 1));
+    }
+    expect(await d.opened(0)).toEqual({ kind: 'openai_subscription', owner: t.org });
+    expect(d.sent[0]!.posted).not.toHaveProperty('slot');
+    expect(await d.opened(1)).toEqual({ kind: 'openai_subscription', owner: t.org, subscription_id: named });
+    // the device logged it in: the login closes and the list is read again
+    await screen.findByTestId('openai-login.waiting');
+    await d.respond(1, { step: 'done' }, true);
+    await waitFor(() => expect(screen.queryByTestId('orgprogram')).toBeNull());
   });
 
   it('logs one without a mailbox in by hand, and a second click closes it again', async () => {

@@ -86,9 +86,48 @@ export async function orgWorld(options: { member?: boolean; on?: boolean; noPlat
   return { t, hub, key, answer };
 }
 
+/** The organization's waiting subscriptions of the second program beside the first program's (`orgWorld`): `plain` the
+ *  primary one without a name, `named` a further one with a name, `shut` one that does not open here. */
+export async function orgPrograms(world: Awaited<ReturnType<typeof orgWorld>>) {
+  const { t, key, answer } = world;
+  const plain = '0190f000-0000-7000-8000-0000000000d1';
+  const named = '0190f000-0000-7000-8000-0000000000d2';
+  const shut = '0190f000-0000-7000-8000-0000000000d3';
+  const quiet = '0190f000-0000-7000-8000-0000000000d4';
+  const login = { token: 'org-program-token-not-real', kind: 'oauth_login' };
+  const bodies = [
+    [plain, { ...login, email: 'first@example.com' }, key],
+    [named, { relogin: 'renewal_refused', name: 'Second', email: 'second@example.com' }, key],
+    [shut, login, Secret.random()],
+    [quiet, login, key],
+  ] as const;
+  const program_records = await Promise.all(
+    bodies.map(async ([id, content, sealer]) => ({
+      kind: 'openai_subscription',
+      record: await sealed(t, { id, owner: t.org, kind: 'openai_subscription', body: content, key: sealer }),
+      id,
+      owner_id: t.org,
+      primary: id === plain,
+      version: 1,
+      epoch: 1,
+      created_at: TS,
+      updated_at: TS,
+      reading: null,
+      state: null,
+      need: id === quiet ? null : { cause: 'token_refused', blocker: 'manual', since: TS },
+    })),
+  );
+  t.client.on(`GET /v1/orgs/${t.org}/subscriptions`, () => ({
+    ...answer,
+    program_records,
+    owner_requests: { count: 4, subscriptions: [plain, named, shut, A] },
+  }));
+  return { plain, named, shut, quiet };
+}
+
 /** `GET /v1/me/devices` for a login of the organization's subscription: `device`, preferred, that runs logins side by
  *  side. */
-export function orgDevices(t: CredWorld, device: string) {
+export function orgDevices(t: CredWorld, device: string, more: readonly string[] = []) {
   t.client.on('GET /v1/me/devices', () => ({
     devices: [
       {
@@ -98,7 +137,7 @@ export function orgDevices(t: CredWorld, device: string) {
         wg_ids: [t.wg],
         online: true,
         last_seen_at: null,
-        can: ['subscription_login', 'subscription_parallel'],
+        can: ['subscription_login', 'subscription_parallel', ...more],
       },
     ],
     preferred: device,

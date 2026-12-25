@@ -10,6 +10,7 @@
   The hub holds only the hash; the token lives only in the deployment environment of the reading monitor, never in a repository, a log or an answer.
   No caller chooses the organization.
 - Scope: only the subscription records that organization owns itself (ADR-1892), the records the page "My subscriptions" lists to every admin of the organization under "Waiting for your login or check" (`owner_requests` of `GET /v1/orgs/{org}/subscriptions`, `summary.org_owner_keys`).
+  Since the amendment of ADR-1882 of 2026-12-25 these are the records of both agent programs, those of the second one while `multi_agent` is on.
   So the organization's admins can always clear the count themselves (owner decision of 2026-12-23).
 - Never in scope: every record of another owner, also a member's record released to the organization's sessions by name or through the operator's pool (shown only to that member).
   The operator's token files, also while the verified platform log grants them to the organization (shown only to the role `operator`).

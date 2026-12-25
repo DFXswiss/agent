@@ -29,10 +29,22 @@ export interface TopicTest {
   readonly annotations: readonly { readonly type: string; readonly description?: string | undefined }[];
 }
 
-/** The details of a shared test: `test('...', topic('Start', 'Start page', 'Start page opens'), async ...)`. */
-export const topic = (area: string, group: string, label: string) => ({
-  annotation: { type: TOPIC, description: JSON.stringify([area, group, label]) },
+/** The API requests of a test that names no other number: up to three pages, each of which reads `/v1/config`. */
+const API_REQUESTS = 3;
+
+/**
+ * The details of a shared test: `test('...', topic('Start', 'Start page', 'Start page opens'), async ...)`. `apiRequests`
+ * is the most requests to the API (`/v1/`) the test sends; a run waits for that much room before it (`environment-pace.ts`).
+ */
+export const topic = (area: string, group: string, label: string, apiRequests = API_REQUESTS) => ({
+  annotation: { type: TOPIC, description: JSON.stringify([area, group, label, apiRequests]) },
 });
+
+/** The API requests a test may send. */
+export function apiRequestsOf({ annotations }: Pick<TopicTest, 'annotations'>): number {
+  const named = annotations.find((annotation) => annotation.type === TOPIC);
+  return named === undefined ? API_REQUESTS : (JSON.parse(named.description!) as [string, string, string, number])[3];
+}
 
 export const loadCatalogue = (): Area[] =>
   (JSON.parse(readFileSync(join(WEB_DIR, 'live-topics.json'), 'utf8')) as { version: 1; areas: Area[] }).areas;

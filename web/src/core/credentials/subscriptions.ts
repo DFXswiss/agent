@@ -146,6 +146,19 @@ export interface Subscription {
   readonly reading: SubscriptionReading | null;
   /** The address of the subscription's own mailbox (never its password), null without one. */
   readonly mailbox: string | null;
+  /** What only a subscription of an organization carries (`core/subscriptions/orgmanage.ts`); absent for an own one. */
+  readonly owned?: OrgOwned;
+}
+
+/** The agent program a subscription belongs to, by its provider family (`providerName`). */
+export type Program = 'claude' | 'openai';
+export const PROGRAMS: readonly Program[] = ['claude', 'openai'];
+
+export interface OrgOwned {
+  readonly org: string;
+  readonly program: Program;
+  /** The title of an earlier subscription of the same account, whose quota it shares; null without one. */
+  readonly sameAs: string | null;
 }
 
 function refuse(code: string): never {
@@ -436,7 +449,7 @@ export async function loginDevices(context: TasksContext): Promise<{
 
 /** The purpose of the second agent program's subscription login (`program.login`): a device whose runner announced
  *  `login.program` - it handles the kind and the program's login command is there (`agent_hub.requests.purposes`). */
-export const PROGRAM_LOGIN: Capability = 'program_login';
+export const PROGRAM_LOGIN = 'program_login' satisfies Capability;
 
 /** The devices that may run the second agent program's login (`PROGRAM_LOGIN`, never a device without its login
  *  program; the agent tool chooses alike) and, when none is preselected and the user has devices of which none can,
@@ -541,20 +554,22 @@ export async function createSubscription(context: RequestsContext, id: string, i
 /** The devices that may log in a subscription of `org` (ADR-1892): those the hub names for an active admin's login of
  *  the organization's subscription (`GET /v1/me/devices?purpose=…&org=`, the devices that hold its key now) whose keys
  *  the organization's verified log confirms (`orgDeviceKeys`), its preferred one preselected; with `parallel` the
- *  purpose of a login with the subscription's own mailbox. Without one, why: `login_cli_missing` or
+ *  purpose of a login with the subscription's own mailbox, and `PROGRAM_LOGIN` as `wanted` that of the second agent
+ *  program's login. Without one, why: `login_cli_missing` (the first program's logins only) or
  *  `device_outdated` when a device of the key cannot serve it, else null (none of them is online, or none holds the key
  *  - an admin rotates it, `agent-platform subscriptions org-rotate`). */
 export async function orgLoginDevices(
   context: RequestsContext,
   org: string,
   parallel: boolean,
+  wanted?: typeof PROGRAM_LOGIN,
 ): Promise<{
   readonly devices: readonly DeviceChoice[];
   readonly preselected: string | null;
   readonly parallel: boolean;
   readonly cause: NoDeviceCause;
 }> {
-  const purpose = parallel ? PARALLEL : LOGIN;
+  const purpose = wanted ?? (parallel ? PARALLEL : LOGIN);
   const listed = await devicesFor(context, purpose, { org });
   const devices: DeviceChoice[] = [];
   for (const item of listed.devices) {
@@ -568,15 +583,17 @@ export async function orgLoginDevices(
   // verified log does not confirm (or none online) names no cause
   let cause: NoDeviceCause = null;
   if (preselected === null && listed.devices.length > 0 && !listed.devices.some((item) => item.can.includes(purpose)))
-    cause = listed.devices.some((item) => item.features?.includes(LOGIN_CLI_MISSING) === true)
-      ? 'login_cli_missing'
-      : 'device_outdated';
+    cause =
+      wanted === undefined && listed.devices.some((item) => item.features?.includes(LOGIN_CLI_MISSING) === true)
+        ? 'login_cli_missing'
+        : 'device_outdated';
   return { devices, preselected, parallel: chosen?.can.includes(PARALLEL) === true, cause };
 }
 
 /** Seals and posts `claude.login` for a further subscription to `device` (module comment); with `org` the login of
  *  that organization's subscription by an active admin (ADR-1892: the request names the organization, its device holds
- *  the organization's key; no new record is written here, the organization's subscription exists). */
+ *  the organization's key; no record is written here - a new `subscriptionId` is a new subscription of the
+ *  organization, which the device stores with its label and note). */
 export async function startSubscriptionLogin(
   context: RequestsContext,
   device: string,
@@ -775,30 +792,48 @@ export async function changeSubscription(
   if (!(await changeOnce(context, id, edit, org))) refuse('version_conflict');
 }
 
-export function renameSubscription(context: RequestsContext, id: string, name: string): Promise<void> {
+/** A change of a subscription's sealed body. */
+export type Edit = (body: Record<string, unknown>) => void;
+
+/** The edit of a new name (both programs' records hold it alike); `invalid_argument` for one the contract refuses. */
+export function nameEdit(name: string): Edit {
   if (!isLabel(name.trim(), 64)) refuse('invalid_argument');
-  return changeSubscription(context, id, (body) => {
+  return (body) => {
     body.name = name.trim();
-  });
+  };
+}
+
+/** The edit of the note: sets it, or removes it for an empty text. */
+export function noteEdit(note: string): Edit {
+  const text = note.trim();
+  if (text !== '' && !isLabel(text, 500)) refuse('invalid_argument');
+  return (body) => {
+    delete body.note;
+    if (text !== '') body.note = text;
+  };
+}
+
+export function renameSubscription(context: RequestsContext, id: string, name: string, org?: string): Promise<void> {
+  return changeSubscription(context, id, nameEdit(name), org);
 }
 
 /** Sets the note, or removes it for an empty text. */
-export function noteSubscription(context: RequestsContext, id: string, note: string): Promise<void> {
-  const text = note.trim();
-  if (text !== '' && !isLabel(text, 500)) refuse('invalid_argument');
-  return changeSubscription(context, id, (body) => {
-    delete body.note;
-    if (text !== '') body.note = text;
-  });
+export function noteSubscription(context: RequestsContext, id: string, note: string, org?: string): Promise<void> {
+  return changeSubscription(context, id, noteEdit(note), org);
 }
 
-export function logoutSubscription(context: RequestsContext, id: string): Promise<void> {
-  return changeSubscription(context, id, (body) => {
-    // nothing left that a device could renew (ADR-092)
-    delete body.token;
-    delete body.refresh_token;
-    delete body.relogin;
-  });
+export function logoutSubscription(context: RequestsContext, id: string, org?: string): Promise<void> {
+  return changeSubscription(
+    context,
+    id,
+    (body) => {
+      // nothing left that a device could renew (ADR-092)
+      delete body.token;
+      delete body.refresh_token;
+      delete body.relogin;
+    },
+    org,
+  );
 }
 
 /** Sets the own mailbox of a further subscription, or removes it (`null`); with `org` of that organization's

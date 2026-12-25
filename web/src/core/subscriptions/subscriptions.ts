@@ -311,7 +311,9 @@ export function sharedRows(body: unknown): SubscriptionRow[] {
     return [
       {
         key: item.id,
-        provider: 'claude',
+        // the provider family as the hub names it (ADR-1882 amendment of 2026-12-25); an older hub names none and lists
+        // no other program's
+        provider: typeof item.provider === 'string' ? item.provider : 'claude',
         source: 'shared',
         primary: false,
         name: null,
