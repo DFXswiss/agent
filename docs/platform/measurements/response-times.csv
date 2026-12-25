@@ -347,7 +347,7 @@ PUT /v1/deploy-targets/{id}/status,5.6,2026-12-24T18:25:47.691Z
 
 POST /v1/device-requests,8.7,2026-12-24T20:50:11.888Z
 
-GET /v1/device-requests/{id},1.7,2026-12-24T20:15:00.725Z
+GET /v1/device-requests/{id},3.0,2026-12-25T05:15:39.821Z
 
 GET /v1/device/attachments/{object}/chunks/{index},3.6,2026-12-24T19:16:06.431Z
 
@@ -651,7 +651,7 @@ POST /v1/me/approval-passkeys/register/finish,5.3,2026-12-24T18:25:47.691Z
 
 DELETE /v1/me/approval-passkeys/{credential_id},0,0
 
-GET /v1/me/attention/summary,0,0
+GET /v1/me/attention/summary,3.5,2026-12-25T05:17:08.669Z
 
 GET /v1/me/audit,2.9,2026-12-24T20:20:23.623Z
 
@@ -707,7 +707,7 @@ GET /v1/me/quotas,4.9,2026-12-24T20:24:54.766Z
 
 POST /v1/me/recovery/begin,6.4,2026-12-24T20:59:55.997Z
 
-DELETE /v1/me/registration,0,0
+DELETE /v1/me/registration,13.7,2026-12-25T05:58:56.046Z
 
 PUT /v1/me/settings,10.2,2026-12-24T21:09:14.754Z
 
@@ -717,7 +717,7 @@ POST /v1/me/step-confirmations/{confirmation_id}/confirm,4.8,2026-12-24T20:55:03
 
 POST /v1/me/step-confirmations/{confirmation_id}/decline,0,0
 
-GET /v1/me/subscriptions,391.3,2026-12-24T08:58:06.958Z
+GET /v1/me/subscriptions,5.3,2026-12-25T05:14:52.116Z
 
 GET /v1/me/subscriptions/summary,245.1,2026-12-24T08:58:08.958Z
 
@@ -987,13 +987,13 @@ POST /v1/orgs/{org}/sprints/{sprint}/unarchive,5.4,2026-12-24T19:10:49.635Z
 
 GET /v1/orgs/{org}/subscription-transfers,2.7,2026-12-24T20:36:00.813Z
 
-POST /v1/orgs/{org}/subscription-transfers,5.9,2026-12-24T22:33:08.916Z
+POST /v1/orgs/{org}/subscription-transfers,9.9,2026-12-25T05:15:12.101Z
 
 GET /v1/orgs/{org}/subscription-transfers/{id},4.5,2026-12-24T20:32:03.158Z
 
-PUT /v1/orgs/{org}/subscription-transfers/{id}/items/{subscription},13.7,2026-12-24T22:33:17.347Z
+PUT /v1/orgs/{org}/subscription-transfers/{id}/items/{subscription},16.4,2026-12-25T05:15:24.289Z
 
-GET /v1/orgs/{org}/subscriptions,3.7,2026-12-25T01:07:38.732Z
+GET /v1/orgs/{org}/subscriptions,9.6,2026-12-25T05:15:02.712Z
 
 GET /v1/orgs/{org}/support,3.8,2026-12-24T17:54:47.861Z
 
@@ -1143,7 +1143,7 @@ POST /v1/session/renew,4.8,2026-12-24T21:00:18.864Z
 
 GET /v1/sessions/{session},6.6,2026-12-24T20:37:33.333Z
 
-POST /v1/sessions/{session}/control,21.3,2026-12-24T21:05:18.345Z
+POST /v1/sessions/{session}/control,6.4,2026-12-24T22:23:03.908Z
 
 GET /v1/sessions/{session}/orchestrator,4.1,2026-12-24T20:39:53.944Z
 
@@ -1153,7 +1153,7 @@ GET /v1/sessions/{session}/terminal/{request},5.0,2026-12-24T19:16:06.431Z
 
 GET /v1/stream,96.3,2026-12-24T08:56:57.656Z
 
-DELETE /v1/subscriptions/{id},12.1,2026-12-24T20:14:06.930Z
+DELETE /v1/subscriptions/{id},14.7,2026-12-25T05:15:29.860Z
 
 GET /v1/subscriptions/{id},59.2,2026-12-24T08:58:08.394Z
 

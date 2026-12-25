@@ -27,7 +27,9 @@
 # belongs to no run, and `pending` when
 # the head could not be read. The item `response times` is judged the same way for the measurement of every endpoint of
 # the hub (scripts/response_times_check.py, docs/platform/measurements/response-times.csv); a duration over 100 ms is
-# named there and does not decide. A record kind without any entry is `pending` ("not recorded yet"), one that passes
+# named there and does not decide. A row of either list that is ignored until a time ahead (ADR-2777) holds neither item
+# back; both count and name these rows, and a green status ends when the first one counts again.
+# A record kind without any entry is `pending` ("not recorded yet"), one that passes
 # the record rule below is `success`, a `fail` or a blocked entry is `failure` with its fixed reason. The overall
 # `release gate` is `success` only when every item (the light checks and the head included) is `success`, `failure`
 # when any

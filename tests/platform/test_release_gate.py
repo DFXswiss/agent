@@ -353,7 +353,7 @@ RESPONSE_UNTIL = in_hours(50)
 def heavy_passed(hours: float | None = None) -> dict[str, Any]:
     """The heavy results check passed; its oldest run gets too old in `hours` (default: at `VALID_UNTIL`)."""
     valid_until = VALID_UNTIL if hours is None else in_hours(hours)
-    message = f"All 5 heavy test runs passed within 72 h; valid until {valid_until}"
+    message = f"All 5 heavy test runs passed within 72 h, 0 ignored; valid until {valid_until}"
     return {"code": 0, "verdict": {"verdict": "passed", "message": message}}
 
 
@@ -361,11 +361,11 @@ def response_passed(hours: float | None = None) -> dict[str, Any]:
     """The check of the endpoints' measurements passed; its oldest one gets too old in `hours` (default: at
     `RESPONSE_UNTIL`)."""
     valid_until = RESPONSE_UNTIL if hours is None else in_hours(hours)
-    message = f"All 3 routes measured within 72 h; 0 over 100 ms; valid until {valid_until}"
+    message = f"All 3 routes measured within 72 h, 0 ignored; 0 over 100 ms; valid until {valid_until}"
     return {"code": 0, "verdict": {"verdict": "passed", "message": message}}
 
 
-def heavy_failed(message: str = "Heavy test runs: 1 failed: unit/one") -> dict[str, Any]:
+def heavy_failed(message: str = "Heavy test runs: 0 ignored, 1 failed: unit/one") -> dict[str, Any]:
     return {"code": 1, "verdict": {"verdict": "failed", "message": message}}
 
 
@@ -384,7 +384,9 @@ def staging_pull(**changes: Any) -> dict[str, Any]:
 
 def staging_status(state: str = "success", hours: float | None = 40, **changes: str) -> dict[str, str]:
     """The status `heavy results check` on the head of the release pull request develop -> staging."""
-    text = "Heavy test runs: 1 failed: unit/one" if hours is None else heavy_passed(hours)["verdict"]["message"]
+    text = (
+        "Heavy test runs: 0 ignored, 1 failed: unit/one" if hours is None else heavy_passed(hours)["verdict"]["message"]
+    )
     return {"sha": OTHER, "context": STAGING_CONTEXT, "state": state, "description": text, "target_url": "x", **changes}
 
 
@@ -1091,7 +1093,7 @@ EVENTS_OF_THE_GATE = ["pull_request", "issue_comment", "workflow_run", "schedule
 def test_red_results_hold_the_gate_and_start_nothing(tmp_path: Path, event: str) -> None:
     """ADR-2559: the gate starts no heavy suite, on no event and not as a fallback; it reads the results at the head,
     and without fresh passes the merge stays held. No request besides its own statuses is sent."""
-    text = "Heavy test runs: 3 too old, 1 not in the file: unit/one"
+    text = "Heavy test runs: 0 ignored, 3 too old, 1 not in the file: unit/one"
     choices: tuple[list[dict[str, Any]] | None, ...] = (None, [])
     for pulls in choices:
         run = run_release_gate(
@@ -1138,7 +1140,7 @@ def test_a_head_that_cannot_be_read_is_pending_and_judged_again(tmp_path: Path) 
 
 @pytest.mark.parametrize("event", EVENTS_OF_THE_GATE)
 def test_a_missing_or_old_measurement_holds_the_gate(tmp_path: Path, event: str) -> None:
-    text = "Response times: 1 not measured, 2 too old; oldest 2026-12-01T00:00Z; 0 over 100 ms"
+    text = "Response times: 0 ignored, 1 not measured, 2 too old; oldest 2026-12-01T00:00Z; 0 over 100 ms"
     red = {"code": 1, "verdict": {"verdict": "failed", "message": text}, "report": "# Response-time check: not passed"}
     run = run_release_gate(tmp_path, response=red, event=event, ref="refs/heads/main")
     assert run.final(RESPONSE_CONTEXT) == "failure"
@@ -1195,7 +1197,7 @@ def test_a_green_gate_turns_red_once_the_results_are_too_old(tmp_path: Path) -> 
     """The next judgement of the same head, here the schedule's, replaces the older `success`."""
     first = run_release_gate(tmp_path, heavy=heavy_passed(0.1))
     assert first.final() == "success"
-    text = "Heavy test runs: 5 too old: unit/one"
+    text = "Heavy test runs: 0 ignored, 5 too old: unit/one"
     later = run_release_gate(tmp_path / "later", heavy=heavy_failed(text), existing=_existing(first), event="schedule")
     assert later.final() == "failure"
     assert later.description() == f"{HEAVY}: {text}"
@@ -1229,7 +1231,7 @@ def test_a_call_of_github_that_hangs_ends_a_green_status(tmp_path: Path, path: s
     """Review 2 of #2671: without a time limit of its own such a call lasts until the job's limit kills the run, which
     then posts nothing. The run ends it, reads what it still needs and posts `pending`, which names the time limit."""
     first = run_release_gate(tmp_path)
-    failed = heavy_failed("Heavy test runs: 5 too old: unit/one")
+    failed = heavy_failed("Heavy test runs: 0 ignored, 5 too old: unit/one")
     later = run_release_gate(
         tmp_path / "later",
         heavy=failed,
@@ -1296,8 +1298,14 @@ def test_the_report_of_red_results_is_in_the_summary(tmp_path: Path) -> None:
         (71.9, "1.000,4,pass", "success", "All 5 heavy test runs passed within 72 h"),
         (-1, "1.000,4,pass", "failure", "1 run in the future: unit/group"),
         (1, "missing", "failure", "1 not in the file: unit/group"),
+        (1, f"1.000,4,fail,{in_hours(2)}", "success", f"passed within 72 h, 1 ignored; valid until {in_hours(2)[:-4]}"),
+        (1, f"1.000,4,fail,{in_hours(-1)}", "failure", "0 ignored, 1 failed: unit/group"),
+        (1, f"1.000,4,pass,{in_hours(24 * 31)}", "failure", "1 ignored for over 30 days: unit/group"),
     ],
-    ids=["fresh", "failed", "never-ran", "72-hours", "just-below-72-hours", "future", "missing"],
+    ids=[
+        *("fresh", "failed", "never-ran", "72-hours", "just-below-72-hours", "future", "missing"),
+        *("ignored", "ignored-until-an-hour-ago", "ignored-for-too-long"),
+    ],
 )
 def test_the_gate_with_the_real_check_on_a_real_commit(
     tmp_path: Path, hours: float, row: str | None, state: str, text: str

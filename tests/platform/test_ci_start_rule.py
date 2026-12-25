@@ -163,12 +163,12 @@ CONTROL_PINS = {
 runner or job fails until the owner's rule covers it and the pin is updated here."""
 CONTROL_SCRIPTS = {
     "scripts/release-ancestry.sh": "4c4beee89914e9cf149ad5b603d83dfab8402876c178db0bc32a364779b54d6c",
-    "scripts/heavy_results_check.py": "3bcccd9b775a62b5832ef9df97d978a53a02d72b458e89936c30ad45002a34c2",
+    "scripts/heavy_results_check.py": "f428e1c086bb10f532e2b0fe213474fb89560df900159b0a2dd2f53ab0d3d1ba",
     "scripts/heavy_tests.py": "d74b82d9a50aa4b4917fe19ea4145044f6aa40dede17d17a6d3ef361e79f4b77",
-    "scripts/last_test_results.py": "aa5190f27d603342d044fed4f0d885208a68b6e1db664e8698469e742ce50359",
+    "scripts/last_test_results.py": "138a7eb941c4bb2b06f7af515e95a35bc11f64684774f7fe62c9b181a367beba",
     "scripts/measure_response_time.py": "bd08b83de15ae5a27ffaa29f7a080fe55f3eb39f481da0cdd39e0eb2cbbd5e37",
-    "scripts/response_times.py": "348a62f41d64fea9f830a1e21730db2be7fcbfed1ba4e0c91180e0de4b43027f",
-    "scripts/response_times_check.py": "7cd7f7af83f5a2137fa6e0bb825aa2d7b4f21a3f7a3690f7164d584581a004a4",
+    "scripts/response_times.py": "c68200d4ad8a9cd91d24b009a55499071b14cc2a374518cba85d2f2a9718c3f8",
+    "scripts/response_times_check.py": "34a12ba5be07c963c35ee03d8e5ec28a76f3e6e6b767161134e30208626e573c",
     "scripts/response_times_recorder.py": "29c0dc827adfc8fdb1283a9217da2361bede03b558ce17805e19436963decbb2",
     "tests/platform/hub_call_inventory.py": "a2c7f131311035e4c2af899f091b4d363050bab5eb095dad7fb5cdc5d29e317f",
 }
@@ -199,7 +199,7 @@ CONTROL_FILE_PINS = {
     f"{WF}ci-cancel-platform-pr-check.yml": "efce5080f7d673c84c2d7a54b20146a6c45ee59a104abdda0c07023d1c7f1d87",
     f"{WF}ci-cancel-nothing.yml": "b14273d0af1bed28f763d0c98775c3f74dac1c1167a6db25c1655c0bc8b91a52",
     f"{WF}platform-release-source.yml": "57a715fc4cce8878337c4c01efe3e83272fbc3c88e9581af4b444413486efff8",
-    f"{WF}{RELEASE_GATE_FILE}": "bb7ce44502a89da980b235c4dcfb062c15d4ed5cd3a0ea503ceef190e024ddfb",
+    f"{WF}{RELEASE_GATE_FILE}": "85f433da315c8b6470a4d833dc07a0ba32691b7422e72b183d16ef76f44ec329",
     f"{WF}{HEAVY_CHECK_FILE}": "cc0a053e4727b97ae5d64b2bbf1a114a95e089f18a71a8a51277883fcda9f022",
     "examples/a38-guard.yml": "1b447fbacd6c65908fcbd2cd3111800fa4661ee8aa28a19946f9e54be1aebef6",
     "examples/a38-pr-event.yml": "5fc82bf9d7abc319af7aae11bfa161c58d3bc026ca7f64423048dc64182c979a",
