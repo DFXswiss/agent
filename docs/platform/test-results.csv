@@ -47,7 +47,7 @@ hub/backup,2026-12-25T00:54:38Z,47.444,2,pass
 
 hub/backup: restore,2026-12-24T13:34:27Z,1226.361,4,fail
 
-hub/backup: split and memory,2026-12-24T13:40:10Z,503.864,4,fail
+hub/backup: split and memory,2026-12-25T06:03:04Z,276.078,4,fail
 
 hub/basics,2026-12-24T22:23:53Z,207.031,2,pass
 
@@ -99,7 +99,7 @@ hub/credentials: program login,2026-12-24T14:22:44Z,231.924,4,fail
 
 hub/crypto and db,2026-12-25T02:46:17Z,74.244,4,pass
 
-hub/dates and events,2026-12-25T02:34:33Z,201.755,4,pass
+hub/dates and events,2026-12-25T05:54:05Z,205.955,4,pass
 
 hub/deploy and release,2026-12-25T02:47:13Z,502.672,4,pass
 
@@ -131,7 +131,7 @@ hub/messages,2026-12-24T13:34:17Z,207.281,4,fail
 
 hub/milestones and modes,2026-12-25T01:35:05Z,89.430,4,pass
 
-hub/models,2026-12-25T00:41:44Z,116.459,4,pass
+hub/models,2026-12-25T06:01:28Z,157.846,4,pass
 
 hub/models: access,2026-12-25T03:17:58Z,118.363,4,pass
 
@@ -149,13 +149,13 @@ hub/models: subscriptions,2026-12-25T00:58:22Z,275.977,2,pass
 
 hub/monitor operations,2026-12-24T13:34:17Z,241.932,4,fail
 
-hub/monitoring,2026-12-24T13:59:03Z,349.647,4,fail
+hub/monitoring,2026-12-25T06:05:53Z,229.836,4,pass
 
-hub/monitoring: capacity and delivery,2026-12-24T13:43:49Z,657.608,4,fail
+hub/monitoring: capacity and delivery,2026-12-25T06:13:06Z,249.981,4,fail
 
 hub/monitoring: fleet and devices,2026-12-25T04:32:35Z,116.465,4,fail
 
-hub/monitoring: github,2026-12-24T13:34:27Z,612.266,4,fail
+hub/monitoring: github,2026-12-25T06:09:05Z,283.824,4,pass
 
 hub/moved target,2026-12-24T18:01:54Z,113.140,8,pass
 
@@ -167,7 +167,7 @@ hub/operations: child sessions,2026-12-24T13:45:13Z,313.123,4,fail
 
 hub/operations: records,2026-12-24T13:53:44Z,540.948,4,fail
 
-hub/operations: register and dispatch,2026-12-24T14:30:34Z,460.717,4,fail
+hub/operations: register and dispatch,2026-12-25T06:30:32Z,265.762,4,pass
 
 hub/organizations,2026-12-24T13:38:41Z,524.251,4,fail
 
@@ -177,7 +177,7 @@ hub/placement,2026-12-25T02:55:03Z,66.113,4,pass
 
 hub/platform,2026-12-25T01:23:39Z,53.766,4,pass
 
-hub/profiles and reports,2026-12-24T13:59:21Z,117.185,4,fail
+hub/profiles and reports,2026-12-25T06:19:30Z,150.230,4,pass
 
 hub/pull request flow,2026-12-24T13:40:10Z,154.026,4,fail
 
@@ -211,13 +211,13 @@ hub/stream,2026-12-25T01:00:00Z,163.896,4,pass
 
 hub/stream: terminal,2026-12-24T14:42:43Z,22.872,4,fail
 
-hub/subscriptions,2026-12-25T03:16:42Z,172.605,2,pass
+hub/subscriptions,2026-12-25T04:46:50Z,189.288,2,pass
 
 hub/supervision,2026-12-25T01:05:03Z,140.083,4,pass
 
 hub/tasks,2026-12-25T02:16:36Z,210.377,4,pass
 
-hub/tasks: creation and prompts,2026-12-24T13:45:13Z,261.120,4,fail
+hub/tasks: creation and prompts,2026-12-25T06:34:19Z,124.317,4,pass
 
 hub/tasks: query,2026-12-24T13:54:23Z,343.275,4,fail
 
@@ -231,7 +231,7 @@ hub/watchers and whiteboards,2026-12-25T01:24:23Z,67.061,4,pass
 
 hub/work items,2026-12-25T04:43:00Z,88.169,4,pass
 
-hub/workflows,2026-12-24T13:46:35Z,441.236,4,fail
+hub/workflows,2026-12-25T05:59:42Z,168.849,4,fail
 
 hub/worklogs,2026-12-24T13:59:03Z,194.341,4,fail
 
@@ -289,13 +289,13 @@ runner/assignments and catch-up,2026-12-24T13:54:04Z,66.618,4,pass
 
 runner/basics,2026-12-25T00:16:57Z,64.377,1,pass
 
-runner/central,2026-12-24T13:40:12Z,112.806,4,pass
+runner/central,2026-12-25T05:32:24Z,46.821,2,pass
 
 runner/ci,2026-12-24T21:50:06Z,80.644,4,pass
 
 runner/contexts,2026-12-24T13:38:41Z,210.420,4,pass
 
-runner/credentials,2026-12-24T20:33:09Z,153.227,1,pass
+runner/credentials,2026-12-25T05:31:22Z,94.717,2,pass
 
 runner/crypto,0,0,,
 
@@ -317,7 +317,7 @@ runner/github: quota and budgets,2026-12-24T13:40:12Z,151.402,4,fail
 
 runner/github: watch,2026-12-24T14:14:27Z,97.433,4,fail
 
-runner/guest link and inbox,2026-12-24T20:34:46Z,116.001,1,pass
+runner/guest link and inbox,2026-12-25T05:33:03Z,91.952,2,pass
 
 runner/install and metrics,0,0,,
 
@@ -339,7 +339,7 @@ runner/prompts,2026-12-24T13:34:30Z,212.640,4,fail
 
 runner/queries,2026-12-25T02:28:13Z,43.654,4,pass
 
-runner/quota,2026-12-24T20:43:11Z,79.074,1,pass
+runner/quota,2026-12-25T05:30:41Z,55.679,2,pass
 
 runner/requests and reviews,2026-12-24T21:13:40Z,42.011,1,pass
 

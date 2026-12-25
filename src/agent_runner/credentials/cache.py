@@ -442,15 +442,37 @@ under the organization's credential key. Its further records of the kind are kep
 (`subscriptions.PROGRAM_KIND`, `program_records`)."""
 
 
+UNREAD = "credentials_unread"
+
+
+def unread(context: Any) -> set[str]:
+    """The owners of whose records a read failed that may succeed later. The hub clears its change notice with a list,
+    before the listed records are read, so this device itself reads them again: the reconcile step `credentials` takes
+    these owners like those the hub names. Kept in memory: a restart of the runner forgets them."""
+    found = getattr(context, UNREAD, None)
+    if not isinstance(found, set):
+        found = set()
+        setattr(context, UNREAD, found)
+    return cast(set[str], found)
+
+
+def read_failed(context: Any, owner: str, exc: Exception) -> None:
+    """Note the owner in `unread` when the hub was not reached or could not answer now; any other refusal, and a record
+    that does not verify, would fail again."""
+    if isinstance(exc, HubTransportError) or (isinstance(exc, HubRefusal) and (exc.status >= 500 or exc.status == 429)):
+        unread(context).add(owner)
+
+
 async def refresh_owner(context: Any, owner: str, kinds: tuple[str, ...] = KINDS) -> None:
     """Re-read every kind of the owner (`kinds`: those of an organization, `ORG_KINDS`); a failing kind is logged and
-    the others are still read."""
+    noted (`read_failed`), and the others are still read."""
     for kind in kinds:
         try:
             await fetch(context, owner, kind)
         except Exception as exc:
             detail = f" code={exc.code}" if isinstance(exc, (HubRefusal, RecordRefused)) else ""
             _line(context, f"refresh_failed owner={owner} kind={kind} error={type(exc).__name__}{detail}")
+            read_failed(context, owner, exc)
 
 
 async def _key(context: Any, owner: str, epoch: int) -> bytes:
