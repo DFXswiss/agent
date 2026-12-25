@@ -454,6 +454,55 @@ What stays unlike production:
   Python code of one process uses one core at a time on both, but here PostgreSQL has only the other one left.
 - That three threads compute at once for 90 to 132 ms is assumed: production's figures give the share of the windows, not how many threads compute in one or how long such a stretch lasts.
 
+### Small statements beside a computing thread
+
+A load of its own, without a push, for one question: does the wait for the interpreter lock explain what production's hub counts per statement?
+
+Read in production on 2026-12-25 at about 07:25 UTC, 8 cores, load 0.80; the figures as reported:
+
+- Opening a connection to the database took 0.106 ms (median), at most 0.498 ms.
+- In the database itself `SELECT 1` took 0.051 ms and a key read on `hub.usage_counter` 0.068 ms (medians), at most 3.165 ms in 100 reads.
+- The hub's own count, `db_ms` divided by `statements`, for requests of at least 10 statements from 06:26 to 06:55 UTC:
+
+| Route | Median (ms) | 90th percentile (ms) | 99th percentile (ms) |
+|---|---|---|---|
+| Task | 0.29 | 0.86 | 2.12 |
+| Outbox | 0.30 | 0.86 | 2.62 |
+| Device state | 0.80 | 1.16 | 2.02 |
+| Events of a scope | 0.39 | 1.73 | 9.38 |
+| Task of a device | 0.39 | 1.18 | 3.47 |
+| Device pull | 2.36 | 3.07 | 4.58 |
+
+[outbox-push/small_statements.py](outbox-push/small_statements.py) sends requests of 100 and of 10 key reads in turns, at chance moments, first alone, then beside one thread.
+That thread computes a third of the time in pieces of 5 to 40 ms, from a fixed seed; the lengths are in the report.
+
+- **The way of a statement is that of a served request:** uvicorn, the hub's middleware that times the request, a thread of the hub's executor, the served hub's pool with its timed connection and cursor.
+- The route is the script's own, because no route of the hub runs many equal small reads and nothing else.
+  It has no sign-in and no work between its reads.
+- The client is a process of its own, so it does not hold the lock.
+- The report gives each statement by itself and `db_ms` per statement of each request.
+  Only the second can be laid beside production's figures, and it depends on the number of statements: one wait weighs more in a short request.
+- Percentiles serve this comparison alone; the limit of 100 ms stays one for every single request.
+
+**Tried by hand on a work VM with one core, no proof:**
+
+| Interval, load, reads of a request | `db_ms` per statement: median / 90th / 99th / slowest (ms) |
+|---|---|
+| 5 ms, idle, 100 | 0.072 / 0.088 / 0.119 / 0.119 and 0.082 / 0.124 / 0.136 / 0.136 |
+| 5 ms, computing, 100 | 0.026 / 0.173 / 0.270 / 0.335 and 0.027 / 0.190 / 0.301 / 0.368 |
+| 0.2 ms, computing, 100 | 0.029 / 0.071 / 0.089 / 0.107 and 0.031 / 0.078 / 0.096 / 0.123 |
+| 5 ms, computing, 10 | 0.031 / 0.497 / 0.935 / 0.988 and 0.030 / 0.492 / 0.936 / 0.974 |
+| 0.2 ms, computing, 10 | 0.032 / 0.109 / 0.162 / 0.243 and 0.035 / 0.110 / 0.157 / 0.220 |
+
+- **On one core this load does not give production's figures.**
+  The slow end grows with the interval as expected: a statement that waited for the lock took about 5.7 ms at 5 ms and about 0.8 ms at 0.2 ms.
+  The median does not move: it stays about a tenth of production's.
+- A median of 0.3 ms needs a delay in more than half of the requests, and most requests here meet no piece.
+- One core hides most of the waits: PostgreSQL usually answers before the computing thread gets the core back, so few of the statements beside a piece waited at all.
+  On two cores the thread computes on while PostgreSQL answers, so more statements will wait; the repeat runs it there.
+- A statement took longer in the idle process than beside the computing thread.
+  That the idle core has to wake up first is assumed; it would add to every statement of a quiet hub without any lock.
+
 ## Volume
 
 Production's row counts, read on 2026-12-25 at 01:38 CET.
@@ -540,6 +589,9 @@ That is not the interval of `agent-hub serve`: the script starts the hub's app i
 The report names the interval it ran at.
 
 `python docs/platform/measurements/outbox-push/outbox_push_bursts.py` runs the load of the bursts alone and checks it, without the hub and without a database.
+
+`python docs/platform/measurements/outbox-push/small_statements.py report.txt` runs the small statements in about two minutes.
+It needs `AGENT_HUB_TEST_POSTGRES` alone, makes a database of its own and drops it; `BENCH_SWITCH_MS` names the intervals, without it `5,0.2,0.2,5`.
 
 The test ends red when a statement of the hub took longer than 100 ms (`statement_budget.py`); the report is written before that.
 Its last lines hold a summary, every such statement with its time, load and owner, why the run is red, and the proof of the waits.
