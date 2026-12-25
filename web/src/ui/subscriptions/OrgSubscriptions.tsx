@@ -116,8 +116,8 @@ interface Entry {
   readonly onChanged: () => void;
   /** Why the admin's write could not store its address for the members (`AddressNote`), empty when it could. */
   readonly issues: readonly AddressIssue[];
-  /** The row waits for an admin (the hub's set): it has "Log in now" and, of the first program, "Own mailbox". A row only there for its
-   *  address has none - the page read nothing of it beyond the address. */
+  /** The row waits for an admin (the hub's set): it has "Log in now" and, of the first program, "Own mailbox". A row only
+   *  there for its address has none - the page read nothing of it beyond the address. */
   readonly waits: boolean;
 }
 

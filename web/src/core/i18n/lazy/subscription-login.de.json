@@ -101,6 +101,7 @@
   "org.program": "Programm",
   "org.name-optional": "Bezeichnung (freiwillig)",
   "org.same-account": "Die Organisation hat bereits ein Abo dieses Kontos: {title}. Beide würden sich ein Kontingent teilen, deshalb wurde dieses Login nicht behalten. Melde dich mit einem anderen Konto an; dieses Login beendest du unter {url}.",
+  "org.same-account-listed": "Gleiches Konto wie {title}: Beide teilen sich ein Kontingent. Entferne eines davon.",
   "org.no-device": "Gerade kann kein Gerät, das den Schlüssel der Organisation hat und online ist, dieses Abo anmelden. Bitte später erneut versuchen.",
   "org.checking": "Das Login ist gespeichert. Prüfe, ob die Organisation dieses Konto schon hat…",
   "org.unchecked": "Das Login ist gespeichert, aber ob die Organisation dieses Konto schon hat, liess sich nicht prüfen: {reason}",

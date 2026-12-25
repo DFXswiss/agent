@@ -101,6 +101,7 @@
   "org.program": "Program",
   "org.name-optional": "Name (optional)",
   "org.same-account": "The organization already has a subscription of this account: {title}. Both would share one quota, so this login was not kept. Sign in with another account; you can end this login at {url}.",
+  "org.same-account-listed": "Same account as {title}: both share one quota. Remove one of them.",
   "org.no-device": "No online device that holds the organization's key can log this subscription in right now. Try again later.",
   "org.checking": "The login is stored. Checking whether the organization already has this account…",
   "org.unchecked": "The login is stored, but whether the organization already has this account could not be checked: {reason}",

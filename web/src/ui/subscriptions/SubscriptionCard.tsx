@@ -282,7 +282,7 @@ export function SubscriptionCard({
       </div>
       {owned !== undefined && owned.sameAs !== null && (
         <p className="text-sm text-gray-700 [overflow-wrap:anywhere]" data-testid="subcard.same-account">
-          {t('subscription-login.org.same-account', { title: owned.sameAs })}
+          {t('subscription-login.org.same-account-listed', { title: owned.sameAs })}
         </p>
       )}
       {revoke && (

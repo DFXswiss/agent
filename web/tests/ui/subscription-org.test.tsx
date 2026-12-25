@@ -92,7 +92,10 @@ describe('the list of the organization', () => {
     const first = within(await card(P1));
     expect(first.queryByTestId('subcard.detail')).toBeNull();
     expect(first.queryByTestId('subcard.same-account')).toBeNull();
-    expect(within(await card(P3)).getByTestId('subcard.same-account')).toHaveTextContent('first@example.com');
+    // the card's own words: this login is stored, so it does not say that it was not kept
+    expect(within(await card(P3)).getByTestId('subcard.same-account')).toHaveTextContent(
+      /^Same account as first@example\.com: both share one quota\. Remove one of them\.$/,
+    );
     expect(await entries(P1)).toEqual(['Log in again', 'Name and note', 'Move back to me', 'Log out', 'Remove']);
     expect(await entries(A)).toEqual([
       'Log in again',
