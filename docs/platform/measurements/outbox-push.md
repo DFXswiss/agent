@@ -103,6 +103,51 @@ Each cell is the slowest push in ms and how many of all took over 100 ms:
 
 An earlier run, `tr-3f40ab42caaa` on 145d27cc, ended after 70 seconds at lint and types, before any push.
 
+### After the scope head was taken later
+
+Run `tr-6cac97bb2871` on 7e8ed977, on 2 cores: the four steps and [the scope head taken later](#the-scope-head-is-taken-later).
+What left the run: [outbox-push/after-scope-head-2026-12-25.txt](outbox-push/after-scope-head-2026-12-25.txt).
+Each cell is the slowest push in ms and how many of all took over 100 ms:
+
+| Load | Push | Turn 1, 5 ms | Turn 2, 0.2 ms | Turn 3, 0.2 ms | Turn 4, 5 ms |
+|---|---|---|---|---|---|
+| Idle | 8 items | 32.9 (0 of 40) | 31.5 (0 of 40) | 34.3 (0 of 40) | 33.9 (0 of 40) |
+| Idle | 24 items | 80.1 (0 of 20) | 49.7 (0 of 20) | 52.7 (0 of 20) | 84.6 (0 of 20) |
+| Idle | Copy of 24 items | 14.2 (0 of 20) | 5.6 (0 of 20) | 12.1 (0 of 20) | 18.0 (0 of 20) |
+| Bursts at a push | 8 items | 174.4 (72 of 100) | 133.3 (13 of 98) | 141.2 (14 of 98) | 172.8 (72 of 102) |
+| Bursts at a push | 24 items | 235.9 (47 of 47) | 168.0 (25 of 45) | 170.3 (26 of 44) | 221.4 (44 of 44) |
+| Bursts at a push | Copy of 24 items | 44.0 (0 of 47) | 13.9 (0 of 45) | 16.4 (0 of 44) | 52.0 (0 of 44) |
+| Permanently busy | 8 items | 103.8 (2 of 40) | 48.3 (0 of 40) | 59.2 (0 of 40) | 109.4 (3 of 40) |
+| Permanently busy | 24 items | 178.2 (20 of 20) | 83.1 (0 of 20) | 76.5 (0 of 20) | 165.8 (20 of 20) |
+| Permanently busy | Copy of 24 items | 73.2 (0 of 20) | 24.0 (0 of 20) | 14.8 (0 of 20) | 65.9 (0 of 20) |
+
+- **The bound of 100 ms does not hold.**
+  Beside the bursts pushes went over at both intervals; beside the permanently busy interpreter they did at 5 ms and none did at 0.2 ms.
+- The endpoint measured alone took 106.8 ms, 78.0 ms of it in 41 statements; the run before had 92.4 ms.
+- 64 statements took over 100 ms, none in the run before.
+  The one whose text left the run is the read of the stream position with 169.1 ms, beside the bursts at 5 ms.
+- With 8 items beside the permanently busy interpreter at 5 ms, 5 of 80 pushes went over, in the run before 44 of 80.
+  That fits the later scope head, but it is one run each.
+- The burst rows are not comparable with those of the run before, because the load was [corrected](#how-the-bursts-are-built) between them.
+- Two burst turns of 8 items missed the load's own check: 18.0 % (turn 2) and 18.1 % (turn 4) of the windows were busy, and at most 18 % are allowed.
+  The other six burst turns passed it, and pushes of both sizes went over in them, at 0.2 ms too.
+
+**The waits for the scope head did not end.**
+The insert had 33 waits of 5 ms and more, in the run before 103, but the longest took 125.5 ms, before 37.6 ms.
+All 33 were for the row held by a push of the other device; `pg_locks` showed 24 of them with the transaction ID waited for.
+In 56 % of 283 looks the holder stood between two statements, each time after the insert into `usage_daily`: PostgreSQL waited for the hub.
+That fits the one wait of the holder's process that is left under the lock, between its last pipeline and its commit; beside a burst that one is long.
+One insert took 134.4 ms without such a wait; why is not known.
+
+**What this run does not show:** its packed report was cut off.
+The times of the single pushes, the list of the 64 statements and the number of pushes that met a burst are lost.
+The same holds for the result lines of the seven heavy test runs, so their rows are not entered.
+
+**Tests of this run:** no test failed, but `test_push_start.py` and `test_ci_check.py` each had one error beside passed tests.
+Five of the seven heavy test runs were red in the same way, with 1 to 4 errors; hub/dates and events and hub/devices were green.
+The cause of these errors did not leave the run.
+In two runs before, `tr-5489cae7542f` and `tr-f2fe6cace745`, such an error was a statement that sets up a pool connection, with 105.2 and 101.2 ms; that it is the same here is assumed.
+
 ## Where the time goes
 
 From the slowest original of each case in run 2 (ms):
@@ -176,10 +221,14 @@ The savings are the measured times of what each step removes in the two slowest 
   Two pushes into one scope therefore wait for each other; only a shorter time from that statement to the commit shortens the wait.
   Step 2 does that by six waits at most, and [taking it later](#the-scope-head-is-taken-later) by more.
   Pushes that take another shared lock keep the earlier order and the longer wait.
+- **Beside the bursts these changes and the switch interval of 0.2 ms together are not enough.**
+  Fewer or shorter waits of a push do not take the computing threads out of its process.
+  Proposed, not built: a process of its own for the hub's jobs, so that their computing holds another interpreter.
+  It helps only against bursts that come from jobs; so the thread that returns every 1.4 s has to be named first.
 
 ### The scope head is taken later
 
-Built after run `tr-92386ad4553b` had [proven](#the-proof) that the wait is the row lock of another push into the same scope; not measured yet.
+Built after run `tr-92386ad4553b` had [proven](#the-proof) that the wait is the row lock of another push into the same scope; [measured above](#after-the-scope-head-was-taken-later).
 
 **Before.**
 The insert into `hub.scope_head` is number 22 of the 46 statements of run 2 (`_lock_heads` in `src/agent_hub/events/store.py`, called from `store_events` in `src/agent_hub/outbox/process.py`).
@@ -240,7 +289,7 @@ Every other push keeps the earlier order, because its items need the audit lock 
 - Nothing before the commit needs the stored event; the live frame does, and it is sent after the commit.
 
 **What two pushes into one scope then wait for:** the statements of the other's last pipeline, at most 4.9 ms in PostgreSQL by the figures of run 2, two waits of its process for the interpreter in place of twelve, and the flush of its commit.
-The wait does not disappear.
+The wait does not disappear: beside the bursts it took up to 125.5 ms.
 
 ## Method
 

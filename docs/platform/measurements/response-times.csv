@@ -473,7 +473,7 @@ POST /v1/device/operations,768.1,2026-12-24T08:58:08.345Z
 
 POST /v1/device/orchestrator-pairings,7.4,2026-12-24T20:54:20.072Z
 
-POST /v1/device/outbox,123.1,2026-12-25T00:06:15.712Z
+POST /v1/device/outbox,106.8,2026-12-25T06:00:06.568Z
 
 GET /v1/device/personal-rules/{owner},0,0
 
