@@ -18,12 +18,12 @@ import { meOrgs } from '../account/session';
 import { openCredential, verifyCredential } from '../crypto/credential';
 import type { Fields } from '../crypto/fields';
 import { parseJson } from '../encoding/json';
-import { isProgramSubscriptionBody } from '../credentials/records';
+import { isProgramSubscriptionBody, type ProgramSubscriptionBody } from '../credentials/records';
 import { isMailbox, openSubscription } from '../credentials/subscriptions';
 import { adminLog, orgAuthorKey, type OrgKey, orgKeys } from '../credentials/orgkeys';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
-import { type RequestsContext, requestErrorCode } from '../requests/client';
+import { RequestError, type RequestsContext, requestErrorCode } from '../requests/client';
 import type { StoreState } from '../store';
 import type { TasksContext } from '../tasks/pull';
 import { featureOn } from '../work/features';
@@ -37,8 +37,8 @@ import {
   type OpenedAddress,
   type OpenedAddresses,
   PROGRAM_KIND,
+  programEmail,
   recordSig,
-  tokenAddress,
   writeAddresses,
 } from './addresses';
 import { listedItems, type Need, type Reading } from './subscriptions';
@@ -184,28 +184,39 @@ function sealedOf(body: unknown): SealedRecords {
   return { records, program };
 }
 
-/** Opens the organization's record of the second program with its key and an author its verified log names a reader
- *  of the key (`orgAuthorKey`), as `openSubscription` opens its subscriptions; the version of its verified header, its
- *  signature and the address its access token carries (`tokenAddress`), null when the opened record names none. A
- *  record that does not verify or open, whose signed header names another owner or kind, or whose body does not pass
- *  `contracts/credentials/openai_subscription.json` (`isProgramSubscriptionBody`) throws (`HubError` `unverifiable`),
- *  so it is never taken for one that names no address. */
+/** Opens one of the organization's records of the second program with its key and an author its verified log names a
+ *  reader of the key (`orgAuthorKey`), as `openSubscription` opens its subscriptions: the verified header and the body.
+ *  A record that does not verify or open, whose signed header names another owner or kind, or whose body does not pass
+ *  `contracts/credentials/openai_subscription.json` (`isProgramSubscriptionBody`) throws `RequestError` or
+ *  `CryptoError` with the code `openSubscription` gives it, so it is never taken for one that names no address. */
+export async function openProgramRecord(
+  context: RequestsContext,
+  org: string,
+  record: unknown,
+  keys: readonly OrgKey[],
+): Promise<{ readonly header: Fields; readonly body: ProgramSubscriptionBody }> {
+  const header = isRecord(record) && isRecord(record.header) ? record.header : {};
+  if (header.owner !== org || header.kind !== PROGRAM_KIND) throw new RequestError('header_invalid');
+  const sigKey = orgAuthorKey(context.store, org, header.author);
+  if (sigKey === null) throw new RequestError('author_not_writer');
+  const checked = await verifyCredential(record, sigKey);
+  const secret = keys.find((item) => item.epoch === checked.epoch)?.key;
+  if (secret === undefined) throw new RequestError('epoch_stale');
+  const body = parseJson(await openCredential(secret, record, sigKey));
+  if (!isProgramSubscriptionBody(body)) throw new RequestError('params_invalid');
+  return { header: checked, body };
+}
+
+/** The version of the verified header, the signature and the address (`programEmail`, null when it names none) of one
+ *  of the organization's records of the second program (`openProgramRecord`). */
 async function programAddress(
   context: RequestsContext,
   org: string,
   record: unknown,
   keys: readonly OrgKey[],
 ): Promise<OpenedAddress> {
-  const header = isRecord(record) && isRecord(record.header) ? record.header : {};
-  const sigKey = orgAuthorKey(context.store, org, header.author);
-  if (sigKey === null) throw new HubError('unverifiable', 200);
-  const checked = await verifyCredential(record, sigKey);
-  if (checked.owner !== org || checked.kind !== PROGRAM_KIND) throw new HubError('unverifiable', 200);
-  const secret = keys.find((item) => item.epoch === checked.epoch)?.key;
-  if (secret === undefined) throw new HubError('unverifiable', 200);
-  const body = parseJson(await openCredential(secret, record, sigKey));
-  if (!isProgramSubscriptionBody(body)) throw new HubError('unverifiable', 200);
-  return opening(checked, record, tokenAddress(body.token));
+  const { header, body } = await openProgramRecord(context, org, record, keys);
+  return opening(header, record, programEmail(body));
 }
 
 /**
@@ -213,7 +224,7 @@ async function programAddress(
  * cleared by a login with a new account, sealed under an older epoch; ADR-1892 section 6c,
  * `core/subscriptions/addresses.ts`) or whose stored address opens to another one than its record names, from the
  * answer `loadOrgSubscriptions` read: an active admin's browser opens every record of that answer with the
- * organization's key - also its record of the second program, whose address its access token carries -, compares the
+ * organization's key - also its records of the second program (`programEmail`) -, compares the
  * address with the stored ones (`addressWrites`), seals each new one with the organization's current member key and
  * stores it under the version in the signed header of the record it opened - never the `version` of `addresses`, which
  * the hub reads apart from the records -, in requests of at most `MAX_WRITE` addresses, each only while `live()`. No
