@@ -635,7 +635,7 @@ def history(account: Account, range_id: str, fable: bool, ahead: bool) -> dict[s
     lines = [{**_line(line), "points": _points(course["x"], line["values"])} for line in course["lines"]]
     held = {name: course[name] for name in ("since", "until", "step")}
     result: dict[str, Any] = {"range": range_id, **held, "fable": fable, "lines": lines}
-    if not answer.get("history_page", {}).get("prepared", True):
+    if not (answer.get("history_page") or {}).get("prepared", True):
         result["note"] = UNPREPARED
     if ahead:
         items, by_id = {item["key"]: item for item in variant["subscriptions"]}, _titled(_named(entries), titles)

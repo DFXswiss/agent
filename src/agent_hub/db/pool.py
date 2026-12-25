@@ -19,6 +19,7 @@ from psycopg import pq
 from psycopg_pool import ConnectionPool
 
 from agent_core.record.connection import ConnectionString
+from agent_hub.db.opener import Lane, Opener, ServedConnection
 from agent_hub.http.timing import CURRENT, TimedConnection, TimedCursor, attributed, device_work, pool_waited
 
 LOG = logging.getLogger("agent_hub.db")
@@ -61,6 +62,8 @@ class HubPool(ConnectionPool[psycopg.Connection[Any]]):
     `test_pool.test_a_general_connection_goes_back_to_the_general_pool` fails when it moves). `close` closes both."""
 
     general: HubPool | None = None
+    opener: Opener | None = None
+    """The thread that opens the connections of the served hub's lanes, one for both (`agent_hub.db.opener`)."""
 
     def getconn(self, timeout: float | None = None) -> psycopg.Connection[Any]:
         general = self.general
@@ -93,11 +96,18 @@ class HubPool(ConnectionPool[psycopg.Connection[Any]]):
 
     def close(self, timeout: float = 5.0) -> None:
         general, self.general = self.general, None
+        if self.opener is not None:  # first: the pool's workers wait for it
+            self.opener.stop(timeout)
         try:
             if general is not None:
                 general.close(timeout)
         finally:
             super().close(timeout)
+
+    def check(self) -> None:
+        """psycopg_pool's own check of every idle connection, counted under `thread pool`."""
+        with attributed(POOL_OWNER, "thread"):
+            super().check()
 
     def _return_connection(self, conn: psycopg.Connection[Any], *args: Any, **kwargs: Any) -> None:
         with attributed(POOL_OWNER, "thread"):
@@ -173,8 +183,8 @@ block's own transaction only (`set_config` with `is_local`), so the connection k
 
 def configure_warm(connection: psycopg.Connection[Any]) -> None:
     """`configure`, then the parts of the warm-up (`warm_part`, each one simple query outside a transaction, under
-    `thread pool`) over the `WARM_COUNT` tables: the connections of both lanes of the served hub (`open_served_pool`),
-    all opened before the hub serves."""
+    `thread pool`) over the `WARM_COUNT` tables: the connections of both lanes of the served hub (`open_served_pool`)
+    opened before the hub serves, and later those that replace one that reached its age (`agent_hub.db.opener`)."""
     configure(connection)
     connection.autocommit = True
     try:
@@ -192,7 +202,7 @@ class Rehearsed:
     the database server waited for its disk, since it holds no page of the hub's tables yet.
 
     `work` runs while the hub opens its lanes, on the first connection opened, and no connection is lent before it
-    ended. A connection opened later, also after a restart of the database under a running hub, is only warmed: with
+    ended. A connection opened later runs no `work`, also after a restart of the database under a running hub: with
     `work` there, before the first connection is lent or beside the requests, the first request took longer and no fewer
     went over 100 ms (measured, ADR-2721).
 
@@ -278,6 +288,10 @@ def open_pool(
     return pool
 
 
+WORKERS = 3
+"""The worker threads of a pool, psycopg_pool's own number."""
+
+
 DEVICE_POOL_MAX = 10
 """The connections of the served hub's device pool (`open_served_pool`, `open_pool`'s default `max_size`)."""
 
@@ -291,15 +305,28 @@ def open_served_pool(
     the jobs and the threads of the process - holds its `GENERAL_POOL_MAX`, so no browser call waits for them either
     (V7): before, each lane started with one connection and its first requests opened the others. The number of
     connections stays as it was: at most `DEVICE_POOL_MAX` and `GENERAL_POOL_MAX`. `rehearse` runs once, here, before
-    the first connection is lent (`Rehearsed`)."""
-    warm = configure_warm if rehearse is None else Rehearsed(rehearse)
+    the first connection is lent (`Rehearsed`). One thread opens the connections of both lanes, here and as long as the
+    hub serves (`agent_hub.db.opener`): after a restart of the database it finds the broken ones itself and opens new
+    ones without the warm-up."""
+    opener = Opener(warm=configure_warm if rehearse is None else Rehearsed(rehearse), cold=configure)
+    opener.start()
+    try:
+        pool = _open_lanes(dsn, timeout, opener)
+    except BaseException:
+        opener.stop()
+        raise
+    opener.serve()
+    return pool
+
+
+def _open_lanes(dsn: ConnectionString, timeout: float, opener: Opener) -> HubPool:
     pool = _open(
         dsn,
         min_size=DEVICE_POOL_MAX,
         max_size=DEVICE_POOL_MAX,
         timeout=timeout,
         name="agent-hub",
-        warm=warm,
+        opener=opener,
     )
     try:
         pool.general = _open(
@@ -308,7 +335,7 @@ def open_served_pool(
             max_size=GENERAL_POOL_MAX,
             timeout=timeout,
             name="agent-hub-general",
-            warm=warm,
+            opener=opener,
         )
     except BaseException:
         pool.close()
@@ -323,20 +350,26 @@ def _open(
     max_size: int,
     timeout: float,
     name: str,
-    warm: Callable[[psycopg.Connection[Any]], None] = configure,
+    opener: Opener | None = None,
 ) -> HubPool:
+    """An open pool. With `opener` that thread opens and sets up its connections; each of the pool's workers may then
+    wait for one, so there are as many more of them, and the library's three stay free to take connections back."""
+    lane: Lane | None = None if opener is None else opener.lane()
     pool = HubPool(
         "",
-        connection_class=TimedConnection,
-        kwargs=dsn.connect_kwargs(),
+        connection_class=TimedConnection if lane is None else ServedConnection,
+        kwargs=dsn.connect_kwargs() if lane is None else {**dsn.connect_kwargs(), "lane": lane},
         min_size=min_size,
         max_size=max_size,
         timeout=timeout,
         name=name,
-        configure=warm,
+        configure=configure if lane is None else None,
         reset=reset,
+        num_workers=WORKERS if lane is None else WORKERS + max_size,
         open=False,
     )
+    if lane is not None:
+        lane.pool, pool.opener = pool, opener
     try:
         pool.open(wait=True, timeout=timeout)
     except BaseException:

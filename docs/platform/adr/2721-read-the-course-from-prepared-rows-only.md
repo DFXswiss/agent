@@ -8,7 +8,7 @@ Amends [ADR-2469](2469-page-the-course-of-the-subscription-summary.md) points 3 
 - Summary: Every value of the course of `GET /v1/me/subscriptions/summary` comes from a row written with the sample, never from a sample read in the request: the step rows, and after the newest sample of a subscription the stretches of its figure in `hub.subscription_newest` and `hub.operator_newest`.
   A span the kept steps do not hold is answered on the one they hold, and `history` names it.
   At its start the hub reads once what the summary reads, before it lends a connection.
-  After a restart of the database under a running hub the first one or two requests still take longer than 100 ms.
+  After a restart of the database under a running hub one thread finds the broken connections and opens new ones, one at a time and without the warm-up; a single request then stays within 100 ms, some of six at once do not.
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -64,7 +64,14 @@ Neither the page size nor autovacuum caused it; the first reads of a server that
    It ends after 10 seconds at the latest.
    An error of it is logged and never keeps the hub from opening.
 9. **A restart of the database under a running hub.**
-   Nothing is rehearsed then: every new connection is warmed (`pool.configure_warm`) and lent.
+   One thread opens every connection of both lanes (`agent_hub.db.opener`), at the hub's start and as long as it serves.
+   It watches the sockets: when the server closes one, the pool checks its idle connections at once, before a borrower meets a broken one.
+   While the database does not answer it tries one connection every 20 ms; then it opens the others one after the other, 30 ms apart, or without a pause while a borrower waits.
+   A connection that replaces a broken one, or that a borrower waits for, is lent without the warm-up and without a rehearsal.
+   One that replaces a connection of the pool's highest age (an hour) is warmed as at the start.
+   The number of connections stays at 10 per lane: the pool still decides how many there are and asks for each.
+   The thread uses the public interface of psycopg_pool alone (`connection_class`, `kwargs`, `num_workers`, `check`, `get_stats`); the two private names the hub's pool needs stay in `HubPool`.
+   psycopg_pool is pinned to 3.3.4 in the extras `hub` and `platform-test`, and `tests/platform/hub/db/test_opener.py` fails when the installed version is another one.
    The pool checks a connection itself before it lends it and gives a broken one back at once (`HubPool.getconn`).
    psycopg_pool's own check pauses the borrower one second after the first broken connection and twice as long after each further one, so the first borrower after a restart got no connection within 10 seconds, also before this change.
 
@@ -76,13 +83,21 @@ Rejected:
 - Refusing a span off the grid: clients asked for such spans and got an answer.
 - The rehearsal after every restart of the database with the borrowers waiting for it: the first request took 330 to 366 ms instead of 148 to 199 ms, 12 of 360 requests went over 100 ms instead of 11, and the wait may last up to 10 seconds.
 - The rehearsal beside the requests after such a restart: as many requests over 100 ms as without it (11 of 360) and a slower first one (244 to 322 ms instead of 148 to 199 ms) on one core.
+  Both were measured before the thread of decision 9.
+- The warm-up of every connection before it is lent after such a restart: 87 to 158 ms of the first request on one core; with the thread of decision 9 and the warm-up 10 of 640 requests went over 100 ms, without it none.
+- psycopg_pool's own opening: it pauses 1, 2, 4 seconds and so on after an attempt that failed, so the first request after 8 seconds of downtime took 5.4 to 6.7 seconds.
+- Always a pause between two openings, also while a borrower waits: with six requests at once after a cold restart 19 of 72 went over 100 ms on four cores instead of 11; on one core the slowest was lower (193 ms instead of 289 ms), and more went over (31 of 48 instead of 27).
 
 ## Consequences
 
 - An own record with a former owner has no value before the caller's first sample, where a value of the former owner stood for some spans.
 - A subscription keeps one row more per owner, a token file at most two per device.
-- After a restart of the database under a running hub the first one or two requests go over 100 ms (148 to 199 ms and 92 to 140 ms measured, [F-PR2721](../hub-call-inventory/F-PR2721.md)): the connections open again and the disk cache is empty.
+- After a restart of the database under a running hub a single request took at most 65 ms on one core and 58 ms on four ([F-PR2721](../hub-call-inventory/F-PR2721.md)).
+- Of six requests at once right after such a restart with an empty disk cache some still go over 100 ms: 11 of 72 on four cores, at most 138 ms.
+  Each of them meets a new connection without caches and reads from the disk, at the same time as the other five.
   That is a remaining violation of ADR-1191; this decision does not excuse it.
-  A request that comes while the database is down waits for it.
+- A request that comes while the database is down waits for it.
+- A database host that vanishes without closing its connections shows no sign on the sockets: a request on such a connection waits for the network, and an attempt to connect up to 10 seconds, as before.
+- An update of psycopg_pool is a change of its own: both pins, and the tests that name what the hub relies on.
 - What the rehearsal does not reach within its 10 seconds, and the rows of a person without a live session, the first request reads from the disk.
 - The course needs no switch: the prepared rows are the only way it is read.

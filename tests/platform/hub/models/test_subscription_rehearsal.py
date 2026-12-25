@@ -5,6 +5,7 @@ When it runs is `tests/platform/hub/db/test_pool.py`."""
 from __future__ import annotations
 
 import logging
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
@@ -119,6 +120,31 @@ def test_it_ends_at_its_limit_and_says_so(
     with caplog.at_level(logging.WARNING, logger="agent_hub.subscriptions"):
         _run(keys, rehearsal.Rehearsal(keys.hub.config, keys.hub.clock, limit=0.0))
     assert people == []
+    assert "ended at its limit" in caplog.text
+
+
+@pytest.mark.parametrize("read", ["record_parts", "file_parts"])
+def test_it_ends_at_its_limit_between_the_pages_of_the_course(
+    keys: Keys, scene: _Scene, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, read: str
+) -> None:
+    """Its time is used up by the first page of the subscriptions, or of the token files: that page is read in every
+    length, and no further one."""
+    del scene
+    now = [0.0]
+    pages: list[int] = []
+    real = getattr(stepcourse, read)
+
+    def slow(connection: Any, span: Any, *args: Any) -> Any:
+        now[0] = 1000.0
+        pages.append(span.step)
+        return real(connection, span, *args)
+
+    monkeypatch.setattr(rehearsal, "PAGE", 1)
+    monkeypatch.setattr(rehearsal, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    monkeypatch.setattr(stepcourse, read, slow)
+    with caplog.at_level(logging.WARNING, logger="agent_hub.subscriptions"):
+        _run(keys, rehearsal.Rehearsal(keys.hub.config, keys.hub.clock))
+    assert pages == list(steps.STEPS)
     assert "ended at its limit" in caplog.text
 
 

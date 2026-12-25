@@ -11,6 +11,7 @@ from psycopg_pool import PoolTimeout
 
 from agent_core.record.connection import parse_connection_string
 from agent_hub.db import pool as pool_module
+from agent_hub.db.opener import Opener
 from agent_hub.db.pool import GENERAL_POOL_MAX, HubPool, open_pool, transaction
 from agent_hub.http import timing
 from tests.platform.hub.conftest import HubDatabase
@@ -180,13 +181,15 @@ def test_the_warm_up_passes_a_locked_table_without_waiting(
     with owner.transaction():
         owner.execute("LOCK TABLE hub.principal IN ACCESS EXCLUSIVE MODE")
         begun = time.perf_counter()
+        opener = Opener(warm=pool_module.configure_warm, cold=pool_module.configure)
+        opener.start()
         pool = pool_module._open(
             parse_connection_string(migrated_db.writer_url),
             min_size=1,
             max_size=1,
             timeout=5.0,
             name="t",
-            warm=pool_module.configure_warm,
+            opener=opener,
         )
         try:
             opened = time.perf_counter() - begun
@@ -360,9 +363,9 @@ def test_a_borrower_that_meets_only_broken_connections_pauses_after_none_of_them
     migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """psycopg_pool's own check pauses the borrower one second after the first broken connection and twice as long
-    after each further one; the hub's pool gives every one back at once and lends the first new one."""
-    pool = pool_module.open_served_pool(parse_connection_string(migrated_db.writer_url), timeout=30)
-    assert isinstance(pool, HubPool)
+    after each further one; the hub's pool gives every one back at once and lends the first new one. The served hub's
+    borrowers meet one only until its opener found it (`test_opener.py`), so this is a pool without one."""
+    pool = open_pool(parse_connection_string(migrated_db.writer_url), min_size=5, max_size=5)
     checked: list[bool] = []
     check = pool_module.check
 
@@ -380,8 +383,7 @@ def test_a_borrower_that_meets_only_broken_connections_pauses_after_none_of_them
         assert time.monotonic() - begun < 10  # the pauses of three broken connections alone take seven seconds
         assert checked.count(False) >= 3
         assert checked[-1]
-        assert pool.general is not None
-        assert pool.general.get_stats()["pool_size"] == GENERAL_POOL_MAX
+        assert pool.get_stats()["pool_size"] == 5
     finally:
         pool.close()
 
