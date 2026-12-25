@@ -239,11 +239,10 @@ def models_of_pulls(connection: Connection, pulls: Iterable[tuple[UUID, int]]) -
     wanted = sorted({(UUID(str(repo)), int(number)) for repo, number in pulls})
     if not wanted:
         return {}
-    rows = connection.execute(
-        FALLBACK_OF_PULLS, ([repo for repo, _ in wanted], [number for _, number in wanted])
-    ).fetchall()
+    # sent before the live read and taken after it: in a pipeline both cost one wait (ADR-1191)
+    sent = connection.execute(FALLBACK_OF_PULLS, ([repo for repo, _ in wanted], [number for _, number in wanted]))
     found = unstartable_pulls(connection, wanted)
-    found.update({(UUID(str(row[0])), int(row[1])): str(row[2]) for row in rows})
+    found.update({(UUID(str(row[0])), int(row[1])): str(row[2]) for row in sent.fetchall()})
     return found
 
 
