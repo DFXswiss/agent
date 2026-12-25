@@ -33,7 +33,7 @@ the host):
   what changed) - not over the rest of `context.json`, whose `created_at` differs in every export - so an unchanged
   conversation is recognised (review no. 11). Anything else is `ArchiveInvalid` with the tarsafe code or
   `context_invalid`.
-- `compress_chunks(source, emit)`: gzip (level 6) of the archive, cut into pieces of exactly `CHUNK_BYTES` (the last
+- `compress_chunks(source, emit)`: gzip (level 6) of the archive, cut into pieces of exactly `PIECE_BYTES` (the last
   one shorter) that `emit(index, piece)` receives one after the other; memory stays bounded by two pieces and every
   byte is copied a bounded number of times (review no. 8).
 - `Inflater`: the inverse, chunk by chunk into a file, refusing more than `archive_bytes(limits)` of archive - the
@@ -67,7 +67,6 @@ from agent_runner.contexts.gitpart import (
     parse_references,
     parse_unsaved,
 )
-from agent_runner.crypto.context import CHUNK_BYTES
 from agent_runner.github import tarsafe
 
 CONTEXT_JSON = "context.json"
@@ -77,6 +76,11 @@ WORK = "work"
 GZIP_LEVEL = 6
 GZIP_WBITS = 31
 READ_BYTES = 1024 * 1024
+PIECE_BYTES = 256 * 1024
+"""The compressed bytes of one piece, each sealed and sent to the hub as one chunk. The hub takes chunks of up to
+`crypto.context.CHUNK_BYTES` (2 MiB), but receiving one counts towards the 100 ms of its answer (ADR-1191 section 2): a
+chunk of 2 MiB is 2.8 MB of JSON, 75 ms of transfer at 300 Mbit/s. A restore takes pieces of any size up to that
+limit, so checkpoints of older runners stay readable."""
 MAX_ENTRIES = 200_000
 BLOCK = 512
 ENTRY_OVERHEAD_BYTES = 3 * BLOCK + 2 * 4096
@@ -532,7 +536,7 @@ class _Tee:
 
 
 def compress_chunks(source: BinaryIO, emit: Callable[[int, bytes], None]) -> int:
-    """gzip `source` and hand it on in pieces of `CHUNK_BYTES`; returns the number of pieces (at least one)."""
+    """gzip `source` and hand it on in pieces of `PIECE_BYTES`; returns the number of pieces (at least one)."""
     compressor = zlib.compressobj(GZIP_LEVEL, zlib.DEFLATED, GZIP_WBITS)
     parts: list[bytes] = []
     size = 0
@@ -544,11 +548,11 @@ def compress_chunks(source: BinaryIO, emit: Callable[[int, bytes], None]) -> int
             parts.append(data)
             size += len(data)
         # the last piece is emitted by the caller, so a stream that ends on a piece boundary keeps a full last piece
-        while size > CHUNK_BYTES or (size == CHUNK_BYTES and not final):
+        while size > PIECE_BYTES or (size == PIECE_BYTES and not final):
             joined = b"".join(parts)
-            emit(index, joined[:CHUNK_BYTES])
+            emit(index, joined[:PIECE_BYTES])
             index += 1
-            rest = joined[CHUNK_BYTES:]
+            rest = joined[PIECE_BYTES:]
             parts = [rest] if rest else []
             size = len(rest)
 

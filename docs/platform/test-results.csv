@@ -57,7 +57,7 @@ hub/boards,2026-12-25T00:20:46Z,80.802,4,fail
 
 hub/boards: room and unseen,2026-12-25T00:45:21Z,106.364,4,pass
 
-hub/calls,2026-12-24T18:26:55Z,86.642,1,pass
+hub/calls,2026-12-25T09:15:04Z,58.436,2,pass
 
 hub/capacity,2026-12-25T00:46:30Z,140.490,4,pass
 
@@ -97,7 +97,7 @@ hub/credentials: own login occupancy,2026-12-24T20:52:10Z,181.125,4,pass
 
 hub/credentials: program login,2026-12-25T02:30:06Z,248.329,4,pass
 
-hub/crypto and db,2026-12-25T08:00:12Z,155.567,2,pass
+hub/crypto and db,2026-12-25T09:12:00Z,106.784,2,pass
 
 hub/dates and events,2026-12-25T05:54:05Z,205.955,4,pass
 
@@ -197,7 +197,7 @@ hub/scheduler: occupancy,2026-12-25T03:45:44Z,77.904,4,pass
 
 hub/scheduler: placement and reach,2026-12-24T23:43:10Z,104.989,4,pass
 
-hub/sessions,2026-12-24T22:30:19Z,48.416,2,pass
+hub/sessions,2026-12-25T08:58:46Z,53.811,2,pass
 
 hub/sessions: device state and recovery,2026-12-25T03:47:17Z,158.403,4,fail
 
@@ -215,7 +215,7 @@ hub/subscriptions,2026-12-25T08:09:16Z,280.072,2,pass
 
 hub/supervision,2026-12-25T03:54:23Z,134.678,4,pass
 
-hub/tasks,2026-12-25T00:14:27Z,180.758,4,pass
+hub/tasks,2026-12-25T09:20:38Z,219.095,2,pass
 
 hub/tasks: creation and prompts,2026-12-25T06:34:19Z,124.317,4,pass
 
@@ -293,11 +293,11 @@ runner/central,2026-12-25T05:32:24Z,46.821,2,pass
 
 runner/ci,2026-12-24T21:50:06Z,80.644,4,pass
 
-runner/contexts,2026-12-24T13:38:41Z,210.420,4,pass
+runner/contexts,2026-12-25T09:13:17Z,107.291,2,pass
 
 runner/credentials,2026-12-25T05:31:22Z,94.717,2,pass
 
-runner/crypto,2026-12-25T02:58:24Z,25.891,4,pass
+runner/crypto,2026-12-25T09:14:28Z,38.858,2,pass
 
 runner/doctor and enroll,2026-12-24T21:08:34Z,72.935,1,pass
 
