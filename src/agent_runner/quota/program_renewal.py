@@ -42,9 +42,10 @@ openai_subscription`:
    another device that lost the race), the new tokens are merged into it (its other fields win), sealed for its version
    and kept for the next try; otherwise a newer login won and the row goes. A gone record drops the row, a primary one
    as a further one only on proof, as in `quota.renewal`: after `forbidden` or `not_found` (for a primary
-   one also `REPLACED`) the owner's list decides (`_kept`, `subscriptions.held_at_hub`), and an empty list only from a hub that serves the kind. A record the list
-   names, a list that was not read, a hub below `program_records.API` (it lists no records of this kind), a transport
-   error, any other refusal or a missing key keep the row for the next tick, logged with the reason.
+   one also `REPLACED`) the owner's list decides (`_kept`, `subscriptions.held_at_hub`), and an empty list only from a
+   hub that serves the kind. A record the list names, a list that was not read, a hub below `program_records.API` (it
+   lists no records of this kind), a transport error, any other refusal or a missing key keep the row for the next
+   tick, logged with the reason.
 5. **`invalid_grant`.** A `400`/`401` whose JSON names `error: "invalid_grant"`: the login is dead. The record is
    written as its next version without `token` and `refresh_token`, with `relogin: "renewal_refused"`, but only while
    the current record still holds the refused refresh token. Any other answer is tried again after `renewal.RETRY_S`.

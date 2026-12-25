@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 
-from agent_platform import cli, credentials, creds, orgsubs, subscriptions
+from agent_platform import cli, credentials, creds, devicereq, orgsubs, subscriptions
 from agent_platform.errors import NEXT_FOR_REASON, PlatformError
 from agent_runner.crypto.credential import open_credential
 from agent_runner.crypto.encoding import body_json, format_time
@@ -517,7 +517,7 @@ def test_a_new_first_program_subscription_is_sealed_for_the_organization_and_its
         return login, dict(json.loads(open_request(device.kem, login["envelope"], found.signer.sig_public())))
 
     monkeypatch.setattr(found.hub, "call", call)
-    monkeypatch.setattr(subscriptions.devicereq, "org_serving_device", serving)
+    monkeypatch.setattr(devicereq, "org_serving_device", serving)
     monkeypatch.setattr(subscriptions, "wait", lambda *_args: {"step": "waiting"})
     context: Any = SimpleNamespace(environ={}, read_stdin=lambda: "mail-password\n")
     argv = ["subscriptions", "add", "--for-org", found.org, "--name", "Team", "--note", "reviews"]
