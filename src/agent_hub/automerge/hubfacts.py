@@ -1854,12 +1854,15 @@ def facts_of(found: Kept, conditions: Conditions, *, records: bool = False) -> F
     # the key covers everything kept, the decision takes the fields of `Facts` (a kept value it does not know changes
     # the key, never the decision)
     known = {name for name in Facts.__dataclass_fields__ if name not in ("head_key", "facts_key", "head_sha")}
+    # a hold is part of the key only while it stands: without one the key is that of the same facts before the two holds
+    # existed, so an attempt refused then is not ordered again
+    keyed = {name: value for name, value in decided.items() if name not in holds.NAMES or value is not False}
     return Facts(
         **{
             **{name: value for name, value in decided.items() if name in known},
             "head_key": head,
             "head_sha": found.head_sha,
-            "facts_key": facts_key(found.head_sha, {**decided, "merge_methods": methods_found}),
+            "facts_key": facts_key(found.head_sha, {**keyed, "merge_methods": methods_found}),
             "head_at": parse_time(str(facts["head_at"])),
             "merge_methods": None if methods_found is None else tuple(methods_found),
         }

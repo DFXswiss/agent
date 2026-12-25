@@ -12,7 +12,7 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.automerge import holds, hubdecide, hubfacts, selfmerge, store
+from agent_hub.automerge import conditions, holds, hubdecide, hubfacts, selfmerge, store
 from agent_hub.merging import policy
 from agent_hub.operations import readying
 from agent_hub.prflow import facts as prflow_facts
@@ -242,6 +242,19 @@ def test_facts_of_an_earlier_build_name_no_earlier_pull_request(checkpoints: Che
     earlier(checkpoints)
     checkpoints.outbox.desk.execute("UPDATE hub.core_pull_facts SET facts = facts - 'after_pulls'")
     assert held_now(checkpoints) == (False, False)
+
+
+@pytest.mark.parametrize("hold", holds.NAMES)
+def test_only_a_standing_hold_changes_the_key_of_the_facts(hold: str) -> None:
+    """Red on the first state of the change: every key changed with the release, so a refused attempt went again."""
+    none = dict.fromkeys(holds.NAMES, False)
+    assert key_of(none) == key_of({}) == key_of({**none, holds.AFTER_PULLS: [EARLIER]})
+    assert key_of({**none, hold: True}) != key_of({})
+
+
+def key_of(held: dict[str, Any]) -> str:
+    kept = hubfacts.Kept(UUID(new_id()), NUMBER, "a" * 40, {**facts(), **held}, True, ())
+    return hubfacts.facts_of(kept, conditions.Conditions()).facts_key
 
 
 @pytest.mark.parametrize("hold", [holds.WAITS_FOR, holds.EARLIER_OPEN])

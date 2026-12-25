@@ -34,6 +34,7 @@ MERGE_ORDER = "Merge order"
 AFTER_PULLS = "after_pulls"
 """The kept fact with the numbers of the earlier pull requests the text names (`after_pulls`)."""
 WAITS_FOR, EARLIER_OPEN = "waits_for", "earlier_open"
+NAMES = (WAITS_FOR, EARLIER_OPEN)
 """The two facts, conditions and reasons (`agent_hub.automerge.conditions`)."""
 NUMBERS_MAX = 20
 """The most numbers one line holds (`after_pulls`): each is one probe of the deciding statement."""
