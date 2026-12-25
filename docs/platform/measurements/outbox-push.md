@@ -140,16 +140,56 @@ The savings are the measured times of what each step removes in the two slowest 
 - Since the repair the rounds run with the hub's real notification worker, so the frames a push leaves behind are built beside the next pushes, as in production.
   Their statements belong to the worker, not to a push.
 - A statement sent in a pipeline shows only the time of its sending; the wait for all of them stands in its own line, `PIPELINE WAIT`.
-- Every push is reported, slowest first.
+- Every push is reported, slowest first; beside the bursts the slowest 40 in full and all others by their time alone, with the number of pushes that met a burst.
 
 ## Cases
 
-Each case runs on an idle hub and beside a thread that holds the interpreter 85 % of the time, 20 rounds each:
+Each case runs under three loads:
+
+1. **Idle interpreter**, 20 rounds.
+2. **Bursts as measured in production at night**, at least 20 rounds and at least 32 seconds (below).
+   The two runs before the repair did not have this load yet.
+3. **Permanently busy interpreter, the hard limit**, 20 rounds: one thread holds the interpreter 85 % of the time.
+   Production at night is below this load.
 
 | Case | Items of a push | Why |
 |---|---|---|
 | Two devices at once | 2 events, 4 `runtime`, 1 `metrics`, 1 `usage` | The push `scripts/measure_response_time.py` measures |
 | One device and its copy | The same and 16 `runtime` items | The slowest before these runs: 205.8 ms beside a busy interpreter |
+
+### The interpreter in production at night
+
+Measured on the production hub on 2026-12-25 at 03:36 CET, read-only from `/proc`, under night load, on 8 cores; the figures as reported:
+
+> 30 s: all 57 threads together 9.47 s of CPU, about 32 % of one core.
+> Main thread (event loop) 2.08 s, the next threads 0.83, 0.64, 0.45 s, the rest at most 0.27 s each.
+> 32 s in 615 windows of about 50 ms: in 90 windows (15 %) the threads together used more than 80 % of one core.
+> The longest stretch in which a single thread took more than 60 % of a window was 44 ms; one pool thread returns with 30 to 44 ms about every 1.4 s.
+> The main thread never appeared among them.
+
+- At night no thread is busy permanently, so the permanently busy interpreter is harder than this load.
+- Many threads compute at once in short bursts.
+- Not shown: the load by day, and which function runs in a burst.
+
+### How the bursts are built
+
+[outbox-push/outbox_push_bursts.py](outbox-push/outbox_push_bursts.py), all of it plain Python code that holds the interpreter lock:
+
+- One thread computes 30 to 44 ms alone, about every 1.4 s.
+- Three threads begin together and compute 30 to 44 ms each, about every 0.55 s (0.28 to 0.83 s).
+  They take turns at the lock, so a group keeps the interpreter busy for about 90 to 132 ms.
+- The lengths are CPU time of the thread, as `/proc` counts it; lengths and pauses come from a fixed seed.
+- That three threads form a group is assumed; production's figures say several.
+  Single bursts of 30 to 44 ms cannot give the 15 %: a window of 50 ms is over 80 % only while a burst covers 40 ms of it, so more than 20 such bursts a second would be needed.
+
+The script checks the load itself:
+
+- A process of its own reads the CPU time of every thread of the test process from `/proc` in windows of 50 ms, as production was read.
+- First the load runs alone for 32 s.
+  The run ends red when not 12 to 18 % of the windows are over 80 % of a core, when a burst is not 30 to 44 ms long, or when the single thread does not return every 1.3 to 1.5 s.
+- Then the same figures are printed for the time beside the pushes, for all threads and for the threads of the load alone; there the pushes add their own work.
+- Tried alone on a work VM with one core: 14.8 % of 608 windows, bursts of 30.0 to 44.0 ms, the single thread every 1.41 s, all threads 22 % of a core.
+- Production's threads together used 32 % of a core; the rest is the hub's own work, which the pushes stand for.
 
 ## Volume
 
@@ -217,7 +257,7 @@ What it does not prove:
 
 ## Run it
 
-Start PostgreSQL 16 with `shared_preload_libraries=pg_stat_statements` and `pg_stat_statements.track_planning=on`, then copy the three files and run the first one.
+Start PostgreSQL 16 with `shared_preload_libraries=pg_stat_statements` and `pg_stat_statements.track_planning=on`, then copy the four files and run `measure_outbox_push.py`.
 Its copy must be named `test_*.py`: `tests/platform/timing_guard.py` stops a run whose tests marked `timing` lie in another file.
 
 ```bash
@@ -227,5 +267,13 @@ python -m pytest -c tests/platform/pytest.ini --confcutdir=tests/platform --impo
   -p no:cacheprovider -n 0 -s -m timing tests/platform/hub/outbox/test_measure_outbox_push.py
 ```
 
-`BENCH_ROUNDS` sets the rounds, `BENCH_OUT` the file of the report and `BENCH_<TABLE>` the rows of a table.
+`BENCH_ROUNDS` sets the rounds, `BENCH_BURST_SECONDS` the seconds beside the bursts, `BENCH_OUT` the file of the report and `BENCH_<TABLE>` the rows of a table.
+
+**Two switch intervals in one run:** `BENCH_SWITCH_MS=5,0.2` sets the interpreter's switch interval to 5 ms, runs every case under every load, and does the same at 0.2 ms, on the same rows.
+Without it the interval stays the one the process has.
+That is not the interval of `agent-hub serve`: the script starts the hub's app inside the test process, not by that command, so an interval set there has to be named here.
+The report names the interval it ran at.
+
+`python docs/platform/measurements/outbox-push/outbox_push_bursts.py` runs the load of the bursts alone and checks it, without the hub and without a database.
+
 The test ends red when a statement of the hub took longer than 100 ms (`statement_budget.py`); the report is written before that.

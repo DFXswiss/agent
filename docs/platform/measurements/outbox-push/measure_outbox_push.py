@@ -2,8 +2,7 @@
 """ADR-1191 sections 2 and 6: where the time of every single push of `POST /v1/device/outbox` goes, at a volume like
 production's (`outbox_push_seed.py`).
 
-Copied as `test_measure_outbox_push.py`, with `outbox_push_seed.py` and `outbox_push_plans.py`, into
-`tests/platform/hub/outbox/` to run (it needs the fixtures of that suite, and `tests/platform/timing_guard.py` takes a
+Copied as `test_measure_outbox_push.py`, with the files `outbox_push_*.py`, into `tests/platform/hub/outbox/` to run (it needs the fixtures of that suite, and `tests/platform/timing_guard.py` takes a
 test marked `timing` only from a file named `test_*.py`) and run alone with `-m timing -n 0 -s`; volume, cases, reading
 and commands: `docs/platform/measurements/outbox-push.md`.
 
@@ -11,6 +10,11 @@ The hub records every request and statement itself (`agent_hub.http.timing`); th
 begin and end under the request that owns it, so a push is split without a remainder: its statements, and the gaps
 before, between and after them, which are the hub's own process. It works on a push whose statements go through a
 pipeline as well (`PIPELINE WAIT`). Every push is reported, slowest first; nothing is averaged and nothing left out.
+
+Every case runs under three loads (`LOADS`): an idle interpreter, bursts as measured in production at night
+(`outbox_push_bursts.py`, which also proves that the load is what it claims to be), and the permanently busy
+interpreter, the hard limit. `BENCH_SWITCH_MS` names the interpreter's switch intervals to measure, in ms, for example
+`5,0.2`; without it the interval stays the one the process has.
 """
 
 # ruff: noqa: T201
@@ -40,6 +44,7 @@ from agent_hub.http import timing
 from agent_hub.outbox import process, routes
 from tests.platform.hub.conftest import HubDatabase, admin_params, real_decisions
 from tests.platform.hub.events.support import Json
+from tests.platform.hub.outbox import outbox_push_bursts as bursts
 from tests.platform.hub.outbox import outbox_push_plans as plans
 from tests.platform.hub.outbox import outbox_push_seed as volume
 from tests.platform.hub.outbox.support import Outbox
@@ -52,6 +57,17 @@ pytestmark = [pytest.mark.timing, pytest.mark.timeout(4800)]
 ROUTE = "/v1/device/outbox"
 ROUNDS = int(os.environ.get("BENCH_ROUNDS", "20"))
 """Rounds per case; a round is two pushes: of two devices at once, or of one device and its copy."""
+BURST_SECONDS = float(os.environ.get("BENCH_BURST_SECONDS", str(bursts.SECONDS)))
+"""How long a case runs beside the bursts at least, so that its pushes meet many of them; and the load's own check."""
+INTERVALS = [float(ms) / 1000 for ms in os.environ.get("BENCH_SWITCH_MS", "").split(",") if ms.strip()]
+"""The switch intervals to measure one after another (s); empty: the one the process has."""
+IDLE, BURSTS, BUSY = (
+    "idle interpreter",
+    "bursts as measured in production at night",
+    "permanently busy interpreter (hard limit)",
+)
+LOADS = (IDLE, BUSY, BURSTS)
+"""The bursts come last, so the two other loads run as they did before there were three."""
 RUNTIMES = 16
 """The `runtime` items of the larger push beside the runner's mix, as `test_copies_in_flight.py` has them."""
 OUT = os.environ.get("BENCH_OUT", "/tmp/outbox-push.txt")
@@ -313,6 +329,71 @@ def detail(push: Push, pushes: list[Push], server: dict[str, float]) -> list[str
     return [*lines, f"{gaps[-1]:.1f} after the last statement"]
 
 
+def reported(title: str, some: list[Push], met: int | None) -> list[str]:
+    """The pushes of one case and kind, slowest first: the slowest in full, of a long case the others by their ms."""
+    over = sum(push.ms > timing.BUDGET_SECONDS * 1000 for push in some)
+    slow = sum(step.ms > timing.BUDGET_SECONDS * 1000 for push in some for step in push.steps)
+    beside = "" if met is None else f", {met} of them beside a burst"
+    whole, others = some[: 2 * ROUNDS], some[2 * ROUNDS :]
+    lines = [f"== {title}: {len(some)} pushes{beside}, {over} over 100 ms, {slow} statements over 100 ms"]
+    lines += [row(push) for push in whole]
+    if others:
+        lines.append("the others, ms: " + " ".join(f"{push.ms:.0f}" for push in others))
+    return lines
+
+
+def measured(
+    outbox: Outbox,
+    devices: list[Device],
+    watch: Watch,
+    busy: Callable[[bool], None],
+    server: Server,
+    database: str,
+) -> tuple[list[str], list[str], list[str]]:
+    """Every case under every load at the interval now set: the pushes, the details, what is wrong with the bursts."""
+    lines, details, wrong = [], [], []
+    checked = bursts.alone(BURST_SECONDS)
+    lines += ["== the load of the bursts alone, no push running", *checked.lines]
+    wrong += checked.wrong
+    for load in ((IDLE, BUSY), (BURSTS,)):
+        for name, case in CASES:
+            for kind_of_load in load:
+                server.reset()
+                burst: bursts.Bursts | None = None
+                # what a push leaves for the notification worker runs there, beside the next pushes, as in production
+                with real_decisions(outbox.hub.app.state.hub):
+                    if kind_of_load == BURSTS:
+                        with bursts.Bursts() as burst, bursts.Windows() as windows:
+                            until, rounds = time.monotonic() + BURST_SECONDS, 0
+                            while rounds < ROUNDS or time.monotonic() < until:
+                                case(outbox, devices, watch)
+                                rounds += 1
+                        beside = bursts.summary(burst, windows.found, alone=False)
+                        lines += [f"== the load of the bursts beside the pushes: {name}", *beside.lines]
+                        wrong += beside.wrong
+                    else:
+                        busy(kind_of_load == BUSY)
+                        try:
+                            for _ in range(ROUNDS):
+                                case(outbox, devices, watch)
+                        finally:
+                            busy(False)
+                pushes, own = watch.take(), server.largest(database)
+                for kind, some in (
+                    ("original", [push for push in pushes if not push.copy]),
+                    ("copy", [push for push in pushes if push.copy]),
+                ):
+                    if not some:
+                        continue
+                    title = f"{name}, {kind_of_load}, {kind}"
+                    met = None if burst is None else sum(burst.met(push.begun, push.ended) for push in some)
+                    lines += reported(title, some, met)
+                    if kind == "original":
+                        details.append(f"== the slowest: {title}, {some[0].ms:.1f} ms")
+                        details += detail(some[0], some, own)
+    return lines, details, wrong
+
+
 def test_every_push_at_volume(
     outbox: Outbox,
     migrated_db: HubDatabase,
@@ -372,35 +453,23 @@ def test_every_push_at_volume(
         "statement: gap before, ms, largest ms of the shape in the case, largest ms in PostgreSQL itself, text",
     ]
     details: list[str] = []
-    for name, case in CASES:
-        for loaded in (False, True):
-            server.reset()
-            busy(loaded)
-            try:
-                # what a push leaves for the notification worker runs there, beside the next pushes, as in production
-                with real_decisions(outbox.hub.app.state.hub):
-                    for _ in range(ROUNDS):
-                        case(outbox, devices, watch)
-            finally:
-                busy(False)
-            pushes, own = watch.take(), server.largest(migrated_db.name)
-            for kind, some in (
-                ("original", [push for push in pushes if not push.copy]),
-                ("copy", [push for push in pushes if push.copy]),
-            ):
-                if not some:
-                    continue
-                title = f"{name}, {'busy' if loaded else 'idle'} interpreter, {kind}"
-                over = sum(push.ms > timing.BUDGET_SECONDS * 1000 for push in some)
-                slow = sum(step.ms > timing.BUDGET_SECONDS * 1000 for push in some for step in push.steps)
-                lines.append(f"== {title}: {len(some)} pushes, {over} over 100 ms, {slow} statements over 100 ms")
-                lines += [row(push) for push in some]
-                if kind == "original":
-                    details.append(f"== the slowest: {title}, {some[0].ms:.1f} ms")
-                    details += detail(some[0], some, own)
+    wrong: list[str] = []
+    before = sys.getswitchinterval()
+    try:
+        for interval in INTERVALS or [before]:
+            sys.setswitchinterval(interval)
+            title = f"==== switch interval {sys.getswitchinterval() * 1000:g} ms"
+            rows, slowest, unlike = measured(outbox, devices, watch, busy, server, migrated_db.name)
+            lines += [title, *rows]
+            details += [title, *slowest]
+            wrong += unlike
+    finally:
+        sys.setswitchinterval(before)
+    lines += [f"WRONG LOAD: {text}" for text in wrong]
     lines += ["== plans on hub.event", *levels, *side_by_side]
     report = "\n".join([*lines, *details]) + "\n"
     with open(OUT, "w", encoding="utf-8") as sink:
         sink.write(report)
     print("\n" + report, flush=True)
     assert timing.TIMINGS.failures == 0
+    assert wrong == [], "the bursts are not the load production showed"
