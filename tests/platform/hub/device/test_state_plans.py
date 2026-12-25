@@ -87,12 +87,14 @@ def _history(varied: Varied, database: HubDatabase) -> None:
 
 
 def _statements(connection: Connection, varied: Varied, device: str, kind: str) -> dict[str, Any]:
-    """The texts of the statements of one read of the device's state, each with the values of its first run."""
+    """The texts of the statements of one read of the device's state, each with the values of its first run. Only those
+    of `connection`: the pool resets the connection given back before in a thread of its own meanwhile."""
     found: dict[str, Any] = {}
     execute = timing.TimedCursor.execute
 
     def noted(self: Any, query: Any, params: Any = None, **options: Any) -> Any:
-        found.setdefault(timing.query_text(query), params)
+        if self.connection is connection:
+            found.setdefault(timing.query_text(query), params)
         return execute(self, query, params, **options)
 
     hub = varied.world.hub
