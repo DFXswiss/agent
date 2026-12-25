@@ -12,7 +12,7 @@ at least 29 bytes (`400 request_invalid` at `/ct`) and at most `CHUNK_CT_BYTES` 
 refused, ADR-080 and ADR-631, addenda), those of every checkpoint of the organisation within
 `AGENT_HUB_CONTEXT_ORG_BYTES` (checked under a per-organisation advisory lock, so parallel uploads cannot overshoot).
 A refusal for a quota is recorded: the route writes the audit row `session.context_refused {reason, scope, limit, used,
-requested, declared?}` (actor the device, result `denied`) in a transaction of its own, after the refused one was
+requested, piece, declared?}` (actor the device, result `denied`) in a transaction of its own, after the refused one was
 rolled back.
 A checkpoint above the object limit - 32 MiB by default (ADR-111 addendum 2026-12-08, rule E-67) - is refused and
 stays on its runner device: the runner never completes a refused object (it ends it `refused` and keeps its local
@@ -24,6 +24,10 @@ names the declared size as well (`declared`). On 2026-12-08 the refusal came onl
 each refusal read in the audit had first stored 15 chunks (30 MiB) that nothing could complete, up to about 200 such
 refusals an hour (ADR-111, addendum "a refused checkpoint stores nothing"). A chunk without `size` (an older runner)
 is checked as before.
+
+Every accepted chunk is recorded in its own transaction with its position (`agent_hub.audit.pieces.record`), also one
+stored before; the audit row that names the positions of the upload is written by its commit, else at the end of their
+window.
 
 **Commit** (`POST /v1/device/contexts/{object}/commit` `{manifest, sig}`, same rights; exactly ADR-072 section 3): the
 object must exist (`404`) and belong to the calling device (`403`); the manifest has the format of
@@ -146,8 +150,8 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.audit import recorder
-from agent_hub.audit.chain import AuditRow, DetailValue, append_audit
+from agent_hub.audit import pieces, recorder
+from agent_hub.audit.chain import AuditRow, DetailValue, append_audit, append_audits
 from agent_hub.automerge import store as automerge
 from agent_hub.contexts import same, watch
 from agent_hub.crypto import context
@@ -268,6 +272,7 @@ class QuotaRefused(HubError):
         limit: int,
         used: int,
         requested: int,
+        piece: int,
         declared: int | None = None,
     ) -> None:
         super().__init__("quota_exceeded", detail={"quota": {"scope": scope, "limit": limit, "used": used}})
@@ -279,6 +284,7 @@ class QuotaRefused(HubError):
             "limit": limit,
             "used": used,
             "requested": requested,
+            "piece": piece,
         }
         if declared is not None:
             self.audit_detail["declared"] = declared  # the object's size the chunk declared (`put_chunk`)
@@ -343,9 +349,21 @@ def put_chunk(
     stored = connection.execute(
         "SELECT ct FROM hub.context_chunk WHERE object_id = %s AND chunk_index = %s", (object_id, index)
     ).fetchone()
+    upload = pieces.Upload(
+        route=pieces.CHECKPOINT,
+        object_id=object_id,
+        actor_kind="device",
+        actor_id=device,
+        org_id=session.org_id,
+        wg_id=session.wg_id,
+        task_id=session.task_id,
+        session_id=session.session_id,
+        device_id=device,
+    )
     if stored is not None:
         if bytes(stored[0]) != ct:
             raise HubError("id_conflict")
+        pieces.record(connection, upload, index, now)
         return True
     if row[2] != "uploading":
         raise HubError("id_conflict")
@@ -359,6 +377,7 @@ def put_chunk(
             limit=object_limit,
             used=int(row[3]),
             requested=len(ct),
+            piece=index,
             declared=size,
         )
     connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s, hashtext(%s))", (CONTEXT_LOCK, str(session.org_id)))
@@ -374,7 +393,7 @@ def put_chunk(
     org_limit = limits.org_bytes
     if used + len(ct) > org_limit:
         raise QuotaRefused(
-            session, object_id, scope="org", limit=org_limit, used=used, requested=len(ct), declared=size
+            session, object_id, scope="org", limit=org_limit, used=used, requested=len(ct), piece=index, declared=size
         )
     connection.execute(
         "INSERT INTO hub.context_chunk (object_id, chunk_index, ct, sha256) VALUES (%s, %s, %s, %s)",
@@ -384,6 +403,7 @@ def put_chunk(
         "UPDATE hub.context_object SET chunks = chunks + 1, size = size + %s, updated_at = %s WHERE id = %s",
         (len(ct), now, object_id),
     )
+    pieces.record(connection, upload, index, now)
     return False
 
 
@@ -478,24 +498,22 @@ def commit(
         " AND o.id <> %s AND " + UNPINNED + " RETURNING o.id",
         (row[2], keep, object_id),
     ).fetchall()
-    append_audit(
-        connection,
-        AuditRow(
-            at=now,
-            actor_kind="device",
-            actor_id=device,
-            action=SAVED,
-            result="ok",
-            org_id=row[0],
-            wg_id=row[1],
-            task_id=row[2],
-            session_id=row[3],
-            device_id=device,
-            target_kind=row[14],
-            target_id=str(object_id),
-            detail={"chunks": int(row[6]), "size": int(row[7]), "pruned": len(pruned)},
-        ),
+    saved = AuditRow(
+        at=now,
+        actor_kind="device",
+        actor_id=device,
+        action=SAVED,
+        result="ok",
+        org_id=row[0],
+        wg_id=row[1],
+        task_id=row[2],
+        session_id=row[3],
+        device_id=device,
+        target_kind=row[14],
+        target_id=str(object_id),
+        detail={"chunks": int(row[6]), "size": int(row[7]), "pruned": len(pruned)},
     )
+    append_audits(connection, [*pieces.due_at_commit(connection, object_id, now), saved])
     return {"completed_at": format_time(now), "replayed": False}
 
 

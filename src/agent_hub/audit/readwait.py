@@ -90,7 +90,9 @@ record is `hub.vm_image_build` and `hub.vm_image` with their history).
 
 The write log's first rows of the two routes that take one sealed piece of an object (`PIECE_ROUTES`: a checkpoint of
 a session and a file attached to a prompt, the check widened in migration `20261225094600_audit_wait_pieces`) wait the
-same way; the pieces are their own record, and the commit of the object writes its own row in its transaction as before.
+same way: the row of a refused piece, and the row that names every accepted piece of an object in a window when the
+sweep that writes it finds the lock held (`agent_hub.audit.pieces.write_ended`). The commit of the object writes its own
+row in its transaction as before.
 
 `status` is what `GET /v1/orgs/{org}/audit/verify` tells of these rows (`agent_hub.audit.verification`): how many wait
 and since when.

@@ -8,7 +8,9 @@ is at least `MIN_CT_BYTES` (`400 request_invalid` at `/ct`) and at most `CHUNK_C
 index is below `MAX_CHUNKS` (else the path names nothing, `404 not_found`, checked by the route), so one object never
 holds more than the sealed size of a file of `MAX_BYTES`. The sealed bytes of every attachment of the organisation stay
 within `AGENT_HUB_ATTACHMENT_ORG_BYTES` (`413 quota_exceeded` with `detail.quota {scope: "org", limit, used}`, checked
-under a per-organisation advisory lock so parallel uploads cannot overshoot).
+under a per-organisation advisory lock so parallel uploads cannot overshoot). Every accepted chunk is recorded in its
+own transaction with its position (`agent_hub.audit.pieces.record`), also one stored before; the audit row that names
+the positions of the upload is written by its commit, else at the end of their window.
 
 **Commit** (`POST …/attachments/{object}/commit` `{chunks, size, digest}`, same right): the object must exist in the
 workgroup (`404 not_found`) and belong to the caller (`403 forbidden`); `chunks` equals the number of stored chunks with
@@ -29,8 +31,8 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.audit import recorder
-from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.audit import pieces, recorder
+from agent_hub.audit.chain import AuditRow, append_audits
 from agent_hub.crypto import attachment
 from agent_hub.crypto.encoding import b64u_encode, format_time
 from agent_hub.device.access import DeviceView
@@ -88,10 +90,13 @@ def put_chunk(
     stored = connection.execute(
         "SELECT ct FROM hub.attachment_chunk WHERE object_id = %s AND chunk_index = %s", (object_id, index)
     ).fetchone()
+    upload = pieces.Upload(
+        route=pieces.ATTACHMENT, object_id=object_id, actor_kind="user", actor_id=user, org_id=org_id, wg_id=wg_id
+    )
     if stored is not None:
         if bytes(stored[0]) != ct:
             raise HubError("id_conflict")
-        recorder.unchanged()
+        pieces.record(connection, upload, index, now)
         return True
     if row[2] != "uploading":
         raise HubError("id_conflict")
@@ -114,6 +119,7 @@ def put_chunk(
         "UPDATE hub.attachment_object SET chunks = chunks + 1, size = size + %s, updated_at = %s WHERE id = %s",
         (len(ct), now, object_id),
     )
+    pieces.record(connection, upload, index, now)
     return False
 
 
@@ -150,21 +156,19 @@ def commit(
         " WHERE id = %s",
         (values["digest"], now, now, object_id),
     )
-    append_audit(
-        connection,
-        AuditRow(
-            at=now,
-            actor_kind="user",
-            actor_id=user,
-            action=STORED,
-            result="ok",
-            org_id=row[0],
-            wg_id=wg_id,
-            target_kind="attachment",
-            target_id=str(object_id),
-            detail={"chunks": int(row[4]), "size": int(row[5])},
-        ),
+    stored = AuditRow(
+        at=now,
+        actor_kind="user",
+        actor_id=user,
+        action=STORED,
+        result="ok",
+        org_id=row[0],
+        wg_id=wg_id,
+        target_kind="attachment",
+        target_id=str(object_id),
+        detail={"chunks": int(row[4]), "size": int(row[5])},
     )
+    append_audits(connection, [*pieces.due_at_commit(connection, object_id, now), stored])
     return {"completed_at": format_time(now), "replayed": False}
 
 

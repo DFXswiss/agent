@@ -90,7 +90,8 @@ places and their reasons are listed there.
     How many rows wait and since when, `GET /v1/orgs/{org}/audit/verify` answers in `reads_waiting`.
 - Topic: Write audit
   - Rule: Every `POST`/`PUT`/`PATCH`/`DELETE` that reached its route leaves a committed audit row: the route's own, else `request.write` (generic routes, unchanged repeats); a refusal without an own refusal row gets `request.refused` in a transaction of its own, after the rollback; refusals before a principal is known and `429` are not audited per request (ADR-063 §1).
-    The write of one piece of an object (`.../chunks/{index}`) names the object, so an upload leaves one `request.write` and one count per window, not one row per piece (ADR-063 §1, amendment of 2026-12-25).
+    The accepted pieces of an object (`.../chunks/{index}`) are one `request.write` per window that names the object, how many pieces, which positions and which came again; the commit writes it, else a sweep after 300 s, and until then the positions are committed in `audit_piece_window`.
+    A refused piece is a row of its own with the object and its position (`piece`; ADR-063 §1, amendment of 2026-12-25).
 - Topic: Rate limits
   - Rule: Anonymous endpoints: 30/min per source (an IPv4 address or an IPv6 /64 network; also the key of the failed-signature limit and of the recovery limit); recovery as in `04-crypto.md` §5.5;
     password login, passphrase unlock and a proof ceremony with `ke1` (ADR-563 §3.6) like the recovery: 5 per hour per source and 20 per day per handle or credential, every `begin` counting and a successful `finish` returning its count (an OPAQUE registration `begin` evaluates a fresh record's OPRF key, never an existing one's, and is no guessing oracle, `04-crypto.md` §4.17);
@@ -1051,7 +1052,7 @@ The platform never writes an allowed-signers list: a retired key's line is remov
   - Request → Response: `{ct}` (one sealed chunk of a file attached to a prompt, 29 B – 1 MiB + 28 B, `04-crypto.md` §4.14; index 0–31; the body may use the 4 MiB batch limit) → `{replayed}` (ADR-109 §3): the first chunk creates the object (`uploading`) for the workgroup and the caller, another workgroup or user under the same ID is `409 id_conflict`;
     identical bytes again `replayed: true`, other bytes at a stored index or a new chunk after the commit `409 id_conflict`.
     Quota (`413 quota_exceeded`, `detail.quota {scope:"org",limit,used}`): `AGENT_HUB_ATTACHMENT_ORG_BYTES` for every attachment of the organisation (serialised per organisation); the index bound and the chunk size keep one object within the sealed size of a 32 MiB file.
-    Audit: the generic `request.write` (ADR-063 §1)
+    Audit: one `request.write` that names every accepted position of the upload, a `request.refused` with its position per refused chunk (ADR-063 §1, amendment of 2026-12-25)
 - Endpoint: `POST /v1/workgroups/{wg}/attachments/{object}/commit` **(new, ATT-01)**
   - Right: task:write
   - Request → Response: `{chunks,size,digest}` → `{completed_at,replayed}`: the caller's upload of the workgroup (`404 not_found` for another workgroup or none, `403 forbidden` for another uploader) becomes `complete` when `chunks` is the number of stored chunks with the indexes `0..chunks-1`,
@@ -5578,7 +5579,8 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     a log stored before is read with `GET /v1/tasks/{task}/logs/{object}`); the body may use the 4 MiB batch limit) → `{replayed}`.
     A context's session must be a main session (`400 request_invalid` at `/session_id`) that runs or ran on the calling device in a workgroup it is assigned to (`403 forbidden`); the first chunk creates the object (`uploading`) for that session and device, another session or device under the same ID is `409 id_conflict`;
     identical bytes again `replayed: true`, other bytes at a stored index or a new chunk after the commit `409 id_conflict`.
-    Quotas (`413 quota_exceeded`, `detail.quota {scope:"object"|"org",limit,used}`): `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` per checkpoint, `AGENT_HUB_CONTEXT_ORG_BYTES` for every object of the organisation (serialised per organisation); each refusal is audited as `session.context_refused`
+    Quotas (`413 quota_exceeded`, `detail.quota {scope:"object"|"org",limit,used}`): `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` per checkpoint, `AGENT_HUB_CONTEXT_ORG_BYTES` for every object of the organisation (serialised per organisation); each refusal is audited as `session.context_refused` with the chunk's position (`piece`).
+    Every other refusal is audited as `request.refused` with that position, and the accepted chunks as one `request.write` that names their positions (ADR-063 §1, amendment of 2026-12-25)
 - Endpoint: `POST /v1/device/contexts/{object}/commit`
   - Right: device:session
   - Request → Response: `{manifest,sig}` → `{completed_at,replayed}`: only the author device of an assigned workgroup (`403`); the manifest (`04-crypto.md` §4.11) names exactly the object's IDs and an epoch of the workgroup (`400 request_invalid` at the field), its signature verifies with the device key (`401 signature_invalid`),
@@ -5591,7 +5593,8 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     a chunk of such an upload begun before is `409 id_conflict` and its commit `400 request_invalid` at `/kind`; ADR-080 and ADR-631, addenda of 2026-12-12; a log stored before is read with `GET /v1/tasks/{task}/logs/{object}`); the body may use the 4 MiB batch limit) → `{replayed}`.
     A context's session must be a main session (`400 request_invalid` at `/session_id`) that runs or ran on the calling device in a workgroup it is assigned to (`403 forbidden`); the first chunk creates the object (`uploading`) for that session and device, another session or device under the same ID is `409 id_conflict`;
     identical bytes again `replayed: true`, other bytes at a stored index or a new chunk after the commit `409 id_conflict`.
-    Quotas (`413 quota_exceeded`, `detail.quota {scope:"object"|"org",limit,used}`): `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` per checkpoint, `AGENT_HUB_CONTEXT_ORG_BYTES` for every object of the organisation (serialised per organisation); each refusal is audited as `session.context_refused`
+    Quotas (`413 quota_exceeded`, `detail.quota {scope:"object"|"org",limit,used}`): `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` per checkpoint, `AGENT_HUB_CONTEXT_ORG_BYTES` for every object of the organisation (serialised per organisation); each refusal is audited as `session.context_refused` with the chunk's position (`piece`).
+    Every other refusal is audited as `request.refused` with that position, and the accepted chunks as one `request.write` that names their positions (ADR-063 §1, amendment of 2026-12-25)
 - Endpoint: `POST /v1/device/contexts/{object}/commit`
   - Right: device:session
   - Request → Response: `{manifest,sig}` → `{completed_at,replayed}`: only the author device of an assigned workgroup (`403`); the manifest (`04-crypto.md` §4.11) names exactly the object's IDs and an epoch of the workgroup (`400 request_invalid` at the field), its signature verifies with the device key (`401 signature_invalid`),

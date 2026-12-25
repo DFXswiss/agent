@@ -119,6 +119,7 @@ OTHER_BRACES = {
     "20261224191918_event_kind_order": "`GET /v1/scopes/{scope_id}/events`",
     # the check of the waiting audit rows widened again for the routes of a sealed piece (ADR-1191, #2770)
     "20261225094600_audit_wait_pieces": "'/v1/device/contexts/{object}/chunks/{index}'",
+    "20261225101500_audit_piece_window": "`PUT /v1/device/contexts/{object}/chunks/{index}`",
 }
 """Later migrations with a brace the old way read as a placeholder as well, and the text `compose` keeps."""
 REFUSED_THE_OLD_WAY = (*QUANTIFIED, *OTHER_BRACES)

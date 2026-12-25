@@ -3,7 +3,8 @@
 * `named_ids`: the organization, workgroup, task and session a request names - path parameters of those names, else
   single query parameters; UUIDv7 text only.
 * `target`: the last path parameter as `(target_kind, target_id)`.
-* `write_target`: the same for the write log, where a piece of an object names the object and not its position.
+* `write_target`: the same for the write log, where a write of one piece of an object names the object; its position is
+  `piece`.
 * `place`: a **successful** row (`ok`: the actor holds the right, so the resource is one of an organization it may read
   or write) gets its missing organization, workgroup, task and session from the hub's row of the most specific ID it
   names (session, else task, else workgroup, else the operation or the event scope of the target: a workgroup or an
@@ -62,9 +63,16 @@ def target(path_params: Mapping[str, Any], id_kind: str) -> tuple[str | None, st
 
 def write_target(path_params: Mapping[str, Any]) -> tuple[str | None, str | None]:
     """The target of the write log's row: as `target`, but a write of one piece (`{object}/chunks/{index}`) names the
-    object, never the piece's position in it (ADR-063 section 1, amendment of 2026-12-25)."""
+    object; the row's detail names the piece's position in it (`piece`; ADR-063 section 1, amendment of 2026-12-25)."""
     named = {name: value for name, value in path_params.items() if name != PIECE}
     return target(named, "id")
+
+
+def piece(path_params: Mapping[str, Any]) -> str | None:
+    """The position a write of one piece names, as the request sent it (also one that is no position, which the route
+    refuses); None for every other write, and for a text no audit row can hold."""
+    text = str(path_params.get(PIECE, ""))
+    return text if _TARGET_ID_RE.fullmatch(text) else None
 
 
 _PLACEMENT = {
