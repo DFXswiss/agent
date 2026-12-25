@@ -22,7 +22,8 @@ JSON literals, `timestamptz` as `YYYY-MM-DDTHH:MM:SS.ffffffZ` (microseconds: the
 (`-?[0-9]+(.[0-9]+)?`, never an exponent, so no digit is lost), `text[]` as a JSON array of strings, `uuid[]` as a JSON
 array of `uuid` strings (read back as `uuid[]`; a file written before kept such a column only when it was empty, `[]`),
 `int8[]` and `int4[]` as JSON arrays of integers (an `int4[]` read back only within the signed 32-bit range),
-`timestamptz[]` as a JSON array of `timestamptz` strings in the form above.
+`timestamptz[]` as a JSON array of `timestamptz` strings in the form above, `float8[]` as a JSON array of numbers, null
+where an element is null.
 An array column is known by its element type (`Column.data_type` `<element>[]`, from the catalog's `udt_name`). A column
 of any other type stops the export (`ValueUnwritable`), so a new type needs a new rule here.
 """
@@ -1136,6 +1137,12 @@ def _is_moments(value: object) -> bool:
     return isinstance(value, list) and all(isinstance(item, datetime) for item in value)
 
 
+def _is_figures(value: object) -> bool:
+    return isinstance(value, list) and all(
+        item is None or (isinstance(item, float) and math.isfinite(item)) for item in value
+    )
+
+
 Encoder = tuple[Callable[[object], bool], Callable[[Any], object]]
 _ENCODERS: Mapping[str, Encoder] = {
     "uuid": (lambda value: isinstance(value, UUID), str),
@@ -1171,6 +1178,8 @@ _ENCODERS: Mapping[str, Encoder] = {
     "int4[]": (_is_ints, _same),
     # the moments the devices of a central image build refused it, next to their IDs (20261223114500_vm_images)
     "timestamptz[]": (_is_moments, lambda value: [format_timestamp(item) for item in value]),
+    # the figures of a newest sample per stretch, null where it gives none (20261224221700_subscription_newest)
+    "float8[]": (_is_figures, _same),
 }
 
 
@@ -1278,6 +1287,12 @@ def _timestamps(value: object) -> list[datetime]:
     return [_timestamp(item) for item in value]
 
 
+def _figures(value: object) -> list[float | None]:
+    if not isinstance(value, list):
+        raise _Invalid()
+    return [None if item is None else _real(item) for item in value]
+
+
 _DECODERS: Mapping[str, Callable[[object], object]] = {
     "uuid": _uuid,
     "text": _text,
@@ -1298,6 +1313,7 @@ _DECODERS: Mapping[str, Callable[[object], object]] = {
     "int8[]": _integers,
     "int4[]": _int4s,
     "timestamptz[]": _timestamps,
+    "float8[]": _figures,
 }
 
 
