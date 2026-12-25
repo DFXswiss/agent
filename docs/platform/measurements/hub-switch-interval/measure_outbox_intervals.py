@@ -2,14 +2,18 @@
 """Every push of `POST /v1/device/outbox` at the interpreter's default switch interval and at the hub's
 (`agent_hub.cli.SWITCH_INTERVAL_S`), in one process on one seeded database.
 
-It uses the measurement of `docs/platform/measurements/outbox-push/` (seed, cases, split of a push) without a change.
-To run, copy that directory's three scripts under their own names and this one as `test_measure_outbox_intervals.py`
+It uses the measurement of `docs/platform/measurements/outbox-push/` without a change: its seed, its two cases (8 and
+24 items, with the copy of the larger push) and its three loads - an idle interpreter, bursts as measured in production
+at night, and the permanently busy interpreter as the hard limit. The bursts are the load that speaks for production.
+To run, copy that directory's four scripts under their own names and this one as `test_measure_outbox_intervals.py`
 into `tests/platform/hub/outbox/`, and run this one alone with `-m timing -n 0 -s`, PostgreSQL started as
 `outbox-push.md` says.
 
-The order is default, hub's, hub's, default: what grows warmer or fuller with time adds to both intervals alike. Each
-turn begins with a checkpoint and unreported warm-up pushes at its own interval, whose count and slowest one are named.
-All four turns are reported, every push of them, slowest first; nothing is averaged and no turn is left out.
+The order is default, hub's, hub's, default: what grows warmer or fuller with time adds to both intervals alike. That is
+what this script adds to `BENCH_SWITCH_MS` of `measure_outbox_push.py`, with a checkpoint and warm-up pushes at the
+turn's own interval before each turn, and the CPU time the permanently busy thread got: it is timed by the clock, so it
+may compute less where it yields sooner. The number of the warm-up pushes and their slowest one are named; of the four
+turns every push is reported, nothing is averaged and no turn is left out.
 The test sets the interval itself, because its hub is not started by `agent_hub.cli.serve`; it holds for the whole
 process, so for the client's threads as well.
 """
@@ -34,7 +38,7 @@ from agent_hub.http import timing
 from tests.platform.hub.conftest import HubDatabase, real_decisions
 from tests.platform.hub.outbox import measure_outbox_push as one
 from tests.platform.hub.outbox import outbox_push_seed as volume
-from tests.platform.hub.outbox.measure_outbox_push import Push, Watch, busy, hub_pool, watch
+from tests.platform.hub.outbox.measure_outbox_push import Watch, busy, hub_pool, watch
 from tests.platform.hub.outbox.support import Outbox
 from tests.platform.hub.outbox.test_early_items import Device
 from tests.platform.hub.quiet import quiet
@@ -47,44 +51,28 @@ DEFAULT_S = 0.005
 TURNS = (DEFAULT_S, cli.SWITCH_INTERVAL_S, cli.SWITCH_INTERVAL_S, DEFAULT_S)
 WARM = 3
 """Warm-up rounds of each case before a turn."""
-DETAILS = int(os.environ.get("BENCH_DETAILS", "1"))
-"""The slowest originals of a case beside the busy interpreter that are listed statement by statement, per turn."""
 OUT = os.environ.get("BENCH_OUT", "/tmp/outbox-intervals.txt")
-BANDS = (1.0, 4.0, 8.0, 11.0)
-"""Bounds (ms) of the counts of statements and gaps; the busy thread holds the interpreter for 8.5 ms at a time."""
 
 
-def bands(values: list[float]) -> str:
-    """How many values lie below each bound of `BANDS`, and above the last."""
-    counts = [0] * (len(BANDS) + 1)
-    for value in values:
-        counts[sum(value >= bound for bound in BANDS)] += 1
-    return " ".join(str(count) for count in counts)
+class Counted:
+    """The switch of the permanently busy thread, which notes the share of the time that thread computed while on."""
 
+    def __init__(self, switch: Callable[[bool], None]) -> None:
+        self.shares: list[str] = []
+        self._switch, self._since = switch, (0.0, 0.0)
+        [thread] = [each for each in threading.enumerate() if each.name == "outbox-busy-interpreter"]
+        assert thread.ident is not None
+        self._clock = time.pthread_getcpuclockid(thread.ident)
+        self._on = False
 
-def busy_clock() -> int:
-    """The clock of the CPU time the busy thread used."""
-    [thread] = [each for each in threading.enumerate() if each.name == "outbox-busy-interpreter"]
-    assert thread.ident is not None
-    return time.pthread_getcpuclockid(thread.ident)
-
-
-def reported(title: str, some: list[Push], server: dict[str, float], details: int) -> tuple[list[str], list[str]]:
-    """The lines of one kind of push in one case: all pushes, then the slowest `details` with their statements."""
-    limit = timing.BUDGET_SECONDS * 1000
-    over = sum(push.ms > limit for push in some)
-    slow = sum(step.ms > limit for push in some for step in push.steps)
-    lines = [
-        f"== {title}: {len(some)} pushes, {over} over 100 ms, {slow} statements over 100 ms",
-        f"statements by ms: {bands([step.ms for push in some for step in push.steps])};"
-        f" gaps by ms: {bands([gap for push in some for gap in push.gaps()])}",
-        *(one.row(push) for push in some),
-    ]
-    found: list[str] = []
-    for number, push in enumerate(some[:details], 1):
-        found.append(f"== slowest {number}: {title}, {push.ms:.1f} ms")
-        found += one.detail(push, some, server)
-    return lines, found
+    def __call__(self, value: bool) -> None:
+        if self._on and not value:
+            wall, used = time.perf_counter() - self._since[0], time.clock_gettime(self._clock) - self._since[1]
+            self.shares.append(f"{100 * used / wall:.0f} % of {wall:.1f} s")
+        elif value:
+            self._since = time.perf_counter(), time.clock_gettime(self._clock)
+        self._on = value
+        self._switch(value)
 
 
 def test_every_push_at_both_intervals(
@@ -121,49 +109,37 @@ def test_every_push_at_both_intervals(
         f"seeded in {time.monotonic() - begun:.0f} s; PostgreSQL's own times: {server.on}",
         "push: ms total/statements/outside, pool wait, thread wait, collector, largest statement, statements",
         "statement: gap before, ms, largest ms of the shape in the case, largest ms in PostgreSQL itself, text",
-        f"by ms: how many lie below {', '.join(f'{bound:g}' for bound in BANDS)} ms, and above",
     ]
     details: list[str] = []
-    clock, kept = busy_clock(), sys.getswitchinterval()
+    wrong: list[str] = []
+    counted, kept = Counted(busy), sys.getswitchinterval()
     try:
-        with real_decisions(outbox.hub.app.state.hub):
-            for turn, interval in enumerate(TURNS, 1):
-                sys.setswitchinterval(interval)
-                with migrated_db.admin() as admin:
-                    admin.execute("CHECKPOINT")
+        for turn, interval in enumerate(TURNS, 1):
+            sys.setswitchinterval(interval)
+            with migrated_db.admin() as admin:
+                admin.execute("CHECKPOINT")
+            with real_decisions(outbox.hub.app.state.hub):
                 for _ in range(WARM):
                     for _name, case in one.CASES:
                         case(outbox, devices, watch)
-                warm = watch.take()
-                head = f"turn {turn}, {interval * 1000:g} ms"
-                lines.append(f"== {head}: warm-up {len(warm)} pushes, slowest {warm[0].ms:.1f} ms")
-                for name, case in one.CASES:
-                    for loaded in (False, True):
-                        server.reset()
-                        wall, used = time.perf_counter(), time.clock_gettime(clock)
-                        busy(loaded)
-                        try:
-                            for _ in range(one.ROUNDS):
-                                case(outbox, devices, watch)
-                        finally:
-                            busy(False)
-                        wall, used = time.perf_counter() - wall, time.clock_gettime(clock) - used
-                        assert abs(sys.getswitchinterval() - interval) < 1e-6
-                        pushes, own = watch.take(), server.largest(migrated_db.name)
-                        title = f"{head}, {name}, {'busy' if loaded else 'idle'}"
-                        lines.append(f"{title}: {wall:.1f} s, the busy thread computed {100 * used / wall:.0f} % of it")
-                        for kind, some in (
-                            ("original", [push for push in pushes if not push.copy]),
-                            ("copy", [push for push in pushes if push.copy]),
-                        ):
-                            if some:
-                                listed = DETAILS if loaded and kind == "original" else 0
-                                rows, slowest = reported(f"{title}, {kind}", some, own, listed)
-                                lines += rows
-                                details += slowest
-                with open(OUT, "w", encoding="utf-8") as sink:  # after each turn, so a stopped run keeps the others
-                    sink.write("\n".join([*lines, *details]) + "\n")
+            warm = watch.take()
+            title = f"==== turn {turn}, switch interval {interval * 1000:g} ms"
+            rows, slowest, unlike = one.measured(outbox, devices, watch, counted, server, migrated_db.name)
+            assert abs(sys.getswitchinterval() - interval) < 1e-6
+            shares, counted.shares = counted.shares, []
+            lines += [
+                title,
+                f"warm-up: {len(warm)} pushes, slowest {warm[0].ms:.1f} ms",
+                f"the permanently busy thread computed {', '.join(shares)} (8 items, 24 items)",
+                *rows,
+            ]
+            details += [title, *slowest]
+            wrong += [f"turn {turn}: {text}" for text in unlike]
+            report = "\n".join([*lines, *(f"WRONG LOAD: {text}" for text in wrong), *details]) + "\n"
+            with open(OUT, "w", encoding="utf-8") as sink:  # after each turn, so a stopped run keeps the others
+                sink.write(report)
     finally:
         sys.setswitchinterval(kept)
-    print("\n" + "\n".join([*lines, *details]), flush=True)
+    print("\n" + report, flush=True)
     assert timing.TIMINGS.failures == 0
+    assert wrong == [], "the bursts are not the load production showed"
