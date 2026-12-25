@@ -4,8 +4,8 @@
 This list names the code that can be that thread.
 
 **It is derived from the code at 6720036b and from figures the repository already holds.**
-**Which thread holds the interpreter in production is not measured.**
-The one measurement that would name it is [at the end](#the-measurement-in-production-that-names-the-holder).
+How busy the threads are in production at night is measured; **which function runs in a burst is not**.
+What would decide it is [at the end](#what-would-name-the-holder).
 
 ## How to read it
 
@@ -20,11 +20,50 @@ The one measurement that would name it is [at the end](#the-measurement-in-produ
 - Figures marked **measured** stand in the repository, with their source; most include the time of the statements, so the Python part is smaller.
 - Figures marked **estimate** are worked out from a measured one, and **guess** means read from the code without any figure.
 
-## The strongest candidates
+## What production shows at night
 
+[The figures](../outbox-push.md#the-interpreter-in-production-at-night) were read from `/proc` on 2026-12-25 at 03:36 CET:
+
+- No thread is busy permanently.
+- In 15 % of the windows of about 50 ms the threads together used more than 80 % of one core.
+- One pool thread returns with 30 to 44 ms about every 1.4 s; the event loop never appeared among the long stretches.
+- Not shown: the load by day, and which function runs in a burst.
+
+## The thread that returns about every 1.4 s
+
+**No job, loop or timer of the hub has an interval of 1.4 s.**
+A job waits its interval after each pass (`src/agent_hub/jobs/runner.py`, `_loop`), so it returns after the interval plus the length of the pass.
+A job of 1 s whose pass lasts about 0.4 s therefore returns about every 1.4 s.
+Work that many devices ask for can give the same beat.
+
+The candidates, the likeliest first; the order is a judgement from the code, and none of them is proven.
+Paths are below `src/agent_hub/`:
+
+| Candidate | Interval | What it computes | Does the beat fit | Do 30 to 44 ms fit | How sure |
+|---|---|---|---|---|---|
+| `pulls.read` (`pulls/reader.py`, `_pass`; facts in `automerge/hubfacts.py`, `build`) | 1 s | Parses GitHub's answers, compares pages of up to 100 pull requests with the kept rows, builds the merge facts of due pull requests | Yes, if a pass lasts about 0.4 s; facts are built again after 300 or 480 s, so with some hundred open pull requests nearly every pass has work | Plausible: large JSON and comparisons in one go; not measured | Medium, the first to check |
+| Budget reports: `github_budgets.fold` (`github_budgets/jobs.py`, `github_budgets/store.py`) and its request `POST /v1/device/github-budgets` | 1 s; each reporting device every 10 s | Parses and merges the budgets, labels and session counts of each report | Yes, with about 7 reporting devices; their number in production is not known | Only near the largest report: there a whole fold took 39 to 88 ms at most and a request 33 to 49 ms, both with their statements ([V65](../../hub-call-inventory/V65.md), [M70](../../hub-call-inventory/M70.md)); a usual report is much smaller | Low to medium |
+| `workflows.moves` (`workflows/moves.py`, `reconcile`) | 1 s | Checks the next 20 topics in every pass, one statement per status, also when nothing changed | Yes, with many statuses: about 17 ms a topic with 302 of them ([M-PR2190](../../hub-call-inventory/M-PR2190.md)), so about 0.34 s a pass | Hardly: in a trial about 44 % of its time was computing (12.7 to 13.9 ms of 28.7 to 31.7 ms for 720 statements), and it takes turns with PostgreSQL | Low to medium |
+| `ghmirror.project` (`ghmirror/projector.py`), `webhooks.relay` (`webhooks/relay.py`) | 1 s | Parse each stored GitHub delivery | Only while deliveries keep coming | Only for several or large deliveries at once | Low |
+| `GET /v1/device/state` | 30 s per device | The state of a device | Yes, with about 21 devices | No: 10 to 21 ms outside statements ([V1](../../hub-call-inventory/V1.md)) | Low |
+| `tasks.counts` (`tasks/kept.py`) | 1 s | Counts marked tasks | Only while a pass lasts about 0.4 s | No: almost all of it is in PostgreSQL | Low |
+
+Ruled out from the code:
+
+- `pulls.sync_overview` and `workitems.follow` (1 s) send one or two cheap statements when idle.
+- `ciplace.place` (2 s) and all slower jobs return too seldom on their own; `audit.verify` returns every 10 s or more.
+- The bus listener (0.25 s), the load watch (0.5 s) and the flush of the read log (5 s) have another beat.
+- The workers for signals (`scheduler`, `push`, `notifications` and the others) have no beat of their own; their work follows requests.
+
+A stretch was reported when one thread took over 60 % of a window, which is about 30 ms.
+So the lower end of 30 to 44 ms comes partly from the way of measuring, and shorter work would not have been seen.
+
+## The strongest candidates for a long hold
+
+These can hold the interpreter longer than the bursts seen at night, for example by day.
 In the order in which I would look for them, a judgement from the code:
 
-1. `audit.verify`: recomputes the hash chain row by row, for seconds at a time.
+1. `audit.verify`: recomputes the hash chain row by row, for seconds at a time; the whole chain once a day, not seen in the 32 s at night.
 2. The ranking of devices and the decision of the model access: in `scheduler.reschedule`, `ciplace.place`, the `models.access_*` jobs and in requests.
 3. `monitoring.metrics_frames`: by its design up to a quarter of a core.
 4. Large answers: the state of a device, the fleet, the monitoring overview, the subscriptions' summary.
@@ -47,7 +86,7 @@ Each runs in a thread of the serving process (`agent-hub-job`), none in the even
 | `ghmirror.project` | 1 s | Parses each stored GitHub delivery and builds its facts and digests, up to 500 a pass without a pause | **Guess**: under 1 ms a delivery, up to some 100 ms after a burst |
 | `webhooks.relay` | 1 s | Reads, seals and hands on each new delivery | **Guess**: under 1 ms a delivery |
 | `ghmirror.compare` | 30 s | Compares up to 2,000 mirrored rows with the reader's | **Guess**: some 10 ms a pass |
-| `workflows.moves` | 1 s | Moves the tasks of a changed workflow, 200 a step, 10 ms between steps; nothing without a change | **Measured**: a step 69 to 77 ms in the median with its statements (`workflows/moves.py`) |
+| `workflows.moves` | 1 s | Moves the tasks of a changed workflow, 200 a step, 10 ms between steps; without a change it still checks 20 topics a pass | **Measured**: a step 69 to 77 ms in the median with its statements (`workflows/moves.py`) |
 | `subscriptions.warm_signatures` | 1 h and after the start | One signature check for each stored subscription record not checked yet, 200 a transaction, no pause | **Measured**: 1,000 checks about 40 ms ([V7](../../hub-call-inventory/V7.md)). **Estimate**: up to 330 ms at its limit of 8,192, only after a start |
 | `subscriptions.fill_steps` | 10 s | The steps of older samples, until they are all written | **Measured**: a step at most 9.15 ms with its statements |
 | `tasks.counts` | 1 s | Counts tasks, almost all of it in PostgreSQL | **Measured**: a backfill step up to 65.6 ms with its statements ([M-PR2196](../../hub-call-inventory/M-PR2196.md)). **Guess**: a few ms of it Python |
@@ -119,26 +158,34 @@ In the runs of this measurement its pauses inside one push added up to 25.6 ms a
 - **Two hub processes side by side** are provided for: frames go through PostgreSQL (`stream/bus.py`), and many jobs, among them `audit.verify`, `reports.project` and `ghmirror.project`, take a lock so that only one process runs them.
 - **PostgreSQL itself**: some computations already moved into a statement, for example those of the fleet.
 
-So a second process that runs jobs and serves no request looks possible; it is not built, and these points are open:
+A process for the jobs alone does not exist and is not planned now.
+It would be proposed only if #2708 and #2742 together miss 100 ms beside the bursts measured at night.
+What the code says about it:
 
-- Some jobs belong to the serving process and must stay: the `bind_context` jobs, `usage.bind_config`, `release.trust`, `github_budgets.hub_meter`, `health.*` and `subscriptions.warm_signatures`, which fill its memory or measure it.
-- Jobs that call signals inside the process, such as `billing.settle`, need a check of each signal first.
-- `audit.verify` would be the first to move: it computes the most, and it has a lock and a command of its own already.
-- Work inside requests does not move with the jobs.
+- Some jobs belong to the serving process: the `bind_context` jobs, `usage.bind_config`, `release.trust`, `github_budgets.hub_meter`, `health.*` and `subscriptions.warm_signatures` fill its memory or measure it.
+- Jobs such as `billing.settle` call signals inside the process.
+- Work inside requests would stay where it is.
 
-## The measurement in production that names the holder
+## What would name the holder
 
-A profile of the hub's process that samples only the thread that holds the interpreter lock, for 60 seconds, taken while pushes are slow:
+Nothing is installed on the production host, so no profiler runs there.
+The name of a thread in `/proc/<pid>/task/<tid>/comm` does not help: the hub runs on Python 3.12, which does not pass the names of its threads to the kernel, and the hub does not set them itself.
 
-```bash
-py-spy record --pid <pid of agent-hub> --gil --threads --nonblocking --rate 100 --duration 60 --format raw --output hub-gil.txt
-```
+These readings need nothing new:
 
-- Its output names threads, functions, files and lines; the thread's name tells a job, a device request and another request apart.
-- It must run without `--locals`, so no value of a variable leaves the process.
-- `--nonblocking` does not stop the hub.
-- py-spy is in the repository only for the guest and the runner ([runbook](../../runbooks/profiling.md)), not for the hub, so a person with access to the hub's host has to run it.
-- 60 seconds hold at least one pass of nearly every job that runs once a minute or more often.
-  They need not hold the daily walk of `audit.verify`, nor the jobs with longer intervals; if the first profile shows no clear holder, a second one during that walk is the next step.
+1. **The hub's own counters.**
+   `agent_hub_statements_total` and `agent_hub_statement_seconds_total` carry the owner of each statement, for a job `job <name>`.
+   The growth of a statement that a job sends once a pass gives its passes per second; a job that returns every 1.4 s shows about 0.71.
+   `agent_hub_request_duration_seconds_count` gives the same for `POST /v1/device/github-budgets` and `GET /v1/device/state`.
+   This shows who has the beat, not who computes.
+2. **`/proc` and `pg_stat_activity` together.**
+   While the windows are read as before, the last statement of each hub connection is read several times a second.
+   The statements just before and after a burst name the job.
+3. **The thread's number.**
+   Whether the bursts always come from the same thread or change among several tells a worker of one thread from a pool.
+4. **The hub's log.**
+   `pulls.facts built=` names each pass of `pulls.read` that built facts, with its seconds.
+
+The first reading alone can rule out most candidates; the first two together should name the job.
 
 The production log shows today only that something held the interpreter, not what: `hub.load` with the lag of the event loop, `hub.stall` with the stack of the event loop's thread, `hub.slow` with the waits of one request.

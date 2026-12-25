@@ -116,7 +116,7 @@ The savings are the measured times of what each step removes in the two slowest 
 
 - **The cause itself.**
   Fewer round trips mean fewer waits; what one wait costs beside a busy thread stays the same.
-  Which thread is busy in production is not known; [outbox-push/interpreter-holders.md](outbox-push/interpreter-holders.md) lists the candidates from the code and the one measurement in production that would name it.
+  Which function runs in production's bursts is not known; [outbox-push/interpreter-holders.md](outbox-push/interpreter-holders.md) lists the candidates from the code and what would name it.
   A shorter switch interval of the hub's interpreter (5 ms today, 0.2 ms in the guest and the runner, ADR-414) is the subject of #2708.
 - **Eight savepoint commands**, 1.5 ms in the slowest push of 8 items and 34.8 ms in that of 24.
   psycopg's own savepoint waits at its begin and at its end also inside a pipeline, so a pipeline around it saves nothing.
