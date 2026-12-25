@@ -10,7 +10,8 @@ notification kinds of work management (`<area>/notification_kinds.py:KINDS`). Th
 middleware stack is `SecurityHeaders` → `HubPipeline` → routes. Only `/v1/…` (API), `/assets/…` and the SPA routes
 exist; none of the legacy routes (`/api/…`, `/sync/…`, `/auth/…`, `/pair…`, `/health`).
 
-The lifespan opens the writer pool (unless one is given), verifies the stored platform log once
+The lifespan sets the hub's switch interval of the interpreter lock (`SWITCH_INTERVAL_S`, ADR-414), opens the writer
+pool (unless one is given), verifies the stored platform log once
 (`agent_hub.orgs.logs.warm_platform_state`), starts the read-log writer, the live service of the process
 (`agent_hub.stream.service`, `app.state.stream`: browser streams, device sockets, the LISTEN/NOTIFY bus) and the job
 runner, and on shutdown closes the live channels, stops the jobs, writes the remaining read-log rows and closes the
@@ -23,8 +24,9 @@ from __future__ import annotations
 import asyncio
 import gc
 import re
-from collections.abc import AsyncIterator, Callable, Iterable, Mapping, Sequence
-from contextlib import AbstractAsyncContextManager, asynccontextmanager
+import sys
+from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Mapping, Sequence
+from contextlib import AbstractAsyncContextManager, asynccontextmanager, contextmanager
 from typing import Any
 
 import psycopg
@@ -87,6 +89,11 @@ from agent_hub.workflows import conditions as transition_conditions
 Pool = ConnectionPool[psycopg.Connection[Any]]
 # How long the start waits for the first database connection before it fails (uvicorn then exits).
 POOL_OPEN_TIMEOUT_SECONDS = 30.0
+SWITCH_INTERVAL_S = 0.0002
+"""`sys.setswitchinterval` while the hub serves (CPython default 5 ms), as the runner's daemon and the guest's control
+process (ADR-414): a request's thread gives the interpreter lock up at every statement and every step between the event
+loop and its worker threads, and with busy threads beside it waited up to the whole interval for each return - 155 ms of
+lock waits for one fleet answer under parallel readers (ADR-1191, the timing test of `GET /v1/platform/fleet`)."""
 
 
 def discovered_routers() -> list[tuple[str, Any]]:
@@ -165,6 +172,17 @@ def freeze_start_heap() -> None:
     gc.freeze()
 
 
+@contextmanager
+def switching() -> Iterator[None]:
+    """The hub's switch interval (`SWITCH_INTERVAL_S`) while the app serves; the interval before it afterwards."""
+    interval = sys.getswitchinterval()
+    sys.setswitchinterval(SWITCH_INTERVAL_S)
+    try:
+        yield
+    finally:
+        sys.setswitchinterval(interval)
+
+
 def attributed_lifespan(
     serving: Callable[[FastAPI], AbstractAsyncContextManager[None]],
 ) -> Callable[[FastAPI], AbstractAsyncContextManager[None]]:
@@ -173,7 +191,7 @@ def attributed_lifespan(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        with timing.attributed("lifespan", "task"):
+        with timing.attributed("lifespan", "task"), switching():
             async with serving(app):
                 yield
 

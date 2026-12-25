@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import dataclasses
 import gc
+import sys
 import time
 from collections.abc import Iterator
 from typing import Any
@@ -18,7 +19,7 @@ from starlette.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
 from agent_core.signing import b64url_encode, format_time, request_text, sha256_hex
-from agent_hub.app import collect_routes, create_app
+from agent_hub.app import SWITCH_INTERVAL_S, collect_routes, create_app
 from agent_hub.config import HubConfig
 from agent_hub.db.pool import GENERAL_POOL_MAX, HubPool
 from agent_hub.device import decisions as device_decisions
@@ -272,6 +273,19 @@ def test_the_served_hub_freezes_what_its_start_built(
             assert any(item is created for item in gc.get_objects())
     finally:
         gc.unfreeze()
+
+
+def test_the_hub_switches_the_interpreter_lock_every_0_2_ms_while_it_serves(
+    hub_config: HubConfig, hub_pool: ConnectionPool[psycopg.Connection[Any]], clock: FixedClock
+) -> None:
+    """ADR-414, ADR-1191: while the hub serves, a thread that waits for the interpreter lock gets it after 0.2 ms
+    instead of CPython's 5 ms (`SWITCH_INTERVAL_S`, as the runner's daemon); after the stop the interval before it."""
+    before = sys.getswitchinterval()
+    app = create_app(hub_config, pool=hub_pool, clock=clock, jobs=[], run_jobs=False)
+    with TestClient(app, base_url=hub_config.public.origin) as client:
+        assert sys.getswitchinterval() == pytest.approx(SWITCH_INTERVAL_S)
+        assert client.get("/v1/health").status_code == 200
+    assert sys.getswitchinterval() == pytest.approx(before)
 
 
 def test_websocket_gate(sockets: HubHarness) -> None:
