@@ -224,7 +224,7 @@ def _shown(
     """The target of `found` as the task's owner may see it."""
     readable = {task.wg_id}
     if found.wg_id not in {None, task.wg_id} and rights.can(connection, owner, rights.WG_READ, wg_id=found.wg_id):
-        readable.add(cast(UUID, found.wg_id))
+        readable.add(found.wg_id)
     return found.target(request.repo.lower(), readable)
 
 
