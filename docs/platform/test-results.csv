@@ -97,9 +97,9 @@ hub/credentials: own login occupancy,2026-12-24T20:52:10Z,181.125,4,pass
 
 hub/credentials: program login,2026-12-24T14:22:44Z,231.924,4,fail
 
-hub/crypto and db,2026-12-25T01:02:17Z,122.795,4,fail
+hub/crypto and db,2026-12-25T01:36:54Z,113.730,4,pass
 
-hub/dates and events,2026-12-25T01:07:06Z,231.109,4,fail
+hub/dates and events,2026-12-25T01:38:12Z,212.623,4,pass
 
 hub/deploy and release,2026-12-24T23:27:15Z,396.676,4,pass
 
