@@ -12,7 +12,8 @@
   /v1/platform/invites/{id}/revoke` (browser, `platform:inviter`): platform invitations (`agent_hub.platform.invites`);
 - `GET /v1/platform/fleet` (browser, `platform:admin`): every device and VM of the platform with operational data
   only (`agent_hub.platform.fleet`), and the hub's own starts (`hub_starts`, `agent_hub.health.restarts`); the answer
-  is built outside the request and kept until the next committed change (`fleet_for`), the right checked per request;
+  is built outside the request and shared by the readers that come together (`fleet_for`), the right checked per
+  request;
 - `PUT /v1/platform/devices/{device}/pause` (browser, `platform:operator`): close a device for new sessions or open it
   again (`agent_hub.platform.pause`); after an opening that changed the device the signal `device.pause`, which
   re-runs the scheduler for its workgroups' waiting sessions (`agent_hub.scheduler.signals`);
@@ -32,6 +33,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import time
 import weakref
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -54,7 +56,7 @@ from agent_hub.errors import HubError
 from agent_hub.events import paging
 from agent_hub.features import DEVICE_RETIREMENT
 from agent_hub.health import restarts
-from agent_hub.http import timing
+from agent_hub.http import timing, writes
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.invites import lookup as invite_lookup
@@ -302,38 +304,37 @@ async def revoke_invite(id: str, body: EmptyRequest, context: Context, principal
 
 FleetAnswer = tuple[bytes, list[dict[str, Any]]]
 """The shared answer of the fleet, encoded, and the org's own part of its CI checks (`fleet.ci_pulls_for`)."""
-WAL_POSITION_SQL = "SELECT pg_current_wal_insert_lsn() - '0/0'::pg_lsn"
-"""The database's position in its write-ahead log, as a number: every committed change of a logged table (every table
-the fleet reads) was written before it, so an answer read from this position on holds every change committed before a
-reader read the same position, and any commit since moves it."""
 FLEET_KEPT_SECONDS = 1.0
-"""How long by the hub's clock a kept answer serves a reader whose position it holds: the answer's times (online,
-stale, the hub's starts) were computed at its start."""
+"""How long, by the hub's clock and by the process's, the last finished answer is shared with readers that come
+together (`_fleet_shares`): the answer's times (online, stale, the hub's starts) were computed at its start."""
 
 
 @dataclass(frozen=True)
 class KeptFleet:
-    """A fleet answer built outside the request (`_fleet_build`): the position whose changes it holds
-    (`build_position`, read before its first statement), the hub's time it was computed for, the hub's starts it shows
-    (from the memory of the process, no table), the answer, the number of its build (`_FleetState.started`) and the
-    hub's cap of the ordinary work VMs it was built with (from the hub's switches, no table)."""
+    """A fleet answer built outside the request (`_fleet_build`): the hub's time it was computed for, the hub's starts
+    it shows (from the memory of the process, no table), the answer, the number of its build (`_FleetState.started`),
+    the hub's cap of the ordinary work VMs it was built with (from the hub's switches, no table) and the process's
+    monotonic time its build began (`agent_hub.http.writes`)."""
 
-    position: int
     at: datetime
     starts: Any
     answer: FleetAnswer
     number: int = 0
     cap: int | None = None
+    began: float = 0.0
 
 
 @dataclass
 class _FleetState:
-    """The fleet answers of one pool and event loop: the newest one built, the build that runs now and how many builds
-    were started (the number of the newest)."""
+    """The fleet answers of one pool and event loop: the newest one built, the newest build that runs now and the
+    monotonic time it began, how many builds were started (the number of the newest) and how many readers wait for an
+    answer now."""
 
     kept: KeptFleet | None = None
     running: asyncio.Task[KeptFleet] | None = None
     started: int = 0
+    running_began: float = 0.0
+    readers: int = 0
 
 
 _FLEET: weakref.WeakKeyDictionary[Any, dict[asyncio.AbstractEventLoop, _FleetState]] = weakref.WeakKeyDictionary()
@@ -345,36 +346,15 @@ def _fleet_state(context: HubContext, loop: asyncio.AbstractEventLoop) -> _Fleet
     return _FLEET.setdefault(context.pool, {}).setdefault(loop, _FleetState())
 
 
-BUILD_POSITION_SQL = (
-    "SELECT pg_current_wal_insert_lsn() - '0/0'::pg_lsn, EXISTS (SELECT 1 FROM pg_snapshot_xip(pg_current_snapshot()))"
-)
-"""The log position a build starts from, and whether a writing transaction was still running when it was read: such a
-transaction may have written its commit before the position and still be invisible to the build's reads."""
-
-
-def wal_position(connection: Any) -> int:
-    """The database's write-ahead log position now (`WAL_POSITION_SQL`)."""
-    row = connection.execute(WAL_POSITION_SQL).fetchone()
-    return int(row[0])
-
-
-def build_position(connection: Any) -> int:
-    """The position a build's answer holds every change before (`BUILD_POSITION_SQL`): the log position, or one below
-    it while a writing transaction was running, so a reader that read exactly that position (perhaps right after the
-    commit of that transaction) does not take an answer that may miss it."""
-    position, running = connection.execute(BUILD_POSITION_SQL).fetchone()
-    return int(position) - 1 if running else int(position)
-
-
 async def _fleet_build(context: HubContext, state: _FleetState, number: int) -> KeptFleet:
-    """Build `number` of the fleet's answer outside any request (its statements count under `task fleet_answer`): first
-    the position (`build_position`), then the answer (`_fleet_answer`), which therefore holds every change committed
-    before that position; the newest answer built is kept for the readers that come next."""
+    """Build `number` of the fleet's answer outside any request (its statements count under `task fleet_answer`,
+    `_fleet_answer`): every statement sees what was committed when it starts, so the answer holds every change committed
+    before the build began; the newest answer built is kept for the readers that come next."""
+    began = time.monotonic()
     now = context.clock()
     starts = restarts.STATE.served(now)
     cap = _fleet_cap(context)
-    position = await in_transaction(context, build_position)
-    built = KeptFleet(position, now, starts, await _fleet_answer(context, now, cap), number, cap)
+    built = KeptFleet(now, starts, await _fleet_answer(context, now, cap), number, cap, began)
     if state.kept is None or state.kept.number < built.number:
         state.kept = built
     return built
@@ -394,49 +374,79 @@ def _fleet_cap(context: HubContext) -> int | None:
     return work_cap.work_max_cpus(context.config.features)
 
 
-def _fleet_serves(kept: KeptFleet | None, position: int, now: datetime, cap: int | None = None) -> bool:
-    """A kept answer serves a reader that read `position` when it was read from that position or later (nothing was
-    committed between), is at most `FLEET_KEPT_SECONDS` old by the hub's clock, shows the hub's starts of now and was
-    built with the hub's cap of now (`cap`, `_fleet_cap`)."""
+def _fleet_current(kept: KeptFleet | None, now: datetime, cap: int | None = None) -> bool:
+    """A kept answer is current when it is at most `FLEET_KEPT_SECONDS` old by the hub's clock and by the process's,
+    shows the hub's starts of now and was built with the hub's cap of now (`cap`, `_fleet_cap`)."""
     return (
         kept is not None
-        and kept.position >= position
         and abs((now - kept.at).total_seconds()) <= FLEET_KEPT_SECONDS
+        and time.monotonic() - kept.began <= FLEET_KEPT_SECONDS
         and kept.starts == restarts.STATE.served(now)
         and kept.cap == cap
     )
 
 
-async def fleet_for(context: HubContext, position: int) -> FleetAnswer:
-    """The fleet's answer for a reader that read the log position `position` after its right was checked: the kept
-    answer when it holds that position; else the answer of the build that runs now when it holds that position or
-    started after the reader came (every change committed before the reader is visible to it); else a new build, which
-    every reader that comes meanwhile shares. A reader therefore never gets an answer older than a change committed
-    before its request (also its own change), and readers between two changes share one finished answer instead of
-    computing it each."""
+def _fleet_shares(
+    state: _FleetState, kept: KeptFleet | None, reader: str | None, now: datetime, cap: int | None
+) -> bool:
+    """Whether a reader gets the last finished answer at once, without waiting: only while other readers wait for the
+    fleet at the same time (`_FleetState.readers`; a reader alone always waits for a build that began after it came),
+    while the answer is current (`_fleet_current`) and was begun after the reader's own newest write
+    (`agent_hub.http.writes`): whoever changed something never gets the answer from before its change."""
+    if kept is None or state.readers < 2 or not _fleet_current(kept, now, cap):
+        return False
+    return not _fleet_before_write(reader, kept.began)
+
+
+def _fleet_before_write(reader: str | None, began: float) -> bool:
+    """Whether a build that began at the monotonic time `began` may miss the reader's own newest write
+    (`agent_hub.http.writes`, noted after its commit)."""
+    wrote = writes.last(reader) if reader is not None else None
+    return wrote is not None and wrote >= began
+
+
+def _fleet_start(context: HubContext, state: _FleetState, loop: asyncio.AbstractEventLoop) -> asyncio.Task[KeptFleet]:
+    """Start the next build outside the request (`_fleet_build`, its statements under `task fleet_answer`); it is the
+    newest one, also beside an older one that still runs."""
+    state.started += 1
+    state.running_began = time.monotonic()
+    task = loop.create_task(
+        _fleet_build(context, state, state.started),
+        name="agent-hub-fleet-answer",
+        context=timing.owned_context("task", "fleet_answer"),
+    )
+    state.running = task
+    task.add_done_callback(lambda done: _fleet_ended(state, done))
+    return task
+
+
+async def fleet_for(context: HubContext, reader: str | None = None) -> FleetAnswer:
+    """The fleet's answer for `reader` (its principal), after its right was checked:
+
+    - while other readers wait at the same time, the last finished answer without waiting (`_fleet_shares`), and a new
+      build starts in the background if none runs: readers that come together never wait for each other's rebuilds;
+    - else the build that runs now, while other readers wait with it and it began after the reader's own newest write
+      (before the first answer was built, for example);
+    - else (a reader alone, or one whose own write is newer than the build that runs) a new build, which began after the
+      reader came: every change committed before the reader - its own above all - is in the answer it gets.
+    """
     loop = asyncio.get_running_loop()
     state = _fleet_state(context, loop)
-    came = state.started  # a build with a higher number started after this reader read its position
-    while True:
+    state.readers += 1
+    try:
         kept = state.kept
-        if kept is not None and (
-            kept.number > came or _fleet_serves(kept, position, context.clock(), _fleet_cap(context))
-        ):
+        running = state.running if state.running is not None and not state.running.done() else None
+        if _fleet_shares(state, kept, reader, context.clock(), _fleet_cap(context)) and kept is not None:
+            if running is None:
+                _fleet_start(context, state, loop)
             return kept.answer
-        running = state.running
-        if running is None or running.done():
-            state.started += 1
-            running = state.running = loop.create_task(
-                _fleet_build(context, state, state.started),
-                name="agent-hub-fleet-answer",
-                context=timing.owned_context("task", "fleet_answer"),
-            )
-            running.add_done_callback(lambda task: _fleet_ended(state, task))
+        if running is None or state.readers < 2 or _fleet_before_write(reader, state.running_began):
+            running = _fleet_start(context, state, loop)
         # shielded: a reader that leaves does not cancel the build the others wait for
         built = await asyncio.shield(running)
-        if built.number > came or built.position >= position:
-            return built.answer
-        # the build started before this reader and may miss a change it must see: the next one starts after it
+        return built.answer
+    finally:
+        state.readers -= 1
 
 
 async def _fleet_overview(context: HubContext, now: datetime, online: int, cap: int | None = None) -> FleetAnswer:
@@ -516,19 +526,19 @@ def _with_pulls(shared: bytes, pulls: list[dict[str, Any]]) -> bytes:
 async def get_fleet(context: Context, principal: CurrentPrincipal) -> Response:
     """Every caller's right is checked on its own (`fleet.require_admin`), in the request, before anything of the
     answer is read for it. The answer, the same for every platform admin, is built outside the request and kept
-    (`fleet_for`, ADR-1191 section 7): readers share one finished answer as long as nothing was committed since it was
-    read (the log position read with the right), and after a change the next reader waits for a build that holds it, so
-    nobody - also not the one who changed something - sees the state before a change committed before the request. The
-    head, repository and pull request of a CI check go only to a reader who is an active member of the check's org
+    (`fleet_for`, ADR-1191 section 7): readers that come together share the last finished answer while the next one is
+    built, a reader alone waits for a build that began after it came, and whoever changed something through the hub
+    never gets the answer from before its change. The head,
+    repository and pull request of a CI check go only to a reader who is an active member of the check's org
     (`fleet.ci_pulls_for`, read with the right in one transaction): never to another platform admin."""
     user = user_of(principal)
 
-    def admitted(connection: Any) -> tuple[list[str], int]:
+    def admitted(connection: Any) -> list[str]:
         fleet.require_admin(connection, user)
-        return fleet.reader_orgs(connection, user), wal_position(connection)
+        return fleet.reader_orgs(connection, user)
 
-    orgs, position = await in_transaction(context, admitted)
-    shared, pulls = await fleet_for(context, position)
+    orgs = await in_transaction(context, admitted)
+    shared, pulls = await fleet_for(context, str(user))
     return Response(_with_pulls(shared, fleet.ci_pulls_for(pulls, orgs)), media_type="application/json")
 
 
