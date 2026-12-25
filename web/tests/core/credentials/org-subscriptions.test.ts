@@ -29,7 +29,7 @@ import {
 import { validRequestBody } from '../../../src/core/requests/bodies';
 import { prepareRequest } from '../../../src/core/requests/client';
 import { adminOrgIds, loadOrgSubscriptions, orgWaiting } from '../../../src/core/subscriptions/orgs';
-import { D, ORG_MAILBOX as MAILBOX, orgDevices, orgWorld } from './org-hub';
+import { D, ORG_MAILBOX as MAILBOX, orgDevices, orgPrograms, orgWorld } from './org-hub';
 import { A, B, C } from './sub-hub';
 import type { CredWorld } from './world';
 
@@ -83,6 +83,22 @@ describe("an organization's subscriptions in an admin's browser", () => {
       [C, 'manual'],
     ]);
     expect(JSON.stringify(found)).not.toContain(MAILBOX.imap_password);
+  });
+
+  it("lists the second program's waiting ones beside them, as the hub names them", async () => {
+    const world = await orgWorld();
+    const { plain, named, shut } = await orgPrograms(world);
+    const found = await loadOrgSubscriptions(world.t.context, world.t.org);
+    const rows = found.rows.map((row) => [row.key, row.program, row.byId, row.name, row.email, row.token, row.code]);
+    expect(rows).toEqual([
+      // the primary one without words of its own is logged in plainly, every other one by its ID
+      [plain, 'openai', false, null, 'first@example.com', true, null],
+      [named, 'openai', true, 'Second', 'second@example.com', false, null],
+      [shut, 'openai', true, null, null, false, 'decrypt_failed'],
+      [A, 'claude', true, 'Tessa', MAILBOX.email, true, null],
+    ]);
+    expect(found.rows.map((row) => row.need?.blocker)).toEqual(['manual', 'manual', 'manual', 'human_check']);
+    expect(JSON.stringify(found.rows)).not.toContain('org-program-token-not-real');
   });
 
   it('reads an older answer, an empty list and refuses a malformed one', async () => {

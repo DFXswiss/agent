@@ -8,11 +8,12 @@
 //   its organization and program (`owned`); one that does not open is `unverifiable` with its code, or `unchecked`
 //   while a log it needs is missing. No token leaves this module.
 // - Two logins of the second program with one account share one quota, which the hub cannot see (`sameAccount`): the
-//   later row names the earlier one (`owned.sameAs`).
+//   later row names the earlier one (`owned.sameAs`). A login learns its account only at the provider, so once it ended
+//   `refuseSameAccount` compares it and takes a second login of one account back (ADR-1882, "One account, one record").
 // - A change of the sealed body: for the first program `changeSubscription` of `credentials/subscriptions.ts`, for the
 //   second one `changeProgram`, the same steps without a use (its primary record included, which is managed by its ID
-//   like a further one), one retry after a concurrent write. `renameManaged`, `noteManaged` and `logoutManaged` build on it for an own subscription and an
-//   organization's of either program alike.
+//   like a further one), one retry after a concurrent write. `renameManaged`, `noteManaged` and `logoutManaged` build on
+//   it for an own subscription and an organization's of either program alike.
 import { newHeader, sealCredential } from '../crypto/credential';
 import { bodyJson } from '../encoding/json';
 import { formatTime } from '../encoding/time';
@@ -28,6 +29,7 @@ import {
   openSubscription,
   type Program,
   readingOf,
+  removeSubscription,
   renameSubscription,
   REVOKE_URL,
   type Subscription,
@@ -253,4 +255,42 @@ export function logoutManaged(context: RequestsContext, item: Managed): Promise<
   return programOf(item) === 'openai'
     ? changeProgram(context, item.owned!.org, item.id, loggedOut)
     : logoutSubscription(context, item.id, item.owned?.org);
+}
+
+/** The logged-out form of a record whose new login was refused: only the owner's words stay, not the address, which is
+ *  the other record's. */
+const refusedLogin: Edit = (body) => {
+  for (const key of Object.keys(body)) if (key !== 'name' && key !== 'note') delete body[key];
+  body.relogin = 'logged_out';
+};
+
+/** The check after a login of the organization's subscription `id` of the second program ended (null: its primary one;
+ *  the twin of `refuse_same_account` of the agent tool): when another logged-in one is of the same account and is the
+ *  older one (the time its writer signed), this login is taken back - the record it created is removed, one that existed
+ *  keeps its name and note and is logged out - and the title of the older one is returned; null when the login stays. */
+export async function refuseSameAccount(
+  context: RequestsContext,
+  org: string,
+  id: string | null,
+): Promise<string | null> {
+  const body = await context.client.request('GET', `/v1/orgs/${encodeURIComponent(org)}/subscriptions`);
+  if (!isRecord(body) || !Array.isArray(body.program_records)) throw new HubError('unavailable', 200);
+  const rows = listed({ program_records: body.program_records });
+  const keys = await orgKeys(context, org);
+  const logins = [];
+  for (const row of rows) {
+    const opened = await openProgramRecord(context, org, row.record, keys).catch(() => null);
+    // one that does not open, or holds no login, is compared with none
+    if (opened === null || opened.body.token === undefined) continue;
+    const account = accountOf(opened.body);
+    const { version, ts } = opened.header as { version: number; ts: string };
+    logins.push({ row, version, ts, account, title: opened.body.name ?? account.email });
+  }
+  const mine = logins.find(({ row }) => (id === null ? row.primary : row.id === id));
+  if (mine === undefined) return null;
+  const other = logins.find((item) => item.ts < mine.ts && sameAccount(mine.account, item.account));
+  if (other === undefined) return null;
+  if (mine.version === 1) await removeSubscription(context, mine.row.id);
+  else await changeProgram(context, org, mine.row.id, refusedLogin);
+  return other.title;
 }

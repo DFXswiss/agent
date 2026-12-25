@@ -199,6 +199,7 @@ KEY_MISSING = "org_key_missing"
 REVOKE_AT = "https://claude.ai/settings"
 PROGRAM_REVOKE_AT = "https://chatgpt.com/"
 """Where the user ends the logins of a second-program account (its settings, reached from here)."""
+REVOKE_PAGES = {KIND: REVOKE_AT, PROGRAM_KIND: PROGRAM_REVOKE_AT}
 FULL = frozenset({"first_program_full", "second_program_full"})
 """The hub's reasons for a new further subscription beyond the program's limit (`size_exceeded`)."""
 PRIMARY_NAME = "own sessions"
@@ -1579,17 +1580,26 @@ def resign_replaced(account: Account, resigner: Resigner) -> int:
     return done
 
 
-def remove(account: Account, args: Any, _context: Context) -> dict[str, Any]:
-    record_id = uuid_argument(args.id)
-    answer = fetch(account, record_id)  # which program's site ends the login; a record that is gone is no failure
-    program = answer is not None and record_kind(account, answer) == PROGRAM_KIND
+def discard(account: Account, record_id: str) -> object:
+    """Remove a record; the kind the hub names of it, None from an older hub or for one that is gone (no failure)."""
     try:
-        account.call("DELETE", f"/v1/subscriptions/{segment(record_id)}")
+        return account.call("DELETE", f"/v1/subscriptions/{segment(record_id)}").get("kind")
     except PlatformError as error:
         if error.fields.get("hub_error") != "not_found":
             raise
-    revoke_at = PROGRAM_REVOKE_AT if program else REVOKE_AT
-    return {"subscription_id": record_id, "status": "removed", "revoke_at": revoke_at}
+        return None
+
+
+def remove(account: Account, args: Any, _context: Context) -> dict[str, Any]:
+    record_id = uuid_argument(args.id)
+    # which program's site ends the login: the hub names the kind it removed (also of a record it does not show while
+    # `multi_agent` is off); an older hub names none, so the record is asked before
+    answer = fetch(account, record_id)
+    asked = None if answer is None else record_kind(account, answer)
+    kind = discard(account, record_id) or asked
+    removed = {"subscription_id": record_id, "status": "removed"}
+    # nobody knows the program of a record that was gone before: no page is named rather than the wrong one
+    return removed if kind not in REVOKE_PAGES else {**removed, "revoke_at": REVOKE_PAGES[str(kind)]}
 
 
 def _list(account: Account, _args: Any, _context: Context) -> dict[str, Any]:

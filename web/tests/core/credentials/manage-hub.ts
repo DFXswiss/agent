@@ -76,6 +76,8 @@ export async function manageWorld(
       key?: Secret;
       author?: Actor;
       reading?: unknown;
+      /** When its writer signed it (`at`), the world's time without one. */
+      ts?: string;
     } = {},
   ) => {
     const owner = extra.own === true ? me : t.org;
@@ -88,6 +90,7 @@ export async function manageWorld(
       key: extra.key ?? (extra.own === true ? t.credKey : key),
       body: content,
       ...(extra.author !== undefined && { author: extra.author }),
+      ...(extra.ts !== undefined && { ts: extra.ts }),
     });
     hub.rows.set(id, { primary: extra.primary === true, record, version, reading: extra.reading ?? null, owner });
   };

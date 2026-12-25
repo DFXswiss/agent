@@ -480,13 +480,15 @@ def _program(
     kind: str = PROGRAM,
     plain: bytes | None = None,
     rid: str | None = None,
+    version: int = 1,
+    ts: str = TS,
 ) -> Json:
     """The organization's sealed record of the second program's subscription (ADR-1882 as amended), as the hub keeps
     it: `author` signs it, under the organization's key of `epoch` (a fresh key for an epoch the account does not
     hold); `plain` replaces its body."""
     rid = rid or uuid7()
     fields = new_header(
-        id=rid, owner=owner or account.org, kind=kind, version=1, epoch=epoch, author=v.pid(author), ts=TS
+        id=rid, owner=owner or account.org, kind=kind, version=version, epoch=epoch, author=v.pid(author), ts=ts
     )
     key = account.ok.get(epoch) or secrets.token_bytes(32)
     body = plain if plain is not None else body_json({"token": "t", "refresh_token": "r", "kind": "oauth_login"})

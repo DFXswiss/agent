@@ -32,7 +32,9 @@ def sent(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, Any, Any]]:
         assert (device, purpose, assign) == (None, PROGRAM_LOGIN_PURPOSE, True)
         return DEVICE, ("kem", "sig"), [purpose]
 
-    def submit(_account: Any, target: Any, kind: str, body: Any, *, org: Any = None, slot: Any = None) -> dict[str, Any]:
+    def submit(
+        _account: Any, target: Any, kind: str, body: Any, *, org: Any = None, slot: Any = None
+    ) -> dict[str, Any]:
         assert slot is None  # `program login` names no subscription: every device takes it
         found.append((kind, body, org))
         return {"id": "r1", "kind": kind, "device": target[0], "keys": target[1]}
@@ -111,7 +113,8 @@ def test_the_follow_up_of_an_owners_own_login_stays_the_owners(resumed: list[tup
 
 
 def test_an_admin_logs_the_organizations_subscription_in(sent: list[tuple[str, Any, Any]]) -> None:
-    assert _run("--org", ORG, "--wait", "5")["step"] == "done"
+    older = SimpleNamespace(call=lambda _method, _path: {})  # a hub that does not name the record of the login
+    assert _run("--org", ORG, "--wait", "5", account=older)["step"] == "done"
     assert sent == [(PROGRAM_LOGIN, {"kind": creds.PROGRAM_KIND, "owner": ORG}, ORG)]
 
 

@@ -2,11 +2,14 @@
 // 2026-12-25), the twin of `SubscriptionLogin` with `org`: the device is chosen by itself among those that hold the
 // organization's key (`orgLoginDevices`), the `program.login` request names the organization and, for every record but
 // its plain primary one, the record's ID; then the address and the code to confirm (`ProgramLoginRequest`). The device
-// stores the record itself, the token never reaches this page.
-import { useEffect, useRef, useState } from 'react';
+// stores the record itself, the token never reaches this page. Once the login ended, `refuseSameAccount` compares its
+// account with the organization's others: a second login of one account is taken back and refused with the title of the
+// one that stays (ADR-1882, "One account, one record").
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { type ProgramLoginTarget, startProgramLogin } from '../../core/credentials/login';
 import { orgLoginDevices, PROGRAM_LOGIN } from '../../core/credentials/subscriptions';
 import { type PreparedRequest, requestErrorCode } from '../../core/requests/client';
+import { PROGRAM_REVOKE_URL, refuseSameAccount } from '../../core/subscriptions/orgmanage';
 import { programLoginRefusal } from '../../core/subscriptions/refusals';
 import { useI18n } from '../i18n';
 import { BUTTON } from '../settings/sections/credentials/DevicePicker';
@@ -19,7 +22,11 @@ type Phase =
   | { readonly kind: 'starting' }
   | { readonly kind: 'none'; readonly outdated: boolean }
   | { readonly kind: 'request'; readonly prepared: PreparedRequest }
-  | { readonly kind: 'error'; readonly code: string };
+  | { readonly kind: 'error'; readonly code: string }
+  /** The login is stored and its account is compared; `unchecked` when that failed, which is tried again alone. */
+  | { readonly kind: 'checking' }
+  | { readonly kind: 'unchecked'; readonly code: string }
+  | { readonly kind: 'refused'; readonly title: string };
 
 export function OrgProgramLogin({
   target,
@@ -54,7 +61,31 @@ export function OrgProgramLogin({
       closed = true;
     };
   }, [app, phase]);
+  const finished = useRef(onDone);
+  useEffect(() => {
+    finished.current = onDone;
+  }, [onDone]);
+  useEffect(() => {
+    if (phase.kind !== 'checking') return;
+    let closed = false;
+    refuseSameAccount(app.tasks, first.current.org, first.current.subscriptionId ?? null).then(
+      (title) => {
+        if (closed) return;
+        if (title === null) finished.current();
+        else setPhase({ kind: 'refused', title });
+      },
+      (error: unknown) => {
+        if (!closed) setPhase({ kind: 'unchecked', code: requestErrorCode(error) });
+      },
+    );
+    return () => {
+      closed = true;
+    };
+  }, [app, phase]);
+  const check = useCallback(() => setPhase({ kind: 'checking' }), []);
   const retry = () => setPhase({ kind: 'starting' });
+  // a login that ended changed the list, whatever became of it: the caller reads it again
+  const ended = phase.kind === 'checking' || phase.kind === 'unchecked' || phase.kind === 'refused';
   return (
     <section className="flex flex-col gap-4 rounded-lg border border-gray-300 p-4" data-testid="orgprogram">
       {phase.kind === 'starting' && (
@@ -79,8 +110,28 @@ export function OrgProgramLogin({
           {t('subscription-login.retry')}
         </button>
       )}
-      {phase.kind === 'request' && <ProgramLoginRequest prepared={phase.prepared} onDone={onDone} onRetry={retry} />}
-      <button type="button" className={BUTTON} onClick={onClose} data-testid="orgprogram.close">
+      {phase.kind === 'request' && <ProgramLoginRequest prepared={phase.prepared} onDone={check} onRetry={retry} />}
+      {phase.kind === 'checking' && (
+        <p aria-live="polite" data-testid="orgprogram.checking">
+          {t('subscription-login.org.checking')}
+        </p>
+      )}
+      {phase.kind === 'unchecked' && (
+        <>
+          <p role="alert" data-testid="orgprogram.unchecked" data-code={phase.code}>
+            {t('subscription-login.org.unchecked', { reason: refusal(phase.code) })}
+          </p>
+          <button type="button" className={BUTTON} onClick={check} data-testid="orgprogram.check">
+            {t('subscription-login.retry')}
+          </button>
+        </>
+      )}
+      {phase.kind === 'refused' && (
+        <p role="alert" data-testid="orgprogram.refused">
+          {t('subscription-login.org.same-account', { title: phase.title, url: PROGRAM_REVOKE_URL })}
+        </p>
+      )}
+      <button type="button" className={BUTTON} onClick={ended ? onDone : onClose} data-testid="orgprogram.close">
         {t('subscription-login.close')}
       </button>
     </section>

@@ -449,10 +449,12 @@ async def put_subscription(context: Context, principal: CurrentPrincipal, id: st
 
 @router.delete("/v1/subscriptions/{id}", auth="browser", right="user")
 async def delete_subscription(context: Context, principal: CurrentPrincipal, id: str) -> dict[str, Any]:
+    """Remove a record; the answer names its `kind`, so the client says at which provider the login ends also while the
+    record itself is not readable (`multi_agent` off)."""
     user, record_id, now, enabled = user_id(principal), _path(id), context.clock(), _org_on(context)
     effects = Effects()
 
-    def work(connection: Any) -> tuple[records.Change, list[Notification], UUID]:
+    def work(connection: Any) -> tuple[records.Change, list[Notification], records.Identity]:
         # a record is removed whatever the switches of the second program: nothing of it stays behind them
         identity = orgowned.manageable(connection, record_id, user, enabled=enabled, programs=True)
         actor = records.Author(id=user, kind="user", sig_public=b"")
@@ -463,12 +465,12 @@ async def delete_subscription(context: Context, principal: CurrentPrincipal, id:
         addresses.clear_for_login(connection, record_id, now)
         account = account_change(connection, user, "credential_changed", now, target=identity.kind)
         _decide_again(connection, effects, identity.owner.id, record_id, now, kind=identity.kind)
-        return change, account, identity.owner.id
+        return change, account, identity
 
-    change, account, owner_id = await _in_transaction(context, work)
-    await _after(context, change, owner_id, account)
+    change, account, identity = await _in_transaction(context, work)
+    await _after(context, change, identity.owner.id, account)
     effects.flush()
-    return {}
+    return {"kind": identity.kind}
 
 
 class AddressBody(BaseModel):
@@ -683,6 +685,8 @@ async def get_org_subscriptions(
     if records not in (None, "sealed"):
         raise HubError("request_invalid", detail={"pointers": ["/records"]})
     sealed = records == "sealed"
+    # a login of the second program can only be started with `multi_agent` on, so only then one of its records asks
+    programs = context.config.features.enabled(MULTI_AGENT)
 
     def work(connection: Any) -> dict[str, Any]:
         # one snapshot for the admin right and every record, the KAS login among `program_records` included: a record
@@ -696,7 +700,7 @@ async def get_org_subscriptions(
         due = orgowned.rotation_due(connection, found, root)
         if not session:
             program += orgkas.listed(connection, found)
-        asking = summary.org_owner_keys(connection, found, platform_state(connection, root), now)
+        asking = summary.org_owner_keys(connection, found, platform_state(connection, root), now, programs=programs)
         return {
             "subscriptions": rows,
             "program_records": program,

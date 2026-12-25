@@ -5,8 +5,9 @@ sums for a running five hours and a running week instead of the five-minute rows
 A trigger of that table adds every written row to its hour, so no writer names the hours. Here are:
 
 - `USED_SPANS`, the start of the reads (`agent_hub.subscriptions.usage`): the pairs of a subscription and a span the
-  caller used at all, each with the first hour (`lo`) the sums answer for it. A span is read in three parts that never overlap:
-  the five-minute rows from its start to `lo`, the hours from `lo` to the hour of now, the five-minute rows from there.
+  caller used at all, each with the first hour (`lo`) the sums answer for it. A span is read in three parts that never
+  overlap: the five-minute rows from its start to `lo`, the hours from `lo` to the hour of now, the five-minute rows
+  from there.
   `lo` is the first whole hour of the span, or the back-fill's `filled_from` when that is later, read in the same
   statement: the figures are those of the five-minute rows alone at every moment.
 - the back-fill of the hours stored before the trigger existed, for the job `subscriptions.fill_usage_hours`: `enter`

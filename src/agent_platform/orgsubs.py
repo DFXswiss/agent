@@ -308,6 +308,50 @@ def _held_account(account: Account, org: str, body: dict[str, Any]) -> str | Non
     return same
 
 
+def refuse_same_account(account: Account, org: str, record_id: str) -> None:
+    """The check of ADR-1882 point 8 ("One account, one record") after a login of the organization's subscription
+    `record_id` of the second program ended, by the client of the admin who followed it: a login learns its account only
+    at the provider, so it can be compared (`_same_account`) only now. When another logged-in one of the organization is
+    of the same account and is the older one (the time its writer signed), this login is taken back - the record it
+    created is removed, one that existed keeps its name and note and is logged out - and refused with
+    `same_account_login` and the other's ID. The older one is never touched, also when the follow-up of an earlier login
+    is repeated."""
+    rows = _program_rows(account.call("GET", f"{_base(org)}/subscriptions"))
+    written = {str(_header(item).get("id")): str(_header(item).get("ts")) for item in rows}
+    found: dict[str, tuple[int, tuple[str | None, object]]] = {}
+    for held, version, opened in _org_programs(account, org, rows):
+        if isinstance(opened, str):
+            continue
+        if "token" in opened:
+            found[held] = (version, _account_of(opened))
+        opened.clear()
+    if record_id not in found:
+        return
+    version, ours = found[record_id]
+    others = (
+        held
+        for held, (_version, theirs) in found.items()
+        if held != record_id and written[held] < written[record_id] and _same_account(ours, theirs)
+    )
+    same = next(others, None)
+    if same is None:
+        return
+    if version == 1:
+        subscriptions.discard(account, record_id)
+    else:
+        subscriptions.change(account, record_id, _refused_login, program_edit=_refused_login)
+    revoke_at = subscriptions.PROGRAM_REVOKE_AT
+    raise PlatformError("invalid_argument", reason="same_account_login", subscription_id=same, revoke_at=revoke_at)
+
+
+def _refused_login(body: dict[str, Any]) -> None:
+    """The logged-out form of a record whose new login was refused: only the owner's words stay, not the address, which
+    is the other record's."""
+    kept = {name: body[name] for name in subscriptions.LIMITS if name in body}
+    body.clear()
+    body.update(kept, relogin="logged_out")
+
+
 def _program_entry(record_id: str, version: int, body: dict[str, Any], now: float) -> dict[str, Any]:
     """What a dry run and an answer show of the login: its kind, ID and version and whether it may move now - never a
     token."""

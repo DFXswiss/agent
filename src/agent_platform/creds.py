@@ -116,6 +116,7 @@ from agent_platform.devicereq import (
 )
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import rows_of, uuid_argument
+from agent_platform.hub import segment
 from agent_platform.resign import Resigner
 from agent_platform.subscriptions import explain_login
 from agent_runner.crypto.credential import open_credential, verify_credential
@@ -653,7 +654,22 @@ def program_login(account: Account, args: Any, context: Context) -> dict[str, An
     if not multi_agent_on(account):
         raise PlatformError("hub_refused", reason="multi_agent_off")
     prepared = resume(account, args.request, (PROGRAM_LOGIN,), org=org)
-    return finish(prepared, wait(account, prepared, args.wait, frozenset({"done", "failed"})))
+    return _ended(account, prepared, wait(account, prepared, args.wait, frozenset({"done", "failed"})), prepared["org"])
+
+
+def _ended(account: Account, prepared: dict[str, Any], found: dict[str, Any], org: str | None) -> dict[str, Any]:
+    """The result of a step of a `program.login` (`finish`). Once an organization's login is `done`, the admin's client
+    compares its account with those of the organization's other subscriptions of the program and refuses a second login
+    of one account (ADR-1882 point 8, `orgsubs.refuse_same_account`); the hub names the record the login wrote
+    (`subscription_id` of the request; an older hub names none, and the list alone marks such a record)."""
+    from agent_platform import orgsubs  # noqa: PLC0415 - orgsubs builds on modules that import this one
+
+    result = finish(prepared, found)
+    if org is not None and found["step"] == "done":
+        written = account.call("GET", f"/v1/device-requests/{segment(prepared['id'])}").get("subscription_id")
+        if isinstance(written, str):
+            orgsubs.refuse_same_account(account, org, written)
+    return result
 
 
 def run_program_login(
@@ -691,7 +707,7 @@ def run_program_login(
     if found["step"] == "authorize":
         code = found.get("user_code")
         show_in_browser(context.environ, found["url"], "sign in" if code is None else f"enter the code {code} at")
-    return finish(prepared, found)
+    return _ended(account, prepared, found, org)
 
 
 # --- commands ---

@@ -292,6 +292,66 @@ describe('adding a subscription to the organization', () => {
     await waitFor(() => expect(screen.getByTestId('orgprogram.failed')).toHaveAttribute('data-code', 'in_use'));
   });
 
+  it('refuses a login of an account the organization already has, and checks again when it could not', async () => {
+    const w = await page({}, undefined, async (world) => {
+      await fill(world);
+      await world.put(P2, programBody({ name: 'Second', email: 'second@example.com' }), {
+        program: true,
+        ts: '2026-01-01T00:00:00.000Z',
+      });
+    });
+    await start({ program: 'openai', name: 'Twin' });
+    await waitFor(() => expect(w.d.sent).toHaveLength(1));
+    const sent = (await w.d.opened(0)) as { subscription_id: string };
+    await w.put(sent.subscription_id, programBody({ name: 'Twin', email: 'second@example.com' }), { program: true });
+    const list = `GET /v1/orgs/${w.t.org}/subscriptions`;
+    const answer = w.t.client.routes.get(list)!;
+    w.t.client.on(list, () => {
+      throw new HubError('unavailable', 503);
+    });
+    await w.d.respond(0, { step: 'done' }, true);
+    expect(await screen.findByTestId('orgprogram.unchecked')).toHaveAttribute('data-code', 'unavailable');
+    w.t.client.on(list, answer);
+    fireEvent.click(screen.getByTestId('orgprogram.check'));
+    const refused = await screen.findByTestId('orgprogram.refused');
+    expect(refused).toHaveTextContent('already has a subscription of this account: Second.');
+    expect(refused).toHaveTextContent('https://chatgpt.com/');
+    expect(w.hub.rows.has(sent.subscription_id)).toBe(false);
+    // closing it reads the list again
+    const reads = w.t.client.of(list).length;
+    fireEvent.click(screen.getByTestId('orgprogram.close'));
+    await waitFor(() => expect(w.t.client.of(list).length).toBeGreaterThan(reads));
+    expect(screen.queryByTestId('orgprogram')).toBeNull();
+  });
+
+  it('keeps silent when it was closed during the check', async () => {
+    const w = await page();
+    const list = `GET /v1/orgs/${w.t.org}/subscriptions`;
+    const answer = w.t.client.routes.get(list)!;
+    for (const fails of [false, true]) {
+      const index = w.d.sent.length;
+      await start({ program: 'openai' });
+      await waitFor(() => expect(w.d.sent).toHaveLength(index + 1));
+      await screen.findByTestId('openai-login.waiting');
+      let end: () => void = () => undefined;
+      w.t.client.on(
+        list,
+        () =>
+          new Promise((resolve, reject) => {
+            end = () => (fails ? reject(new HubError('unavailable', 503)) : resolve({ program_records: [] }));
+          }),
+      );
+      await w.d.respond(index, { step: 'done' }, true);
+      await screen.findByTestId('orgprogram.checking');
+      w.t.client.on(list, answer);
+      fireEvent.click(screen.getByTestId('orgprogram.close'));
+      end();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(screen.queryByTestId('orgprogram')).toBeNull();
+      await screen.findByTestId('orgmanage.list');
+    }
+  });
+
   it('starts nothing more after it was closed', async () => {
     const w = await page();
     const held: ((answer: unknown) => void)[] = [];

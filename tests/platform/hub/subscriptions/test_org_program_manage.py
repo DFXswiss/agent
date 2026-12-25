@@ -25,7 +25,9 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.device.features import PROGRAM_RECORDS
 from agent_hub.errors import HubError
 from agent_hub.features import MULTI_AGENT, ORG_PROGRAM_SUBSCRIPTIONS, ORG_SUBSCRIPTIONS, Switches
+from agent_hub.health import subscriptions as health_subscriptions
 from agent_hub.models import limits
+from agent_hub.orgs.logs import platform_state
 from agent_hub.subscriptions import refusals
 from tests.platform.hub.agents.test_own_identity_areas import admin_agent
 from tests.platform.hub.credentials.test_device import LOGIN_BODY, PROGRAM_LOGIN, program_device
@@ -191,7 +193,8 @@ def test_every_admin_renames_logs_out_and_removes_each_record(desk: Any, make: A
     assert _put(other, logged_out, 2).json() == {"version": 3}
     assert _held(studio) == [(record_id, primary, 3)]
     assert studio.scene.admin.browser.get(f"/v1/subscriptions/{record_id}").json()["record"] == logged_out
-    assert other.browser.delete(f"/v1/subscriptions/{record_id}").status_code == 200
+    removed = other.browser.delete(f"/v1/subscriptions/{record_id}")
+    assert (removed.status_code, removed.json()) == (200, {"kind": KIND})
     assert _held(studio) == []
     assert other.browser.delete(f"/v1/subscriptions/{record_id}").status_code == 404
     actions = studio.rows(
@@ -357,8 +360,85 @@ def test_without_the_second_program_its_records_are_unknown_and_can_be_removed(d
         assert studio.rows(noticed, other.id, KIND) == [(1,)]
         assert desk.client(other).get(listing).json() == {"subscriptions": []}
         assert studio.rows(noticed, other.id, KIND) == [(0,)]
-        assert admin.browser.delete(f"/v1/subscriptions/{record_id}").status_code == 200
+        # the answer names what was removed, which no read tells now: a client names the right provider's page
+        assert admin.browser.delete(f"/v1/subscriptions/{record_id}").json() == {"kind": KIND}
     assert _held(studio) == []
+
+
+# --- what waits for an admin ---------------------------------------------------------------------------------------
+
+
+def _need(studio: Studio, record_id: str, blocker: str | None) -> None:
+    now = studio.hub.clock()
+    studio.execute(
+        "INSERT INTO hub.subscription_need (credential_id, owner_id, cause, blocker, since, fetched_at, device_id)"
+        " VALUES (%s, %s, 'token_refused', %s, %s, %s, %s)",
+        record_id,
+        studio.org,
+        blocker,
+        now,
+        now,
+        studio.scene.device.id,
+    )
+
+
+def _waits(studio: Studio, admin: Any, *, programs: bool = True) -> tuple[list[str], int, int]:
+    """What waits for an admin: the list (`owner_requests`), the tile and the health check of the organization."""
+    found = _list(studio, admin)["owner_requests"]
+    tile = admin.browser.get("/v1/me/attention/summary").json()["subscription_requests"]
+    with studio.hub.pool.connection() as connection:
+        platform = platform_state(connection, studio.hub.config.platform_root_key)
+        now = studio.hub.clock()
+        state = health_subscriptions.compute(connection, UUID(studio.org), now, platform, programs=programs)
+    assert state is not None
+    assert found["count"] == len(found["subscriptions"])
+    return sorted(found["subscriptions"]), tile, state.body()["waiting"]
+
+
+def test_a_record_that_waits_for_a_login_is_listed_to_every_admin(desk: Any) -> None:
+    """The primary record and a further one wait like the first program's (ADR-1892): `owner_requests` names them, the
+    tile "Needs a decision" and the health check count the same ones. One that does not verify and one a device can help
+    itself with are not among them, and while `multi_agent` is off, when nobody can log one in, none is."""
+    studio = _studio(desk)
+    admin = studio.promote(studio.scene.writer)
+    primary, further, handled, forged = _primary(studio), _created(studio), _created(studio), _created(studio)
+    mine = first_program._created(studio)
+    assert _waits(studio, admin) == ([], 0, 0)
+    for record_id in (primary, further, forged, mine):
+        _need(studio, record_id, "manual")
+    _need(studio, handled, None)
+    studio.execute("UPDATE hub.credential SET sig = %s WHERE id = %s", bytes(64), forged)
+    assert _waits(studio, admin) == (sorted([primary, further, mine]), 3, 3)
+    with _without(desk, MULTI_AGENT):
+        assert _waits(studio, admin, programs=False) == ([mine], 1, 1)
+    studio.execute("DELETE FROM hub.subscription_need WHERE owner_id = %s", studio.org)
+    assert _waits(studio, admin) == ([], 0, 0)
+
+
+def test_the_request_names_the_record_its_login_wrote(desk: Any) -> None:
+    """`subscription_id` of a `program.login`'s view: null until the device stored the login, then the record - the
+    further one the request named and the primary one it did not name -, so the admin's client compares exactly that one
+    with the others (ADR-1882 point 8); a request of another kind has no such field."""
+    studio = _studio(desk)
+    admin, device = studio.scene.admin, studio.scene.device
+
+    def named(request_id: str) -> Any:
+        return admin.browser.get(f"/v1/device-requests/{request_id}").json()["subscription_id"]
+
+    first = _primary_login(studio, admin)
+    assert named(first) is None
+    primary = _sealed(studio, device, str(uuid7()))
+    assert _store(studio, primary, 0, request_id=first).status_code == 200
+    assert named(first) == primary["header"]["id"]
+    further = str(uuid7())
+    second = _login(studio, further)
+    assert named(second) is None
+    assert _write(studio, _sealed(studio, device, further), 0, request_id=second).status_code == 200
+    assert (named(first), named(second)) == (primary["header"]["id"], further)
+    envelope = studio.desk.request(admin, device, "credential.check", body={"kind": "claude_subscription"})
+    assert admin.browser.post("/v1/device-requests", json={"envelope": envelope}).status_code == 200
+    view = admin.browser.get(f"/v1/device-requests/{envelope['header']['id']}").json()
+    assert "subscription_id" not in view
 
 
 def _full(answer: Any, program: str) -> None:

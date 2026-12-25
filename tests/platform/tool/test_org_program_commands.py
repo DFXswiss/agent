@@ -19,6 +19,7 @@ from agent_runner.crypto.ids import uuid7
 
 from .test_orgsubs import (  # noqa: F401 - `account` is the fixture
     PROGRAM,
+    TS,
     Account,
     Json,
     _expiry,
@@ -49,10 +50,13 @@ class Routes:
         self.primary: str | None = None
         self.puts: list[Json] = []
         self.refusal: PlatformError | None = None
+        self.removed_kind: str | None = PROGRAM
+        self.hidden = False
+        self.logins: dict[str, str] = {}  # the record each `program.login` wrote, as the hub names it
         found.hub.call = self.call  # type: ignore[method-assign]
 
-    def hold(self, body: Json, *, primary: bool = False) -> str:
-        record = _program(self.account, plain=body_json(body))
+    def hold(self, body: Json, *, primary: bool = False, version: int = 1, ts: str = TS) -> str:
+        record = _program(self.account, plain=body_json(body), version=version, ts=ts)
         rid = str(record["header"]["id"])
         self.hub.program[rid] = record
         if primary:
@@ -67,6 +71,10 @@ class Routes:
         rid = path.rsplit("/", 1)[1]
         if method == "POST" and self.refusal is not None:
             raise self.refusal
+        if path.startswith("/v1/device-requests/"):
+            return {"subscription_id": self.logins.get(rid)}
+        if self.hidden and method == "GET" and path == f"/v1/subscriptions/{rid}":
+            raise PlatformError("hub_refused", hub_error="not_found")
         if path == f"/v1/subscriptions/{rid}" and (rid in self.hub.program or method == "DELETE"):
             if method == "GET":
                 primary = rid == self.primary
@@ -74,7 +82,7 @@ class Routes:
             if method == "DELETE":
                 if self.hub.program.pop(rid, None) is None:
                     raise PlatformError("hub_refused", hub_error="not_found")
-                return {}
+                return {} if self.removed_kind is None else {"kind": self.removed_kind}
             assert body["expected_version"] == self.hub.program[rid]["header"]["version"]
             self.puts.append(body)
             self.hub.program[rid] = body["record"]
@@ -160,7 +168,19 @@ def test_an_admin_renames_notes_logs_out_and_removes_a_record(routes: Routes, pr
     removed = _run(found, "remove", "--id", rid)
     assert (removed["status"], removed["revoke_at"]) == ("removed", subscriptions.PROGRAM_REVOKE_AT)
     assert list(routes.hub.program) == [other]
-    assert _run(found, "remove", "--id", rid)["status"] == "removed"  # a repeat is no failure
+    # a repeat is no failure; nobody knows any more whose login it was, so no provider's page is named
+    assert _run(found, "remove", "--id", rid) == {"subscription_id": rid, "status": "removed"}
+
+
+@pytest.mark.parametrize("kind", [PROGRAM, None])
+def test_the_removal_names_the_page_of_the_kind_the_hub_removed(routes: Routes, kind: str | None) -> None:
+    """While `multi_agent` is off the hub does not show the record, but names the kind it removed; an older hub names
+    none, and no page is named rather than the wrong one."""
+    rid = routes.hold(_body("seat@example.com"))
+    routes.hidden, routes.removed_kind = True, kind
+    removed = _run(routes.account, "remove", "--id", rid)
+    assert removed.get("revoke_at") == (subscriptions.PROGRAM_REVOKE_AT if kind else None)
+    assert routes.hub.program == {}
 
 
 def _own(routes: Routes, email: str, **options: str) -> str:
@@ -304,6 +324,71 @@ def test_a_refused_login_says_why(
     argv = ("add", "--for-org", routes.account.org, "--program", "--name", "Seat")
     assert _reason(routes.account, *argv) == ("hub_refused", reason)
     assert sent == []
+
+
+EARLIER = "2026-01-01T00:00:00.000Z"
+
+
+@pytest.fixture
+def done(monkeypatch: pytest.MonkeyPatch, sent: list[Any]) -> None:
+    """Every login ends at once, also the one a follow-up asks for."""
+    prepared = {"id": "r1", "kind": "program.login", "device": "d1", "keys": ("kem", "sig")}
+    monkeypatch.setattr(creds, "wait", lambda *_args: {"step": "done"})
+    monkeypatch.setattr(
+        creds, "resume", lambda account, *_args, org=None: {**prepared, "org": org or account.org, "sent": sent}
+    )
+
+
+def _followed(found: Account, *argv: str) -> Json:
+    args = cli.build_parser().parse_args(["program", "login", "--request", uuid7(), *argv])
+    return creds.program_login(found, args, CONTEXT)  # type: ignore[arg-type]
+
+
+def _refused_twin(call: Any) -> tuple[object, object]:
+    with pytest.raises(PlatformError) as refused:
+        call()
+    fields = refused.value.fields
+    assert (refused.value.code, fields["reason"]) == ("invalid_argument", "same_account_login")
+    assert ("invalid_argument", "same_account_login") in NEXT_FOR_REASON
+    return fields["subscription_id"], fields["revoke_at"]
+
+
+def test_a_login_of_an_account_the_organization_has_is_taken_back(routes: Routes, done: None) -> None:
+    """ADR-1882 point 8: the account of a login is known once it ended, so the admin's client compares it then. A new
+    record is removed again; the older login of the account stays as it is, also when its own follow-up is repeated."""
+    found = routes.account
+    older = routes.hold(_body("seat@example.com"), primary=True, ts=EARLIER)
+    broken = _program(found, author="bob")  # one that does not open is compared with none
+    routes.hub.program[broken["header"]["id"]] = broken
+    new = routes.hold(_body("Seat@example.com", name="Twin"))
+    routes.logins["r1"] = new
+    assert _refused_twin(lambda: _followed(found)) == (older, subscriptions.PROGRAM_REVOKE_AT)
+    assert set(routes.hub.program) == {older, broken["header"]["id"]}
+    routes.hold(_body("seat@example.com"))  # a later twin nobody followed to its end
+    routes.logins["r1"] = older
+    assert _followed(found)["step"] == "done"
+    assert routes.puts == []
+
+
+def test_a_new_login_of_a_known_record_is_logged_out_again(routes: Routes, done: None) -> None:
+    """The record existed before, so it stays with its name and note, without the login and without its address."""
+    found = routes.account
+    older = routes.hold(_body("seat@example.com"), ts=EARLIER)
+    known = routes.hold(_body("seat@example.com", name="Main", note="reviews"), primary=True, version=2)
+    routes.logins["r1"] = known
+    assert _refused_twin(lambda: _run(found, "login", "--id", known)) == (older, subscriptions.PROGRAM_REVOKE_AT)
+    assert routes.opened(known) == {"name": "Main", "note": "reviews", "relogin": "logged_out"}
+    assert _followed(found)["step"] == "done"  # logged out, it holds no account to compare
+
+
+def test_a_login_of_its_own_account_stays(routes: Routes, done: None) -> None:
+    found = routes.account
+    routes.hold(_body("other@example.com"), primary=True, ts=EARLIER)
+    routes.hold({"relogin": "logged_out", "email": "seat@example.com"}, ts=EARLIER)  # holds no login
+    rid = routes.hold(_body("seat@example.com"))
+    routes.logins["r1"] = rid
+    assert _run(found, "add", "--for-org", found.org, "--program", "--name", "Seat")["step"] == "done"
+    assert len(routes.hub.program) == 3
 
 
 def test_a_new_first_program_subscription_belongs_to_the_organization(

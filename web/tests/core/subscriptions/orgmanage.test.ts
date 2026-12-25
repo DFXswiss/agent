@@ -15,6 +15,7 @@ import {
   noteManaged,
   programOf,
   PROGRAM_REVOKE_URL,
+  refuseSameAccount,
   renameManaged,
   revokeUrl,
   sameAccount,
@@ -237,6 +238,47 @@ describe('changing a managed subscription', () => {
   it('names where a login ends at its provider', () => {
     expect(programOf({})).toBe('claude');
     expect([revokeUrl('claude'), revokeUrl('openai')]).toEqual([REVOKE_URL, PROGRAM_REVOKE_URL]);
+  });
+});
+
+describe('a login that ended', () => {
+  const EARLIER = '2026-01-01T00:00:00.000Z';
+  const both = { program: true, primary: true } as const;
+
+  it('of an account the organization already has is taken back: a new record is removed', async () => {
+    const w = await manageWorld();
+    await w.put(P1, programBody({ email: 'one@example.com' }), { ...both, ts: EARLIER });
+    await w.put(P2, programBody({ email: 'One@example.com', name: 'New' }), { program: true });
+    expect(await refuseSameAccount(w.t.context, w.t.org, P2)).toBe('one@example.com');
+    expect([...w.hub.rows.keys()]).toEqual([P1]);
+    // the follow-up of the older login never touches it
+    await w.put(P3, programBody({ email: 'one@example.com' }), { program: true });
+    expect(await refuseSameAccount(w.t.context, w.t.org, P1)).toBeNull();
+    expect(w.hub.rows.size).toBe(2);
+  });
+
+  it('of a record that existed is logged out and keeps its words, without the address', async () => {
+    const w = await manageWorld();
+    await w.put(P2, programBody({ email: 'one@example.com', name: 'Seat' }), { program: true, ts: EARLIER });
+    await w.put(P1, programBody({ email: 'old@example.com', name: 'Main' }), both);
+    await w.put(P1, programBody({ email: 'one@example.com', name: 'Main', note: 'reviews' }), both);
+    expect(await refuseSameAccount(w.t.context, w.t.org, null)).toBe('Seat');
+    expect(await w.opened(P1)).toEqual({ name: 'Main', note: 'reviews', relogin: 'logged_out' });
+    // logged out it holds no account: nothing more to compare
+    expect(await refuseSameAccount(w.t.context, w.t.org, P1)).toBeNull();
+  });
+
+  it('stays when no other one is of its account, and a malformed answer is no verdict', async () => {
+    const w = await manageWorld();
+    await w.put(P1, programBody({ email: 'one@example.com' }), { ...both, ts: EARLIER });
+    await w.put(P3, programBody({ email: 'two@example.com' }), { program: true, key: Secret.random(), ts: EARLIER });
+    await w.put(P2, programBody({ email: 'two@example.com' }), { program: true });
+    expect(await refuseSameAccount(w.t.context, w.t.org, P2)).toBeNull();
+    expect(w.hub.rows.size).toBe(3);
+    for (const answer of [null, { subscriptions: [] }]) {
+      w.t.client.on(list(w.t.org), () => answer);
+      await expect(refuseSameAccount(w.t.context, w.t.org, P2)).rejects.toMatchObject({ code: 'unavailable' });
+    }
   });
 });
 

@@ -319,6 +319,12 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "account share one quota, so nothing was moved. Keep one of them: remove the organization's with "
         "`agent-platform subscriptions remove --id <subscription_id>` and move yours again, or keep yours as it is."
     ),
+    ("invalid_argument", "same_account_login"): (
+        "The organization already holds a login of this account (`subscription_id`), and two logins of one account "
+        "share one quota, so this login was taken back: its new record was removed, or one that existed was logged out "
+        "and kept its name and note. The other one is unchanged. Sign in with another account, and end this login at "
+        "`revoke_at` if you no longer need it."
+    ),
     ("invalid_argument", "program_org"): (
         "A new subscription of the second agent program beside your own one belongs to an organization: name it with "
         "`--for-org <org_id>` (you are an admin of it). Your own one is logged in with `agent-platform program login`."

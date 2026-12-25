@@ -110,6 +110,15 @@ def org_records(connection: Connection, org: UUID) -> list[records.Identity]:
     return [records.identity_of(row) for row in rows]
 
 
+def asked_records(connection: Connection, org: UUID, *, programs: bool) -> list[records.Identity]:
+    """The organization's subscription records that can ask its admins for a login or a check: those of both programs
+    (`org_records`) while the switch `multi_agent` is on (`programs`), else the first program's alone - no login of the
+    second one can be started then, so nothing of it asks. The one set of the list of the organization
+    (`summary.org_owner_keys`), the tile (`summary.org_requests`) and the health check
+    (`agent_hub.health.subscriptions.scope_waiting`); one statement."""
+    return [identity for identity in org_records(connection, org) if programs or identity.kind == KIND]
+
+
 def program_rows(
     found: Sequence[records.Identity], rows: Sequence[Mapping[str, Any]]
 ) -> tuple[list[Mapping[str, Any]], list[dict[str, Any]]]:
