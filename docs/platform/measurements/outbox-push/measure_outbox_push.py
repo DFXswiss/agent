@@ -2,8 +2,9 @@
 """ADR-1191 sections 2 and 6: where the time of every single push of `POST /v1/device/outbox` goes, at a volume like
 production's (`outbox_push_seed.py`).
 
-Copied with `outbox_push_seed.py` into `tests/platform/hub/outbox/` to run (it needs the fixtures of that suite) and run
-alone with `-m timing -n 0 -s`; volume, cases, reading and commands: `docs/platform/measurements/outbox-push.md`.
+Copied with `outbox_push_seed.py` and `outbox_push_plans.py` into
+`tests/platform/hub/outbox/` to run (it needs the fixtures of that suite) and run alone with `-m timing -n 0 -s`;
+volume, cases, reading and commands: `docs/platform/measurements/outbox-push.md`.
 
 The hub records every request and statement itself (`agent_hub.http.timing`); this script keeps each of them with its
 begin and end under the request that owns it, so a push is split without a remainder: its statements, and the gaps
@@ -38,6 +39,7 @@ from agent_hub.http import timing
 from agent_hub.outbox import process, routes
 from tests.platform.hub.conftest import HubDatabase, admin_params
 from tests.platform.hub.events.support import Json
+from tests.platform.hub.outbox import outbox_push_plans as plans
 from tests.platform.hub.outbox import outbox_push_seed as volume
 from tests.platform.hub.outbox.support import Outbox
 from tests.platform.hub.outbox.test_early_items import Device, Runtime, busy
@@ -52,6 +54,8 @@ ROUNDS = int(os.environ.get("BENCH_ROUNDS", "20"))
 RUNTIMES = 16
 """The `runtime` items of the larger push beside the runner's mix, as `test_copies_in_flight.py` has them."""
 OUT = os.environ.get("BENCH_OUT", "/tmp/outbox-push.txt")
+SIZES = (4, 2, 1)
+"""The plans are taken at the seeded events divided by each of these; the pushes are measured at the last one."""
 RECEIPTS = "INSERT INTO hub.outbox_receipt"
 _VALUE = re.compile(r"%\(\w+\)[sbt]|%[sbt]|\$\d+|\?")
 _SPACE = re.compile(r"\s+")
@@ -80,7 +84,6 @@ class Push:
     pool_ms: float = 0.0
     thread_ms: float = 0.0
     gc_ms: float = 0.0
-    server_ms: float = 0.0
 
     @property
     def ms(self) -> float:
@@ -317,12 +320,6 @@ def test_every_push_at_volume(
 ) -> None:
     begun = time.monotonic()
     devices = [Device(outbox, outbox.device, "vm-0000e101"), Device(outbox, outbox.scene.other_device, "vm-0000e102")]
-    with migrated_db.admin() as admin:
-        counts = volume.seed(admin, now=outbox.hub.clock(), org=outbox.scene.org, wg=outbox.scene.wg)
-        [(size,)] = admin.execute("SELECT pg_database_size(current_database())").fetchall()
-        names = ("server_version", "shared_buffers", "fsync", "synchronous_commit", "max_wal_size")
-        settings = {name: admin.execute("SELECT current_setting(%s)", (name,)).fetchone()[0] for name in names}
-    quiet(migrated_db, *(f"hub.{table}" for table in volume.TABLES))
     # the served hub's executor (two lanes, the wait for a thread counted), in place of the event loop's own
     portal = outbox.hub.base.portal
     assert portal is not None
@@ -331,14 +328,43 @@ def test_every_push_at_volume(
         asyncio.get_running_loop().set_default_executor(timing.TimedExecutor(timing.default_workers()))
 
     portal.call(served)
+    now, events, first = outbox.hub.clock(), volume.COUNTS["event"], 1
+    taken: list[tuple[int, list[plans.Ran]]] = []
+    levels: list[str] = []
+    with migrated_db.admin() as admin:
+        volume.seed(admin, now=now)
+        quiet(migrated_db, *(f"hub.{table}" for table, _statement in volume.STEPS))
+        for part in SIZES:
+            last = events // part
+            volume.seed_events(admin, first, last, now=now, org=outbox.scene.org, wg=outbox.scene.wg)
+            first = last + 1
+            quiet(migrated_db, "hub.event", "hub.scope_head")
+            for _ in range(2):  # warm: the hub's caches and the pages of the new rows
+                for _name, case in CASES:
+                    case(outbox, devices, watch)
+            with plans.recorded(ROUTE) as ran:
+                for _name, case in CASES:
+                    case(outbox, devices, watch)
+            taken.append((last, ran))
+            levels.append(f"{last} rows, pages/levels of each index: {plans.heights(admin)}")
+        side_by_side = plans.compared(admin, taken, volume.FULL_EVENTS)
+        counts = volume.counts(admin)
+        [(share,)] = admin.execute(
+            "SELECT 100.0 * count(*) FILTER (WHERE scope_id = %s) / count(*) FROM hub.event", (outbox.scene.wg,)
+        ).fetchall()
+        [(size,)] = admin.execute("SELECT pg_database_size(current_database())").fetchall()
+        names = ("server_version", "shared_buffers", "fsync", "synchronous_commit", "max_wal_size")
+        settings = {name: admin.execute("SELECT current_setting(%s)", (name,)).fetchone()[0] for name in names}
+        admin.execute("CHECKPOINT")
     server = Server()
-    for _ in range(3):  # warm: the devices' stream rows, the hub's caches, the prepared statements
+    for _ in range(3):  # warm after the plans, which the measured pushes are not part of
         for _name, case in CASES:
             case(outbox, devices, watch)
     watch.take()
     memory = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 2**30
     lines = [
         f"machine {os.cpu_count()} CPUs {memory:.1f} GiB, Python {sys.version.split()[0]}, {settings}",
+        f"events seeded {events} of production's {volume.FULL_EVENTS}, {share:.1f} % in one scope",
         f"rows {counts}, database {size / 1e9:.1f} GB, disk free {shutil.disk_usage('/tmp').free / 1e9:.1f} GB",
         f"seeded in {time.monotonic() - begun:.0f} s; PostgreSQL's own times: {server.on}",
         "push: ms total/statements/outside, pool wait, thread wait, collector, largest statement, statements",
@@ -369,6 +395,7 @@ def test_every_push_at_volume(
                 if kind == "original":
                     details.append(f"== the slowest: {title}, {some[0].ms:.1f} ms")
                     details += detail(some[0], some, own)
+    lines += ["== plans on hub.event", *levels, *side_by_side]
     report = "\n".join([*lines, *details]) + "\n"
     with open(OUT, "w", encoding="utf-8") as sink:
         sink.write(report)

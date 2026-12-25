@@ -7,7 +7,7 @@ No figures of this measurement exist yet; they are entered here from its first r
 
 ## Method
 
-[outbox-push/measure_outbox_push.py](outbox-push/measure_outbox_push.py) with the rows of [outbox-push/outbox_push_seed.py](outbox-push/outbox_push_seed.py):
+[outbox-push/measure_outbox_push.py](outbox-push/measure_outbox_push.py) with the rows of [outbox-push/outbox_push_seed.py](outbox-push/outbox_push_seed.py), measured at the largest number of events:
 
 - The hub's own recording (`agent_hub.http.timing`): each request to the last body message of its answer, each statement with its begin and end under the request that owns it.
 - So each push splits without a remainder into its statements and the gaps before, between and after them; the gaps are the hub's process.
@@ -29,42 +29,71 @@ Each case runs on an idle hub and beside a thread that holds the interpreter 85 
 
 ## Volume
 
-Known counts of production, with their source:
-
-| Table | Rows | Source |
-|---|---|---|
-| `hub.event` | 5,770,000 | [hub-db-size-2026-12-12.md](hub-db-size-2026-12-12.md) section 1, 2026-12-12 |
-| `hub.metric_sample` | 2,580,000 | [V2.md](../hub-call-inventory/V2.md), production's row counts |
-| `hub.metric_latest` | 303,000 | the same |
-
-ADR-538 names one scope of 11,800,000 events on 2026-12-16, which does not fit the first figure; which of the two holds today is not known.
-
-Assumed, because no source in the repository names production's count:
+Production's row counts, read on 2026-12-25 at 01:38 CET.
+They are planner estimates (`reltuples`), not exact counts:
 
 | Table | Rows |
 |---|---|
-| `hub.session`, `hub.usage_counter`, `hub.session_access` | 300,000 each |
-| `hub.task` | 100,000 |
-| `hub.reservation_counter` | 1,200,000 |
-| `hub.cost_hour` | 3,000,000 |
-| `hub.token_usage` | 900,000 |
-| `hub.usage_daily` | 36,500 |
-| `hub.outbox_receipt` | 30,000 (one hour of receipts) |
-| `hub.request_nonce` | 20,000 (600 seconds of requests) |
-| `hub.market_price` | 1,000 |
+| `hub.event` | 11,765,396 (31 GB) |
+| `hub.session` | 42,192 |
+| `hub.usage_counter` | 39,710 |
+| `hub.session_access` | 22,550 |
+| `hub.task` | 3,004 |
+| `hub.reservation_counter` | 475,742 |
+| `hub.cost_hour` | 617,333 |
+| `hub.token_usage` | 242,185 |
+| `hub.usage_daily` | 31 |
+| `hub.outbox_receipt` | 72,325 |
+| `hub.request_nonce` | 22,522 |
+| `hub.metric_sample` | 404,161 |
+| `hub.metric_latest` | 29,593 |
+| `hub.market_price` | never analysed, 48 kB in total, so very few |
+
+- The largest single scope holds about 99.5 % of the events by production's statistics (`pg_stats`), so about 11.7 million.
+  The scene gives this scope to the measured workgroup.
+- Every table but `hub.event` is seeded with exactly these counts; `hub.market_price` keeps the rows of the migrations.
+- The disk of a test VM does not hold all events: `BENCH_EVENT` lowers their number, and the report prints the number used.
+  A trial of the seed held 5,456,859 events with 5.8 GB free, 46 % of production's.
 
 How the scene differs from production:
 
-- The whole scene needs about 6.5 GB, and a test VM may have less free.
-  `BENCH_EVENT` then lowers the number of events alone; the report prints the rows it really held.
-- Half of the events lie in the measured workgroup's scope.
-- The sealed text and the header of the seeded events are minimal, so the table is smaller on the disk than production's.
+- Fewer events; each session that has events has as many as production has on average (278), so fewer sessions have some.
+- The sealed text and the header of the seeded events are minimal: about 0.75 kB an event with its indexes, against about 2.6 kB in production (31 GB over all rows; assumed to include the indexes).
+- So more of the table fits into memory than in production; what a read from the disk costs there is not shown.
+- The kinds of the events, the 100 devices, the 60 further scopes and the times of all rows are assumed.
 - The measured session has no row in `hub.session_access`, as in the test the route's figure comes from.
 - The tables of devices, organizations and rights hold the few rows of the test's scene.
 
+## Plans of the statements on `hub.event`
+
+Because fewer events are seeded than production has, [outbox-push/outbox_push_plans.py](outbox-push/outbox_push_plans.py) shows for every statement of a push that reads or writes `hub.event` which plan it gets, seeded and at full size, side by side.
+
+1. **Run at three sizes** - a quarter, a half and all of the seeded events, `VACUUM (ANALYZE)` after each.
+   Each statement runs under `EXPLAIN (ANALYZE, BUFFERS)` with its real parameters, on the push's own connection and in its transaction, and is undone before the push goes on.
+   These pushes are not part of the measured ones.
+2. **Estimated for the full size** - the same statement under `EXPLAIN` with the statistics raised to 11,765,396 rows: `reltuples` of the table and its indexes and the distinct sessions in `pg_statistic`, in a transaction that is rolled back.
+   The share of the largest scope needs no change, it is seeded as in production.
+3. **Without parameter values** - `EXPLAIN (GENERIC_PLAN)` at both sizes, because PostgreSQL may use that plan for a statement the hub has prepared.
+4. **The distance to the next plan** - the cost of the cheapest plan without an index, for a read.
+
+What this proves:
+
+- The plan each statement really had at three sizes, and how its cost and its pages grow between them.
+- That the planner keeps the plan when it expects production's number of rows.
+
+What it does not prove:
+
+- Step 2 is an approximation.
+  PostgreSQL takes the pages of a table and the height of its indexes from the files, not from the catalog, so both stay those of the seeded size.
+  The table is then priced too small, which favours a scan of the whole table; an index plan that wins all the same wins at full size as well.
+  An index can be one level higher at full size, one more page per lookup; the report prints the levels at each seeded size.
+- Between two indexes of the table the choice rests on estimates alone, because neither the pages nor the levels are those of the full size.
+- Production's own statistics of the other columns are not copied, so a plan that depends on them can differ there.
+- A plan says which pages are read, not whether they lie in memory.
+
 ## Run it
 
-Copy both files into `tests/platform/hub/outbox/`, start PostgreSQL 16 with `shared_preload_libraries=pg_stat_statements` and `pg_stat_statements.track_planning=on`, then:
+Copy the three files into `tests/platform/hub/outbox/`, start PostgreSQL 16 with `shared_preload_libraries=pg_stat_statements` and `pg_stat_statements.track_planning=on`, then:
 
 ```bash
 python -m pytest -c tests/platform/pytest.ini --confcutdir=tests/platform --import-mode=importlib \
