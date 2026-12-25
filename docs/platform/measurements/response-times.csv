@@ -469,7 +469,7 @@ GET /v1/device/notices,9.6,2026-12-24T22:14:45.498Z
 
 POST /v1/device/notices/{id},337.3,2026-12-24T08:58:05.583Z
 
-POST /v1/device/operations,768.1,2026-12-24T08:58:08.345Z
+POST /v1/device/operations,3.6,2026-12-25T13:04:17.255Z
 
 POST /v1/device/orchestrator-pairings,7.4,2026-12-24T20:54:20.072Z
 
@@ -1333,11 +1333,11 @@ PUT /v1/workgroups/{wg}/logs,0,0
 
 GET /v1/workgroups/{wg}/mac-booking,5.4,2026-12-24T20:46:37.264Z
 
-POST /v1/workgroups/{wg}/mac-booking,9.1,2026-12-24T21:03:38.803Z
+POST /v1/workgroups/{wg}/mac-booking,12.6,2026-12-25T13:01:19.021Z
 
 POST /v1/workgroups/{wg}/mac-booking/end,3.4,2026-12-25T07:46:31.538Z
 
-PUT /v1/workgroups/{wg}/mac-booking/holder,6.2,2026-12-24T19:16:06.431Z
+PUT /v1/workgroups/{wg}/mac-booking/holder,13.7,2026-12-25T13:02:36.119Z
 
 GET /v1/workgroups/{wg}/merge-constraints,1.8,2026-12-24T20:40:39.450Z
 
