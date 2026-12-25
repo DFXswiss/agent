@@ -102,6 +102,8 @@ The step logs show when a target ended, not how long it took (`--output-sync=tar
 
 ## Amendment of 2026-12-24: the check of the launcher leaves the push run of `check`
 
+Changed by the amendment on runners of their own (below): no automatic job runs the check of the launcher or the guard of its build any more; the job `e2e static` of `platform-web.yml`, started by hand, runs both.
+
 ### Context
 
 - Pull request #2230 added the check of the launcher of [ADR-2020](2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) (`make launcher-check`: `gofmt`, `go vet` for Linux and darwin, the Go tests and the darwin build) to the job `check` as a step of its own before the consistency tests, on every event.
@@ -209,6 +211,8 @@ The step logs show when a target ended, not how long it took (`--output-sync=tar
   The next amendment takes the minute from `static`, so the budget holds.
 
 ## Amendment of 2026-12-24: the push run of `check` gets one minute of `static`
+
+Changed by the amendment on runners of their own (below): every light job has a time limit of 10 minutes on every event as a safety net against a hung job, and the budget is held by the measured running time of the jobs, no longer by their limits.
 
 ### Context
 
@@ -363,7 +367,9 @@ Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): t
    It takes off the launcher check at its smaller measurement, 88 s (run 51592347768), and the setup of the second runner, 32 s (run 51644832146: start, set up, checkout, Python, pip and Node).
    The guard of the launcher's build and the second `npm ci` count 0 s, since no run measured them alone, so the estimate errs on the long side.
    A push to `develop` 432 s (`platform tests` 265 s with the step `scripts/due_tests.py check`, run 51646842928), to `staging` 449 s and to `main` 279 s (their `platform tests` measured before the release that brings them that step); on a push the part `web` counts 15 s, an estimate until a push run after the merge measures it.
+   Measured since: the dispatched runs of #2602 replaced the figures of a pull request update with their longer measurements, `platform tests` 273 s, `web checks and release build` 194 s and `check` 9 s (run 51677963302) and `static` 111 s (run 51677967827), so the estimate of the part `web` is gone and the sum is 600 s, the whole budget.
 6. The job `check` sums the running time of every job of its attempt so far and warns when the sum exceeds the run's share of the budget: 600 s less the longest measured other automatic work of its event and a margin of 60 s, 420 s for a dispatch and the merge queue and 360 s for a push; `tests/platform/test_ci_budget.py` derives both figures from its measurements.
+   Measured since (decision 5): `static` at 111 s leaves a dispatch and the merge queue 360 s (600 - 13 - 111 - 60 = 416 s, rounded down to a whole minute), the same as a push.
    Each part also says its time in its last step and warns above 7 minutes, long before its safety net.
 7. The concurrency group of the workflow stays, so a newer commit cancels every job of the run; a run holds at most two runners at once, of the organization's 20 concurrent jobs.
 8. A total above the budget is no reason to raise a figure or to lower an estimate: work beyond it moves to the manual suites, as CONTRIBUTING.md says.
@@ -374,6 +380,7 @@ Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): t
   With the release build checks after the web checks, it is estimated at 202 s, and the measured jobs it replaces summed 322 s with the launcher check and the second setup still in them.
 - A dispatched run costs up to three jobs instead of one: each part sets up Python, and `web` sets up Node; the runner time per run grows, the wall time shrinks.
   The sum of all automatic jobs of a pull request update, 579 s with the estimate of the part `web`, stays within the 600 s of the budget, with little room: a part that grows shows in the warning of the job `check` and in `tests/platform/test_ci_budget.py`, and the first runs after the merge measure the estimate.
+  Measured since (decision 5): the sum is 600 s and leaves no room, so the next longer measurement passes the budget and its work moves to the manual suites (decision 8).
 - A push run costs one more job of a few seconds: `web` starts, decides that the run does not need its work and ends without a checkout or a setup.
 - A part that fails no longer hides the other: each job shows its own result, and the status names the part that failed (`failed: web checks and release build`).
 - A broken launcher is no longer seen on a pull request: a pull request that breaks its format, `go vet`, a Go test or its darwin build stays green.

@@ -44,8 +44,12 @@ const DEVICE = /^runner-[1-9]\d{0,2}$/;
 const CAUSES = { 'State unknown: ': 'failed', 'Not available: ': 'not_permitted' } as const;
 /** The begin of the cause of a step `done` that is `not_permitted`: the rollout ended and is not whole. */
 const INCOMPLETE = 'Incomplete: ';
-/** The end of the gate's reason for a request it ran once and does not run again. */
+/** The end of the gate's reason for a request it tried to start once and does not start again. */
 const USED = 'nonce already used';
+/** The gate's reasons for a request it did not start yet and looks at again in its next run: signatures are missing,
+ *  the merge is missing, or another rollout runs. Every other reason of a `rejected` line is a refusal. */
+const WAITING =
+  /^(?:[^:]*: )?(?:[0-9]+ of [0-9]+ keys(?: \[[^\n]*)?|approved, waiting for the merge of pull [0-9]+ into main|the rollout of request [0-9a-f]{64} still runs)$/;
 /** A flow that still goes on in a report older than this is `stale`: a gate at work reports again at the latest after
  *  four hours without a new step. */
 export const STALE_MS = 5 * 3_600_000;
@@ -171,11 +175,15 @@ export function parseRollout(text: string, requestId: string): Records {
  *  - `deployed`: its head names the release as the one deployed last;
  *  - `failed`: the last run failed (`why`);
  *  - `begun`: the target took the release and no step is reported yet (`why`: what keeps the steps from being read);
- *  - `used`: the target ran the release once and does not repeat it; how that ended is not said;
+ *  - `waiting`: the target did not start the release yet, because signatures, the merge or the end of another rollout
+ *    are missing (`why`): no refusal;
+ *  - `used`: the target tried to start the release once and does not repeat it; whether it ran is not said;
  *  - `rejected`: the last run refused the release (`why`), which may still change;
  *  - `other_release`: it holds the steps of another release only;
  *  - `unnamed`: it does not name the release at all.
  *
+ *  - `stuck`: the records say nothing clear, and the target itself names why it cannot tell how the rollout stands
+ *    (`why`, its line `running <request> <reason>`): it cannot read the steps, or no new one came for four hours.
  *  - `stale`: the flow still went on in a report older than `STALE_MS`, so how it stands now is not known.
  *  - `unreported`: no report of the target was read; `unbound`: the hub names no bound target; `unopened`: the bound
  *    target's record does not open here or is not the release's. */
@@ -192,10 +200,12 @@ export type FlowKind =
   | 'deployed'
   | 'failed'
   | 'begun'
+  | 'waiting'
   | 'used'
   | 'rejected'
   | 'other_release'
   | 'unnamed'
+  | 'stuck'
   | 'stale'
   | 'unreported'
   | 'unbound'
@@ -208,7 +218,7 @@ export interface FlowState {
 }
 
 /** The flows a newer report may still turn into another one while they are read again, and that end as `stale`. */
-const GOING_ON: readonly FlowKind[] = ['running', 'running_faulty', 'between', 'begun'];
+const GOING_ON: readonly FlowKind[] = ['running', 'running_faulty', 'between', 'begun', 'waiting'];
 /** The flows that say the release's last word: nothing newer is awaited. */
 const OVER: readonly FlowKind[] = [
   'refused',
@@ -279,22 +289,27 @@ export function flowOf(records: Records): FlowState {
   return running === null ? says('between', steps.at(-1)!) : says('running', running);
 }
 
+/** The rest of the first result line of `kind` for `requestId`, null without the line. */
+function resultLine(lines: readonly string[], kind: string, requestId: string): string | null {
+  const begin = `${kind} ${requestId}`;
+  const line = lines.find((item) => item === begin || item.startsWith(`${begin} `));
+  return line === undefined ? null : line.slice(begin.length + 1);
+}
+
 /** What a status text without a record of `requestId` says of it, by its head and its result lines (`FlowKind`). */
 function resultOf(text: string, requestId: string): FlowState {
   const lines = tailOf(text);
-  /** The rest of the first result line of that kind, null without the line. */
-  const result = (kind: string): string | null => {
-    const begin = `${kind} ${requestId}`;
-    const line = lines.find((item) => item === begin || item.startsWith(`${begin} `));
-    return line === undefined ? null : line.slice(begin.length + 1);
-  };
+  const result = (kind: string): string | null => resultLine(lines, kind, requestId);
   if (text.split('\n')[HEAD_LINES - 1] === `request ${requestId}`) return says('deployed');
   const failed = result('failed');
   if (failed !== null) return says('failed', null, failed || null);
   const running = result('running');
   if (running !== null || result('approved') !== null) return says('begun', null, running || null);
   const rejected = result('rejected');
-  if (rejected !== null) return rejected.endsWith(USED) ? says('used') : says('rejected', null, rejected || null);
+  if (rejected !== null) {
+    if (rejected.endsWith(USED)) return says('used');
+    return says(WAITING.test(rejected) ? 'waiting' : 'rejected', null, rejected || null);
+  }
   return says(lines.some((line) => line.startsWith('{')) ? 'other_release' : 'unnamed');
 }
 
@@ -305,7 +320,9 @@ export function reportOf(
   now: number,
 ): { readonly records: Records; readonly flow: FlowState } {
   const records = parseRollout(text, requestId);
-  const flow = records.rows.length === 0 && records.lost === 0 ? resultOf(text, requestId) : flowOf(records);
+  const told = records.rows.length === 0 && records.lost === 0 ? resultOf(text, requestId) : flowOf(records);
+  const stuck = told.kind === 'unclear' ? resultLine(tailOf(text), 'running', requestId) : null;
+  const flow = stuck ? says('stuck', null, stuck) : told;
   const old = now - parseStatus(text).time > STALE_MS;
   return { records, flow: old && GOING_ON.includes(flow.kind) ? { ...flow, kind: 'stale' } : flow };
 }
@@ -321,6 +338,8 @@ export interface Rollout {
   readonly cut: boolean;
   /** The device's newest verified status; its time is when the records were reported. */
   readonly status: StatusView | null;
+  /** That status is older than the newest approval, so the target did not count that one in it. */
+  readonly beforeApproval: boolean;
   readonly records: Records;
   readonly flow: FlowState;
 }
@@ -361,7 +380,8 @@ export async function readRollout(
   const { ordered, bound } = await orderedOf(context, wg, number);
   if (ordered === undefined) return null;
   const { requestId } = ordered;
-  const nothing = { requestId, target: null, seq: 0, cut: false, status: null, records: { rows: [], lost: 0 } };
+  const records = { rows: [], lost: 0 };
+  const nothing = { requestId, target: null, seq: 0, cut: false, status: null, beforeApproval: false, records };
   if (bound === null) return { ...nothing, flow: says('unbound') };
   const known = before?.requestId === requestId && before.target?.id === bound ? before : null;
   const target = known?.target ?? (await loadTarget(context, org, wg, bound));
@@ -371,8 +391,8 @@ export async function readRollout(
   const { entries, cut } = await readEntries(context, target.id, known?.seq ?? 0);
   const status = (await newestStatus(target, entries)) ?? known?.status ?? null;
   const report =
-    status === null
-      ? { records: nothing.records, flow: says('unreported') }
-      : reportOf(status.text, requestId, context.now());
-  return { requestId, target, seq: entries.at(-1)?.seq ?? known?.seq ?? 0, cut, status, ...report };
+    status === null ? { records, flow: says('unreported') } : reportOf(status.text, requestId, context.now());
+  const beforeApproval = status !== null && ordered.approvals.some(({ at }) => Date.parse(at) > status.status.time);
+  const seq = entries.at(-1)?.seq ?? known?.seq ?? 0;
+  return { requestId, target, seq, cut, status, beforeApproval, ...report };
 }

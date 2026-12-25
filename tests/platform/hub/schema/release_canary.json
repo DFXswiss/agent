@@ -1,0 +1,39 @@
+{
+  "columns": [
+    ["task_id", "uuid"],
+    ["release_id", "uuid"],
+    ["org_id", "uuid"],
+    ["wg_id", "uuid"],
+    ["person_id", "uuid"],
+    ["state", "text"],
+    ["reason", "text"],
+    ["device_id", "uuid"],
+    ["commit_sha", "text"],
+    ["bound_at", "timestamp with time zone"],
+    ["base_sha", "text"],
+    ["head_sha", "text"],
+    ["seen_sha", "text"],
+    ["seen_parents", "ARRAY"],
+    ["seen_signature", "text"],
+    ["read_at", "timestamp with time zone"],
+    ["read_error", "text"],
+    ["error_at", "timestamp with time zone"],
+    ["stopped_at", "timestamp with time zone"],
+    ["created_at", "timestamp with time zone"],
+    ["updated_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["task_id"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the canary task of a release request on one named device (ADR-1821 section 13, migration",
+      "20261224114757_release_canary)"
+    ],
+    "primary_key": [
+      "a task is the canary of at most one release request (migration 20261224114757_release_canary)"
+    ],
+    "writer": [
+      "bound once and ended once, never deleted (E-66, migration 20261224114757_release_canary)"
+    ]
+  }
+}

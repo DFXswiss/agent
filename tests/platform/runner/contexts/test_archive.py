@@ -13,7 +13,15 @@ from typing import Any
 import pytest
 
 from agent_runner.contexts import archive
-from agent_runner.contexts.archive import ArchiveInvalid, Inflater, compress_chunks, inspect, limits_for, parse_context
+from agent_runner.contexts.archive import (
+    PIECE_BYTES,
+    ArchiveInvalid,
+    Inflater,
+    compress_chunks,
+    inspect,
+    limits_for,
+    parse_context,
+)
 from agent_runner.crypto.context import CHUNK_BYTES
 from agent_runner.github import tarsafe
 
@@ -223,8 +231,8 @@ def roundtrip(data: bytes, max_bytes: int | None = None) -> tuple[int, bytes]:
 
     count = compress_chunks(io.BytesIO(data), emit)
     assert count == len(pieces)
-    assert all(len(piece) == CHUNK_BYTES for piece in pieces[:-1])
-    assert 0 < len(pieces[-1]) <= CHUNK_BYTES
+    assert all(len(piece) == PIECE_BYTES for piece in pieces[:-1])
+    assert 0 < len(pieces[-1]) <= PIECE_BYTES
     out = io.BytesIO()
     inflater = Inflater(out, max_bytes if max_bytes is not None else len(data))
     for piece in pieces:
@@ -236,17 +244,35 @@ def roundtrip(data: bytes, max_bytes: int | None = None) -> tuple[int, bytes]:
 def test_small_and_large_archives_are_chunked_and_restored() -> None:
     assert roundtrip(b"") == (1, b"")
     assert roundtrip(b"abc" * 1000)[1] == b"abc" * 1000
-    noise = random.Random(7).randbytes(5 * CHUNK_BYTES + 12345)  # incompressible: six pieces
+    noise = random.Random(7).randbytes(5 * PIECE_BYTES + 12345)  # incompressible: six pieces
     count, back = roundtrip(noise)
     assert count == 6
     assert back == noise
 
 
 def test_data_just_over_one_piece_gives_two_pieces() -> None:
-    noise = random.Random(3).randbytes(CHUNK_BYTES)
+    noise = random.Random(3).randbytes(PIECE_BYTES)
     count, back = roundtrip(noise)
     assert back == noise
     assert count == 2
+
+
+def test_a_piece_is_within_the_limit_of_a_chunk() -> None:
+    assert PIECE_BYTES * 8 == CHUNK_BYTES
+
+
+def test_the_inflater_takes_the_large_pieces_of_older_runners() -> None:
+    """A checkpoint sealed in chunks of 2 MiB is restored like one of small pieces."""
+    data = random.Random(5).randbytes(CHUNK_BYTES + CHUNK_BYTES // 2)
+    pieces: list[bytes] = []
+    compress_chunks(io.BytesIO(data), lambda _i, piece: pieces.append(piece))
+    whole = b"".join(pieces)
+    out = io.BytesIO()
+    inflater = Inflater(out, len(data))
+    for start in range(0, len(whole), CHUNK_BYTES):
+        inflater.feed(whole[start : start + CHUNK_BYTES])
+    assert inflater.finish() == len(data)
+    assert out.getvalue() == data
 
 
 def test_the_inflater_refuses_bombs_truncation_trailing_data_and_garbage() -> None:

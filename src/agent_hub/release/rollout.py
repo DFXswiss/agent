@@ -54,10 +54,12 @@ Connection = psycopg.Connection[Any]
 
 @dataclass(frozen=True)
 class Outcome:
-    """What a command found or did: `done` (exit 0), and one line without an ID, address or host name."""
+    """What a command found or did: `done` (exit 0), and one line without an ID, address or host name; `running`
+    (never with `done`): no result yet, ask again (exit 75, `agent_hub.release.canary`)."""
 
     done: bool
     text: str
+    running: bool = False
 
 
 UNKNOWN = Outcome(False, "The hub knows no such runner device.")

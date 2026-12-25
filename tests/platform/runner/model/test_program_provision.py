@@ -383,15 +383,18 @@ def test_no_token_file_no_dfx_access_and_no_shared_order_without_its_record_exis
     assert env.asked == []
 
 
-ORG_RECORD = "01930001-0000-7000-8000-0000000000r1"
+ORG_RECORD = "01930001-0000-7000-8000-0000000000b1"
 """The organization's record of the family an order `shared` names (ADR-1882 as amended on 2026-12-21)."""
 
 
 @pytest.fixture
 def org_cache(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
-    """The organization's record as this device's credential cache opens it (`cache.opened_header`): its header and
-    body, or the reason it does not open; `asked` the owners and kinds it was asked for."""
+    """The organization's primary record as this device's credential cache opens it (`cache.opened_header`): its header
+    and body, or the reason it does not open; `asked` the owners and kinds it was asked for. No record is kept by its ID
+    here and the hub knows none (`program_records.opened`; `credentials/test_program_records.py` has those)."""
     from contextlib import asynccontextmanager  # noqa: PLC0415
+
+    from agent_runner.credentials import program_records, subscriptions  # noqa: PLC0415
 
     login = {"token": TOKEN, "refresh_token": "r", "account_id": ACCOUNT, "kind": "oauth_login"}
     state: dict[str, Any] = {"header": {"id": ORG_RECORD, "version": 5}, "body": login, "fails": None, "asked": []}
@@ -403,7 +406,18 @@ def org_cache(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
             raise cache.CredentialUnavailable(state["fails"])
         yield dict(state["header"]), dict(state["body"])
 
+    @asynccontextmanager
+    async def store(_pool: Any) -> Any:
+        yield None
+
+    async def nothing(*_args: Any) -> None:
+        return None
+
     monkeypatch.setattr(cache, "opened_header", opened_header)
+    monkeypatch.setattr(program_records, "session", store)
+    monkeypatch.setattr(program_records, "_known_elsewhere", nothing)
+    monkeypatch.setattr(subscriptions, "cached", nothing)
+    monkeypatch.setattr(subscriptions, "fetch", nothing)
     return state
 
 
@@ -415,7 +429,7 @@ def test_the_direct_path_opens_the_organizations_subscription_with_its_key(
     the organization's first-program subscriptions - no relay. Exactly the ordered record, never the owner's own; the
     stamp names the organization, so a move between the two records is a new provisioning."""
     env = Env(access.Opened(KEY, 1))
-    env.context = SimpleNamespace()
+    env.context = SimpleNamespace(pool=None)
     given = orders.Order(seq=2, kind="subscription", source=orders.SHARED, subscription_id=ORG_RECORD)
     found = provide(env, desired(), given)
     assert org_cache["asked"] == [(desired().org_id, "openai_subscription")]
@@ -450,7 +464,7 @@ def test_the_organizations_subscription_is_absent_without_a_daemon_context(
 @pytest.mark.parametrize(
     ("change", "reason"),
     [
-        ({"header": {"id": "01930001-0000-7000-8000-0000000000r2", "version": 5}}, orders.UNREADABLE),
+        ({"header": {"id": "01930001-0000-7000-8000-0000000000b2", "version": 5}}, orders.UNREADABLE),
         ({"fails": "missing"}, orders.ABSENT),
         ({"fails": "key_missing"}, orders.UNREADABLE),
         ({"body": {"token": TOKEN, "kind": "oauth_login"}}, orders.UNREADABLE),
@@ -463,7 +477,7 @@ def test_the_organizations_subscription_that_does_not_open_as_ordered_is_refused
     login without its account: refused with the reason, nothing provisioned, never the owner's own record instead."""
     org_cache.update(change)
     env = Env(access.Opened(KEY, 1))
-    env.context = SimpleNamespace()
+    env.context = SimpleNamespace(pool=None)
     given = orders.Order(seq=2, kind="subscription", source=orders.SHARED, subscription_id=ORG_RECORD)
     with pytest.raises(ordered.Refused) as refused:
         provide(env, desired(), given)
@@ -655,7 +669,11 @@ def test_a_renewal_under_the_organizations_order_opens_its_record_in_place(
     monkeypatch.setattr(gateways, "family_of_session", family)
     cached["rows"]["openai_subscription"] = (9, {})  # the owner's own record is cached here
     env = SimpleNamespace(
-        db=None, context=SimpleNamespace(config=None), catalog=load_catalog(None), desired=None, device_kind="org"
+        db=None,
+        context=SimpleNamespace(config=None, pool=None),
+        catalog=load_catalog(None),
+        desired=None,
+        device_kind="org",
     )
     session = SimpleNamespace(id="s1", model_access="subscription", owner_id=OWNER, depth=1, vm_id=None)
     given = orders.Order(seq=3, kind="subscription", source=orders.SHARED, subscription_id=ORG_RECORD)
@@ -699,7 +717,11 @@ def _switch_env(monkeypatch: pytest.MonkeyPatch) -> tuple[Any, Any]:
     monkeypatch.setattr(ordered, "_relayed", relayed)
     monkeypatch.setattr(gateways, "family_of_session", family)
     env = SimpleNamespace(
-        db=None, context=SimpleNamespace(config=None), catalog=load_catalog(None), desired=None, device_kind="org"
+        db=None,
+        context=SimpleNamespace(config=None, pool=None),
+        catalog=load_catalog(None),
+        desired=None,
+        device_kind="org",
     )
     session = SimpleNamespace(id="s1", model_access="subscription", owner_id=OWNER, depth=1, vm_id=None)
     return env, session
@@ -983,7 +1005,7 @@ def test_an_attempt_leaves_no_proposal_of_its_session_on_any_exit() -> None:
     assert sorted(kept.proposed) == ["s2"]
 
 
-OTHER_RECORD = "01930001-0000-7000-8000-0000000000r2"
+OTHER_RECORD = "01930001-0000-7000-8000-0000000000b2"
 """Another record of the organization's login of the family: the ordered one was moved back and this one moved in."""
 
 
@@ -1283,6 +1305,15 @@ def _purge_world(
     monkeypatch.setattr(gateways, "family_of_session", family)
     monkeypatch.setattr(operator, "bound", binding)
     monkeypatch.setattr(gateways, "_withdraw", withdraw)
+
+    # without a store every record but a purged one counts as cached (`context.gone`: records this device no longer
+    # caches)
+    context.gone = set()
+
+    async def cached_record(_env: Any, _owner: str, _found: tuple[str, str], record: str) -> bool:
+        return record not in context.gone
+
+    monkeypatch.setattr(gateways, "_cached_record", cached_record)
     return context, done
 
 
@@ -1296,6 +1327,35 @@ def test_a_purge_withdraws_the_record_the_gateway_holds_not_the_sessions_owner(m
     asyncio.run(gateways.on_purge(context, OWNER, "openai_subscription"))
     assert done == []
     asyncio.run(gateways.on_purge(context, org, "openai_subscription"))
+    assert done == [("s1", "credential_deleted")]
+
+
+@pytest.mark.parametrize("restarted", [False, True])
+def test_a_purge_of_one_record_leaves_the_sessions_of_another_alone(
+    monkeypatch: pytest.MonkeyPatch, restarted: bool
+) -> None:
+    """ADR-1882 as amended on 2026-12-24: an organization holds several records of the second program. A purge names the
+    record it deleted, so a session whose gateway holds another one of the organization keeps it - by its stamp, or
+    after a restart of the daemon (`restarted`) by the holder its row keeps -, unless this device caches that one no
+    more; a purge of the held record withdraws exactly the sessions that hold it."""
+    from agent_runner.model import gateways  # noqa: PLC0415
+
+    org = desired().org_id
+    stamp = access.Stamp(access="subscription", owner_id=org, version=5, record="record-a")
+
+    def world() -> tuple[Any, list[tuple[str, str]]]:
+        context, done = _purge_world(monkeypatch, None if restarted else stamp)
+        context.held["s1"], context.held_kind["s1"] = access.holder_of(stamp), "subscription"
+        return context, done
+
+    context, done = world()
+    asyncio.run(gateways.on_purge(context, org, "openai_subscription", "record-b"))
+    assert done == []
+    asyncio.run(gateways.on_purge(context, org, "openai_subscription", "record-a"))
+    assert done == [("s1", "credential_deleted")]
+    context, done = world()
+    context.gone.add("record-a")  # its own purge was missed: the session holds no cached record of the organization
+    asyncio.run(gateways.on_purge(context, org, "openai_subscription", "record-b"))
     assert done == [("s1", "credential_deleted")]
 
 

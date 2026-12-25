@@ -595,10 +595,10 @@
     },
     "pull_records_outside_hub": {
       "environments": {
-        "dev": true,
-        "stg": true,
-        "prd": true,
-        "local": true
+        "dev": false,
+        "stg": false,
+        "prd": false,
+        "local": false
       }
     },
     "work_through": {

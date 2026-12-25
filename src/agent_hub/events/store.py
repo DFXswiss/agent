@@ -33,12 +33,11 @@ Per event, in order (the first failing check gives the code, 03-api.md section 1
    `agent_runner.sessions.journal`) and states so with this `ref`, which the signature and the AAD cover. An event of
    an older runner, which still carries file contents, is refused: in the outbox that one item is `rejected` and the
    session goes on. Readers do not check the `ref` of these kinds, so the events stored before stay readable;
-7. a task-bound kind (`TASK_KINDS`: `prompt`, `task.meta`, `task.fields`, `task.agent_name`, `task.worklog`) names a
-   task of the
-   event's workgroup: the stored task's workgroup, or for a task the caller creates in the same transaction
-   (`created_tasks`) the workgroup it creates it in, is the header's `scope_id`, and no stored event of another scope
-   names a task that is not stored yet (`400 header_invalid` otherwise); such a creation holds `TASK_CREATE_LOCK` of
-   the task ID.
+7. a task-bound kind (`TASK_KINDS`: `prompt`, `task.meta`, `task.fields`, `task.agent_name`, `task.worklog`,
+   `task.todo`) names a task of the event's workgroup: the stored task's workgroup, or for a task the caller creates in
+   the same transaction (`created_tasks`) the workgroup it creates it in, is the header's `scope_id`, and no stored
+   event of another scope names a task that is not stored yet (`400 header_invalid` otherwise); such a creation holds
+   `TASK_CREATE_LOCK` of the task ID.
 
 What these checks read is read for every event of the call at once, not per event (ADR-1191): the stored events with
 the call's IDs (E9, one read, `_known`), the platform state (once per call, `_Logs`), and the sessions of its session
@@ -113,7 +112,7 @@ TASK_KINDS = frozenset(
     rule.kind for rule in KIND_RULES if rule.header.get("task") == "set" and rule.header.get("session") == "empty"
 )
 """The task-bound kinds of a workgroup without a session (`prompt`, `task.meta`, `task.fields`, `task.agent_name`,
-`task.worklog`): their `task` names a task of the event's workgroup (module docstring, check 7)."""
+`task.worklog`, `task.todo`): their `task` names a task of the event's workgroup (module docstring, check 7)."""
 TASK_CREATE_LOCK = 742180202
 """The first key of the two-key advisory lock of check 7 for a task the call creates (the second is a hash of the task
 ID): two creations of one ID - a task and a refused `person.request` - see each other's committed rows."""

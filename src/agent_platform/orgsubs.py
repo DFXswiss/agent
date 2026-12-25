@@ -9,8 +9,10 @@ subscriptions, the own mailbox included; the other `subscriptions` commands (`lo
 - `subscriptions org --org <org>`: `GET /v1/orgs/{org}/subscriptions?records=sealed` (one request: every record sealed
   as stored comes with the rows), each row with its label and address opened with the organization's key and its one
   name `title` (`subaddresses.own_title`: its address, else why there is none with its ID), the organization's
-  subscription of the second agent program (`program_subscriptions`, ADR-1882 as amended on 2026-12-21: kind, ID and
-  version; its login is `agent-platform program login --org <org>`), `rotation_due`, and - only while the
+  subscriptions of the second agent program (`program_subscriptions`, ADR-1882 as amended on 2026-12-24: the primary
+  one first, each with its name, note, status, state and need, `same_account_as` for a second login of one account;
+  managed by their ID as the others, a new one is `subscriptions add --for-org <org> --program`), `rotation_due`, and -
+  only while the
   organization holds a KAS login (ADR-418 as amended on 2026-12-23) - that login apart (`kas`: ID and version only,
   also while `org_kas` or `org_subscriptions` is off, when no command shows it); without one the answer is that of
   before.
@@ -25,18 +27,26 @@ subscriptions, the own mailbox included; the other `subscriptions` commands (`lo
   earlier job (after an interruption). The hub shows the job to every admin.
 - `subscriptions transfer --org <org> --program [--dry-run]` (ADR-1882 amendment of 2026-12-23): the caller's own
   subscription login of the second agent program (`openai_subscription`, its one primary record) moves to the
-  organization's one record of the kind without a new login, by the same job: opened with the caller's `CK` (a device
-  entitled to it logged it in), sealed again under the organization's newest epoch with the same ID and the next
-  version, one record - never two live copies of the login. A login whose access token is renewed within
+  organization without a new login - as its primary record, or as a further one beside it (amendment of 2026-12-25) -,
+  by the same job; a login of an account the organization already holds is refused (`same_account`), and the
+  organization's records that do not open here, so were not compared, are named (`not_compared`). It is opened
+  with the caller's `CK` (a device entitled to it logged it in), sealed again under the organization's newest epoch
+  with the same ID and the next version, one record - never two live copies of the login. A login whose access
+  token is renewed within
   `RENEW_BEFORE_S` plus `MOVE_MARGIN_S` is not moved (`renewal_due` with `retry_after`; the dry run names it), and a
   renewal stored before the item's write is opened and sealed again (`version_conflict`, `_move`). `--job <id>` goes
   on with it, `--back --job <id>` moves it back to the caller.
+- `subscriptions transfer --org <org> --id <subscription> [--dry-run]` (ADR-1882 amendment of 2026-12-25): exactly this
+  one of the caller's own subscriptions moves, of either program - a further one of the first program by the job above,
+  the own login of the second one as `--program` moves it. `--back --id <subscription>` moves one of the organization's
+  back that the caller moved there, whatever job or client moved it (`not_moved_by_you` for any other).
 - `subscriptions transfer --org <org> --back --job <id>`: the rollback - the records the caller moved with that job go
   back under the caller's own `CK`, as a job of the direction `to_user`.
 - `subscriptions org-rotate --org <org>`: a new epoch of the organization's credential key, wrapped for every reader
   of the verified log (assigned devices, active admins, their agents), with every record of the organization sealed
   again under it - its subscriptions, its subscription of the second program, its KAS login and its company GitHub
-  records, all or nothing; only when the KAS login is among them does the answer count them by kind (`kinds`). Run it
+  records, all or nothing, more than `ROTATED_AT_ONCE` of them uploaded in parts first (`_rotate`); only when the KAS
+  login is among them does the answer count them by kind (`kinds`). Run it
   when `subscriptions org` says `rotation_due` (an admin was removed or demoted). In a session the hub sends no KAS
   login of the organization (the owner's order "never to a session", `agent_platform.orgkas`) and refuses a rotation
   of an organization that holds one (`403 forbidden` `human_only`): the command answers `not_in_session`, nothing
@@ -85,7 +95,7 @@ A further answer exists only once an organization holds its KAS login, which a h
 from __future__ import annotations
 
 import secrets
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from typing import Any
 
@@ -140,9 +150,10 @@ def _sealed(
 
 # --- the subscription login of the second agent program (ADR-1882 amendment of 2026-12-23) ------------------------
 
-PROGRAM_KIND = "openai_subscription"
+PROGRAM_KIND = subscriptions.PROGRAM_KIND
 """The kind of the second agent program's subscription login: a person's one primary record of it moves to the
-organization's one primary record of it and back (`agent_hub.subscriptions.orgowned.PROGRAM_KINDS`)."""
+organization - its primary record, or a further one beside it - and back (`agent_hub.subscriptions.orgowned.
+PROGRAM_KINDS`)."""
 RENEW_BEFORE_S = 1800.0
 """How long before its access token expires the elected device renews the login (`agent_runner.quota.renewal.
 RENEW_BEFORE_S`, which a test keeps equal)."""
@@ -220,20 +231,149 @@ def _program_rows(answer: dict[str, Any]) -> list[dict[str, Any]]:
     return [item for item in rows if item.get("kind") == PROGRAM_KIND]
 
 
-def _org_program(account: Account, org: str) -> tuple[str, int, dict[str, Any]] | None:
-    """`(record ID, version, body)` of the organization's subscription login of the second program
-    (`program_records`), opened with its key after the check of its author (`opened_org_record`); None without one."""
-    found = _program_rows(account.call("GET", f"{_base(org)}/subscriptions"))
-    if not found:
-        return None
-    record = found[0].get("record")
+def _header(item: dict[str, Any]) -> dict[str, Any]:
+    """The header of a row's sealed record as the hub sent it, `{}` for a malformed one."""
+    record = item.get("record")
     header = record.get("header") if isinstance(record, dict) else None
-    if not isinstance(header, dict) or (header.get("owner"), header.get("kind")) != (org, PROGRAM_KIND):
-        raise subscriptions.Unverifiable("header_invalid")
+    return header if isinstance(header, dict) else {}
+
+
+def has_primary_program(account: Account, org: str) -> bool:
+    """Whether the organization holds its primary subscription of the second program (a row of a hub before the ADR-1882
+    amendment of 2026-12-24 names no `primary`: it lists the primary one alone)."""
+    rows = _program_rows(account.call("GET", f"{_base(org)}/subscriptions"))
+    return any(item.get("primary", True) is True for item in rows)
+
+
+def _org_programs(
+    account: Account, org: str, rows: list[dict[str, Any]]
+) -> Iterator[tuple[str, int, dict[str, Any] | str]]:
+    """`(record ID, version, body)` of each of the organization's subscriptions of the second program in `rows`, opened
+    with its key after the check of its author (`opened_org_record`); the code instead of the body of one that does not
+    open."""
+    if not rows:
+        return
     log = account.org_log(org)
     readers = cred_readers([log.state], org, excluded(account, log))
-    version, opened = opened_org_record(log, readers, account.org_cred_keys(org), record)
-    return str(header.get("id")), version, opened
+    keys = account.org_cred_keys(org)
+    for item in rows:
+        header = _header(item)
+        record_id = header.get("id")
+        try:
+            if (header.get("owner"), header.get("kind")) != (org, PROGRAM_KIND) or not isinstance(record_id, str):
+                raise subscriptions.Unverifiable("header_invalid")
+            version, body = opened_org_record(log, readers, keys, item.get("record"))
+        except subscriptions.Unverifiable as error:
+            yield str(record_id), 0, error.code
+        else:
+            yield record_id, version, body
+
+
+def _org_program(account: Account, org: str, record_id: str) -> tuple[str, int, dict[str, Any]] | None:
+    """`(record ID, version, body)` of the organization's subscription `record_id` of the second program; None when the
+    organization holds no such one, `Unverifiable` with its code when it does not open."""
+    rows = _program_rows(account.call("GET", f"{_base(org)}/subscriptions"))
+    for found, version, body in _org_programs(account, org, [r for r in rows if _header(r).get("id") == record_id]):
+        if isinstance(body, str):
+            raise subscriptions.Unverifiable(body)
+        return found, version, body
+    return None
+
+
+def _account_of(body: dict[str, Any]) -> tuple[str | None, object]:
+    """What tells two logins of the second program apart: the address in lower case and the account the login names."""
+    email = subaddresses.program_address(body)
+    return None if email is None else email.lower(), body.get("account_id")
+
+
+def _same_account(one: tuple[str | None, object], other: tuple[str | None, object]) -> bool:
+    """Whether two logins are of one account, which has one quota (ADR-1882, "One account, one record"): the same
+    address, and no two different accounts. The account alone says nothing: the members of a team share it, each with a
+    quota of their own; a login that names no address is compared with none."""
+    return one[0] is not None and one[0] == other[0] and (None in (one[1], other[1]) or one[1] == other[1])
+
+
+def _held_account(account: Account, org: str, body: dict[str, Any]) -> tuple[str | None, list[dict[str, str]]]:
+    """The ID of the organization's subscription of the second program that is a login of `body`'s account, None without
+    one, and the ones that could not be compared because they do not open here (`_not_compared`; all of them for a
+    caller without the organization's key); the hub cannot see the account, so the client that opens both compares
+    (`_same_account`)."""
+    ours = _account_of(body)
+    if ours[0] is None:
+        return None, []
+    same: str | None = None
+    skipped: list[dict[str, str]] = []
+    rows = _program_rows(account.call("GET", f"{_base(org)}/subscriptions"))
+    for record_id, _version, opened in _org_programs(account, org, rows):
+        if isinstance(opened, str):
+            skipped.append(_not_compared(record_id, opened))
+            continue
+        if same is None and _same_account(ours, _account_of(opened)):
+            same = record_id
+        opened.clear()
+    return same, skipped
+
+
+def _not_compared(record_id: str, code: str) -> dict[str, str]:
+    """An entry of `not_compared`: a subscription of the organization whose account is unknown here, since its record
+    does not open, and why (`unverifiable`, as `subscriptions org` names it). It may be of the compared account."""
+    return {"id": record_id, "unverifiable": code}
+
+
+def refuse_same_account(account: Account, org: str, record_id: str) -> list[dict[str, str]]:
+    """The check of ADR-1882 point 8 ("One account, one record") after a login of the organization's subscription
+    `record_id` of the second program ended, by the client of the admin who followed it: a login learns its account only
+    at the provider, so it can be compared (`_same_account`) only now. When another logged-in one of the organization is
+    of the same account and was written before this one (the time in its header), this login is taken back - the record
+    it created is removed, one that existed keeps its name and note and is logged out - and refused with
+    `same_account_login` and the other's ID.
+
+    A renewal or a change of the name signs that time again, so it tells which record was written last, not which login
+    is the older one: right after a login that is this login. When the other one was written since, both stay and
+    `subscriptions org` marks them (`same_account_as`); a follow-up repeated later, after such a write of its own
+    record, can take the earlier login back instead.
+
+    Returned are the subscriptions this login was not compared with because they do not open here (`_not_compared`). The
+    login's own record is among them when it does not open: then it was compared with none."""
+    rows = _program_rows(account.call("GET", f"{_base(org)}/subscriptions"))
+    written = {str(_header(item).get("id")): str(_header(item).get("ts")) for item in rows}
+    found: dict[str, tuple[int, tuple[str | None, object]]] = {}
+    skipped: list[dict[str, str]] = []
+    ended = False  # the record holds no login (any more), so there is no account to compare
+    for held, version, opened in _org_programs(account, org, rows):
+        if isinstance(opened, str):
+            skipped.append(_not_compared(held, opened))
+            continue
+        if "token" in opened:
+            found[held] = (version, _account_of(opened))
+        elif held == record_id:
+            ended = True
+        opened.clear()
+    if record_id not in found:
+        return [] if ended else skipped
+    version, ours = found[record_id]
+    others = (
+        held
+        for held, (_version, theirs) in found.items()
+        if held != record_id and written[held] < written[record_id] and _same_account(ours, theirs)
+    )
+    same = next(others, None)
+    if same is None:
+        return skipped
+    if version == 1:
+        subscriptions.discard(account, record_id)
+    else:
+        subscriptions.change(account, record_id, _refused_login, program_edit=_refused_login)
+    revoke_at = subscriptions.PROGRAM_REVOKE_AT
+    raise PlatformError("invalid_argument", reason="same_account_login", subscription_id=same, revoke_at=revoke_at)
+
+
+def _refused_login(body: dict[str, Any]) -> None:
+    """The logged-out form of a record whose new login was refused: only the owner's words stay, not the address, which
+    is the other record's."""
+    kept = {name: body[name] for name in subscriptions.LIMITS if name in body}
+    body.clear()
+    body.update(kept, relogin="logged_out")
 
 
 def _program_entry(record_id: str, version: int, body: dict[str, Any], now: float) -> dict[str, Any]:
@@ -248,8 +388,11 @@ def _program_entry(record_id: str, version: int, body: dict[str, Any], now: floa
 
 def _program_transfer(account: Account, org: str, *, dry_run: bool) -> dict[str, Any]:
     """`subscriptions transfer --program` (module docstring): the caller's own subscription login of the second
-    program moves to the organization's one record of the kind, without a new login. A login that does not open is
-    `unverifiable` with its code, before any job (as `org-rotate` answers it); nothing of it is printed."""
+    program moves to the organization without a new login: its primary record of the kind, or a further one beside it.
+    A login that does not open is `unverifiable` with its code, before any job (as `org-rotate` answers it); nothing of
+    it is printed. One whose account the organization already holds is not moved (`same_account`; the dry run names the
+    organization's as `same_account_as`). The organization's subscriptions whose records do not open here were not
+    compared: the dry run's entry, the answer and a failure of the job name them (`not_compared`)."""
     try:
         found = _own_program(account)
     except subscriptions.Unverifiable as error:
@@ -259,16 +402,27 @@ def _program_transfer(account: Account, org: str, *, dry_run: bool) -> dict[str,
     record_id, version, body = found
     try:
         entry = _program_entry(record_id, version, body, datetime.now(UTC).timestamp())
+        same, skipped = _held_account(account, org, body)
     finally:
         body.clear()
+    if same is not None:
+        entry["same_account_as"] = same
+    named = {"not_compared": skipped} if skipped else {}
+    entry.update(named)
     if dry_run:
         return {"org_id": org, "program": True, "dry_run": True, "subscriptions": [entry]}
+    if same is not None:
+        raise PlatformError("invalid_argument", reason="same_account", subscription_id=same)
     if entry["renewal_due"]:
         raise PlatformError("invalid_argument", reason="renewal_due", retry_after=entry["retry_after"])
     ensure_key(account, org)
     job = uuid7()
     body_of_job = {"id": job, "direction": "to_org", "filter": f"program={PROGRAM_KIND}", "subscriptions": [record_id]}
-    return _started_job(account, org, body_of_job)
+    try:
+        return {**_started_job(account, org, body_of_job), **named}
+    except PlatformError as error:
+        error.fields.update(named)  # `--job` ends this move later without a comparison of its own
+        raise
 
 
 def _started_job(account: Account, org: str, body: dict[str, Any]) -> dict[str, Any]:
@@ -291,6 +445,7 @@ def _started_job(account: Account, org: str, body: dict[str, Any]) -> dict[str, 
         if may_have_taken_effect(error):
             # the hub may hold the job: the failure names its ID, never claiming that it exists
             error.fields.update(reason="transfer_unconfirmed", transfer_id=job)
+        subscriptions.explain(error)
         raise
     try:
         return _resume(account, org, job)
@@ -300,31 +455,25 @@ def _started_job(account: Account, org: str, body: dict[str, Any]) -> dict[str, 
         raise
 
 
-def _program_id(account: Account, org: str, *, to_org: bool) -> str | None:
-    """The ID of the program login a job's items may name, from its header alone (nothing is opened): the caller's own
-    one for a job towards the organization, the organization's one for a job back to the caller; None without one."""
+def _program_ids(account: Account, org: str, *, to_org: bool) -> frozenset[str]:
+    """The IDs of the program logins a job's items may name, from their headers alone (nothing is opened): the caller's
+    own one for a job towards the organization, each of the organization's for a job back to the caller."""
     if to_org:
         try:
-            answer = account.call("GET", f"/v1/me/credentials/{PROGRAM_KIND}")
+            rows = [account.call("GET", f"/v1/me/credentials/{PROGRAM_KIND}")]
         except PlatformError as error:
             if error.fields.get("hub_error") == "not_found":
-                return None
+                return frozenset()
             raise
-        records = [answer.get("record")]
     else:
-        listed = account.call("GET", f"{_base(org)}/subscriptions")
-        records = [item.get("record") for item in _program_rows(listed)]
-    for record in records:
-        header = record.get("header") if isinstance(record, dict) else None
-        if isinstance(header, dict) and isinstance(header.get("id"), str):
-            return str(header["id"])
-    return None
+        rows = _program_rows(account.call("GET", f"{_base(org)}/subscriptions"))
+    return frozenset(str(_header(item)["id"]) for item in rows if isinstance(_header(item).get("id"), str))
 
 
 def _opened_program(account: Account, org: str, record_id: str, target: str | None) -> tuple[int, dict[str, Any]]:
     """The version and body of the program login a job moves (`_move`): the caller's own one towards the organization
-    (`target` None), the organization's one back to the caller; `not_found` when it is not the job's record."""
-    found = _own_program(account) if target is None else _org_program(account, org)
+    (`target` None), the organization's `record_id` back to the caller; `not_found` when it is not there any more."""
+    found = _own_program(account) if target is None else _org_program(account, org, record_id)
     if found is None or found[0] != record_id:
         if found is not None:
             found[2].clear()
@@ -404,26 +553,28 @@ def org_list(account: Account, args: Any, _context: Context) -> dict[str, Any]:
 
 
 def _program_list(account: Account, org: str, answer: dict[str, Any], keys: dict[int, bytes]) -> list[dict[str, Any]]:
-    """The organization's subscription of the second agent program in `subscriptions org` (ADR-1882 as amended), from
-    the same answer: opened with the organization's key after the check of its author (`opened_org_record`), titled by
-    the address its access token names by the one naming rule (`subaddresses.program_title`), never a secret. One that
-    does not verify or open names why (`unverifiable` and its title) and no status."""
+    """The organization's subscriptions of the second agent program in `subscriptions org` (ADR-1882 as amended), from
+    the same answer, the primary one first: each opened with the organization's key after the check of its author
+    (`opened_org_record`), titled by its address by the one naming rule (`subaddresses.program_title`), with its name
+    and note, and `primary`, `state` and `need` as the hub names them (none from an older hub), never a secret. One that
+    does not verify or open names why (`unverifiable` and its title) and no status; a login of the account of an
+    earlier row names that row (`same_account_as`: both share one quota)."""
     rows = _program_rows(answer)
     if not rows:
         return []
     log = account.org_log(org)
     readers = cred_readers([log.state], org, excluded(account, log))
     program = []
+    accounts: list[tuple[str, tuple[str | None, object]]] = []
     for item in rows:
-        record = item.get("record")
-        header = record.get("header") if isinstance(record, dict) else None
-        header = header if isinstance(header, dict) else {}
+        record, header = item.get("record"), _header(item)
         # a record without an ID is named by the placeholder of an unknown one in its sentence
         record_id = str(header["id"]) if isinstance(header.get("id"), str) else "unknown"
         entry: dict[str, Any] = {"kind": item.get("kind"), "id": header.get("id"), "version": header.get("version")}
+        entry.update({name: item[name] for name in ("primary", "state", "need") if name in item})
         try:
-            ours = (header.get("owner"), header.get("kind")) == (org, PROGRAM_KIND)
-            if not ours or not isinstance(header.get("id"), str):
+            owned = (header.get("owner"), header.get("kind")) == (org, PROGRAM_KIND)
+            if not owned or not isinstance(header.get("id"), str):
                 raise subscriptions.Unverifiable("header_invalid")
             _version, body = opened_org_record(log, readers, keys, record)
         except subscriptions.Unverifiable as error:
@@ -431,8 +582,14 @@ def _program_list(account: Account, org: str, answer: dict[str, Any], keys: dict
             entry.update(subaddresses.own_title({"id": record_id, "unverifiable": error.code}))
         else:
             token = body.get("token")
+            ours = _account_of(body)
+            email = subaddresses.program_address(body)
+            entry.update({name: body[name] for name in ("name", "note") if name in body})
             body.clear()
-            email = subaddresses.token_address(token)
+            same = next((found for found, other in accounts if _same_account(ours, other)), None)
+            if same is not None:
+                entry["same_account_as"] = same
+            accounts.append((record_id, ours))
             entry["status"] = "logged_in" if isinstance(token, str) and token else "not_logged_in"
             entry.update(subaddresses.program_title((record_id, email), record_id))
         program.append(entry)
@@ -533,6 +690,7 @@ def _move(
             if program and not retried and error.fields.get("hub_error") == "version_conflict":
                 retried = True  # a renewal stored a newer version: open it and seal it again, once
                 continue
+            subscriptions.explain(error)
             raise
         return {"id": record_id, "state": answer.get("state"), "version": answer.get("version")}
 
@@ -548,6 +706,10 @@ def transfer(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     """`subscriptions transfer` (module docstring)."""
     org = uuid_argument(args.org)
     program = bool(getattr(args, "program", False))
+    if getattr(args, "id", None) is not None:
+        if args.job is not None or args.domain is not None or program or (args.back and args.dry_run):
+            raise PlatformError("invalid_argument", reason="transfer")
+        return _by_id(account, org, uuid_argument(args.id), args)
     if args.back:
         if args.job is None or args.domain is not None or args.dry_run or program:
             raise PlatformError("invalid_argument", reason="transfer")
@@ -575,8 +737,57 @@ def transfer(account: Account, args: Any, _context: Context) -> dict[str, Any]:
         "filter": f"domain={domain}",
         "subscriptions": sorted(item["id"] for item in movable),
     }
-    account.call("POST", f"{_base(org)}/subscription-transfers", body)
+    try:
+        account.call("POST", f"{_base(org)}/subscription-transfers", body)
+    except PlatformError as error:
+        subscriptions.explain(error)
+        raise
     return _resume(account, org, job)
+
+
+def _by_id(account: Account, org: str, record_id: str, args: Any) -> dict[str, Any]:
+    """`subscriptions transfer --id` (module docstring): the way back, or the move of the own subscription it names."""
+    if args.back:
+        return _back_one(account, org, record_id)
+    if record_id in _program_ids(account, org, to_org=True):
+        return _program_transfer(account, org, dry_run=bool(args.dry_run))
+    return _transfer_one(account, org, record_id, dry_run=bool(args.dry_run))
+
+
+def _transfer_one(account: Account, org: str, record_id: str, *, dry_run: bool) -> dict[str, Any]:
+    """`subscriptions transfer --id` of an own further subscription of the first program (module docstring). One that is
+    not the caller's is `not_found`, the primary one `primary`, one that does not open names its code; each before any
+    job."""
+    answer = subscriptions.fetch(account, record_id)
+    if answer is None or answer.get("owner_id") != account.user_id:
+        raise PlatformError("not_found")
+    if answer.get("primary") is True:
+        raise PlatformError("invalid_argument", reason="primary")
+    try:
+        _header_of, body = subscriptions.open_own(account, record_id, answer, account.cred_keys())
+    except subscriptions.Unverifiable as error:
+        raise unverified(error.code) from None
+    entry = {"id": record_id, "name": body.get("name"), "email": body.get("email")}
+    body.pop("mailbox", {}).clear()
+    body.clear()
+    if dry_run:
+        return {"org_id": org, "dry_run": True, "subscriptions": [entry]}
+    ensure_key(account, org)
+    body_of_job = {"id": uuid7(), "direction": "to_org", "filter": f"id={record_id}", "subscriptions": [record_id]}
+    return _started_job(account, org, body_of_job)
+
+
+def _back_one(account: Account, org: str, record_id: str) -> dict[str, Any]:
+    """`subscriptions transfer --back --id` (module docstring): the hub takes it back only to the person whose move
+    brought it to the organization and refuses any other one (`not_moved_by_you`)."""
+    body = {"id": uuid7(), "direction": "to_user", "filter": f"id={record_id}", "subscriptions": [record_id]}
+    try:
+        return _started_job(account, org, body)
+    except PlatformError as error:
+        refused = error.fields.get("hub_error") == "request_invalid"
+        if refused and error.detail.get("pointers") == ["/subscriptions"]:
+            error.fields["reason"] = "not_moved_by_you"
+        raise
 
 
 def _resume(account: Account, org: str, job: str) -> dict[str, Any]:
@@ -589,8 +800,8 @@ def _resume(account: Account, org: str, job: str) -> dict[str, Any]:
         for item in view["items"]
         if isinstance(item, dict) and item.get("state") == "pending"
     ]
-    program = _program_id(account, org, to_org=target is None) if pending else None
-    moved = [_move(account, org, job, record_id, target, program=record_id == program) for record_id in pending]
+    programs = _program_ids(account, org, to_org=target is None) if pending else frozenset()
+    moved = [_move(account, org, job, record_id, target, program=record_id in programs) for record_id in pending]
     final = _job(account, org, job)
     items = final["items"]
     return {"org_id": org, "transfer": final["transfer"], "moved": _stored(moved, items), "items": items}
@@ -763,9 +974,39 @@ def _rotate(account: Account, org: str, epoch: int, opened: list[tuple[str, int,
             id=record_id, owner=org, kind=kind, version=version + 1, epoch=epoch, author=account.actor, ts=_now()
         )
         records.append(seal_credential(key, fields, body_json(body), account.signer.sig))
-    account.call("POST", f"{_base(org)}/credentials/rotate", {"epoch": epoch, "wraps": wraps, "records": records})
+    if len(records) <= ROTATED_AT_ONCE:
+        account.call("POST", f"{_base(org)}/credentials/rotate", {"epoch": epoch, "wraps": wraps, "records": records})
+    else:
+        rotation = f"{_base(org)}/credentials/rotations/{uuid7()}"
+        for part in _parts(records):
+            account.call("POST", f"{rotation}/records", {"epoch": epoch, "records": part})
+        account.call("POST", f"{rotation}/finish", {"epoch": epoch, "wraps": wraps})
     account.refresh_wraps()
     return epoch, key
+
+
+ROTATED_AT_ONCE = 222
+"""The most records of one `POST .../credentials/rotate`; more go in parts (ADR-1882, "Built: a limit per program")."""
+PART_RECORDS = 100
+"""The most records of one part (`org-credentials-rotation-records.request.json`)."""
+PART_BYTES = 900 * 1024
+"""The most characters of ciphertext of one part: the rest of the hub's bound of a body (1 MiB) is for the headers and
+signatures of `PART_RECORDS` records, about 700 bytes each."""
+
+
+def _parts(records: list[dict[str, Any]]) -> Iterator[list[dict[str, Any]]]:
+    """The records of a rotation in parts of at most `PART_RECORDS` and, beyond one record, `PART_BYTES`."""
+    part: list[dict[str, Any]] = []
+    size = 0
+    for record in records:
+        length = len(record["ct"])
+        if part and (len(part) == PART_RECORDS or size + length > PART_BYTES):
+            yield part
+            part, size = [], 0
+        part.append(record)
+        size += length
+    if part:
+        yield part
 
 
 def with_keys[T](account: Account, org: str, read: Callable[[dict[int, bytes]], T]) -> T:
@@ -871,13 +1112,14 @@ def register(tree: Tree, group: Any) -> None:
         group,
         "transfer",
         transfer,
-        "move your own subscriptions of an address domain to an organization without a new login (or --back)",
+        "move your own subscriptions to an organization without a new login: one, or an address domain (or --back)",
         writes=True,
         example="agent-platform subscriptions transfer --org <org_id> --domain example.com --dry-run",
         words="übertragen umziehen organisation domain abos transfer move organization domain subscriptions",
         then="agent-platform subscriptions org --org <org_id>",
     )
     sub.add_argument("--org", required=True)
+    sub.add_argument("--id", help="exactly this subscription, of either program (with --back: one you moved there)")
     sub.add_argument("--domain", help="the address domain, e.g. example.com (addresses ending in @<domain>)")
     sub.add_argument(
         "--program",
@@ -886,7 +1128,7 @@ def register(tree: Tree, group: Any) -> None:
     )
     sub.add_argument("--dry-run", action="store_true", help="only show which subscriptions would move")
     sub.add_argument("--job", help="go on with the pending items of this job (with --back: undo it)")
-    sub.add_argument("--back", action="store_true", help="move the subscriptions of --job back to you")
+    sub.add_argument("--back", action="store_true", help="move what --job moved, or the one of --id, back to you")
     sub = tree.command(
         group,
         "org-rotate",
@@ -903,7 +1145,7 @@ def register(tree: Tree, group: Any) -> None:
         subaddresses.store,
         "store the e-mail addresses of your subscriptions (or with --org of an organization's) for the members",
         writes=True,
-        example="agent-platform subscriptions addresses --org <org_id>",
+        example="agent-platform subscriptions addresses",
         words="adresse email speichern mitglieder titel address e-mail store members title",
         then="agent-platform subscriptions list",
     )

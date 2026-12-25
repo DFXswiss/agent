@@ -5,13 +5,16 @@
   `stale.sweep_pull` in its transaction, then `stale.sweep` (section 6: every open request whose observed facts moved
   since its creation, whose pull request closed or that expired becomes `void`). While the feature `merge_requests` is
   off, or without a provider, it reads nothing and every release approval is refused (`facts_missing`, or the routes
-  are gone); the sweep runs anyway, so the reader's recorded changes void a request also then.
+  are gone); the sweep runs anyway, so the reader's recorded changes void a request also then. Then, for the waiting
+  canaries (section 13), `canary.read_heads` keeps the head of the canary branch (with a provider) and `canary.settle`
+  judges each from the database alone.
 - `release.overview` every `INTERVAL_SECONDS`, a little after `release.facts`, reads what a release brings once per
   pair of its head and the head of `main`, and every time which checks GitHub requires on `main` (`overview.collect`,
   `rules.run_pass`, section 12).
 - `release.trust` every `TRUST_SECONDS`, first at once, reads the trusted configuration of the hub's host
-  (`HubConfig.release_trust_dir`, `trust.reload`) into memory; the only reader of those files. A failed read leaves no
-  trust in memory (fail-closed) and is logged with its code only.
+  (`HubConfig.release_trust_dir`, `trust.reload`) into memory; the only reader of those files in the hub (the
+  command `agent-hub release canary` reads them in its own process). A failed read leaves no trust in memory
+  (fail-closed) and is logged with its code only.
 """
 
 from __future__ import annotations
@@ -22,7 +25,7 @@ from typing import Any
 from agent_hub.features import MERGE_REQUESTS
 from agent_hub.jobs import Job
 from agent_hub.merging.jobs import tokens_of
-from agent_hub.release import facts, overview, stale, trust
+from agent_hub.release import canary, facts, overview, stale, trust
 
 LOG = logging.getLogger("agent_hub.release")
 INTERVAL_SECONDS = 30.0
@@ -44,6 +47,11 @@ def collect(context: Any) -> int:
     voided = stale.sweep(context.pool, context.clock)  # also while the switch is off: nothing collects meanwhile
     if voided:
         LOG.info("release.facts voided=%d", len(voided))
+    # after the sweep, so a request voided in this pass ends its canary in the same pass; `settle` also while the
+    # feature `merge_requests` is off
+    if tokens is not None:
+        canary.read_heads(context.pool, context.clock, tokens)
+    canary.settle(context.pool, context.clock)
     return read
 
 

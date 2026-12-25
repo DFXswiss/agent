@@ -14,6 +14,8 @@ import pytest
 
 from agent_hub.contexts import watch as hub_watch
 from agent_hub.crypto import context
+from agent_hub.db.whole import WholeCursor
+from agent_hub.http import timing
 from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.sessions import prompts, recovery
 from agent_hub.stream import publish
@@ -140,6 +142,37 @@ def test_every_link_of_an_open_task_goes_to_the_device_of_its_newest_main_sessio
     assert report(checkpoints, item("checking"))[0] == 200
     assert [entry["tag"] for entry in watched(checkpoints)["items"]] == [person, TAG]
     assert {entry["tag"]: entry["watch"]["checked_at"] for entry in links(checkpoints)} == read
+
+
+def test_the_read_runs_no_transaction_and_receives_its_answers_whole(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1191 (#2703): the route's work is the device's view, the links, their auto-merge state and the notices (no
+    organization's core repositories here), each a statement of its own received in one call (`db.whole`), without the
+    `BEGIN`, isolation level and `COMMIT` that each waited for the interpreter once more under the hub's load; the
+    connection goes back with the hub's own cursors and transactions."""
+    scene(checkpoints)
+    expected = watched(checkpoints)
+    sent: list[str] = []
+    execute = WholeCursor._execute_gen
+
+    def counted(self: Any, query: Any, *args: Any, **options: Any) -> Any:
+        sent.append(str(query))
+        return execute(self, query, *args, **options)
+
+    figures = timing.Timings()
+    monkeypatch.setattr(timing, "TIMINGS", figures)
+    monkeypatch.setattr(WholeCursor, "_execute_gen", counted)
+    assert watched(checkpoints) == expected
+    assert len(sent) == 4, sent
+    assert sent[1] in (hub_watch._ASSIGNED, hub_watch._ASSIGNED_ENDS)
+    mine = [entry.shape.text for entry in figures.snapshot().statements if entry.owner.endswith(f"GET {TARGET}")]
+    assert mine
+    assert not [text for text in mine if "ISOLATION LEVEL" in text], mine
+    pool = checkpoints.outbox.hub.pool
+    for _ in range(pool.max_size):
+        with pool.connection() as connection:
+            assert (connection.autocommit, connection.cursor_factory) == (False, timing.TimedCursor)
 
 
 def test_closed_tasks_ended_pull_requests_and_links_without_a_body_are_not_watched(checkpoints: Checkpoints) -> None:

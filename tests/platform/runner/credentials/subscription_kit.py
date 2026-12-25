@@ -3,9 +3,13 @@ hub (answers and requests validated against the contract), subscription records 
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Any, cast
 from urllib.parse import parse_qs, urlsplit
+
+import pytest
 
 from agent_runner.crypto import credential as credential_format
 from agent_runner.crypto.encoding import parse_json
@@ -15,6 +19,7 @@ from .kit import WALL, CredHub, ck, make_record, ms
 
 Json = dict[str, Any]
 KIND = "claude_subscription"
+PROGRAM_KIND = "openai_subscription"
 
 
 def subscription_body(token: str | None = "double-subscription-token-1", **extra: Any) -> Json:
@@ -43,6 +48,25 @@ class SubscriptionHub:
     put_refusals: list[tuple[int, Json]] = field(default_factory=list)
     puts: list[Json] = field(default_factory=list)
     asked: list[str] = field(default_factory=list)
+    keyless: set[str] = field(default_factory=set)
+    """Owners whose key this device lost: reads are `404` and writes `403`, as for a record the hub does not hold
+    (`agent_hub.credentials.eligibility.holds`, `writes_for`)."""
+    programs: bool = True
+    """The hub's feature `multi_agent`: off, the second program's records are unknown and their list is empty."""
+    state_api: int | None = None
+    """`subscriptions.api` of the device state while `programs` is on (off: 6); None leaves the state as it is."""
+    state_refusals: list[tuple[int, Json]] = field(default_factory=list)
+
+    def hidden(self, owner: str, kind: str) -> bool:
+        return owner in self.keyless or (kind == PROGRAM_KIND and not self.programs)
+
+    def state(self, answered: tuple[int, Json]) -> tuple[int, Json]:
+        if self.state_refusals:
+            return self.state_refusals.pop(0)
+        if self.state_api is None:
+            return answered
+        section = {"api": self.state_api if self.programs else 6, "shared": [], "duplicates": []}
+        return answered[0], {**answered[1], "subscriptions": section}
 
     def install(self) -> SubscriptionHub:
         original = self.hub.route
@@ -54,30 +78,46 @@ class SubscriptionHub:
                 return self.answer(parts[3]) if method == "GET" else self.put(parts[3], body)
             if method == "GET" and parts == ["v1", "device", "subscriptions"]:
                 return self.listing(parse_qs(split.query))
+            if parts[:3] == ["v1", "device", "credentials"] and len(parts) == 5 and self.hidden(parts[3], parts[4]):
+                return (404, {"error": "not_found"}) if method == "GET" else (403, {"error": "forbidden"})
             answer: tuple[int, dict[str, Any]] = original(method, target, body)
+            if method == "GET" and parts == ["v1", "device", "state"]:
+                return self.state(answer)
+            self.primary_written(method, parts)
             return answer
 
         self.hub.route = route  # type: ignore[method-assign]
         return self
+
+    def primary_written(self, method: str, parts: list[str]) -> None:
+        """A write on the endpoint of the second program's primary record is a write of the same served record."""
+        if method != "PUT" or parts[:3] != ["v1", "device", "credentials"] or parts[4:] != [PROGRAM_KIND]:
+            return
+        record = self.hub.records.get((parts[3], PROGRAM_KIND))
+        if record is not None:
+            self.served[str(record["header"]["id"])] = Served(parts[3], True, record)
 
     def answer(self, record_id: str) -> tuple[int, Json]:
         self.asked.append(record_id)
         if record_id in self.refusals:
             return self.refusals[record_id]
         found = self.served.get(record_id)
-        if found is None:
+        if found is None or self.hidden(found.owner_id, found.record["header"]["kind"]):
             return 404, {"error": "not_found"}
         answer = {"owner_id": found.owner_id, "primary": found.primary, "record": found.record}
         self.hub.check("api/device-subscription-get.response.json", answer)
         return 200, answer
 
     def listing(self, query: dict[str, list[str]]) -> tuple[int, Json]:
+        kind = query.get("kind", [KIND])[0]
         self.hub.check("api/device-subscriptions-list.request.json", {k: v[0] for k, v in query.items()})
         owner = query["owner_id"][0]
         if owner in self.list_refusals:
             return self.list_refusals[owner]
         if owner in self.raw_lists:
             return 200, self.raw_lists[owner]
+        if owner in self.keyless:
+            return 404, {"error": "not_found"}
         items = [
             {
                 "id": record_id,
@@ -89,7 +129,7 @@ class SubscriptionHub:
                 "updated_at": ms(WALL),
             }
             for record_id, found in sorted(self.served.items())
-            if found.owner_id == owner
+            if found.owner_id == owner and found.record["header"]["kind"] == kind and not self.hidden(owner, kind)
         ]
         answer = {"subscriptions": items}
         self.hub.check("api/device-subscriptions-list.response.json", answer)
@@ -103,11 +143,20 @@ class SubscriptionHub:
         record = body["record"]
         header = credential_format.verify_credential(record, self.hub.device_public)
         owner = body["owner_id"]
-        if body.get("request_id") is not None:
-            request = self.hub.stored_requests.get(body["request_id"])
-            if request is None or request.closed or request.envelope["header"]["user"] != owner:
-                return 403, {"error": "forbidden"}
-        if (header["id"], header["owner"], header["kind"]) != (record_id, owner, KIND):
+        kind = str(header["kind"])
+        refused: tuple[int, Json] | None
+        if self.hidden(owner, kind):
+            refused = 403, {"error": "forbidden"}
+        elif kind == PROGRAM_KIND:
+            refused = self.refused_program(record_id, owner, body.get("request_id"))
+        else:
+            refused = self.refused_request(record_id, owner, body.get("request_id"))
+        if refused is not None:
+            return refused
+        if (header["id"], header["owner"], header["kind"]) != (record_id, owner, kind) or kind not in (
+            KIND,
+            PROGRAM_KIND,
+        ):
             return 400, {"error": "header_invalid"}
         if header["epoch"] != self.hub.ck_epoch:
             return 400, {"error": "epoch_stale"}
@@ -118,11 +167,40 @@ class SubscriptionHub:
         self.served[record_id] = Served(owner, False, record)
         return 200, {"version": version + 1}
 
+    def stored(self, record_id: str, owner: str) -> bool:
+        """The hub holds the record for `owner`: a write without a request needs that, whatever device sends it
+        (`agent_hub.subscriptions.routes._device_write_allowed`)."""
+        found = self.served.get(record_id)
+        return found is not None and found.owner_id == owner
+
+    def refused_request(self, record_id: str, owner: str, request_id: str | None) -> tuple[int, Json] | None:
+        """The hub's rule for a further record of the first program: without a request it is a stored one, a request it
+        names is an open one of its owner."""
+        if request_id is None:
+            return None if self.stored(record_id, owner) else (403, {"error": "forbidden"})
+        request = self.hub.stored_requests.get(request_id)
+        if request is None or request.closed or request.envelope["header"]["user"] != owner:
+            return 403, {"error": "forbidden"}
+        return None
+
+    def refused_program(self, record_id: str, owner: str, request_id: str | None) -> tuple[int, Json] | None:
+        """The hub's rule for a further record of the second program (ADR-1882): never the primary one; with a request
+        an open one, without one only a stored record and the device that renews the organization's records."""
+        found = self.served.get(record_id)
+        if found is not None and found.primary:
+            return 403, {"error": "forbidden"}
+        if request_id is None:
+            renews = owner in self.hub.renewers and self.stored(record_id, owner)
+            return None if renews else (403, {"error": "forbidden"})
+        request = self.hub.stored_requests.get(request_id)
+        return (403, {"error": "forbidden"}) if request is None or request.closed else None
+
     def add(
         self,
         body: Json,
         *,
         owner: str,
+        kind: str = KIND,
         author: str = "alice",
         primary: bool = False,
         version: int = 1,
@@ -130,8 +208,10 @@ class SubscriptionHub:
         record_id: str | None = None,
     ) -> str:
         found = record_id or uuid7()
-        record = make_record(body, owner=owner, kind=KIND, version=version, epoch=epoch, author=author, record_id=found)
+        record = make_record(body, owner=owner, kind=kind, version=version, epoch=epoch, author=author, record_id=found)
         self.served[found] = Served(owner, primary, record)
+        if primary and kind == PROGRAM_KIND:  # the same record on the endpoint of the primary one
+            self.hub.records[(owner, kind)] = record
         return found
 
     def opened(self, record_id: str, epoch: int | None = None) -> Json:
@@ -140,3 +220,23 @@ class SubscriptionHub:
         header = found.record["header"]
         key = ck(found.owner_id, epoch or int(header["epoch"]))
         return cast(Json, parse_json(credential_format.open_credential(key, found.record, self.hub.device_public)))
+
+
+def without_program_records(monkeypatch: pytest.MonkeyPatch) -> None:
+    """For a scene without a store: this device caches no record by ID, and the hub knows none."""
+    from agent_runner.credentials import program_records, subscriptions  # noqa: PLC0415
+
+    @asynccontextmanager
+    async def no_store(_pool: Any) -> AsyncIterator[Any]:
+        yield None
+
+    async def nothing(*_args: Any) -> None:
+        return None
+
+    async def elsewhere(*_args: Any) -> bool:
+        return False
+
+    monkeypatch.setattr(program_records, "session", no_store)
+    monkeypatch.setattr(program_records, "_known_elsewhere", elsewhere)
+    monkeypatch.setattr(subscriptions, "cached", nothing)
+    monkeypatch.setattr(subscriptions, "fetch", nothing)
