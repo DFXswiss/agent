@@ -225,11 +225,95 @@ jobs:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: pyproject.toml
+      # The cached Python environment and mypy's cache (ADR-2775): the key step names both caches, the restores bring
+      # them back when one fits, the environment is used only when it fits this Python and made anew otherwise, and the
+      # unchanged install command then only checks it. mypy checks its own cache: a module counts as checked only when
+      # its bytes, the bytes of every module it depends on, mypy's version and its options are those of the run that
+      # wrote the cache, and it still reports the errors it found there. Rule of the scope: a run reads only caches
+      # written by its own ref and, on a branch other than develop, staging and main, those of develop; it saves only on
+      # a push or a dispatch and only under its own ref, after every check passed, and the merge queue only reads. So
+      # develop, staging and main never read a cache that a pull request's branch wrote.
+      - name: The keys of the caches of this job
+        id: cachekey
+        env:
+          EVENT: ${{ github.event_name }}
+          EXTRAS: platform+platform-test+login
+          DEPS: ${{ hashFiles('pyproject.toml') }}
+        run: |
+          # ADR-2775: every value that defines the cached content is in its key, and the ref that wrote it; values come
+          # through env
+          own="${GITHUB_REF:-none}"
+          case "$own" in
+            refs/heads/develop | refs/heads/staging | refs/heads/main) read=("$own") ;;
+            *) read=("$own" refs/heads/develop) ;;
+          esac
+          save=no
+          case "$EVENT" in
+            push) save=always ;;
+            workflow_dispatch) save=new ;;
+          esac
+          python="${pythonLocation:-none}"
+          base="${RUNNER_OS:-none}-${RUNNER_ARCH:-none}-${ImageOS:-none}-${python//\//_}-${DEPS:-none}"
+          week=$(date -u +%G-W%V)
+          venv="light-venv-${EXTRAS}-${base}"
+          mypy="light-mypy-${base}"
+          {
+            echo "save=$save"
+            echo "venv_key=${venv}-${own}~${week}"
+            echo "venv_restore<<KEYS"
+            for ref in "${read[@]:1}"; do echo "${venv}-${ref}~${week}"; done
+            echo "KEYS"
+            echo "mypy_key=${mypy}-${own}~${GITHUB_SHA:-none}"
+            echo "mypy_restore<<KEYS"
+            for ref in "${read[@]}"; do echo "${mypy}-${ref}~"; done
+            echo "KEYS"
+          } >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: venv
+        with:
+          path: ~/light-venv
+          key: ${{ steps.cachekey.outputs.venv_key }}
+          restore-keys: ${{ steps.cachekey.outputs.venv_restore }}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: mypy
+        with:
+          path: .mypy_cache
+          key: ${{ steps.cachekey.outputs.mypy_key }}
+          restore-keys: ${{ steps.cachekey.outputs.mypy_restore }}
+      - name: The Python environment of the cache when it fits this Python, else a new one
+        run: |
+          # ADR-2775: a restored environment that does not fit costs a new one, never a check
+          venv="$HOME/light-venv"
+          if [ -n "${pythonLocation:-}" ] && [ -x "$venv/bin/python" ] \
+            && grep -qxF "home = $pythonLocation/bin" "$venv/pyvenv.cfg" 2> /dev/null \
+            && "$venv/bin/python" -c "import sys" 2> /dev/null; then
+            echo "the Python environment of the cache fits this Python; the install command checks it"
+          else
+            rm -rf "$venv"
+            python3 -m venv "$venv"
+          fi
+          echo "$venv/bin" >> "$GITHUB_PATH"
       # login: mypy also checks the tests of the login automation, which import playwright
       - run: python3 -m pip install -q -e ".[platform,platform-test,login]"
       # The same light checks on every event (ADR-1998): no web or E2E part, so no setup-node and no `npm ci`.
       - name: Static checks for this branch
         run: make -j2 --output-sync=target PYTHON=python3 MYPY_WORKERS=2 platform-types platform-lint
+      # Only after every check passed and only under this run's own ref (ADR-2775): a push saves when its exact key
+      # missed, a dispatch only when it restored nothing at all, the merge queue never
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: >-
+          steps.venv.outputs.cache-hit != 'true' && (steps.cachekey.outputs.save == 'always' ||
+          (steps.cachekey.outputs.save == 'new' && steps.venv.outputs.cache-matched-key == ''))
+        with:
+          path: ~/light-venv
+          key: ${{ steps.cachekey.outputs.venv_key }}
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: >-
+          steps.mypy.outputs.cache-hit != 'true' && (steps.cachekey.outputs.save == 'always' ||
+          (steps.cachekey.outputs.save == 'new' && steps.mypy.outputs.cache-matched-key == ''))
+        with:
+          path: .mypy_cache
+          key: ${{ steps.cachekey.outputs.mypy_key }}
       - name: Report the result of the dispatched run as a commit status
         if: always() && github.event_name == 'workflow_dispatch'
         env:

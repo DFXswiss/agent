@@ -766,7 +766,13 @@ The sums of the longest measured running times per event, with their runs in `te
 The runs of `web checks and release build` on a pull request replaced its estimate of 202 s with their longest time, 194 s; `tests/platform/test_ci_budget.py` names the run of each figure.
 The sum of a pull request update reaches the 600 s of the budget and leaves no room: the next longer measurement crosses it, and its work then moves to the manual suites.
 `tests/platform/test_ci_budget.py` sums every automatic job of every automatic workflow per event, fails above 600 s and checks that it names exactly the automatic jobs the workflow files run for each event.
-The job `check` of `platform-pr-check` sums the running time of the jobs of its run and warns above the run's share of the budget, 360 s for a dispatch and 360 s for a push.
+The job `check` of `platform-pr-check` compares the whole event with the budget ([ADR-2775](docs/platform/adr/2775-caches-of-the-light-checks-and-the-budget-of-the-event.md)).
+It sums the running time of the jobs of its run, the jobs of the run of `platform-static` for the same head and event, and the longest measured other automatic work of the event, 13 s for a dispatch and 71 s for a push.
+Where the run of `platform-static` cannot be read, its longest measured time counts, 111 s for a dispatch and 109 s for a push.
+It warns when that total passes 540 s; the warning never fails or cancels a job.
+The light jobs that install the platform's Python packages keep that environment in a cache, and `static` also keeps mypy's results ([ADR-2775](docs/platform/adr/2775-caches-of-the-light-checks-and-the-budget-of-the-event.md)).
+A run reads only caches its own ref wrote and, on a branch other than `develop`, `staging` and `main`, those of `develop`; it saves only on a push or a dispatch, under its own ref and after every check passed, so no cache a pull request's branch wrote reaches `develop`, `staging` or `main`.
+A cache that does not fit costs time and never hides an error: the install command runs on every run and checks the restored environment, and mypy checks every cached result against the bytes of the files.
 
 - `platform-pr-check` runs its parts as jobs on runners of their own: `platform tests` (the JSON and Markdown checks and the platform consistency tests, on every event) and `web checks and release build` (the web and E2E static checks and the web consistency and UI tests, then the release build checks, on one runner with one setup and one `npm ci`).
   Each part sets itself up, so the parts cost more runner time than one job and less wall time.

@@ -34,7 +34,7 @@
 #
 # The default CI budget (CONTRIBUTING.md): all automatic CI of one push or one pull request update uses at most 10
 # runner-minutes in total, the running time of every job of every workflow summed. tests/platform/test_ci_budget.py
-# holds the measured sum per event, and the job `check` warns when the jobs of its run near the run's share. The
+# holds the measured sum per event, and the job `check` warns when the whole event nears the budget (ADR-2775). The
 # `timeout-minutes: 10` of every job is only a safety net against a hung job, never the budget: it lies far above the
 # longest measured healthy run, so no healthy run is cancelled by it; a part over 7 minutes warns in the run.
 #
@@ -262,6 +262,66 @@ jobs:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: pyproject.toml
+      # The cached Python environment (ADR-2775): the key step names the cache, the restore brings it back when one
+      # fits, the next step uses it only when it fits this Python and makes a new one otherwise, and the unchanged
+      # install command then only checks it. Rule of the scope: a run reads only caches written by its own ref and, on
+      # a branch other than develop, staging and main, those of develop; it saves only on a push or a dispatch and only
+      # under its own ref, after every check passed, and the merge queue only reads. So develop, staging and main never
+      # read a cache that a pull request's branch wrote.
+      - name: The keys of the caches of this job
+        id: cachekey
+        env:
+          EVENT: ${{ github.event_name }}
+          EXTRAS: platform+platform-test
+          DEPS: ${{ hashFiles('pyproject.toml') }}
+        run: |
+          # ADR-2775: every value that defines the cached content is in its key, and the ref that wrote it; values come
+          # through env
+          own="${GITHUB_REF:-none}"
+          case "$own" in
+            refs/heads/develop | refs/heads/staging | refs/heads/main) read=("$own") ;;
+            *) read=("$own" refs/heads/develop) ;;
+          esac
+          save=no
+          case "$EVENT" in
+            push) save=always ;;
+            workflow_dispatch) save=new ;;
+          esac
+          python="${pythonLocation:-none}"
+          base="${RUNNER_OS:-none}-${RUNNER_ARCH:-none}-${ImageOS:-none}-${python//\//_}-${DEPS:-none}"
+          week=$(date -u +%G-W%V)
+          venv="light-venv-${EXTRAS}-${base}"
+          mypy="light-mypy-${base}"
+          {
+            echo "save=$save"
+            echo "venv_key=${venv}-${own}~${week}"
+            echo "venv_restore<<KEYS"
+            for ref in "${read[@]:1}"; do echo "${venv}-${ref}~${week}"; done
+            echo "KEYS"
+            echo "mypy_key=${mypy}-${own}~${GITHUB_SHA:-none}"
+            echo "mypy_restore<<KEYS"
+            for ref in "${read[@]}"; do echo "${mypy}-${ref}~"; done
+            echo "KEYS"
+          } >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: venv
+        with:
+          path: ~/light-venv
+          key: ${{ steps.cachekey.outputs.venv_key }}
+          restore-keys: ${{ steps.cachekey.outputs.venv_restore }}
+      - name: The Python environment of the cache when it fits this Python, else a new one
+        run: |
+          # ADR-2775: a restored environment that does not fit costs a new one, never a check
+          venv="$HOME/light-venv"
+          if [ -n "${pythonLocation:-}" ] && [ -x "$venv/bin/python" ] \
+            && grep -qxF "home = $pythonLocation/bin" "$venv/pyvenv.cfg" 2> /dev/null \
+            && "$venv/bin/python" -c "import sys" 2> /dev/null; then
+            echo "the Python environment of the cache fits this Python; the install command checks it"
+          else
+            rm -rf "$venv"
+            python3 -m venv "$venv"
+          fi
+          echo "$venv/bin" >> "$GITHUB_PATH"
       - run: python3 -m pip install -q -e ".[platform,platform-test]"
       # One guard of tests/platform/launcher reads the launcher's build. The platform tests never run it here
       # (`LAUNCHER_CHECK=skipped`, tests/platform/launcher/source.py): no light job builds the launcher, and the job
@@ -271,12 +331,22 @@ jobs:
         env:
           LAUNCHER_CHECK: skipped
         run: python3 -I scripts/light_consistency.py platform
+      # Only after every check passed and only under this run's own ref (ADR-2775): a push saves when its exact key
+      # missed, a dispatch only when it restored nothing at all, the merge queue never; the part `web` installs the
+      # same environment and only reads it
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: >-
+          steps.venv.outputs.cache-hit != 'true' && (steps.cachekey.outputs.save == 'always' ||
+          (steps.cachekey.outputs.save == 'new' && steps.venv.outputs.cache-matched-key == ''))
+        with:
+          path: ~/light-venv
+          key: ${{ steps.cachekey.outputs.venv_key }}
       - name: The time of this part
         env:
           PART: platform tests
         run: |
           # The limit of 10 minutes is a safety net against a hung job; a part over 7 warns long before it, and the job
-          # `check` compares the whole run with its share of the CI budget (test_ci_budget.py)
+          # `check` compares the whole event with the CI budget (test_ci_budget.py)
           if ! [[ "${PART_START:-}" =~ ^[0-9]+$ ]]; then exit 0; fi
           took=$(($(date -u +%s) - PART_START))
           echo "${PART} took ${took} s"
@@ -400,6 +470,65 @@ jobs:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: pyproject.toml
+      # The cached Python environment of the part `platform`, the same three steps and rule (ADR-2775); this part only
+      # reads it and saves nothing
+      - name: The keys of the caches of this job
+        if: steps.need.outputs.needed == 'yes'
+        id: cachekey
+        env:
+          EVENT: ${{ github.event_name }}
+          EXTRAS: platform+platform-test
+          DEPS: ${{ hashFiles('pyproject.toml') }}
+        run: |
+          # ADR-2775: every value that defines the cached content is in its key, and the ref that wrote it; values come
+          # through env
+          own="${GITHUB_REF:-none}"
+          case "$own" in
+            refs/heads/develop | refs/heads/staging | refs/heads/main) read=("$own") ;;
+            *) read=("$own" refs/heads/develop) ;;
+          esac
+          save=no
+          case "$EVENT" in
+            push) save=always ;;
+            workflow_dispatch) save=new ;;
+          esac
+          python="${pythonLocation:-none}"
+          base="${RUNNER_OS:-none}-${RUNNER_ARCH:-none}-${ImageOS:-none}-${python//\//_}-${DEPS:-none}"
+          week=$(date -u +%G-W%V)
+          venv="light-venv-${EXTRAS}-${base}"
+          mypy="light-mypy-${base}"
+          {
+            echo "save=$save"
+            echo "venv_key=${venv}-${own}~${week}"
+            echo "venv_restore<<KEYS"
+            for ref in "${read[@]:1}"; do echo "${venv}-${ref}~${week}"; done
+            echo "KEYS"
+            echo "mypy_key=${mypy}-${own}~${GITHUB_SHA:-none}"
+            echo "mypy_restore<<KEYS"
+            for ref in "${read[@]}"; do echo "${mypy}-${ref}~"; done
+            echo "KEYS"
+          } >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.need.outputs.needed == 'yes'
+        id: venv
+        with:
+          path: ~/light-venv
+          key: ${{ steps.cachekey.outputs.venv_key }}
+          restore-keys: ${{ steps.cachekey.outputs.venv_restore }}
+      - name: The Python environment of the cache when it fits this Python, else a new one
+        if: steps.need.outputs.needed == 'yes'
+        run: |
+          # ADR-2775: a restored environment that does not fit costs a new one, never a check
+          venv="$HOME/light-venv"
+          if [ -n "${pythonLocation:-}" ] && [ -x "$venv/bin/python" ] \
+            && grep -qxF "home = $pythonLocation/bin" "$venv/pyvenv.cfg" 2> /dev/null \
+            && "$venv/bin/python" -c "import sys" 2> /dev/null; then
+            echo "the Python environment of the cache fits this Python; the install command checks it"
+          else
+            rm -rf "$venv"
+            python3 -m venv "$venv"
+          fi
+          echo "$venv/bin" >> "$GITHUB_PATH"
       - run: python3 -m pip install -q -e ".[platform,platform-test]"
         if: steps.need.outputs.needed == 'yes'
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -481,7 +610,7 @@ jobs:
           PART: web checks and release build
         run: |
           # The limit of 10 minutes is a safety net against a hung job; a part over 7 warns long before it, and the job
-          # `check` compares the whole run with its share of the CI budget (test_ci_budget.py)
+          # `check` compares the whole event with the CI budget (test_ci_budget.py)
           if ! [[ "${PART_START:-}" =~ ^[0-9]+$ ]]; then exit 0; fi
           took=$(($(date -u +%s) - PART_START))
           echo "${PART} took ${took} s"
@@ -580,31 +709,51 @@ jobs:
             echo "FAILED_PART=$failed" >> "$GITHUB_ENV"
             exit 1
           fi
-      # The default CI budget counts the running time of every automatic job of the event (CONTRIBUTING.md). This run's
-      # share is 600 s less the longest measured other automatic work of its event and a margin of 60 s, rounded down to
-      # a whole minute: 360 s for a dispatch and the merge queue and 360 s for a push (tests/platform/test_ci_budget.py
-      # derives both, each on its own line, so a new measurement moves one without the other). The step sums
-      # the running time of every job of this attempt so far, this one included, and warns above the share; it never
-      # fails the job, and a failed read only leaves the comparison out.
-      - name: The running time of this run against its share of the CI budget
+      # The default CI budget counts the running time of every automatic job of the event (CONTRIBUTING.md), 600 s. The
+      # step compares the whole event (ADR-2775): the running time of every job of this attempt so far, this one
+      # included, plus the jobs of the newest run of platform-static for the same head and event, read from the API,
+      # plus the longest measured other automatic work of the event (`other`: the gate's dispatch for a dispatch and the
+      # merge queue, the release pull request, the release source check and the release gate for a push). Where the
+      # run of platform-static cannot be read, its longest measured figure counts (`static`). It warns when that total
+      # passes `limit`, 600 s less a margin of 60 s. tests/platform/test_ci_budget.py derives `other` and `static` from
+      # its measurements, each event kind on its own line. The step never fails the job, and a failed read of this
+      # run's jobs only leaves the comparison out.
+      - name: The running time of this event against the CI budget
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
         run: |
-          share=360
-          if [ "$EVENT" = push ]; then share=360; fi
-          jobs="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs"
+          limit=540
+          other=13
+          static=111
+          if [ "$EVENT" = push ]; then other=71; static=109; fi
+          api="repos/$GITHUB_REPOSITORY"
           now=$(date -u +%s)
-          took=$(NOW="$now" gh api "$jobs" --jq '[.jobs[] | select(.started_at != null and .conclusion != "skipped")
+          filter='[.jobs[] | select(.started_at != null and .conclusion != "skipped")
             | (if .completed_at then .completed_at | fromdate else $ENV.NOW | tonumber end) - (.started_at | fromdate)
-            | if . > 0 then . else 0 end] | add // 0 | floor' 2> /dev/null || true)
+            | if . > 0 then . else 0 end] | add // 0 | floor'
+          took=$(NOW="$now" gh api "$api/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs" --jq "$filter" \
+            2> /dev/null || true)
           if ! [[ "$took" =~ ^[0-9]+$ ]]; then
             echo "the running time of the jobs of this run could not be read; no comparison with the CI budget"
             exit 0
           fi
-          echo "the jobs of this run ran ${took} s together; its share of the 600 s of its event is ${share} s"
-          if [ "$took" -gt "$share" ]; then
-            echo "::warning title=CI budget::the jobs of this run ran ${took} s together, over its share of ${share} s of the 10 runner-minutes of its event; move work to the manual suites (CONTRIBUTING.md, Default CI budget)"
+          run=$(gh api "$api/actions/workflows/platform-static.yml/runs?head_sha=$GITHUB_SHA&event=$EVENT&per_page=1" \
+            --jq '.workflow_runs[0].id // empty' 2> /dev/null || true)
+          found=""
+          if [[ "$run" =~ ^[0-9]+$ ]]; then
+            found=$(NOW="$now" gh api "$api/actions/runs/$run/jobs" --jq "$filter" 2> /dev/null || true)
+          fi
+          if [[ "$found" =~ ^[0-9]+$ ]]; then
+            static="$found"
+            basis="its run $run"
+          else
+            basis="its longest measured run; its run of this head could not be read"
+          fi
+          total=$((took + static + other))
+          echo "this run ${took} s, platform-static ${static} s (${basis}), the other automatic jobs at most ${other} s (measured): ${total} s of the 600 s of the event"
+          if [ "$total" -gt "$limit" ]; then
+            echo "::warning title=CI budget::the automatic jobs of this event ran about ${total} s, over ${limit} s of its 600 s (10 runner-minutes); move work to the manual suites (CONTRIBUTING.md, Default CI budget)"
           fi
       # A part cancelled by a newer commit or by its time limit makes the run cancelled, not failed.
       - name: Report the result of the dispatched run as a commit status

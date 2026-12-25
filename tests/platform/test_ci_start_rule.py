@@ -2043,15 +2043,27 @@ OLD_GATE = (
 CHECKOUT_ACTION = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
 SETUP_PYTHON_ACTION = "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0"
 SETUP_NODE_ACTION = "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce"
+CACHE_RESTORE_ACTION = "actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9"
+CACHE_SAVE_ACTION = "actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9"
+"""The restore and the save half of actions/cache v6.1.0, the commit the heavy workflows pin: each one's `runs` is
+`main` alone, no `pre` and no `post` (ADR-2775)."""
 LIGHT_ACTIONS: dict[str, frozenset[str]] = {
-    # ADR-1998: static runs Python lint and types alone, so it needs no setup-node any more
-    "platform-static.yml/static": frozenset({CHECKOUT_ACTION, SETUP_PYTHON_ACTION}),
+    # ADR-1998: static runs Python lint and types alone, so it needs no setup-node any more; ADR-2775: it restores and
+    # saves its Python environment and mypy's cache
+    "platform-static.yml/static": frozenset(
+        {CHECKOUT_ACTION, SETUP_PYTHON_ACTION, CACHE_RESTORE_ACTION, CACHE_SAVE_ACTION}
+    ),
     # setup-python v7.1.0 for the fast consistency tests of the platform, setup-node v7.2.0 for those of the web client
     # and the release build checks of the web client (each one's `runs`: `main` and `post`, no `pre`); each part runs
     # on a runner of its own, and the job `check` after them checks out nothing (ADR-1998, amendment on runners of
-    # their own)
-    "platform-pr-check.yml/platform": frozenset({CHECKOUT_ACTION, SETUP_PYTHON_ACTION}),
-    "platform-pr-check.yml/web": frozenset({CHECKOUT_ACTION, SETUP_PYTHON_ACTION, SETUP_NODE_ACTION}),
+    # their own). ADR-2775: the part `platform` restores and saves its Python environment, the part `web` only restores
+    # it.
+    "platform-pr-check.yml/platform": frozenset(
+        {CHECKOUT_ACTION, SETUP_PYTHON_ACTION, CACHE_RESTORE_ACTION, CACHE_SAVE_ACTION}
+    ),
+    "platform-pr-check.yml/web": frozenset(
+        {CHECKOUT_ACTION, SETUP_PYTHON_ACTION, SETUP_NODE_ACTION, CACHE_RESTORE_ACTION}
+    ),
     "platform-pr-check.yml/check": frozenset(),
 }
 """The only actions each light job may use, by exact name and commit: the ones it uses today. None has a `pre`
@@ -5194,7 +5206,8 @@ ACTIONS_RULE = (
     "`pre-entrypoint` of a container action) runs before the first step and could write `BASH_ENV` or `PATH` "
     "through `$GITHUB_ENV` and `$GITHUB_PATH` or start a container, so each light job may use only the actions it "
     "uses today, pinned by exact name and commit (`actions/checkout` in both, `actions/setup-python` in both and "
-    "`actions/setup-node` in both for web checks; none has a `pre` hook), and every other `uses:` - another "
+    "`actions/setup-node` in both for web checks, and `actions/cache/restore` and `actions/cache/save` for the caches "
+    "of ADR-2775; none has a `pre` hook), and every other `uses:` - another "
     "action or ref, a local `./` "
     "action, a `docker://` image or a called workflow - is refused."
 )
@@ -7372,12 +7385,14 @@ def test_the_required_light_check_runs_the_static_checks_of_the_web_client() -> 
     assert "alone" not in verdict["run"]
     assert set(verdict["env"]) == {"PLATFORM", "WEB"}
     static = committed()["platform-static.yml"]["jobs"]["static"]["steps"]
-    # the last step after the checks posts a dispatched run's result as its commit status (ADR-2111)
+    # the last step after the checks posts a dispatched run's result as its commit status (ADR-2111); between them only
+    # the saves of the two caches (ADR-2775)
     assert static[-1] == dispatch_status.light_final("platform-static.yml", "static")
-    assert static[-2] == {
+    assert static[-4] == {
         "name": "Static checks for this branch",
         "run": "make -j2 --output-sync=target PYTHON=python3 MYPY_WORKERS=2 platform-types platform-lint",
     }
+    assert [step.get("uses") for step in static[-3:-1]] == [CACHE_SAVE_ACTION, CACHE_SAVE_ACTION]
     assert [step for step in static if "uses" in step and step["uses"] == SETUP_NODE_ACTION] == []
     runs = [str(step.get("run") or "") for step in static]
     assert not any("npm" in run or "platform-static-web" in run or "light_consistency" in run for run in runs)
