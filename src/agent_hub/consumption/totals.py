@@ -5,8 +5,8 @@ write), the comparison value of the usage counters with its bases and `context_s
 the current main session's last request filled (the newest session of depth 0, as the task row's `main_session_id`),
 null without its counter or a known window. It serves the summary of `GET /v1/tasks/{task}/consumption`
 (`agent_hub.consumption.read`), `usage` of `GET /v1/tasks/{task}` and `task_usage` of the `session` frames of an
-outbox push with `usage` items (one per session and push, after its commit, through `usage_totals_of`,
-`agent_hub.usage.outbox.publish_frames`) and of the frame of a newly created main session
+outbox push with `usage` items (one per session and push, after its answer, through `usage_totals_of`,
+`agent_hub.usage.frames.publish`) and of the frame of a newly created main session
 (`agent_hub.sessions.lifecycle`), so every client shows the same numbers.
 
 A module of its own that reads only `hub.session` and `hub.usage_counter`: the usage outbox imports it, and the reader
@@ -63,7 +63,7 @@ def usage_totals(connection: Connection, task: UUID | str) -> dict[str, Any]:
 
 def usage_totals_of(connection: Connection, tasks: Sequence[UUID]) -> dict[UUID, dict[str, Any]]:
     """`usage_totals` of several tasks in one query (the `session` frames of an outbox push,
-    `agent_hub.usage.outbox.publish_frames`), by task."""
+    `agent_hub.usage.frames.publish`), by task."""
     found: dict[UUID, list[Any]] = {UUID(str(task)): [] for task in tasks}
     for task, *row in connection.execute(_USAGE_OF, ([str(task) for task in tasks],)).fetchall():
         found[UUID(str(task))].append(row)

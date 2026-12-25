@@ -17,6 +17,7 @@ import asyncio
 import base64
 import json
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -334,35 +335,49 @@ def test_a_conflict_that_kept_the_refresh_token_is_merged_into_the_current_recor
     run(store_dsn, body)
 
 
-@pytest.mark.parametrize("change", ["newer_login", "gone"])
-def test_a_newer_login_or_a_gone_record_wins_over_a_pending_renewal(
-    store_dsn: str, monkeypatch: pytest.MonkeyPatch, change: str
-) -> None:
-    """The current record holds another refresh token (a newer login won) or is gone: the row goes, nothing overwrites
-    the record."""
+def test_a_newer_login_wins_over_a_pending_renewal(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The current record holds another refresh token: the row goes, nothing overwrites the record."""
 
     async def body(env: Env, endpoint: Endpoint) -> None:
         add(env, login())
         newer = login(refresh_token="newer-login-refresh", token="newer-login-access")
 
         def meanwhile() -> httpx.Response:
-            if change == "gone":
-                del env.hub.records[(ALICE, KIND)]
-            else:
-                add(env, newer, version=2)
+            add(env, newer, version=2)
             return tokens()
 
         endpoint.answers.append(meanwhile)
         await renewer(env, endpoint).tick(desired(ALICE), NOW)
         assert len(puts(env)) == 1
         assert await rows(env) == []
-        assert f"program_pending_dropped owner={ALICE} reason={change}" in env.log()
-        if change == "gone":
-            assert (ALICE, KIND) not in env.hub.records
-            assert await env.cache_rows() == []
-        else:
-            assert env.hub.records[(ALICE, KIND)]["header"]["author"] == pid("alice")
-            assert env.hub.records[(ALICE, KIND)]["header"]["version"] == 2
+        assert f"program_pending_dropped owner={ALICE} reason=newer_login" in env.log()
+        assert env.hub.records[(ALICE, KIND)]["header"]["author"] == pid("alice")
+        assert env.hub.records[(ALICE, KIND)]["header"]["version"] == 2
+
+    run(store_dsn, body)
+
+
+def test_a_hub_that_lists_no_records_of_the_kind_proves_none_gone(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A hub below `program_records.API` answers the same for a deleted record and for one it hides, and has no list
+    that tells them apart: the row stays, the log says why, and the list is not asked."""
+
+    async def body(env: Env, endpoint: Endpoint) -> None:
+        add(env, login())
+
+        def meanwhile() -> httpx.Response:
+            del env.hub.records[(ALICE, KIND)]
+            return tokens()
+
+        endpoint.answers.append(meanwhile)
+        found = renewer(env, endpoint)
+        await found.tick(desired(ALICE, api=program_records.API - 1), NOW)
+        assert [row[1] for row in await rows(env)] == [RECORD_ID]
+        assert found.retry_at[ALICE] == NOW + renewal.RETRY_S
+        kept = f"program_pending_kept owner={ALICE} error=CredentialUnavailable record=unproven reason=hub_api"
+        assert kept in env.log()
+        assert [r.target for r in env.hub.requests if r.target.startswith("/v1/device/subscriptions")] == []
 
     run(store_dsn, body)
 
@@ -673,44 +688,91 @@ def test_a_further_record_is_renewed_by_its_id_only_towards_a_hub_that_takes_it(
     run_org(store_dsn, body)
 
 
+@dataclass(frozen=True)
+class Due:
+    """One record due for renewal, as the tests of its pending row need it."""
+
+    owner: str
+    id: str
+    primary: bool
+
+    @property
+    def key(self) -> str:
+        return self.owner if self.primary else self.id
+
+    @property
+    def state(self) -> dict[str, Any]:
+        return desired(self.owner, api=program_records.API)
+
+    @property
+    def listing(self) -> str:
+        return f"/v1/device/subscriptions?owner_id={self.owner}&kind={KIND}"
+
+    def __str__(self) -> str:
+        """The record as the log names it."""
+        return f"owner={self.owner}" + ("" if self.primary else f" id={self.id}")
+
+    def delete(self, env: Env, hub: SubscriptionHub) -> None:
+        del hub.served[self.id]
+        if self.primary:
+            del env.hub.records[(self.owner, KIND)]
+
+    def refuse(self, env: Env, hub: SubscriptionHub, status: int, code: str) -> None:
+        """The hub's answer to the next write of the record."""
+        (env.hub.put_refusals if self.primary else hub.put_refusals).append((status, {"error": code}))
+
+
+async def due(env: Env, hub: SubscriptionHub, which: str) -> Due:
+    """An organization's further or primary record, or a person's own one."""
+    owner, primary = ALICE if which == "person" else ORG_A, which != "further"
+    if which == "person":
+        await env.add_ck()
+        env.hub.renewers.add(ALICE)
+    return Due(owner, hub.add(org_login("b"), owner=owner, kind=KIND, primary=primary), primary)
+
+
+EVERY_RECORD = pytest.mark.parametrize("which", ["further", "primary", "person"])
+
+
+@EVERY_RECORD
 @pytest.mark.parametrize("others", [True, False])
 @pytest.mark.parametrize("answer", ["forbidden", "not_found", "version_conflict"])
-def test_a_pending_renewal_of_a_deleted_record_goes(store_dsn: str, answer: str, others: bool) -> None:
+def test_a_pending_renewal_of_a_deleted_record_goes(store_dsn: str, answer: str, others: bool, which: str) -> None:
     """The hub answers a write without a request for a record it does not hold with `forbidden`; whatever it answers,
     the row goes with the first write and nothing is written again. The list proves it; an empty one together with the
     device state, which names that the hub serves the kind."""
 
     async def body(env: Env, endpoint: Endpoint, hub: SubscriptionHub) -> None:
-        second = hub.add(org_login("b"), owner=ORG_A, kind=KIND)
+        record = await due(env, hub, which)
         if others:
-            hub.add(org_login("c", NOW + renewal.RENEW_BEFORE_S + 90_000), owner=ORG_A, kind=KIND)
+            hub.add(org_login("c", NOW + renewal.RENEW_BEFORE_S + 90_000), owner=record.owner, kind=KIND)
         before = len(env.hub.requests)
 
         def deleted() -> httpx.Response:
-            del hub.served[second]
-            if answer != "forbidden":  # else the hub's own rule answers
-                hub.put_refusals.append((404 if answer == "not_found" else 409, {"error": answer}))
+            record.delete(env, hub)
+            record.refuse(env, hub, {"forbidden": 403, "not_found": 404, "version_conflict": 409}[answer], answer)
             return tokens()
 
         endpoint.answers.append(deleted)
         found = renewer(env, endpoint)
-        await found.tick(BY_ID, NOW)
+        await found.tick(record.state, NOW)
         assert await rows(env) == []
-        assert second not in hub.served
-        assert second not in found.retry_at
-        assert f"program_pending_dropped owner={ORG_A} id={second} reason=gone" in env.log()
-        await found.tick(BY_ID, NOW + renewal.RETRY_S)
-        assert len(hub.puts) == 1
+        assert record.id not in hub.served
+        assert record.key not in found.retry_at
+        assert f"program_pending_dropped {record} reason=gone" in env.log()
+        await found.tick(record.state, NOW + renewal.RETRY_S)
+        assert len(puts(env)) == 1
         assert [item.target for item in env.hub.requests[before:]].count(STATE) == (0 if others else 1)
 
     run_org(store_dsn, body)
 
 
+@EVERY_RECORD
 @pytest.mark.parametrize("case", ["no_key", "no_key_after_a_conflict", "program_off"])
-def test_a_pending_renewal_stays_while_the_hub_hides_its_record(store_dsn: str, case: str) -> None:
-    """A device that lost the organization's key, and every device while the hub's `multi_agent` is off, gets the
-    answers of a deleted record: the write `forbidden`, the read by ID `404`. The hub still holds the record, so the
-    row, the only copy of the rotated token, stays and reaches the hub once it answers again."""
+def test_a_pending_renewal_stays_while_the_hub_hides_its_record(store_dsn: str, case: str, which: str) -> None:
+    """A device that lost the owner's key, and every device while the hub's `multi_agent` is off, gets the answers of a
+    deleted record: the write `forbidden`, the read `404`. The hub still holds the record, so the row, the only copy of
+    the rotated token, stays and reaches the hub once it answers again."""
 
     async def body(env: Env, endpoint: Endpoint, hub: SubscriptionHub) -> None:
         purged: list[str | None] = []
@@ -718,89 +780,127 @@ def test_a_pending_renewal_stays_while_the_hub_hides_its_record(store_dsn: str, 
         async def listener(_owner: str, _kind: str, record_id: str | None) -> None:
             purged.append(record_id)
 
-        second = hub.add(org_login("b"), owner=ORG_A, kind=KIND)
+        record = await due(env, hub, which)
         cache.subscribe(env.context, listener)
 
         def hidden() -> httpx.Response:
             if case == "program_off":
                 hub.programs = False
-            else:
-                hub.keyless.add(ORG_A)
-            if case == "no_key_after_a_conflict":
-                hub.put_refusals.append((409, {"error": "version_conflict"}))
+            elif case == "no_key":
+                hub.keyless.add(record.owner)
+            else:  # the key is lost between the write and the read after its conflict
+                record.refuse(env, hub, 409, "version_conflict")
+                gone = (404, {"error": "not_found"})
+                hub.list_refusals[record.owner] = gone
+                if record.primary:
+                    env.hub.get_refusals.append(gone)
+                else:
+                    hub.refusals[record.id] = gone
             return tokens()
 
         endpoint.answers.append(hidden)
         found = renewer(env, endpoint)
-        await found.tick(BY_ID, NOW)
-        assert [row[1] for row in await rows(env)] == [second]
-        assert found.retry_at[second] == NOW + renewal.RETRY_S
-        kept = f"program_pending_kept owner={ORG_A} id={second} error=CredentialUnavailable record=unproven"
-        assert kept in env.log()
-        if case != "no_key_after_a_conflict":  # that read by ID purges on its `404`, as every one does
+        await found.tick(record.state, NOW)
+        assert [row[1] for row in await rows(env)] == [record.id]
+        assert found.retry_at[record.key] == NOW + renewal.RETRY_S
+        assert f"program_pending_kept {record} error=CredentialUnavailable record=unproven" in env.log()
+        if case != "no_key_after_a_conflict":  # that read of the record purges on its `404`, as every one does
             assert purged == []
             async with env.pool.connection() as conn:
-                assert await program_records.held(conn, ORG_A, KIND, second)
+                assert await program_records.held(conn, record.owner, KIND, record.id)
         hub.keyless.clear()
+        hub.list_refusals.clear()
+        hub.refusals.clear()
         hub.programs = True
-        await found.tick(BY_ID, NOW + renewal.RETRY_S)
-        assert hub.opened(second)["refresh_token"] == NEW_REFRESH
+        await found.tick(record.state, NOW + renewal.RETRY_S)
+        assert hub.opened(record.id)["refresh_token"] == NEW_REFRESH
         assert await rows(env) == []
         assert len(endpoint.seen) == 1
 
     run_org(store_dsn, body)
 
 
-def test_an_empty_list_proves_nothing_while_the_device_state_is_not_read(store_dsn: str) -> None:
+@EVERY_RECORD
+def test_an_empty_list_proves_nothing_while_the_device_state_is_not_read(store_dsn: str, which: str) -> None:
     async def body(env: Env, endpoint: Endpoint, hub: SubscriptionHub) -> None:
-        second = hub.add(org_login("b"), owner=ORG_A, kind=KIND)
+        record = await due(env, hub, which)
 
         def deleted() -> httpx.Response:
-            del hub.served[second]
+            record.delete(env, hub)
+            record.refuse(env, hub, 403, "forbidden")
             hub.state_refusals.append((503, {"error": "unavailable"}))
             return tokens()
 
         endpoint.answers.append(deleted)
         found = renewer(env, endpoint)
-        await found.tick(BY_ID, NOW)
-        assert [row[1] for row in await rows(env)] == [second]
-        assert f"list_unproven owner={ORG_A} kind={KIND} reason=HubRefusal" in env.log()
-        assert cache.unread(env.context) == {ORG_A}
-        await found.tick(BY_ID, NOW + renewal.RETRY_S)
+        await found.tick(record.state, NOW)
+        assert [row[1] for row in await rows(env)] == [record.id]
+        assert f"list_unproven owner={record.owner} kind={KIND} reason=HubRefusal" in env.log()
+        assert cache.unread(env.context) == {record.owner}
+        record.refuse(env, hub, 403, "forbidden")
+        await found.tick(record.state, NOW + renewal.RETRY_S)
         assert await rows(env) == []
 
     run_org(store_dsn, body)
 
 
+@EVERY_RECORD
 @pytest.mark.parametrize("read", ["stored", "failed"])
-def test_a_forbidden_write_keeps_the_row_unless_the_record_is_gone(store_dsn: str, read: str) -> None:
+def test_a_forbidden_write_keeps_the_row_unless_the_record_is_gone(store_dsn: str, read: str, which: str) -> None:
     """`forbidden` also means that this device may not renew the record now: the row, the only copy of the rotated
     token, stays while the hub's list names the record, and while the list cannot be read."""
 
     async def body(env: Env, endpoint: Endpoint, hub: SubscriptionHub) -> None:
-        second = hub.add(org_login("b"), owner=ORG_A, kind=KIND)
+        record = await due(env, hub, which)
 
         def refused() -> httpx.Response:
             env.hub.renewers.clear()
             if read == "failed":
-                hub.list_refusals[ORG_A] = (503, {"error": "unavailable"})
+                hub.list_refusals[record.owner] = (503, {"error": "unavailable"})
             return tokens()
 
         endpoint.answers.append(refused)
         found = renewer(env, endpoint)
         before = len(env.hub.requests)
-        await found.tick(BY_ID, NOW)
+        await found.tick(record.state, NOW)
         asked = [item.target for item in env.hub.requests[before:]]
-        assert asked.count(LIST) == 2  # the regular one, and once after the refusal
+        # once after the refusal, and the regular one of an organization
+        assert asked.count(record.listing) == (1 if which == "person" else 2)
         assert STATE not in asked
-        assert [row[1] for row in await rows(env)] == [second]
-        assert found.retry_at[second] == NOW + renewal.RETRY_S
+        assert [row[1] for row in await rows(env)] == [record.id]
+        assert found.retry_at[record.key] == NOW + renewal.RETRY_S
         assert f"record={'stored' if read == 'stored' else 'unproven'}" in env.log()
         hub.list_refusals.clear()
-        env.hub.renewers.add(ORG_A)
-        await found.tick(BY_ID, NOW + renewal.RETRY_S)
-        assert hub.opened(second)["refresh_token"] == NEW_REFRESH
+        env.hub.renewers.add(record.owner)
+        await found.tick(record.state, NOW + renewal.RETRY_S)
+        assert hub.opened(record.id)["refresh_token"] == NEW_REFRESH
         assert await rows(env) == []
+
+    run_org(store_dsn, body)
+
+
+@pytest.mark.parametrize("which", ["primary", "person"])
+def test_a_pending_renewal_never_blocks_the_record_that_took_its_place(store_dsn: str, which: str) -> None:
+    """The primary record was deleted and another login stored in its place at the same version: the hub refuses the
+    write by the record's ID, the list no longer names the old record, so its row goes and the new login is renewed."""
+
+    async def body(env: Env, endpoint: Endpoint, hub: SubscriptionHub) -> None:
+        record = await due(env, hub, which)
+        placed: list[str] = []
+
+        def replaced() -> httpx.Response:
+            record.delete(env, hub)
+            placed.append(hub.add(org_login("new"), owner=record.owner, kind=KIND, primary=True))
+            record.refuse(env, hub, 400, "request_invalid")
+            return tokens()
+
+        endpoint.answers.extend([replaced, tokens(access="access-n2", refresh="refresh-n2")])
+        found = renewer(env, endpoint)
+        await found.tick(record.state, NOW)
+        assert await rows(env) == []
+        assert f"program_pending_dropped {record} reason=gone" in env.log()
+        await found.tick(record.state, NOW + renewal.RETRY_S)
+        assert hub.opened(placed[0])["refresh_token"] == "refresh-n2"
 
     run_org(store_dsn, body)
 

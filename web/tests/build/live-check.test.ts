@@ -124,7 +124,9 @@ describe('the run', () => {
     expect(() => resolveEnvironmentRun(testOnly({ origin: 'https://agent.dfx.swiss' }))).toThrow(
       /loopback origin\n.*specsDir.*\n.*outputDir.*\n.*specs/,
     );
-    expect(resolveEnvironmentRun({ E2E_RUN_ENVIRONMENT: 'dev' }).origin).toBe('https://dev-agent.dfx.swiss');
+    const dev = resolveEnvironmentRun({ E2E_RUN_ENVIRONMENT: 'dev' });
+    expect([dev.origin, dev.pace]).toEqual(['https://dev-agent.dfx.swiss', { requests: 20, windowMs: 60_000 }]);
+    expect(resolveEnvironmentRun(testOnly({ ...LOCAL, specs: [] })).pace).toBeNull();
   });
 
   it('ends with exit code 3 and says so while nothing is switched on', async () => {
@@ -144,7 +146,7 @@ describe('the client of the request guard', () => {
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
     const allowed = (['GET', 'HEAD'] as const).map((name) => ({ method: name, path: '/a', why: 'a check' }));
-    const run = { name: 'x', origin, allowed, specsDir: '', specs: [], outputDir: '', timeoutMs: 200 };
+    const run = { name: 'x', origin, allowed, specsDir: '', specs: [], outputDir: '', timeoutMs: 200, pace: null };
     try {
       return await passOn(run, method, `${origin}/a`, headers).catch((error: Error) => error);
     } finally {
@@ -211,8 +213,8 @@ describe('the reporter', () => {
       annotations: [],
     }) as unknown as TestCase;
   const result = (attachments: object[], status = 'passed') =>
-    ({ status, startTime: new Date(0), duration: 1, attachments }) as unknown as TestResult;
-  const guardLog = { name: ENVIRONMENT_LOG, body: Buffer.from('{"records":[],"violations":[]}') };
+    ({ status, startTime: new Date(0), duration: 100, attachments }) as unknown as TestResult;
+  const guardLog = { name: ENVIRONMENT_LOG, body: Buffer.from('{"records":[],"violations":[],"waited":40}') };
   const passed = { status: 'passed', startTime: new Date(0), duration: 1 } as const;
 
   it('fails a run without its versions, with a test without a log and with one that never ended', async () => {
@@ -242,6 +244,10 @@ describe('the reporter', () => {
       expect.objectContaining({ source: 'reporter', outcome: 'failed' }),
       expect.objectContaining({ source: 'reporter', outcome: 'failed' }),
     ]);
+    // a test begins after the wait of the pace
+    const [waited, unpaced] = lines().filter(({ type }) => type === 'test');
+    expect(waited).toMatchObject({ start: new Date(40).toISOString(), waited_ms: 40, duration_ms: 100 });
+    expect(unpaced).toMatchObject({ start: new Date(0).toISOString(), waited_ms: 0, duration_ms: 100 });
     expect(err.join('')).toContain('1 tests never ended');
   });
 

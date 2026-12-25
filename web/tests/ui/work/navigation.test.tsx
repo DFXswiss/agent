@@ -101,6 +101,8 @@ describe('the views of a topic', () => {
       ['summary', '', 'worknav.view.summary'],
       // WM-20: the status board, the first view after the summary (ADR-906 section 10: Board, Backlog, Timeline, …)
       ['board', 'board', 'worknav.view.board'],
+      // WM-21: the backlog, after the board
+      ['backlog', 'backlog', 'worknav.view.backlog'],
       // WM-22: the timeline
       ['timeline', 'timeline', 'worknav.view.timeline'],
       // WM-15a: the automation of the topic

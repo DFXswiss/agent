@@ -312,13 +312,20 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     # shell, with the full list of one of its columns and the list of its lanes (WM-20), routes of work management too;
     # and the full list of the runs of the rules on a task (WM-15b), a route of work management as well; and the deploy
     # requests waiting for the reader (ADR-849 section 7); and the full to-do list of a task and the full list of the
-    # organizations' KAS logins (ADR-418): a direct load of either was answered 404
-    assert len(SPA_ROUTES) == 133
+    # organizations' KAS logins (ADR-418): a direct load of either was answered 404; and the backlog of a topic, a view
+    # of the topic shell, with the full lists of one sprint and of the backlog proper (WM-21), routes of work management
+    # too
+    assert len(SPA_ROUTES) == 136
     assert {"/o/{org}/t/{task}/todos", "/subscriptions/access/kas"} <= set(SPA_ROUTES)
     assert {
         "/o/{org}/topics/{topic}/board",
         "/o/{org}/topics/{topic}/board/columns/{column}",
         "/o/{org}/topics/{topic}/board/lanes",
+    } <= set(SPA_ROUTES)
+    assert {
+        "/o/{org}/topics/{topic}/backlog",
+        "/o/{org}/topics/{topic}/backlog/sprints/{sprint}",
+        "/o/{org}/topics/{topic}/backlog/tasks",
     } <= set(SPA_ROUTES)
     assert {
         "/o/{org}/settings/automation",

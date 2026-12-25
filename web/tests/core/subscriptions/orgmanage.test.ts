@@ -1,0 +1,363 @@
+// U-WEB-credentials (ADR-1892, ADR-1882 as amended on 2026-12-25): an active admin manages the organization's
+// subscriptions of both agent programs in the browser. One request brings every record; each is opened here and listed
+// like an own one, the primary one of the second program first; a second login of one account names the first one. The
+// name, the note and the login of either program's subscription change under the organization's key, the second
+// program's without a use; a concurrent write is read again once. Every address and token is invented.
+import { describe, expect, it } from 'vitest';
+import { Secret } from '../../../src/core/crypto/secret';
+import { formatTime } from '../../../src/core/encoding/time';
+import { buildBatch } from '../../../src/core/log/rotation';
+import { epochKey } from '../../../src/core/log/state';
+import { HubError } from '../../../src/core/net/signedFetch';
+import { setIdentity } from '../../../src/core/store/slices/me';
+import { setLog } from '../../../src/core/store/slices/orgs';
+import {
+  accountOf,
+  changeProgram,
+  loadOrgManaged,
+  logoutManaged,
+  noteManaged,
+  programOf,
+  PROGRAM_REVOKE_URL,
+  refuseSameAccount,
+  renameManaged,
+  revokeUrl,
+  sameAccount,
+} from '../../../src/core/subscriptions/orgmanage';
+import { openProgramRecord } from '../../../src/core/subscriptions/orgs';
+import {
+  isRefusal,
+  moveBackRefusal,
+  programLoginRefusal,
+  refusalOf,
+  REFUSALS,
+} from '../../../src/core/subscriptions/refusals';
+import { REVOKE_URL } from '../../../src/core/credentials/subscriptions';
+import { fill, manageWorld, P1, P2, P3, programBody, PROGRAM_TOKEN, SEAT } from '../credentials/manage-hub';
+import { A, B, body, TOKEN } from '../credentials/sub-hub';
+import { actor, T0 } from '../log/world';
+
+const list = (org: string) => `GET /v1/orgs/${org}/subscriptions`;
+
+describe("the organization's subscriptions of both programs", () => {
+  it('lists every one from one request, the primary one of the second program first', async () => {
+    const w = await manageWorld();
+    await fill(w);
+    const found = await loadOrgManaged(w.t.context, w.t.org);
+    expect(w.t.client.of(list(w.t.org)).map((call) => call.target)).toEqual([
+      `/v1/orgs/${w.t.org}/subscriptions?records=sealed`,
+    ]);
+    expect(found).toMatchObject({ org: w.t.org, primaryHeld: true, rotationDue: false });
+    expect(found.items.map((item) => [item.id, item.owned!.program, item.primary, item.name, item.email])).toEqual([
+      [P1, 'openai', true, null, 'first@example.com'],
+      [P2, 'openai', false, 'Second', 'second@example.com'],
+      [P3, 'openai', false, null, 'First@example.com'],
+      [A, 'claude', false, 'Tessa', 'tessa@example.com'],
+    ]);
+    expect(found.items.map((item) => [item.status, item.note, item.use, item.mailbox])).toEqual([
+      ['logged_in', null, null, null],
+      ['login_needed', 'for reviews', null, null],
+      ['logged_in', null, null, null],
+      ['logged_in', null, null, null],
+    ]);
+    // the third login is of the first one's account: both share one quota
+    expect(found.items.map((item) => item.owned!.sameAs)).toEqual([null, null, 'first@example.com', null]);
+    for (const secret of [PROGRAM_TOKEN, TOKEN]) expect(JSON.stringify(found)).not.toContain(secret);
+  });
+
+  it('names a login of the same account by its name, and compares none without an address', async () => {
+    const w = await manageWorld();
+    await w.put(P1, programBody({ name: 'Main', email: 'x@example.com' }), { program: true, primary: true });
+    await w.put(P2, programBody({ email: 'x@example.com' }), { program: true });
+    await w.put(P3, programBody(), { program: true });
+    const found = await loadOrgManaged(w.t.context, w.t.org);
+    expect(found.items.map((item) => [item.email, item.owned!.sameAs])).toEqual([
+      ['x@example.com', null],
+      ['x@example.com', 'Main'],
+      [null, null],
+    ]);
+  });
+
+  it('shows a logged-out one, the own mailbox, and a record that does not open with its code', async () => {
+    const w = await manageWorld();
+    const mailbox = {
+      imap_host: 'imap.example.com',
+      imap_port: 993,
+      imap_user: 'box',
+      imap_password: 'not-real',
+      email: 'box@example.com',
+    };
+    await w.put(A, body({ name: 'Tessa', mailbox }));
+    await w.put(B, { email: null, kind: 'oauth_login', name: 'Never' });
+    await w.put(P1, { relogin: 'logged_out', email: 'out@example.com' }, { program: true, primary: true });
+    await w.put(P2, programBody(), { program: true, key: Secret.random() });
+    const found = await loadOrgManaged(w.t.context, w.t.org);
+    expect(found.items.map((item) => [item.id, item.status, item.code, item.email, item.mailbox])).toEqual([
+      [P1, 'not_logged_in', null, 'out@example.com', null],
+      [P2, 'unverifiable', 'decrypt_failed', null, null],
+      [A, 'logged_in', null, 'team@example.com', 'box@example.com'],
+      [B, 'not_logged_in', null, null, null],
+    ]);
+    expect(found.items[1]!.owned).toEqual({ org: w.t.org, program: 'openai', sameAs: null });
+  });
+
+  it('gives no verdict on an unknown author while a log is missing', async () => {
+    const w = await manageWorld();
+    const { t } = w;
+    // a platform device in the organization's log: its readers are judged only with the platform log
+    const [dev1] = t.devices;
+    const held = t.world.held.get(t.me.id)!;
+    const built = await buildBatch({
+      log: t.world.log!,
+      author: { id: t.me.id, identity: t.me.identity },
+      entries: [{ type: 'device_assign', device: dev1!.id, wg: t.wg, platform_seq: t.platform.seqs.get(dev1!.id)! }],
+      keys: (scope, scopeId, epoch) => held.get(epochKey(scope, scopeId, epoch)) ?? null,
+      platform: t.platform.state,
+      ts: formatTime(T0),
+    });
+    setLog(t.store, t.org, built.log);
+    await w.put(P1, programBody(), { program: true, primary: true, author: await actor('stranger') });
+    const verdict = async () => {
+      const [item] = (await loadOrgManaged(t.context, t.org)).items;
+      return [item!.status, item!.code];
+    };
+    expect(await verdict()).toEqual(['unverifiable', 'author_not_writer']);
+    t.store.update('orgs', (orgs) => ({ ...orgs, platform: null }));
+    expect(await verdict()).toEqual(['unchecked', 'author_not_writer']);
+  });
+
+  it('names why a record of the second program does not open', async () => {
+    const w = await manageWorld();
+    await w.put(P1, programBody(), { program: true, primary: true });
+    await w.put(P2, { relogin: 'other' }, { program: true });
+    const open = (id: string, org: string, keys: Parameters<typeof openProgramRecord>[3]) =>
+      openProgramRecord(w.t.context, org, w.hub.rows.get(id)!.record, keys);
+    const keys = [{ epoch: 1, key: w.key }];
+    expect((await open(P1, w.t.org, keys)).header.id).toBe(P1);
+    await expect(open(P1, w.t.wg, keys)).rejects.toMatchObject({ code: 'header_invalid' });
+    await expect(open(P1, w.t.org, [])).rejects.toMatchObject({ code: 'epoch_stale' });
+    await expect(open(P2, w.t.org, keys)).rejects.toMatchObject({ code: 'params_invalid' });
+    await expect(openProgramRecord(w.t.context, w.t.org, null, keys)).rejects.toMatchObject({ code: 'header_invalid' });
+  });
+
+  it('reads an older hub, skips what is no subscription and refuses a malformed answer', async () => {
+    const w = await manageWorld();
+    await fill(w);
+    const { record } = w.hub.rows.get(P1)!;
+    const base = { subscriptions: [], rotation_due: true };
+    const on = (answer: unknown) => w.t.client.on(list(w.t.org), () => answer);
+    // a hub from before the further ones names no `primary`; a KAS login, a record without its header and a row whose
+    // record was removed meanwhile are no subscriptions
+    on({
+      ...base,
+      subscriptions: [{ id: A }, { id: 7 }],
+      records: [],
+      program_records: [
+        { kind: 'openai_subscription', record },
+        { kind: 'kas', record },
+        { kind: 'openai_subscription' },
+        { kind: 'openai_subscription', record: { header: {} } },
+      ],
+    });
+    const older = await loadOrgManaged(w.t.context, w.t.org);
+    expect([older.items.map((item) => [item.id, item.primary]), older.primaryHeld, older.rotationDue]).toEqual([
+      [[P1, true]],
+      true,
+      true,
+    ]);
+    // nothing to open: no key is read
+    on(base);
+    const wraps = w.t.client.of('GET /v1/wraps').length;
+    expect(await loadOrgManaged(w.t.context, w.t.org)).toMatchObject({ items: [], primaryHeld: false });
+    expect(w.t.client.of('GET /v1/wraps')).toHaveLength(wraps);
+    for (const wrong of [null, { subscriptions: 'x', rotation_due: true }, { subscriptions: [] }]) {
+      on(wrong);
+      await expect(loadOrgManaged(w.t.context, w.t.org)).rejects.toMatchObject({ code: 'unavailable' });
+    }
+  });
+});
+
+describe('two logins of one account', () => {
+  it('are told by the address and no two different accounts', () => {
+    const of = (email?: string, account?: string) =>
+      accountOf({ ...(email !== undefined && { email }), ...(account !== undefined && { account_id: account }) });
+    expect(sameAccount(of('A@example.com', 'one'), of('a@example.com', 'one'))).toBe(true);
+    expect(sameAccount(of('a@example.com'), of('a@example.com', 'one'))).toBe(true);
+    expect(sameAccount(of('a@example.com', 'one'), of('a@example.com'))).toBe(true);
+    expect(sameAccount(of('a@example.com', 'one'), of('a@example.com', 'two'))).toBe(false);
+    // the members of a team share its account, each with a quota of their own
+    expect(sameAccount(of('a@example.com', 'one'), of('b@example.com', 'one'))).toBe(false);
+    expect(sameAccount(of(undefined, 'one'), of(undefined, 'one'))).toBe(false);
+    expect(accountOf(null)).toEqual({ email: null, account: null });
+  });
+});
+
+describe('changing a managed subscription', () => {
+  it('changes the name, the note and the login of either program', async () => {
+    const w = await manageWorld();
+    await fill(w);
+    const org = { org: w.t.org, sameAs: null };
+    const second = { id: P2, owned: { ...org, program: 'openai' as const } };
+    await renameManaged(w.t.context, second, ' Renamed ');
+    await noteManaged(w.t.context, second, '');
+    expect(await w.opened(P2)).toEqual(programBody({ name: 'Renamed', email: 'second@example.com' }));
+    // the second program's record names no use, and stays the organization's under the same ID
+    expect(w.hub.puts.map((put) => [put.id, Object.keys(put.body).sort()])).toEqual([
+      [P2, ['expected_version', 'record']],
+      [P2, ['expected_version', 'record']],
+    ]);
+    expect(w.owner(P2)).toBe('org');
+    // logged out: the owner's words and the address stay, nothing a device could use or renew
+    await logoutManaged(w.t.context, second);
+    expect(await w.opened(P2)).toEqual({ name: 'Renamed', email: 'second@example.com', relogin: 'logged_out' });
+    // the primary one is managed alike; one that names no address keeps none
+    await w.put(P1, programBody(), { program: true, primary: true });
+    await logoutManaged(w.t.context, { id: P1, owned: { ...org, program: 'openai' } });
+    expect(await w.opened(P1)).toEqual({ relogin: 'logged_out' });
+    expect(w.hub.rows.get(P1)!.primary).toBe(true);
+    // the first program: the organization's and an own one
+    const first = { id: A, owned: { ...org, program: 'claude' as const } };
+    await renameManaged(w.t.context, first, 'Tess');
+    await noteManaged(w.t.context, first, 'docs');
+    expect(await w.opened(A)).toMatchObject({ name: 'Tess', note: 'docs', token: TOKEN });
+    await logoutManaged(w.t.context, first);
+    expect(await w.opened(A)).not.toHaveProperty('token');
+    await renameManaged(w.t.context, { id: SEAT }, 'Mine');
+    await noteManaged(w.t.context, { id: SEAT }, '');
+    await logoutManaged(w.t.context, { id: SEAT });
+    expect(await w.opened(SEAT)).toEqual({ email: 'seat@example.com', kind: 'setup_token', name: 'Mine' });
+  });
+
+  it('reads the record again once after a concurrent write', async () => {
+    const w = await manageWorld();
+    await fill(w);
+    const change = () => changeProgram(w.t.context, w.t.org, P2, (found) => void (found.note = 'again'));
+    w.hub.failPut = [new HubError('version_conflict', 409)];
+    await change();
+    expect((await w.opened(P2)).note).toBe('again');
+    w.hub.failPut = [new HubError('epoch_stale', 400), new HubError('version_conflict', 409)];
+    await expect(change()).rejects.toMatchObject({ code: 'version_conflict' });
+    w.hub.failPut = [new HubError('rights_denied', 403)];
+    await expect(change()).rejects.toMatchObject({ code: 'rights_denied' });
+  });
+
+  it('refuses a record that is gone, not the asked one or malformed, and without a session', async () => {
+    const w = await manageWorld();
+    await fill(w);
+    const change = (id: string) => changeProgram(w.t.context, w.t.org, id, () => undefined);
+    await expect(change(B)).rejects.toMatchObject({ code: 'not_found' });
+    w.hub.rows.set(P3, w.hub.rows.get(P2)!);
+    await expect(change(P3)).rejects.toMatchObject({ code: 'header_invalid' });
+    const handle = w.hub.handle;
+    w.hub.handle = () => 'nothing' as never;
+    await expect(change(P2)).rejects.toMatchObject({ code: 'header_invalid' });
+    w.hub.handle = handle;
+    setIdentity(w.t.store, null);
+    await expect(change(P2)).rejects.toMatchObject({ code: 'unauthorized' });
+    expect(w.hub.puts).toEqual([]);
+  });
+
+  it('names where a login ends at its provider', () => {
+    expect(programOf({})).toBe('claude');
+    expect([revokeUrl('claude'), revokeUrl('openai')]).toEqual([REVOKE_URL, PROGRAM_REVOKE_URL]);
+  });
+});
+
+describe('a login that ended', () => {
+  const EARLIER = '2026-01-01T00:00:00.000Z';
+  const both = { program: true, primary: true } as const;
+  const STAYS = { refused: null, notCompared: [] };
+
+  it('of an account the organization already has is taken back: a new record is removed', async () => {
+    const w = await manageWorld();
+    await w.put(P1, programBody({ email: 'one@example.com' }), { ...both, ts: EARLIER });
+    await w.put(P2, programBody({ email: 'One@example.com', name: 'New' }), { program: true });
+    expect(await refuseSameAccount(w.t.context, w.t.org, P2)).toEqual({ refused: 'one@example.com', notCompared: [] });
+    expect([...w.hub.rows.keys()]).toEqual([P1]);
+    // the one written before the other stays, also when its own login is checked again
+    await w.put(P3, programBody({ email: 'one@example.com' }), { program: true });
+    expect(await refuseSameAccount(w.t.context, w.t.org, P1)).toEqual(STAYS);
+    expect(w.hub.rows.size).toBe(2);
+  });
+
+  it('of a record that existed is logged out and keeps its words, without the address', async () => {
+    const w = await manageWorld();
+    await w.put(P2, programBody({ email: 'one@example.com', name: 'Seat' }), { program: true, ts: EARLIER });
+    await w.put(P1, programBody({ email: 'old@example.com', name: 'Main' }), both);
+    await w.put(P1, programBody({ email: 'one@example.com', name: 'Main', note: 'reviews' }), both);
+    expect(await refuseSameAccount(w.t.context, w.t.org, null)).toEqual({ refused: 'Seat', notCompared: [] });
+    expect(await w.opened(P1)).toEqual({ name: 'Main', note: 'reviews', relogin: 'logged_out' });
+    // logged out it holds no account: nothing more to compare, also not with one that does not open
+    await w.put(P3, programBody(), { program: true, key: Secret.random() });
+    expect(await refuseSameAccount(w.t.context, w.t.org, P1)).toEqual(STAYS);
+  });
+
+  it('stays when no other one is of its account, and names the ones that do not open', async () => {
+    const w = await manageWorld();
+    await w.put(P1, programBody({ email: 'one@example.com' }), { ...both, ts: EARLIER });
+    await w.put(P2, programBody({ email: 'two@example.com' }), { program: true });
+    expect(await refuseSameAccount(w.t.context, w.t.org, P2)).toEqual(STAYS);
+    // this one is of the same account, which nobody can tell here
+    await w.put(P3, programBody({ email: 'two@example.com' }), { program: true, key: Secret.random(), ts: EARLIER });
+    const unknown = { refused: null, notCompared: [{ id: P3, code: 'decrypt_failed' }] };
+    expect(await refuseSameAccount(w.t.context, w.t.org, P2)).toEqual(unknown);
+    expect(w.hub.rows.size).toBe(3);
+  });
+
+  it('is not checked while its own record does not open or the answer is malformed', async () => {
+    const w = await manageWorld();
+    await w.put(P2, programBody({ email: 'two@example.com' }), { program: true, key: Secret.random() });
+    await expect(refuseSameAccount(w.t.context, w.t.org, P2)).rejects.toMatchObject({ code: 'decrypt_failed' });
+    // its own record is not in the list (removed meanwhile): the one that does not open here is still named
+    const unknown = { refused: null, notCompared: [{ id: P2, code: 'decrypt_failed' }] };
+    for (const id of [P1, null]) expect(await refuseSameAccount(w.t.context, w.t.org, id)).toEqual(unknown);
+    expect(w.hub.rows.size).toBe(1);
+    for (const answer of [null, { subscriptions: [] }]) {
+      w.t.client.on(list(w.t.org), () => answer);
+      await expect(refuseSameAccount(w.t.context, w.t.org, P2)).rejects.toMatchObject({ code: 'unavailable' });
+    }
+  });
+});
+
+describe('the refusals with words of their own', () => {
+  const code = (error: unknown) => (error as { code: string }).code;
+
+  it('are read from the reason and the pointers of the answer', () => {
+    const cases: [HubError, string][] = [
+      [new HubError('size_exceeded', 413, { reason: 'first_program_full' }), 'first_program_full'],
+      [new HubError('size_exceeded', 413, { reason: 'second_program_full' }), 'second_program_full'],
+      [new HubError('size_exceeded', 413), 'size_exceeded'],
+      [new HubError('conflict', 409, { reason: 'in_use' }), 'in_use'],
+      [new HubError('conflict', 409, { reason: 'duplicate' }), 'transfer_pending'],
+      [new HubError('conflict', 409, { reason: 'other' }), 'conflict'],
+      // only the start of a move back has words for this one
+      [new HubError('request_invalid', 400, { pointers: ['/subscriptions'] }), 'request_invalid'],
+      [new HubError('request_invalid', 400, { pointers: ['/slot'] }), 'request_invalid'],
+      [new HubError('request_invalid', 400, 'x'), 'request_invalid'],
+      [new HubError('peer_outdated', 409), 'peer_outdated'],
+    ];
+    for (const [error, wanted] of cases) expect(code(refusalOf(error))).toBe(wanted);
+    const other = new Error('x');
+    expect(refusalOf(other)).toBe(other);
+    expect(REFUSALS.every(isRefusal)).toBe(true);
+    expect(isRefusal('conflict')).toBe(false);
+  });
+
+  it('add those of a login by the ID of its record', () => {
+    expect(code(programLoginRefusal(new HubError('peer_outdated', 409)))).toBe('program_device_outdated');
+    expect(code(programLoginRefusal(new HubError('request_invalid', 400, { pointers: ['/slot'] })))).toBe(
+      'program_further_off',
+    );
+    expect(code(programLoginRefusal(new HubError('request_invalid', 400)))).toBe('request_invalid');
+    expect(code(programLoginRefusal(new HubError('conflict', 409, { reason: 'in_use' })))).toBe('in_use');
+    const pointed = new HubError('request_invalid', 400, { pointers: ['/subscriptions'] });
+    expect(code(programLoginRefusal(pointed))).toBe('request_invalid');
+  });
+
+  it('add the one of a move back, which only the person who moved it may start', () => {
+    const pointed = (pointer: string) => new HubError('request_invalid', 400, { pointers: [pointer] });
+    expect(code(moveBackRefusal(pointed('/subscriptions')))).toBe('not_moved_by_you');
+    expect(code(moveBackRefusal(pointed('/filter')))).toBe('request_invalid');
+    expect(code(moveBackRefusal(new HubError('conflict', 409, { reason: 'in_use' })))).toBe('in_use');
+  });
+});

@@ -75,6 +75,10 @@ const VIEWS: Readonly<Record<string, string>> = {
   UsageOverview: 'src/ui/screens/subscriptions/SubscriptionUsageScreen.tsx',
   SubscriptionManager: 'src/ui/settings/sections/subscription-logins/index.tsx',
   AddSubscription: 'src/ui/subscriptions/SubscriptionManager.tsx',
+  // the subscriptions of one organization of both agent programs, for its admins (ADR-1882 as amended on 2026-12-25):
+  // below the own ones on "Manage subscriptions", with the one form that adds one; the full list is its sub-page
+  OrgManager: 'src/ui/subscriptions/SubscriptionManager.tsx',
+  AddOrgSubscription: 'src/ui/subscriptions/OrgManager.tsx',
   AddSeveral: 'src/ui/subscriptions/SubscriptionManager.tsx',
   SubscriptionRequests: 'src/ui/screens/home/HomeScreen.tsx',
   // the user's Telegram bot (its state, the linked accounts, the link and the notice): the section "Telegram" on
@@ -589,10 +593,12 @@ const VIEW_NAME =
 /** The one places a link may lead to from elsewhere, and the modules that may link there. */
 const LINKS: Readonly<Record<string, readonly string[]>> = {
   // the approval page of a production deploy request (ADR-849 section 7): from the open request of a deploy target in
-  // the workgroup's settings, and the way back from its sub-page /deploy/:target/:request/keys
+  // the workgroup's settings, the way back from its sub-page /deploy/:target/:request/keys, and the notification
+  // `deploy.attention` of an open request, which carries the link to the page (`notificationTarget`)
   '/deploy/:target/:request': [
     'src/ui/release/DeployTargetsSection.tsx',
     'src/ui/screens/deploy/DeployApprovalScreen.tsx',
+    'src/ui/screens/notifications/useOpen.ts',
   ],
   '/subscriptions': [
     // the start page's "Needs a decision", and the sub-page of that situation while the start page of net free is on
@@ -890,6 +896,17 @@ const SUB_PAGES: Readonly<
   '/o/:org/topics/:topic/board/lanes': {
     landing: '/o/:org/topics/:topic',
     module: 'src/ui/screens/board/BoardLanesScreen.tsx',
+  },
+  // every task of one sprint of a topic's board, and every task of its backlog proper (WM-21): the backlog - the view
+  // `backlog` of the topic's shell (`screens/backlog/topic-views.ts`), a child of this route - shows the first three of a
+  // sprint and the first ten of the backlog proper
+  '/o/:org/topics/:topic/backlog/sprints/:sprint': {
+    landing: '/o/:org/topics/:topic',
+    module: 'src/ui/screens/backlog/BacklogPartScreen.tsx',
+  },
+  '/o/:org/topics/:topic/backlog/tasks': {
+    landing: '/o/:org/topics/:topic',
+    module: 'src/ui/screens/backlog/BacklogPartScreen.tsx',
   },
   // every type a topic's list names, the hidden ones too (WM-19b): the settings - the view `settings` of the topic's
   // shell (`screens/topic-settings/topic-views.ts`), a child of this route - show the first ten

@@ -2687,7 +2687,8 @@ Deltas of different subscriptions are not merged.
   switch); a restore names in its note the `github.checkout` of each branch and what git did not hold, and the session
   checks the code out itself; an archive whose transcript and `unsaved` are unchanged ends there (and for a `working` session whose conversation ends with a final answer and did not change
   since its export before, the guest is asked to end the turn, `end_turn`, §6.3); a refusal names the guest's cause in
-  the log (`detail.cause`; `unknown` from an older guest or for an error it does not name); gzip level 6, 2 MiB pieces
+  the log (`detail.cause`; `unknown` from an older guest or for an error it does not name); gzip level 6, pieces of 256 KiB
+  (`archive.PIECE_BYTES`; 2 MiB, the limit of a chunk, before #2766)
   sealed with `k_ctx` under the workgroup's current epoch (`crypto.context`); signed manifest; local cache
   `<home>/contexts/` (`CONTEXT_CACHE_MIB`, 20480).
   No step blocks
@@ -3772,7 +3773,8 @@ Otherwise the runner provisions the direct form:
   A change can still be missed: another read of the primary record cleared the notice first, or the runner restarted before it repeated a failed read.
   So every device that holds the organization's key and does not renew its records reads the list every 900 s as well, and at once after a start (task `quota`, `quota.program_renewal`); the elected device reads both for the renewal.
   That regular read asks for the primary record only when the list names another ID or version of it than the device caches, or when only one of the two has it.
-  A pending renewal of a deleted further record goes as one of the first program does (§10.6, `quota/renewal.py`): only when the organization's list does not name the record.
+  A pending renewal of a deleted record, a further one or a primary one of an organization or a person, goes as one of the first program does (§10.6, `quota/renewal.py`): only when the owner's list does not name the record.
+  A hub below `subscriptions.api` 9 has no such list, so towards it the pending renewal of a primary record stays, logged with the reason.
   While its feature `multi_agent` is off the hub answers that list empty, so an empty one ends a pending renewal or purges a cached record only when `GET /v1/device/state`, read after it, announces `subscriptions.api >= 9`; otherwise it counts as no list.
   The hub orders a further record only to a device that announced `model.program_records`, which this runner does.
 

@@ -62,6 +62,10 @@ export const LIST_IDS = [
   // (work management, WM-20; ADR-796 C4)
   'topic.board.cards',
   'topic.board.lanes',
+  // every task of one sprint, and of the backlog proper, of the board of a topic in the order of the hub (work
+  // management, WM-21; ADR-796 C4)
+  'topic.backlog.sprint',
+  'topic.backlog.tasks',
   // every own issue type and every resolution of an organization, the archived ones too (work management, WM-19a;
   // ADR-796 C4)
   'work.types',
@@ -109,6 +113,9 @@ export const LIST_IDS = [
   'subscriptions.usage.sessions',
   // the full list of "Manage subscriptions" (KOR-69, ADR-796)
   'subscriptions.manage',
+  // the same page for an organization the user is an active admin of (`?org=`, ADR-1882 as amended on 2026-12-25), with
+  // filters of its own (at most 200 of each program)
+  'subscriptions.manage.org',
   // the refusals and limits of one own subscription, newest first, 50 a page from the hub (SUB-LIMITS)
   'subscriptions.limits',
   // the record of the production log queries of a workgroup (ADR-775 section 3)

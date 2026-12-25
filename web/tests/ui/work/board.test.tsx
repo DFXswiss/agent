@@ -410,6 +410,48 @@ describe('moving a card', () => {
     expect(shown()).toEqual([DOING]);
   });
 
+  it('on a phone lets the person choose another column while a refusal stands, and shows the refusal of a card the board no longer shows', async () => {
+    const w = await boardWorld();
+    w.t.client.on(`PUT /v1/tasks/${A}/fields`, () => {
+      throw new HubError('forbidden', 403);
+    });
+    await opened(w);
+    const shown = () =>
+      screen
+        .getAllByTestId('board.column')
+        .filter((item) => !item.classList.contains('hidden'))
+        .map((item) => item.dataset.column);
+    const press = (key: string) => fireEvent.keyDown(within(card(A)).getByTestId('board.card.handle'), { key });
+    within(card(A)).getByTestId('board.card.handle').focus();
+    press(' ');
+    press('ArrowRight');
+    press('Enter');
+    await screen.findByTestId('board.card.refused');
+    expect(shown()).toEqual([TODO]);
+    // the refusal shows the card's old column once; the switch is the person's again
+    fireEvent.click(screen.getByTestId(`board.columns.choice.${DONE}`));
+    expect(shown()).toEqual([DONE]);
+    expect(screen.getByTestId(`board.columns.choice.${DONE}`)).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(within(card(A)).getByTestId('board.card.refused.dismiss'));
+    await waitFor(() => expect(screen.queryByTestId('board.card.refused')).toBeNull());
+    // someone else moved the card away meanwhile: the read after the refusal no longer shows it
+    w.columns[0]!.ids = [B];
+    within(card(A)).getByTestId('board.card.handle').focus();
+    press(' ');
+    press('ArrowRight');
+    press('Enter');
+    // the refusal stands above the columns with its "Dismiss", and the switch is the person's
+    await waitFor(() => expect(cards(TODO)).toEqual([B]));
+    const refused = await screen.findByTestId('board.columns.refused');
+    expect(screen.queryByTestId('board.card.refused')).toBeNull();
+    expect(refused).toHaveTextContent(/may not/);
+    fireEvent.click(screen.getByTestId(`board.columns.choice.${DONE}`));
+    expect(shown()).toEqual([DONE]);
+    fireEvent.click(within(refused).getByTestId('board.columns.refused.dismiss'));
+    await waitFor(() => expect(screen.queryByTestId('board.columns.refused')).toBeNull());
+    expect(shown()).toEqual([DONE]);
+  });
+
   it('offers no handle, arrows or menu to a reader who may not write the workgroup of the task', async () => {
     const w = await boardWorld();
     putTasks(w.t.store, [{ ...w.rows[A], wg_id: '0190f000-0000-7000-8000-0000000000f9' } as TaskRow]);
@@ -562,8 +604,23 @@ describe('the quick filters of a board', () => {
 });
 
 describe('the full list of a column and the list of the lanes', () => {
+  it('ignores a lane in the address of a board without a swimlane, as the board does', async () => {
+    const w = await boardWorld();
+    const CARDS = `GET /v1/orgs/${w.t.org}/boards/${BOARD}/columns/${TODO}/cards`;
+    w.t.client.on(CARDS, () => ({ tasks: [w.rows[A]], readers: [], next_cursor: null, total: 1 }));
+    mountBoard(w.t, `/columns/${TODO}?lane=none`);
+    await waitFor(() => expect(screen.getAllByTestId('board.page.item')).toHaveLength(1));
+    // the hub refuses `lane` for a board without a swimlane (400, pointer /lane)
+    expect(w.t.client.of(CARDS).every((call) => !call.target.includes('lane='))).toBe(true);
+    expect(screen.getByRole('link', { name: 'Back to the board' })).toHaveAttribute(
+      'href',
+      `/o/${w.t.org}/topics/${TOPIC}/board`,
+    );
+  });
+
   it("reads a column's cards page by page and leads back to the board", async () => {
     const w = await boardWorld();
+    w.swimlane = 'urgency';
     w.t.client.on(`GET /v1/orgs/${w.t.org}/boards/${BOARD}/columns/${TODO}/cards`, (_body, target) => {
       const cursor = new URLSearchParams(target.split('?')[1]).get('cursor');
       return cursor === null
