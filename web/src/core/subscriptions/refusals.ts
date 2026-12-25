@@ -1,0 +1,69 @@
+// The refusals of adding, moving and changing a subscription that have words of their own on "Manage subscriptions"
+// (ADR-1882 as amended on 2026-12-25; the twin of the reasons `agent_platform.errors.NEXT_FOR_REASON` names for the
+// commands). The hub answers them as a catalog code with a `detail` (`reason`, `pointers`); `refusalOf` turns such an
+// answer into a `RequestError` with the refusal as its code, so the page says what to do and never only "conflict".
+// Every other error stays as it is.
+import { HubError } from '../net/signedFetch';
+import { isRecord } from '../registry';
+import { RequestError } from '../requests/client';
+
+export const REFUSALS = [
+  /** The organization already holds a login of the same account, which has one quota. */
+  'same_account',
+  /** The platform renews the login within the next minutes, so it does not move now. */
+  'renewal_due',
+  /** The user holds no login of the second program (any more). */
+  'program_missing',
+  /** The person holds a login of the second program already and takes no other. */
+  'program_exists',
+  /** A further subscription of the second program is switched off (`org_program_subscriptions`). */
+  'program_further_off',
+  /** The chosen device cannot store a subscription of the second program by its ID yet. */
+  'program_device_outdated',
+  'first_program_full',
+  'second_program_full',
+  /** Another unfinished move holds the subscription. */
+  'transfer_pending',
+  /** A login of the subscription runs now. */
+  'in_use',
+  /** Only the person whose move brought it to the organization moves it back. */
+  'not_moved_by_you',
+] as const;
+export type Refusal = (typeof REFUSALS)[number];
+
+export const isRefusal = (code: string): code is Refusal => (REFUSALS as readonly string[]).includes(code);
+
+/** The `detail` of a hub's refusal, `{}` without one. */
+export const detailOf = (error: HubError): Record<string, unknown> => (isRecord(error.detail) ? error.detail : {});
+
+const names = (error: HubError, pointer: string): boolean => {
+  const { pointers } = detailOf(error);
+  return Array.isArray(pointers) && pointers.includes(pointer);
+};
+
+/** The refusal a hub's answer to a login or a move is (module comment), null for any other error. */
+function refusal(error: unknown): Refusal | null {
+  if (!(error instanceof HubError)) return null;
+  const { reason } = detailOf(error);
+  if (error.code === 'size_exceeded' && (reason === 'first_program_full' || reason === 'second_program_full'))
+    return reason;
+  if (error.code === 'conflict' && reason === 'in_use') return 'in_use';
+  if (error.code === 'conflict' && reason === 'duplicate') return 'transfer_pending';
+  if (error.code === 'request_invalid' && names(error, '/subscriptions')) return 'not_moved_by_you';
+  return null;
+}
+
+/** `error` as the page words it (module comment). */
+export function refusalOf(error: unknown): unknown {
+  const found = refusal(error);
+  return found === null ? error : new RequestError(found);
+}
+
+/** `refusalOf` for a login of the second program, which names its record as the request's slot: a device that keeps no
+ *  records by their ID, or a new record while the switch is off. */
+export function programLoginRefusal(error: unknown): unknown {
+  if (error instanceof HubError && error.code === 'peer_outdated') return new RequestError('program_device_outdated');
+  if (error instanceof HubError && error.code === 'request_invalid' && names(error, '/slot'))
+    return new RequestError('program_further_off');
+  return refusalOf(error);
+}

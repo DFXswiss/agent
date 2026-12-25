@@ -182,7 +182,8 @@ Section 6c replaces the event `subscription.address` of this section and everyth
   The record of the own sessions (the primary record and the own login of the second program, use `own`) serves the owner's sessions in every organization, so its address goes into every organization the owner opens; a shared record into each organization its use names and, for a holder of the platform role `operator`, each one its pool reaches; a record only to look at into none.
 - The second program's login (decision of 2026-12-23): its record (`openai_subscription`) holds the program's access token, a JWT whose claims name the account (`https://api.openai.com/profile`.`email`, else `email`).
   The client that opened the record takes the address from these claims (`tokenAddress`) and writes it like every other; no contract and no runner change.
-  A token without such a claim (one pasted by hand) has no address: its row says so with the step that repairs it (a new login under "Model access").
+  Without such a claim - a token pasted by hand, or no token any more after a logout - it takes the `email` the record keeps (`programEmail`, `program_address` of the tool; ADR-1882 as amended on 2026-12-24).
+  Only a record that names neither has no address: its row says so with the step that repairs it (a new login under "Model access").
   While the writes are stopped (below), its row says instead only that the address is not stored, and promises nothing.
 - Stopped: no client writes `subscription.address`; the writers above (`syncOrgAddresses` of `orgs.ts`, `addressWrites` of `addresses.ts` and the functions that called it) are removed from the web client, and the stored addresses are still read.
   A row of the reasons `admins`, `person` and `operators` says "Address not stored yet (subscription {id}) – a coming change stores it."

@@ -850,11 +850,14 @@ def responses(connection: Connection, request_id: UUID) -> list[dict[str, Any]]:
 def user_view(connection: Connection, user_id: UUID, request_id: UUID, now: datetime) -> dict[str, Any]:
     """`GET /v1/device-requests/{id}` for its user (`404 not_found` for anybody else); `org_id` the organization the
     request names (a company identity, or ADR-1892 the organization's subscription), null for a user's own, so a client
-    follows such a request, its follow-ups and its screen with the device of the organization's key."""
+    follows such a request, its follow-ups and its screen with the device of the organization's key. A `program.login`
+    also names the record it wrote (`subscription_id`, `bound_record`; null before its first stored write), so the
+    admin's client that followed it compares exactly that one with the organization's others (ADR-1882 point 8)."""
     row = load(connection, request_id)
     if row is None or row.user_id != user_id:
         raise HubError("not_found")
     org = request_org(connection, row.id)
+    bound = bound_record(connection, row.id) if row.kind == PROGRAM_LOGIN else None
     return {
         "request_id": str(row.id),
         "kind": row.kind,
@@ -865,6 +868,7 @@ def user_view(connection: Connection, user_id: UUID, request_id: UUID, now: date
         "expires_at": format_time(row.expires_at),
         "responses": responses(connection, row.id),
         "picture": picture(connection, row, now),
+        **({"subscription_id": None if bound is None else str(bound)} if row.kind == PROGRAM_LOGIN else {}),
     }
 
 
