@@ -11,9 +11,6 @@
     "(org_id) WHERE is_default"
   ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
-  "triggers": [
-    ["wg_fleet_change", "O", ["insert", "delete", "update", "truncate"], "fleet_change"]
-  ],
   "notes": {
     "columns": [
       "`session_vm_cpus`: the cores of the workgroup's session VM (ADR-1085 D5, migration 20261214082227_session_vm_cpus)"

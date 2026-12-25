@@ -991,15 +991,6 @@ EXCLUDED: Mapping[str, str] = {
         "the open sessions' changes not folded yet (migration 20261222182519_session_active_order), derived from"
         " hub.session: a restore inserts the sessions, and the triggers count them again as delta rows"
     ),
-    "fleet_change_count": (
-        "the folded number of changes of the tables the fleet's answer reads (migration 20261225091601_fleet_change):"
-        " no org's data, only a count; the migration seeds its row at 0 (`EXCLUDED_SEEDED`), and a restore counts"
-        " nothing (`agent_hub.restoring`), since a restored hub starts without a kept answer"
-    ),
-    "fleet_change_delta": (
-        "the changes of the tables the fleet's answer reads not folded yet (migration 20261225091601_fleet_change): no"
-        " org's data, only a count; a restore counts nothing (`agent_hub.restoring`)"
-    ),
     "prompt_route_start": (
         "the starts of the prompt routing (migration 20261215234412_prompt_route_start), derived from the sessions,"
         " transitions, audit rows and prompt events of the restored tasks: a restored hub stores them again (the job"
@@ -1014,13 +1005,10 @@ EXCLUDED_APPEND_ONLY: frozenset[str] = frozenset(
 """The tables of `EXCLUDED` the writer may only append to (no UPDATE or DELETE grant, E-66): like an append-only rule's
 table they cannot change, so `rebuild` neither locks nor digests them."""
 
-EXCLUDED_SEEDED: frozenset[str] = frozenset(
-    {"github_delivery_relay", "gh_position", "subscription_step_fill", "fleet_change_count", "fleet_change_delta"}
-)
+EXCLUDED_SEEDED: frozenset[str] = frozenset({"github_delivery_relay", "gh_position", "subscription_step_fill"})
 """The tables of `EXCLUDED` a migration seeds (`20261221213000_github_delivery_raw`: the relay's position at 0;
 `20261222201947_github_mirror`: the positions of the mirror's projector and comparison;
-`20261224093006_subscription_step_fill`: the backfill's cursor at its start; `20261225091601_fleet_change`: the
-fleet's change count at 0, and its change rows, which a later migration's write of a table the fleet reads adds): a
+`20261224093006_subscription_step_fill`: the backfill's cursor at its start): a
 restore target holds that row from its migration, so the restore's emptiness check passes them over, and the row stays
 as seeded - no export carries `github_delivery_raw` either, so a restored hub's relay starts at 0 against an empty
 table, and a restored hub's backfill runs again."""

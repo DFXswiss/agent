@@ -11,8 +11,7 @@
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "triggers": [
     ["device_presence_kept", "O", ["row", "before", "delete", "update"], "device_presence_kept"],
-    ["device_presence_kept_after", "O", ["row", "delete"], "device_presence_kept"],
-    ["device_presence_fleet_change", "O", ["insert", "delete", "update", "truncate"], "fleet_change"]
+    ["device_presence_kept_after", "O", ["row", "delete"], "device_presence_kept"]
   ],
   "notes": {
     "columns": [

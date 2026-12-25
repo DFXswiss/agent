@@ -9,9 +9,6 @@
   ],
   "primary_key": ["session_id", "vm_id", "resource", "price_id"],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
-  "triggers": [
-    ["reservation_counter_fleet_change", "O", ["insert", "delete", "update", "truncate"], "fleet_change"]
-  ],
   "notes": {
     "primary_key": [
       "ADR-477 section 7, migration 0070"

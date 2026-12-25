@@ -12,8 +12,5 @@
   "closed": [
     ["role", ["admin", "member", "device"]]
   ],
-  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
-  "triggers": [
-    ["org_member_fleet_change", "O", ["insert", "delete", "update", "truncate"], "fleet_change"]
-  ]
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"]
 }

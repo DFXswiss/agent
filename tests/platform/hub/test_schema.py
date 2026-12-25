@@ -244,10 +244,6 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("device_request_binding_kept",),
             ("device_retired_final",),
             ("direct_message_kept",),  # ADR-1050: only the read time changes, once (E-66)
-            # the change count of the tables the fleet's answer reads and its fold (ADR-1191, migration
-            # 20261225091601_fleet_change)
-            ("fleet_change",),
-            ("fleet_change_fold",),
             ("keep_in_place",),
             ("keep_row",),
             # the revision of a freeze, moved by every change (ADR-2363 point 5, migration

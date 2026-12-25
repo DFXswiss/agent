@@ -85,8 +85,7 @@
   "triggers": [
     ["core_pull_claimed", "O", ["row", "before", "insert"], "core_pull_claimed"],
     ["core_pull_changed", "O", ["row", "before", "insert", "update"], "core_pull_changed"],
-    ["core_pull_responsible", "O", ["row", "before", "update"], "core_pull_claimed"],
-    ["core_pull_fleet_change", "O", ["insert", "delete", "update", "truncate"], "fleet_change"]
+    ["core_pull_responsible", "O", ["row", "before", "update"], "core_pull_claimed"]
   ],
   "notes": {
     "columns": [

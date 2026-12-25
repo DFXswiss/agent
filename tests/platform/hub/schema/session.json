@@ -114,8 +114,7 @@
     ["session_open_delta_change", "A", ["update"], "session_open_delta"],
     ["session_open_delta_delete", "A", ["delete"], "session_open_delta"],
     ["session_parent_device", "O", ["row", "before", "insert", "update"], "session_parent_device"],
-    ["session_children_device", "O", ["row", "update"], "session_children_device"],
-    ["session_fleet_change", "O", ["insert", "delete", "update", "truncate"], "fleet_change"]
+    ["session_children_device", "O", ["row", "update"], "session_children_device"]
   ],
   "notes": {
     "columns": [

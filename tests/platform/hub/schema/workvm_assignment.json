@@ -13,9 +13,6 @@
   ],
   "primary_key": ["vm_id", "session_id"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
-  "triggers": [
-    ["workvm_assignment_fleet_change", "O", ["insert", "delete", "update", "truncate"], "fleet_change"]
-  ],
   "notes": {
     "columns": [
       "what each work VM carries now as its runner reports it (FLEET-ASSIGNMENT, migration 20261221090000_workvm_assignment)"

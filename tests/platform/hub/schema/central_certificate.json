@@ -7,9 +7,6 @@
   ],
   "primary_key": ["device_id", "seq"],
   "writer": ["SELECT", "INSERT"],
-  "triggers": [
-    ["central_certificate_fleet_change", "O", ["insert", "delete", "update", "truncate"], "fleet_change"]
-  ],
   "notes": {
     "columns": [
       "the central certificates (ADR-538 section 1, migration 20261210111730_central_executor)"

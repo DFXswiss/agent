@@ -21,9 +21,6 @@
     "memory_use_pct": 41,
     "score": 63
   },
-  "triggers": [
-    ["device_load_fleet_change", "O", ["insert", "delete", "update", "truncate"], "fleet_change"]
-  ],
   "notes": {
     "columns": [
       "the append-only history of the load measurements (migration 20261210092700_device_load, 02-data-model.md",

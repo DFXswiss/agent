@@ -167,43 +167,6 @@ ORG_IDS_MAX = 100
 cut. Small, so that the answer stays bounded by devices times this cap."""
 ORGS_MAX = 3 * paging.CAP_LARGE
 """The orgs of the answer: at most as many as the devices, their memberships and the VMs can name, cut there."""
-FLEET_TABLES = (
-    "access_decision",
-    "access_limit",
-    "central_certificate",
-    "ci_vm",
-    "core_pull",
-    "core_repo",
-    "device",
-    "device_load",
-    "device_presence",
-    "device_vm_queue",
-    "metric_latest",
-    "metric_sample",
-    "operation",
-    "org",
-    "org_member",
-    "reservation_counter",
-    "session",
-    "test_vm",
-    "vm",
-    "wg",
-    "work_placement",
-    "work_start",
-    "workvm_assignment",
-)
-"""The tables the answer reads: those of every statement of a build (`overview`, the database's statement log of a
-build with cut lists, and the pull requests of the CI checks). Each counts its changes with the statement trigger
-`<table>_fleet_change` (migration `20261225091601_fleet_change`, `CHANGES_SQL`); a table a new read adds belongs here
-and into a migration of its trigger."""
-CHANGES_SQL = (
-    "SELECT ((SELECT changes FROM hub.fleet_change_count)"
-    " + (SELECT COALESCE(sum(changes), 0) FROM hub.fleet_change_delta))::bigint"
-)
-"""The number of changes of `FLEET_TABLES` committed before the statement: the folded total and the changes not folded
-yet, in one statement, so it sees either the delta rows or the total that took them in (`fold_changes`)."""
-FOLD_CHANGES_SECONDS = 10.0
-"""The interval of the job `platform.fleet_changes` (`fold_changes`)."""
 MIB = 1024 * 1024
 GIB = 1024 * MIB
 BROKEN = "broken"
@@ -488,25 +451,6 @@ def require_admin(connection: Connection, user: UUID) -> None:
     """`403 forbidden` unless the user is a platform admin."""
     if not is_admin(connection, user):
         raise HubError("forbidden")
-
-
-def changes(connection: Connection) -> int:
-    """The number of changes of `FLEET_TABLES` committed before this statement (`CHANGES_SQL`); it only grows."""
-    row = connection.execute(CHANGES_SQL).fetchone()
-    # a SELECT without FROM always answers one row
-    assert row is not None
-    return int(row[0])
-
-
-def fold_changes(connection: Connection) -> int:
-    """One fold of the change rows into their total (`hub.fleet_change_fold()`, migration
-    `20261225091601_fleet_change`) in its own transaction; the number of folded rows, -1 when another fold held the
-    lock. The number of changes stays the same."""
-    with connection.transaction():
-        row = connection.execute("SELECT hub.fleet_change_fold()").fetchone()
-    # a function call always answers one row
-    assert row is not None
-    return int(row[0])
 
 
 _DEVICE_SAMPLE = 17 + LOAD_WIDTH

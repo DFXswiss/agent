@@ -26,9 +26,6 @@
     ["state", ["placed", "accepted", "running", "ended", "refused", "lost", "cancelled"]]
   ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
-  "triggers": [
-    ["work_placement_fleet_change", "O", ["insert", "delete", "update", "truncate"], "fleet_change"]
-  ],
   "notes": {
     "columns": [
       "the placements of a work VM start on a device, the caller's own one of the candidates (ML-18, migration",

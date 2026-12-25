@@ -1097,17 +1097,6 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the changes of the open sessions' numbers the triggers of hub.session insert, deleted when the job"
             " monitoring.session_counts folds them into session_open_count; every session is in hub.session",
         ),
-        "fleet_change_count": (
-            "3c",
-            "the folded number of changes of the tables the fleet's answer reads, summed from fleet_change_delta by the"
-            " job platform.fleet_changes; a count only, the changed rows are in their own tables"
-            " (20261225091601_fleet_change)",
-        ),
-        "fleet_change_delta": (
-            "3c",
-            "one row per statement that changed a table the fleet's answer reads, inserted by its trigger and deleted"
-            " when the job platform.fleet_changes folds it into fleet_change_count; a count only",
-        ),
         "metric_latest": (
             "3c",
             "the key, device, session, state and six figures of the newest sample of each entity, replaced only by a"

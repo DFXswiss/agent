@@ -49,9 +49,6 @@
     "handed_to"
   ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
-  "triggers": [
-    ["operation_fleet_change", "O", ["insert", "delete", "update", "truncate"], "fleet_change"]
-  ],
   "notes": {
     "columns": [
       "2.5",
