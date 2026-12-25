@@ -85,7 +85,7 @@ hub/operations: child sessions,2026-12-24T13:45:13Z,313.123,4,fail
 hub/operations: records,2026-12-24T13:53:44Z,540.948,4,fail
 hub/operations: register and dispatch,2026-12-24T14:30:34Z,460.717,4,fail
 hub/organizations,2026-12-24T13:38:41Z,524.251,4,fail
-hub/outbox,2026-12-24T19:55:15Z,130.085,4,pass
+hub/outbox,2026-12-25T00:06:32Z,259.429,2,pass
 hub/placement,2026-12-24T13:34:17Z,234.897,4,fail
 hub/platform,2026-12-24T14:04:18Z,206.279,4,fail
 hub/profiles and reports,2026-12-24T13:59:21Z,117.185,4,fail

@@ -4,8 +4,9 @@ The device must be `active` (`agent_hub.device.keys.ActiveDevice`, decision HUB-
 route's body limit, `413 size_exceeded`) with 1 to 500 items (`400 request_invalid`); the pushes of a device are paced
 by a token bucket of one push per 100 ms with a reserve of ten (`agent_hub.outbox.pacing`, `429 rate_limited`); the
 runner starts a push at most every 100 ms and sends a late push once more at most every 2 s (ADR-050), so the copy
-may arrive while the first request is processed or after later pushes (the device's stream row serialises them). The
-push runs in one transaction in a worker thread (`agent_hub.outbox.process`); after the commit its frames, hints and
+may arrive while the first request is processed or after later pushes (the device's stream row serialises them; a copy
+of a push this process still runs waits for its end without a connection, `agent_hub.outbox.copies`). The push
+runs in one transaction in a worker thread (`agent_hub.outbox.process`); after the commit its frames, hints and
 signals go out through `agent_hub.stream.publish` and `agent_hub.signals`, also in a worker thread (subscribers may do
 I/O); then the work an item left for after the commit runs, each call on a connection of its own (`Outcome.follow`). A
 push that PostgreSQL aborts as a deadlock victim (the global audit lock meets row locks of other writers,
@@ -28,6 +29,7 @@ from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
 from agent_hub.notifications.rules import publish_rows_async
 from agent_hub.outbox.bodies import OutboxRequest
 from agent_hub.outbox.chains import chains
+from agent_hub.outbox.copies import run_push
 from agent_hub.outbox.pacing import pacer_of
 from agent_hub.outbox.process import Outcome, RowsRefused, process
 
@@ -65,7 +67,7 @@ async def post_outbox(context: Context, principal: ActiveDevice, body: OutboxReq
         except RowsRefused:
             return attempt(together=False)
 
-    outcome = await asyncio.to_thread(run)
+    outcome = await run_push(device, body.items, run)
     await asyncio.to_thread(outcome.flush)
     await publish_rows_async(context, outcome.notices)
     # what an item left for a connection of its own (the log counts of `handlers_audit` and the `session` frames of
