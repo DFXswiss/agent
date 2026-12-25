@@ -7,8 +7,10 @@ A route belongs here only when a success may leave nothing worth a row of its ow
 * it carries data whose own records are their trace: `POST /v1/device/outbox` (telemetry items - usage, metrics,
   quotas, VM states - stored with the outbox receipt; events, transitions and audit items write their own rows) and
   `POST /v1/device/requests/{id}/responses` (encrypted response parts; the state changes write `device_request.*`), and
-  `PUT /v1/device/contexts/{object}/chunks/{index}` (sealed chunks of a context checkpoint, possibly thousands per
-  checkpoint; the commit writes `session.context_saved`, a quota refusal `session.context_refused`, ADR-072),
+  `PUT /v1/device/contexts/{object}/chunks/{index}` (sealed chunks of a context checkpoint, 128 for one of 32 MiB; the
+  commit writes `session.context_saved`, a quota refusal `session.context_refused`, ADR-072; the generic row names the
+  checkpoint, so its chunks are one row and a count, and it never waits for the audit lock,
+  `agent_hub.audit.readwait.PIECE_ROUTES`),
   `PUT /v1/subscriptions/{id}/addresses` (the sealed address of a subscription for the members of its organizations,
   ADR-1892 section 6c: each write appends its rows to `hub.subscription_address` - its own record, append-only for the
   writer, with the record, the organization, the epoch, the author and the time -, and every client that opens the
@@ -16,7 +18,7 @@ A route belongs here only when a success may leave nothing worth a row of its ow
   `POST /v1/orgs/{org}/credentials/rotations/{id}/records` (one part of the records of a rotation of an organization's
   key, sealed again and kept beside the stored ones; the end of the rotation writes `credential.rotate`, ADR-1882),
   `PUT /v1/workgroups/{wg}/attachments/{object}/chunks/{index}` (sealed chunks of a file attached to a prompt, up to
-  32 per file; the commit writes `attachment.stored`, ADR-109),
+  32 per file; the commit writes `attachment.stored`, ADR-109; its generic row as for a checkpoint),
   `POST /v1/device/sessions/{session}/browser/live` (the latest live frame of a watched platform browser, up to five
   per second and replaced by the next; who watches is audited as `read.stream.browser`, KOR-44), and
   `POST /v1/device/requests/{id}/picture` (the newest picture of a check for humans of a login, relayed only and

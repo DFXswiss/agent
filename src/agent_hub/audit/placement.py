@@ -3,6 +3,7 @@
 * `named_ids`: the organization, workgroup, task and session a request names - path parameters of those names, else
   single query parameters; UUIDv7 text only.
 * `target`: the last path parameter as `(target_kind, target_id)`.
+* `write_target`: the same for the write log, where a piece of an object names the object and not its position.
 * `place`: a **successful** row (`ok`: the actor holds the right, so the resource is one of an organization it may read
   or write) gets its missing organization, workgroup, task and session from the hub's row of the most specific ID it
   names (session, else task, else workgroup, else the operation or the event scope of the target: a workgroup or an
@@ -25,6 +26,8 @@ import psycopg
 from agent_hub.audit.chain import AuditRow
 
 ID_PARAMETERS = ("org", "wg", "task", "session")
+PIECE = "index"
+"""The path parameter that says where a piece lies in its object (`{object}/chunks/{index}`)."""
 UUID_VERSION = 7
 _TARGET_KIND_RE = re.compile(r"[a-z_]{1,32}")
 _TARGET_ID_RE = re.compile(r"[ -~]{1,128}")
@@ -55,6 +58,13 @@ def target(path_params: Mapping[str, Any], id_kind: str) -> tuple[str | None, st
     if _TARGET_KIND_RE.fullmatch(kind) and _TARGET_ID_RE.fullmatch(text):
         return kind, text
     return None, None
+
+
+def write_target(path_params: Mapping[str, Any]) -> tuple[str | None, str | None]:
+    """The target of the write log's row: as `target`, but a write of one piece (`{object}/chunks/{index}`) names the
+    object, never the piece's position in it (ADR-063 section 1, amendment of 2026-12-25)."""
+    named = {name: value for name, value in path_params.items() if name != PIECE}
+    return target(named, "id")
 
 
 _PLACEMENT = {

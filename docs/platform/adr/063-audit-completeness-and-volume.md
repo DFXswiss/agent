@@ -43,8 +43,9 @@ Status: Accepted (2026-11-24)
 - **Refusal** (status ≥ 400, or an exception of the route): unless a committed row of the request has a result other
   than `ok`, the pipeline appends `request.refused` **in its own transaction, after the route's transaction rolled
   back**: actor and agent of the request, the IDs it named (organization, workgroup, task, session from path and query
-  parameters), target = the last path parameter, result `denied` (401, 403, 404), `failed` (≥ 500) or `rejected`
-  (other 4xx), detail `{method, route, status, code}` (`route` is the path template, never the path; `code` the error
+  parameters), target = the last path parameter (of a piece its object, see the amendment of 2026-12-25 below), result
+  `denied` (401, 403, 404), `failed` (≥ 500) or `rejected` (other 4xx), detail `{method, route, status, code}`
+  (`route` is the path template, never the path; `code` the error
   code of the answer from the closed list of `contracts/enums/`).
 - **Placement of refused rows** (reads and writes): the IDs a refused request named are kept only when they belong to
   an organization the actor is an active member of (looked up from the most specific named ID, like the placement of
@@ -69,6 +70,16 @@ Status: Accepted (2026-11-24)
   A device that pushes telemetry every few seconds or a client that repeats the same refused request
   therefore adds one row and a count per window, not one row per request; a killed process loses only the counts of
   its open windows, never a first row.
+- **Amendment of 2026-12-25** (task 01a2a95c, #2770, ADR-1191): a write of one sealed piece of an object names the object as its target, not the piece's position.
+  It holds for exactly the two routes that take pieces, `PUT /v1/device/contexts/{object}/chunks/{index}` and `PUT /v1/workgroups/{wg}/attachments/{object}/chunks/{index}`, whose last path parameter is that position.
+  With "target = the last path parameter" their rows named "piece 3" and not of what: the second object of a window counted as a repeat of the first, although it is another request, and one upload left a row per position.
+  #2766 made the pieces of a checkpoint eight times smaller, so one of 32 MiB left 128 rows and as many `audit.repeat` rows in a window instead of 16.
+  What decides is the rest of this section: the pieces have their own records (the "Success" point above), and a device that repeats one kind of write adds "one row and a count per window, not one row per request".
+  Now an upload is one `request.write` with the object, one `audit.repeat` with the number of its other pieces, and the row of its commit (`session.context_saved`, `attachment.stored`) as before; a refusal is one `request.refused` per object and code.
+  No request goes unrecorded.
+  What the write log no longer says is which position a piece had; for a stored piece that is in `hub.context_chunk` or `hub.attachment_chunk`, for a refused one nowhere.
+  Reads are unchanged: the position stays in the key of a `GET`, because reading many pages is many rows (section 3).
+  The first row of these two routes also takes the way of the read log's rows of section 3 (`agent_hub.audit.readwait.PIECE_ROUTES`, migration `20261225094600_audit_wait_pieces`), so a piece never waits for a writer of the chain.
 - Not audited per request: requests that fail before a principal is known (no or a broken signature, the source's
   rate limit, a body over the limit, an unknown route) – they name no verified actor (a claimed key ID is attacker
   data) and are bounded by the failed-signature limit of the source – and `429 rate_limited` answers, so a flood
