@@ -14,6 +14,9 @@
   "indexes": [
     "(asking_task_id)"
   ],
+  "plaintext_allowed": [
+    "repo_id"
+  ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
     "columns": [
@@ -24,6 +27,9 @@
     ],
     "writer": [
       "taken over by the entry's next target, never deleted (E-66, migration 20261225111114_entry_repair)"
+    ],
+    "plaintext_allowed": [
+      "the row ID of a listed core repository (`hub.core_repo`), as every table of ADR-1137"
     ]
   }
 }
