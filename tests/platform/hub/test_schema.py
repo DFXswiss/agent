@@ -279,7 +279,7 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             # 20261224090137_subscription_address_head)
             ("subscription_address_head",),
             # the token use of a subscription per hour (ADR-103 section 6, migration
-            # 20261225001900_subscription_usage_hour)
+            # 20261225031248_subscription_usage_hour)
             ("subscription_usage_hour",),
             # the completion order of a record's done moves (ADR-1882 amendment, migration
             # 20261223200001_transfer_login_replay_order)

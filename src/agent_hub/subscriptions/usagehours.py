@@ -1,5 +1,5 @@
 """The token use of a subscription per UTC hour (`hub.subscription_usage_hour`, migration
-`20261225001900_subscription_usage_hour`; ADR-103 section 6, ADR-1191): what `shared` of `GET /v1/me/subscriptions`
+`20261225031248_subscription_usage_hour`; ADR-103 section 6, ADR-1191): what `shared` of `GET /v1/me/subscriptions`
 sums for a running five hours and a running week instead of the five-minute rows of `hub.subscription_usage`.
 
 A trigger of that table adds every written row to its hour, so no writer names the hours. Here are:

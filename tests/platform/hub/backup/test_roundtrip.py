@@ -57,7 +57,7 @@ REFILLED_EXCLUDED = ("subscription_address_head", "subscription_usage_hour")
 """The tables no export carries that the insert trigger of a restored table fills again from its restored rows: the
 current address per subscription record and organization, kept from the restored history `subscription_address`
 (migration `20261224090137_subscription_address_head`), and the token use of a subscription per hour, summed from the
-restored rows of `subscription_usage` (migration `20261225001900_subscription_usage_hour`), so the restored hub holds
+restored rows of `subscription_usage` (migration `20261225031248_subscription_usage_hour`), so the restored hub holds
 the source's rows."""
 OPEN_NUMBERS = (
     "SELECT wg_id::text, vm_id, sum(sessions)::integer FROM (SELECT wg_id, vm_id, sessions FROM hub.session_open_count"

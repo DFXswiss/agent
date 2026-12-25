@@ -293,7 +293,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "subscription_usage_hour_fill": (
             "latest",
-            "one row: from which hour on the token use per hour is complete (20261225001900_subscription_usage_hour)",
+            "one row: from which hour on the token use per hour is complete (20261225031248_subscription_usage_hour)",
         ),
         "audit_verify": ("latest", "one row: how far the job verified the audit chain"),
         "topic_move_scan": ("latest", "one row: the topic the round of the job workflows.moves looked at last"),
@@ -891,7 +891,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "subscription_usage_hour": (
             "record",
             "the sums of subscription_usage per UTC hour, person and session, at most a row per row of it"
-            " (20261225001900_subscription_usage_hour)",
+            " (20261225031248_subscription_usage_hour)",
         ),
         "token_usage": ("record", "tokens per session, person, access kind and five-minute slot (ADR-896 section 8)"),
         # --- records kept by decision ---

@@ -213,7 +213,7 @@ although `hub.subscription_usage` keeps every row per session.
 It summed everybody's five-minute rows of those windows on every request, so its time grew with the use of all people ([V10](../hub-call-inventory/V10.md), ADR-1191).
 
 - **What is kept.**
-  `hub.subscription_usage_hour` (hub migration `20261225001900_subscription_usage_hour`) holds per subscription, UTC hour, person and session the sums of the five-minute rows and the newest slot among them.
+  `hub.subscription_usage_hour` (hub migration `20261225031248_subscription_usage_hour`) holds per subscription, UTC hour, person and session the sums of the five-minute rows and the newest slot among them.
   A trigger of `hub.subscription_usage` adds every insert and update in the same transaction, also those of the previous hub code, which runs on the new schema unchanged.
 - **What a request reads.**
   A window is read in three parts that never overlap (`agent_hub.subscriptions.usagehours`): the five-minute rows from its start to the first whole hour, the sums from there to the hour of now, and the five-minute rows of that hour.

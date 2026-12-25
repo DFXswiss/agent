@@ -18,10 +18,10 @@
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "notes": {
     "columns": [
-      "the sums of subscription_usage per UTC hour, person and session (migration 20261225001900_subscription_usage_hour)"
+      "the sums of subscription_usage per UTC hour, person and session (migration 20261225031248_subscription_usage_hour)"
     ],
     "indexes": [
-      "the subscriptions a person used since a time (migration 20261225001900_subscription_usage_hour)"
+      "the subscriptions a person used since a time (migration 20261225031248_subscription_usage_hour)"
     ]
   }
 }

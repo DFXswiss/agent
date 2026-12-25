@@ -1017,7 +1017,7 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "subscription_usage_hour": (
             "3c",
             "the sums of subscription_usage per UTC hour, kept by its trigger and its back-fill; the rows they sum keep"
-            " their own history (20261225001900_subscription_usage_hour)",
+            " their own history (20261225031248_subscription_usage_hour)",
         ),
         "schema_version": ("3c", "written by `agent-hub migrate` only"),
         "dedupe_slot": ("3c", "the operation keeps dedupe_epoch and dedupe_tag, its course is in operation_transition"),
@@ -1258,7 +1258,7 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "subscription_usage_hour_fill": (
             "cursor",
             "one row, the mark of the one-time back-fill of subscription_usage_hour, written by the job's first pass"
-            " and moved by each hour (subscriptions.fill_usage_hours, 20261225001900_subscription_usage_hour); no row:"
+            " and moved by each hour (subscriptions.fill_usage_hours, 20261225031248_subscription_usage_hour); no row:"
             " it has not started; not exported, so a restored hub fills again",
         ),
         "audit_verify": (

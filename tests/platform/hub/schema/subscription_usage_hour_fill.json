@@ -8,7 +8,7 @@
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
     "columns": [
-      "the mark of the one-time back-fill of subscription_usage_hour (migration 20261225001900_subscription_usage_hour)"
+      "the mark of the one-time back-fill of subscription_usage_hour (migration 20261225031248_subscription_usage_hour)"
     ]
   }
 }

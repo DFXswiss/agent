@@ -1,4 +1,4 @@
--- 20261225001900_subscription_usage_hour: the token use of a subscription per UTC hour, person and session, kept by a trigger of subscription_usage
+-- 20261225031248_subscription_usage_hour: the token use of a subscription per UTC hour, person and session, kept by a trigger of subscription_usage
 -- requires: 0042_subscription_usage
 --
 -- `GET /v1/me/subscriptions` names the caller's use of every subscription of other owners in its running five hours and
