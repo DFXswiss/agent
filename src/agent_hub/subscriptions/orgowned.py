@@ -870,6 +870,10 @@ MAX_ROTATED = records.MAX_SUBSCRIPTIONS + records.MAX_GITHUB_RECORDS + len(recor
 """The most records of one `rotate_org`: what an organization held before each program got a limit of its own."""
 MAX_PART = 100
 """The most records of one part (`put_rotation_records`)."""
+MAX_UPLOAD_BYTES = 4 * 1024 * 1024
+"""The most ciphertext of all records of one rotation in parts: `finish_rotation` copies it in one statement and the
+next rotation's first part removes it in one, each within 100 ms (ADR-1191, ADR-1882 "Built: a limit per program" point
+5). More than one `rotate_org` ever took, whose body of 4 MiB holds about 3 MiB of ciphertext in base64url."""
 UPLOAD_KEPT = timedelta(hours=1)
 """How long an uploaded record waits for its `finish_rotation` before `prune_uploads` removes it."""
 PRUNE_ROWS = 500
@@ -889,6 +893,8 @@ _SAME_PART = (
     " AND r.header_text = u.header_text AND r.ct = u.ct AND r.sig = u.sig AND r.author_key = %b"
 )
 """How many records of a part are stored with exactly these bytes, signed under this key: a repeat of its request."""
+_UPLOADED_BYTES = f"SELECT coalesce(sum(octet_length(ct)), 0) FROM hub.org_rotation_record WHERE {_UPLOADED}"
+"""The ciphertext of an upload (`MAX_UPLOAD_BYTES`); PostgreSQL reads each length from its row, not the ciphertext."""
 _RESEAL_UPLOADED = (
     "UPDATE hub.credential c SET version = r.version, epoch = r.epoch, header_text = r.header_text, ct = r.ct,"
     f" sig = r.sig, updated_at = %s FROM hub.org_rotation_record r WHERE r.{_UPLOADED.replace(' AND ', ' AND r.')}"
@@ -914,8 +920,9 @@ def put_rotation_records(
     organization leave the request that switches the key). The gate and the checks of every record are those of
     `rotate_org`; a record the organization does not hold, of another kind or not the next version is `409
     version_conflict`, and so is one the rotation holds already with other bytes; the same bytes again change nothing.
-    A writer has one open upload per organization: a part of a new rotation removes the records of its former one. The
-    number of records of the part."""
+    A writer has one open upload per organization: a part of a new rotation removes the records of its former one. A
+    part with which the upload would hold more than `MAX_UPLOAD_BYTES` is `size_exceeded` with the reason
+    `rotation_too_large`, and nothing of it is stored. The number of records of the part."""
     _open_rotation(connection, org=org, user=user, epoch=epoch, session=session)
     sealed = _verified(record_list, org=org, author=author, epoch=epoch)
     ids, versions, headers, cts, sigs = _columns(sealed)
@@ -944,6 +951,10 @@ def put_rotation_records(
         ).fetchone()
         if same is None or int(same[0]) != len(ids):
             raise HubError("version_conflict")
+    total = connection.execute(_UPLOADED_BYTES, (org, author.id, rotation)).fetchone()
+    assert total is not None  # an aggregate always answers one row
+    if int(total[0]) > MAX_UPLOAD_BYTES:
+        raise HubError("size_exceeded", detail={"reason": "rotation_too_large"})
     return len(ids)
 
 
@@ -964,7 +975,7 @@ def finish_rotation(
     `rotation` (`put_rotation_records`), all in this one transaction: `rotate_org` with its records read from the
     upload. The uploaded records must be exactly the organization's records, each with its next version, uploaded by the
     same writer under the key it signs with now; one missing, extra or stale - also of another rotation, of another
-    admin, or removed meanwhile - is `409 version_conflict`, and nothing changes. The outcome and the number of
+    admin, or removed since - is `409 version_conflict`, and nothing changes. The outcome and the number of
     records; the job `subscriptions.prune_rotations` removes the used upload."""
     _open_rotation(connection, org=org, user=user, epoch=epoch, session=session)
     _check_wraps(connection, org, epoch, wraps, root_key)
@@ -980,7 +991,8 @@ def finish_rotation(
     recipients = _switched(
         connection, org=org, author=author, epoch=epoch, wraps=wraps, given=given, now=now, root_key=root_key
     )
-    # the job removes old uploads without the organization's lock: what it took since the read above is missing here
+    # every record read above must be written: one gone since would leave a record under the former key beside the new
+    # one. The organization's lock keeps `prune_uploads` and every other request out; this holds without relying on it
     if connection.execute(_RESEAL_UPLOADED, (now, *upload)).rowcount != len(given):
         raise HubError("version_conflict")
     rotated = _rotated(
@@ -992,13 +1004,16 @@ def finish_rotation(
 
 def prune_uploads(connection: Connection, now: datetime) -> int:
     """Remove at most `PRUNE_ROWS` uploaded records no rotation can use any more: older than `UPLOAD_KEPT`, or of an
-    epoch the organization has reached (`finish_rotation` used them, or another rotation came first). The number
-    removed."""
+    epoch the organization has reached (`finish_rotation` used them, or another rotation came first). It takes the lock
+    of each organization it removes rows of, which every step of a rotation holds (`_open_rotation`), and leaves out one
+    that is held (`SKIP LOCKED`; a later pass comes to it): the job and a request never each hold rows the other waits
+    for. The weaker lock lets the writes of other tables that name the organization go on. The number removed."""
     return connection.execute(
         "DELETE FROM hub.org_rotation_record WHERE (org_id, author_id, rotation_id, credential_id) IN"
         " (SELECT r.org_id, r.author_id, r.rotation_id, r.credential_id FROM hub.org_rotation_record r"
+        " JOIN hub.org o ON o.id = r.org_id"
         " WHERE r.created_at < %s OR EXISTS (SELECT 1 FROM hub.scope_epoch e WHERE e.scope = 'cred'"
-        " AND e.scope_id = r.org_id AND e.epoch = r.epoch) LIMIT %s)",
+        " AND e.scope_id = r.org_id AND e.epoch = r.epoch) LIMIT %s FOR NO KEY UPDATE OF o SKIP LOCKED)",
         (now - UPLOAD_KEPT, PRUNE_ROWS),
     ).rowcount
 

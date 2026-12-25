@@ -779,8 +779,9 @@ ROTATED_AT_ONCE = 222
 """The most records of one `POST .../credentials/rotate`; more go in parts (ADR-1882, "Built: a limit per program")."""
 PART_RECORDS = 100
 """The most records of one part (`org-credentials-rotation-records.request.json`)."""
-PART_BYTES = 3 * 1024 * 1024
-"""The most ciphertext of one part, below the hub's bound of the whole body (4 MiB)."""
+PART_BYTES = 900 * 1024
+"""The most characters of ciphertext of one part: the rest of the hub's bound of a body (1 MiB) is for the headers and
+signatures of `PART_RECORDS` records, about 700 bytes each."""
 
 
 def _parts(records: list[dict[str, Any]]) -> Iterator[list[dict[str, Any]]]:

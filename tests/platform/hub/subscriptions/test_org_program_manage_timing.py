@@ -13,6 +13,7 @@ tracing."""
 
 from __future__ import annotations
 
+import json
 import secrets
 from datetime import timedelta
 from typing import Any
@@ -25,9 +26,10 @@ from agent_hub.crypto.encoding import b64u_encode, format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.crypto.subaddress import SEALED_BYTES
 from agent_hub.http import timing
+from agent_hub.http.routing import EVENT_BATCH_BYTES, REQUEST_BODY_BYTES
 from agent_hub.models import limits
 from agent_hub.subscriptions import jobs
-from agent_hub.subscriptions.orgowned import MAX_PART, MAX_ROTATED
+from agent_hub.subscriptions.orgowned import MAX_PART, MAX_ROTATED, MAX_UPLOAD_BYTES
 from tests.platform.hub import statement_budget
 from tests.platform.hub.credentials.login_timing import BOUND, TRIES, status
 from tests.platform.hub.credentials.test_device import PROGRAM_LOGIN
@@ -128,13 +130,26 @@ class Routes:
         assert all(longest < BOUND for longest, _text in self.statements.values()), self.statements
 
 
-def _record(studio: Studio, kind: str, record_id: str, version: int = 1, epoch: int = 1) -> dict[str, Any]:
-    """A record of the organization sealed by the admin under its key of `epoch`."""
+def _record(
+    studio: Studio, kind: str, record_id: str, version: int = 1, epoch: int = 1, size: int = 0
+) -> dict[str, Any]:
+    """A record of the organization sealed by the admin under its key of `epoch`; with `size` its ciphertext holds
+    exactly that many bytes (a padded body)."""
     bodies = {KIND: PROGRAM_LOGIN, FIRST: first_program._body(), kas.KAS: kas.STORED_BODY, "github": COMPANY_BODY}
-    return studio.desk.record(
-        studio.org_actor, kind, record_id=record_id, version=version, epoch=epoch, author=studio.scene.admin,
-        key=studio.org_key(epoch), body=bodies[kind],
-    )  # fmt: skip
+
+    def sealed(body: dict[str, Any]) -> dict[str, Any]:
+        found: dict[str, Any] = studio.desk.record(
+            studio.org_actor, kind, record_id=record_id, version=version, epoch=epoch, author=studio.scene.admin,
+            key=studio.org_key(epoch), body=body,
+        )  # fmt: skip
+        return found
+
+    if not size:
+        return sealed(bodies[kind])
+    shortest = len(_raw(sealed({**bodies[kind], "pad": ""})["ct"]))
+    record = sealed({**bodies[kind], "pad": "x" * (size - shortest)})
+    assert len(_raw(record["ct"])) == size
+    return record
 
 
 def _further(studio: Studio, kind: str, count: int) -> list[str]:
@@ -323,39 +338,98 @@ def _changes(studio: Studio, routes: Routes, second: list[str], first: list[str]
         )
 
 
+def _sealed_again(studio: Studio, epoch: int, sizes: list[int]) -> list[dict[str, Any]]:
+    """Every record of the organization with its next version under the key of `epoch`; `sizes` holds the bytes of each
+    ciphertext, empty for records as small as the scene's."""
+    held = studio.rows("SELECT id::text, version, kind FROM hub.credential WHERE owner_id = %s", studio.org)
+    assert len(held) == (len(sizes) or len(held))
+    return [
+        _record(studio, kind, record_id, version + 1, epoch, size)
+        for (record_id, version, kind), size in zip(held, sizes or [0] * len(held), strict=True)
+    ]
+
+
+def _length(value: Any) -> int:
+    """The bytes of a request's body as the test client writes it."""
+    return len(json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode())
+
+
+def _filled(records: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
+    """The records in the fewest parts, each as full as the hub takes it: `MAX_PART` records, or the bytes of a body."""
+    parts: list[list[dict[str, Any]]] = [[]]
+    size = _length({"epoch": 2**31 - 1, "records": []})
+    room = REQUEST_BODY_BYTES - size
+    for record in records:
+        length = _length(record) + 1
+        if len(parts[-1]) == MAX_PART or length > room:
+            parts.append([])
+            room = REQUEST_BODY_BYTES - size
+        parts[-1].append(record)
+        room -= length
+    return parts
+
+
+def _even(total: int, count: int) -> list[int]:
+    """`total` bytes over `count` records, as even as they go."""
+    return [total // count + (index < total % count) for index in range(count)]
+
+
 def _rotations(studio: Studio, routes: Routes) -> None:
-    """`ROTATIONS` rotations of the organization's key over every record it can hold: every part and every end is
-    timed on its own; the first part of each removes the used upload of the rotation before, as many records again."""
+    """Rotations of the organization's key over every record it can hold, `ROTATIONS` with the most ciphertext an upload
+    takes (`MAX_UPLOAD_BYTES`) in the fullest bodies and `ROTATIONS` with the scene's small records in the fullest
+    parts: every part and every end is timed on its own; the first part of each removes the used upload of the rotation
+    before, as many records and, but for the first one, as many bytes again."""
     readers = [studio.scene.device, studio.scene.other_device, studio.scene.admin]
-    for epoch in range(2, 2 + ROTATIONS):
-        held = studio.rows("SELECT id::text, version, kind FROM hub.credential WHERE owner_id = %s", studio.org)
-        assert len(held) == 2 * FURTHER + COMPANY + 2  # the primary record and the KAS login beside them
-        sealed_again = [_record(studio, kind, record_id, version + 1, epoch) for record_id, version, kind in held]
+    count = 2 * FURTHER + COMPANY + 2  # the primary record and the KAS login beside them
+    for epoch in range(2, 2 + 2 * ROTATIONS):
+        largest = epoch < 2 + ROTATIONS
+        sizes = _even(MAX_UPLOAD_BYTES, count) if largest else []
+        parts = _filled(_sealed_again(studio, epoch, sizes))
+        assert sum(map(len, parts)) == count
+        if largest:
+            assert _length({"epoch": epoch, "records": parts[0]}) > 0.98 * REQUEST_BODY_BYTES
+        else:
+            assert len(parts[0]) == MAX_PART
+        volume = f"{count} records, {'4 MiB' if largest else 'small'}"
         rotation = str(uuid7())
-        for start in range(0, len(sealed_again), MAX_PART):
-            part = sealed_again[start : start + MAX_PART]
+        for part in parts:
             routes.once(
-                "POST /v1/orgs/{org}/credentials/rotations/{id}/records",
+                f"POST /v1/orgs/{{org}}/credentials/rotations/{{id}}/records ({volume})",
                 lambda e=epoch, r=part, i=rotation: status(_upload(studio, i, r, e), 200),
             )
+        if largest:
+            [(held,)] = studio.rows(
+                "SELECT sum(octet_length(ct)) FROM hub.org_rotation_record WHERE rotation_id = %s", rotation
+            )
+            assert held == MAX_UPLOAD_BYTES
         routes.once(
-            f"POST /v1/orgs/{{org}}/credentials/rotations/{{id}}/finish ({len(held)} records)",
+            f"POST /v1/orgs/{{org}}/credentials/rotations/{{id}}/finish ({volume})",
             lambda e=epoch, i=rotation: status(_finish(studio, i, e, readers=readers), 200),
         )
         assert studio.org_epoch() == epoch
 
 
 def _rotations_at_once(studio: Studio, routes: Routes, owner: Any) -> None:
-    """`ROTATIONS` rotations in one request with the most records it takes (`MAX_ROTATED`): every record the scene holds
-    once those of the first program are gone."""
+    """Rotations in one request with the most records it takes (`MAX_ROTATED`): every record the scene holds once those
+    of the first program are gone; `ROTATIONS` of them with the scene's small records and `ROTATIONS` with the most
+    bytes its body takes (`EVENT_BATCH_BYTES`)."""
     owner.execute("DELETE FROM hub.credential WHERE owner_id = %s AND kind = %s", (studio.org, FIRST))
     readers = [studio.scene.device, studio.scene.other_device, studio.scene.admin]
-    for epoch in range(2 + ROTATIONS, 2 + 2 * ROTATIONS):
-        held = studio.rows("SELECT id::text, version, kind FROM hub.credential WHERE owner_id = %s", studio.org)
-        assert len(held) == MAX_ROTATED
-        sealed_again = [_record(studio, kind, record_id, version + 1, epoch) for record_id, version, kind in held]
+    first = 2 + 2 * ROTATIONS
+    for epoch in range(first, first + 2 * ROTATIONS):
+        largest = epoch >= first + ROTATIONS
+        sealed_again = _sealed_again(studio, epoch, [])
+        assert len(sealed_again) == MAX_ROTATED
+        if largest:
+            wraps = [studio.wrap(studio.scene.admin, epoch, reader) for reader in readers]
+            # what the body still takes beside the small records without their ciphertext, in base64url
+            bare = [{**record, "ct": ""} for record in sealed_again]
+            left = EVENT_BATCH_BYTES - _length({"epoch": epoch, "wraps": wraps, "records": bare})
+            sealed_again = _sealed_again(studio, epoch, [left // MAX_ROTATED // 4 * 3] * MAX_ROTATED)
+            body = _length({"epoch": epoch, "wraps": wraps, "records": sealed_again})
+            assert 0.99 * EVENT_BATCH_BYTES < body <= EVENT_BATCH_BYTES
         routes.once(
-            f"POST /v1/orgs/{{org}}/credentials/rotate ({MAX_ROTATED} records)",
+            f"POST /v1/orgs/{{org}}/credentials/rotate ({MAX_ROTATED} records, {'4 MiB' if largest else 'small'})",
             lambda e=epoch, r=sealed_again: status(_key_epoch(studio, e, readers, r), 200),
         )
 

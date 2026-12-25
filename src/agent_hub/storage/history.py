@@ -1063,7 +1063,7 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "3c",
             "a record on its way into credential: the switch of the rotation copies it there, an upload no switch used"
             " never was a record of the organization; the rotation is in the audit chain, and no kept row of credential"
-            " carries a ciphertext either (20261224204426_org_rotation_record)",
+            " carries a ciphertext either (20261225014115_org_rotation_record)",
         ),
         "task_count_job": (
             "3c",

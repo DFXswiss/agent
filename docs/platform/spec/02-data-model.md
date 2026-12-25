@@ -2449,7 +2449,7 @@ The backup exports none of them: a restored hub projects its audit again.
   - Notes: the trigger `subscription_transfer_item_login_open` (the same migration) refuses an item of an `openai_subscription` record that becomes `done` while its `from_owner` has an active `program.login`, bound or not since migration `20261223233051_transfer_login_open_any` (constraint name `subscription_transfer_item_login_open`, `check_violation`), for every writer, not during a restore.
 - Table: `org_rotation_record`
   - Columns: (`org_id` → `org`, `author_id`, `rotation_id`, `credential_id`) PK, `kind`, `version`, `epoch`, `header_text`, `ct`, `sig`, `author_key`, `created_at`; writer grants SELECT, INSERT, DELETE
-  - Notes: the records of a rotation of an organization's credential key uploaded in parts (ADR-1882, hub migration `20261224204426_org_rotation_record`), sealed as `credential` stores them; each was checked under `author_key`, the author's signing key then.
+  - Notes: the records of a rotation of an organization's credential key uploaded in parts (ADR-1882, hub migration `20261225014115_org_rotation_record`), sealed as `credential` stores them; each was checked under `author_key`, the author's signing key then.
     The end of the rotation copies them into `credential`; a row is never changed, `credential_id` has no foreign key
   - Notes: the job `subscriptions.prune_rotations` removes the rows of a reached epoch and those older than an hour; the author's next rotation removes the former upload
 - Table: `subscription_address` [AO]

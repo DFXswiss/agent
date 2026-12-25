@@ -95,8 +95,14 @@ WARM_PAGE = 200
 """The records one transaction of `warm` reads and checks."""
 _WARM = "SELECT id, owner_id FROM hub.credential WHERE kind = ANY(%s) AND id > %s ORDER BY id LIMIT %s"
 """The next page of the stored subscription records (`warm`), by the primary key."""
-_WARM_UPLOADED = "SELECT header_text, ct, sig, author_key FROM hub.org_rotation_record WHERE kind = ANY(%s) LIMIT %s"
-"""The uploaded records of the open rotations (`warm`), which the switch of the key makes stored ones."""
+_WARM_UPLOADED = (
+    "SELECT header_text, ct, sig, author_key, org_id, author_id, rotation_id, credential_id"
+    " FROM hub.org_rotation_record WHERE kind = ANY(%s)"
+    " AND (org_id, author_id, rotation_id, credential_id) > (%s, %s, %s, %s)"
+    " ORDER BY org_id, author_id, rotation_id, credential_id LIMIT %s"
+)
+"""The next page of the uploaded records of the open rotations (`warm`), which the switch of the key makes stored ones,
+by the primary key."""
 
 
 def _identities(
@@ -281,10 +287,7 @@ def warm(connect: Callable[[], AbstractContextManager[Connection]], root_key: by
     judged = 0
     try:
         judged = _stored(connect, root_key)
-        with connect() as connection:
-            uploaded = connection.execute(_WARM_UPLOADED, (sorted(KINDS), max(SIGNED_KEPT - judged, 0))).fetchall()
-        for header_text, ct, sig, key in uploaded:
-            _signed_epoch(header_text, bytes(ct), bytes(sig), bytes(key))
+        _uploaded(connect, SIGNED_KEPT - judged)
     except Exception as error:  # `warm` only fills a cache; the requests check themselves
         LOG.warning("subscriptions.warm_signatures page_failed error=%s", type(error).__name__)
     return judged
@@ -307,6 +310,20 @@ def _stored(connect: Callable[[], AbstractContextManager[Connection]], root_key:
                     judged += _owner(connection, owner, pairs, platform, kinds)
         after = page[-1][0]
     return judged
+
+
+def _uploaded(connect: Callable[[], AbstractContextManager[Connection]], left: int) -> None:
+    """The pages of `warm` over the uploaded records, at most `left` of them."""
+    after: tuple[UUID, ...] = (UUID(int=0),) * 4
+    while left > 0:
+        with connect() as connection:
+            page = connection.execute(_WARM_UPLOADED, (sorted(KINDS), *after, min(WARM_PAGE, left))).fetchall()
+        if not page:
+            return
+        for header_text, ct, sig, key, *_place in page:
+            _signed_epoch(header_text, bytes(ct), bytes(sig), bytes(key))
+        after = tuple(page[-1][4:])
+        left -= len(page)
 
 
 _UNREADABLE: Any = object()

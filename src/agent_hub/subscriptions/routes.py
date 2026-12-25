@@ -929,7 +929,6 @@ async def post_org_rotate(context: Context, principal: CurrentPrincipal, org: st
     "/v1/orgs/{org}/credentials/rotations/{id}/records",
     auth="browser",
     right="org:admin",
-    max_body=EVENT_BATCH_BYTES,
     feature=ORG_SUBSCRIPTIONS,
 )
 async def post_org_rotation_records(
@@ -960,7 +959,6 @@ async def post_org_rotation_records(
     "/v1/orgs/{org}/credentials/rotations/{id}/finish",
     auth="browser",
     right="org:admin",
-    max_body=EVENT_BATCH_BYTES,
     feature=ORG_SUBSCRIPTIONS,
 )
 async def post_org_rotation_finish(

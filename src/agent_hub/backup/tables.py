@@ -802,7 +802,7 @@ EXCLUDED: Mapping[str, str] = {
     ),
     "org_rotation_record": (
         "runtime state: the uploaded records of a rotation that did not switch the key yet (migration"
-        " 20261224204426_org_rotation_record); the client of an admin uploads them again"
+        " 20261225014115_org_rotation_record); the client of an admin uploads them again"
     ),
     "subscription_address_head": (
         "the current row of subscription_address per record and organization (migration"

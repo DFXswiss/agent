@@ -3473,6 +3473,7 @@ All or nothing: a missing, extra or stale record is `409 version_conflict`; audi
 | `POST /v1/orgs/{org}/credentials/rotations/{id}/records` **(ADR-1882)** | org:admin | `{epoch,records}` → `{records}`: one part (1 to 100) of the records of the rotation `id`, which the client names, each sealed under the next epoch with its next version by the caller.
 The hub checks every record and keeps it beside the stored one, which stays as it is; the same part again changes nothing.
 A record given twice, with other bytes than the rotation holds, not held by the organization or not its next version is `409 version_conflict`, a wrong `epoch` as well with `detail.expected`; `human_only` as above.
+The body holds at most 1 MiB and one rotation at most 4 MiB of ciphertext over all of its parts: a part that passes this is `size_exceeded` with `detail.reason` `rotation_too_large`, and nothing of it is kept.
 The first part of a new rotation removes the caller's former upload, and one not finished within an hour goes with the job `subscriptions.prune_rotations` |
 | `POST /v1/orgs/{org}/credentials/rotations/{id}/finish` **(ADR-1882)** | org:admin | `{epoch,wraps}` → `{epoch,records}`: the rotation of `POST .../credentials/rotate` with the records the caller uploaded for `id`, all or nothing.
 An upload that is not exactly the organization's records with their next versions, by the same author under its present signing key, is `409 version_conflict` and changes nothing; `human_only` as above; audit `credential.rotate` with `owner_kind` `org` |

@@ -89,7 +89,7 @@ def warm_signatures(context: Any) -> int:
 
 def prune_rotations(context: Any) -> int:
     """Remove the uploaded records of ended rotations (`orgowned.prune_uploads`), one bounded statement per
-    transaction until none is left; the number removed."""
+    transaction until none is left but those of an organization a request holds; the number removed."""
     removed = 0
     while True:
         with transaction(context.pool) as connection:

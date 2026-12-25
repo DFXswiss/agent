@@ -88,7 +88,8 @@
    "MAX_ITEMS": "answer",
    "MAX_JOBS": "page",
    "MAX_PART": "answer",
-   "MAX_ROTATED": "answer"
+   "MAX_ROTATED": "answer",
+   "MAX_UPLOAD_BYTES": "size"
   },
   "src/agent_hub/autofix/detect.py": {
    "SWEEP_LIMIT": "page"

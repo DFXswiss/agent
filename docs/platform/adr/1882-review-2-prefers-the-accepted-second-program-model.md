@@ -580,14 +580,14 @@ The owner decision of 2026-12-24 in point 1 of "Design", built before the switch
      One request keeps the 222 of before (`orgowned.MAX_ROTATED`); more records come in parts (point 5).
    - `addresses` of `GET /v1/orgs/{org}/subscriptions?records=sealed` names the subscriptions of both programs, 401 (201 before).
    - `subscriptions`, `records` and a device's list name one program each, and one transfer moves one program, so their bounds stay.
-   - The body of a part stays within `EVENT_BATCH_BYTES` (4 MiB): the agent tool sends at most 100 records and 3 MiB of ciphertext in one.
+   - The body of a part and of the end stays within the default of every route (1 MiB), so neither is one of the open 4 MiB calls of [ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md) section 5: the agent tool sends at most 100 records and 900 KiB of ciphertext in base64url in one.
    - The runner bounds its open login flows per person and kind already (`agent_runner.requests.service.MAX_SLOTS`, 200) and counts no records; the agent tool and the web client count and show the limit per program with their own changes.
 5. **A rotation in parts.**
    ADR-1191 lets longer work leave the request path and never raises the limit.
    One request that checks 422 signatures and writes 422 records took up to 117.9 ms ([M73](../hub-call-inventory/M73.md)).
    So the client of an admin uploads the records sealed under the next epoch in parts of at most 100 (`POST /v1/orgs/{org}/credentials/rotations/{id}/records`, `orgowned.put_rotation_records`), and one request then switches the key (`.../finish`, `orgowned.finish_rotation`).
    - Every step passes the gate of the rotation in one request: an active admin, judged again under the organization's lock, the next epoch, and no session while the organization holds its KAS login.
-   - A part checks each signature, and that each record is the next version of one the organization holds, and stores it in `org_rotation_record` (migration `20261224204426_org_rotation_record`).
+   - A part checks each signature, and that each record is the next version of one the organization holds, and stores it in `org_rotation_record` (migration `20261225014115_org_rotation_record`).
      The key and the stored records stay as they are.
    - The end writes the epoch, its wraps and every record in one transaction, the records by one statement from the table.
      The upload must hold exactly the organization's records with their next versions, from the same author and under the signing key the author has now.
@@ -595,6 +595,10 @@ The owner decision of 2026-12-24 in point 1 of "Design", built before the switch
      A record given twice is refused with its part; the same part again, after a lost answer, changes nothing.
    - An author has one open upload per organization: the first part of a new rotation removes the former one.
      The job `subscriptions.prune_rotations` removes used uploads and those older than an hour, outside every request.
+     It takes the lock of the organization that every step of a rotation holds and leaves out an organization whose lock is held (`SKIP LOCKED`), so the job and a request never wait for each other's rows in a circle.
+   - One rotation holds at most 4 MiB of ciphertext over all of its parts (`orgowned.MAX_UPLOAD_BYTES`).
+     The part that passes this is `size_exceeded` with the reason `rotation_too_large`; nothing of it is stored, and the key stays.
+     Without a bound the end would copy up to 422 records of 64 KiB, about 26 MiB, in one statement.
    - Each step makes a fixed number of indexed statements, whatever the number of records.
    - A rotation of at most 222 records stays one request, so an agent tool from before works up to that size.
      Beyond it the hub answers `size_exceeded` with the reason `rotation_in_parts`; the agent tool of this change uploads in parts by itself.
@@ -604,7 +608,8 @@ The owner decision of 2026-12-24 in point 1 of "Design", built before the switch
    Now the hub waits for that job before it serves its first request (`at_start`), for both programs and for the uploaded records of an open rotation.
    A failure in it is logged and never stops the start; a verdict that finds no kept check still makes it, so no record counts as verified without one.
 
-The condition for the switch is point 2 of "Built: the records are managed by ID" above.
+The condition for the switch is point 2 of "Built: the records are managed by ID" above, and a second one: the list must check no signature in the request any more in the two cases that "The checks are made before the first request, not stored" below names.
+Until a change of its own does that, the switch stays off in staging and production.
 Test run tr-08a29fa158fa (2026-12-24, commit dac6882a) measured points 5 and 6 with 422 records, three times: the end of a rotation at most 20.1 ms, the list at most 56.1 ms, its first call right after a restart included ([M73](../hub-call-inventory/M73.md)).
 
 ### Decisions of the orchestrator
@@ -617,6 +622,14 @@ The session that runs this task took these decisions under the owner's order; th
   The results the hub keeps already are bound to the exact bytes and the key, no request of a client writes one, and the hub runs as one process, so making them before it serves closes the window without a new store.
   The start takes longer by the checks: 0.12 to 0.24 s per 1,000 records as measured in [V7](../hub-call-inventory/V7.md), for at most 8,192 records.
   Two cases still check in the request, as before: records beyond those 8,192, and the first read after an author's signing key changed.
+  With both programs full that is up to 400 checks in one list, which took up to 125.7 ms.
+  Taking them out needs an answer for a record whose check is not made yet, in the contract and in every client that shows a verdict, and a job that makes the check at once; a higher number of kept checks alone would not cover the changed key.
+  That is a change of its own and a condition for the switch `org_program_subscriptions` in staging and production ("Built: a limit per program").
+- **An upload is bounded in bytes; its copy stays in the request that switches the key.**
+  The choice of the orchestrator's developer for point 5 of "Built: a limit per program".
+  Copying the records after the switch would leave the organization between two keys, with records its members cannot open; that all records switch at once is the rule of the rotation since [ADR-1892](1892-subscriptions-owned-by-an-organization.md).
+  The rotation in one request was always bounded by its body of 4 MiB, about 3 MiB of ciphertext; 4 MiB of ciphertext leaves every organization that could rotate before able to, and 422 records about 9.9 KiB each.
+  A measurement of the statements alone, outside the hub (PostgreSQL 16, 1 core, 2026-12-25, 422 records, eight turns, the slowest): the copy of 4 MiB took 15.1 ms and its commit 18.5, 8 MiB 78.8 and 18.1, 26 MiB 127.5 and 9.6; the removal of the former upload 1.2 ms at 4 MiB.
 - **The quota is read as the first program's is.**
   The elected device that holds the key reads it per record, because the order asks for equal handling and for the quota of each subscription, and the owner decision of 2026-12-23 asks for the same measurement.
   This replaces variant B of 2026-12-22 for the organization's records (decision 3 of the amendment "held exactly like the first-program subscriptions") once it is built; until then `usage.polling.reads_family` decides.

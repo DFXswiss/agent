@@ -6,12 +6,18 @@ from __future__ import annotations
 
 from datetime import timedelta
 from typing import Any
+from uuid import UUID
 
 import pytest
 
+from agent_hub.credentials.records import MAX_CT_CHARS, ORG, lock_owner
+from agent_hub.crypto.encoding import b64u_decode
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
+from agent_hub.http.routing import REQUEST_BODY_BYTES
 from agent_hub.subscriptions import jobs, orgowned, verdict
+from agent_platform import orgsubs
+from agent_platform.errors import NEXT_FOR_REASON
 from tests.platform.hub.agents.test_own_identity_areas import admin_agent
 from tests.platform.hub.credentials.test_device import PROGRAM_LOGIN
 from tests.platform.hub.github.support import Studio
@@ -206,6 +212,95 @@ def test_one_request_takes_222_records_and_names_the_way_for_more(desk: Any) -> 
     assert _key_epoch(studio, 2, readers, [record]).json() == {"epoch": 2, "records": 1}
 
 
+def test_an_upload_holds_at_most_its_bytes(desk: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The bound counts the ciphertext of the whole upload, over all of its parts: exactly the bound is taken and
+    switches the key, one byte less refuses the part that passes it and stores nothing of it."""
+    studio = _studio(desk)
+    held = _held(studio)
+    sealed = [_again(studio, record_id) for record_id in held]
+    total = sum(len(b64u_decode(record["ct"])) for record in sealed)
+    monkeypatch.setattr(orgowned, "MAX_UPLOAD_BYTES", total - 1)
+    rotation = str(uuid7())
+    assert _upload(studio, rotation, sealed[:2]).status_code == 200
+    refused = _upload(studio, rotation, sealed[2:])
+    assert refused.status_code == 413
+    assert refused.json() == {"error": "size_exceeded", "detail": {"reason": "rotation_too_large"}}
+    assert (_uploaded(studio), studio.org_epoch()) == (2, 1)
+    monkeypatch.setattr(orgowned, "MAX_UPLOAD_BYTES", total)
+    # a new rotation counts only its own records: the first part removes those of the former one
+    rotation = str(uuid7())
+    assert _upload(studio, rotation, sealed[:2]).status_code == 200
+    assert _upload(studio, rotation, sealed[2:]).status_code == 200
+    assert _finish(studio, rotation).json() == {"epoch": 2, "records": 3}
+
+
+def test_the_bounds_of_the_tool_are_those_of_the_hub() -> None:
+    """The agent tool sends what the hub takes: the same counts, and a part whose body stays within the hub's default
+    bound with every header, signature and the largest record it can hold; its text names the hub's bytes."""
+    assert (orgsubs.ROTATED_AT_ONCE, orgsubs.PART_RECORDS) == (orgowned.MAX_ROTATED, orgowned.MAX_PART)
+    beside = 1024  # the header, the signature and the keys of one record
+    assert orgsubs.PART_BYTES + orgsubs.PART_RECORDS * beside <= REQUEST_BODY_BYTES
+    assert orgsubs.PART_BYTES >= MAX_CT_CHARS
+    mebibytes = orgowned.MAX_UPLOAD_BYTES // (1024 * 1024)
+    assert f"{mebibytes} MiB" in NEXT_FOR_REASON[("hub_refused", "rotation_too_large")]
+
+
+def test_a_record_gone_between_the_read_and_the_write_of_the_end_changes_nothing(
+    desk: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The end writes every record it judged or none: with an uploaded record gone after the read, the organization
+    keeps its key and every record of before."""
+    studio = _studio(desk)
+    held, rotation = _held(studio), str(uuid7())
+    assert _upload(studio, rotation, [_again(studio, record_id) for record_id in held]).status_code == 200
+    before = _rotation_state(studio)
+    original = orgowned._switched
+
+    def pruned(connection: Any, **given: Any) -> frozenset[str]:
+        recipients = original(connection, **given)
+        connection.execute("DELETE FROM hub.org_rotation_record WHERE credential_id = %s", (held[1],))
+        return recipients
+
+    monkeypatch.setattr(orgowned, "_switched", pruned)
+    _refused(_finish(studio, rotation), 409, "version_conflict")
+    assert (_rotation_state(studio), studio.org_epoch(), _uploaded(studio)) == (before, 1, 3)
+    monkeypatch.setattr(orgowned, "_switched", original)
+    assert _finish(studio, rotation).status_code == 200
+
+
+def test_the_job_and_a_request_never_wait_for_each_others_rows(desk: Any, owner: Any) -> None:
+    """While a request holds the organization, as every step of a rotation does, the job leaves its uploads out at once
+    and still removes those of another organization; the next pass removes the rest."""
+    studio = _studio(desk)
+    held, rotation = _held(studio), str(uuid7())
+    assert _upload(studio, rotation, [_again(studio, record_id) for record_id in held]).status_code == 200
+    # another organization with an upload as old as this one
+    other = str(uuid7())
+    columns = "kind, version, epoch, header_text, ct, sig, author_key"
+    owner.execute(
+        "INSERT INTO hub.org (id, private, default_wg, created_by, created_at, log_head_seq, log_head_hash)"
+        " SELECT %s, private, %s, created_by, created_at, log_head_seq, log_head_hash FROM hub.org WHERE id = %s",
+        (other, str(uuid7()), studio.org),
+    )
+    owner.execute(
+        f"INSERT INTO hub.org_rotation_record (org_id, author_id, rotation_id, credential_id, {columns}, created_at)"
+        f" SELECT %s, author_id, rotation_id, credential_id, {columns}, created_at FROM hub.org_rotation_record",
+        (other,),
+    )
+    age = orgowned.UPLOAD_KEPT + timedelta(seconds=1)
+    owner.execute("UPDATE hub.org_rotation_record SET created_at = created_at - %s", (age,))
+    context = desk.hub.app.state.hub
+    with transaction(context.pool) as request:
+        lock_owner(request, UUID(studio.org), ORG)
+        # the rows a first part removes, held as its request holds them until its end
+        request.execute("DELETE FROM hub.org_rotation_record WHERE org_id = %s AND kind = %s", (studio.org, FIRST))
+        with context.pool.connection() as waiting, waiting.transaction():
+            waiting.execute("SET LOCAL lock_timeout = '1s'")  # a job that waits fails here
+            assert orgowned.prune_uploads(waiting, context.clock()) == 3
+    assert {str(row[0]) for row in studio.rows("SELECT org_id FROM hub.org_rotation_record")} == {str(studio.org)}
+    assert (jobs.prune_rotations(context), _uploaded(studio)) == (2, 0)
+
+
 def test_an_unfinished_upload_is_removed_after_an_hour(desk: Any, owner: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     studio = _studio(desk)
     held, rotation = _held(studio), str(uuid7())
@@ -228,6 +323,7 @@ def test_a_restart_during_an_upload_leaves_no_check_to_the_requests(desk: Any, m
     assert _upload(studio, rotation, [_again(studio, record_id) for record_id in held]).status_code == 200
     with verdict._SIGNED_LOCK:
         verdict._SIGNED.clear()
+    monkeypatch.setattr(verdict, "WARM_PAGE", 2)  # more than one page of either kind of record
     context = desk.hub.app.state.hub
     assert verdict.warm(lambda: transaction(context.pool), context.config.platform_root_key) == 3
     assert _finish(studio, rotation).status_code == 200

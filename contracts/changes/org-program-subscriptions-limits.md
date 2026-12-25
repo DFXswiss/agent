@@ -7,13 +7,16 @@ The primary record of the second program is not counted, and a person's limit is
   Before, `size_exceeded` came without a reason there.
 - `api/org-credentials-rotation-records` and `api/org-credentials-rotation-finish` (new): `POST /v1/orgs/{org}/credentials/rotations/{id}/records` takes one part of at most 100 records, `POST .../finish` switches the key and every uploaded record at once.
   An organization with both programs full has 422 records: 200 further subscriptions of each program, 20 company GitHub records, the primary record of the second program and the KAS login.
+  A part's body holds at most 1 MiB, the default of every route, and one rotation at most 4 MiB of ciphertext over all of its parts: the part that passes this is `size_exceeded` with the new reason `rotation_too_large` of `common.json`, and neither the upload nor the organization changes.
+  That is more than the rotation in one request takes, whose body of 4 MiB holds about 3 MiB of ciphertext.
 - `api/org-credentials-rotate.request.json`: `records` keeps its 222 (`maxItems`); more are `size_exceeded` with the new reason `rotation_in_parts` of `common.json`.
 - `api/org-subscriptions.response.json`: `addresses` names up to 401 subscriptions (`maxItems`, 201 before).
   `subscriptions`, `records` (200 each) and `program_records` (202) list one program each and stay.
-- `subscription_transfer_item.further_kind` (hub migration `20261224204425_transfer_item_program`) is no part of an answer, and neither is `org_rotation_record` (`20261224204426_org_rotation_record`), the table of the uploaded records.
+- `subscription_transfer_item.further_kind` (hub migration `20261224204425_transfer_item_program`) is no part of an answer, and neither is `org_rotation_record` (`20261225014115_org_rotation_record`), the table of the uploaded records.
 
 Roll-out: the hub first, then the agent tool and the web client; the switch `org_program_subscriptions` goes on in `stg` and `prd` only after both.
 It also waits until #2714, the rotation in parts, is in `develop` and a run with 422 records shows the rotation and the list right after a restart within 100 ms (ADR-1882, point "The switch").
+And it waits until the list checks no signature in the request any more, which it still does for records beyond the 8,192 checks the hub keeps and right after an author's signing key changed (ADR-1882, "Built: a limit per program").
 Wherever the switch is on, an organization can reach that volume, and until #2714 is in, the rotation (up to 117.9 ms) and the list right after a restart (up to 125.7 ms, test run tr-935344490aab) can exceed 100 ms there.
 
 - An older agent tool rotates an organization with at most 222 records as before.
