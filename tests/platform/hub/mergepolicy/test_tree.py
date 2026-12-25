@@ -25,7 +25,7 @@ from agent_hub.evaluation import decide
 from agent_hub.mergepolicy import assess, constraints, tree
 from agent_hub.merging.policy import REVIEW_PENDING
 from agent_hub.merging.requests import REASON_TEXTS
-from agent_hub.release import review
+from agent_hub.release import exception, merge_word, review
 from tests.platform.hub.mergepolicy.corpus import HEAD, NOW
 
 OTHER = "c" * 40
@@ -206,6 +206,24 @@ def test_a_release_whose_github_approval_failed_opens_its_last_attempt(stage: st
     assert path_of(found, "last_attempt")[-1]["found"] == {"code": "attempt_failed", "values": {"reason": reason}}
 
 
+@pytest.mark.parametrize(
+    ("rule", "codes"),
+    [
+        ("checks", (exception.MISMATCH, exception.NOT_ADMIN, exception.RULES_UNREAD, exception.REQUIRED)),
+        ("not_mergeable", (merge_word.UNCLEAR, merge_word.BLOCKED, merge_word.BEHIND, merge_word.REVIEW)),
+    ],
+)
+def test_a_reason_of_a_release_beside_open_checks_has_its_place_where_its_rule_fails(
+    rule: str, codes: tuple[str, ...]
+) -> None:
+    """The refusal names the reason in place of the rule (`release.exception.excepted`), so the entry of the reason is
+    never met while the rule fails."""
+    found = answer(source(tree.MAIN, rules=rules_of(tree.MAIN, **{rule: ("fail", None)})))
+    assert_shape(found)
+    for code in codes:
+        assert not {node["state"] for node in path_of(found, tree.PLACES[code])} & tree.DONE, code
+
+
 def test_a_protection_rule_the_hub_does_not_know_opens_the_last_attempt() -> None:
     refused = tree.Attempt(HEAD, "release", "refused", "rule_required_signatures", NOW)
     found = path_of(answer(source(tree.MAIN, attempt=refused)), "last_attempt")[-1]
@@ -222,6 +240,15 @@ def test_a_release_that_waits_for_its_github_approval_shows_the_wait_and_not_eve
     assert found["done"] == len(found["points"]) - 1
     other = answer(source(tree.MAIN, attempt=replace(waits, head_sha=OTHER)))
     assert path_of(other, "last_attempt")[-1]["state"] == tree.MET, "a request of another commit says nothing"
+
+
+def test_a_release_that_waits_for_its_facts_shows_the_wait_and_another_request_leaves_it_to_the_facts() -> None:
+    waits = tree.Attempt(HEAD, "release", "queued", "facts_pending", NOW)
+    found = path_of(answer(source(tree.MAIN, attempt=waits)), "last_attempt")
+    assert {node["state"] for node in found} == {tree.RUNNING}
+    assert found[-1]["found"] == {"code": "attempt_waits", "values": {"reason": "facts_pending"}}
+    other = path_of(answer(source(attempt=replace(waits, origin="auto_merge"))), "last_attempt")
+    assert other[-1]["state"] == tree.MET
 
 
 @pytest.mark.parametrize("code", constraints.REASONS)

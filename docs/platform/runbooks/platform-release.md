@@ -333,11 +333,12 @@ They run on the hub's host with the hub's environment, like `agent-hub migrate`,
 agent-hub release devices                                  # one JSON line: every runner device of the platform
 agent-hub release pause  <device_id> <commit> <request>    # close it for new sessions
 agent-hub release runs   <device_id> <commit>              # prove that it runs this release
+agent-hub release canary <device_id> <commit> <request>    # run the release's canary task on the closed device
 agent-hub release reopen <device_id> <commit> <request>    # open it again
 ```
 
 `<commit>` is the release commit (40 lower-case hex), `<request>` the ID of the release request (64 lower-case hex).
-`devices` prints `{"devices":[{"device_id","kind","state","online","connected_at","runner_commit","pause"}]}`; the other three print one line.
+`devices` prints `{"devices":[{"device_id","kind","state","online","connected_at","runner_commit","pause"}]}`; the others print one line.
 `connected_at` is the time the device's newest connection began (null: it never connected); the line of `runs` for a connected device ends with the same time, `Connected since <time>.`
 Every command may be repeated at any time, also in parallel.
 
@@ -357,6 +358,24 @@ A rollout waits for `runs` by repeating it: exit 1 is normal until the new runne
 When the runner restarts on the release it already ran, exit 0 alone proves no restart, and a runner that vanished still counts until the online window ends: the restart is over when `Connected since` is later than it.
 A runner from before these commands names no commit, so the first release that brings them proves nothing about a device before that device runs it.
 A device closed for new sessions keeps what runs on it (no drain, §2.2).
+
+`canary` runs the one task the approving person created with the release on the named device ([ADR-1821 section 13](../adr/1821-one-step-production-release-of-dfxswiss-agent.md#13-the-canary-task-of-a-rollout)); it needs a hub that serves.
+
+| Exit code | `canary` |
+|---|---|
+| 0 | the device made a commit that GitHub reports as verified |
+| 1 | the canary failed, ended or cannot run on this device (for example a device of an organization); the sentence says why |
+| 2 | an argument or the hub's configuration is wrong |
+| 3 | the database is not reachable or refused the work: repeat the call |
+| 70 | an unexpected error, a defect of the command: the outcome is unknown, stop the rollout and report it |
+| 75 | no result yet: repeat the call |
+
+Call it after `runs` answered 0 for the device and before the first `reopen` of the rollout: a `reopen` that is done ends a canary that has not started.
+A canary that ended or failed is not started again; a new one needs a new release request.
+Once it is bound to the device ("The canary may start on the device now.") it ends within one hour while the hub serves.
+Before that exit 75 means that the hub has no read of the canary branch from the last 180 seconds, so the rollout sets its own limit for the wait; the command itself never reads GitHub.
+The command reads the release gate's trusted configuration (`AGENT_HUB_RELEASE_TRUST_DIR`) for the number of approvals in its audit row; when it cannot, it says so on stderr and counts none, and its answer and exit code stay the same.
+
 After a rollout that ended early, open its devices with `reopen` and the same request, or as a platform operator with `agent-platform device resume` ([device-certification.md §5](device-certification.md#5-closing-a-device-for-new-sessions)).
 Before you roll the hub back to a release from before the migration `20261224111851_device_release_pause`, open every device a release holds closed (`devices` shows `pause.release`).
 The older hub knows no such pause: its overview shows a device closed by nobody, and an operator's `device resume` there fails on the check of the table, so the device stays closed.
