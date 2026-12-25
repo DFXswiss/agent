@@ -17,7 +17,9 @@ The rows of six of these runs are recognised by their `measured_at` on 2026-12-2
 - `19:16:06.431Z`
 - `19:45:39.984Z`
 
-The seventh run gave one row, which the pull request did not name.
+The seventh run, tr-892907fc339f, gave one row, which #2716 did not name.
+It is very probably `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/todos` with `18:48:37.193Z` of the same day.
+That is derived, not read from the run: the time lies 10 seconds after a test run of the same task was requested, and it is the only row of the list between 18:40 and 18:50.
 
 ## The value is the slowest of a series on a GitHub runner
 
