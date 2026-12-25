@@ -22,6 +22,9 @@
     "(org_id, decided_at)"
   ],
   "writer": ["SELECT", "INSERT"],
+  "triggers": [
+    ["access_decision_fleet_change", "O", ["insert", "delete", "update", "truncate"], "fleet_change"]
+  ],
   "notes": {
     "unique": [
       "one decision per order, ADR-818, 20261210100509_access_decisions"

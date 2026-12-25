@@ -84,6 +84,8 @@ NOT_PROJECTED = frozenset(
         "gh_delivery_gap",
         "session_open_count",
         "session_open_delta",
+        "fleet_change_count",
+        "fleet_change_delta",
         *KEPT_COUNTS,
         "report_cursor",
         "report_task",
@@ -101,7 +103,9 @@ wait for the rebuild again, and the sweeper while it holds the audit lock (ADR-0
 2026-12-18). And the numbers of open sessions `session_open_count` and `session_open_delta`, which only the owner's
 functions write (the triggers of `hub.session` and the fold of the job `monitoring.session_counts`, migration
 `20261222182519_session_active_order`): the writer may not lock them, and the fold moves rows between them while a
-rebuild runs without changing their sums. And the gaps of GitHub's list of deliveries `gh_delivery_gap`, which only the
+rebuild runs without changing their sums; so the fleet's change count `fleet_change_count` and `fleet_change_delta`
+(the triggers of the tables the fleet reads and the fold of the job `platform.fleet_changes`, migration
+`20261225091601_fleet_change`). And the gaps of GitHub's list of deliveries `gh_delivery_gap`, which only the
 job `deliveryledger.compare` writes (`agent_hub.deliveryledger`, migration `20261222182000_github_delivery_ledger`):
 the writer may insert a gap and set its `closed_at` and `closed_by` once, a column grant that is no right to lock the
 table, and no rebuilder reads or writes it, so a gap the job appends or closes while a rebuild runs changes nothing the

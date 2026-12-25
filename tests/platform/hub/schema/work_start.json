@@ -20,6 +20,9 @@
     ["room_elsewhere", "boolean"]
   ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
+  "triggers": [
+    ["work_start_fleet_change", "O", ["insert", "delete", "update", "truncate"], "fleet_change"]
+  ],
   "notes": {
     "columns": [
       "the central queue of pending work VM starts, unassigned until admission (WORK-START, migration",

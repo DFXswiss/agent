@@ -36,7 +36,8 @@
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "triggers": [
     ["core_repo_core_pull_titles", "O", ["row", "update"], "core_pull_claimed"],
-    ["core_repo_decision_revision", "O", ["row", "before", "insert", "update"], "core_repo_decision_revision"]
+    ["core_repo_decision_revision", "O", ["row", "before", "insert", "update"], "core_repo_decision_revision"],
+    ["core_repo_fleet_change", "O", ["insert", "delete", "update", "truncate"], "fleet_change"]
   ],
   "notes": {
     "columns": [

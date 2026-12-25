@@ -9,6 +9,9 @@
     "USING gin (entries jsonb_path_ops)"
   ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "triggers": [
+    ["device_vm_queue_fleet_change", "O", ["insert", "delete", "update", "truncate"], "fleet_change"]
+  ],
   "notes": {
     "columns": [
       "the newest VM start queue of a device (VM-QUEUE, migration 0068_device_vm_queue, 02-data-model.md section 2.8)"

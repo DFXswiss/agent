@@ -20,6 +20,9 @@
     ["state", ["pool", "assigning", "running", "stopping", "stopped", "deleted"]]
   ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "triggers": [
+    ["vm_fleet_change", "O", ["insert", "delete", "update", "truncate"], "fleet_change"]
+  ],
   "notes": {
     "columns": [
       "0035 (KOR-70, ADR-093): the switch to the newest golden",

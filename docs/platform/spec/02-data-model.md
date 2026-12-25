@@ -365,6 +365,17 @@ Size limits from `04-crypto.md` E8.
   - Each statement inserts one row per workgroup and VM whose number it changes, none for an update that changes none of `ended_at`, `vm_id` and `wg_id`.
   - No writer updates or locks a shared row, so writers never wait for each other's counts (#2093 Review 1: an in-place counter made them wait and deadlock).
   - Writer gets `SELECT` only; the fold deletes the rows (retention by the job), no export carries them: a restore inserts the sessions and the trigger counts them again as delta rows.
+- Table: `fleet_change_count` (ADR-1191, #2757, hub migration `20261225091601_fleet_change`)
+  - Columns: `id` boolean PK (always true, one row), `changes` bigint >= 0: the folded number of changes of the tables the fleet's answer reads (`agent_hub.platform.fleet.FLEET_TABLES`).
+  - The number of changes is this total plus the rows of `fleet_change_delta` (`fleet.CHANGES_SQL`, one statement); it only grows.
+  - Written only by `hub.fleet_change_fold()` (owner's rights, an advisory lock), which the job `platform.fleet_changes` calls every 10 s: it deletes the delta rows its snapshot sees and adds their sum here.
+  - Writer gets `SELECT` only; the migration seeds its row at 0, no export carries it, and a restore counts nothing (`agent_hub.backup.tables.EXCLUDED_SEEDED`).
+  - Notes: `GET /v1/platform/fleet` reads the number in the request after the right and hands out the kept answer at once while its build read at least that number (`agent_hub.platform.routes.fleet_for`).
+- Table: `fleet_change_delta` (ADR-1191, #2757, hub migration `20261225091601_fleet_change`)
+  - Columns: `id` bigint identity PK, `changes` integer > 0 (always 1).
+  - Inserted only by the trigger function `hub.fleet_change` (owner's rights) after every statement that inserts, updates, deletes or truncates a table of `fleet.FLEET_TABLES` (statement trigger `<table>_fleet_change`, enabled on origin), also one that changes no row; never while a restore runs (`agent_hub.restoring`).
+  - No writer updates or locks a shared row, so writers never wait for each other's counts (as `session_open_delta`); the count is transactional, so a reader sees exactly the changes committed before its statement.
+  - Writer gets `SELECT` only; the fold deletes the rows (retention by the job), no export carries them.
 - Table: `work_start` (WORK-START, hub migration `20261217193407_work_start_queue`, `contracts/changes/WORK-START.md`)
   - Columns: `seq` bigint identity PK (the order of the central queue), `session_id` FK `session`, `caller` FK `device` (the device that polls the ticket), `ticket` text CHECK 16 lowercase hex digits (chosen by the runner), `cpus` int CHECK 1..64, `kind` CHECK in (`work`,`ci`,`run`), `created_at`, `closed_at` NULL.
     `run`: a `test.run` the hub places (hub migration `20261219103000_run_placement`, ADR-1776).

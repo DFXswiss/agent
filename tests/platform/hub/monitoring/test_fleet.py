@@ -21,8 +21,11 @@ from agent_hub.device.features import CENTRAL_HOST, LOG_POLICY
 from agent_hub.errors import HubError
 from agent_hub.health import restarts
 from agent_hub.http import writes
+from agent_hub.jobs import Job
 from agent_hub.monitoring.read import STALE_SECONDS
 from agent_hub.platform import fleet, routes
+from agent_hub.platform import jobs as platform_jobs
+from agent_hub.registry import JOBS, concat_sequences
 from agent_hub.scheduler.core import LOAD_KEYS
 from agent_hub.scheduler.load import OCCUPYING
 from tests.platform.hub.monitoring.support import Watch
@@ -809,8 +812,10 @@ def test_the_one_who_changed_something_waits_for_its_own_build_also_beside_other
     read(second)
     held = HeldOverview()
     held.install(monkeypatch)
+    # a statement on a table the answer reads counts as a change, also one that changes no row
+    watch.desk.execute("UPDATE hub.device SET id = id WHERE false")
     two, joined = in_thread(lambda: second.browser.get("/v1/platform/fleet"))
-    assert held.started.wait(30)  # the second reader, alone, waits for a build
+    assert held.started.wait(30)  # the second reader, alone after a change, waits for a build
     closed = first.browser.put(f"/v1/platform/devices/{watch.own.id}/pause", json={"paused": True, "reason": "test"})
     assert closed.status_code == 200, closed.text
     assert writes.last(str(first.id)) is not None
@@ -833,6 +838,75 @@ def test_the_answer_is_built_at_the_start_before_anyone_asks(watch: Watch) -> No
     before the first request."""
     states = routes._FLEET.get(watch.hub.pool, {})
     assert any(state.kept is not None for state in states.values())
+
+
+def changes(watch: Watch) -> int:
+    """The number of changes of the tables the fleet's answer reads (`fleet.changes`)."""
+    with watch.hub.pool.connection() as connection:
+        return fleet.changes(connection)
+
+
+def test_a_reader_alone_gets_the_kept_answer_while_nothing_it_reads_changed(
+    watch: Watch, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A reader alone gets the last finished answer at once while no table the answer reads changed since its build
+    began, although every read writes its nonce and its audit; a change by a writer outside the hub's requests (here
+    the test's own connection, as the runners' metrics through the outbox) makes the next read wait for a build that
+    holds it."""
+    reader = admin(watch)
+    scene(watch)
+    before = read(reader)["summary"]["paused"]
+    held = HeldOverview()
+    held.released.set()
+    held.install(monkeypatch)
+    assert read(reader)["summary"]["paused"] == before
+    assert held.calls == 0  # nothing the answer reads changed: no build
+    expected = paused(watch, reader)
+    assert read(reader)["summary"]["paused"] == expected == before + 1
+    assert held.calls == 1
+
+
+def test_every_table_the_answer_reads_counts_its_changes_and_nothing_else_does(watch: Watch) -> None:
+    """Migration 20261225091601_fleet_change: each table of `fleet.FLEET_TABLES` has its statement trigger, a request's
+    own writes (nonce, audit) count nothing, a statement on such a table counts once, and the fold keeps the number
+    while it empties the change rows."""
+    with watch.hub.pool.connection() as connection:
+        rows = connection.execute(
+            "SELECT c.relname FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_proc p ON p.oid = t.tgfoid"
+            " WHERE p.proname = 'fleet_change' AND t.tgname = c.relname || '_fleet_change'"
+        ).fetchall()
+    assert sorted(row[0] for row in rows) == sorted(fleet.FLEET_TABLES)
+    first = changes(watch)
+    refused(watch.member)
+    assert changes(watch) == first
+    watch.desk.execute("UPDATE hub.vm SET id = id WHERE false")
+    assert changes(watch) == first + 1
+    with watch.hub.pool.connection() as connection:
+        assert fleet.fold_changes(connection) >= 1
+        assert fleet.changes(connection) == first + 1
+        assert connection.execute("SELECT count(*) FROM hub.fleet_change_delta").fetchone() == (0,)
+
+
+def test_the_fold_of_the_changes_is_a_job_of_ten_seconds(watch: Watch) -> None:
+    found = {job.name: job for job in concat_sequences(JOBS) if isinstance(job, Job)}
+    assert found["platform.fleet_changes"].interval_seconds == fleet.FOLD_CHANGES_SECONDS == 10
+    watch.desk.execute("UPDATE hub.vm SET id = id WHERE false")
+    first = changes(watch)
+    assert platform_jobs.run_fleet_changes(watch.hub.app.state.hub) >= 1
+    assert changes(watch) == first
+
+
+def test_a_kept_answer_goes_out_unchanged_only_while_its_build_counted_every_change() -> None:
+    now = datetime(2026, 12, 25, 8, 0, tzinfo=UTC)
+    kept = routes.KeptFleet(now, restarts.STATE.served(now), (b"{}", []), began=time.monotonic(), changes=7)
+    assert routes._fleet_unchanged(kept, 7, now, None)
+    assert routes._fleet_unchanged(kept, 6, now, None)  # the reader read before the build
+    assert not routes._fleet_unchanged(kept, 8, now, None)  # a change since the build began
+    assert not routes._fleet_unchanged(kept, None, now, None)  # no number read
+    assert not routes._fleet_unchanged(kept, 7, now + timedelta(seconds=2), None)  # too old
+    assert not routes._fleet_unchanged(kept, 7, now, 1)  # another cap
+    assert not routes._fleet_unchanged(None, 7, now, None)
+    assert not routes._fleet_unchanged(routes.KeptFleet(now, kept.starts, (b"{}", []), began=kept.began), 0, now, None)
 
 
 def test_a_kept_answer_is_current_only_within_its_second_with_its_starts_and_its_cap() -> None:

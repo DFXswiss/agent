@@ -15,6 +15,9 @@
   ],
   "primary_key": ["entity_kind", "entity_id"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
+  "triggers": [
+    ["metric_latest_fleet_change", "O", ["insert", "delete", "update", "truncate"], "fleet_change"]
+  ],
   "notes": {
     "columns": [
       "the newest sample of every device, VM, session and work VM (#1832, migration 20261219175412_metric_latest)",

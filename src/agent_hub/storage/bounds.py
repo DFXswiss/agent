@@ -359,6 +359,16 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " changes; the job monitoring.session_counts folds and deletes them every 10 s (V57,"
             " 20261222182519_session_active_order)",
         ),
+        "fleet_change_count": (
+            "latest",
+            "one row: the folded number of changes of the tables the fleet's answer reads, written only by the job"
+            " platform.fleet_changes (20261225091601_fleet_change)",
+        ),
+        "fleet_change_delta": (
+            "retention",
+            "the changes of the tables the fleet's answer reads since the last fold, one row per statement; the job"
+            " platform.fleet_changes folds and deletes them every 10 s (20261225091601_fleet_change)",
+        ),
         "task_attention": ("latest", "one row per task: its attention state"),
         "deploy_attention": (
             "latest",

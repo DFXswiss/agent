@@ -12,8 +12,8 @@
   /v1/platform/invites/{id}/revoke` (browser, `platform:inviter`): platform invitations (`agent_hub.platform.invites`);
 - `GET /v1/platform/fleet` (browser, `platform:admin`): every device and VM of the platform with operational data
   only (`agent_hub.platform.fleet`), and the hub's own starts (`hub_starts`, `agent_hub.health.restarts`); the answer
-  is built outside the request and shared by the readers that come together (`fleet_for`), the right checked per
-  request;
+  is built outside the request and handed out while none of the tables it reads changed, and to the readers that come
+  together (`fleet_for`), the right checked per request;
 - `PUT /v1/platform/devices/{device}/pause` (browser, `platform:operator`): close a device for new sessions or open it
   again (`agent_hub.platform.pause`); after an opening that changed the device the signal `device.pause`, which
   re-runs the scheduler for its workgroups' waiting sessions (`agent_hub.scheduler.signals`);
@@ -305,16 +305,17 @@ async def revoke_invite(id: str, body: EmptyRequest, context: Context, principal
 FleetAnswer = tuple[bytes, list[dict[str, Any]]]
 """The shared answer of the fleet, encoded, and the org's own part of its CI checks (`fleet.ci_pulls_for`)."""
 FLEET_KEPT_SECONDS = 1.0
-"""How long, by the hub's clock and by the process's, the last finished answer is shared with readers that come
-together (`_fleet_shares`): the answer's times (online, stale, the hub's starts) were computed at its start."""
+"""How long, by the hub's clock and by the process's, the last finished answer is handed out (`_fleet_current`): the
+answer's times (online, stale, the hub's starts) were computed at its start."""
 
 
 @dataclass(frozen=True)
 class KeptFleet:
     """A fleet answer built outside the request (`_fleet_build`): the hub's time it was computed for, the hub's starts
     it shows (from the memory of the process, no table), the answer, the number of its build (`_FleetState.started`),
-    the hub's cap of the ordinary work VMs it was built with (from the hub's switches, no table) and the process's
-    monotonic time its build began (`agent_hub.http.writes`)."""
+    the hub's cap of the ordinary work VMs it was built with (from the hub's switches, no table), the process's
+    monotonic time its build began (`agent_hub.http.writes`) and the number of changes of the tables it reads that its
+    build read first (`fleet.changes`, -1: none read), so every change counted there is in the answer."""
 
     at: datetime
     starts: Any
@@ -322,6 +323,7 @@ class KeptFleet:
     number: int = 0
     cap: int | None = None
     began: float = 0.0
+    changes: int = -1
 
 
 @dataclass
@@ -348,13 +350,15 @@ def _fleet_state(context: HubContext, loop: asyncio.AbstractEventLoop) -> _Fleet
 
 async def _fleet_build(context: HubContext, state: _FleetState, number: int) -> KeptFleet:
     """Build `number` of the fleet's answer outside any request (its statements count under `task fleet_answer`,
-    `_fleet_answer`): every statement sees what was committed when it starts, so the answer holds every change committed
-    before the build began; the newest answer built is kept for the readers that come next."""
+    `_fleet_answer`): first the number of changes of the tables it reads (`fleet.changes`), then the answer; every
+    statement sees what was committed when it starts, so the answer holds every change committed before the build began
+    and every change that number counts; the newest answer built is kept for the readers that come next."""
     began = time.monotonic()
+    changes = await in_transaction(context, fleet.changes)
     now = context.clock()
     starts = restarts.STATE.served(now)
     cap = _fleet_cap(context)
-    built = KeptFleet(now, starts, await _fleet_answer(context, now, cap), number, cap, began)
+    built = KeptFleet(now, starts, await _fleet_answer(context, now, cap), number, cap, began, changes)
     if state.kept is None or state.kept.number < built.number:
         state.kept = built
     return built
@@ -386,12 +390,20 @@ def _fleet_current(kept: KeptFleet | None, now: datetime, cap: int | None = None
     )
 
 
+def _fleet_unchanged(kept: KeptFleet | None, changes: int | None, now: datetime, cap: int | None) -> bool:
+    """Whether a kept answer holds everything the reader may see: it is current (`_fleet_current`) and its build read
+    at least the number of changes the reader read (`fleet.changes`, in its request, after its right): no table the
+    answer reads changed since, whoever wrote it. Writes of other tables (the request's nonce, the read log, the audit)
+    count nothing."""
+    return kept is not None and changes is not None and kept.changes >= changes and _fleet_current(kept, now, cap)
+
+
 def _fleet_shares(
     state: _FleetState, kept: KeptFleet | None, reader: str | None, now: datetime, cap: int | None
 ) -> bool:
-    """Whether a reader gets the last finished answer at once, without waiting: only while other readers wait for the
-    fleet at the same time (`_FleetState.readers`; a reader alone always waits for a build that began after it came),
-    while the answer is current (`_fleet_current`) and was begun after the reader's own newest write
+    """Whether a reader gets the last finished answer at once although a table it reads changed since: only while other
+    readers wait for the fleet at the same time (`_FleetState.readers`; a reader alone waits for a build that began
+    after it came), while the answer is current (`_fleet_current`) and was begun after the reader's own newest write
     (`agent_hub.http.writes`): whoever changed something never gets the answer from before its change."""
     if kept is None or state.readers < 2 or not _fleet_current(kept, now, cap):
         return False
@@ -439,15 +451,20 @@ def _fleet_kept(context: HubContext, state: _FleetState) -> KeptFleet | None:
     return max(found, key=lambda kept: kept.began, default=None)
 
 
-async def fleet_for(context: HubContext, reader: str | None = None) -> FleetAnswer:
-    """The fleet's answer for `reader` (its principal), after its right was checked:
+async def fleet_for(context: HubContext, reader: str | None = None, changes: int | None = None) -> FleetAnswer:
+    """The fleet's answer for `reader` (its principal), after its right was checked and the number of changes of the
+    tables the answer reads was read in its request (`changes`, `fleet.changes`; None: not read):
 
-    - while other readers wait at the same time, the last finished answer without waiting (`_fleet_shares`), and a new
-      build starts in the background if none runs: readers that come together never wait for each other's rebuilds;
+    - while none of those tables changed since the last finished answer's build began, that answer without waiting
+      (`_fleet_unchanged`), also for a reader alone;
+    - else, while other readers wait at the same time, the last finished answer without waiting (`_fleet_shares`), and
+      a new build starts in the background if none runs: readers that come together never wait for each other's
+      rebuilds;
     - else the build that runs now, while other readers wait with it and it began after the reader's own newest write
       (before the first answer was built, for example);
-    - else (a reader alone, or one whose own write is newer than the build that runs) a new build, which began after the
-      reader came: every change committed before the reader - its own above all - is in the answer it gets.
+    - else (a reader alone after a change, or one whose own write is newer than the build that runs) a new build,
+      which began after the reader came: every change committed before the reader - its own above all - is in the
+      answer it gets.
     """
     loop = asyncio.get_running_loop()
     state = _fleet_state(context, loop)
@@ -455,7 +472,10 @@ async def fleet_for(context: HubContext, reader: str | None = None) -> FleetAnsw
     try:
         kept = _fleet_kept(context, state)
         running = state.running if state.running is not None and not state.running.done() else None
-        if _fleet_shares(state, kept, reader, context.clock(), _fleet_cap(context)) and kept is not None:
+        now, cap = context.clock(), _fleet_cap(context)
+        if _fleet_unchanged(kept, changes, now, cap) and kept is not None:
+            return kept.answer
+        if _fleet_shares(state, kept, reader, now, cap) and kept is not None:
             if running is None:
                 _fleet_start(context, state, loop)
             return kept.answer
@@ -545,19 +565,20 @@ def _with_pulls(shared: bytes, pulls: list[dict[str, Any]]) -> bytes:
 async def get_fleet(context: Context, principal: CurrentPrincipal) -> Response:
     """Every caller's right is checked on its own (`fleet.require_admin`), in the request, before anything of the
     answer is read for it. The answer, the same for every platform admin, is built outside the request and kept
-    (`fleet_for`, ADR-1191 section 7): readers that come together share the last finished answer while the next one is
-    built, a reader alone waits for a build that began after it came, and whoever changed something through the hub
-    never gets the answer from before its change. The head,
+    (`fleet_for`, ADR-1191 section 7): while none of the tables it reads changed (`fleet.changes`, read here after the
+    right) every reader gets the last finished answer at once; after a change readers that come together share it
+    while the next one is built, a reader alone waits for a build that began after it came, and whoever changed
+    something through the hub never gets the answer from before its change. The head,
     repository and pull request of a CI check go only to a reader who is an active member of the check's org
     (`fleet.ci_pulls_for`, read with the right in one transaction): never to another platform admin."""
     user = user_of(principal)
 
-    def admitted(connection: Any) -> list[str]:
+    def admitted(connection: Any) -> tuple[list[str], int]:
         fleet.require_admin(connection, user)
-        return fleet.reader_orgs(connection, user)
+        return fleet.reader_orgs(connection, user), fleet.changes(connection)
 
-    orgs = await in_transaction(context, admitted)
-    shared, pulls = await fleet_for(context, str(user))
+    orgs, changes = await in_transaction(context, admitted)
+    shared, pulls = await fleet_for(context, str(user), changes)
     return Response(_with_pulls(shared, fleet.ci_pulls_for(pulls, orgs)), media_type="application/json")
 
 

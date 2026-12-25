@@ -40,13 +40,16 @@ SEEDED_EXCLUDED_ROWS: dict[str, list[tuple[str]]] = {
         ('(projector,0,,,,f,,,,,,t,0,0,"")',),
     ],
     "subscription_step_fill": [("(1,,,f,,,,,f)",)],
+    "fleet_change_count": [("(t,0)",)],
+    "fleet_change_delta": [],
 }
 """The rows a restored hub holds of a table no export carries (`tables.EXCLUDED_SEEDED`): as its migration seeded them
 - the relay's position at 0, before any delivery (ADR-1937), and the positions of the mirror's projector and comparison
 at their start (ADR-2032), with S4's columns `checks_since` and `checks_through` NULL, `checks_cleared` true and
 `checks_rebuilds` 0 (ADR-2032 S4, migration `20261223164829_github_mirror_checks`), and S3b's clearing cursor
-`cleared_attempt` 0 and `cleared_owner` empty (ADR-2032 S3b, migration `20261223224127_github_mirror_owner`), and the
-cursor of the step tables' backfill before its first step (migration `20261224093006_subscription_step_fill`)."""
+`cleared_attempt` 0 and `cleared_owner` empty (ADR-2032 S3b, migration `20261223224127_github_mirror_owner`), the
+cursor of the step tables' backfill before its first step (migration `20261224093006_subscription_step_fill`), and the
+fleet's change count at 0 without change rows: a restore counts nothing (migration `20261225091601_fleet_change`)."""
 assert set(SEEDED_EXCLUDED_ROWS) == EXCLUDED_SEEDED
 RECOUNTED_EXCLUDED = ("session_open_count", "session_open_delta")
 """The tables no export carries that the triggers of a restored table count again while the restore inserts its rows:

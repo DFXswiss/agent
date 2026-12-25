@@ -12,6 +12,9 @@
     ["platform_access_grant", "boolean"]
   ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "triggers": [
+    ["org_fleet_change", "O", ["insert", "delete", "update", "truncate"], "fleet_change"]
+  ],
   "notes": {
     "columns": [
       "2.2",

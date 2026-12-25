@@ -1,0 +1,14 @@
+{
+  "columns": [
+    ["id", "bigint"],
+    ["changes", "integer"]
+  ],
+  "writer": ["SELECT"],
+  "owner_written": true,
+  "notes": {
+    "owner_written": [
+      "only through the owner's trigger function `hub.fleet_change` and fold `hub.fleet_change_fold` (ADR-1191, migration",
+      "20261225091601_fleet_change): the writer may read it, nothing else."
+    ]
+  }
+}

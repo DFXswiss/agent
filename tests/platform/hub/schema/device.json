@@ -38,7 +38,8 @@
   ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "triggers": [
-    ["device_retired_final", "A", ["row", "before", "update"], "device_retired_final"]
+    ["device_retired_final", "A", ["row", "before", "update"], "device_retired_final"],
+    ["device_fleet_change", "O", ["insert", "delete", "update", "truncate"], "fleet_change"]
   ],
   "notes": {
     "columns": [

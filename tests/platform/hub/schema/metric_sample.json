@@ -61,6 +61,9 @@
   ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "archived": true,
+  "triggers": [
+    ["metric_sample_fleet_change", "O", ["insert", "delete", "update", "truncate"], "fleet_change"]
+  ],
   "notes": {
     "columns": [
       "2.8",

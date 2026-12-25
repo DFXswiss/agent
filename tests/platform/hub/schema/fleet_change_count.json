@@ -1,0 +1,21 @@
+{
+  "columns": [
+    ["id", "boolean"],
+    ["changes", "bigint"]
+  ],
+  "writer": ["SELECT"],
+  "owner_written": true,
+  "defaults": [
+    ["id", "true"]
+  ],
+  "notes": {
+    "columns": [
+      "the folded number of changes of the tables the fleet's answer reads, one row (ADR-1191, migration",
+      "20261225091601_fleet_change)"
+    ],
+    "owner_written": [
+      "only through the owner's fold `hub.fleet_change_fold`, which the job platform.fleet_changes calls: the writer may",
+      "read it, nothing else."
+    ]
+  }
+}
