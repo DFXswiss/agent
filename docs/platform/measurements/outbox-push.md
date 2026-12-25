@@ -2,8 +2,39 @@
 
 [ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) bounds every single push at 100 ms and asks for its figures at a volume like production's (section 6).
 Known before this measurement: one push of 8 items took 123.1 ms on 2 cores, 93.0 ms of it in 46 statements; the time of the single statements was never recorded.
+That push ran beside a busy interpreter, by the code that measured it: `scripts/measure_response_time.py` enters the newest answer of `test_early_items.py`'s timing test, which ends with the busy thread on.
 
-No figures of this measurement exist yet; they are entered here from its first run, every push of it.
+## Figures before the repair
+
+Run `tr-30a8840f9091` on 2026-12-25, 2 cores, hub code of `develop`, all 11,765,396 events seeded.
+Every push of it, slowest first in each case: [outbox-push/before-2026-12-25.txt](outbox-push/before-2026-12-25.txt).
+
+| Case | Pushes | Over 100 ms | Slowest (ms) | In statements | Outside | Wait for a connection | Wait for a thread | Collector | Largest statement |
+|---|---|---|---|---|---|---|---|---|---|
+| 8 items, idle | 40 | 0 | 40.7 | 34.5 | 6.2 | 0.1 | 0.3 | 0.1 | 13.4 |
+| 8 items, busy interpreter | 40 | 27 | 161.6 | 131.0 | 30.5 | 0.1 | 10.7 | 0.5 | 21.2 |
+| 24 items, idle | 20 | 0 | 86.9 | 78.9 | 7.9 | 0.1 | 0.4 | 14.5 | 19.5 |
+| 24 items, busy interpreter | 20 | 20 | 189.1 | 162.7 | 26.5 | 0.1 | 2.3 | 17.0 | 36.7 |
+| Copy of 24 items, idle | 20 | 0 | 17.6 | 1.7 | 15.9 | 0.0 | 6.7 | 0.1 | 0.5 |
+| Copy of 24 items, busy interpreter | 20 | 0 | 77.5 | 12.4 | 65.1 | 0.1 | 30.8 | 0.1 | 8.7 |
+
+- Each row shows one push, the slowest of its case; the waits and the collector lie inside its two parts and are not added to them.
+- No single statement took over 100 ms; the largest of all pushes took 42.1 ms.
+- Every push that is no copy runs 46 statements, with 8 items and with 24.
+- Beside the busy interpreter the statements alone take over 100 ms in 10 of the 40 pushes of 8 items and in all 20 of 24 items.
+  The time outside them reaches at most 48.6 ms.
+- On an idle hub none of the 60 pushes took over 100 ms at this volume.
+- Both statements on `hub.event` keep one plan at 2.9, 5.9 and 11.8 million rows; the last is the full number, so no estimate is needed for it.
+
+What this run does not show:
+
+- **Which statement and which gap took the time.**
+  The script took every push for a copy, because it looked for the receipts' insert at the start of a statement that begins with `WITH`.
+  So the file calls all pushes `copy` and holds no statement by statement part; a push with 46 statements is an original, one with 6 a copy.
+  The script is corrected.
+- **Whether a statement waited in PostgreSQL or in the hub's process.**
+  PostgreSQL's own times belong to the missing part.
+- That the hub waits for the interpreter after each statement is therefore an assumption: the same statements take far longer beside the busy thread, which also occupies one of the two cores.
 
 ## Method
 
@@ -52,10 +83,8 @@ They are planner estimates (`reltuples`), not exact counts:
 - The largest single scope holds about 99.5 % of the events by production's statistics (`pg_stats`), so about 11.7 million.
   The scene gives this scope to the measured workgroup.
 - Every table but `hub.event` is seeded with exactly these counts; `hub.market_price` keeps the rows of the migrations.
-- All events are seeded where the disk holds them; else `BENCH_EVENT` lowers their number.
+- All events are seeded where the disk holds them, as in the run above; else `BENCH_EVENT` lowers their number.
   The report prints the number used.
-- A trial of the seed in a work VM held 5,456,859 events with 5.8 GB free, 46 % of production's.
-  A test VM had 19.6 GB free (run `tr-5ec185b50345`, which ended before the seed), by that trial enough for all of them.
 
 How the scene differs from production:
 

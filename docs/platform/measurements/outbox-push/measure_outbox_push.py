@@ -96,8 +96,8 @@ class Push:
 
     @property
     def copy(self) -> bool:
-        """A copy writes no receipt: it is answered from the committed ones."""
-        return not any(step.text.startswith(RECEIPTS) for step in self.steps)
+        """A copy writes no receipt: it is answered from the committed ones. The insert stands inside a `WITH`."""
+        return not any(RECEIPTS in step.text for step in self.steps)
 
     def gaps(self) -> list[float]:
         """The time in the hub's process before each statement, then after the last one (ms)."""
