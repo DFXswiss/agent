@@ -52,6 +52,11 @@ EXIT_CONFIG = 2
 EXIT_START_FAILED = 3
 KEEP_ALIVE_S = 120
 """Seconds an idle connection is kept: well above every client's idle time (runner 2 s, proxies 60-90 s)."""
+SWITCH_INTERVAL_S = 0.0002
+"""`sys.setswitchinterval` of the served hub (CPython default 5 ms): a worker thread gives the interpreter lock up at
+every round trip to the database and waited up to the whole interval for it while another thread computed, with its
+connection lent all the while (ADR-414, the same value as the runner's `lifecycle.SWITCH_INTERVAL_S` and the guest's
+`control.SWITCH_SECONDS`)."""
 # Called with the server before it runs (embedding, tests that stop it through `should_exit`).
 SERVER_OBSERVERS: list[Callable[[uvicorn.Server], object]] = []
 
@@ -148,7 +153,12 @@ def serve(config: HubConfig) -> int:
     server = build_server(config)
     for observer in SERVER_OBSERVERS:
         observer(server)
-    server.run()
+    interval = sys.getswitchinterval()
+    sys.setswitchinterval(SWITCH_INTERVAL_S)
+    try:
+        server.run()
+    finally:
+        sys.setswitchinterval(interval)
     return 0
 
 

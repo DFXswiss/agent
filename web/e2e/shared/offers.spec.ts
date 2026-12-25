@@ -17,7 +17,7 @@ function watchOffers(page: Page): string[][] {
 
 test(
   'the offers, the Mac and the calculator show the route',
-  topic('Start', 'Offers', 'Offers show every machine size and the calculator'),
+  topic('Start', 'Offers', 'Offers show every machine size and the calculator', 5),
   async ({ page }) => {
     const asked = watchOffers(page);
     expect((await page.goto('/offers'))?.status()).toBe(200);
