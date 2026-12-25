@@ -243,8 +243,8 @@ def noticed(env: Env) -> None:
     clears = {primary, f"/v1/device/subscriptions?owner_id={ORG_A}&kind={PROGRAM_KIND}"}
     original = env.hub.route
 
-    def route(method: str, target: str, sent: Any) -> tuple[int, dict[str, Any]]:
-        status, answer = original(method, target, sent)
+    def route(method: str, target: str, body: Any) -> tuple[int, dict[str, Any]]:
+        status, answer = original(method, target, body)
         if method == "GET" and target in clears and status in (200, 404):
             env.hub.changed = []
         return status, answer
@@ -312,16 +312,16 @@ def test_a_record_that_could_not_be_read_after_the_list_is_read_with_the_next_re
         hub.add(subscription_body(), owner=ORG_A, version=2, record_id=first)
         noticed(env)
         serve(monkeypatch, DESIRED)
-        target = {
+        failing_read = {
             "further": f"/v1/device/subscriptions/{second}",
             "primary": f"/v1/device/credentials/{ORG_A}/{PROGRAM_KIND}",
             "first_program": f"/v1/device/subscriptions/{first}",
         }[failing]
         original = env.hub.route
 
-        def failed(method: str, asked: str, sent: Any) -> tuple[int, dict[str, Any]]:
-            if asked != target:
-                return original(method, asked, sent)
+        def failed(method: str, target: str, body: Any) -> tuple[int, dict[str, Any]]:
+            if target != failing_read:
+                return original(method, target, body)
             if answer == "lost":
                 raise httpx.ReadError("connection lost")
             return 503, {"error": "unavailable"}

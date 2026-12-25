@@ -975,21 +975,19 @@ def test_a_regular_list_that_fails_leaves_the_primary_record_unread(store_dsn: s
 
 
 def test_nothing_is_read_regularly_from_an_older_hub_or_without_the_organizations_key(store_dsn: str) -> None:
-    async def older(env: Env, endpoint: Endpoint, hub: SubscriptionHub) -> None:
+    async def body(env: Env, endpoint: Endpoint, hub: SubscriptionHub) -> None:
         hub.add(org_login("a"), owner=ORG_A, kind=KIND, primary=True)
         before = len(env.hub.requests)
         await renewer(env, endpoint).tick(desired(api=program_records.API - 1), NOW)
         assert env.hub.requests[before:] == []
-
-    async def without_key(env: Env, endpoint: Endpoint) -> None:
-        SubscriptionHub(env.hub).install().add(org_login("a"), owner=ORG_A, kind=KIND, primary=True)
+        assert await program_records.holding(env.context) == [ORG_A]
+        async with env.pool.connection() as conn:
+            await conn.execute("DELETE FROM runner.scope_key WHERE scope = 'cred' AND scope_id = %s", (ORG_A,))
         assert await program_records.is_org(env.context, ORG_A)
-        before = len(env.hub.requests)
         await renewer(env, endpoint).tick(FOLLOWS, NOW)
         assert env.hub.requests[before:] == []
 
-    run_org(store_dsn, older)
-    run(store_dsn, without_key)
+    run_org(store_dsn, body)
 
 
 @pytest.mark.parametrize("step", ["further", "need"])
