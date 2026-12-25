@@ -199,14 +199,21 @@ def test_the_open_list_before_the_first_statistics_answers_within_100_ms(
         assert response.status_code == 200, response.text
         assert response.json()["counts"]["open"] == OPEN - MARKED
 
+    took: list[float] = []
     with recorded() as figures:
-        took = every(read)
+        for number in range(WARMUP + RUNS):
+            start = time.perf_counter()
+            read()
+            last = (time.perf_counter() - start) * 1000
+            if number >= WARMUP:  # each measured read counts, and the first one over the bound ends the test
+                assert last <= BUDGET_MS, f"the first open page took {last:.1f} ms"
+                took.append(last)
+    took.sort()
     longest = slowest(figures, "GET")
     report("first open page without statistics", took)
     print(f"without statistics: slowest statement {longest.largest * 1000:.1f} ms ({longest.shape.text!r})")
     with migrated_db.admin() as admin:
         assert admin.execute(statistics).fetchone() == (0,), "the table was analyzed: another state was measured"
-    assert took[-1] <= BUDGET_MS, f"the first open page took up to {took[-1]:.1f} ms"
     assert longest.largest * 1000 <= BUDGET_MS, f"a statement over the bound: {longest}"
 
 

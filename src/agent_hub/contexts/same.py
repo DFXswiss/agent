@@ -153,7 +153,7 @@ def counted(alias: str) -> str:
     ranks before it (a watched link before one that is not watched, then the newer before the older: `created_at`,
     then epoch and tag). A link of no other link's pull request is the probe of `pr_link_root` alone, finding itself:
     it is not merged and ranks not before itself, so the condition needs no exception for it. Both reasons stand in one
-    condition, so each is written once and the planner's estimate stays low (`_members`)."""
+    condition, so the links of the pull request are read once for both."""
     return (
         f" AND NOT EXISTS (SELECT 1 FROM hub.pr_link same_link WHERE {_members('same_link', alias)}"
         f" AND ({merged('same_link')} OR ({not_ended('same_link')}"
