@@ -657,10 +657,6 @@ None of them holds a request's content, a path ID, a token, a client address or 
   Tell a kill for memory apart with the kernel log of the host (`journalctl -k | grep -i 'out of memory'`; Docker's `State.OOMKilled` is reset when it restarts the container); the `hub.memory` lines before the gap show the growth.
   The counts are also in `hub_starts` of `GET /v1/platform/fleet` and in `agent_hub.prom`; the alert rule `agent-hub-restarts-unclean` fires while more than one start of the last 24 hours was unclean.
   Read the starts of a period from the database: `SELECT kind, at, clean, oom_kill, commit_sha FROM hub.hub_start WHERE at > now() - interval '24 hours' ORDER BY at`.
-- `rehearsal failed`: a new connection of the device calls was lent without the statements of `GET /v1/device/state` prepared (`agent_hub.device.rehearsal`); the line names the class of the error and its SQLSTATE.
-  The hub serves all the same, and the first requests on that connection are slower, as before pull request #2759.
-  `device_connections` of `GET /v1/platform/fleet` counts them since the start of the process: `prepared`, `failed`, `skipped` (no active device had connected yet), and the time and duration of the newest preparation.
-  `55P03` is a lock not granted within 10 ms, for example during `agent-hub storage-reclaim`; another SQLSTATE that repeats is a defect of a statement of the device state.
 
 Reading them for a period in which the health check failed:
 

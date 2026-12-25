@@ -11,8 +11,7 @@
 - `POST /v1/platform/invites`, `GET /v1/platform/invites` (optional `before`/`limit`), `POST
   /v1/platform/invites/{id}/revoke` (browser, `platform:inviter`): platform invitations (`agent_hub.platform.invites`);
 - `GET /v1/platform/fleet` (browser, `platform:admin`): every device and VM of the platform with operational data
-  only (`agent_hub.platform.fleet`), the hub's own starts (`hub_starts`, `agent_hub.health.restarts`) and the prepared
-  connections of the device calls (`device_connections`, `agent_hub.device.rehearsal`);
+  only (`agent_hub.platform.fleet`), and the hub's own starts (`hub_starts`, `agent_hub.health.restarts`);
 - `PUT /v1/platform/devices/{device}/pause` (browser, `platform:operator`): close a device for new sessions or open it
   again (`agent_hub.platform.pause`); after an opening that changed the device the signal `device.pause`, which
   re-runs the scheduler for its workgroups' waiting sessions (`agent_hub.scheduler.signals`);
@@ -47,7 +46,7 @@ from agent_hub.agents.notify import account_change
 from agent_hub.auth.fields import B64u64, Uuid7
 from agent_hub.capacity import starts
 from agent_hub.db.pool import transaction
-from agent_hub.device import decisions, rehearsal
+from agent_hub.device import decisions
 from agent_hub.errors import HubError
 from agent_hub.events import paging
 from agent_hub.features import DEVICE_RETIREMENT
@@ -363,8 +362,6 @@ async def _fleet_overview(context: HubContext, now: datetime, online: int, cap: 
         )
         # the hub's own starts, counted from the memory of the process (agent_hub.health.restarts, no statement)
         body["hub_starts"] = restarts.STATE.served(now)
-        # what the device lane's connections prepared before they were lent, from memory as well
-        body["device_connections"] = rehearsal.STATE.served()
         pulls = body.pop(fleet.CI_PULLS)
         return fleet.encode(body), pulls
 

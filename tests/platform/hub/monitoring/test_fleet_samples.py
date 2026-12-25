@@ -12,7 +12,6 @@ from typing import Any
 import pytest
 
 from agent_hub.capacity import starts
-from agent_hub.device import rehearsal
 from agent_hub.health import restarts
 from agent_hub.monitoring import read
 from agent_hub.platform import fleet, routes
@@ -327,7 +326,6 @@ def test_the_route_answers_what_overview_reads_in_one_transaction(watch: Watch) 
         pulls = body.pop(fleet.CI_PULLS)  # no check is listed here: nothing for any reader
     # the hub's own starts the route adds from the memory of the process, not from the database (FLEET-HUB-STARTS)
     body["hub_starts"] = restarts.STATE.served(watch.now())
-    body["device_connections"] = rehearsal.STATE.served()  # and its prepared connections (FLEET-DEVICE-CONNECTIONS)
     assert route.content == routes._with_pulls(fleet.encode(body), pulls)
 
 
