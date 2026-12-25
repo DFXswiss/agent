@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import select
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from typing import Any, LiteralString
 
@@ -228,20 +228,42 @@ DEVICE_POOL_MAX = 10
 """The connections of the served hub's device pool (`open_served_pool`, `open_pool`'s default `max_size`)."""
 
 
-def open_served_pool(dsn: ConnectionString, *, timeout: float = 30.0) -> ConnectionPool[psycopg.Connection[Any]]:
+DEVICE_PREPARED_MAX = 500
+"""The prepared statements a connection of the device lane keeps. psycopg keeps 100 per connection and drops the one
+unused for longest; the device state alone runs about sixty and the other device calls share the connection, so the
+state's were dropped between two of its requests and planned again inside the next one."""
+
+
+def open_served_pool(
+    dsn: ConnectionString,
+    *,
+    timeout: float = 30.0,
+    rehearse: Callable[[psycopg.Connection[Any]], None] | None = None,
+) -> ConnectionPool[psycopg.Connection[Any]]:
     """The pools of the served hub (`agent_hub.app`): both lanes open all of their connections before the hub serves,
     each warmed (`configure_warm`). The device lane holds its `DEVICE_POOL_MAX` connections, so no device call waits for
     a connection to be opened or for a fresh backend's caches (V1, ADR-1191); the general lane - the browser's calls,
     the jobs and the threads of the process - holds its `GENERAL_POOL_MAX`, so no browser call waits for them either
     (V7): before, each lane started with one connection and its first requests opened the others. The number of
-    connections stays as it was: at most `DEVICE_POOL_MAX` and `GENERAL_POOL_MAX`."""
+    connections stays as it was: at most `DEVICE_POOL_MAX` and `GENERAL_POOL_MAX`.
+
+    `rehearse` (`agent_hub.device.rehearsal.Rehearsal`) runs on every connection of the device lane after its warm-up,
+    before it is lent for the first time: now, and whenever the pool opens one in place of an expired or broken one. It
+    leaves the connection idle. A connection of that lane keeps `DEVICE_PREPARED_MAX` prepared statements."""
+
+    def configure_device(connection: psycopg.Connection[Any]) -> None:
+        configure_warm(connection)
+        connection.prepared_max = DEVICE_PREPARED_MAX
+        if rehearse is not None:
+            rehearse(connection)
+
     pool = _open(
         dsn,
         min_size=DEVICE_POOL_MAX,
         max_size=DEVICE_POOL_MAX,
         timeout=timeout,
         name="agent-hub",
-        warm=True,
+        configured=configure_device,
     )
     try:
         pool.general = _open(
@@ -250,7 +272,7 @@ def open_served_pool(dsn: ConnectionString, *, timeout: float = 30.0) -> Connect
             max_size=GENERAL_POOL_MAX,
             timeout=timeout,
             name="agent-hub-general",
-            warm=True,
+            configured=configure_warm,
         )
     except BaseException:
         pool.close()
@@ -259,7 +281,13 @@ def open_served_pool(dsn: ConnectionString, *, timeout: float = 30.0) -> Connect
 
 
 def _open(
-    dsn: ConnectionString, *, min_size: int, max_size: int, timeout: float, name: str, warm: bool = False
+    dsn: ConnectionString,
+    *,
+    min_size: int,
+    max_size: int,
+    timeout: float,
+    name: str,
+    configured: Callable[[psycopg.Connection[Any]], None] = configure,
 ) -> HubPool:
     pool = HubPool(
         "",
@@ -269,7 +297,7 @@ def _open(
         max_size=max_size,
         timeout=timeout,
         name=name,
-        configure=configure_warm if warm else configure,
+        configure=configured,
         reset=reset,
         check=check,
         open=False,

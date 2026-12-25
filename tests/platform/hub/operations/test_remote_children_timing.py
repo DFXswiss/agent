@@ -42,12 +42,14 @@ import pytest
 from psycopg_pool import ConnectionPool
 
 from agent_core.record.connection import parse_connection_string
-from agent_hub.db.pool import open_served_pool
+from agent_hub.config import HubConfig
+from agent_hub.db.pool import DEVICE_POOL_MAX, open_served_pool
+from agent_hub.http.timing import CURRENT, Owner
 from agent_hub.operations import remote
 from agent_hub.sessions import device_state
 from tests.platform.hub import statement_budget
 from tests.platform.hub.autofix.test_autofix_timing import Timer
-from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.conftest import FixedClock, HubDatabase
 from tests.platform.hub.models.test_program_limits_timing import clone
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.operations.test_remote_children import _remote_child, _third
@@ -58,19 +60,45 @@ CLIENTS = 8
 concurrent_clients`), each with its own connection, signature and nonces."""
 
 
+BEFORE = os.environ.get("AGENT_HUB_E87_BEFORE") == "1"
+"""The run on the base branch's source (module docstring); never set in CI."""
+
+
 @pytest.fixture
-def hub_pool(migrated_db: HubDatabase) -> Iterator[ConnectionPool[psycopg.Connection[Any]]]:
+def hub_pool(
+    migrated_db: HubDatabase, hub_config: HubConfig, clock: FixedClock
+) -> Iterator[ConnectionPool[psycopg.Connection[Any]]]:
     """The served hub's pools as `agent_hub.app` opens them (`open_served_pool`), not the smaller pool of the other hub
     tests, so the requests here wait as they do in production."""
-    pool = open_served_pool(parse_connection_string(migrated_db.writer_url))
+    options: dict[str, Any] = {}
+    if not BEFORE:  # the base branch's source has no rehearsal
+        from agent_hub.device.rehearsal import Rehearsal  # noqa: PLC0415 - see above
+
+        options["rehearse"] = Rehearsal(hub_config, clock)
+    pool = open_served_pool(parse_connection_string(migrated_db.writer_url), **options)
     try:
         yield pool
     finally:
         pool.close()
 
 
-BEFORE = os.environ.get("AGENT_HUB_E87_BEFORE") == "1"
-"""The run on the base branch's source (module docstring); never set in CI."""
+def _reopened(ops: Ops) -> None:
+    """The device lane as a hub that starts on this volume opens it: the fixture opened it on an empty database, so
+    every connection is closed and the pool opens another in its place, on its own way (`configure`), before the first
+    request. What stays warm is the process itself: a hub of its own process is measured apart (V1)."""
+    pool = ops.hub.pool
+    token = CURRENT.set(Owner("GET", "/v1/device/state"))
+    try:
+        held = [pool.getconn() for _ in range(DEVICE_POOL_MAX)]
+        old = {connection.info.backend_pid for connection in held}
+        for connection in held:
+            connection.close()
+            pool.putconn(connection)
+        pool.wait(timeout=60)
+        with pool.connection() as connection:
+            assert connection.info.backend_pid not in old
+    finally:
+        CURRENT.reset(token)
 BOUND = 0.1
 """ADR-1191 section 1: every call within 100 ms, each single one."""
 TRIES = 20
@@ -351,6 +379,7 @@ def test_the_device_state_answers_within_100_ms_for_concurrent_clients(
     timer = Timer(ops.hub.app.middleware_stack)
     monkeypatch.setattr(ops.hub.app, "middleware_stack", timer)
     clients = [ops.fleet.client(ops.device) for _ in range(CLIENTS)]
+    _reopened(ops)
     answers: list[Any] = []
     failures: list[str] = []
     start = threading.Barrier(CLIENTS)
@@ -398,6 +427,7 @@ def test_the_device_state_answers_within_100_ms_for_concurrent_devices(
     timer = Timer(ops.hub.app.middleware_stack)
     monkeypatch.setattr(ops.hub.app, "middleware_stack", timer)
     clients = [ops.fleet.client(device) for device in devices]
+    _reopened(ops)
     failures: list[str] = []
     start = threading.Barrier(CLIENTS)
 

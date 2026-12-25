@@ -244,6 +244,35 @@ def test_both_served_lanes_open_all_their_connections_warm(
         pool.close()
 
 
+def test_every_connection_of_the_device_lane_is_rehearsed_before_it_is_lent(migrated_db: HubDatabase) -> None:
+    """`open_served_pool` with `rehearse`: it runs once on each connection of the device lane, on none of the general
+    lane, and again on the one the pool opens in place of a broken one; the lane keeps `DEVICE_PREPARED_MAX` prepared
+    statements per connection."""
+    rehearsed: list[int] = []
+    pool = pool_module.open_served_pool(
+        parse_connection_string(migrated_db.writer_url),
+        timeout=10,
+        rehearse=lambda connection: rehearsed.append(connection.info.backend_pid),
+    )
+    token = timing.CURRENT.set(timing.Owner("GET", "/v1/device/state"))
+    try:
+        assert len(set(rehearsed)) == len(rehearsed) == pool_module.DEVICE_POOL_MAX
+        with pool.connection() as connection:
+            assert connection.info.backend_pid in rehearsed
+            assert connection.prepared_max == pool_module.DEVICE_PREPARED_MAX
+            connection.close()  # broken while it was lent: the pool opens another one
+        pool.wait(timeout=10)
+        assert len(set(rehearsed)) == len(rehearsed) == pool_module.DEVICE_POOL_MAX + 1
+        assert isinstance(pool, HubPool)
+        assert pool.general is not None
+        with pool.general.connection() as general:
+            assert general.info.backend_pid not in rehearsed
+            assert general.prepared_max == 100
+    finally:
+        timing.CURRENT.reset(token)
+        pool.close()
+
+
 def test_a_served_general_lane_that_does_not_open_closes_the_device_lane(
     migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:

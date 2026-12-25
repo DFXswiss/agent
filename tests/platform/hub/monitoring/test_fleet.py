@@ -17,6 +17,7 @@ from typing import Any
 import pytest
 
 from agent_hub.crypto.encoding import format_time
+from agent_hub.device import rehearsal
 from agent_hub.device.features import CENTRAL_HOST, LOG_POLICY
 from agent_hub.errors import HubError
 from agent_hub.health import restarts
@@ -108,6 +109,28 @@ def test_the_fleet_names_the_hubs_own_starts(watch: Watch) -> None:
         assert read(reader)["hub_starts"] is None
     finally:
         restarts.STATE.reset()
+
+
+def test_the_fleet_names_the_prepared_connections_of_the_device_calls(watch: Watch) -> None:
+    """contracts/changes/FLEET-DEVICE-CONNECTIONS.md: `device_connections` is what `agent_hub.device.rehearsal.STATE`
+    serves from memory; null until the process opened such a connection."""
+    reader = admin(watch)
+    now = watch.hub.clock()
+    try:
+        rehearsal.STATE.reset()
+        assert read(reader)["device_connections"] is None
+        rehearsal.STATE.fail()
+        rehearsal.STATE.skip()
+        rehearsal.STATE.done(now, 0.1404)
+        assert read(reader)["device_connections"] == {
+            "prepared": 1,
+            "failed": 1,
+            "skipped": 1,
+            "last_at": format_time(now),
+            "last_ms": 140,
+        }
+    finally:
+        rehearsal.STATE.reset()
 
 
 def scene(watch: Watch) -> dict[str, str]:

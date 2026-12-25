@@ -279,5 +279,12 @@
     "starts_24h": 4,
     "unclean_24h": 3,
     "oom_kill": 0
+  },
+  "device_connections": {
+    "prepared": 12,
+    "failed": 1,
+    "skipped": 0,
+    "last_at": "2026-12-22T21:35:00.000Z",
+    "last_ms": 140
   }
 }

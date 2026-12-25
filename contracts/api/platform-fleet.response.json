@@ -1040,6 +1040,56 @@
           "additionalProperties": false
         }
       ]
+    },
+    "device_connections": {
+      "description": "the database connections of the device calls the hub process prepared before it lent them, counted from its memory when the answer is made (agent_hub.device.rehearsal, contracts/changes/FLEET-DEVICE-CONNECTIONS.md): prepared the connections opened since the start of the process on which the statements of GET /v1/device/state were planned first, failed those lent without it because that failed, skipped those lent without it because no active device had connected yet, last_at and last_ms the time and duration in milliseconds of the newest preparation (null without one); null until the process opened such a connection. Absent from an older hub",
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "prepared": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "failed": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "skipped": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "last_at": {
+              "anyOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "$ref": "../common.json#/$defs/time"
+                }
+              ]
+            },
+            "last_ms": {
+              "anyOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "$ref": "../common.json#/$defs/count"
+                }
+              ]
+            }
+          },
+          "required": [
+            "prepared",
+            "failed",
+            "skipped",
+            "last_at",
+            "last_ms"
+          ],
+          "additionalProperties": false
+        }
+      ]
     }
   },
   "required": [
