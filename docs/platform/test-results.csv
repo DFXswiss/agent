@@ -97,7 +97,7 @@ hub/credentials: own login occupancy,2026-12-24T20:52:10Z,181.125,4,pass
 
 hub/credentials: program login,2026-12-25T02:30:06Z,248.329,4,pass
 
-hub/crypto and db,2026-12-25T10:10:22Z,88.610,2,pass
+hub/crypto and db,2026-12-25T11:22:45Z,77.922,4,pass
 
 hub/dates and events,2026-12-25T05:54:05Z,205.955,4,pass
 
@@ -131,13 +131,13 @@ hub/messages,2026-12-25T02:49:14Z,80.655,4,pass
 
 hub/milestones and modes,2026-12-24T18:04:28Z,102.537,8,pass
 
-hub/models,2026-12-25T06:01:28Z,157.846,4,pass
+hub/models,2026-12-25T12:28:23Z,136.556,4,pass
 
-hub/models: access,2026-12-25T00:56:34Z,118.476,2,pass
+hub/models: access,2026-12-25T11:28:10Z,162.076,4,fail
 
 hub/models: organization programs,2026-12-24T20:45:20Z,576.170,1,pass
 
-hub/models: private admin access,2026-12-24T19:40:08Z,213.038,1,pass
+hub/models: private admin access,2026-12-25T12:23:35Z,210.117,4,fail
 
 hub/models: program limits and quotas,2026-12-25T05:22:44Z,247.515,4,fail
 
@@ -191,11 +191,11 @@ hub/records,2026-12-25T03:43:54Z,112.553,4,pass
 
 hub/requests,2026-12-25T06:16:16Z,68.423,2,pass
 
-hub/scheduler,2026-12-24T23:48:19Z,156.894,4,pass
+hub/scheduler,2026-12-25T11:33:17Z,206.062,4,pass
 
 hub/scheduler: occupancy,2026-12-25T03:45:44Z,77.904,4,pass
 
-hub/scheduler: placement and reach,2026-12-24T23:43:10Z,104.989,4,pass
+hub/scheduler: placement and reach,2026-12-25T12:19:21Z,158.500,4,fail
 
 hub/sessions,2026-12-25T08:58:46Z,53.811,2,pass
 
@@ -211,13 +211,13 @@ hub/stream,2026-12-25T03:51:51Z,177.564,4,pass
 
 hub/stream: terminal,2026-12-25T03:53:59Z,15.366,4,pass
 
-hub/subscriptions,2026-12-25T06:25:09Z,281.531,2,pass
+hub/subscriptions,2026-12-25T12:30:42Z,215.638,4,pass
 
 hub/supervision,2026-12-25T03:54:23Z,134.678,4,pass
 
-hub/tasks,2026-12-25T09:20:38Z,219.095,2,pass
+hub/tasks,2026-12-25T12:13:35Z,253.925,4,pass
 
-hub/tasks: creation and prompts,2026-12-25T06:34:19Z,124.317,4,pass
+hub/tasks: creation and prompts,2026-12-25T12:17:05Z,115.841,4,pass
 
 hub/tasks: query,2026-12-25T04:02:30Z,174.935,4,pass
 

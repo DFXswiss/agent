@@ -1165,7 +1165,7 @@ GET /v1/subscriptions/{id}/limits,2.9,2026-12-24T20:40:02.499Z
 
 GET /v1/support/releases,0,0
 
-POST /v1/tasks,21.4,2026-12-25T00:16:59.690Z
+POST /v1/tasks,27.3,2026-12-25T12:12:10.281Z
 
 POST /v1/tasks/rank,0,0
 
@@ -1205,7 +1205,7 @@ GET /v1/tasks/{task}/logs/{object}/chunks/{index},0,0
 
 POST /v1/tasks/{task}/mentions,6.1,2026-12-24T19:16:06.431Z
 
-PUT /v1/tasks/{task}/model,53.3,2026-12-19T04:00:54.091Z
+PUT /v1/tasks/{task}/model,64.2,2026-12-25T12:12:26.784Z
 
 POST /v1/tasks/{task}/model-consent,7.5,2026-12-24T19:16:06.431Z
 
