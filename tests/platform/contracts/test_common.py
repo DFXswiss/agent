@@ -385,11 +385,19 @@ def test_format(contracts: Contracts, name: str, value: object, valid: bool) -> 
         ("conflict", "todo_exists", True),
         ("quota_exceeded", "open_todos_limit", True),
         ("conflict", "todo_unknown", False),
+        ("size_exceeded", "first_program_full", True),
+        ("size_exceeded", "second_program_full", True),
+        ("size_exceeded", "rotation_in_parts", True),
+        ("size_exceeded", "rotation_too_large", True),
+        ("size_exceeded", "third_program_full", False),
     ],
 )
-def test_the_refusals_of_the_todo_routes(contracts: Contracts, code: str, reason: str, valid: bool) -> None:
-    """The reasons the routes of a task's to-dos refuse with (`contracts/changes/TASK-TODOS.md`) are reasons of the
-    error contract; another one is not."""
+def test_the_refusals_of_the_todo_and_subscription_routes(
+    contracts: Contracts, code: str, reason: str, valid: bool
+) -> None:
+    """The reasons the routes of a task's to-dos (`contracts/changes/TASK-TODOS.md`) and the limit of further
+    subscriptions per agent program (`contracts/changes/org-program-subscriptions-limits.md`) refuse with are reasons
+    of the error contract; another one is not."""
     assert check(contracts, "error", {"error": code, "detail": {"reason": reason}}) is valid
 
 

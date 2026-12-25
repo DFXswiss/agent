@@ -9,7 +9,8 @@
 //   (`releaseText.ts`), `meta` matching the text, and the gate's time rules at `now` - an expired one is kept and
 //   marked `expired`, so the page shows it invalid instead of hiding it. A newer proposal of the target supersedes the
 //   older ones, so a newest proposal of another kind or another pull request means none for this one.
-// - `listApprovals`, `approvalOf`: `GET /v1/workgroups/{wg}/release-approvals?repo=&number=` and its strict form.
+// - `listApprovals`, `approvalOf`: `GET /v1/workgroups/{wg}/release-approvals?repo=&number=` and its strict form, with
+//   what the hub says of the canary tasks (`canaryOf`, ADR-1821 section 13; `canary.ts` creates one).
 // - `approve`: one approval, the person's gesture with one approval key that has not signed this request - the
 //   challenge is the SSHSIG signed-data blob of exactly the shown text (`signedData`), `allowCredentials` that one key,
 //   `userVerification: "required"`, no extensions -, wrapped unchanged (`wrapAssertion`), sealed and stored for the
@@ -236,12 +237,37 @@ export function approvalOf(value: unknown): ApprovalRequest {
 
 const approvalsPath = (wg: string): string => `/v1/workgroups/${enc(wg)}/release-approvals`;
 
+/** What the hub says of the canary tasks of the requests it answered (ADR-1821 section 13). */
+export interface CanaryFacts {
+  /** Whether a canary task the person creates now has a model access to run on. */
+  readonly modelAccess: boolean;
+  /** The IDs of the answered requests that have their canary. */
+  readonly created: readonly string[];
+}
+
+/** The strict form of `canary`; null from an older hub, which takes no canary; `unavailable` for any other form. */
+export function canaryOf(value: unknown): CanaryFacts | null {
+  if (value === undefined) return null;
+  if (!isPlainObject(value) || typeof value.model_access !== 'boolean' || !Array.isArray(value.created))
+    return invalid();
+  const created: readonly unknown[] = value.created;
+  if (!created.every((id): id is string => typeof id === 'string' && REQUEST_ID.test(id))) return invalid();
+  return { modelAccess: value.model_access, created };
+}
+
+/** The approval requests of one pull request, and what the hub says of their canaries. */
+export interface Approvals {
+  readonly requests: readonly ApprovalRequest[];
+  readonly canary: CanaryFacts | null;
+}
+
 /** The approval requests of one pull request of DFXswiss/agent in `wg`. */
-export async function listApprovals(context: Context, wg: string, number: number): Promise<ApprovalRequest[]> {
+export async function listApprovals(context: Context, wg: string, number: number): Promise<Approvals> {
   const query = new URLSearchParams({ repo: RELEASE_REPOSITORY, number: String(number) });
   const answer = await context.client.request('GET', `${approvalsPath(wg)}?${query.toString()}`);
   if (!isPlainObject(answer) || !Array.isArray(answer.requests)) return invalid();
-  return answer.requests.map(approvalOf).filter((item) => item.pull === number);
+  const requests = answer.requests.map(approvalOf).filter((item) => item.pull === number);
+  return { requests, canary: canaryOf(answer.canary) };
 }
 
 /** The approval keys of the person that have not signed `approval` (by fingerprint), in their order. */

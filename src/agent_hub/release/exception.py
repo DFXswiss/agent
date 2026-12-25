@@ -9,7 +9,9 @@ checks as long as GitHub itself does not require them.
   `state` is one word: `unread` (no fresh facts of the head), `unclear` (the facts name a failure, a wait or a gap the
   hub cannot name, or more than `MAX_OPEN` checks), `running`, `missing`, `red` or `green`. `open` names every check
   that failed, is missing or runs, by `label`, with its state; the skipped ones, which GitHub takes as passed, only
-  where nothing else explains why the head did not pass (`unpassed`). With `wg` also why that workgroup's own merge
+  where nothing else explains why the head did not pass (`unpassed`). The runs of a workflow the trusted lifecycle
+  ignores (`rules.checks.IGNORED`) are left out as the merge leaves them out, unless GitHub requires their name; one
+  newer than the facts counts until the next build. With `wg` also why that workgroup's own merge
   constraints hold the head (`Found.workgroup`, `constraints.hold_before_order`, the executor's own judgement).
 - **Refused** (`refusal`): the one reason why the release takes no approval as it stands, None when nothing holds it.
   The missing approving review is none (`merge_word.REVIEW`, the workgroup's `constraints.APPROVALS`): the approval
@@ -94,6 +96,7 @@ UNMERGEABLE = "not_mergeable"
 LIFTABLE = EXCEPTED | {UNMERGEABLE, constraints.APPROVALS}
 """What may fail beside each other where an exception is judged: the checks, GitHub's word on the merge and the missing
 approval, which the executor waits for."""
+FORK = "fork"
 NAMED = frozenset(
     {
         "draft",
@@ -103,6 +106,10 @@ NAMED = frozenset(
         merge_word.UNCLEAR,
         merge_word.BLOCKED,
         merge_word.BEHIND,
+        "release_reviews",
+        "release_head",
+        FORK,
+        "merge_method",
     }
 )
 """The other blockers with a reason of their own; every further one is `BLOCKED`. `merge_word.REVIEW` refuses no
@@ -204,24 +211,42 @@ def _state(kind: str, status: str, conclusion: str | None) -> str:
     return "skipped" if conclusion in rules.GOOD_CONCLUSIONS else "failed"
 
 
-def _counts(row: Sequence[Any], rows: Sequence[Sequence[Any]], required: Collection[str]) -> bool:
+def _dropped(row: Sequence[Any], ignored: Mapping[str, Any], required: Collection[str]) -> bool:
+    """A check run or check suite of a workflow the trusted lifecycle ignores, as the build of the facts read it
+    (`rules.IGNORED`): the merge leaves it out, so the page does too - a run only unless GitHub requires its name
+    (`required`)."""
+    if row[1] == "check_suite":
+        return row[6] in ignored.get("suites", ())
+    return row[1] == "check_run" and row[6] in ignored.get("runs", ()) and row[3] not in required
+
+
+_Newest = dict[tuple[str, str], dict[str | None, int]]
+
+
+def _newest(rows: Iterable[Sequence[Any]]) -> _Newest:
+    """The highest ID of the check runs by commit and name: of each workflow, and of all under None."""
+    found: _Newest = {}
+    for sha, kind, workflow, name, _status, _conclusion, ident in rows:
+        if kind == "check_run":
+            by_workflow = found.setdefault((sha, name), {})
+            for key in (workflow, None):
+                by_workflow[key] = max(ident, by_workflow.get(key, ident))
+    return found
+
+
+def _counts(row: Sequence[Any], newest: _Newest, required: Collection[str]) -> bool:
     """A check run or status that is a result of its commit: not the hub's own status unless GitHub requires it
     (`required`), no placeholder, no canceller's skipped job and no run a newer one of its name on the same commit
-    replaced (`pulls.derive`)."""
+    replaced (`pulls.derive`): of its workflow, or where one of the two names none."""
     sha, kind, workflow, name, status, conclusion, ident = row
     if kind == "status":
         return name != rules.HUB_STATUS or name in required
     run = {"name": name, "status": status, "conclusion": conclusion}
     if kind != "check_run" or rules.documented_skip(run, frozenset()):
         return False
-    return not any(
-        other[0] == sha
-        and other[1] == kind
-        and other[3] == name
-        and other[6] > ident
-        and (other[2] == workflow or "" in (workflow, other[2]))
-        for other in rows
-    )
+    known = newest[(sha, name)]
+    others = (known[workflow], known.get("", ident)) if workflow else (known[None],)
+    return bool(ident >= max(others))
 
 
 def found_state(found: dict[str, Check], row: Sequence[Any]) -> str | None:
@@ -230,12 +255,17 @@ def found_state(found: dict[str, Check], row: Sequence[Any]) -> str | None:
     return None if item is None else item.state
 
 
-def listed(rows: Sequence[Sequence[Any]], required: Collection[str] = ()) -> tuple[Check, ...]:
+def listed(
+    rows: Sequence[Sequence[Any]], required: Collection[str] = (), ignored: Mapping[str, Any] | None = None
+) -> tuple[Check, ...]:
     """The checks of the rows of `CHECKS`, one per name with its worst state, the worst first; `required`: the contexts
-    GitHub requires."""
+    GitHub requires; `ignored`: the checks the lifecycle ignores (`_dropped`)."""
+    if ignored:
+        rows = [row for row in rows if not _dropped(row, ignored, required)]
+    newest = _newest(rows)
     found: dict[str, Check] = {}
     for row in rows:
-        if _counts(row, rows, required):
+        if _counts(row, newest, required):
             _sha, kind, workflow, name, status, conclusion, ident = row
             made = Check(
                 label(str(workflow), str(name)),
@@ -251,6 +281,14 @@ def listed(rows: Sequence[Sequence[Any]], required: Collection[str] = ()) -> tup
         if kind == "check_suite" and workflow and conclusion in FAILURE and workflow not in shown:
             found[str(workflow)] = Check(str(workflow), "failed", None)
     return _sorted(found)
+
+
+def _ignored(facts: Mapping[str, Any]) -> dict[str, Any]:
+    """The kept `rules.IGNORED` with its IDs as sets; empty when the lifecycle ignores nothing of the head."""
+    kept = facts.get(rules.IGNORED)
+    if not isinstance(kept, dict):
+        return {}
+    return {**kept, "runs": frozenset(kept["runs"]), "suites": frozenset(kept.get("suites", ()))}  # older facts: none
 
 
 def _lifecycle(facts: dict[str, Any]) -> dict[str, Any]:
@@ -298,11 +336,13 @@ def unpassed(items: Iterable[Check]) -> tuple[Check, ...]:
 def _unexplained(states: Collection[str], facts: dict[str, Any], gate: object, absent: bool) -> bool:
     """The facts say more than the checks of the head show: a failure, a wait or a gap none of them stands for, or
     workflow runs that did not read. The hub never lets a person except what it cannot name. `red_checks` counts no
-    skipped check, so only a failed one explains it; `checks` counts a skipped one as a failure."""
+    skipped check, so only a failed one explains it; `checks` counts a skipped one as a failure. It counts a red check
+    of an ignored workflow, which the merge does not: where some are ignored, the word without them counts."""
     words = (facts.get("checks"), gate)
+    red = _ignored(facts).get("red_checks", facts.get("red_checks"))
     return (
         _lifecycle(facts).get("read") is False
-        or (facts.get("red_checks") is True and "failed" not in states)
+        or (red is True and "failed" not in states)
         or ("failure" in words and not {"failed", "skipped"} & set(states))
         or (absent and "missing" not in states)
         or (facts.get("light_missing") is True and not _lifecycle(facts))
@@ -349,18 +389,21 @@ def read(connection: Connection, org: UUID, number: int, now: datetime, wg: UUID
     head = str(row[2])
     rows = connection.execute(CHECKS, {"repo": repo[0], "head": head, "number": number}).fetchall()
     known = github.kept(connection, org, number, now)
-    items = listed(rows, () if known is None else known.required)
+    required = () if known is None else known.required
     pinned = Pinned("", REPO, number, BRANCH, head, engine.VERSION, 0, origin=ORIGIN, person=True, org=str(org))
     inputs, _origin = engine.inputs_of((ORIGIN, *row[:15]), pinned, now)
     if inputs.facts is None or row[5] is not True:
-        return Found(head, UNREAD, checks=items, fresh=False)
+        return Found(head, UNREAD, checks=listed(rows, required), fresh=False)
     found = assess(inputs)
     failing = engine.failing(found)
     kept = cast(dict[str, Any], row[4])
     gate = kept[KEY].get("release_gate") if isinstance(kept.get(KEY), dict) else None
-    items = completed(items, rows, head, kept, gate=gate, required=() if known is None else known.required)
+    items = listed(rows, required, _ignored(kept))
+    items = completed(items, rows, head, kept, gate=gate, required=required)
     state = _judged(items, kept, gate, failing)
     others = tuple(code for code in failing if code not in EXCEPTED and code != UNMERGEABLE)
+    if inputs.facts.fork and FORK not in others:  # off the release path as a whole, so no rule of it names the fork
+        others = (FORK, *others)
     merge: tuple[str, ...] = ()
     if UNMERGEABLE in failing:
         merge = merge_word.reasons(kept, others=others, checks=bool(needed(items, known)))

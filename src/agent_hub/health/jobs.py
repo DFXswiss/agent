@@ -28,6 +28,7 @@ from __future__ import annotations
 from typing import Any
 from uuid import UUID
 
+from agent_hub.features import MULTI_AGENT
 from agent_hub.health import backup, memory, restarts, subscriptions
 from agent_hub.jobs import Job
 from agent_hub.orgs.logs import platform_state
@@ -51,7 +52,8 @@ def refresh_subscription_state(context: Any) -> bool:
     with context.pool.connection() as connection, connection.transaction():
         now = context.clock()
         platform = platform_state(connection, context.config.platform_root_key)
-        state = subscriptions.compute(connection, UUID(org), now, platform)
+        programs = context.config.features.enabled(MULTI_AGENT)
+        state = subscriptions.compute(connection, UUID(org), now, platform, programs=programs)
     if state is None:
         return False
     subscriptions.STATES.put(org, state)

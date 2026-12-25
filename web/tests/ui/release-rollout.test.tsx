@@ -172,7 +172,10 @@ describe('the rollout steps', () => {
     made.hub.bound = undefined;
     await made.report(`rejected ${ID} agent-core/agent-hub pull 1 head x: 1 of 2 keys`);
     view.rerender(made.page('1'));
-    await says('rejected');
+    await says('waiting');
+    expect(screen.getByTestId('release.rollout.flow')).toHaveTextContent('has not started this release yet');
+    expect(screen.getByTestId('release.rollout.flow')).not.toHaveClass('text-red-800');
+    expect(screen.queryByTestId('release.rollout.before_approval')).toBeNull();
     expect(screen.getByTestId('release.rollout.why')).toHaveTextContent('Reason given by the target: ');
     expect(screen.getByTestId('release.rollout.why')).toHaveTextContent('1 of 2 keys');
     expect(screen.getByTestId('release.rollout.reported')).toBeVisible();
@@ -180,6 +183,36 @@ describe('the rollout steps', () => {
     view.rerender(made.page('2'));
     await says('used');
     expect(screen.queryByTestId('release.rollout.why')).toBeNull();
+    await made.report(`rejected ${ID} agent-core/agent-hub pull 1 head x: deployed commit x is not base y`);
+    view.rerender(made.page('3'));
+    await says('rejected');
+    expect(screen.getByTestId('release.rollout.flow')).toHaveClass('text-red-800');
+  });
+
+  it('gives the reason of a rollout the target cannot follow and blames no record for it', async () => {
+    const made = await setup('de');
+    made.order();
+    const reason = `running ${ID} no new step since 2026-12-19T05:20:00Z`;
+    await made.report(reason, '{"unreadable":true}', record(1, 'hub', { state: 'running', ended: null }));
+    const view = render(made.page());
+    await says('stuck');
+    expect(screen.getByTestId('release.rollout.flow')).toHaveTextContent('Das Ziel kann nicht sagen');
+    expect(screen.getByTestId('release.rollout.why')).toHaveTextContent('no new step since 2026-12-19T05:20:00Z');
+    expect(screen.queryByTestId('release.rollout.lost')).toBeNull();
+    await made.report(reason, '{"unreadable":true}', '{"cut":3}');
+    view.rerender(made.page('1'));
+    await waitFor(() => expect(screen.getByTestId('release.rollout.lost')).toHaveAttribute('data-count', '1'));
+  });
+
+  it('says that the report is older than the last approval', async () => {
+    const made = await setup();
+    made.order();
+    const given = { fingerprint: `SHA256:${'A'.repeat(43)}`, person_id: made.t.me.id, at: '2026-12-19T09:31:00.000Z' };
+    Object.assign(made.hub.approvals[0] as object, { approvals: [given], count: 1 });
+    await made.report(`rejected ${ID} agent-core/agent-hub pull 1 head x: 0 of 1 keys`);
+    render(made.page());
+    await says('waiting');
+    expect(screen.getByTestId('release.rollout.before_approval')).toHaveTextContent('older than the last approval');
   });
 
   it('gives the known beginnings of a cause in the language of the page', async () => {

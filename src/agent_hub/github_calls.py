@@ -18,7 +18,7 @@ keeps only writes and never touches the request; while its switch is off it take
 | `installation` | E3 | `github_access._AppHttp`: the token mint and the installed repositories of the reader App |
 |  |  | and, since ADR-2032 S1a, the list of the reader App's webhook's deliveries (`AppHookDeliveries`) |
 | `merge_writer` | E4 | `merging.github_writer.AppWriter`: the merge executor's reads and writes |
-| `release_facts` | E5 | `release.facts.Reader.read_one`: the release facts' GraphQL read |
+| `release_facts` | E5 | `release.facts.Reader._post`: the GraphQL reads of the release facts and the canary branch |
 
 E6 (`prflow.live.GitHubWriter._call`) has no client of its own: its injected call can only be built on one of these
 clients, so its requests count under the exit of the client it is built on: `prflow.live` binds none yet (`hub.md`,

@@ -138,7 +138,10 @@ def test_the_body_counts_causes_and_the_oldest_since() -> None:
 
 
 def _context(keys: Keys, org: str | None, now: Any = T0) -> Any:
-    config = SimpleNamespace(health_subscription_org=org, platform_root_key=keys.hub.config.platform_root_key)
+    real = keys.hub.config
+    config = SimpleNamespace(
+        health_subscription_org=org, platform_root_key=real.platform_root_key, features=real.features
+    )
     return SimpleNamespace(config=config, pool=keys.hub.pool, clock=lambda: now)
 
 
@@ -191,7 +194,6 @@ def test_an_odd_since_has_no_time() -> None:
     assert subscriptions._since(None) is None
 
 
-def test_record_waiting_without_records_reads_nothing(keys: Keys) -> None:
+def test_an_organization_without_records_waits_for_nothing(keys: Keys) -> None:
     with keys.hub.pool.connection() as connection:
-        assert subscriptions.record_waiting(connection, [], T0, None) == []
-        assert subscriptions._stored_needs(connection, []) == {}
+        assert subscriptions.scope_waiting(connection, UUID(keys.org), T0, None, programs=True) == []

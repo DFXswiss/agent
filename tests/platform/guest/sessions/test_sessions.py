@@ -151,7 +151,12 @@ def test_create_builds_user_directories_harness_and_records(
     assert session.claude_session_id is None
     assert len(session.token_sha256) == 64
     assert records(context) == [
-        {"state": "sandbox_ready", "harness_version": RULES_VERSION, "at": records(context)[0]["at"]}
+        {
+            "state": "sandbox_ready",
+            "harness_version": RULES_VERSION,
+            "at": records(context)[0]["at"],
+            "question_rule": None,  # a main session's start names the rule it was handed, here none
+        }
     ]
     meta = json.loads(Path(session_paths.meta_dir, f"{SESSION}.json").read_text())
     assert meta["stopped_at"] is None

@@ -1,3 +1,3 @@
 | Method | Path | Auth | Kind | State |
 |---|---|---|---|---|
-| GET | `/v1/scopes/{scope_id}/events` | browser | plain | open, section 5; holds [M-PR2241](../M-PR2241.md) |
+| GET | `/v1/scopes/{scope_id}/events` | browser | plain | open, section 5; violation [V-PR2704](../V-PR2704.md) |

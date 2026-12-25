@@ -125,7 +125,7 @@ def admit(connection: Connection, *, org: UUID, user: UUID, session: bool) -> No
 def _locked_admin(connection: Connection, org: UUID, user: UUID) -> None:
     """The organization's lock (`records.lock_owner`), then the admin right again under it: a demotion in the
     organization's log holds the same row (`orgs.append`), so one that committed while this write waited is seen here
-    and refused with the `404` of the rule, as `orgowned._rotate_org` does."""
+    and refused with the `404` of the rule, as `orgowned.rotate_org` does."""
     records.lock_owner(connection, org, records.ORG)
     rights.require(connection, user, rights.ORG_ADMIN, org_id=org)
 
