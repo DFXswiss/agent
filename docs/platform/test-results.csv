@@ -21,7 +21,7 @@ hub volume/calls,2026-12-24T13:32:14Z,2289.544,4,fail,
 
 hub volume/tasks and topics,2026-12-24T13:32:14Z,2213.124,4,fail,
 
-hub/agents,2026-12-25T08:22:13Z,212.167,2,fail,
+hub/agents,2026-12-25T17:44:29Z,132.532,2,pass,
 
 hub/analysis and attachments,2026-12-24T20:54:30Z,85.124,1,pass,
 
@@ -51,7 +51,7 @@ hub/backup: split and memory,2026-12-25T06:03:04Z,276.078,4,fail,
 
 hub/basics,2026-12-25T06:18:19Z,252.015,2,pass,
 
-hub/billing and costs,2026-12-25T08:24:17Z,209.394,2,fail,
+hub/billing and costs,2026-12-25T17:45:50Z,129.983,2,pass,
 
 hub/boards,2026-12-25T00:20:46Z,80.802,4,fail,
 
@@ -97,13 +97,13 @@ hub/credentials: own login occupancy,2026-12-24T20:52:10Z,181.125,4,pass,
 
 hub/credentials: program login,2026-12-25T02:30:06Z,248.329,4,pass,
 
-hub/crypto and db,2026-12-25T10:10:22Z,88.610,2,pass,
+hub/crypto and db,2026-12-25T17:40:23Z,101.158,2,pass,
 
 hub/dates and events,2026-12-25T05:54:05Z,205.955,4,pass,
 
 hub/deploy and release,2026-12-25T00:47:36Z,488.142,4,pass,
 
-hub/devices,2026-12-25T08:19:11Z,243.447,2,pass,
+hub/devices,2026-12-25T17:38:29Z,154.988,2,fail,
 
 hub/early stop,2026-12-24T17:58:40Z,218.122,8,pass,
 
@@ -163,7 +163,7 @@ hub/operations,2026-12-24T22:28:44Z,148.085,4,pass,
 
 hub/operations: central,2026-12-25T03:13:39Z,52.318,4,fail,
 
-hub/operations: child sessions,2026-12-25T03:15:30Z,250.219,4,fail,
+hub/operations: child sessions,2026-12-25T17:41:29Z,209.841,2,pass,
 
 hub/operations: records,2026-12-25T03:19:31Z,205.267,4,fail,
 
@@ -191,7 +191,7 @@ hub/records,2026-12-25T03:43:54Z,112.553,4,pass,
 
 hub/requests,2026-12-25T08:04:42Z,84.630,2,pass,
 
-hub/scheduler,2026-12-25T08:27:20Z,249.299,2,fail,
+hub/scheduler,2026-12-25T17:47:10Z,168.741,2,pass,
 
 hub/scheduler: occupancy,2026-12-25T03:45:44Z,77.904,4,pass,
 
@@ -199,7 +199,7 @@ hub/scheduler: placement and reach,2026-12-24T23:43:10Z,104.989,4,pass,
 
 hub/sessions,2026-12-25T08:58:46Z,53.811,2,pass,
 
-hub/sessions: device state and recovery,2026-12-25T03:47:17Z,158.403,4,fail,
+hub/sessions: device state and recovery,2026-12-25T17:36:39Z,115.404,2,pass,
 
 hub/sessions: routing,2026-12-24T13:34:17Z,376.495,4,pass,
 
