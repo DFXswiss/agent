@@ -540,6 +540,27 @@ def test_githubs_two_answers_on_the_merge_are_kept_for_the_release_alone(
         assert facts.get(hubfacts.GITHUB_MERGE) == ({"mergeable": mergeable, "state": word} if kept else None)
 
 
+@pytest.mark.parametrize("other", ["success", "failure"])
+def test_the_checks_of_an_ignored_workflow_are_kept_for_the_release_alone(
+    rules: Rules, monkeypatch: pytest.MonkeyPatch, other: str
+) -> None:
+    """For the release page (ADR-1821 section 12): the merge leaves out the runs of a workflow the lifecycle ignores
+    (`checks` stays `success`), while `red_checks` counts them; the page needs their IDs to leave out the same ones."""
+    monkeypatch.setitem(globals(), "REPO", "dfxswiss/agent")
+    for head, base in (("staging", "main"), ("feature", "main")):
+        read = world()
+        read.answers[f"/repos/{REPO}/rules/branches/main"] = []
+        runs = [run_("check", ident=20), run_("cancel", "failure", suite=9, ident=21), run_("more", other, ident=22)]
+        read.answers[f"/repos/{REPO}/commits/{HEAD}/check-runs"] = {"check_runs": runs}
+        read.answers.update({f"/repos/{REPO}/check-runs/{n}/annotations": [] for n in (21, 22)})
+        found = {"sha": HEAD, "ref": head, "repo": {"full_name": "DFXswiss/agent"}}
+        read.pulls = [pull(head=found, base={"ref": base, "repo": {"default_branch": "develop"}})]
+        facts = build(read).facts
+        assert (facts["checks"], facts["red_checks"]) == (other, True)
+        kept = {"runs": [21], "red_checks": other == "failure"}
+        assert facts.get(checks.IGNORED) == (kept if head == "staging" else None)
+
+
 def _workflow(path: str, status: str, suite: int) -> dict[str, Any]:
     return {"id": suite, "path": f".github/workflows/{path}", "status": status, "conclusion": None,
             "created_at": "2026-12-15T10:00:00Z", "check_suite_id": suite, "pull_requests": []}  # fmt: skip

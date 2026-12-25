@@ -1659,6 +1659,16 @@ The backup exports none of them: a restored hub projects its audit again.
     A member with write rights in the workgroup asks for it; the hub answers at once, and a CI controller of a device assigned to the workgroup takes it once with one conditional update (`taken`) and starts the checks as for the comment, or ends it `refused` `unknown_check`.
     An open start reads `not_open` once its pull request closed, `not_the_head` once its head was pushed over (both from `core_pull`) and `expired` after one hour; the row stays `open`.
     Ended, never deleted (rule E-66), every update kept in `row_history`
+- Table: `release_canary`
+  - Columns: `task_id` PK, `release_id` UNIQUE (→ `release_request`), `org_id`, `wg_id`, `person_id` (the approving person who created the task), `state` (`waiting`, `passed`, `failed`, `ended`), `reason` text NULL (1-40 of `[a-z_]`, exactly when `failed` or `ended`),
+    `device_id` uuid NULL, `commit_sha` text NULL and `bound_at` timestamptz NULL (all three or none: the device and release commit the rollout named), `base_sha` text NULL (the canary branch's head kept at the binding), `head_sha` text NULL (exactly when `passed`),
+    `seen_sha` text NULL, `seen_parents` text[] NULL (at most 3) and `seen_signature` text NULL (all three or none: the branch's head the job read last, its parents and GitHub's state of its signature), `read_at` timestamptz NULL (when that read began), `read_error` text NULL and `error_at` timestamptz NULL (both or neither: a read that failed since),
+    `stopped_at` timestamptz NULL, `created_at`, `updated_at`;
+    partial index of the waiting ones (`created_at`, `task_id`)
+  - Notes: the canary task of a release request (ADR-1821 section 13, hub migration `20261224114757_release_canary`, `agent_hub.release.canary`).
+    While it is `waiting` and its task had no device yet, the scheduler gives the task only the bound device (`agent_hub.scheduler.canary`).
+    The job `release.facts` alone reads the branch at GitHub; the binding and the result use the row (rule E-93).
+    Bound once and ended once, never deleted (rule E-66), every update kept in `row_history` except one that changes only `read_at` or `error_at`
 - Table: `merge_manager`
   - Columns: `id` PK, `org_id`, `person_id`, `set_by`, `set_at`, `ended_by` uuid NULL, `ended_at` timestamptz NULL (both or neither);
     unique index of one live manager per (`org_id`, `person_id`) WHERE `ended_at` IS NULL, index (`org_id`, `set_at` DESC, `id` DESC)
@@ -2005,6 +2015,7 @@ The backup exports none of them: a restored hub projects its audit again.
   - Keys: index (`built_at`); CHECK `head_sha`, `facts`, `checks_read` and `base_ref` all set or all null; CHECK `facts` or `failure` set
   - Notes: the facts of auto-merge the hub builds itself (migration `20261215213012_core_pull_facts`, `agent_hub.automerge.hubfacts`): one row per pull request a candidate link names, built by the job `pulls.read` with its read-only App when it has no row, its head moved, `core_pull.changed_at` is after `source_read_at`, or the build is older than 300 s.
     The flags of `fork_approval` (`hubfacts.FORK_APPROVAL`) are what the approval of a fork's held runs needs, among them `ci_unchanged`: the head changes no workflow, no action and not `.github/pr-guard.json`.
+    The release pull request `staging` -> `main` of DFXswiss/agent also has `ignored_checks`: GitHub's IDs of the check runs of the workflows the trusted lifecycle ignores, and `red_checks` without them (ADR-1821 section 12).
     The decision takes them only while they are fresh (`hubfacts.fresh`: exactly the current head, no failure, at most 600 s old, `changed_at` not after `source_read_at`, the reader not throttled, no read error, no failed read but GitHub's rate limit).
     The check runs and statuses are not copied here (E-67): a link's named checks are computed from `core_check` - the reader's rows of the head and the build's rows of `merge_sha`, written there once by the build.
     Every overwrite is kept by `hub.keep_row()` (bump columns `built_at`, `source_read_at`); in the clear like every table of ADR-1137 section 8.
@@ -2198,7 +2209,7 @@ The backup exports none of them: a restored hub projects its audit again.
   - Columns: `release_id` PK → `release_request`, `org_id`, `wg_id`, `request_id` UNIQUE (the `device_request` of kind `github.release_review`), `merge_request_id` UNIQUE, `person_id`, `device_id`,
     `outcome` NULL CHECK in (`given`,`review_not_connected`,`review_no_access`,`review_refused`,`review_stale`,`review_invalid`,`review_unreachable`,`review_facts_missing`), `outcome_at` NULL (set with it), `written_at` NULL (the last write the hub let the central executor make), `writes` smallint (how many it let happen for the present request, at most 3), `created_at`
   - Notes: the GitHub approval the ordering release approval released; `device_id` is the central executor it was released to; the outcome is set once, a request that ended without one keeps it NULL; never deleted (E-66).
-    An approval given again after a merge request refused for want of the GitHub approval replaces the row's request, merge request, person, device and outcome, sets `writes` to 0 and keeps `written_at`; `row_history` keeps the earlier ones.
+    An approval given again after a merge request refused for a reason ADR-1821 section 7 names (the GitHub approval missing, `assessment_failed` or `checks_not_green`) replaces the row's request, merge request, person, device and outcome, sets `writes` to 0 and keeps `written_at`; `row_history` keeps the earlier ones.
 - Table: `release_approval_again` (ADR-1821 section 7, migration `20261224102037_release_review`)
   - Columns: `id` PK, `release_id` → `release_request`, `org_id`, `wg_id`, `person_id`, `credential_id` bytea, `fingerprint`, `signature`, `at`
   - Notes: append-only; the gesture of an approval given again with a key that approved the release before; it counts nothing and only answers a retry whose reply was lost.

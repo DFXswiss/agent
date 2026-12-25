@@ -250,6 +250,9 @@ export interface PreparedTask {
     readonly agent_program?: string;
     readonly provider_family?: string;
     readonly access_kind?: string;
+    /** The release request whose canary the task is (ADR-1821 section 13, `core/release/canary.ts`); absent for every
+     *  other task. */
+    readonly release_request?: string;
     /** The sealed `task.todo` events of the task's first to-dos, origin `order` (`orderTodos.ts`, only while the hub
      *  has `task_todos` on); absent without a list. */
     readonly todos?: readonly unknown[];
@@ -276,6 +279,7 @@ export async function prepareTask(
     readonly handling?: 'session' | 'orchestrator';
     /** Program, family and access kind chosen in the composer (ADR-1027); the model stays `modelId`. */
     readonly agent?: AgentTriple;
+    readonly releaseRequest?: string;
   },
 ): Promise<PreparedTask> {
   const { userId, log } = writer(context.store, input.org);
@@ -307,6 +311,7 @@ export async function prepareTask(
         provider_family: input.agent.provider_family,
         access_kind: input.agent.access_kind,
       }),
+      ...(input.releaseRequest !== undefined && { release_request: input.releaseRequest }),
     },
   };
 }

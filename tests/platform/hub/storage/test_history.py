@@ -1014,6 +1014,9 @@ def test_the_bump_columns_are_a_seventh_argument_only_where_a_table_has_some() -
         "release_fact",
         # ADR-1821 section 12: a read of the overview that changes nothing but its times (20261224111936_release_page)
         "release_overview",
+        # ADR-1821 section 13: a re-read of the canary branch that changes nothing but its time
+        # (20261224114757_release_canary)
+        "release_canary",
         # ADR-1316 D-2: a read of a linked pull request that changes nothing but its times
         # (20261222193000_pr_link_pull)
         "pr_link_pull",

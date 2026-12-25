@@ -21,7 +21,7 @@ from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from jsonschema import Draft202012Validator, ValidationError, _keywords, validators
 from jsonschema.protocols import Validator
@@ -247,7 +247,7 @@ class ElementMemo:
 
         def items(validator: Any, items: Any, instance: Any, schema: Schema) -> Iterator[ValidationError]:
             if not isinstance(items, dict) or not validator.is_type(instance, "array"):
-                yield from _keywords.items(validator, items, instance, schema)
+                yield from cast(Any, _keywords).items(validator, items, instance, schema)
                 return
             prefix = len(schema.get("prefixItems", []))
             base = getattr(getattr(validator, "_resolver", None), "_base_uri", None)
