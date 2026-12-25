@@ -1,21 +1,22 @@
 """U-HUB-monitoring-timing (rule E-87, ADR-1191 sections 2 and 6, #2752): every statement of the job `monitoring.rollup`
 (`rollup.roll_up`, one whole pass) within 100 ms at production's volume.
 
-The estate (`_seed`): production's planner estimates of 2026-12-25 for the tables a pass reads - 42,192 sessions, 29,593
-sessions and work VMs with samples, 475,742 rows of `reservation_counter` (every third VM a CI VM), 617,333 rows of
-`cost_hour` -, 15 devices, and the raw samples of the last 7 h, one per entity and 15 s (about 371,000; estimate:
-404,161). Production's number of 5-minute rollups was not at hand: the seed gives each entity `LIFE` buckets, so that
-the raw samples come out right, which makes about 1.5 million over `DAYS` days (an assumption).
+The estate (`SEED`) holds production's planner estimates of 2026-12-25 for the tables a pass reads, or a little more:
+2,279,936 rollups of 103,047 sessions and work VMs (`metric_total`), 60,455 of them with a measured CPU
+(`runner_usage_entity`), 404,161 raw samples of the last 7 h, 42,192 sessions, 475,742 rows of `reservation_counter` and
+617,333 of `cost_hour`. `LIFE` and `DAYS` follow from them: the raw samples say how many entities live at a time, the
+rollups per entity how long each does. Assumptions: 15 devices, every third VM of the counter a CI VM (39,645;
+production's `ci_vm`: 3,536) and about every fifth work VM a test VM.
 
 The scenes follow each other on that database, each a pass as the job runs it, committed:
 
 - `history`: the derived tables are empty; the passes recompute the last 7 h, fold the whole history and back-fill until
   nothing older is left. They were vacuumed while empty (`WRITTEN`): the plan PostgreSQL then keeps for a prepared
   statement read the whole growing `runner_usage_entity` for each entity, up to 273 ms (`rollup.OWN_PLANS`).
-- `steady`: a pass finds what it finds every five minutes.
-- `named late`: the counter names `LATE` CI VMs only now, whose rollups lie hours back, so the pass recomputes each of
-  these hours. Before #2752 one statement joined every entity of the history with its rollups for each touched hour:
-  280 ms in a steady pass, 2.5 s in this one.
+- `steady`: a pass finds what it finds every five minutes. The counter's rows of the CI VMs were counted on since the
+  last vacuum (`COUNTED_ON`), so their index sends the pass to the table for each.
+- `named late`: the counter names `LATE` CI VMs only now, each of another hour of the last day, so the pass recomputes
+  all these hours. Before #2752 one statement joined every entity of the history with its rollups for each touched hour.
 - `standstill`: the pass finds the samples of 7 h at once.
 - `expired`: 5-minute rollups past their retention are pruned (`rollup.prune_rollups`, rolled back).
 
@@ -45,24 +46,29 @@ from tests.platform.hub.quiet import quiet
 pytestmark = [pytest.mark.timing, pytest.mark.timeout(600)]
 BOUND_SECONDS = 0.100
 """ADR-1191 section 1, for every single statement."""
-ENTITIES, LIFE, DAYS, DEVICES = 29_593, 53, 24, 15
-"""The sessions and work VMs of the history, one born after the other over `DAYS` days, each alive for `LIFE` buckets of
-five minutes (about 240 at a time)."""
-SESSIONS, COUNTERS, COST_HOURS = 42_192, 475_742, 617_333
-LATE, LATE_HOURS = 5, 4
+ENTITIES, LIFE, DAYS, DEVICES = 106_170, 21, 33, 15
+"""The sessions (two of five) and work VMs, one born after the other over `DAYS` days and the day after them, each alive
+for `LIFE` buckets of five minutes (about 230 at a time)."""
+MEASURED = 35_200
+"""The newest entities, whose work VMs have a measured CPU; the older work VMs have none, so `runner_usage_entity` gets
+production's number of rows."""
+SESSIONS, COUNTERS, COST_HOURS = 42_500, 475_742, 617_333
+LATE, LATE_HOURS = 24, 2
 STANDSTILL = timedelta(hours=7)
 FIVE_MINUTES = timedelta(minutes=5)
 SESSION = "md5('session-' || {0})::uuid"
 SEED = f"""
 CREATE TABLE public.entity AS
-SELECT CASE WHEN i % 2 = 0 THEN 'session' ELSE 'workvm' END AS kind,
-  CASE WHEN i % 2 = 0 THEN {SESSION.format("i")}::text ELSE 'wvm-' || lpad(to_hex(i), 8, '0') END AS id,
-  {SESSION.format("(i / 2 * 2)")} AS session_id, md5('device-' || i % {DEVICES})::uuid AS device_id,
+SELECT CASE WHEN i % 5 < 2 THEN 'session' ELSE 'workvm' END AS kind,
+  CASE WHEN i % 5 < 2 THEN {SESSION.format("(i / 5 * 2 + i % 5)")}::text
+    ELSE 'wvm-' || lpad(to_hex(i), 8, '0') END AS id,
+  {SESSION.format("(i / 5 * 2 + i % 5 % 2)")} AS session_id, md5('device-' || i % {DEVICES})::uuid AS device_id,
+  i % 5 < 2 OR i < {MEASURED} AS measured,
   date_bin('5 minutes', %(now)s::timestamptz + interval '1 day'
     - i * interval '{(DAYS + 1) * 86400 / ENTITIES} seconds', timestamptz 'epoch') AS born
 FROM generate_series(0, {ENTITIES} - 1) i
 UNION ALL
-SELECT 'device', md5('device-' || d)::uuid::text, NULL, md5('device-' || d)::uuid,
+SELECT 'device', md5('device-' || d)::uuid::text, NULL, md5('device-' || d)::uuid, true,
   %(now)s::timestamptz - interval '{DAYS} days'
 FROM generate_series(0, {DEVICES} - 1) d;
 INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, depth, state, created_at, ended_at)
@@ -73,12 +79,12 @@ FROM generate_series(0, {SESSIONS} - 1) i;
 INSERT INTO hub.metric_rollup (entity_kind, entity_id, ts, device_id, samples, cpu_ratio_avg, cpu_ratio_max,
   mem_used_bytes_avg, mem_used_bytes_max, mem_limit_bytes_avg, mem_limit_bytes_max, net_rx_bytes, net_tx_bytes,
   uptime_seconds, reachable, state, received_through)
-SELECT e.kind, e.id, b, e.device_id, 20, 0.5, 0.9, 1024, 2048, 4096, 4096, 7, n * 1000 + 1, 60, true, 'running',
-  b + interval '5 minutes'
+SELECT e.kind, e.id, b, e.device_id, 20, CASE WHEN e.measured THEN 0.5 END, CASE WHEN e.measured THEN 0.9 END,
+  1024, 2048, 4096, 4096, 7, n * 1000 + 1, 60, true, 'running', b + interval '5 minutes'
 FROM public.entity e
 CROSS JOIN LATERAL generate_series(0, CASE WHEN e.kind = 'device' THEN {DAYS} * 288 ELSE {LIFE} - 1 END) n
 CROSS JOIN LATERAL (SELECT e.born + n * interval '5 minutes' AS b) x
-WHERE b < %(raw)s;
+WHERE b < %(raw)s ORDER BY b;
 INSERT INTO hub.metric_total (entity_kind, entity_id, session_id, task_id, samples, measured_seconds, cpu_seconds,
   mem_seconds, first_at, last_at)
 SELECT e.kind, e.id, e.session_id, s.task_id, 1, 0, 0, 0, e.born, e.born
@@ -93,10 +99,14 @@ SELECT date_trunc('hour', %(now)s::timestamptz - n * interval '60 seconds') + (j
   {SESSION.format("n")}, md5('task-' || n % 3004)::uuid, md5('org-' || n % 20)::uuid, md5('wg-' || n % 60)::uuid,
   (ARRAY['held', 'vcpu', 'memory', 'disk'])[1 + j % 4], j % 4, 1000 + n
 FROM generate_series(0, {COST_HOURS} - 1) j CROSS JOIN LATERAL (SELECT (j / 4) % {SESSIONS} AS n) x;
+INSERT INTO hub.test_vm (vm_id, session_id, purpose, device_id, first_seen_at, recorded_at)
+SELECT e.id, e.session_id, 'test_run', e.device_id, e.born, e.born + interval '1 minute' FROM public.entity e
+WHERE e.kind = 'workvm' AND right(e.id, 1) IN ('2', '7', 'c') AND e.born < %(now)s;
 INSERT INTO hub.metric_rollup_cursor (id, received_through) VALUES (1, %(raw)s)
   ON CONFLICT (id) DO UPDATE SET received_through = EXCLUDED.received_through
 """
-"""Written as the superuser without triggers. `entity` also holds the entities born within the day after `now`, so the
+"""Written as the superuser without triggers. The rollups lie in the order of time, as the passes write them, so those of
+one entity are spread over the table. `entity` also holds the entities born within the day after `now`, so the
 later scenes meet new ones. A work VM without raw samples has the session its total names (`rollup.owned`), so each of
 the history has a total without any time."""
 SAMPLES = f"""
@@ -109,15 +119,19 @@ JOIN public.entity e ON e.kind = 'device' OR (e.born <= t AND e.born > t - inter
 """
 NAMED_LATE = f"""
 INSERT INTO hub.reservation_counter (session_id, vm_id, vm_kind, resource, price_id, quantity)
-SELECT session_id, id, 'ci', 'vcpu', 1, 1 FROM public.entity
-WHERE kind = 'workvm' AND born <= %(now)s::timestamptz - interval '{LATE_HOURS} hours' ORDER BY born DESC LIMIT {LATE}
+SELECT DISTINCT ON (date_trunc('hour', born)) session_id, id, 'ci', 'vcpu', 1, 1 FROM public.entity
+WHERE kind = 'workvm' AND born <= %(now)s::timestamptz - interval '{LATE_HOURS} hours'
+ORDER BY date_trunc('hour', born) DESC LIMIT {LATE}
 """
+COUNTED_ON = "UPDATE hub.reservation_counter SET quantity = quantity + 1 WHERE vm_kind = 'ci' AND resource = 'held'"
+"""A runtime item of each CI VM since the last vacuum."""
 READ = (
     "hub.session",
     "hub.metric_rollup",
     "hub.metric_sample",
     "hub.reservation_counter",
     "hub.cost_hour",
+    "hub.test_vm",
     "hub.metric_rollup_cursor",
 )
 WRITTEN = (
@@ -203,7 +217,8 @@ def _assert_sums(database: HubDatabase, now: datetime) -> None:
         ),
         "entities": (
             "SELECT count(*), min(first_at), max(last_at) FROM hub.runner_usage_entity",
-            f"SELECT count(DISTINCT r.entity_id), min(r.ts), max(r.ts) FROM hub.metric_rollup r WHERE {ours}",
+            "SELECT count(DISTINCT r.entity_id), min(r.ts), max(r.ts) FROM hub.metric_rollup r"
+            f" WHERE {ours} AND r.cpu_ratio_avg IS NOT NULL",
         ),
         "entities per last day": (
             "SELECT sum(entities) FROM hub.runner_usage_last",
@@ -264,6 +279,8 @@ def test_every_statement_of_a_pass_stays_within_the_bound_at_production_volume(
     with migrated_db.admin() as admin:  # `recorded_at` is the database's clock, ahead of the scene's: long ago instead
         admin.execute("UPDATE hub.ci_vm SET recorded_at = '1970-01-01T00:00:00Z'")
     quiet(migrated_db, *READ, *WRITTEN)
+    with migrated_db.admin() as admin:
+        admin.execute(COUNTED_ON)
 
     def step(name: str, gap: timedelta) -> rollup.RollupPass:
         """The samples of the next `gap`, then a pass."""
@@ -281,7 +298,7 @@ def test_every_statement_of_a_pass_stays_within_the_bound_at_production_volume(
     with migrated_db.admin() as admin:
         admin.execute(cast(Any, NAMED_LATE), {"now": now})
     late = step("named late", FIVE_MINUTES)
-    assert late.hours > 3 * steady.hours  # the hours of the late CI VMs beside the pass's own
+    assert late.hours > 10 * steady.hours  # the hours of the late CI VMs beside the pass's own
     standstill = step("standstill", STANDSTILL)
     assert standstill.rolled_up > 15_000
     assert standstill.samples_pruned == rollup.PRUNE_BATCH

@@ -688,7 +688,7 @@ USAGE_ENTITY_FILL = _USAGE_ENTITY.format(
 """`_USAGE_ENTITY` for a chunk of the buckets touched by any sample received since the cursor, counted or not (the
 cursor rule of `ROLLUP`, without its `RAN` filter: a bucket's rollup is merged again as it is), each rollup read by
 its key. Before #2752 the touched buckets stood in a subquery and the planner read every rollup there is to find them
-(200-760 ms at 1.58 million rollups)."""
+(up to 815 ms in production, 1.2-1.6 s by hand at 2.28 million rollups)."""
 USAGE_ENTITY_RANGE = _USAGE_ENTITY.format(
     rows="SELECT r.entity_kind, r.entity_id, r.ts FROM hub.metric_rollup r WHERE r.entity_kind = ANY(%(kinds)s)"
     " AND r.cpu_ratio_avg IS NOT NULL AND r.ts >= %(since)s AND r.ts < %(before)s",
@@ -786,8 +786,9 @@ _HOUR_SUMS = (
 index on `ts`), then each entity once with its owner and workgroup from `runner_usage_entity` and its kind, all three by
 their keys (`LATERAL`, `OFFSET 0`). The sums are `numeric`, so the order of adding changes nothing."""
 _HOUR_UPSERT = " ON CONFLICT (wg_id, ts, owner_id, kind) DO UPDATE SET core_seconds = EXCLUDED.core_seconds"
-CI_PAGE = 10_000
-"""The rows of `reservation_counter` one `CI_VMS_FILL` reads."""
+CI_PAGE = 2_500
+"""The rows of `reservation_counter` one `CI_VMS_FILL` reads. Each is read in the table as well as in the index: the
+counter's rows change with every runtime item, so few of its pages are marked all-visible."""
 CI_VMS_FILL = (
     "WITH page AS MATERIALIZED (SELECT r.vm_id, r.session_id FROM hub.reservation_counter r"
     " WHERE r.vm_kind = 'ci' AND r.vm_id > %(after)s ORDER BY r.vm_id FETCH FIRST %(rows)s ROWS WITH TIES),"
@@ -818,8 +819,8 @@ NAMED_HOURS = (
 """Every hour of the 5-minute rollups of a chunk of `NAMED_VMS`: the pass recomputes them beside the hours of the
 samples received since the cursor, so a CI VM whose first `runtime` item arrives after its samples moves to CI however
 late it arrives, and a test VM likewise."""
-HOURS_CHUNK = 24
-"""The hours one `HOUR_KINDS_FILL` or `PERSON_HOURS_FILL` takes."""
+HOURS_CHUNK = 4
+"""The hours one `HOUR_KINDS_FILL` or `PERSON_HOURS_FILL` takes (24 at once took up to 84 ms by hand)."""
 
 
 HOURS_RANGE = (
@@ -834,7 +835,7 @@ HOURS_RANGE = (
 """Recompute per workgroup, owner and kind one hour (after `USAGE_ENTITY_FILL`): a key of the hour the sums no longer
 hold (an entity that left it, a work VM known as a CI VM since) keeps its row with 0 (no row is deleted, E-66). One hour
 per statement (#2752): one statement over all touched hours joined every entity of the history with its rollups for each
-of them, 280 ms for one hour and 2.4-3.6 s for three to 25 at 1.58 million rollups. The back-fill."""
+of them: 6.1-6.9 s in every pass of production, 2.7-4.2 s by hand at 2.28 million rollups. The back-fill."""
 HOURS_FILL = HOURS_RANGE + " WHERE hub.runner_usage_hour.ts >= %(kept)s"
 """`HOURS_RANGE` for an hour the pass touches; a row older than the rollup retention keeps its sums, as `COARSE_FILL`
 keeps its rows."""
