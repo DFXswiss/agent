@@ -395,11 +395,11 @@ POST /v1/device/contexts/{object}/commit,372.4,2026-12-24T08:58:05.907Z
 
 GET /v1/device/core-local-ci/{owner}/{name}/{number},6.9,2026-12-24T19:10:49.635Z
 
-GET /v1/device/core-pulls/{owner}/{name}/{number},423.9,2026-12-24T08:57:38.916Z
+GET /v1/device/core-pulls/{owner}/{name}/{number},6.3,2026-12-25T01:24:59.111Z
 
 GET /v1/device/core-repos,148.9,2026-12-24T08:58:09.199Z
 
-GET /v1/device/core-reviews/{owner}/{name}/{head},249.1,2026-12-24T08:58:00.464Z
+GET /v1/device/core-reviews/{owner}/{name}/{head},5.8,2026-12-25T01:25:02.999Z
 
 GET /v1/device/credentials/{owner}/{kind},175.3,2026-12-24T08:58:08.707Z
 
@@ -493,7 +493,7 @@ GET /v1/device/pr-links/{wg}/{epoch}/{tag},299.5,2026-12-24T08:55:31.953Z
 
 POST /v1/device/pr-outcomes,888.8,2026-12-24T08:56:53.299Z
 
-GET /v1/device/pr-watch,266.6,2026-12-24T08:58:06.748Z
+GET /v1/device/pr-watch,4.8,2026-12-25T01:24:54.475Z
 
 POST /v1/device/pr-watch,482.6,2026-12-24T08:58:08.170Z
 
