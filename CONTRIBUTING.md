@@ -524,6 +524,9 @@ This rule ([KONZEPT E-87](docs/platform/KONZEPT.md#e-87), [ADR-1191](docs/platfo
     An endpoint that no test gets a successful answer from has one line in [`tests/platform/hub/calls/lines.py`](tests/platform/hub/calls/lines.py) with its role, path values, query and body, and no test of its own.
   - `python3 -I scripts/response_times_check.py` names every endpoint that is due.
   - A test's database is mostly smaller than production's, so a measured value can lie below production's.
+  - The list documents production, so a value measured there goes before one of a test VM: a test value is entered only where the row holds no production value, and in a conflict the production value stays although the test value is newer.
+    The one exception is an endpoint the pull request touches: it is measured again and its newer row is entered.
+    The production values are the rows measured on 2026-12-24 from 08:52 to 08:58 UTC (#2501); a pull request that enters later ones says so in its text.
 - The rule "Every page within 100 ms" above stays as it is and is the stricter bound for the requests a held page waits for.
 
 ## Complete test coverage is mandatory
