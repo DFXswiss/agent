@@ -3534,8 +3534,8 @@ Where the session's VM takes the
 relay form (§10.2a) the central executor opens the same records (`relay.resolver.ExecutorResolver`): the owner's own
 record for an order `own`, and for an order `shared` the organization's `openai_subscription` record with exactly the
 ordered ID, only while the executor holds the organization's credential key (else `unreadable`, never another record
-and never the owner's own); only the central executor's cache of that record follows the organization's change notice
-(`credentials.program_records.reread` with `cache.ORG_KINDS`, [KONZEPT E-95](../KONZEPT.md#e-95): no other device reads an organization's key),
+and never the owner's own); the executor's cache of the records follows the organization's change notice and list like that of every device that holds the organization's key
+(`credentials.program_records.reread` and `reread_regularly`, §10.2b "An organization's records by ID"),
 and the session keeps the label `subscription` (`model.ordered.label_of`).
 For a session of an admin's private organization, while the device state names `subscriptions.admin_private`, the
 record of an organization its owner is an active admin of by the opening device's verified logs serves as well, after
@@ -3772,7 +3772,8 @@ Otherwise the runner provisions the direct form:
   A change can still be missed: another read of the primary record cleared the notice first, or the runner restarted before it repeated a failed read.
   So every device that holds the organization's key and does not renew its records reads the list every 900 s as well, and at once after a start (task `quota`, `quota.program_renewal`); the elected device reads both for the renewal.
   That regular read asks for the primary record only when the list names another ID or version of it than the device caches, or when only one of the two has it.
-  A pending renewal of a deleted further record goes as one of the first program does (§10.6, `quota/renewal.py`): with `404`, or with `403` once a read by its ID finds no record.
+  A pending renewal of a deleted further record goes as one of the first program does (§10.6, `quota/renewal.py`): only when the organization's list does not name the record.
+  While its feature `multi_agent` is off the hub answers that list empty, so an empty one ends a pending renewal or purges a cached record only when `GET /v1/device/state`, read after it, announces `subscriptions.api >= 9`; otherwise it counts as no list.
   The hub orders a further record only to a device that announced `model.program_records`, which this runner does.
 
 ### 10.3 Session environment (allow-list; nothing inherited)
@@ -3879,8 +3880,8 @@ platform budget counts the pending cost (§10.2), every pending item besides the
   The answer is sealed as the next record version and stored in `runner.subscription_renewal`
   (with the sealed record it replaces) **before** it is written with `PUT /v1/device/subscriptions/{id}` without a
   request; the row is written again on every tick (the token endpoint is not asked again for the record meanwhile)
-  until the hub confirmed it, the record is gone (`404`, or `403` and one read by its ID finds no record of this owner;
-  the hub answers a write without a request for a record it does not hold with `403`) or a newer login replaced it (after a `version_conflict` the
+  until the hub confirmed it, the record is gone (after `403` or `404` the owner's list does not name it;
+  the hub answers a write with `403` and a read by ID with `404` also to a device that lost the owner's key, so without a list the row stays) or a newer login replaced it (after a `version_conflict` the
   current record decides: still the replaced refresh token, or marked `relogin` → merged into it; else dropped).
   `invalid_grant` → the next version without `token` and `refresh_token`, with `relogin: "renewal_refused"` (only
   while the record still holds the refused refresh token); any other failure → again after 60 s. Rows of owners the

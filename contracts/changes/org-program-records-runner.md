@@ -34,7 +34,10 @@ Additive; no schema changes with this entry.
 - Towards a hub with `subscriptions.api >= 9`, a runner that holds the organization's key and does not renew its records reads the list every 900 s, also without a notice, and the primary record only when the list names another ID or version of it than the runner caches, or when only one of the two has it.
   Both are existing calls: `GET /v1/device/subscriptions` and `GET /v1/device/credentials/{owner}/{kind}`.
 - The hub answers a write without a request for a record it does not hold with `403` `forbidden`.
-  The runner then reads the record by its ID once and drops its pending renewal when the hub holds no such record; a record that is still there, or a read that fails, keeps it.
+  It answers a device that lost the owner's key the same, and a read by ID with `404` in both cases, so neither proves a deletion.
+  After `forbidden` or `not_found` the runner reads the owner's list (`GET /v1/device/subscriptions`) and drops its pending renewal only when a list it got does not name the record; a record the list names, or a list it did not get, keeps it.
+- While the feature `multi_agent` is off, the hub answers the list of the kind `openai_subscription` empty, whatever it holds.
+  So before an empty list of this kind purges a cached record or ends a pending renewal, the runner reads `GET /v1/device/state`, and without `subscriptions.api >= 9` there it takes the list for none.
 - No route, field or answer of the hub changes.
   The runner version rises by the raise file `runner_raises/PR-2756.json` of both packages, which also covers the fields `files` and `files_from` of `test.run`; the minimum runner version stays.
 

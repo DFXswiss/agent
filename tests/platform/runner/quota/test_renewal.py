@@ -13,6 +13,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 import httpx
+import pytest
 
 from agent_doubles.login_cli import codes
 from agent_doubles.login_cli.authpage import AuthPageDouble, Scenario
@@ -330,6 +331,7 @@ def test_records_that_are_no_renewable_login_are_left_alone(store_dsn: str) -> N
 
 
 CONFLICT = (409, {"error": "version_conflict", "detail": {"expected": 1}})
+REFUSED = "error=CredentialUnavailable reason=refused"
 
 
 def test_pending_renewals_end_when_the_record_is_gone_and_stay_after_conflicts_or_refusals(store_dsn: str) -> None:
@@ -353,12 +355,12 @@ def test_pending_renewals_end_when_the_record_is_gone_and_stay_after_conflicts_o
         assert await renewer.write(waiting, DUE + 2) is False  # within RETRY_S: not tried
         del hub.refusals[record]
         # the hub no longer knows the record: the row goes
+        del hub.served[record]
         hub.put_refusals = [(404, {"error": "not_found"})]
         assert await renewer.write(waiting, DUE + 1 + renewal.RETRY_S) is True
         assert f"pending_dropped id={record} reason=gone" in env.log()
         # a record deleted while a renewal waits: the hub refuses the write (`forbidden`) as for a device that may not
-        # renew now; the one read by ID tells the two apart
-        del hub.served[record]
+        # renew now; the owner's list tells the two apart
         second = hub.add(login(refresh="second-0123456789"), owner=ALICE)
         grant(auth, "second-0123456789")
         hub.put_refusals = [(503, {"error": "unavailable"})]
@@ -366,10 +368,10 @@ def test_pending_renewals_end_when_the_record_is_gone_and_stay_after_conflicts_o
         [waiting] = await renewal.pending(env.context)
         assert waiting.id == second
         kept = hub.served.pop(second)
-        hub.refusals[second] = (503, {"error": "unavailable"})
-        assert await renewal.flush(env.context, waiting) is False  # the read decides nothing: kept
-        assert f"pending_kept id={second} error=CredentialUnavailable reason=refused code=forbidden" in env.log()
-        del hub.refusals[second]
+        hub.list_refusals[ALICE] = (503, {"error": "unavailable"})
+        assert await renewal.flush(env.context, waiting) is False  # no list, no proof: kept
+        assert f"pending_kept id={second} {REFUSED} code=forbidden record=unproven" in env.log()
+        del hub.list_refusals[ALICE]
         assert await renewal.flush(env.context, waiting) is True
         assert await renewal.pending(env.context) == []
         # moved to another owner meanwhile: no record of this owner, the row goes as well
@@ -391,6 +393,59 @@ def test_pending_renewals_end_when_the_record_is_gone_and_stay_after_conflicts_o
         hub.answer = deleted  # type: ignore[method-assign]
         assert await renewal.flush(env.context, waiting) is True
         assert await renewal.pending(env.context) == []
+
+    run(store_dsn, body)
+
+
+def test_a_pending_renewal_stays_on_a_device_that_lost_the_owners_key(store_dsn: str) -> None:
+    """The hub answers such a device as if it held no record: the write `forbidden`, the read by ID and the list `404`.
+    The row, the only copy of the rotated token, stays and is written once the device has the key again."""
+
+    async def body(env: Env, hub: SubscriptionHub, double: UsageDouble, auth: AuthPageDouble) -> None:
+        grant(auth)
+        record = hub.add(login(), owner=ALICE)
+        hub.put_refusals = [(503, {"error": "unavailable"})]
+        await poller(env, double).tick(DESIRED, DUE)
+        [waiting] = await renewal.pending(env.context)
+        hub.keyless.add(ALICE)
+        assert await renewal.flush(env.context, waiting) is False
+        assert await renewal.pending(env.context) == [waiting]
+        assert [item.id for item in await cached(env)] == [record]  # nothing purged, nothing withdrawn
+        assert f"pending_kept id={record} {REFUSED} code=forbidden record=unproven" in env.log()
+        hub.put_refusals = [CONFLICT]  # the key went between the conflict and the read after it
+        assert await renewal.flush(env.context, waiting) is False
+        assert await renewal.pending(env.context) == [waiting]
+        assert "code=not_found record=unproven" in env.log()
+        hub.keyless.clear()
+        # a refused write proves nothing while the owner's list names the record
+        hub.put_refusals = [(404, {"error": "not_found"})]
+        assert await renewal.flush(env.context, waiting) is False
+        assert f"pending_kept id={record} {REFUSED} code=not_found record=stored" in env.log()
+        assert await renewal.flush(env.context, waiting) is True
+        assert hub.opened(record)["token"] == renewed(1)[0]
+        assert auth.run.counters["refresh"] == 1
+
+    run(store_dsn, body)
+
+
+@pytest.mark.parametrize("deleted", [True, False])
+def test_the_second_programs_switch_changes_nothing_for_a_pending_renewal(store_dsn: str, deleted: bool) -> None:
+    """The hub serves the first program's records also while `multi_agent` is off: an empty list is a proof."""
+
+    async def body(env: Env, hub: SubscriptionHub, double: UsageDouble, auth: AuthPageDouble) -> None:
+        grant(auth)
+        record = hub.add(login(), owner=ALICE)
+        hub.programs, hub.state_api = False, 9
+        hub.put_refusals = [(503, {"error": "unavailable"})]
+        await poller(env, double).tick(DESIRED, DUE)
+        [waiting] = await renewal.pending(env.context)
+        if deleted:
+            del hub.served[record]
+        before = len(env.hub.requests)
+        assert await renewal.flush(env.context, waiting) is True
+        assert await renewal.pending(env.context) == []
+        assert (f"pending_dropped id={record} reason=gone" in env.log()) is deleted
+        assert "/v1/device/state" not in [item.target for item in env.hub.requests[before:]]
 
     run(store_dsn, body)
 
