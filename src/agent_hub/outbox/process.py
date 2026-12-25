@@ -636,9 +636,10 @@ def _book(push: PushContext, receipts: tuple[Any, ...], rejected: Sequence[tuple
     the end of the push, in this order in one pipeline (ADR-1191, as `agent_hub.tasks.completion.report`). The server
     runs the statements in the order they are sent, each with its own snapshot, so the locks are taken in the order of
     before; the block's end waits for all answers and raises the first failure, still inside the push's transaction. A
-    refusal of data is one of the common rows' (`RowsRefused`) when the push has any."""
+    refusal of data is one of the common rows' (`RowsRefused`) when the push has any. A push that leaves neither
+    rejections nor common rows runs its one statement without a pipeline, which would only add a wait."""
     try:
-        with push.connection.pipeline():
+        with push.connection.pipeline() if rejected or push.batches else nullcontext():
             push.connection.execute(RECEIPTS, receipts)
             # the audit rows after every other lock: the audit lock is held from here to the commit
             _audit_rejected(push, rejected)

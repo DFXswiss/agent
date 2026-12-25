@@ -136,6 +136,13 @@ def test_the_end_of_a_push_waits_once_and_writes_each_row_once_in_one_order(outb
     assert {usage.UPSERT_COUNTER, consumption.UPSERT, record.UPSERT_RESERVED, tokens.UPSERT} <= set(orders[0])
 
 
+def test_a_push_without_rejections_and_common_rows_opens_no_pipeline(outbox: Outbox, sent: Sent) -> None:
+    session = outbox.session()[1]
+    outbox.ok(outbox.output(1, session), outbox.output(2, session))
+    assert process.RECEIPTS in sent.all
+    assert timing.PIPELINE_WAIT not in sent.all
+
+
 @pytest.mark.parametrize("table", ["usage_counter", "token_usage"])
 def test_a_value_the_database_refuses_in_the_pipeline_rejects_its_item_alone(
     outbox: Outbox, sent: Sent, table: str
