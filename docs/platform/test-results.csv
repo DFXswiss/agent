@@ -21,11 +21,11 @@ hub volume/calls,2026-12-24T13:32:14Z,2289.544,4,fail,
 
 hub volume/tasks and topics,2026-12-24T13:32:14Z,2213.124,4,fail,
 
-hub/agents,2026-12-25T19:00:24Z,142.230,2,pass,
+hub/agents,2026-12-25T19:50:25Z,141.503,2,pass,
 
 hub/analysis and attachments,2026-12-24T20:54:30Z,85.124,1,pass,
 
-hub/attention,2026-12-25T01:51:29Z,145.014,1,pass,
+hub/attention,2026-12-25T19:24:08Z,87.408,2,pass,
 
 hub/audit,2026-12-25T00:52:58Z,113.135,2,pass,
 
@@ -71,7 +71,7 @@ hub/ci start,2026-12-25T01:46:14Z,215.561,4,fail,
 
 hub/community and invites,2026-12-25T00:56:26Z,50.348,4,pass,
 
-hub/contexts,2026-12-25T01:25:13Z,40.755,4,pass,
+hub/contexts,2026-12-25T19:51:51Z,46.826,2,pass,
 
 hub/contexts: core reads and reviews,2026-12-25T00:57:09Z,86.658,4,pass,
 
@@ -81,11 +81,11 @@ hub/contexts: hub bookings and outcomes,2026-12-25T04:19:35Z,109.909,4,pass,
 
 hub/contexts: merge obligations,2026-12-25T04:21:26Z,352.789,4,pass,
 
-hub/contexts: pull request links and people,2026-12-25T00:43:55Z,342.494,4,pass,
+hub/contexts: pull request links and people,2026-12-25T19:52:28Z,283.382,2,pass,
 
 hub/contexts: pull request watch,2026-12-25T01:25:46Z,307.262,4,pass,
 
-hub/coordinator,2026-12-25T11:34:53Z,340.032,4,pass,
+hub/coordinator,2026-12-25T19:56:04Z,324.162,2,fail,2027-01-01T20:00:00Z
 
 hub/core,2026-12-25T17:13:51Z,219.701,2,pass,
 
@@ -215,13 +215,13 @@ hub/subscriptions,2026-12-25T18:32:19Z,239.857,2,pass,
 
 hub/supervision,2026-12-25T03:54:23Z,134.678,4,pass,
 
-hub/tasks,2026-12-25T11:10:12Z,214.285,2,pass,
+hub/tasks,2026-12-25T19:59:51Z,207.264,2,pass,
 
 hub/tasks: creation and prompts,2026-12-25T06:34:19Z,124.317,4,pass,
 
 hub/tasks: query,2026-12-25T04:02:30Z,174.935,4,pass,
 
-hub/telegram and telemetry,2026-12-25T04:05:17Z,94.973,4,pass,
+hub/telegram and telemetry,2026-12-25T19:35:36Z,79.670,2,pass,
 
 hub/urgency,2026-12-25T04:06:39Z,176.324,4,pass,
 
