@@ -3,7 +3,7 @@
 // query the quick filters switched on make, and the names of a column, a status and a lane. The board itself
 // (`BoardScreen.tsx`), a column's full list (`BoardColumnScreen.tsx`) and the list of the lanes (`BoardLanesScreen.tsx`)
 // read the same board with the same filters, so a link between them keeps `?board=` and `?qf=` (`boardSearch`).
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { formatNumber, type Locale } from '../../../core/i18n';
 import type { QueryProblem } from '../../../core/query/search';
@@ -65,6 +65,58 @@ export function useTopicBoards(org: string, topic: string): { readonly read: Boa
       setRound((value) => value + 1);
     },
   };
+}
+
+/** The choice among the topic's boards (`?board=`), each by its name; a lane, a sprint and the quick filters are the
+ *  board's own, so they go with the choice. The board and the backlog (WM-21) show it. */
+export function BoardChoice({
+  org,
+  board,
+  boards,
+  testId = 'board.choice',
+}: {
+  readonly org: string;
+  readonly board: Board;
+  readonly boards: readonly Board[];
+  readonly testId?: string;
+}) {
+  const { app } = useAppEnv();
+  const { t } = useI18n();
+  const id = useId();
+  const [params, setParams] = useSearchParams();
+  const profiles = useStore(
+    useMemo(() => selectBoardProfiles(org), [org]),
+    app.store,
+  );
+  const nameOf = (item: Board) =>
+    profiles.get(item.id)?.name ?? t(item.computed ? 'board.name.default' : 'board.name.unnamed');
+  return (
+    <div className="flex min-w-0 flex-col gap-1">
+      <label htmlFor={id} className="text-xs font-medium text-theme-text-muted">
+        {t('board.choice')}
+      </label>
+      <select
+        id={id}
+        className="min-h-11 min-w-0 max-w-full rounded border border-theme-border bg-theme-surface px-2 text-sm text-theme-text focus-visible:outline focus-visible:outline-2 focus-visible:outline-theme-focus md:min-h-9"
+        value={board.id}
+        onChange={(event) => {
+          const next = new URLSearchParams(params);
+          next.set('board', event.target.value);
+          next.delete('lane');
+          next.delete('qf');
+          next.delete('sprint');
+          setParams(next);
+        }}
+        data-testid={testId}
+      >
+        {boards.map((item) => (
+          <option key={item.id} value={item.id}>
+            {nameOf(item)}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
 }
 
 /** The board the address names (`?board=`), else the first one the hub answers; null before the boards are read. */
@@ -258,10 +310,11 @@ export function filterQuery(state: FilterState): string | null | undefined {
   return state.kind === 'applied' ? state.query : null;
 }
 
-/** The search part of a link between the board's pages: the board and the quick filters of the address, and a lane. */
+/** The search part of a link between the board's pages: the board, the sprint (WM-21) and the quick filters of the
+ *  address, and a lane. */
 export function boardSearch(params: URLSearchParams, extra: Readonly<Record<string, string | null>> = {}): string {
   const next = new URLSearchParams();
-  for (const key of ['board', 'qf']) {
+  for (const key of ['board', 'sprint', 'qf']) {
     const value = params.get(key);
     if (value !== null && value !== '') next.set(key, value);
   }

@@ -171,7 +171,10 @@ def test_the_review2_the_guard_counts_is_of_the_source_the_switch_counts(ops: Op
     assert _due(ops, repo, decides=True) == PREFERRED  # the record of another model: the gate refuses it
     _review2(ops, repo, now + timedelta(seconds=2), model=PREFERRED)  # a newer comment of the decided model
     assert (_due(ops, repo), _due(ops, repo, decides=True)) == (None, PREFERRED)  # the comment counts only off
-    _review2(ops, repo, now + timedelta(seconds=3), model=PREFERRED, record=True)
+    # a head keeps one record per run (`pull_record_review`): the same record, of the decided model
+    ops.desk.execute(
+        "UPDATE hub.core_review SET model = %s WHERE repo_id = %s AND record_id IS NOT NULL", PREFERRED, repo
+    )
     _review2(ops, repo, now + timedelta(seconds=4), model=OTHER)  # after the way back the comments decide again
     assert (_due(ops, repo), _due(ops, repo, decides=True)) == (PREFERRED, None)
 
@@ -459,15 +462,15 @@ def _read_pull(ops: Ops, repo: str, comment: int, fixture: str, at: datetime, *,
 def test_the_reader_keeps_a_review2_with_merge_blockers_only_with_the_switch(ops: Ops, classes: bool) -> None:
     """Review 1 of #2294 (D3): with the switch `finding_classes` on, a reader pass keeps a Review 2 that names
     `merge_blockers` as a valid record with its flag (a count above 0 blocks) and one that names `blocks_merge` as
-    none; off, exactly as before: the count is no review and the flag keeps its record."""
+    an invalid one; off, the count is invalid and the flag keeps its valid record."""
     now = _now(ops)
     task, _session_id = ops.session()
     repo = _pull(ops, task, name=SERVED)
     _read_pull(ops, repo, 5151, "blockers-second-two", now, classes=classes)
     query = "SELECT run, result, defects, blocks_merge FROM hub.core_review WHERE comment_id = %s"
-    assert ops.desk.rows(query, 5151) == ([(2, "defects", 2, True)] if classes else [])
+    assert ops.desk.rows(query, 5151) == ([(2, "defects", 2, True)] if classes else [(2, "invalid", None, None)])
     _read_pull(ops, repo, 5252, "second-blocking", now + timedelta(seconds=1), classes=classes)
-    assert ops.desk.rows(query, 5252) == ([] if classes else [(2, "defects", 2, True)])
+    assert ops.desk.rows(query, 5252) == ([(2, "invalid", None, None)] if classes else [(2, "defects", 2, True)])
 
 
 def test_the_reader_takes_the_switch_finding_classes_from_its_job_s_features() -> None:

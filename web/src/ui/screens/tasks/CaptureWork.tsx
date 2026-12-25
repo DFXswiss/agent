@@ -16,6 +16,9 @@
 //   another workgroup, clears the parent.
 // - **Dates** (WM-22). The start and the due date, two native date fields (choosing writes nothing); the form says a
 //   field of no day and a start after the due date, and captures neither (`captureDatesProblem`).
+// - **Sprint and story points** (WM-21). For a task of the standard level the open sprints of the chosen topic's Scrum
+//   boards (none for an epic; a sub-task takes its parent's), and for every task its points; the form says points it
+//   would refuse and captures none (`capturePoints`).
 // The hub judges them again when they follow the capture (`PUT /v1/tasks/{task}/fields`, `core/work/capture.ts`).
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { OrgTypes } from '../../../core/store/slices/work';
@@ -23,7 +26,9 @@ import type { StoreState } from '../../../core/store/store';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import { sendErrorCode } from '../../../core/tasks/send';
 import { offeredKey, offeredLevel, TASK_TYPE } from '../../../core/work/capture';
+import type { Level } from '../../../core/work/codes';
 import { DAY_MAX, DAY_MIN, datesProblem } from '../../../core/work/days';
+import { typedPoints } from '../../../core/work/sprints';
 import { PARENT_LEVEL, ownOf } from '../../../core/work/parents';
 import { defaultOffer, loadOffer, type Offered } from '../../../core/work/offer';
 import { orgSealed } from '../../../core/work/names';
@@ -34,9 +39,12 @@ import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import { useWorkNames } from '../../work/hooks';
 import { TaskKey } from '../../work/TaskName';
+import { useSprintNames } from '../backlog/parts';
 import { ParentPicker } from '../task/work/ParentField';
+import { useSprintChoices } from '../task/work/SprintField';
 import { useTitle } from './hooks';
 import { INPUT } from './TicketForm';
+import '../../../core/i18n/lazy/backlog';
 import '../../../core/i18n/lazy/work';
 import '../../../core/i18n/lazy/worknav';
 import '../../../core/i18n/lazy/timeline';
@@ -48,6 +56,9 @@ export interface WorkValues {
   /** The start and the due date as the date fields hold them (`YYYY-MM-DD`, '' for none; WM-22). */
   readonly start?: string;
   readonly due?: string;
+  /** The sprint ('' for the backlog) and the story points as the fields hold them ('' for none; WM-21). */
+  readonly sprint?: string;
+  readonly points?: string;
   /** The type the chosen topic's list dropped (and whether a parent went with it), said until the next choice. */
   readonly dropped?: { readonly type: Offered; readonly parent: boolean };
 }
@@ -280,7 +291,100 @@ export function CaptureWork({
         )}
       </div>
       <CaptureDates values={values} onChange={onChange} disabled={disabled} />
+      <CapturePlan org={org} topic={topic} level={level} values={values} onChange={onChange} disabled={disabled} />
     </div>
+  );
+}
+
+/** The story points the form would send, or `undefined` for points it would refuse (`typedPoints`). */
+export const capturePoints = (values: WorkValues): number | null | undefined => typedPoints(values.points ?? '');
+
+/** The sprint the form sends: only for a task of the standard level (an epic takes none, a sub-task its parent's). */
+export const captureSprint = (values: WorkValues, level: Level): string | null =>
+  level === 'standard' && values.sprint !== undefined && values.sprint !== '' ? values.sprint : null;
+
+/** The sprint and the story points of the task to capture (WM-21): the open sprints of the chosen topic's Scrum boards,
+ *  read once a topic is chosen, and the points; choosing writes nothing until "Capture task". */
+function CapturePlan({
+  org,
+  topic,
+  level,
+  values,
+  onChange,
+  disabled,
+}: {
+  readonly org: string;
+  readonly topic: string;
+  readonly level: Level;
+  readonly values: WorkValues;
+  readonly onChange: (values: WorkValues) => void;
+  readonly disabled: boolean;
+}) {
+  const { t, error } = useI18n();
+  const id = useId();
+  const names = useSprintNames(org);
+  const planned = level === 'standard';
+  const choices = useSprintChoices(org, topic === '' ? null : topic, planned);
+  const sprints = choices.status === 'ready' ? choices.sprints : [];
+  // a sprint of another topic is no choice: the form sends none
+  const chosen = sprints.some((item) => item.id === values.sprint) ? (values.sprint ?? '') : '';
+  const invalid = capturePoints(values) === undefined;
+  return (
+    <>
+      {planned && topic !== '' && (choices.status !== 'ready' || sprints.length > 0) && (
+        <div className="flex flex-col gap-1">
+          <label htmlFor={`${id}-sprint`} className="text-sm font-medium">
+            {t('backlog.field.sprint')}
+          </label>
+          <select
+            id={`${id}-sprint`}
+            className={INPUT}
+            value={chosen}
+            disabled={disabled || choices.status !== 'ready'}
+            onChange={(event) => onChange({ ...values, sprint: event.target.value })}
+            data-testid="tickets.capture.sprint"
+          >
+            <option value="">{t('backlog.field.backlog')}</option>
+            {sprints.map((item) => (
+              <option key={item.id} value={item.id}>
+                {`${names.name(item)} (${t(`backlog.state.${item.state}`)})`}
+              </option>
+            ))}
+          </select>
+          {choices.status === 'error' && (
+            <span className="text-xs text-theme-text-muted" data-testid="tickets.capture.sprint.failed">
+              {t('backlog.field.failed', { reason: error(choices.code).title })}
+            </span>
+          )}
+        </div>
+      )}
+      <div className="flex flex-col gap-1">
+        <label htmlFor={`${id}-points`} className="text-sm font-medium">
+          {t('backlog.field.points')}
+        </label>
+        <input
+          id={`${id}-points`}
+          type="text"
+          inputMode="numeric"
+          className={INPUT}
+          maxLength={3}
+          value={values.points ?? ''}
+          disabled={disabled}
+          aria-invalid={invalid || undefined}
+          aria-describedby={`${id}-points-note`}
+          onChange={(event) => onChange({ ...values, points: event.target.value })}
+          data-testid="tickets.capture.points"
+        />
+        <span
+          id={`${id}-points-note`}
+          className={`text-xs ${invalid ? 'text-theme-danger-text' : 'text-theme-text-muted'}`}
+          role={invalid ? 'status' : undefined}
+          data-testid="tickets.capture.points.note"
+        >
+          {t(invalid ? 'backlog.field.points.invalid' : 'backlog.field.points.hint')}
+        </span>
+      </div>
+    </>
   );
 }
 
