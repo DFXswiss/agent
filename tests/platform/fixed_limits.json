@@ -823,6 +823,9 @@
    "MAX_SHAPES": "answer",
    "MAX_STATEMENT_KEYS": "answer"
   },
+  "src/agent_hub/http/writes.py": {
+   "WRITES_MAX": "rate"
+  },
   "src/agent_hub/db/pool.py": {
    "DEVICE_POOL_MAX": "rate",
    "GENERAL_LANE_MAX": "rate",
