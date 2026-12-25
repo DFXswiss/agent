@@ -28,7 +28,7 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 from agent_hub.release import review
 from agent_hub.release import text as hub_text
-from agent_runner.credentials.cache import opened
+from agent_runner.credentials import acting
 from agent_runner.crypto.deploysig import sshsig
 from agent_runner.crypto.encoding import b64u_encode
 from agent_runner.github import release_review, release_text
@@ -389,6 +389,7 @@ def test_facts_that_come_in_time_let_the_review_happen(store_dsn: str) -> None:
     [
         pytest.param({}, id="no record"),
         pytest.param({**github_body(), "source": "operator"}, id="the platform operator's account"),
+        pytest.param({**github_body(), "source": "app"}, id="a GitHub App"),
         pytest.param({k: v for k, v in github_body().items() if k != "user_id"}, id="a record that names no account"),
     ],
 )
@@ -538,6 +539,7 @@ def test_the_time_of_a_write_includes_the_opening_of_the_record(
     """A record that opens slowly after the hub's permission ends the write before it begins, so no write can follow
     later than the hub's `SETTLE` allows."""
     opens: list[int] = []
+    opened = acting.opened_for_approval
 
     @asynccontextmanager
     async def slow(*arguments: Any) -> AsyncIterator[Any]:
@@ -547,7 +549,7 @@ def test_the_time_of_a_write_includes_the_opening_of_the_record(
         async with opened(*arguments) as body:
             yield body
 
-    monkeypatch.setattr(release_review, "opened", slow)
+    monkeypatch.setattr(acting, "opened_for_approval", slow)
     monkeypatch.setattr(release_review, "WRITE_S", 0.05)
     github = GitHub(write(), judged("wait", "unconfirmed"))
     refused(run(store_dsn, github, body_of(release())), "review_unreachable", github)
@@ -607,7 +609,7 @@ def test_a_hub_that_does_not_hand_out_the_credential_is_no_failure_of_the_person
     def unreachable(*_arguments: Any) -> Any:
         raise HubTransportError("unreachable")
 
-    monkeypatch.setattr(release_review, "opened", unreachable)
+    monkeypatch.setattr(acting, "opened_for_approval", unreachable)
     github = GitHub()
     refused(run(store_dsn, github, body_of(release())), "review_unreachable", github)
 

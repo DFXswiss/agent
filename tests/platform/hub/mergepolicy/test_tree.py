@@ -25,7 +25,7 @@ from agent_hub.evaluation import decide
 from agent_hub.mergepolicy import assess, constraints, tree
 from agent_hub.merging.policy import REVIEW_PENDING
 from agent_hub.merging.requests import REASON_TEXTS
-from agent_hub.release import review
+from agent_hub.release import exception, merge_word, review
 from tests.platform.hub.mergepolicy.corpus import HEAD, NOW
 
 OTHER = "c" * 40
@@ -204,6 +204,24 @@ def test_a_release_whose_github_approval_failed_opens_its_last_attempt(stage: st
     assert_shape(found)
     assert {node["state"] for node in path_of(found, tree.PLACES[reason])} == {tree.OPEN}
     assert path_of(found, "last_attempt")[-1]["found"] == {"code": "attempt_failed", "values": {"reason": reason}}
+
+
+@pytest.mark.parametrize(
+    ("rule", "codes"),
+    [
+        ("checks", (exception.MISMATCH, exception.NOT_ADMIN, exception.RULES_UNREAD, exception.REQUIRED)),
+        ("not_mergeable", (merge_word.UNCLEAR, merge_word.BLOCKED, merge_word.BEHIND, merge_word.REVIEW)),
+    ],
+)
+def test_a_reason_of_a_release_beside_open_checks_has_its_place_where_its_rule_fails(
+    rule: str, codes: tuple[str, ...]
+) -> None:
+    """The refusal names the reason in place of the rule (`release.exception.excepted`), so the entry of the reason is
+    never met while the rule fails."""
+    found = answer(source(tree.MAIN, rules=rules_of(tree.MAIN, **{rule: ("fail", None)})))
+    assert_shape(found)
+    for code in codes:
+        assert not {node["state"] for node in path_of(found, tree.PLACES[code])} & tree.DONE, code
 
 
 def test_a_protection_rule_the_hub_does_not_know_opens_the_last_attempt() -> None:

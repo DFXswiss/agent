@@ -581,8 +581,9 @@ jobs:
             exit 1
           fi
       # The default CI budget counts the running time of every automatic job of the event (CONTRIBUTING.md). This run's
-      # share is 600 s less the longest measured other automatic work of its event and a margin of 60 s: 420 s for a
-      # dispatch and the merge queue, 360 s for a push (tests/platform/test_ci_budget.py derives both). The step sums
+      # share is 600 s less the longest measured other automatic work of its event and a margin of 60 s, rounded down to
+      # a whole minute: 360 s for a dispatch and the merge queue and 360 s for a push (tests/platform/test_ci_budget.py
+      # derives both, each on its own line, so a new measurement moves one without the other). The step sums
       # the running time of every job of this attempt so far, this one included, and warns above the share; it never
       # fails the job, and a failed read only leaves the comparison out.
       - name: The running time of this run against its share of the CI budget
@@ -590,7 +591,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
         run: |
-          share=420
+          share=360
           if [ "$EVENT" = push ]; then share=360; fi
           jobs="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs"
           now=$(date -u +%s)

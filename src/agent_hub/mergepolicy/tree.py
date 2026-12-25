@@ -140,6 +140,16 @@ PLACES: Mapping[str, str] = {
     "review_unreachable": "last_attempt",
     "review_facts_missing": "last_attempt",
     "review_unanswered": "last_attempt",
+    # why a release was refused beside open checks (ADR-1821 section 12): each names the reason of a rule that fails,
+    # so its place is the entry of that rule - the checks an exception was for, or GitHub's word on the merge
+    "exception_mismatch": "all_checks",
+    "exception_not_admin": "all_checks",
+    "github_rules_unread": "all_checks",
+    "github_requires_checks": "all_checks",
+    "github_unclear": "no_conflict",
+    "github_blocked": "no_conflict",
+    "github_behind": "no_conflict",
+    "review_missing": "no_conflict",
 }
 """The entry (`Node.kind`) of every code that can hold a merge (module docstring)."""
 ATTEMPT_REASONS = frozenset(

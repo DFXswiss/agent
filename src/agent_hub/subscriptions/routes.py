@@ -608,12 +608,14 @@ async def put_device_subscription(
             raise HubError("forbidden")
         if not writes_for(connection, device, owner_id, root) or not admitted(connection, found):
             raise HubError("forbidden")
-        # a further subscription of the second program is created only while its switch is on, and once per login: a
-        # request that stored its record already never creates it again after an admin removed it
+        # a further subscription of the second program is created only while its switch is on, once per login, and never
+        # again after an admin removed it, also by a login that was open at the removal: judged under the owner's lock,
+        # which the removal holds as well
         create = not program or (
             _creates_program(context)
             and body.request_id is not None
             and bound_record(connection, UUID(body.request_id)) is None
+            and not (found is None and records.removed(connection, owner_id, record_id))
         )
         author = records.Author(id=device, kind="device", sig_public=records.device_key(connection, device))
         change = records.put_identity(
@@ -734,15 +736,17 @@ class TransferItemBody(BaseModel):
 
 class RotateBody(BaseModel):
     """Body of `POST /v1/orgs/{org}/credentials/rotate` (ADR-1892 section 2): `records` holds every record the
-    organization can hold - its subscriptions of both programs (`records.MAX_SUBSCRIPTIONS`), its `github` records and
-    one primary record per kind of `records.ORG_SINGLE_KINDS` (ADR-1882 as amended on 2026-12-21; its KAS login, ADR-418
-    as amended on 2026-12-23)."""
+    organization can hold - its subscriptions, `records.MAX_SUBSCRIPTIONS` of each program (ADR-1882, the owner decision
+    of 2026-12-24), its `github` records and one primary record per kind of `records.ORG_SINGLE_KINDS` (ADR-1882 as
+    amended on 2026-12-21; its KAS login, ADR-418 as amended on 2026-12-23)."""
 
     model_config = ConfigDict(extra="forbid")
     epoch: Annotated[int, Field(strict=True, ge=1, le=2147483647)]
     wraps: list[dict[str, Any]] = Field(min_length=1, max_length=1000)
     records: list[dict[str, Any]] = Field(
-        max_length=records.MAX_SUBSCRIPTIONS + records.MAX_GITHUB_RECORDS + len(records.ORG_SINGLE_KINDS)
+        max_length=len(records.SUBSCRIPTION_KINDS) * records.MAX_SUBSCRIPTIONS
+        + records.MAX_GITHUB_RECORDS
+        + len(records.ORG_SINGLE_KINDS)
     )
 
 
