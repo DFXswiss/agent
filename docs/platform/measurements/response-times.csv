@@ -1335,7 +1335,7 @@ GET /v1/workgroups/{wg}/mac-booking,5.4,2026-12-24T20:46:37.264Z
 
 POST /v1/workgroups/{wg}/mac-booking,9.1,2026-12-24T21:03:38.803Z
 
-POST /v1/workgroups/{wg}/mac-booking/end,4.6,2026-12-24T19:10:49.635Z
+POST /v1/workgroups/{wg}/mac-booking/end,3.4,2026-12-25T07:46:31.538Z
 
 PUT /v1/workgroups/{wg}/mac-booking/holder,6.2,2026-12-24T19:16:06.431Z
 
