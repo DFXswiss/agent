@@ -969,7 +969,7 @@ def _ready(
     routed: bool = False,
 ) -> Ready:
     """Every check of `append_events` and the rows of the events, under no scope head."""
-    flags =list(notify) if notify is not None else [False] * len(events)
+    flags = list(notify) if notify is not None else [False] * len(events)
     if len(flags) != len(events):
         raise ValueError("notify must have one flag per event")
     origins: list[int | None] = list(origin_seqs) if origin_seqs is not None else [None] * len(events)

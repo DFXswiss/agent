@@ -760,6 +760,64 @@ def _book(
     return read()
 
 
+@dataclass
+class Handled:
+    """What rule 3 left of a push: its answer, the applied items, the refused ones and the receipts of both."""
+
+    outcome: Outcome
+    kept: list[tuple[Planned, ItemContext]] = field(default_factory=list)
+    rejected: list[tuple[Planned, str]] = field(default_factory=list)
+    receipts: list[tuple[UUID, int, str, bytes, str, str | None, datetime]] = field(default_factory=list)
+
+
+def _run_items(
+    push: PushContext,
+    planned: Sequence[Planned],
+    parsed: dict[int, object],
+    ran: Ran,
+    phase: EventPhase,
+    last: int,
+    *,
+    checked: bool,
+) -> Handled:
+    """Rule 3: every item up to the stop, in its order. With `checked` (rule 2a) the events are stored later, and their
+    handlers run then (`process`)."""
+    outcome = Outcome(acked_through=last, results=[])
+    handled = Handled(outcome)
+    for entry in planned:
+        seq = entry.origin_seq
+        if entry.resend:
+            outcome.results.append(Result(seq, "replayed"))
+            continue
+        if seq == phase.reseal:
+            outcome.results.append(Result(seq, "reseal"))
+            break
+        code = phase.rejected.get(seq)
+        refusal = None if code is None else Refusal(code)
+        if refusal is None:
+            early = ran.get(seq)
+            if early is None:
+                stored = phase.stored.get(seq)
+                item = ItemContext(push=push, origin_seq=seq, item_kind=entry.item.item_kind, stored=stored)
+                if not (checked and entry.item.item_kind == "event"):
+                    refusal = run_item(item, entry.item, parsed[seq])
+            else:
+                item, refusal = early  # ran before the event phase (rule 2)
+            if refusal is None:
+                _leave_rows(item)
+                handled.kept.append((entry, item))
+        code = None if refusal is None else refusal.code
+        if refusal is None:
+            outcome.results.append(Result(seq, "ok"))
+        else:
+            outcome.results.append(Result(seq, "rejected", refusal.code, refusal.state))
+            handled.rejected.append((entry, refusal.code))
+        status = "ok" if code is None else "rejected"
+        handled.receipts.append((push.device, seq, entry.item.item_kind, entry.digest, status, code, push.now))
+        outcome.acked_through = seq
+    return handled
+
+
 def process(
     connection: Connection,
     device: UUID,
@@ -803,55 +861,22 @@ def process(
     # ADR-631 section 1: the rooms of the session transitions, before the event phase takes the audit lock
     handlers_session.prepare(push, [entry.item for entry in new])
     checked: tuple[list[int], Ready] | None = None
+    ran: Ran = {}
+    phase = EventPhase()
     if heads_last and takes_heads_last(push, new, parsed):  # rule 2a
         push.heads_last = True
         checked = _check_first(push, new, parsed)
-        ran, phase = {}, EventPhase()
     else:
         # rule 2: the items that need none of its locks before the event phase, so the scope heads are held the shortest
         ran, phase = early_then_events(push, new, parsed, early_items(new, parsed))
-    kept: list[tuple[Planned, ItemContext]] = []
-    outcome = Outcome(acked_through=last, results=[])
-    receipts: list[tuple[UUID, int, str, bytes, str, str | None, datetime]] = []
-    rejected: list[tuple[Planned, str]] = []
-    for entry in planned:
-        seq = entry.origin_seq
-        if entry.resend:
-            outcome.results.append(Result(seq, "replayed"))
-            continue
-        if seq == phase.reseal:
-            outcome.results.append(Result(seq, "reseal"))
-            break
-        code = phase.rejected.get(seq)
-        refusal = None if code is None else Refusal(code)
-        if refusal is None:
-            early = ran.get(seq)
-            if early is None:
-                stored = phase.stored.get(seq)
-                item = ItemContext(push=push, origin_seq=seq, item_kind=entry.item.item_kind, stored=stored)
-                if checked is None or entry.item.item_kind != "event":  # else once it is stored, below
-                    refusal = run_item(item, entry.item, parsed[seq])
-            else:
-                item, refusal = early  # ran before the event phase (rule 2)
-            if refusal is None:
-                _leave_rows(item)
-                kept.append((entry, item))
-        code = None if refusal is None else refusal.code
-        if refusal is None:
-            outcome.results.append(Result(seq, "ok"))
-        else:
-            outcome.results.append(Result(seq, "rejected", refusal.code, refusal.state))
-            rejected.append((entry, refusal.code))
-        receipts.append(
-            (device, seq, entry.item.item_kind, entry.digest, "ok" if code is None else "rejected", code, now)
-        )
-        outcome.acked_through = seq
-    if receipts:
-        columns = [list(column) for column in zip(*receipts, strict=True)]
+    handled = _run_items(push, planned, parsed, ran, phase, last, checked=checked is not None)
+    outcome = handled.outcome
+    if handled.receipts:
+        columns = [list(column) for column in zip(*handled.receipts, strict=True)]
         seqs, ready = ([], None) if checked is None else checked
-        stored_last = _book(push, (*columns, outcome.acked_through, device), rejected, ready)
-        phase.stored.update(zip(seqs, stored_last, strict=True))
-    for entry, item in kept:
+        stored = _book(push, (*columns, outcome.acked_through, device), handled.rejected, ready)
+        phase.stored.update(zip(seqs, stored, strict=True))
+    for entry, item in handled.kept:
         if checked is not None and entry.item.item_kind == "event":
             item.stored = phase.stored[entry.origin_seq]
             run_item(item, entry.item, parsed[entry.origin_seq])  # runs no statement (`takes_heads_last`)

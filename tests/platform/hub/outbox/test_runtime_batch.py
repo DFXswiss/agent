@@ -202,7 +202,7 @@ class Under:
 def ran(monkeypatch: pytest.MonkeyPatch) -> Under:
     found = Under()
     lock_heads, done, original = store._lock_heads, timing.statement_done, process.process
-    send_events = process.send_events
+    send_events = store.send_events
 
     def begun(*args: Any, **kwargs: Any) -> Any:
         found.all, found.locked = [], None

@@ -63,7 +63,8 @@ def test_the_stream_lock_and_the_reads_of_the_runtime_items_wait_once(outbox: Ou
     # a push without a `runtime` item sends the lock alone, without a pipeline
     outbox.ok(outbox.output(5, session))
     assert sent[1] == process.POSITION
-    assert timing.PIPELINE_WAIT not in sent
+    assert sent.count(timing.PIPELINE_WAIT) == 1  # the end of the push, which stores its event
+    assert sent.index(timing.PIPELINE_WAIT) > sent.index(process.RECEIPTS)
 
 
 def _waiting(outbox: Outbox) -> bool:

@@ -140,7 +140,7 @@ def test_a_push_that_waits_for_the_scope_head_holds_no_lock_behind_it(outbox: Ou
             ("reservation_counter", "session_id", session),
         ):  # NOWAIT raises when another transaction holds a row
             rows = holder.execute(
-                f"SELECT 1 FROM hub.{table} WHERE {column} = %s FOR UPDATE NOWAIT",  # noqa: S608
+                f"SELECT 1 FROM hub.{table} WHERE {column} = %s FOR UPDATE NOWAIT",
                 (value,),
             )
             assert rows.fetchall(), table
@@ -247,7 +247,7 @@ def test_an_item_that_wrote_a_shared_row_runs_the_push_again_before_it_waits_for
 ) -> None:
     session = outbox.session()[1]
     sent: list[int] = []
-    send_events = process.send_events
+    send_events = store.send_events
 
     def counted(*args: Any, **kwargs: Any) -> Any:
         sent.append(1)

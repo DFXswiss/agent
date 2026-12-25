@@ -146,10 +146,10 @@ The savings are the measured times of what each step removes in the two slowest 
 
 | Step as built | 8 items, busy | 24 items, busy |
 |---|---|---|
-| 1. The six statements of the `session` frame leave the request: the notification worker runs them after the answer | up to 29.7 | up to 40.9 |
-| 2. Seven writes of the end of a push (receipts, counters, hours, days, tokens) go out in one pipeline | up to 34.0 | up to 10.1 |
-| 3. The lock of the stream position and the three reads after it go out in one pipeline and are waited for once | up to 9.3 | up to 45.2 |
-| 4. The sign-in's read has no `COMMIT` of its own | up to 10.2 | up to 0.1 |
+| Step 1: the six statements of the `session` frame leave the request: the notification worker runs them after the answer | up to 29.7 | up to 40.9 |
+| Step 2: seven writes of the end of a push (receipts, counters, hours, days, tokens) go out in one pipeline | up to 34.0 | up to 10.1 |
+| Step 3: the lock of the stream position and the three reads after it go out in one pipeline and are waited for once | up to 9.3 | up to 45.2 |
+| Step 4: the sign-in's read has no `COMMIT` of its own | up to 10.2 | up to 0.1 |
 | All four | up to 83.2 | up to 96.3 |
 | What these two pushes would then take, at least | 103.3 | 117.9 |
 

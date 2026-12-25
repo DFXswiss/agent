@@ -77,7 +77,7 @@ class Holds:
 def holds(monkeypatch: pytest.MonkeyPatch) -> Holds:
     found = Holds()
     lock_heads, done, parse = store._lock_heads, timing.statement_done, bodies.parse
-    send_events = process.send_events
+    send_events = store.send_events
 
     def measured_lock(*args: Any, **kwargs: Any) -> Any:
         found.locked()

@@ -170,15 +170,13 @@ def test_the_runtime_items_of_one_session_from_two_devices_never_deadlock(
     deadlocks."""
     _task, session = outbox.session()
     other = outbox.scene.other_device
-    _other_task, other_session = outbox.session(other)
     runtime = Runtime(outbox)
     deadlocks: list[str] = []
     phased: set[str] = set()
     ran: list[tuple[str, str, bool]] = []
-    written: list[tuple[str, bool]] = []
+    written = _written_behind_the_heads(monkeypatch, phased, outbox.device.id)
     holding, release = threading.Event(), threading.Event()
     original, store_events, run_item = process.process, process.store_events, process.run_item
-    send_events, write_together = process.send_events, process._write_together
 
     def counted(connection: Any, device: Any, *args: Any, **kwargs: Any) -> Any:
         try:
@@ -192,14 +190,6 @@ def test_the_runtime_items_of_one_session_from_two_devices_never_deadlock(
         ran.append((str(context.device), raw.item_kind, str(context.device) in phased))
         return run_item(context, raw, parsed)
 
-    def heads_sent(connection: Any, ready: Any, *, now: Any) -> Any:
-        phased.add(outbox.device.id)  # A takes its heads with the first statement of its last pipeline
-        return send_events(connection, ready, now=now)
-
-    def rows_written(push: Any) -> None:
-        written.append((str(push.device), str(push.device) in phased))
-        write_together(push)
-
     def heads_held(push: Any, new: Any, parsed: Any) -> Any:
         phase = store_events(push, new, parsed)
         phased.add(str(push.device))
@@ -211,12 +201,10 @@ def test_the_runtime_items_of_one_session_from_two_devices_never_deadlock(
     monkeypatch.setattr(routes, "process", counted)
     monkeypatch.setattr(process, "store_events", heads_held)
     monkeypatch.setattr(process, "run_item", in_order)
-    monkeypatch.setattr(process, "send_events", heads_sent)
-    monkeypatch.setattr(process, "_write_together", rows_written)
     outbox.hub.clock.advance(0.3)  # the pacer's refill for one push of each device
     mac = runtime(2, session, vm_id="mac-0000e201", vm_kind="mac", size="mac")
     items = {
-        "b": (other, [outbox.output(1, other_session, device=other), mac]),
+        "b": (other, [outbox.output(1, outbox.session(other)[1], device=other), mac]),
         "a": (outbox.device, [runtime(1, session), outbox.output(2, session)]),
     }
     answers: dict[str, Any] = {}
@@ -238,13 +226,31 @@ def test_the_runtime_items_of_one_session_from_two_devices_never_deadlock(
     # rows of both were written under the scope head: neither push holds a `cost_hour` row of the session while it
     # waits for the scope head, so no cycle can form
     runtime_items = [(device, after) for device, kind, after in ran if kind == "runtime"]
-    assert sorted(device for device, _after in runtime_items) == sorted([outbox.device.id, other.id])
-    assert (other.id, True) in runtime_items
+    assert sorted(runtime_items) == sorted([(outbox.device.id, False), (other.id, True)])
     assert sorted(written) == sorted([(outbox.device.id, True), (other.id, True)])
     for name in ("a", "b"):
         assert answers[name].status_code == 200, answers[name].text
         assert {result["status"] for result in answers[name].json()["results"]} == {"ok"}
     assert held(outbox, session) == 2 * RUNTIME_MS
+
+
+def _written_behind_the_heads(monkeypatch: pytest.MonkeyPatch, phased: set[str], last: str) -> list[tuple[str, bool]]:
+    """The devices whose pushes wrote their common rows, each with whether its scope head was taken before; the device
+    `last` takes its heads with the first statement of its last pipeline and is added to `phased` there."""
+    found: list[tuple[str, bool]] = []
+    send_events, write_together = store.send_events, process._write_together
+
+    def heads_sent(connection: Any, ready: Any, *, now: Any) -> Any:
+        phased.add(last)
+        return send_events(connection, ready, now=now)
+
+    def rows_written(push: Any) -> None:
+        found.append((str(push.device), str(push.device) in phased))
+        write_together(push)
+
+    monkeypatch.setattr(process, "send_events", heads_sent)
+    monkeypatch.setattr(process, "_write_together", rows_written)
+    return found
 
 
 def _until_a_lock_wait(outbox: Outbox) -> None:

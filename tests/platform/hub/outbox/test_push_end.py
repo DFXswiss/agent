@@ -87,7 +87,7 @@ def sent(monkeypatch: pytest.MonkeyPatch) -> Sent:
 
 def test_a_push_stores_the_rows_its_usage_items_stored_one_by_one(outbox: Outbox) -> None:
     first, second = (outbox.session()[1] for _ in range(2))
-    for begun in (0, 10):  # into empty tables, then into the rows of the first push
+    for begun in (0, 6):  # into empty tables, then into the rows of the first push
         outbox.hub.clock.advance(0.3)
         at = outbox.now(-3000)  # another slot, often another hour
         items = [
@@ -112,7 +112,7 @@ def test_a_push_stores_the_rows_its_usage_items_stored_one_by_one(outbox: Outbox
         assert stored == wanted
         assert all(rows for table, rows in stored.items() if table != "reservation_counter")
     counters = outbox.desk.rows("SELECT context_used_tokens, requests FROM hub.usage_counter ORDER BY 1")
-    assert counters == [(9, 1 + 5 + 11 + 15), (1000, 2 + 3 + 4 + 6 + 12 + 13 + 14 + 16)]
+    assert counters == [(9, 1 + 5 + 7 + 11), (1000, 2 + 3 + 4 + 6 + 8 + 9 + 10 + 12)]
 
 
 def test_the_end_of_a_push_waits_once_and_writes_each_row_once_in_one_order(outbox: Outbox, sent: Sent) -> None:
