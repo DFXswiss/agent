@@ -529,6 +529,15 @@ def _captured(
     return captured
 
 
+def _require_named(connection: Connection, user: UUID, wg_id: UUID, given: Given, root_key: bytes) -> None:
+    """The GitHub identity the request names must be one the person may choose here (`identities.require_choice`), and
+    an analysis needs its features on the organization's devices (`analysis.request.require_features`)."""
+    if given.github_identity is not None:
+        identities.require_choice(connection, given.github_identity, user, wg_id=wg_id, root_key=root_key)
+    if given.analysis is not None:
+        analysis_request.require_features(connection, cast(UUID, rights.wg_org(connection, wg_id)), root_key)
+
+
 def _canary_of(
     connection: Connection, principal: Principal | None, wg_id: UUID, given: Given, *, captured: bool, handling: str
 ) -> UUID | None:
@@ -666,14 +675,7 @@ def create_task(
             window=start,
             first_only=stored_handling == handling_settings.ORCHESTRATOR,
         )
-        if github_identity is not None:
-            identities.require_choice(
-                connection, github_identity, user, wg_id=wg_id, root_key=context.config.platform_root_key
-            )
-        if checked is not None:
-            analysis_request.require_features(
-                connection, cast(UUID, rights.wg_org(connection, wg_id)), context.config.platform_root_key
-            )
+        _require_named(connection, user, wg_id, given, context.config.platform_root_key)
         _lock_and_check_fields(connection, org_id, fields_given)
         release = _canary_of(connection, principal, wg_id, given, captured=captured, handling=stored_handling)
         stored = append_events(
