@@ -394,10 +394,11 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Screen: one subscription: its people, their tokens and their sessions (§4.0, ADR-796)
   - Right: user
 - Route: `/subscriptions/manage`
-  - Screen: manage the Claude subscriptions: add, and the ones that need attention first with their actions – log in, name, use, log out, remove (§8.2)
+  - Screen: manage the Claude subscriptions: add, and the ones that need attention first with their actions – log in, name, use, log out, move to an organization, remove (§8.2)
+    For an active admin of an organization also its subscriptions of both agent programs, with the same actions (§8.2, ADR-1882)
   - Right: user
 - Route: `/subscriptions/manage/all`
-  - Screen: its full list: every subscription with search, order and filters (§8.2, ADR-796)
+  - Screen: its full list: every subscription with search, order and filters (§8.2, ADR-796); with `?org=<id>` the full list of that organization's subscriptions, for its active admins
   - Right: user
 - Route: `/subscriptions/access`
   - Screen: model access, credentials, model access of the organization, and for an active admin the KAS login of each of its organizations (switches `org_kas` and `org_subscriptions`, §8.2)
@@ -951,7 +952,9 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   With an older hub, which sends no `owner_requests`, both are the rows whose status asks their owner (`asksOwner`).
   ADR-1892 (switch `org_subscriptions`): an active admin of an organization also finds, on `/subscriptions` (the first ten, then "Show all {n}") and on `/subscriptions/all?waiting=1` (all of them), one section per organization "Waiting for your login or check as an admin of the organization" (`ui/subscriptions/OrgSubscriptions.tsx`).
   It holds exactly the organization's subscriptions the hub names in `owner_requests` of `GET /v1/orgs/{org}/subscriptions`, the cases the tile "Needs a decision" adds for the admin, each with its name and address opened with the organization's key, what it needs and since when.
-  Each has "Log in now" and "Own mailbox": the login goes to a device the hub names for the organization's key and its verified log confirms (`orgLoginDevices`), names the organization (`owner`, `org_id`), and its check for humans is shown and clicked here with the admin's own identity like an own one; the own mailbox is set, removed and checked under the organization's key.
+  Each has "Log in now", one of the first agent program also "Own mailbox": the login goes to a device the hub names for the organization's key and its verified log confirms (`orgLoginDevices`), names the organization (`owner`, `org_id`), and its check for humans is shown and clicked here with the admin's own identity like an own one.
+  The own mailbox is set, removed and checked under the organization's key.
+  A subscription of the second agent program is logged in with its link and code, as on "Manage subscriptions" (`OrgProgramLogin`).
   A key whose rotation is due says so in words, with the command that rotates it only behind a copy control (C9); the logins go on meanwhile.
   A plain member, another organization and a hub with the switch off show nothing of it.
   The number "action needed: {n}" in the line of every category and provider of `/subscriptions/all` counts by the same rule (`ownerAsks`): the rows of that line whose key the hub names in `owner_requests`, with an older hub the rows whose status asks, never a status the browser derives for itself while the hub names the set.
@@ -4441,7 +4444,7 @@ German and English.
 ### 8.2 Model access
 
 The sections of this part are the page "Model access" (`/subscriptions/access`) of the category "AI subscriptions",
-the section "Claude subscriptions" is its page "Manage subscriptions" (`/subscriptions/manage`)
+the section "Claude and ChatGPT subscriptions" is its page "Manage subscriptions" (`/subscriptions/manage`)
 ([ADR-642](../adr/642-every-view-in-one-place.md); before, all were sections of `/settings`, whose former anchors lead
 there).
 
@@ -4450,7 +4453,7 @@ The landing page
 `/subscriptions/manage` opens with "Add a subscription" and "Add several subscriptions", then six figures –
 the subscriptions of the list and, per state, the ones that carry exactly it (login needed, not logged in, not
 verifiable, not checked yet, logged in, in the words of the rows; rule E-58: numbers of rows, no rule of the page's
-own) – and at most ten subscriptions, the ones that need attention first
+own) – and at most ten subscriptions (seven beside the section of an organization, below), the ones that need attention first
 (a login the provider asks for, one never logged in, then the ones not verifiable or not checked yet, then the
 logged-in ones with the most room first); "Show all {n}" leads to the full list `/subscriptions/manage/all` (`FullListPage`, list
 `subscriptions.manage`) with a search (name, address, note, mailbox), the orders "needs attention first", name and
@@ -4645,9 +4648,9 @@ The card's explanation is a closed disclosure (ADR-796 C6), "What is the KAS log
 - The password lives only in the card's state (never a store, the address, a log or an error).
   The reveal is the shared hook `useReveal` (`ui/hooks/useReveal.ts`) with a time limit and the page's visibility; the vault's "Show a value" (§8.5) uses it without them.
 
-**Claude subscriptions (KOR-69, [ADR-090](../adr/090-every-subscription-logged-in-centrally.md)).**
+**Claude and ChatGPT subscriptions (KOR-69, [ADR-090](../adr/090-every-subscription-logged-in-centrally.md)).**
 Settings section
-"Claude subscriptions" (`settings/subscription-logins`, components `ui/subscriptions/`): every own subscription
+"Claude and ChatGPT subscriptions" (`settings/subscription-logins`, components `ui/subscriptions/`): every own subscription
 (`core/credentials/subscriptions.ts`: list, each record verified and opened in the browser; never the token) as a card
 with status, address and note; "Add a subscription" (name, note, optionally "sign in through my mailbox" with an
 address) and "Log in now"/"Log in again" start `claude.login` with the subscription's ID on the device the hub prefers
@@ -4668,6 +4671,32 @@ subscriptions" (KOR-68) leads here (ADR-642), and its "Log in now" of a further 
 not readable opens the same login dialog.
 A login is started once per attempt; closing the dialog while it starts
 sends nothing more.
+
+**The subscriptions of an organization ([ADR-1892](../adr/1892-subscriptions-owned-by-an-organization.md), [ADR-1882](../adr/1882-review-2-prefers-the-accepted-second-program-model.md) as amended on 2026-12-25).**
+Below the own subscriptions, "Manage subscriptions" shows an active admin the section "Subscriptions of the organization" while the hub has `org_subscriptions` on (`ui/subscriptions/OrgManager.tsx`, core `core/subscriptions/orgmanage.ts`).
+
+- One list holds the organization's subscriptions of both agent programs, the primary one of the second program among them.
+  It is read with one request (`GET /v1/orgs/{org}/subscriptions?records=sealed`), and every record is verified and opened in the browser with the organization's key; a token is never shown.
+  "Show all {n}" leads to `/subscriptions/manage/all?org=<id>` (list `subscriptions.manage.org`) with search, order and the filters program and state.
+  With several organizations the admin chooses one first, in a line that opens on request, and only that one is read.
+- The landing page stays a calm page with both lists (ADR-796 C2): beside this section they show at most seven rows together, the own ones first, each the ones that need attention first.
+  Where the own list leaves no row, "Add a subscription" and "Show all {n}" of the organization stay.
+- A row is the row of an own subscription (`SubscriptionCard`) with its program in words.
+  A subscription without a name is titled by its address; a second login of one account says whose quota it shares ("Same account as {title}").
+- "Add a subscription" asks for the program, a name (optional for the second program) and a note, and logs it in on an online device that holds the organization's key.
+  The first subscription of the second program without a name and note is the primary one and takes a plain `program.login`; every other one is logged in by its new record ID.
+  After a login of the second program the page checks whether the organization already has that account.
+  If so it takes the login back and names the other subscription and the place to end the login; a check that failed is said, with "Try again" and never as a success (ADR-1882).
+  Subscriptions that do not open in this browser could not be compared: the page names each with its short ID and reason after the login, and after a move of the own login to the organization, until the admin closes the message.
+- The actions are the same for both programs: "Log in now" or "Log in again", "Name and note", "Log out" (with the place to end the login at the provider), "Move back to me" and "Remove".
+  "Mailbox" is there for the first program only, which logs in through a mailbox; "Use" for none, because an organization's subscription serves its sessions by its ownership.
+  A record that does not verify offers only "Remove".
+- "Move to an organization" is an action of every own further subscription of the first program and of the own login of the second one (page "Model access").
+  It asks for the organization, says what changes, and moves the record without a new login (`core/subscriptions/transfer.ts`, `POST /v1/orgs/{org}/subscription-transfers`).
+  "Move back to me" is the way back, for the person whose move brought the subscription to the organization.
+  A move that ended half-way goes on with the same job when the button is pressed again.
+- A refusal says what to do in words of its own (`core/subscriptions/refusals.ts`, catalog `subscription-login.refusal.*`): the same account is there already, the login is renewed in the next minutes, the program's limit is reached, further subscriptions are not switched on here,
+  the devices cannot store one by its ID yet, another move or a login is running, or another person moved it.
 
 **Mailboxes (KOR-74, [ADR-099](../adr/099-mailboxes-read-by-the-platform.md)).**
 Settings section "Mailboxes"
@@ -5890,11 +5919,14 @@ Its part is `web/src/ui/screens/topic-settings/BoardsSection.tsx` and its reads 
   When the settings of "Name and mode" are stored and the name fails, the dialog says that the settings are saved and the name is not and keeps the typed name: it holds the board as the hub answered it, so saving again writes only the name, and a later change of the settings is sent at the version the hub answered.
   Closed then, the dialog reads the section again; a name refused there as not readable in this browser is said with the settings saved as well.
   A save that sends nothing while an earlier change of the dialog got no answer says that the earlier save may have arrived, with "Reload", never that the board is saved.
+  "Name and mode" closed with "Cancel" after a `PUT` whose answer was lost reads the section again as well, so the list never shows a board the hub may no longer hold.
   A name, column names and quick filters are written over the newest profile read at the save: a name or quick filters the newest profile already holds are not sealed again, so a write whose answer was lost is sealed once.
   Only the column names and quick filters changed in the dialog replace the newest ones, so another writer's since the dialog opened stay; quick filters of both that would pass ten are refused as a board changed meanwhile.
   A save of the columns that changed no column name neither reads nor seals the profile.
   "Name and mode" and the quick filters close without a notice when there is nothing to write; the columns' dialog sends its `PUT` with every save and says the columns saved.
   The column names and quick filters a dialog offers follow the profile as it opened, the same its save writes over.
+  The name of "Name and mode" counts as changed only against the name the dialog opened with, so a name another writer gave the board since stays when the field was kept.
+  Its notice names the board as the hub holds it: the typed name only when the dialog sealed it or found it sealed, else the newest name read at the notice, never a typed name the save did not seal.
   A name is counted in characters (code points), as the contract of `board.profile` counts them.
   While a save of "Name and mode" runs, its name, mode, swimlanes and unit take no change.
 - **The reads.**
@@ -5954,12 +5986,14 @@ a condition `web/src/core/work/rule-text.ts`.
   100 values each, a topic by its name, can pass 10,000 characters).
   Who saved the rule last, with the version and the time: the rule acts with that person's rights.
   The runs on the tasks of one workgroup the reader reads (a choice when there are several, kept in the address as
-  `workgroup`): the first ten, newest first, each with its task (its key and title where the store holds them, else
-  "Task", as the link to the task), its outcome in words, its step in a chain of rules and its time, and the way to the
-  full list, read page by page: the shared overview's "Show all {n}" (§12.3c) with the hub's total of the rule's runs in
-  that workgroup (`total`, #2407) when it is more than ten, "Show all, more than 10,000" when the hub counted past its
-  bound, and from a hub of before that total "Show all runs on the tasks of this workgroup" without a number when there
-  are more than ten; the page counts no total of its own, and a total out of the contract's range is a failed read.
+  `workgroup`): the first five, newest first, as many as the task page shows (`RUNS_SHOWN`; with ten, two lines each,
+  the page of a rule with a long description was 1,704 px of the desktop's 1,385, C2), each with its task (its key and
+  title where the store holds them, else "Task", as the link to the task), its outcome in words, its step in a chain of
+  rules and its time, and the way to the full list, read page by page: the shared overview's "Show all {n}" (§12.3c)
+  with the hub's total of the rule's runs in that workgroup (`total`, #2407) when it is more than five, "Show all, more
+  than 10,000" when the hub counted past its bound, and from a hub of before that total "Show all runs on the tasks of
+  this workgroup" without a number when there are more than five; the page counts no total of its own, and a total out
+  of the contract's range is a failed read.
 - **What an admin does.**
   "New rule" reads the catalog's ready rules and opens the one dialog (`Sheet`): a choice of the ready rules, each with
   its name and a sentence of what it does, the rule's name (the ready rule's name until the person types one), an
@@ -6051,7 +6085,7 @@ The board is the hub's (`core/work/board.ts`): the client counts nothing of its 
   It reads `GET /v1/orgs/{org}/topics/{topic}/boards` and the view of the chosen board, `GET /v1/orgs/{org}/boards/{board}/view`, at every visit with the reader's zone in `tz` (read again for the UTC day once the hub refused the zone).
   With several boards a choice names them (`?board=`, else the hub's first); the name of a board and of its columns is its sealed `board.profile`, else "Board" for the computed default board, "Unnamed board" for another one, and a column without a name is named by its statuses (invariant 16).
   The summary shows the hub's figures: the tasks, by category, and the estimate in the board's unit (story points or remaining time; a board that counts tasks shows no second figure).
-  A Scrum board says whether it has an active sprint; the sprint itself is the backlog's (WM-21).
+  A Scrum board says whether it has an active sprint; its sprint choice, its sprint health and the link to the backlog are those of §12.1j (WM-21).
 - **The columns.**
   Each column shows its name, the hub's count for the reader, its WIP limit ("Limit {n}") and, when the hub marks it, "Over its limit of {n}"; the hub's count of all tasks of the column is never shown, so no reader learns of tasks they cannot read.
   A column shows its first ten cards by rank, each with its key and title as the link to the task and the ticket parts of §5.1a; with more, "Show all {n}" leads to the column's full list.
@@ -6135,6 +6169,49 @@ The parts are `web/src/ui/screens/task/work/AutomationField.tsx` and `RuleRunsSc
 - **The switch** (invariants 10 and 11).
   Off, and on a hub from before it, the section is not shown, the address of the full list is the not-found page and nothing of them is read.
   Only the people of the task's workgroup read the section: a support person and a reader outside the organization get no section and no read (invariant 16).
+
+### 12.1j The backlog and the sprints of a topic (WM-21; [ADR-906](../adr/906-work-management.md) §§4, 10)
+
+Everything of this section exists only while the hub has the feature `work_management` on (`src/agent_hub/features.json`); off, and on a hub from before it, its routes are the not-found page, the view is not in the topic's navigation, the task page shows no sprint and "Create" asks for none, and nothing of it is read.
+The backlog and the sprints are the hub's (`core/work/sprints.ts`, [03-api.md](03-api.md) §4.6.14): the client counts nothing of its own, and every figure the page shows is an answer of the hub.
+
+- **The backlog.**
+  `/o/:org/topics/:topic/backlog` is the view `backlog` of a topic's shell (§12.1a), after the board.
+  It reads the topic's boards as the board does (§12.1h, `?board=`, the same choice) and `GET /v1/orgs/{org}/boards/{board}/backlog` at every visit, and again after each write.
+  A stored Scrum board shows the sprints that take tasks - the active one first, then the planned ones by number -, each with its name (its sealed `sprint.profile`, else "Sprint {n}"), its state, its days, the hub's count and estimate in the board's unit and its goal, and its first three tasks by rank; then the backlog proper with its first ten.
+  The first sprint stands open (the active one, else the first planned one); of the further sprints the page shows one at a time, chosen in "Further sprints ({n})" (the first of them by default), closed until opened or until a task is moved into it (C6).
+  A task is one line where the page is wide enough (on a phone its ticket parts and controls share a second line), and a sprint's name, state, days, figures, goal, acts and "Show all" share its heading line, so the fullest backlog - twenty open sprints, a full sprint, ten tasks of the backlog proper - stays within C2.
+  Every other board (Kanban, or the computed default board) shows the hub's tasks not yet begun and says that sprints belong to a Scrum board.
+  With more tasks, "Show all {n}" leads to the full list of the part.
+- **Planning** (a person of the organization, admin or member, as the hub's `org:member` of the sprint routes checks it; D-906-2).
+  "Create sprint" asks for a name (at most 60 characters) and a goal (at most 1000, only with a name), both optional: the hub numbers the sprint with `PUT /v1/orgs/{org}/sprints/{sprint}` (an ID of the client), and the name and goal are sealed as `sprint.profile` in the organization's events; with 20 open sprints, the hub's bound, it stays off and says why.
+  "Start sprint" asks for its first and last day (today and 13 days later by default, at most 366 days) while the board has no active sprint, else it stays off and says why (`POST …/sprints/{sprint}/start`); the days are UTC days, as the hub keeps them, so "today" is the UTC day, and the dialog says so.
+  "Complete sprint" asks where its open tasks go - a planned sprint or the backlog - and says how many the hub moved (`POST …/complete`).
+  "Archive" of a planned sprint moves its tasks to the backlog (`POST …/archive`); nothing is deleted (E-66).
+  An archive the hub answers unchanged (repeated after a lost answer, or another person archived first) says that the sprint is archived and its tasks are in the backlog, without a count; every failure that is no refusal of the hub (no `4xx`, a lost answer included) counts as one that may have arrived.
+  Each act opens a dialog that names the refusal of the hub in words: a full sprint, an active sprint already, a sprint in another state, a start of a sprint or a board archived meanwhile (`409 conflict` `archived`).
+  A dialog that saw a refusal or a lost answer has the backlog read again when it closes, also by "Cancel".
+- **Moving a task** (a writer of the task's workgroup).
+  The shared drag and drop of §12.3a with the sprints and the backlog proper as its places: the handle, by pointer, touch and keyboard, or "Move to …" plans a task into a sprint or the backlog with one `PUT /v1/tasks/{task}/fields` (`sprint_id`), the arrows "Move up" and "Move down" move it in its part (`POST /v1/tasks/rank`).
+  "Move down" of the last task shown of a part with more stays off and says why, as on the board.
+  The task waits at its drop place with the pending mark until the hub answered; then the backlog is read again, or the task stands at its old place with the refusal in words: a sprint of 50 tasks (`quota_exceeded`), a sub-task with a parent, which follows its parent, or a sprint that no longer takes tasks.
+  The hub answers the last two alike with `400` at `/sprint_id`, and the task tells them apart; a sprint completed or archived meanwhile is gone from the backlog read again, and its refusal still names it by the name the page showed.
+- **The full list of a part** `/o/:org/topics/:topic/backlog/sprints/:sprint` (list id `topic.backlog.sprint`) and `/o/:org/topics/:topic/backlog/tasks` (list id `topic.backlog.tasks`), the sub-page shell.
+  It shows every task of the sprint or of the backlog proper in the hub's order, read in pages of 50 (`GET …/boards/{board}/backlog/tasks`, "Load more", a task an earlier page holds already kept once), with a search over key and title.
+  The list names the sprint by its sealed name, else by its number, which comes from `GET /v1/orgs/{org}/sprints/{sprint}`; it shows no state of the sprint.
+- **The board's sprint** (§12.1h).
+  A stored Scrum board offers its sprint choice - the active sprint (the default, named once as "Active sprint") or a planned one, kept in `?sprint=` and sent with every read of the board, its column lists and its lanes.
+  It links its backlog, and shows the hub's sprint health of the sprint shown: its name and state, the days left, its goal and the tasks and estimate to do, in progress and completed.
+  A sprint the choice does not know is named "The sprint of the address"; a failed read of the sprints says so beside the choice and leaves the board as it is.
+- **The sprint and the points of a task.**
+  The task page shows, after its dates, the task's sprint (its name, read with `GET /v1/orgs/{org}/sprints/{sprint}`, or the backlog) and its story points (or none); a writer of the task's workgroup changes both in one form with one `PUT /v1/tasks/{task}/fields` (`sprint_id`, `points`).
+  The sprints offered are the active and planned ones of every stored Scrum board of the task's topic; an epic has points only, since it is in no sprint (D-906-4).
+  Where it offers none it says why: the task has no topic, its topic has no Scrum board, or its Scrum boards have no planned or active sprint; a refused sprint is said as the backlog says it (a sub-task with a parent, or a sprint that no longer takes tasks).
+  "Create" asks for the points of every task, and for the sprint of a task of the standard level where the topic has such a sprint (an epic takes none, a sub-task its parent's), sends them with the task's fields, and blocks while the points are no whole number from 0 to 999.
+  Another topic clears the sprint chosen: the form never sends a sprint of another topic, which the hub refuses with the whole write of the fields.
+- **The hub's routes and the 100 ms rule** ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md)).
+  The backlog, its parts, the sprints of a board, one sprint and the acts on a sprint are the violation V31; the board view stays V21, its column lists and lanes with `?sprint=` V32, and the fields route V39.
+  `POST /v1/tasks/rank`, `GET /v1/orgs/{org}/topics/{topic}/boards` and the read of the sealed names (`GET /v1/scopes/{scope}/events` with `kinds=sprint.profile`) are not measured.
 
 ### 12.2 Performance budget
 
@@ -6750,6 +6827,7 @@ checks C2, C3, C7, C8, C9 and C12 on what is visible; for C7 it fails on visible
 one of the codes above.
 C2 is not checked for the landing pages of `C2_ACCEPTED` in `web/e2e/volume/calm.ts`, each
 with the decision that accepts it.
+For C9 the sentences of `C9_ACCEPTED` there may show one full ID (ADR-796 §4, ADR-1892 §6c).
 `web/e2e/volume/calm-allow.ts` lists the routes that do not pass yet, each with the work
 package that converts it ([calm-pages-work-packages.md](../calm-pages-work-packages.md)).
 The list only shrinks: a

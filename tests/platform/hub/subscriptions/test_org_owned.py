@@ -700,7 +700,9 @@ def test_the_health_check_counts_the_organizations_own_waiting_subscription(
 
     states = health_subscriptions.StateStore()
     monkeypatch.setattr(health_subscriptions, "STATES", states)
-    config = SimpleNamespace(health_subscription_org=studio.org, platform_root_key=root_public())
+    config = SimpleNamespace(
+        health_subscription_org=studio.org, platform_root_key=root_public(), features=studio.hub.config.features
+    )
     context = SimpleNamespace(config=config, pool=studio.hub.pool, clock=studio.hub.clock)
     assert health_jobs.refresh_subscription_state(context) is True
     body = states.served(studio.org, studio.hub.clock()).state.body()

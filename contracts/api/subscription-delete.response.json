@@ -2,9 +2,17 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/subscription-delete.response.json",
   "title": "DELETE /v1/subscriptions/{id} response",
-  "description": "Empty body.",
+  "description": "The kind of the removed record: which program's provider still holds the login. An older hub sends an empty body: treated as unknown.",
   "type": "object",
-  "properties": {},
+  "properties": {
+    "kind": {
+      "type": "string",
+      "enum": [
+        "claude_subscription",
+        "openai_subscription"
+      ]
+    }
+  },
   "required": [],
   "additionalProperties": false
 }

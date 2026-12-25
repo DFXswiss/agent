@@ -25,11 +25,17 @@ test(
     expect(await colors('landing.page')).toEqual(['rgb(10, 48, 85)', 'rgb(246, 248, 252)']);
     expect(await colors('landing.pricing')).toEqual(['rgb(255, 255, 255)', 'rgb(11, 20, 38)']);
     expect(await axeViolations(page)).toEqual([]);
-    // the page is drawn pixel for pixel as for a device that asks for a light page
-    const dark = await page.screenshot();
-    await page.emulateMedia({ colorScheme: 'light' });
-    expect(await look(page)).toEqual(base);
-    expect((await page.screenshot()).equals(dark)).toBe(true);
+    // the page is drawn pixel for pixel as for a device that asks for a light page. Both pictures follow a change of the
+    // scheme, which paints the whole page anew: one painted piece by piece while the page loaded differs from that by one
+    // step of brightness at the round edge of a button
+    const pictureIn = async (colorScheme: 'dark' | 'light') => {
+      await page.emulateMedia({ colorScheme });
+      expect(await look(page)).toEqual(base);
+      return page.screenshot();
+    };
+    await pictureIn('light');
+    const dark = await pictureIn('dark');
+    expect((await pictureIn('light')).equals(dark)).toBe(true);
     await page.emulateMedia({ colorScheme: 'dark' });
     // inside the app to the sign-in page, which follows the device, and back to the landing page
     await navigateInApp(page, '/login');
