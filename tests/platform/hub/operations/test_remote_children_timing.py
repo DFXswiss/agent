@@ -12,12 +12,12 @@ the hub (`Timer` around the app's whole ASGI stack, ADR-1191 section 2). The ans
 ran before (`FORMER`): the same children, in the same order, with the same parents and states.
 
 The device's session list of the device state (`agent_hub.sessions.device_state.provide`, V1 of
-`docs/platform/hub-call-inventory.md`) is held the same way: its two reads (`LIVE_SQL`, `SESSIONS_SQL`) on every call in
-the prepared and in the generic plan, no parallel workers and no compilation (JIT) in their executed plans, the live
-sessions read by `session_device_open`, and its rows equal to the one statement it ran before, which took 90 to 150 ms
-here for one row (a parallel plan and its JIT, from an estimate of the device's history). The former statements and the
-counts of the volume are the test's own (`_reference`): only their rows count, so they run without parallel workers
-and JIT; every statement of the hub runs as the served hub runs it.
+`docs/platform/hub-call-inventory.md`) is held the same way: its two reads (`agent_hub.device.state.LIVE_SQL`,
+`SESSIONS_SQL`) on every call in the prepared and in the generic plan, no parallel workers and no compilation (JIT) in
+their executed plans, the live sessions read by `session_device_open`, and its rows equal to the one statement it ran
+before, which took 90 to 150 ms here for one row (a parallel plan and its JIT, from an estimate of the device's
+history). The former statements and the counts of the volume are the test's own (`_reference`): only their rows count,
+so they run without parallel workers and JIT; every statement of the hub runs as the served hub runs it.
 
 `CLIENTS` clients of the device ask for its state at the same time from the hub's first request on, on the pools of the
 served hub (`hub_pool`): every single request within 100 ms, the cold first ones included. Nothing here hides a call.
@@ -43,6 +43,7 @@ from psycopg_pool import ConnectionPool
 
 from agent_core.record.connection import parse_connection_string
 from agent_hub.db.pool import open_served_pool
+from agent_hub.device.state import LIVE_SQL
 from agent_hub.operations import remote
 from agent_hub.sessions import device_state
 from tests.platform.hub import statement_budget
@@ -238,7 +239,7 @@ def _session_list(ops: Ops, device: UUID, figures: dict[str, list[float]]) -> No
             rows: list[list[Any]] = []
 
             def read_live(into: list[list[Any]] = live) -> None:
-                into.append([row[0] for row in connection.execute(device_state.LIVE_SQL, (device,)).fetchall()])
+                into.append([row[0] for row in connection.execute(LIVE_SQL, (device,)).fetchall()])
 
             def read_rows(into: list[list[Any]] = rows, ids: list[list[Any]] = live) -> None:
                 into.append(connection.execute(device_state.SESSIONS_SQL, (outcome, ids[-1], device)).fetchall())
@@ -248,7 +249,7 @@ def _session_list(ops: Ops, device: UUID, figures: dict[str, list[float]]) -> No
             assert all(found == expected for found in rows), (rows[0], expected)
         connection.execute("RESET plan_cache_mode")
         for sql, params in (
-            (device_state.LIVE_SQL, (device,)),
+            (LIVE_SQL, (device,)),
             (device_state.SESSIONS_SQL, (outcome, live[-1], device)),
         ):
             top = _analyzed(connection, sql, params)
@@ -257,7 +258,7 @@ def _session_list(ops: Ops, device: UUID, figures: dict[str, list[float]]) -> No
             assert "JIT" not in top, top["JIT"]
             scans = [node for node in nodes if node.get("Relation Name") == "session" and "Seq" in node["Node Type"]]
             assert scans == [], nodes  # no table scan of `hub.session`, parallel or not
-        live_plan = _nodes(_analyzed(connection, device_state.LIVE_SQL, (device,))["Plan"])
+        live_plan = _nodes(_analyzed(connection, LIVE_SQL, (device,))["Plan"])
         # by a partial index of the sessions that have not ended: bounded by live sessions, never the device's history
         assert any(node.get("Index Name") in LIVE_INDEXES for node in live_plan), live_plan
 

@@ -67,16 +67,35 @@ def intersect(profiles: Iterable[Profile]) -> Profile | None:
 
 def definitions(connection: Connection, org_id: UUID | str, wg_id: UUID | str) -> dict[str, Definition]:
     """Every profile name usable in the workgroup with what it resolves to (module docstring)."""
-    found: dict[str, Definition] = {name: Definition(SCOPE_BUILTIN, profile, None) for name, profile in BUILTIN.items()}
-    rows = connection.execute(
-        "SELECT scope, name, operations, reads, updated_at FROM hub.agent_profile"
-        " WHERE (scope = 'org' AND scope_id = %s) OR (scope = 'wg' AND scope_id = %s)"
-        " ORDER BY scope = 'wg', name",
-        (org_id, wg_id),
-    ).fetchall()
-    for scope, name, operations, reads, updated_at in rows:
-        found[name] = Definition(scope, Profile(name, frozenset(operations), reads), updated_at)
-    return found
+    pair = (str(UUID(str(org_id))), str(UUID(str(wg_id))))  # in any form PostgreSQL reads, as canonical text
+    return definitions_many(connection, [pair])[pair[1]]
+
+
+def definitions_many(connection: Connection, workgroups: Sequence[tuple[str, str]]) -> dict[str, dict[str, Definition]]:
+    """`definitions` of many workgroups, `(organization, workgroup)` each, by workgroup, in one statement (ADR-1191:
+    `GET /v1/device/state` read them once per workgroup the device is assigned to)."""
+    if not workgroups:
+        return {}
+    stored: dict[tuple[str, str], list[tuple[str, Definition]]] = {}
+    for scope, scope_id, name, operations, reads, updated_at in connection.execute(
+        _DEFINITIONS, (uuid_array({org for org, _wg in workgroups}), uuid_array({wg for _org, wg in workgroups}))
+    ).fetchall():
+        found = Definition(scope, Profile(name, frozenset(operations), reads), updated_at)
+        stored.setdefault((scope, str(scope_id)), []).append((name, found))
+    builtin = {name: Definition(SCOPE_BUILTIN, profile, None) for name, profile in BUILTIN.items()}
+    # a workgroup's profile goes before its organization's, that one before the built-in one
+    return {
+        wg: {**builtin, **dict(stored.get((SCOPE_ORG, org), [])), **dict(stored.get((SCOPE_WG, wg), []))}
+        for org, wg in workgroups
+    }
+
+
+_DEFINITIONS = (
+    "SELECT scope, scope_id, name, operations, reads, updated_at FROM hub.agent_profile"
+    " WHERE (scope = 'org' AND scope_id = ANY(%s::uuid[])) OR (scope = 'wg' AND scope_id = ANY(%s::uuid[]))"
+    " ORDER BY name"
+)
+"""The stored profiles of some organizations and workgroups (`definitions_many`)."""
 
 
 def resolve(connection: Connection, org_id: UUID | str, wg_id: UUID | str, name: str) -> Profile | None:
