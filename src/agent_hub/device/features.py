@@ -216,12 +216,6 @@ MAC_REFUSAL = "mac.refusal"
 names which of its two refusals `workvm_unavailable` of a `mac.request` it is (`pending` or `elsewhere`,
 `agent_hub.macbooking.registration.refused_field`) only to such a device, whose parser takes the field; an older
 runner's parser refuses it, so it reads the neutral reason of the code as before."""
-MAC_BOOKING_RUNTIME = "mac.booking_runtime"
-"""The runner names the booking (`booking_id`) in every `runtime` item of a Mac it holds for a workgroup's booking,
-towards a hub of `billing.api >= 4` (contracts/changes/MAC-BOOKING-RUNTIME.md): the hub then starts a member's booking
-and covers an item by a booking's minimum period only for the item of that booking's Mac, never for another Mac of the
-workgroup on the device (`agent_hub.billing.mac.booking_of`). An older runner names none, and its items are matched by
-workgroup and device as before."""
 VM_CPUS = "vm.cpus"
 """The runner reads `child_vm_cpus` of the registration answer of `subagent.request` (ADR-1085): the hub answers the
 field only to such a device, whose parser takes it."""
@@ -368,16 +362,14 @@ Since `model.program_records` (ADR-1882) `agent_runner.sync.ws.FEATURES` holds 3
 `telegram` too, again only of a fully configured central executor: until that hub is updated it names no size of a
 child's VM there, and one of 48 refuses a Telegram request to it (`409 peer_outdated`).
 
-60 since `mac.refusal` and `mac.booking_runtime` (ADR-1106, contracts/changes/MAC-BOOKING-REFUSED.md and
-MAC-BOOKING-RUNTIME.md): `agent_runner.sync.ws.FEATURES` holds 41, so the largest valid announcement is 57 tokens (869
-bytes of header value), one above 56; 60 leaves room for three, at most 1,979 bytes of header value, and
-`devices[].features` of `GET /v1/me/devices` takes as many (`maxItems` 60). Both tokens sort in the middle, so a hub of
-56 cuts only the last sorted token of a fully configured central executor, `wait.self_pull`: it then sends that executor
-the `events` hints it does not consume, which the runner ignores, as it does from a hub without the token. A hub of 52
-cuts the last five sorted tokens and a hub of 48 the last nine, `subscriptions.parallel` and `task.model` beside the
-seven of before (`tests/platform/hub/device/test_features.py` names them). Two tokens, not one: each names the runner's
-reading of one field of its own, as every token of this list does, and one token for both would leave no room under 56
-either."""
+60 since `mac.refusal` (ADR-1106, contracts/changes/MAC-BOOKING-REFUSED.md): `agent_runner.sync.ws.FEATURES` holds 40,
+so the largest valid announcement is 56 tokens (849 bytes of header value), the whole bound with no room left, as 48
+tokens once were under 48; 60 leaves room for four, at most 1,979 bytes of header value, and `devices[].features` of
+`GET /v1/me/devices` takes as many (`maxItems` 60). A hub of 56 keeps all 56 whole; a hub of 52 cuts the last four
+sorted tokens of a fully configured central executor and a hub of 48 the last eight, `task.model` beside the seven of
+before (`tests/platform/hub/device/test_features.py` names them). The booking a Mac's runtime item names needs no token:
+the item says itself that the runner metered it towards `billing.api >= 4` (`names_booking`,
+contracts/changes/MAC-BOOKING-RUNTIME.md)."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 

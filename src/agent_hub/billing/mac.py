@@ -19,11 +19,12 @@ organization - for the runtime handler (`agent_hub.billing.outbox.book_runtime`)
 booking is priced here and every other VM there. The part inside is still recorded for the USD equivalent
 (`agent_hub.consumption.outbox`), so the consumption shows the time the Mac was held.
 
-Which booking an item belongs to (`booking_of`): a runner of `mac.booking_runtime` names it in every item of a booked
-Mac (`booking_id`, `billing.api >= 4`), so only the item of that booking's Mac is covered, never another Mac of the
-workgroup on the device (a Mac of a task or a session, ADR-325), which is charged as every Mac. An older runner names
-none: its items are matched by workgroup and device as before, so its bookings are neither charged twice nor left
-uncharged.
+Which booking an item belongs to (`booking_of`), decided per item: an item the runner metered towards a hub of
+`billing.api >= 4` says so (`names_booking`) and names the booking of a booked Mac (`booking_id`), so only the item of
+that booking's Mac is covered, never another Mac of the workgroup on the device (a Mac of a task or a session, ADR-325),
+which is charged as every Mac. An item metered before - by an older runner, or by an updated one before it read
+`billing.api` 4, also when it is pushed later - names neither: it is matched by workgroup and device as before, so its
+booking is neither charged twice nor left uncharged.
 
 So a booking ended after one hour costs the minimum period, and one held 30 hours the minimum period plus six hours.
 Nothing is charged on an organization's own device or while no price list is in force (the gating of every charge).
@@ -40,7 +41,6 @@ import psycopg
 
 from agent_hub.billing import prices
 from agent_hub.crypto.encoding import parse_time
-from agent_hub.device.features import MAC_BOOKING_RUNTIME
 from agent_hub.outbox.base import ItemContext
 from agent_hub.outbox.bodies import RuntimeBody
 
@@ -73,19 +73,14 @@ def mac_charge(price_list: Any, runtime_ms: int) -> int:
     return int(exact.quantize(Decimal(1), rounding=ROUND_HALF_EVEN))
 
 
-def names_bookings(item: ItemContext) -> bool:
-    """The pushing device's runner names the booking in the runtime items of a booked Mac (`mac.booking_runtime`, from
-    its row read once per push): its items are matched to a booking by `booking_of`'s name alone."""
-    row = item.push.device_row()
-    return row is not None and MAC_BOOKING_RUNTIME in row.features
-
-
-def booking_of(item: ItemContext, body: RuntimeBody) -> tuple[bool, UUID | None]:
-    """Which booking a Mac runtime item may belong to (ADR-1106 section 4): `(True, id)` for a runner of
-    `mac.booking_runtime`, whose item names its booking (`id`) or none (a Mac of no booking, `None`: it starts and is
-    covered by no booking); `(False, None)` for an older runner, whose item is matched by workgroup and device as
+def booking_of(body: RuntimeBody) -> tuple[bool, UUID | None]:
+    """Which booking a Mac runtime item may belong to (ADR-1106 section 4), decided by the item itself, never by what
+    its device announces at the push: `(True, id)` for an item the runner metered towards a hub of `billing.api >= 4`
+    (`names_booking`), which names its booking (`id`) or none (a Mac of no booking, `None`: it starts and is covered by
+    no booking); `(False, None)` for an item metered before - by an older runner, or by this one before it read
+    `billing.api` 4, also when it is pushed after the runner's update -, which is matched by workgroup and device as
     before."""
-    if not names_bookings(item):
+    if body.names_booking is None:
         return False, None
     return True, None if body.booking_id is None else UUID(body.booking_id)
 
@@ -107,8 +102,8 @@ def uncovered_ms(
 ) -> tuple[int, UUID | None]:
     """The part of a Mac runtime item of `[start, end)` outside the minimum period of the workgroup's booking on the
     device (rounded in favour of the customer), and that booking; `(runtime_ms, None)` when no booking overlaps the
-    item: then it is charged as before. With `named` (`booking_of`) of a runner that names the booking, only the named
-    booking counts, and an item that names none is no booking's."""
+    item: then it is charged as before. With `named` (`booking_of`) of an item the runner marked, only the named booking
+    counts, and an item that names none is no booking's."""
     strict, booking_id = named
     if strict and booking_id is None:
         return runtime_ms, None
@@ -148,7 +143,7 @@ def charged_as_booking(item: ItemContext, ids: tuple[UUID, UUID, UUID, UUID], bo
         start=start,
         end=end,
         runtime_ms=body.runtime_ms,
-        named=booking_of(item, body),
+        named=booking_of(body),
     )
     if booking is None:
         return False

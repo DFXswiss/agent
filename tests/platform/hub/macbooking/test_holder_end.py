@@ -81,6 +81,33 @@ def test_a_failed_request_that_took_the_booking_ends_its_hold(bill: Bill, ops: O
     assert view(bill)["booking"]["state"] == "active"
 
 
+def test_a_failed_request_of_the_holder_itself_keeps_its_hold(bill: Bill, ops: Ops) -> None:
+    """The session that holds the Mac asks again: the hub writes a new hold row for it (the old one ends `moved`), and
+    when that request fails the runner keeps the session as the holder, so the hub keeps the hold as well (Review 2 of
+    #2761)."""
+    _task, first, _booking_id = booked(bill, ops)
+    again, taken = ask(ops, first)
+    assert taken["mac_booking"]["holder_seq"] == 2
+    assert holders(bill) == [(1, first, False, "moved"), (2, first, True, None)]
+    ops.finish(again, "failed")
+    assert holders(bill) == [(1, first, False, "moved"), (2, first, True, None)]
+    [listed] = bill.meter.state(bill.device)["mac_bookings"]
+    assert listed["holder_session_id"] == first
+
+
+def test_an_expired_request_of_the_holder_itself_keeps_its_hold(
+    bill: Bill, ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _task, first, _booking_id = booked(bill, ops)
+    ask(ops, first)
+    assert holders(bill)[-1] == (2, first, True, None)
+    bill.hub.clock.advance(30 * 60)
+    monkeypatch.setattr(jobs, "BATCH", 1)  # the kept hold is never read again: the sweep ends
+    assert jobs.expire(ops.hub.app.state.hub) == 1
+    assert holders(bill) == [(1, first, False, "moved"), (2, first, True, None)]
+    assert jobs.void_bookings(ops.hub.app.state.hub) == 0
+
+
 def test_a_succeeded_request_keeps_its_hold(bill: Bill, ops: Ops) -> None:
     _task, first, _booking_id = booked(bill, ops)
     assert holders(bill) == [(1, first, True, None)]

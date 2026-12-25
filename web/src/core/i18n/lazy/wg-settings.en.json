@@ -92,7 +92,7 @@
   "mac.end.title": "End the booking of the Mac?",
   "mac.end.confirm": "The booking ends now instead of {time}. The agent that holds the Mac loses it, its running jobs end, and the Mac is erased. The minimum charge stays.",
   "mac.cancel": "Cancel the booking",
-  "mac.cancel.hint": "The booking can be cancelled once the agent's request that made it has ended.",
+  "mac.cancel.hint": "An agent's request made this booking: it cannot be cancelled here, it ends with that request. Only a member's booking that still waits for its Mac can be cancelled.",
   "mac.cancel.title": "Cancel the booking of the Mac?",
   "mac.cancel.confirm": "The booking is cancelled now. It has not started yet, so nothing is charged for it.",
   "mac.booking_pending": "The booking still waits for the agent that made it; try again in a moment.",

@@ -253,14 +253,16 @@ describe('the booking of a dedicated Mac', () => {
     expect(t.client.of(`POST ${path}/end`)[0]!.body).toEqual({ booking_id: BOOKING });
   });
 
-  it('says when a booking pending on an agent’s request can be cancelled', async () => {
+  it('says that a booking pending on an agent’s request cannot be cancelled', async () => {
     const t = await taskWorld();
     on(t);
     const pending = { ...EMPTY, booking: booking(FIRST, undefined, 'pending'), can_end: false };
     t.client.on(`GET /v1/workgroups/${t.wg}/mac-booking`, () => pending);
     page(t);
     await screen.findByTestId('wg-settings.mac.state');
-    expect(screen.getByTestId('wg-settings.mac.end.hint')).toHaveTextContent("once the agent's request");
+    const hint = screen.getByTestId('wg-settings.mac.end.hint');
+    expect(hint).toHaveTextContent("An agent's request made this booking");
+    expect(hint).toHaveTextContent('it ends with that request');
     const waiting = within(openActions()).getByTestId('wg-settings.mac.end');
     expect(waiting).toHaveTextContent('Cancel the booking');
     expect(waiting).toBeDisabled();

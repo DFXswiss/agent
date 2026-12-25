@@ -261,14 +261,24 @@ def end_holds(
         )
 
 
+NEW_TO_THE_MAC = (
+    "NOT EXISTS (SELECT 1 FROM hub.mac_booking_holder p WHERE p.booking_id = h.booking_id AND p.seq = h.seq - 1"
+    " AND p.session_id = h.session_id AND p.reason = 'moved')"
+)
+"""The hold `h` a `mac.request` took did not keep the Mac with the session that held it right before (`take` moves the
+Mac from a session to itself as well): the one hold the hub ends when that request fails (`end_hold_of_request`). The
+previous hold is found by the unique `(booking_id, seq)`."""
+
+
 def end_hold_of_request(connection: Connection, operation_id: UUID, at: datetime) -> bool:
     """End the open hold the `mac.request` `operation_id` took when that request failed or expired (`REQUEST_FAILED`,
     `agent_hub.macbooking.outbox.operation_ended`, `agent_hub.operations.jobs.void_bookings`): the box never reached
-    the session. True when a hold ended."""
+    the session. A request of the session that held the Mac already (`NEW_TO_THE_MAC`) ends nothing: the runner keeps
+    that session as the holder, so the hold stays open. True when a hold ended."""
     return (
         connection.execute(
-            "UPDATE hub.mac_booking_holder SET unassigned_at = %s, reason = %s WHERE operation_id = %s"
-            " AND unassigned_at IS NULL",
+            "UPDATE hub.mac_booking_holder h SET unassigned_at = %s, reason = %s WHERE h.operation_id = %s"
+            f" AND h.unassigned_at IS NULL AND {NEW_TO_THE_MAC}",
             (at, REQUEST_FAILED, operation_id),
         ).rowcount
         > 0

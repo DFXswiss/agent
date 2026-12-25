@@ -1174,7 +1174,7 @@
             "api": {
               "type": "integer",
               "minimum": 1,
-              "description": "billing interface version; a runner of this release needs at least 1. From 2 (ADR-477 section 7) the hub records the reserved capacity of every device's runtime items: the runner meters on every device kind, also while no price list is in force, and names cpus, memory_mib and disk_gib. From 3 (the VM packages, 13-work-vm.md section 2) the hub takes a runtime item without size: a runner of the packages leaves the size name out towards such a hub and sends it to an older one. From 4 (ADR-1106, contracts/changes/MAC-BOOKING-RUNTIME.md) the hub takes booking_id on a runtime item of a dedicated Mac: a runner of mac.booking_runtime names the booking of the Mac it holds for a workgroup towards such a hub and never towards an older one"
+              "description": "billing interface version; a runner of this release needs at least 1. From 2 (ADR-477 section 7) the hub records the reserved capacity of every device's runtime items: the runner meters on every device kind, also while no price list is in force, and names cpus, memory_mib and disk_gib. From 3 (the VM packages, 13-work-vm.md section 2) the hub takes a runtime item without size: a runner of the packages leaves the size name out towards such a hub and sends it to an older one. From 4 (ADR-1106, contracts/changes/MAC-BOOKING-RUNTIME.md) the hub takes names_booking and booking_id on a runtime item of a dedicated Mac: the runner marks every Mac item it meters towards such a hub (names_booking) and names the booking of the Mac it holds for a workgroup, never towards an older one"
             },
             "active": {
               "type": "boolean",

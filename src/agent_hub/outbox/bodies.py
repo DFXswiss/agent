@@ -516,8 +516,13 @@ class RuntimeBody(Strict):
     for a dedicated Mac, never null."""
     booking_id: Uuid7 | None = None
     """The workgroup's booking whose Mac the item measures (ADR-1106, `billing.api >= 4`,
-    contracts/changes/MAC-BOOKING-RUNTIME.md): only on an item of a dedicated Mac, absent for a Mac of no booking and
-    from an older runner, never null (`agent_hub.billing.mac.booking_of`)."""
+    contracts/changes/MAC-BOOKING-RUNTIME.md): only on an item of a dedicated Mac that `names_booking`, absent for a
+    Mac of no booking and from an older runner, never null (`agent_hub.billing.mac.booking_of`)."""
+    names_booking: Literal[True] | None = None
+    """`true` on every item of a dedicated Mac the runner metered towards a hub of `billing.api >= 4`: the item names
+    its booking in `booking_id`, and one without it is a Mac of no booking. Absent on an item metered before (an older
+    runner, or one that read `billing.api` 3), which the hub matches by workgroup and device as before; never false or
+    null (`agent_hub.billing.mac.booking_of`)."""
 
     @model_validator(mode="after")
     def _optional(self) -> RuntimeBody:
@@ -530,12 +535,15 @@ class RuntimeBody(Strict):
             "memory_mib",
             "disk_gib",
             "booking_id",
+            "names_booking",
         )
         _absent_not_null(self, optional)
         if self.size is None and self.cpus is None:
             raise ValueError("a runtime item names its size or its capacity")
-        if self.booking_id is not None and self.vm_kind != "mac":
+        if (self.booking_id is not None or self.names_booking is not None) and self.vm_kind != "mac":
             raise ValueError("only a dedicated Mac names its booking")
+        if self.booking_id is not None and self.names_booking is None:
+            raise ValueError("an item that names its booking says so (names_booking)")
         named = {kind for kind, field in BEARER_IDS.items() if getattr(self, field) is not None}
         if named != {self.bearer_kind}:
             raise ValueError("a runtime item names exactly the id of its bearer")

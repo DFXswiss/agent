@@ -253,17 +253,24 @@ def test_the_items_of_a_vm_no_session_bears() -> None:
 
 
 def test_a_booked_mac_names_its_booking_only_towards_a_hub_that_takes_it() -> None:
-    """ADR-1106, contracts/changes/MAC-BOOKING-RUNTIME.md (Review 2 of #1106, finding 15)."""
+    """ADR-1106, contracts/changes/MAC-BOOKING-RUNTIME.md (Review 2 of #1106, finding 15; Review 2 of #2761): every Mac
+    item metered towards a hub of `billing.api >= 4` is marked (`names_booking`), so the hub decides per item."""
     booked = meter.MeteredVm("mac-1", "mac", "mac", ("s",), ("u",), booking_id="b-1")
     task_mac = meter.MeteredVm("mac-2", "mac", "mac", ("s",), ("u",))
+    session_vm = meter.MeteredVm("vm-1", "session", "session", ("s",), ("u",))
     taking = meter._Fields(triggered=True, capacity=True, vm_class="M6", device_id=DEVICE, bookings=True)
     [item] = meter._items(booked, T0, T0 + timedelta(seconds=1), taking)
-    assert item["booking_id"] == "b-1"
+    assert (item["names_booking"], item["booking_id"]) == (True, "b-1")
     [other] = meter._items(task_mac, T0, T0 + timedelta(seconds=1), taking)
+    assert other["names_booking"] is True
     assert "booking_id" not in other
+    [vm] = meter._items(session_vm, T0, T0 + timedelta(seconds=1), taking)
+    assert "names_booking" not in vm  # only a Mac
+    assert "booking_id" not in vm
     older = meter._Fields(triggered=True, capacity=True, vm_class="M6", device_id=DEVICE)
     [item] = meter._items(booked, T0, T0 + timedelta(seconds=1), older)
-    assert "booking_id" not in item  # an older hub refuses the field
+    assert "booking_id" not in item  # an older hub refuses the fields
+    assert "names_booking" not in item
     assert (state.bookings({"billing": {"api": 4}}), state.bookings({"billing": {"api": 3}})) == (True, False)
     assert state.BOOKING_API == 4
 

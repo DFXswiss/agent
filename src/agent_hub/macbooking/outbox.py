@@ -8,16 +8,18 @@ list is in force, the gating of every charge (`agent_hub.billing.outbox`); other
 - `operation_transition` (after the base handler stored the transition): the item ends the `mac.request` that created
   a `pending` booking - `succeeded`: the booking starts at this push's time, with the request's session and task;
   `failed` or `expired`: no Mac was booked, the booking is `void`. A failed or expired `mac.request` that took a live
-  booking (no booking of its own) ends the hold it took (`store.end_hold_of_request`, reason `request_failed`).
+  booking (no booking of its own) ends the hold it took (`store.end_hold_of_request`, reason `request_failed`), unless
+  its session held the Mac already: then the session keeps it.
 - `runtime` (after the base handler checked and charged the item): a member's booking (`booked_by`, no operation) has
   no operation that reports its start; the first runtime item of the booking's Mac (`vm_kind` `mac`) of a session of
   the workgroup from the booking's device starts it, at the item's `from` (never before the booking was made), with the
-  item's session and task. Its charge is part 1 of the item (part 0 is the item's own runtime charge). A runner of
-  `mac.booking_runtime` names the booking in the item (`booking_id`, `agent_hub.billing.mac.booking_of`): only the item
-  that names it starts it, never one of another Mac of the workgroup; an older runner's item of any Mac of the workgroup
-  on the device starts it as before. The handler reads the booking without a lock first and takes the audit lock and
-  then the booking's row only for an item that starts one ("Lock order" of `agent_hub.macbooking.store`), so a push of
-  runtime items never holds a booking's row while a member's write holds the audit lock.
+  item's session and task. Its charge is part 1 of the item (part 0 is the item's own runtime charge). An item metered
+  towards a hub of `billing.api >= 4` names the booking (`names_booking`, `booking_id`,
+  `agent_hub.billing.mac.booking_of`): only the item that names it starts it, never one of another Mac of the
+  workgroup; an item metered before (an older runner, or before the runner read `billing.api` 4) of any Mac of the
+  workgroup on the device starts it as before. The handler reads the booking without a lock first and takes the audit
+  lock and then the booking's row only for an item that starts one ("Lock order" of `agent_hub.macbooking.store`), so a
+  push of runtime items never holds a booking's row while a member's write holds the audit lock.
 
 Every other item changes nothing; a repeated item finds the booking no longer `pending` and changes nothing either.
 """
@@ -85,7 +87,8 @@ def operation_ended(item: ItemContext, body: OperationTransitionBody) -> None:
     booking = store.by_operation(item.connection, UUID(body.operation_id))
     if booking is None or booking.state != "pending":
         if body.state != "succeeded":
-            # a request that took a live booking and failed: the box never reached its session, the hold ends
+            # a request that took a live booking and failed: the box never reached its session, the hold ends - unless
+            # that session held the Mac already, which it keeps (`store.NEW_TO_THE_MAC`)
             store.end_hold_of_request(item.connection, UUID(body.operation_id), item.now)
         return
     if body.state != "succeeded":
@@ -107,7 +110,7 @@ def mac_runtime(item: ItemContext, body: RuntimeBody) -> None:
     agent's runtime, and the base handler records such an item as unheld consumption."""
     if body.vm_kind != "mac" or body.bearer_kind != "session":
         return
-    strict, named = mac.booking_of(item, body)
+    strict, named = mac.booking_of(body)
     if strict and named is None:
         return  # a Mac of no booking (a task or session Mac of the workgroup) starts none
     row = item.connection.execute("SELECT wg_id, task_id FROM hub.session WHERE id = %s", (body.session_id,)).fetchone()

@@ -38,9 +38,11 @@ session holds, idle before its idle stop), `device` (`device_id`, this device: a
 a login VM) or `mac` (`mac_id`, its `vm_id`: a dedicated Mac no session holds); and the device's class (`vm_class`,
 `vm.device_class`; not for a Mac, whose box is no VM of the device). The hub prices by its own record of the class.
 
-Towards a hub that takes the booking of a Mac (`state.bookings`, `billing.api >= 4`, ADR-1106) every item of a Mac held
-for a workgroup's booking names it (`booking_id`, `MeteredVm.booking_id`), so the hub starts and covers only that
-booking with it; an item of another Mac names none.
+Towards a hub that takes the booking of a Mac (`state.bookings`, `billing.api >= 4`, ADR-1106) every item of a Mac says
+so (`names_booking`) and, for a Mac held for a workgroup's booking, names it (`booking_id`, `MeteredVm.booking_id`), so
+the hub starts and covers only that booking with it; an item of another Mac names none. The mark is written when the
+item is metered, so an item metered before the runner read `billing.api` 4 carries neither and keeps the hub's match by
+workgroup and device, also when it is pushed later.
 
 One `runtime` item per session and interval (at most `MAX_ITEM_MS`; a longer gap is sent in pieces) and the new
 `measured_through` are written in one transaction: a crash measures nothing twice and loses nothing. A VM seen for
@@ -241,8 +243,10 @@ def _items(vm: MeteredVm, begin: datetime, end: datetime, fields: _Fields) -> li
             item |= _capacity(vm)
         if fields.vm_class is not None and vm.vm_kind not in NO_CLASS_KINDS:
             item["vm_class"] = fields.vm_class
-        if fields.bookings and vm.booking_id is not None:
-            item["booking_id"] = vm.booking_id
+        if fields.bookings and vm.vm_kind == "mac":
+            item["names_booking"] = True  # metered towards `billing.api >= 4`: the hub matches it by the name alone
+            if vm.booking_id is not None:
+                item["booking_id"] = vm.booking_id
         found.append(item)
     return found
 

@@ -80,7 +80,7 @@ Inside the booking the Mac is held by exactly one session of the workgroup at a 
   The box is **not** erased: its account, its files and `/workspace` stay.
   Reason: the booking and its data belong to the workgroup, so passing the Mac on inside the workgroup is no change of customer; clause (iii) concerns the lessee, which is the workgroup's organization.
 - **Release:** `mac.release` of the holder ends its hold; the booking goes on without a holder until its end, and the next `mac.request` of the workgroup takes it.
-  The end of the holder's session or the close of its task lets the Mac go the same way, and so does the failure or the hub's expiry of the `mac.request` that took it: the hub ends the open hold itself with the reason `session_ended`, `task_closed` or `request_failed` (the row stays, KONZEPT E-66).
+  The end of the holder's session or the close of its task lets the Mac go the same way, and so does the failure or the hub's expiry of the `mac.request` that took it: the hub ends the open hold itself with the reason `session_ended`, `task_closed` or `request_failed` (the row stays, [E-66](../KONZEPT.md#e-66)).
   Reason: a hold that holds nothing would otherwise keep showing an agent that no longer reaches the Mac.
 - **Erase:** the box is erased and set up again, as ADR-325 §6 and §7 describe, only when the booking ends.
 
@@ -88,9 +88,9 @@ Inside the booking the Mac is held by exactly one session of the workgroup at a 
 
 - When the booking starts, the hub books one charge of the minimum period: `minimum_hours` Mac hours, on the booking's organization and workgroup.
   A booking by an agent starts when its `mac.request` succeeded; a booking by a member with the first runtime item of its Mac (`agent_hub.macbooking.outbox`).
-  A runner of `mac.booking_runtime` names the booking in every runtime item of the booked Mac (`booking_id`, `billing.api` 4, contracts/changes/MAC-BOOKING-RUNTIME.md).
-  Only that item starts a member's booking, and only the booked Mac's items are covered by the minimum period, never a Mac of a task or a session of the same workgroup on the device.
-  An older runner's items are matched by workgroup and device as before.
+  The runner marks every Mac item it meters under `billing.api` 4 (`names_booking`) and names the booking in every runtime item of the booked Mac (`booking_id`, contracts/changes/MAC-BOOKING-RUNTIME.md).
+  For a marked item only the item that names the booking starts a member's booking, and only the booked Mac's items are covered by the minimum period, never a Mac of a task or a session of the same workgroup on the device.
+  An unmarked item, from an older runner or metered before the runner read `billing.api` 4, is matched by workgroup and device as before.
   Reason: another Mac of the workgroup on the same device must neither start a booking whose box is not ready nor run free under its minimum period.
 - A Mac hour costs `mac_packages` × `per_package_hour` (12 × 0.072 = 0.864 USD in the list of ADR-1085), derived from the package price and never a second number; a list without the package price uses its `per_hour.mac` (stored history).
   The code lives in its own module (`agent_hub.billing.mac`), and the runtime handler calls it before its own pricing, so the price list parser of ADR-1085 and this change meet only in two inserted lines.

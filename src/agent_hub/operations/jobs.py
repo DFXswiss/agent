@@ -103,10 +103,11 @@ def void_bookings(context: Any) -> int:
             booking = mac_store.by_id(connection, booking_id)
             assert booking is not None  # locked above; rows are never deleted
             mac_store.void(connection, booking, now)
-        # the open hold a `mac.request` took of a live booking, when that request ended so: the box never reached it
+        # the open hold a `mac.request` took of a live booking, when that request ended so: the box never reached it;
+        # a hold that kept the Mac with the session that held it stays (`NEW_TO_THE_MAC`), and is never read again here
         holds = connection.execute(
             "SELECT h.operation_id FROM hub.mac_booking_holder h JOIN hub.operation o ON o.id = h.operation_id"
-            " WHERE h.unassigned_at IS NULL AND o.state IN ('expired', 'failed')"
+            f" WHERE h.unassigned_at IS NULL AND o.state IN ('expired', 'failed') AND {mac_store.NEW_TO_THE_MAC}"
             " ORDER BY h.assigned_at, h.id LIMIT %s FOR UPDATE OF h SKIP LOCKED",
             (BATCH,),
         ).fetchall()

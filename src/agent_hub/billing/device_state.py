@@ -7,9 +7,9 @@ from 2 (ADR-477 section 7) that it records the reserved capacity of every device
 equivalent, so the runner meters on every device kind, also while no price list is in force, and names the VM's
 `cpus`, `memory_mib` and `disk_gib`; from 3 (the VM packages, 13-work-vm.md section 2) that it takes a `runtime` item
 without a size name, which a runner of the packages leaves out (`agent_hub.outbox.bodies.RuntimeBody`); from 4
-(ADR-1106, contracts/changes/MAC-BOOKING-RUNTIME.md) that it takes `booking_id` on a `runtime` item of a dedicated Mac,
-which a runner of `mac.booking_runtime` names for the Mac of a workgroup's booking. `active` tells that a price list is
-in force. The provider also binds the start credit (`agent_hub.billing.binding`).
+(ADR-1106, contracts/changes/MAC-BOOKING-RUNTIME.md) that it takes `names_booking` and `booking_id` on a `runtime` item
+of a dedicated Mac, which the runner writes on every Mac item it meters from then on. `active` tells that a price list
+is in force. The provider also binds the start credit (`agent_hub.billing.binding`).
 """
 
 from __future__ import annotations
