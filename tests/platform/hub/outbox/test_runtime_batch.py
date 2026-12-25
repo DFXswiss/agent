@@ -202,6 +202,7 @@ class Under:
 def ran(monkeypatch: pytest.MonkeyPatch) -> Under:
     found = Under()
     lock_heads, done, original = store._lock_heads, timing.statement_done, process.process
+    send_events = process.send_events
 
     def begun(*args: Any, **kwargs: Any) -> Any:
         found.all, found.locked = [], None
@@ -210,6 +211,10 @@ def ran(monkeypatch: pytest.MonkeyPatch) -> Under:
     def locked(*args: Any, **kwargs: Any) -> Any:
         found.locked = len(found.all)
         return lock_heads(*args, **kwargs)
+
+    def sent(*args: Any, **kwargs: Any) -> Any:
+        found.locked = len(found.all)
+        return send_events(*args, **kwargs)
 
     def counted(query: Any, seconds: float, **options: Any) -> None:
         done(query, seconds, **options)
@@ -220,6 +225,7 @@ def ran(monkeypatch: pytest.MonkeyPatch) -> Under:
 
     monkeypatch.setattr(routes, "process", begun)
     monkeypatch.setattr(store, "_lock_heads", locked)
+    monkeypatch.setattr(process, "send_events", sent)
     monkeypatch.setattr(timing, "statement_done", counted)
     return found
 
@@ -300,7 +306,8 @@ def test_a_row_the_database_refuses_rejects_its_item_alone(outbox: Outbox, monke
         (3, "rejected", "request_invalid"),
         (4, "ok", None),
     ]
-    assert runs == [True, False]
+    # the scope heads last, then the events first, then item by item
+    assert runs == [True, True, False]
     assert (held(outbox, session), held(outbox, other)) == (full + 5_000, 5_000)
     # the refused item left nothing in the hour rows either
     hours = "SELECT sum(quantity) FROM hub.cost_hour WHERE session_id = %s AND source = 'held'"
@@ -308,7 +315,7 @@ def test_a_row_the_database_refuses_rejects_its_item_alone(outbox: Outbox, monke
     assert outbox.desk.rows("SELECT count(*) FROM hub.event WHERE origin_seq = 2") == [(1,)]
     # the next push writes its rows together again
     assert outbox.statuses(made(5, other)) == [(5, "ok", None)]
-    assert runs == [True, False, True]
+    assert runs == [True, True, False, True]
 
 
 def test_a_failure_of_the_common_write_fails_the_push(outbox: Outbox, monkeypatch: pytest.MonkeyPatch) -> None:

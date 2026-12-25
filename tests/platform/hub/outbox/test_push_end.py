@@ -27,7 +27,7 @@ from agent_hub.usage import outbox as usage
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.outbox.support import Outbox
-from tests.platform.hub.outbox.test_early_items import Runtime, held
+from tests.platform.hub.outbox.test_early_items import Runtime, held, metrics
 
 TABLES = ("usage_counter", "usage_model_counter", "cost_hour", "usage_daily", "token_usage", "reservation_counter")
 WRITES = (consumption.UPSERT, record.UPSERT_RESERVED, tokens.UPSERT, usage.UPSERT_COUNTER, usage.UPSERT_MODEL_COUNTER,
@@ -137,7 +137,7 @@ def test_the_end_of_a_push_waits_once_and_writes_each_row_once_in_one_order(outb
 
 def test_a_push_without_rejections_and_common_rows_opens_no_pipeline(outbox: Outbox, sent: Sent) -> None:
     session = outbox.session()[1]
-    outbox.ok(outbox.output(1, session), outbox.output(2, session))
+    outbox.ok(metrics(1, outbox, session))  # no event: a push with one takes its scope heads in the pipeline
     assert process.RECEIPTS in sent.all
     assert timing.PIPELINE_WAIT not in sent.all
 

@@ -58,6 +58,12 @@ PLATFORM_KIND = "platform"
 """The `kind` of a platform device in `hub.device`."""
 
 
+class HeadsFirst(Exception):
+    """A push that meant to take its scope heads last (`agent_hub.outbox.process`, rule 2a) cannot: an item wrote a row
+    shared with other pushes, an event is refused, or another call stored one of its events meanwhile. The caller rolls
+    the push back and runs it again with its events before its items."""
+
+
 @dataclass
 class PushContext:
     """What every item of one push shares: the transaction, the device, the receive time and the device's view."""
@@ -96,8 +102,17 @@ class PushContext:
     item, each in its item's savepoint, after the database refused the rows of a push (`agent_hub.outbox.process`)."""
     batches: dict[Write, list[Any]] = field(default_factory=dict)
     """The rows of the stored items to write at the end of the push, by their writer (`ItemContext.together`)."""
+    heads_last: bool = False
+    """Whether the push takes its scope heads after its items (`agent_hub.outbox.process`, rule 2a)."""
     _device_row: DeviceRow | None = None
     _device_read: bool = False
+
+    def took_shared_row(self) -> None:
+        """A handler wrote a row that pushes of other devices write as well, before the end of the push: a push that
+        takes its scope heads last must not wait for them while it holds that row, so it ends here and runs again with
+        its events first (`HeadsFirst`). Nothing to do in a push that took its heads already."""
+        if self.heads_last:
+            raise HeadsFirst
 
     def view(self) -> DeviceView:
         """What the device may read (`agent_hub.device.access`), loaded once per push from the verified logs."""

@@ -68,12 +68,17 @@ Lock order: org rows, the creation lock of check 7 (only for the one task a call
 `append_events` **before** it writes any audit row in the same transaction (e.g. the outbox: one call with every
 `event` item of a push, `origin_seqs` per event, before the audit rows of the other items), otherwise it can deadlock
 with a concurrent `POST /v1/events` that holds a scope head and waits for the audit lock.
+
+One caller takes the two halves apart: a device outbox push whose items need no lock behind the scope heads checks its
+events first (`check_events`: the org rows only) and stores them with the first statement of its last pipeline
+(`send_events`), so it holds the heads for no work of its own (`agent_hub.outbox.process`, rule 2a; ADR-1191). The
+lock order is the same.
 """
 
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any, cast
@@ -572,6 +577,30 @@ INSERT_EVENTS = (
 """The new events of a call and their notifications (`agent_hub.events.notify`, delivered at the commit, in the order
 of the events) in one statement (`_write`, ADR-1191). The arrays go in psycopg's binary format (`%b`), as those of the
 audit chain (`agent_hub.audit.chain`)."""
+_EVENT_COLUMNS = (
+    "id, scope, org_id, wg_id, task_id, session_id, author_id, author_kind, kind, ref, epoch, ts, lh, header_text, ct,"
+    " sig, size, origin_device_id, origin_seq, received_at"
+)
+"""The columns of `hub.event` after `scope_id` and `scope_seq`, in the order of `_EVENT_TYPES`."""
+HEADS_AND_EVENTS = (
+    "WITH heads AS (INSERT INTO hub.scope_head AS h (scope_id, scope, seq)"
+    " SELECT scope_id, scope, count FROM unnest(%b::uuid[], %b::text[], %b::bigint[]) AS n (scope_id, scope, count)"
+    " ORDER BY scope_id ON CONFLICT (scope_id) DO UPDATE SET seq = h.seq + EXCLUDED.seq"
+    " RETURNING h.scope_id AS head, h.seq AS seq),"
+    " numbered AS (SELECT e.*, heads.seq - e.behind AS scope_seq FROM unnest("
+    + ", ".join(f"%b::{kind.strip()}[]" for kind in _EVENT_TYPES.split(","))
+    + ", %b::text[], %b::text[]) WITH ORDINALITY AS e (scope_id, behind, "
+    + _EVENT_COLUMNS
+    + ", text_before, text_after, position) JOIN heads ON heads.head = e.scope_id),"
+    f" stored AS (INSERT INTO hub.event (scope_id, scope_seq, {_EVENT_COLUMNS})"
+    f" SELECT scope_id, scope_seq, {_EVENT_COLUMNS} FROM numbered ORDER BY scope_id, scope_seq)"
+    " SELECT position, scope_seq, pg_notify(%b::text, text_before || scope_seq::text || text_after)"
+    " FROM numbered ORDER BY position"
+)
+"""`TAKE_HEADS` and `INSERT_EVENTS` in one statement (`send_events`): the heads are created if missing, locked in sorted
+order and raised, each event takes the seq of its head less the events of its scope behind it, and its notification
+holds that seq. The answer gives the seq of each event by its position from 1. An event's insert needs the seq its head
+returned, so no event is written before its head is held."""
 
 
 def _counts(rows: Sequence[_Checked]) -> dict[UUID, int]:
@@ -618,30 +647,46 @@ def _write(
     for row in rows:
         head = UUID(row.scope_id)
         following[head] += 1
-        header = row.item.header
-        stored.append(
-            StoredEvent(
-                id=cast(str, header["id"]),
-                org_id=cast(str, header["org"]),
-                scope=row.scope,
-                scope_id=row.scope_id,
-                scope_seq=following[head],
-                kind=row.kind,
-                author_id=row.author,
-                event=row.item.event,
-                replayed=False,
-                wg_id=row.wg,
-                task_id=row.task,
-                session_id=row.session,
-                ref=cast(str, header["ref"]),
-                notify=row.item.notify,
-                devices=row.item.devices,
-            )
-        )
+        stored.append(_event(row, following[head]))
+    columns = _columns(rows, stored, [event.scope_seq for event in stored], now=now)
+    connection.execute(INSERT_EVENTS, (*columns, event_notify.CHANNEL, [event_notify.payload(e) for e in stored]))
+    for row in rows:
+        if row.audit is None:
+            deferred()
+    return stored
+
+
+def _event(row: _Prepared, scope_seq: int) -> StoredEvent:
+    """The newly stored event of a prepared row at `scope_seq`."""
+    header = row.item.header
+    return StoredEvent(
+        id=cast(str, header["id"]),
+        org_id=cast(str, header["org"]),
+        scope=row.scope,
+        scope_id=row.scope_id,
+        scope_seq=scope_seq,
+        kind=row.kind,
+        author_id=row.author,
+        event=row.item.event,
+        replayed=False,
+        wg_id=row.wg,
+        task_id=row.task,
+        session_id=row.session,
+        ref=cast(str, header["ref"]),
+        notify=row.item.notify,
+        devices=row.item.devices,
+    )
+
+
+def _columns(
+    rows: Sequence[_Prepared], events: Sequence[StoredEvent], second: Sequence[int], *, now: datetime
+) -> list[list[Any]]:
+    """The columns of the rows as `INSERT_EVENTS` and `HEADS_AND_EVENTS` take them; `second` is the second column: the
+    `scope_seq` of each event, or how many events of its scope follow it."""
     values = [
         (
             UUID(row.scope_id),
-            event.scope_seq,
+            number,
             row.id,
             row.scope,
             UUID(event.org_id),
@@ -663,14 +708,9 @@ def _write(
             row.origin_seq,
             now,
         )
-        for row, event in zip(rows, stored, strict=True)
+        for row, event, number in zip(rows, events, second, strict=True)
     ]
-    columns = [list(column) for column in zip(*values, strict=True)]
-    connection.execute(INSERT_EVENTS, (*columns, event_notify.CHANNEL, [event_notify.payload(e) for e in stored]))
-    for row in rows:
-        if row.audit is None:
-            deferred()
-    return stored
+    return [list(column) for column in zip(*values, strict=True)]
 
 
 def _audits(rows: Sequence[_Prepared], stored: Sequence[StoredEvent]) -> list[AuditRow]:
@@ -812,7 +852,124 @@ def append_events(
     (`FOR SHARE`, sorted), the creation lock of check 7 (only for a task in `created_tasks`), `scope_head` rows
     (sorted), then the audit lock - so write no audit row in the transaction before this call (module docstring).
     """
-    flags = list(notify) if notify is not None else [False] * len(events)
+    try:
+        ready = _ready(
+            connection,
+            events,
+            author,
+            now=now,
+            root_key=root_key,
+            logs=logs,
+            notify=notify,
+            origin_seqs=origin_seqs,
+            created_tasks=created_tasks,
+            routed=routed,
+        )
+        stored = _store(connection, ready.checked, ready.prepared, now=now) if ready.checked else {}
+    except CryptoError as error:
+        raise hub_error(error) from None
+    return _finished(connection, ready, stored)
+
+
+@dataclass(frozen=True)
+class Ready:
+    """The events of a call that passed every check, with their rows, before any scope head is locked."""
+
+    results: list[StoredEvent | tuple[bool, int]]
+    checked: dict[int, _Checked]
+    prepared: dict[int, _Prepared]
+
+
+def _finished(connection: Connection, ready: Ready, stored: Mapping[int, StoredEvent]) -> list[StoredEvent]:
+    """The result of every event of a call once its new ones are `stored`, after the hooks ran on these."""
+    final = [_resolve(item, stored) for item in ready.results]
+    hooks.run(connection, [item for item in final if not item.replayed])
+    return final
+
+
+def check_events(
+    connection: Connection,
+    events: Sequence[object],
+    author: str,
+    *,
+    now: datetime,
+    root_key: bytes,
+    origin_seqs: Sequence[int],
+) -> Ready:
+    """The checks of `append_events` alone, for events of `BATCHED_KINDS` whose caller takes the scope heads later
+    (`send_events`): the organizations' rows are held `FOR SHARE` from here on, no scope head is locked yet."""
+    try:
+        ready = _ready(connection, events, author, now=now, root_key=root_key, origin_seqs=origin_seqs)
+    except CryptoError as error:
+        raise hub_error(error) from None
+    if any(row.audit is not None for row in ready.prepared.values()):
+        raise ValueError("an event with an audit row of its own takes its scope head with `append_events`")
+    return ready
+
+
+def send_events(connection: Connection, ready: Ready, *, now: datetime) -> Callable[[], list[StoredEvent]]:
+    """Take the scope heads of the checked events and store them in one statement (`HEADS_AND_EVENTS`), which a caller
+    sends as the first of a pipeline, so the heads are held for the statements behind it and the commit alone
+    (ADR-1191). The returned call reads its answer once the pipeline has ended: the result of every event, as
+    `append_events` gives it. There is no second look for replays under the heads: an identical event that another call
+    stored since the checks is a unique violation of the event's ID, which the caller answers with a run of
+    `append_events`."""
+    rows = list(ready.prepared.values())
+    if not rows:
+        return lambda: _finished(connection, ready, {})
+    counts = _counts([row.item for row in rows])
+    scopes = {UUID(row.scope_id): row.scope for row in rows}
+    heads = sorted(counts)
+    left = dict(counts)
+    events: list[StoredEvent] = []
+    behind: list[int] = []
+    for row in rows:
+        head = UUID(row.scope_id)
+        left[head] -= 1
+        behind.append(left[head])  # the events of the scope that follow this one: its seq is the head's less these
+        events.append(_event(row, 0))
+    columns = _columns(rows, events, behind, now=now)
+    texts = [event_notify.payload_around(event) for event in events]
+    sent = connection.execute(
+        HEADS_AND_EVENTS,
+        (
+            heads,
+            [scopes[head] for head in heads],
+            [counts[head] for head in heads],
+            *columns,
+            [before for before, _after in texts],
+            [after for _before, after in texts],
+            event_notify.CHANNEL,
+        ),
+    )
+    deferred()  # every event is of `BATCHED_KINDS` (`check_events`)
+
+    def read() -> list[StoredEvent]:
+        seqs = {int(position): int(seq) for position, seq, _notified in sent.fetchall()}
+        stored = {
+            row.item.index: replace(event, scope_seq=seqs[position])
+            for position, (row, event) in enumerate(zip(rows, events, strict=True), start=1)
+        }
+        return _finished(connection, ready, stored)
+
+    return read
+
+
+def _ready(
+    connection: Connection,
+    events: Sequence[object],
+    author: str,
+    *,
+    now: datetime,
+    root_key: bytes,
+    logs: Mapping[str, VerifiedLog] | None = None,
+    notify: Sequence[bool] | None = None,
+    origin_seqs: Sequence[int] | None = None,
+    created_tasks: Mapping[str, str] | None = None,
+    routed: bool = False,
+) -> Ready:
+    """Every check of `append_events` and the rows of the events, under no scope head."""
+    flags =list(notify) if notify is not None else [False] * len(events)
     if len(flags) != len(events):
         raise ValueError("notify must have one flag per event")
     origins: list[int | None] = list(origin_seqs) if origin_seqs is not None else [None] * len(events)
@@ -822,58 +979,52 @@ def append_events(
     results: list[StoredEvent | tuple[bool, int]] = []
     pending: list[tuple[int, object, dict[str, Any], bool]] = []
     seen: dict[str, tuple[dict[str, Any], int]] = {}
-    try:
-        headers = _headers(events)
-        known = _known(connection, headers)
-        for index, (event, flag, header_or_error) in enumerate(zip(events, flags, headers, strict=True)):
-            if isinstance(header_or_error, Exception):
-                raise header_or_error
-            header = header_or_error
-            if header["kind"] in ROUTED_KINDS and not routed:
-                raise HubError("kind_not_allowed")
-            if header["author"] != author:
-                raise HubError("forbidden")
-            if flag and header["kind"] not in NOTIFY_ALLOWED:
-                raise HubError("request_invalid")
-            event_id = cast(str, header["id"])
-            if event_id in seen:
-                earlier, position = seen[event_id]
-                check_replay(earlier, event)
-                results.append((True, position))
-                continue
-            # a kind of a switched-off feature is refused by E3 (`_check`), in the place and for every caller as a
-            # kind the matrix does not have - which has no stored event, so none of such a kind is replayed either
-            found = None if header["kind"] in switched_off() else known.find(event_id)
-            if found is not None and check_replay(found[0], event):
-                results.append(_replayed(header, cast(dict[str, Any], event), found[1], found[2]))
-                continue
-            seen[event_id] = (cast(dict[str, Any], event), index)
-            pending.append((index, event, header, flag))
-            results.append((False, index))
-        registry.lock({_org_of(header) for _index, _event, header, _flag in pending})
-        facts = _Facts(connection, [header for _index, _event, header, _flag in pending])
-        checked = {
-            index: _check(
-                connection,
-                index,
-                event,
-                header,
-                registry,
-                facts=facts,
-                now=now,
-                notify=flag,
-                created=created_tasks or {},
-            )
-            for index, event, header, flag in pending
-        }
-        # every row is built before the first scope head is locked: under the locks only the statements run
-        prepared = {index: _prepare(item, now=now, origin_seq=origins[index]) for index, item in checked.items()}
-        stored = _store(connection, checked, prepared, now=now) if checked else {}
-    except CryptoError as error:
-        raise hub_error(error) from None
-    final = [_resolve(item, stored) for item in results]
-    hooks.run(connection, [item for item in final if not item.replayed])
-    return final
+    headers = _headers(events)
+    known = _known(connection, headers)
+    for index, (event, flag, header_or_error) in enumerate(zip(events, flags, headers, strict=True)):
+        if isinstance(header_or_error, Exception):
+            raise header_or_error
+        header = header_or_error
+        if header["kind"] in ROUTED_KINDS and not routed:
+            raise HubError("kind_not_allowed")
+        if header["author"] != author:
+            raise HubError("forbidden")
+        if flag and header["kind"] not in NOTIFY_ALLOWED:
+            raise HubError("request_invalid")
+        event_id = cast(str, header["id"])
+        if event_id in seen:
+            earlier, position = seen[event_id]
+            check_replay(earlier, event)
+            results.append((True, position))
+            continue
+        # a kind of a switched-off feature is refused by E3 (`_check`), in the place and for every caller as a
+        # kind the matrix does not have - which has no stored event, so none of such a kind is replayed either
+        found = None if header["kind"] in switched_off() else known.find(event_id)
+        if found is not None and check_replay(found[0], event):
+            results.append(_replayed(header, cast(dict[str, Any], event), found[1], found[2]))
+            continue
+        seen[event_id] = (cast(dict[str, Any], event), index)
+        pending.append((index, event, header, flag))
+        results.append((False, index))
+    registry.lock({_org_of(header) for _index, _event, header, _flag in pending})
+    facts = _Facts(connection, [header for _index, _event, header, _flag in pending])
+    checked = {
+        index: _check(
+            connection,
+            index,
+            event,
+            header,
+            registry,
+            facts=facts,
+            now=now,
+            notify=flag,
+            created=created_tasks or {},
+        )
+        for index, event, header, flag in pending
+    }
+    # every row is built before the first scope head is locked: under the locks only the statements run
+    prepared = {index: _prepare(item, now=now, origin_seq=origins[index]) for index, item in checked.items()}
+    return Ready(results, checked, prepared)
 
 
 def _store(

@@ -175,8 +175,10 @@ def test_the_runtime_items_of_one_session_from_two_devices_never_deadlock(
     deadlocks: list[str] = []
     phased: set[str] = set()
     ran: list[tuple[str, str, bool]] = []
+    written: list[tuple[str, bool]] = []
     holding, release = threading.Event(), threading.Event()
     original, store_events, run_item = process.process, process.store_events, process.run_item
+    send_events, write_together = process.send_events, process._write_together
 
     def counted(connection: Any, device: Any, *args: Any, **kwargs: Any) -> Any:
         try:
@@ -190,6 +192,14 @@ def test_the_runtime_items_of_one_session_from_two_devices_never_deadlock(
         ran.append((str(context.device), raw.item_kind, str(context.device) in phased))
         return run_item(context, raw, parsed)
 
+    def heads_sent(connection: Any, ready: Any, *, now: Any) -> Any:
+        phased.add(outbox.device.id)  # A takes its heads with the first statement of its last pipeline
+        return send_events(connection, ready, now=now)
+
+    def rows_written(push: Any) -> None:
+        written.append((str(push.device), str(push.device) in phased))
+        write_together(push)
+
     def heads_held(push: Any, new: Any, parsed: Any) -> Any:
         phase = store_events(push, new, parsed)
         phased.add(str(push.device))
@@ -201,6 +211,8 @@ def test_the_runtime_items_of_one_session_from_two_devices_never_deadlock(
     monkeypatch.setattr(routes, "process", counted)
     monkeypatch.setattr(process, "store_events", heads_held)
     monkeypatch.setattr(process, "run_item", in_order)
+    monkeypatch.setattr(process, "send_events", heads_sent)
+    monkeypatch.setattr(process, "_write_together", rows_written)
     outbox.hub.clock.advance(0.3)  # the pacer's refill for one push of each device
     mac = runtime(2, session, vm_id="mac-0000e201", vm_kind="mac", size="mac")
     items = {
@@ -222,11 +234,13 @@ def test_the_runtime_items_of_one_session_from_two_devices_never_deadlock(
     for thread in pushes.values():
         thread.join(60)
     assert deadlocks == []
-    # no `runtime` item of either push ran before its push's event phase: neither holds a `cost_hour` row of the
-    # session while it waits for the scope head, so no cycle can form
+    # B's Mac item, whose chain writes, ran after its push's event phase; A's item writes nothing itself, and the
+    # rows of both were written under the scope head: neither push holds a `cost_hour` row of the session while it
+    # waits for the scope head, so no cycle can form
     runtime_items = [(device, after) for device, kind, after in ran if kind == "runtime"]
     assert sorted(device for device, _after in runtime_items) == sorted([outbox.device.id, other.id])
-    assert all(after for _device, after in runtime_items), runtime_items
+    assert (other.id, True) in runtime_items
+    assert sorted(written) == sorted([(outbox.device.id, True), (other.id, True)])
     for name in ("a", "b"):
         assert answers[name].status_code == 200, answers[name].text
         assert {result["status"] for result in answers[name].json()["results"]} == {"ok"}
@@ -461,6 +475,7 @@ def test_the_hold_of_the_scope_head_by_concurrent_pushes_of_a_runner_mix(
     for loaded in (False, True):
         for mode in ("events_first", "early"):
             with monkeypatch.context() as patch:
+                patch.setattr(process, "takes_heads_last", lambda *_args: False)  # rule 2, not 2a
                 if mode == "events_first":
                     patch.setattr(process, "early_items", lambda *_args: [])
                 busy(loaded)

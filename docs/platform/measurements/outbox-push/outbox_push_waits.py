@@ -40,7 +40,8 @@ LEAST_MS = 5
 """A wait shorter than this leaves no line in the log (ms)."""
 SETTINGS = {"log_lock_waits": "on", "deadlock_timeout": f"{LEAST_MS}ms", "log_line_prefix": "%n [%p] "}
 """What the measured server logs, and the time and backend each line begins with."""
-HEAD = "INSERT INTO hub.scope_head"
+HEAD = ("INSERT INTO hub.scope_head", "WITH heads AS (INSERT INTO hub.scope_head")
+"""How the statement that takes the scope heads begins: before the items of a push, or as the first of its last pipeline."""
 CLOCK = 0.003
 """The log gives a line's time in whole ms and after the event it names (s)."""
 IDLE_PAUSE, SAMPLE_PAUSE = 0.002, 0.001

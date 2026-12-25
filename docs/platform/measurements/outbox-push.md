@@ -73,10 +73,35 @@ It ran the turns 5, 0.2, 0.2 and 5 ms of the interpreter's switch interval; each
   They are not comparable with a run of the corrected form.
 - The other rows are not touched by that correction.
 
-### After the repair: not measured yet
+### After the four steps
 
-Run `tr-3f40ab42caaa` on 145d27cc ended after 70 seconds, before any test and any push: lint and types found three faults in the new tests.
-They are corrected; the run has to be made again.
+Run `tr-92386ad4553b` on b9bc9962, on 2 cores with all 11,765,396 events, before the scope head was taken later.
+The whole report as it left the run: [outbox-push/after-four-steps-2026-12-25.txt](outbox-push/after-four-steps-2026-12-25.txt).
+Each cell is the slowest push in ms and how many of all took over 100 ms:
+
+| Load | Push | Turn 1, 5 ms | Turn 2, 0.2 ms | Turn 3, 0.2 ms | Turn 4, 5 ms |
+|---|---|---|---|---|---|
+| Idle | 8 items | 37.3 (0 of 40) | 28.1 (0 of 40) | 40.0 (0 of 40) | 40.6 (0 of 40) |
+| Idle | 24 items | 80.0 (0 of 20) | 53.7 (0 of 20) | 50.9 (0 of 20) | 82.2 (0 of 20) |
+| Idle | Copy of 24 items | 16.6 (0 of 20) | 7.3 (0 of 20) | 12.2 (0 of 20) | 16.3 (0 of 20) |
+| Bursts by the clock | 8 items | 66.1 (0 of 96) | 124.5 (16 of 96) | 129.0 (8 of 100) | 59.0 (0 of 96) |
+| Bursts by the clock | 24 items | 111.2 (2 of 44) | 109.9 (1 of 45) | 78.5 (0 of 45) | 105.5 (1 of 44) |
+| Bursts by the clock | Copy of 24 items | 42.1 (0 of 44) | 19.1 (0 of 45) | 12.8 (0 of 45) | 24.4 (0 of 44) |
+| Permanently busy | 8 items | 154.2 (26 of 40) | 58.3 (0 of 40) | 67.2 (0 of 40) | 130.3 (18 of 40) |
+| Permanently busy | 24 items | 186.5 (20 of 20) | 94.3 (0 of 20) | 92.2 (0 of 20) | 179.3 (20 of 20) |
+| Permanently busy | Copy of 24 items | 85.7 (0 of 20) | 16.6 (0 of 20) | 14.1 (0 of 20) | 83.7 (0 of 20) |
+
+- **The pushes do not all stay within 100 ms.**
+  Beside the bursts pushes went over at both intervals; beside the permanently busy interpreter they did at 5 ms and none did at 0.2 ms.
+- No single statement took over 100 ms.
+- **Most burst rows say little:** hardly a push of them met a burst.
+  Of the pushes of 8 items 3, 69, 68 and 6 ran beside one in the four turns, of the originals of 24 items 6, 7, 3 and 3.
+  So only 8 items at 0.2 ms were really measured beside bursts, and the better figures of 8 items at 5 ms do not show that this interval is better there.
+  The load was [corrected after this run](#how-the-bursts-are-built).
+- With 8 items, 0.2 ms and a burst beside most pushes, two devices push into one scope and one waits for the other's scope head: up to 37.6 ms ([the proof](#the-proof)).
+- One check of this run was red, the layout of two Markdown files; the tests of the change therefore did not run in it.
+
+An earlier run, `tr-3f40ab42caaa` on 145d27cc, ended after 70 seconds at lint and types, before any push.
 
 ## Where the time goes
 
@@ -116,13 +141,13 @@ What this shows:
 
 ## The repair
 
-Built in four steps, each a commit of its own; not measured yet.
+Built in four steps, each a commit of its own, and measured [above](#after-the-four-steps); the scope head was moved after that.
 The savings are the measured times of what each step removes in the two slowest pushes of run 2; that they are really saved is assumed, because a later statement can meet the wait instead.
 
 | Step as built | 8 items, busy | 24 items, busy |
 |---|---|---|
 | 1. The six statements of the `session` frame leave the request: the notification worker runs them after the answer | up to 29.7 | up to 40.9 |
-| 2. Seven writes of the end of a push (receipts, counters, hours, days, tokens) go out in one pipeline and are waited for once | up to 34.0 | up to 10.1 |
+| 2. Seven writes of the end of a push (receipts, counters, hours, days, tokens) go out in one pipeline | up to 34.0 | up to 10.1 |
 | 3. The lock of the stream position and the three reads after it go out in one pipeline and are waited for once | up to 9.3 | up to 45.2 |
 | 4. The sign-in's read has no `COMMIT` of its own | up to 10.2 | up to 0.1 |
 | All four | up to 83.2 | up to 96.3 |
@@ -149,15 +174,16 @@ The savings are the measured times of what each step removes in the two slowest 
 - **The scope head.**
   Its row stays locked until the commit, so that `scope_seq` has no gap and commits in its order.
   Two pushes into one scope therefore wait for each other; only a shorter time from that statement to the commit shortens the wait.
-  Step 2 does that by six waits at most, and the proposal below would do more.
+  Step 2 does that by six waits at most, and [taking it later](#the-scope-head-is-taken-later) by more.
+  Pushes that take another shared lock keep the earlier order and the longer wait.
 
-### Proposal, not built: take the scope head later
+### The scope head is taken later
 
-To be built only if the next run proves that the wait is the row lock of another push ([how](#how-the-wait-for-the-scope-head-is-proven)).
+Built after run `tr-92386ad4553b` had [proven](#the-proof) that the wait is the row lock of another push into the same scope; not measured yet.
 
-**Today.**
+**Before.**
 The insert into `hub.scope_head` is number 22 of the 46 statements of run 2 (`_lock_heads` in `src/agent_hub/events/store.py`, called from `store_events` in `src/agent_hub/outbox/process.py`).
-Its row is held during the 18 statements after it, up to the commit, number 40:
+Its row was held during the 18 statements after it, up to the commit, number 40:
 
 | Number | Statement |
 |---|---|
@@ -170,10 +196,10 @@ Its row is held during the 18 statements after it, up to the commit, number 40:
 | 40 | The commit |
 
 - In the slowest push of 8 items these 18 took 63.7 ms in the hub, but at most 6.3 ms in PostgreSQL, the flush of the commit not included.
-  Another push into the scope waits for all of it.
-- After step 2 of the repair twelve waits for the interpreter are left under the lock, counted in the code: ten statements, the pipeline and the commit.
+  Another push into the scope waited for all of it.
+- After step 2 of the repair twelve waits for the interpreter were left under the lock, counted in the code: ten statements, the pipeline and the commit.
 
-**Why it is taken there.**
+**Why it was taken there.**
 
 - The number: each event stores its `scope_seq`, and the locked row gives it.
 - The order of the commits: readers go on from the last number they saw, so a lower one must never commit later.
@@ -193,28 +219,28 @@ The device's stream row comes before all of them (`outbox/process.py`, rule 1); 
 - Behind the audit lock: such a push holds the audit lock and waits for the head, while `POST /v1/events` or the registration of an operation holds the head and waits for the audit lock.
 - Behind the consumption rows (`cost_hour`): their key names no device, so a push of another device that took the head first can wait for the same row.
 
-**The proposal** is therefore the first statement of the last pipeline, not the last statement of all:
+**What is built** is therefore the first statement of the last pipeline, not the last statement of all (`outbox/process.py`, rule 2a):
 
-1. The checks of the events stay early, with the organization's row; they decide a refusal or a new sealing, as today.
+1. The checks of the events stay early, with the organization's row; they decide a refusal or a new sealing, as before.
 2. The items run, without the head.
 3. One pipeline sends the head together with the events, then the receipts, then the consumption rows.
 4. The commit.
 
 The order of the locks stays the one above.
 
-It applies only to a push that takes no other shared lock before its end: events without an audit row of their own, `metrics`, `runtime` items that run no statement, and `usage` items that book no charge.
-Every other push keeps today's order, because its items need the audit lock or write rows that others write under the head.
+It applies only to a push that takes no other shared lock before its end (`takes_heads_last`): events without an audit row of their own, `metrics`, `runtime` items that run no statement, and `usage` items that book no charge.
+Every other push keeps the earlier order, because its items need the audit lock or write rows that others write under the head.
 
 **What must be true for the events:**
 
 - They cannot be written before the head, because the number is part of the row and of its notification.
   Head and events become one statement, which computes both from the row it just raised.
-- The second look falls away in the pipeline.
-  A push whose event was stored meanwhile then fails at the unique ID, is rolled back and runs once more in today's order, as `RowsRefused` already does for a refused value.
+- There is no second look in the pipeline.
+  A push whose event was stored meanwhile fails at the unique ID, is rolled back and runs once more in the earlier order, as `RowsRefused` already does for a refused value.
 - Nothing before the commit needs the stored event; the live frame does, and it is sent after the commit.
 
 **What two pushes into one scope then wait for:** the statements of the other's last pipeline, at most 4.9 ms in PostgreSQL by the figures of run 2, two waits of its process for the interpreter in place of twelve, and the flush of its commit.
-The wait does not disappear, and the figures after such a change are not measured.
+The wait does not disappear.
 
 ## Method
 
@@ -244,7 +270,19 @@ The wait does not disappear, and the figures after such a change are not measure
 - Each insert of the scope heads of 5 ms and more is laid beside these waits: the report counts those with such a wait inside and names the longest without one.
 - The report ends with this proof and the longest waits in full.
 
-Tried in a work VM on a real PostgreSQL with stand-ins for the pushes: all 78 waits between two devices were named with the other device as holder, and the one behind a transaction that was no push as such.
+#### The proof
+
+Run `tr-92386ad4553b`, all four turns; the waits stand in full length in [the report](outbox-push/after-four-steps-2026-12-25.txt):
+
+- The insert of the scope heads had 103 waits of 5 ms and more, the longest 37.6 ms; no other statement had one.
+- All 103 were for a `ShareLock` on the transaction that holds the row of `scope_head`, and in all 103 that transaction was a push of the other device into the same scope.
+  In 86 of them `pg_locks` showed the holder with exactly the transaction ID waited for; for the other 17 no look caught it.
+- Of 286 looks at the holder 81 % found it between two statements, so PostgreSQL had nothing to do and waited for the hub.
+  Its last statement then was most often the insert into `usage_daily` (30 %), the read of `session_access` (13 %) or a savepoint command.
+  In 7 % it was in its `COMMIT`.
+- In the hub 140 of these inserts took 5 ms and more, and 90 of them hold such a wait; the longest without one took 18.4 ms.
+
+So the wait is the row lock of the other push, and that push holds it mostly while it waits for the interpreter.
 
 ## Cases
 
@@ -303,11 +341,16 @@ Production's 15 % already hold the hub's own work, its pushes included.
 In run `tr-1784e9018b98` of #2708, which used that form, 34 to 47 % of the windows were over 80 % of a core with 8 items and 76 to 81 % with 24.
 Since then:
 
-- A round of pushes comes about every 1.8 s.
-  It begins at a chance moment between 20 ms before and 110 ms after the begin of a group, so most pushes meet a burst, although few pushes run; the report counts them.
+- A round of pushes comes about every 1.8 s, and the report counts the pushes that met a burst.
   The share of pushes over 100 ms is therefore not the share in production.
 - The groups come as much more seldom as the pushes fill windows themselves, so that both together fill about 15 %.
   The client's threads run in the same process and count as well.
+
+**Corrected once more after run `tr-92386ad4553b`: at 5 ms, and with 24 items at both intervals, hardly a push met a burst.**
+The round and its group both came by the clock, the round between 20 ms before and 110 ms after the group's begin.
+The client runs in the hub's process, so a group held it up as well; most likely its push reached the hub only once the group was over (read from the counts above, not measured by itself).
+Since then the group of a round waits until the round's first push has reached the hub, and begins 0 to 20 ms later.
+That makes the burst rows harder than those of that run, at 5 ms above all; the two forms are not comparable.
 
 **Why a push is slower beside a burst than beside the permanently busy interpreter:**
 

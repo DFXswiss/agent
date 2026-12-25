@@ -30,6 +30,14 @@
    An early item after a resealed event was applied too soon: the early items and the event phase run in one
    savepoint, which a reseal before an early item rolls back, and the push then runs the events first and every item
    after them, as without early items, so nothing after the reseal is applied.
+2a. **The scope heads last.** Other pushes of a workgroup wait for its scope head, so a push whose items take no lock
+   another push waits for (`takes_heads_last`) only checks its events first (`check_events`: the organizations' rows,
+   no scope head), runs its items and takes the heads with the first statement of its last pipeline, which stores the
+   events as well (`send_events`, rule 4): no work of the hub's process lies between that lock and the answer of the
+   last statement (ADR-1191). The lock order stays: organization rows, scope heads, the audit lock, the common rows.
+   When it cannot be kept after all - an event is refused or asks for a reseal, another call stored one of the events
+   since the checks, a `usage` item wrote the limit of an access - the push is rolled back and run again by rule 2
+   (`HeadsFirst`).
 3. **Handlers in order.** Every other new item up to the stop runs its handler chain (`agent_hub.outbox.chains`) in
    its own savepoint, with the checked body of its kind (`agent_hub.outbox.bodies`); the bodies of all new items are
    checked before the push takes its first lock (`parse_all`, ADR-1191), and a chain of handlers that run no statement
@@ -78,12 +86,14 @@ import psycopg
 import pydantic
 
 from agent_hub.audit.chain import AuditRow, AuditRowInvalid, append_audits
+from agent_hub.audit.eventbatch import BATCHED_KINDS
 from agent_hub.errors import HubError
-from agent_hub.events.store import StoredEvent, append_events
+from agent_hub.events.store import Ready, StoredEvent, append_events, check_events, send_events
+from agent_hub.models import dfx
 from agent_hub.monitoring.rollup import RAW_RETENTION
 from agent_hub.outbox import handlers_event, handlers_session, runtime
-from agent_hub.outbox.base import Connection, ItemContext, PushContext
-from agent_hub.outbox.bodies import METRICS_WORKVMS, EventBody, RawItem, parse
+from agent_hub.outbox.base import Connection, HeadsFirst, ItemContext, PushContext
+from agent_hub.outbox.bodies import METRICS_WORKVMS, EventBody, RawItem, RuntimeBody, UsageBody, parse
 from agent_hub.outbox.chains import chains
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.transitions import TransitionRefused
@@ -625,14 +635,79 @@ def _audit_rejected(push: PushContext, rejected: Sequence[tuple[Planned, str]]) 
 
 
 def _keep(outcome: Outcome, item: ItemContext) -> None:
-    """What an applied item leaves for after the commit, and its rows for the end of the push (`ItemContext.together`);
-    a refused item's are dropped with its context."""
+    """What an applied item leaves for after the commit; a refused item's is dropped with its context."""
     outcome.effects.extend(item.effects)
     outcome.after.extend(item.after)
     outcome.notices.extend(item.notices)
     outcome.later.extend(item.later)
+
+
+def _leave_rows(item: ItemContext) -> None:
+    """The rows an applied item leaves for the end of the push (`ItemContext.together`); a refused item's are dropped
+    with its context."""
     for write, rows in item.batches.items():
         item.push.batches.setdefault(write, []).extend(rows)
+
+
+FREE_KINDS = frozenset({"event", "metrics", "runtime", "usage"})
+"""The kinds a push that takes its scope heads last may hold (`heads_last`)."""
+
+
+def _free(push: PushContext, entry: Planned, body: object) -> bool:
+    """The item takes no lock that pushes of other devices wait for before the end of the push (`heads_last`)."""
+    if entry.item.item_kind not in FREE_KINDS:
+        return False
+    if isinstance(body, Unparsed):  # refused in its place, by nothing but its rejection; an event decides the order
+        return entry.item.item_kind != "event"
+    if isinstance(body, EventBody):
+        header = body.event.get("header")
+        kind = header.get("kind") if isinstance(header, dict) else None
+        return isinstance(kind, str) and kind in BATCHED_KINDS
+    if isinstance(body, RuntimeBody):
+        return entry.origin_seq in push.quiet
+    if isinstance(body, UsageBody):
+        # a platform device's access is charged at once; an org device's cost of platform access weighs on its key's row
+        platform = push.platform_device()
+        weighs = body.access_origin == dfx.PLATFORM and body.delta.cost_micro_usd != 0
+        return body.access_origin == "own" or not (platform or weighs)
+    return True
+
+
+def takes_heads_last(push: PushContext, new: Sequence[Planned], parsed: dict[int, object]) -> bool:
+    """Rule 2a: the push takes its scope heads after its items. Only a push whose items take no shared lock before its
+    end: events of `BATCHED_KINDS` (no audit row of their own, no lock of a run), `metrics` items, `runtime` items that
+    run no statement (`PushContext.quiet`) and `usage` items that book no charge and no cost of a device's key."""
+    if not push.together or not NO_STATEMENTS.issuperset(chains()["event"]):
+        return False
+    return any(entry.item.item_kind == "event" for entry in new) and all(
+        _free(push, entry, parsed[entry.origin_seq]) for entry in new
+    )
+
+
+def _check_first(push: PushContext, new: Sequence[Planned], parsed: dict[int, object]) -> tuple[list[int], Ready]:
+    """Rule 2a: the checks of the push's events, their `origin_seq`s first; a refused event is left to the order of
+    rule 2, which finds it and decides between its rejection and a reseal (`HeadsFirst`)."""
+    events = [
+        (entry.origin_seq, cast(EventBody, parsed[entry.origin_seq]).event)
+        for entry in new
+        if entry.item.item_kind == "event"
+    ]
+    seqs = [seq for seq, _event in events]
+    try:
+        ready = check_events(
+            push.connection,
+            [event for _seq, event in events],
+            str(push.device),
+            now=push.now,
+            root_key=push.root_key,
+            origin_seqs=seqs,
+        )
+    except HubError as error:
+        _content_refusal(error)
+        raise HeadsFirst from error
+    except DATA_REFUSALS as error:
+        raise HeadsFirst from error
+    return seqs, ready
 
 
 class RowsRefused(Exception):
@@ -648,15 +723,24 @@ def _write_together(push: PushContext) -> None:
         write(push, push.batches[write])
 
 
-def _book(push: PushContext, receipts: tuple[Any, ...], rejected: Sequence[tuple[Planned, str]]) -> None:
+def _book(
+    push: PushContext, receipts: tuple[Any, ...], rejected: Sequence[tuple[Planned, str]], ready: Ready | None = None
+) -> list[StoredEvent]:
     """Rules 4 and 5: the receipts with the stream position, the `outbox.rejected` rows and the rows the items left for
     the end of the push, in this order in one pipeline (ADR-1191, as `agent_hub.tasks.completion.report`). The server
     runs the statements in the order they are sent, each with its own snapshot, so the locks are taken in the order of
     before; the block's end waits for all answers and raises the first failure, still inside the push's transaction. A
     refusal of data is one of the common rows' (`RowsRefused`) when the push has any. A push that leaves neither
-    rejections nor common rows runs its one statement without a pipeline, which would only add a wait."""
+    rejections nor common rows runs its one statement without a pipeline, which would only add a wait.
+
+    With `ready` (rule 2a) the first statement takes the scope heads and stores these events, which are returned: the
+    heads are held while the server runs what stands behind it in the pipeline, and for the commit. A refusal of data,
+    or an event another call stored since the checks, runs the push again with its events first (`HeadsFirst`)."""
+    read: Callable[[], list[StoredEvent]] = list
     try:
-        with push.connection.pipeline() if rejected or push.batches else nullcontext():
+        with push.connection.pipeline() if ready or rejected or push.batches else nullcontext():
+            if ready is not None:
+                read = send_events(push.connection, ready, now=push.now)
             push.connection.execute(RECEIPTS, receipts)
             # the audit rows after every other lock: the audit lock is held from here to the commit
             _audit_rejected(push, rejected)
@@ -664,9 +748,16 @@ def _book(push: PushContext, receipts: tuple[Any, ...], rejected: Sequence[tuple
             # takes them in this order, and none waits for the audit lock while it holds a row another push writes
             _write_together(push)
     except DATA_REFUSALS as error:
+        if ready is not None:
+            raise HeadsFirst from error
         if not push.batches:
             raise
         raise RowsRefused from error
+    except psycopg.errors.UniqueViolation as error:
+        if ready is None or error.diag.table_name != "event":
+            raise
+        raise HeadsFirst from error
+    return read()
 
 
 def process(
@@ -680,11 +771,13 @@ def process(
     read_log: ReadLog | None = None,
     admin: bool = False,
     together: bool = True,
+    heads_last: bool = False,
 ) -> Outcome:
     """Apply one push in the caller's transaction (module docstring); `online_seconds` reaches the handlers through
     the push context (ADR-631), and so does the hub's `read_log` (the windows of read rows,
     `agent_hub.outbox.handlers_audit`), and `admin`, the switch `admin_private_accesses` (ADR-1907), to the `usage`
-    items. With `together` (rule 5) it may raise `RowsRefused`, which the caller answers with a second run."""
+    items. With `together` (rule 5) it may raise `RowsRefused`, with `heads_last` (rule 2a) `HeadsFirst`; the caller
+    answers each with a second run."""
     found = seen(connection, device, items)
     if found.last is not None and all(item.origin_seq <= found.last for item in items):
         # only resends of committed items (a late copy, ADR-050): answered from the committed receipts, without a lock
@@ -709,8 +802,15 @@ def process(
     new = [entry for entry in planned if not entry.resend]
     # ADR-631 section 1: the rooms of the session transitions, before the event phase takes the audit lock
     handlers_session.prepare(push, [entry.item for entry in new])
-    # rule 2: the items that need none of its locks before the event phase, so the scope heads are held the shortest
-    ran, phase = early_then_events(push, new, parsed, early_items(new, parsed))
+    checked: tuple[list[int], Ready] | None = None
+    if heads_last and takes_heads_last(push, new, parsed):  # rule 2a
+        push.heads_last = True
+        checked = _check_first(push, new, parsed)
+        ran, phase = {}, EventPhase()
+    else:
+        # rule 2: the items that need none of its locks before the event phase, so the scope heads are held the shortest
+        ran, phase = early_then_events(push, new, parsed, early_items(new, parsed))
+    kept: list[tuple[Planned, ItemContext]] = []
     outcome = Outcome(acked_through=last, results=[])
     receipts: list[tuple[UUID, int, str, bytes, str, str | None, datetime]] = []
     rejected: list[tuple[Planned, str]] = []
@@ -729,11 +829,13 @@ def process(
             if early is None:
                 stored = phase.stored.get(seq)
                 item = ItemContext(push=push, origin_seq=seq, item_kind=entry.item.item_kind, stored=stored)
-                refusal = run_item(item, entry.item, parsed[seq])
+                if checked is None or entry.item.item_kind != "event":  # else once it is stored, below
+                    refusal = run_item(item, entry.item, parsed[seq])
             else:
                 item, refusal = early  # ran before the event phase (rule 2)
             if refusal is None:
-                _keep(outcome, item)
+                _leave_rows(item)
+                kept.append((entry, item))
         code = None if refusal is None else refusal.code
         if refusal is None:
             outcome.results.append(Result(seq, "ok"))
@@ -746,5 +848,12 @@ def process(
         outcome.acked_through = seq
     if receipts:
         columns = [list(column) for column in zip(*receipts, strict=True)]
-        _book(push, (*columns, outcome.acked_through, device), rejected)
+        seqs, ready = ([], None) if checked is None else checked
+        stored_last = _book(push, (*columns, outcome.acked_through, device), rejected, ready)
+        phase.stored.update(zip(seqs, stored_last, strict=True))
+    for entry, item in kept:
+        if checked is not None and entry.item.item_kind == "event":
+            item.stored = phase.stored[entry.origin_seq]
+            run_item(item, entry.item, parsed[entry.origin_seq])  # runs no statement (`takes_heads_last`)
+        _keep(outcome, item)
     return outcome

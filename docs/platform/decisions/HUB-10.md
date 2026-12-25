@@ -44,6 +44,11 @@ ADR-030 (receipts, handler chains).
    Since #2742 these three reads go out in one pipeline behind the lock of the device's stream row (`agent_hub.outbox.process._position`): the row stays the first lock of a push, the reads lock nothing, and the server runs them once the lock is held.
    Their rows of `reservation_counter`, `cost_hour` and `unheld_cost_hour` are written once per push, summed per key and in key order, after the receipts and the audit rows of refused items (`ItemContext.together`), so a push that needs the audit lock has it before it writes a consumption row.
    When the database refuses one of these rows as data, the push is rolled back and runs once more with every item writing its own rows in its savepoint, so only the item at fault is rejected (decision 8).
+   Amended by #2742 (ADR-1191): a push whose items take no lock another push waits for only checks its events first and stores them last (`agent_hub.outbox.process.takes_heads_last`).
+   Its items are events of `BATCHED_KINDS`, `metrics` items, `runtime` items that run no statement and `usage` items that book no charge.
+   The first statement of its last pipeline takes the scope heads and inserts the events; the receipts, the audit rows of refused items and the common rows follow in the same pipeline, then the commit.
+   The lock order of HUB-06 decision 11a stays.
+   When an event is refused or needs a reseal, another call stored one of the events meanwhile, or a `usage` item ended the limit of an access, the push is rolled back and runs once more with its events first (`HeadsFirst`).
 8. **Content refusal vs. server failure.**
    A `HubError` with a status below 500 (including `401 signature_invalid` of a
    bad event signature), a body that breaks its contract (`request_invalid`) and a value the database refuses as data

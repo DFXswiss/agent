@@ -2,12 +2,12 @@
 its workgroup.
 
 The scope head of a workgroup (`hub.scope_head`) is the one row every event of the workgroup takes its `scope_seq`
-from: a push holds it from the call that creates and locks it (`agent_hub.events.store._lock_heads`) to its commit, and
-every other push, registration and event of the workgroup waits for it meanwhile. Measured on the push's thread: the
-statements the push runs from that call to its commit, its commit included. Held: their number does not grow with the
-events of the push (the heads, the second look for replays, the increments, the rows with their notifications and the
-bookkeeping are one statement each), every event of the push gets its `scope_seq` without a gap and in the order of
-the push, and every body of the push is checked before the lock.
+from: a push holds it from the call that creates and locks it (`agent_hub.events.store._lock_heads`, or the first
+statement of its last pipeline, `send_events`: `test_heads_last.py`) to its commit, and every other push, registration
+and event of the workgroup waits for it meanwhile. Measured on the push's thread: the statements the push runs from that
+call to its commit, its commit included. Held: their number does not grow with the events of the push (the heads with
+the rows and their notifications are one statement, the bookkeeping another), every event of the push gets its
+`scope_seq` without a gap and in the order of the push, and every body of the push is checked before the lock.
 
 The whole push, measured as the statements of its request: a push of forty session events runs the same statements
 as one of a single event (the checks read once per push what they read per event before), and a push of only resends
@@ -26,15 +26,14 @@ import pytest
 from agent_hub.errors import HubError
 from agent_hub.events import store
 from agent_hub.http import timing
-from agent_hub.outbox import bodies
+from agent_hub.outbox import bodies, process
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.outbox.support import Outbox
 
 ROUTE = "/v1/device/outbox"
-LOCKED_STATEMENTS = 6
-"""The most statements a push of only events runs from the lock of its scope heads to its commit: the creation, lock
-and increment of the heads, the second look for replays, the rows with their notifications, the release of the event
-phase's savepoint, the receipts with the stream position and the commit."""
+LOCKED_STATEMENTS = 4
+"""The most statements a push of only events runs from the lock of its scope heads to its commit: the heads with the
+events and their notifications, the receipts with the stream position, the one wait for both and the commit."""
 PUSH_STATEMENTS = 18
 """The most statements a whole push of only session events runs, whatever their number: the device's sign-in (3) and
 the push's transaction (15). Develop before this change ran 29 for one event and 419 for forty (10 per event)."""
@@ -78,10 +77,15 @@ class Holds:
 def holds(monkeypatch: pytest.MonkeyPatch) -> Holds:
     found = Holds()
     lock_heads, done, parse = store._lock_heads, timing.statement_done, bodies.parse
+    send_events = process.send_events
 
     def measured_lock(*args: Any, **kwargs: Any) -> Any:
         found.locked()
         return lock_heads(*args, **kwargs)
+
+    def measured_send(*args: Any, **kwargs: Any) -> Any:
+        found.locked()
+        return send_events(*args, **kwargs)
 
     def measured_done(query: Any, seconds: float, **kwargs: Any) -> None:
         done(query, seconds, **kwargs)
@@ -100,6 +104,7 @@ def holds(monkeypatch: pytest.MonkeyPatch) -> Holds:
         return parse(*args, **kwargs)
 
     monkeypatch.setattr(store, "_lock_heads", measured_lock)
+    monkeypatch.setattr(process, "send_events", measured_send)
     monkeypatch.setattr(timing, "statement_done", measured_done)
     monkeypatch.setattr("agent_hub.outbox.process.parse", measured_parse)
     return found
