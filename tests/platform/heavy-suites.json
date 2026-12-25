@@ -2539,6 +2539,484 @@
       "web/e2e/",
       "web/e2e/devices/",
       "web/e2e/volume/"
+    ],
+    "src/agent_cli/chain.py": [
+      "tests/test_chain.py",
+      "tests/test_coordinator_healing.py",
+      "tests/test_lane_launch_coverage.py",
+      "tests/test_run.py",
+      "tests/test_account_pool.py"
+    ],
+    "src/agent_cli/cli_bridge.py": [
+      "tests/test_cli_bridge.py"
+    ],
+    "src/agent_cli/driver_ids.py": [
+      "tests/test_driver_ids.py"
+    ],
+    "src/agent_cli/environment_approval.py": [
+      "tests/test_environment_approval.py",
+      "tests/test_a38_draft_hold.py",
+      "tests/test_held_run_drain.py"
+    ],
+    "src/agent_cli/error_fix_act.py": [
+      "tests/test_error_fix_act.py",
+      "tests/test_lane_launch_coverage.py",
+      "tests/test_run.py",
+      "tests/test_account_pool.py"
+    ],
+    "src/agent_cli/errors.py": [
+      "tests/test_errors.py",
+      "tests/test_lane.py",
+      "tests/test_run.py",
+      "tests/test_account_pool.py"
+    ],
+    "src/agent_cli/finalize.py": [
+      "tests/test_finalize.py",
+      "tests/test_runner_cmd.py"
+    ],
+    "src/agent_cli/health.py": [
+      "tests/test_health.py",
+      "tests/test_runner_worker.py"
+    ],
+    "src/agent_cli/hub_assign.py": [
+      "tests/test_hub_assign.py"
+    ],
+    "src/agent_cli/ingest.py": [
+      "tests/test_ingest.py",
+      "tests/test_dispatch.py",
+      "tests/test_reap.py"
+    ],
+    "src/agent_cli/jobs.py": [
+      "tests/test_jobs.py"
+    ],
+    "src/agent_cli/keep_working.py": [
+      "tests/test_keep_working.py"
+    ],
+    "src/agent_cli/knock.py": [
+      "tests/test_knock.py"
+    ],
+    "src/agent_cli/mail_act.py": [
+      "tests/test_mail_act.py",
+      "tests/test_lane_launch_coverage.py",
+      "tests/test_run.py",
+      "tests/test_account_pool.py"
+    ],
+    "src/agent_cli/object_ids.py": [
+      "tests/test_object_ids.py",
+      "tests/platform/test_runner_coordination_ceiling.py"
+    ],
+    "src/agent_cli/outputs.py": [
+      "tests/test_outputs.py"
+    ],
+    "src/agent_cli/pane_state.py": [
+      "tests/test_pane_state.py"
+    ],
+    "src/agent_cli/pending.py": [
+      "tests/test_pending.py",
+      "tests/test_daemon.py"
+    ],
+    "src/agent_cli/preconditions.py": [
+      "tests/test_preconditions.py",
+      "tests/test_coordinator_a38_model.py",
+      "tests/test_order_docs.py",
+      "tests/test_conflict_remedy.py"
+    ],
+    "src/agent_cli/rpc_usage.py": [
+      "tests/test_rpc_usage.py"
+    ],
+    "src/agent_cli/small_change.py": [
+      "tests/test_small_change.py",
+      "tests/test_lane_launch_coverage.py",
+      "tests/test_run.py",
+      "tests/test_account_pool.py"
+    ],
+    "src/agent_cli/telegram_act.py": [
+      "tests/test_telegram_act.py",
+      "tests/test_supervise.py"
+    ],
+    "src/agent_cli/workspace.py": [
+      "tests/test_workspace.py"
+    ],
+    "src/agent_core/log_redact.py": [
+      "tests/test_log_redact.py"
+    ],
+    "src/agent_core/teams.py": [
+      "tests/test_teams.py",
+      "tests/test_keys_file.py",
+      "tests/test_record_commands.py"
+    ],
+    "src/agent_doubles/github/deviceflow.py": [
+      "tests/platform/doubles/github/test_deviceflow.py"
+    ],
+    "src/agent_doubles/github/faults.py": [
+      "tests/platform/doubles/github/test_faults.py"
+    ],
+    "src/agent_doubles/github/objects.py": [
+      "tests/platform/doubles/github/test_objects.py",
+      "tests/platform/runner/github/test_gitwire.py",
+      "tests/platform/runner/github/test_merge_reviews.py"
+    ],
+    "src/agent_doubles/mail/imap.py": [
+      "tests/platform/doubles/mail/test_imap.py"
+    ],
+    "src/agent_doubles/mail/oauth.py": [
+      "tests/platform/doubles/mail/test_oauth.py",
+      "tests/platform/runner/mail/test_oauth.py",
+      "tests/platform/tool/test_mailsignin.py"
+    ],
+    "src/agent_doubles/mail/smtp.py": [
+      "tests/platform/doubles/mail/test_smtp.py"
+    ],
+    "src/agent_doubles/mail/store.py": [
+      "tests/platform/doubles/mail/test_store.py"
+    ],
+    "src/agent_doubles/mail/tcp.py": [
+      "tests/platform/doubles/mail/test_tcp.py"
+    ],
+    "src/agent_doubles/mtproto/crypto.py": [
+      "tests/platform/doubles/mtproto/test_crypto.py"
+    ],
+    "src/agent_doubles/mtproto/double.py": [
+      "tests/platform/doubles/mtproto/test_double.py",
+      "tests/platform/runner/vaultuse/test_telegram.py",
+      "tests/platform/tool/test_vault_telegram.py"
+    ],
+    "src/agent_doubles/mtproto/tl.py": [
+      "tests/platform/doubles/mtproto/test_tl.py"
+    ],
+    "src/agent_guest/attach.py": [
+      "tests/platform/guest/test_attach.py",
+      "tests/platform/hub/stream/test_terminal_e2e.py"
+    ],
+    "src/agent_guest/bootkey.py": [
+      "tests/platform/guest/test_bootkey.py",
+      "tests/platform/guest/gateway/test_relay.py",
+      "tests/platform/atk/test_program_counterparts.py",
+      "tests/platform/runner/relay/test_grants.py"
+    ],
+    "src/agent_guest/capacity.py": [
+      "tests/platform/guest/test_capacity.py",
+      "tests/platform/guest/hooks/test_late_decision.py"
+    ],
+    "src/agent_guest/codex_runtime.py": [
+      "tests/platform/guest/test_codex_runtime.py",
+      "tests/platform/guest/relay/test_credential_guard.py",
+      "tests/platform/guest/sessions/test_codex_contexts.py",
+      "tests/platform/atk/test_program_acceptance.py"
+    ],
+    "src/agent_guest/contentfree.py": [
+      "tests/platform/guest/test_contentfree.py",
+      "tests/platform/guest/metrics/test_metrics.py",
+      "tests/platform/hub/events/test_append.py"
+    ],
+    "src/agent_guest/contract_version.py": [
+      "tests/platform/guest/test_contract_version.py",
+      "tests/platform/runner/contexts/test_aliases.py",
+      "tests/platform/runner/github/test_hot52_waiting.py",
+      "tests/platform/runner/sessions/test_default_models.py",
+      "tests/platform/runner/subagents/test_guest_changes.py"
+    ],
+    "src/agent_guest/early_stop.py": [
+      "tests/platform/guest/test_early_stop.py",
+      "tests/platform/guest/sessions/test_start_rules.py"
+    ],
+    "src/agent_guest/fscrypt.py": [
+      "tests/platform/guest/test_fscrypt.py",
+      "tests/platform/guest/sessions/test_folders.py"
+    ],
+    "src/agent_guest/handover.py": [
+      "tests/platform/guest/test_handover.py"
+    ],
+    "src/agent_guest/hook_summary.py": [
+      "tests/platform/guest/test_hook_summary.py",
+      "tests/platform/guest/capture/test_capture.py",
+      "tests/platform/guest/hooks/test_answer_by.py",
+      "tests/platform/guest/sessions/test_draft_pr.py"
+    ],
+    "src/agent_guest/journalseal.py": [
+      "tests/platform/guest/test_journalseal.py",
+      "tests/platform/guest/sessions/test_folders.py",
+      "tests/platform/runner/sessions/test_bounded_records.py"
+    ],
+    "src/agent_guest/memory.py": [
+      "tests/platform/guest/test_memory.py"
+    ],
+    "src/agent_guest/moved_target.py": [
+      "tests/platform/guest/test_moved_target.py"
+    ],
+    "src/agent_guest/ogg.py": [
+      "tests/platform/guest/test_ogg.py",
+      "tests/platform/guest_linux/test_transcribe_linux.py"
+    ],
+    "src/agent_guest/profiler.py": [
+      "tests/platform/guest/test_profiler.py",
+      "tests/platform/runner/guestlink/test_client.py",
+      "tests/platform/runner/profiling/test_host.py",
+      "tests/platform/runner/vm/test_operator_root.py"
+    ],
+    "src/agent_guest/profiles.py": [
+      "tests/platform/guest/test_profiles.py",
+      "tests/platform/guest/hooks/test_question_rule.py",
+      "tests/platform/guest/sessions/test_codex_lifecycle.py",
+      "tests/platform/tool/test_telegram_files.py"
+    ],
+    "src/agent_guest/scanner.py": [
+      "tests/platform/guest/test_scanner.py",
+      "tests/platform/guest/capture/test_idle_cost.py",
+      "tests/platform/guest/sessions/test_codex_contexts.py",
+      "tests/platform/guest_linux/capture/test_capture_linux.py",
+      "tests/platform/atk/test_evidence.py"
+    ],
+    "src/agent_guest/ticker.py": [
+      "tests/platform/guest/test_ticker.py",
+      "tests/platform/guest/capture/test_reconcile.py",
+      "tests/platform/guest/sessions/test_fail_running.py"
+    ],
+    "src/agent_guest/toolsready.py": [
+      "tests/platform/guest/test_toolsready.py",
+      "tests/platform/guest/mcp/test_mcp.py",
+      "tests/platform/guest/sessions/test_agy_lifecycle.py",
+      "tests/platform/guest_linux/delivery/test_delivery_linux.py",
+      "tests/platform/guest_linux/test_contexts_linux.py"
+    ],
+    "src/agent_guest/transcribe.py": [
+      "tests/platform/guest/test_transcribe.py",
+      "tests/platform/guest/orchestrator/test_telegram_voice.py",
+      "tests/platform/guest_linux/test_transcribe_linux.py",
+      "tests/platform/runner/guestlink/test_telegram_voice.py",
+      "tests/platform/runner/telegram/test_voice.py"
+    ],
+    "src/agent_guest/turn_rules.py": [
+      "tests/platform/guest/test_turn_rules.py"
+    ],
+    "src/agent_hub/github_calls.py": [
+      "tests/platform/hub/test_github_calls.py",
+      "tests/platform/hub/deliveryledger/test_listing.py",
+      "tests/platform/hub/monitoring/test_github_breakdown.py"
+    ],
+    "src/agent_platform/alone.py": [
+      "tests/platform/tool/test_alone.py"
+    ],
+    "src/agent_platform/automation.py": [
+      "tests/platform/tool/test_automation.py"
+    ],
+    "src/agent_platform/flamegraph.py": [
+      "tests/platform/tool/test_flamegraph.py"
+    ],
+    "src/agent_platform/follow.py": [
+      "tests/platform/tool/test_follow.py"
+    ],
+    "src/agent_platform/reports.py": [
+      "tests/platform/tool/test_reports.py",
+      "tests/platform/hub/reports/test_tool_pages.py"
+    ],
+    "src/agent_platform/viewcheck.py": [
+      "tests/platform/tool/test_viewcheck.py"
+    ],
+    "src/agent_platform/vmsize.py": [
+      "tests/platform/tool/test_vmsize.py",
+      "tests/platform/tool/test_alone.py",
+      "tests/platform/tool/test_testruns.py"
+    ],
+    "src/agent_platform/weblinks.py": [
+      "tests/platform/tool/test_weblinks.py",
+      "tests/platform/tool/realhub/test_task_url_realhub.py"
+    ],
+    "src/agent_platform/wsclient.py": [
+      "tests/platform/tool/test_wsclient.py",
+      "tests/platform/tool/hostchrome/test_hostchrome_isolation.py",
+      "tests/platform/hub/stream/test_terminal_e2e.py",
+      "tests/platform/tool/test_windowfiles.py",
+      "tests/platform/tool/test_terminal.py"
+    ],
+    "src/agent_runner/failplace.py": [
+      "tests/platform/runner/test_failplace.py",
+      "tests/platform/runner/workvm/test_tasks.py",
+      "tests/platform/runner/workvm/test_manager.py"
+    ],
+    "src/agent_runner/files.py": [
+      "tests/platform/runner/test_files.py",
+      "tests/platform/runner/install/test_daemons.py"
+    ],
+    "src/agent_runner/hardware.py": [
+      "tests/platform/runner/test_hardware.py",
+      "tests/platform/tool/test_ownmac.py"
+    ],
+    "src/agent_runner/httpshare.py": [
+      "tests/platform/runner/test_httpshare.py",
+      "tests/platform/runner/guestlink/test_client.py",
+      "tests/platform/runner/vaultuse/test_web.py",
+      "tests/platform/runner/telegram/test_client.py"
+    ],
+    "src/agent_runner/logrepeat.py": [
+      "tests/platform/runner/test_logrepeat.py"
+    ],
+    "src/agent_runner/logstamp.py": [
+      "tests/platform/runner/test_logstamp.py"
+    ],
+    "src/agent_runner/procmem.py": [
+      "tests/platform/runner/test_procmem.py",
+      "tests/platform/runner/storepool/test_pool.py"
+    ],
+    "src/agent_runner/service.py": [
+      "tests/platform/runner/test_service.py",
+      "tests/platform/release/test_runner_update.py",
+      "tests/platform/runner/profiling/test_install.py"
+    ],
+    "src/agent_runner/supervisor.py": [
+      "tests/platform/runner/test_supervisor.py"
+    ],
+    "src/agent_runner/taskseal.py": [
+      "tests/platform/runner/test_taskseal.py",
+      "tests/platform/runner/queries/test_projection.py",
+      "tests/platform/runner/subagents/test_remote.py",
+      "tests/platform/runner/sync/test_scope_queue.py",
+      "tests/platform/runner/taskwipe/test_wipe.py"
+    ],
+    "src/agent_runner/threads.py": [
+      "tests/platform/runner/test_threads.py"
+    ],
+    "web/src/core/analysis/analysis.ts": [
+      "web/tests/core/analysis/analysis.test.ts"
+    ],
+    "web/src/core/assets/integrity.ts": [
+      "web/tests/core/assets/integrity.test.ts",
+      "web/tests/ui/chunk-boundary.test.tsx",
+      "web/tests/ui/workgroups.test.tsx"
+    ],
+    "web/src/core/attachments/transfer.ts": [
+      "web/tests/core/attachments/transfer.test.ts"
+    ],
+    "web/src/core/attention/agent-state.ts": [
+      "web/tests/core/attention/agent-state.test.ts"
+    ],
+    "web/src/core/attention/load.ts": [
+      "web/tests/core/attention/load.test.ts",
+      "web/tests/core/work/rows.test.ts"
+    ],
+    "web/src/core/attention/situation.ts": [
+      "web/tests/core/attention/situation.test.ts"
+    ],
+    "web/src/core/attention/tiles.ts": [
+      "web/tests/core/attention/tiles.test.ts",
+      "web/tests/ui/attention.test.tsx"
+    ],
+    "web/src/core/attention/view.ts": [
+      "web/tests/core/attention/view.test.ts"
+    ],
+    "web/src/core/browser/bandwidth.ts": [
+      "web/tests/core/browser/bandwidth.test.ts"
+    ],
+    "web/src/core/browser/frame.ts": [
+      "web/tests/core/browser/frame.test.ts"
+    ],
+    "web/src/core/browser/live.ts": [
+      "web/tests/core/browser/live.test.ts"
+    ],
+    "web/src/core/browser/record.ts": [
+      "web/tests/core/browser/record.test.ts",
+      "web/tests/core/chat/workvm.test.ts",
+      "web/tests/ui/claude-items.test.tsx",
+      "web/tests/ui/browser.test.tsx"
+    ],
+    "web/src/core/browser/sessions.ts": [
+      "web/tests/core/browser/sessions.test.ts"
+    ],
+    "web/src/core/browser/shape.ts": [
+      "web/tests/core/browser/shape.test.ts"
+    ],
+    "web/src/core/browser/watchlist.ts": [
+      "web/tests/core/browser/watchlist.test.ts",
+      "web/tests/core/account/browser.test.ts",
+      "web/tests/ui/browser.test.tsx"
+    ],
+    "web/src/core/community/engine.ts": [
+      "web/tests/core/community/engine.test.ts",
+      "web/tests/core/jobs/community.test.ts",
+      "web/tests/ui/community.test.tsx"
+    ],
+    "web/src/core/lists/text.ts": [
+      "web/tests/core/lists/text.test.ts",
+      "web/tests/ui/mention-places.test.tsx"
+    ],
+    "web/src/core/lists/window.ts": [
+      "web/tests/core/lists/window.test.ts"
+    ],
+    "web/src/core/modes/modes.ts": [
+      "web/tests/core/modes/modes.test.ts"
+    ],
+    "web/src/core/notifications/actions.ts": [
+      "web/tests/core/notifications/actions.test.ts"
+    ],
+    "web/src/core/notifications/work-kinds.ts": [
+      "web/tests/core/notifications/work-kinds.test.ts"
+    ],
+    "web/src/core/operations/renamed.ts": [
+      "web/tests/core/operations/renamed.test.ts"
+    ],
+    "web/src/core/platform/fleet-view.ts": [
+      "web/tests/core/platform/fleet-view.test.ts"
+    ],
+    "web/src/core/platform/fleet.ts": [
+      "web/tests/core/platform/fleet.test.ts"
+    ],
+    "web/src/core/platform/invites.ts": [
+      "web/tests/core/platform/invites.test.ts",
+      "web/tests/ui/platform-invites.test.tsx",
+      "web/tests/ui/org-lists.test.tsx"
+    ],
+    "web/src/core/platform/vm-queue.ts": [
+      "web/tests/core/platform/vm-queue.test.ts",
+      "web/tests/ui/vm-queue.test.tsx"
+    ],
+    "web/src/core/platform/work-starts.ts": [
+      "web/tests/core/platform/work-starts.test.ts"
+    ],
+    "web/src/core/push/api.ts": [
+      "web/tests/core/push/api.test.ts",
+      "web/tests/ui/login.test.tsx",
+      "web/tests/ui/shell.test.tsx",
+      "web/tests/ui/invite.test.tsx"
+    ],
+    "web/src/core/push/device.ts": [
+      "web/tests/core/push/device.test.ts",
+      "web/tests/ui/login.test.tsx",
+      "web/tests/ui/shell.test.tsx",
+      "web/tests/ui/invite.test.tsx"
+    ],
+    "web/src/core/push/open.ts": [
+      "web/tests/core/push/open.test.ts",
+      "web/tests/ui/push.test.tsx"
+    ],
+    "web/src/core/requests/bodies.ts": [
+      "web/tests/core/requests/bodies.test.ts",
+      "web/tests/core/credentials/central.test.ts",
+      "web/tests/core/release/releaseReview.test.ts"
+    ],
+    "web/src/core/requests/watch.ts": [
+      "web/tests/core/requests/watch.test.ts"
+    ],
+    "web/src/core/support/area.ts": [
+      "web/tests/core/support/area.test.ts",
+      "web/tests/ui/support.test.tsx"
+    ],
+    "web/src/core/support/names.ts": [
+      "web/tests/core/support/names.test.ts"
+    ],
+    "web/src/core/support/release.ts": [
+      "web/tests/core/support/release.test.ts",
+      "web/tests/ui/support.test.tsx"
+    ],
+    "web/src/core/theme/theme.ts": [
+      "web/tests/core/theme/theme.test.ts"
+    ],
+    "web/src/core/urgency/hold.ts": [
+      "web/tests/core/urgency/hold.test.ts",
+      "web/tests/ui/urgency-hold.test.tsx"
+    ],
+    "web/src/core/vmsize.ts": [
+      "web/tests/core/vmsize.test.ts",
+      "web/tests/core/chat/resources.test.ts"
     ]
   },
   "discovery": {

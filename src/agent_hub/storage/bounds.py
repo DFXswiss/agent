@@ -394,6 +394,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "subscription_need": ("latest", "one row per subscription record while it needs something (SUB-NEED)"),
         "subscription_transfer": ("entity", "one row per transfer job an admin started (ADR-1892)"),
         "subscription_transfer_item": ("entity", "one row per record of a transfer job, at most 200 (ADR-1892)"),
+        "org_rotation_record": (
+            "retention",
+            "the uploaded records of a rotation of an organization's key: the job subscriptions.prune_rotations removes"
+            " those of a finished rotation and those older than an hour (ADR-1882)",
+        ),
         "subscription_address": (
             "record",
             "the sealed addresses of a subscription per organization, appended by a writer only where one is missing"

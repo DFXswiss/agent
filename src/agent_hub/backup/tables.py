@@ -803,6 +803,10 @@ EXCLUDED: Mapping[str, str] = {
         "the platform-wide feed of GitHub's deliveries (ADR-798 A1.3), no org's data: devices read it from its current"
         " end, and a missed delivery is covered by the slow fallback poll"
     ),
+    "org_rotation_record": (
+        "runtime state: the uploaded records of a rotation that did not switch the key yet (migration"
+        " 20261225014115_org_rotation_record); the client of an admin uploads them again"
+    ),
     "subscription_address_head": (
         "the current row of subscription_address per record and organization (migration"
         " 20261224090137_subscription_address_head), derived: the insert trigger of subscription_address fills it"

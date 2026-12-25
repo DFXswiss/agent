@@ -175,13 +175,14 @@ def ignored_checks(
     verdicts: frozenset[str],
 ) -> dict[str, Any]:
     """The fact `IGNORED`: what `ran_state` leaves out of the runs because their check suite is in `ignored`, by
-    GitHub's IDs (ADR-1821 section 12; the hub's own, no copy): `runs` - the check runs -, and `red_checks` without
-    them, since the fact of that name counts them. Empty when nothing is ignored or the workflow runs did not read."""
+    GitHub's IDs (ADR-1821 section 12; the hub's own, no copy): `runs` - the check runs -, `suites` - the check
+    suites, also one without a run -, and `red_checks` without them, since the fact of that name counts them. Empty
+    when nothing is ignored or the workflow runs did not read."""
     if not ignored:
         return {}
     left = [run for run in runs if run["suite"] not in ignored]
     dropped = sorted({run["id"] for run in runs if run["suite"] in ignored and run["id"] is not None})
-    return {IGNORED: {"runs": dropped, "red_checks": red_checks(left, statuses, verdicts)}}
+    return {IGNORED: {"runs": dropped, "suites": sorted(ignored), "red_checks": red_checks(left, statuses, verdicts)}}
 
 
 def lifecycle_open(
