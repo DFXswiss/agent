@@ -267,6 +267,8 @@ _STEPS = (
 
 Key = tuple[UUID, int, str]
 """A link `(wg_id, epoch, tag)`."""
+Name = tuple[UUID, str, int]
+"""A core pull request as a report names it: `(org_id, full_name, number)`, the name in lower case."""
 
 
 def _built_all(connection: Connection, rows: Sequence[Sequence[Any]]) -> list[Obligation]:
@@ -277,6 +279,51 @@ def _built_all(connection: Connection, rows: Sequence[Sequence[Any]]) -> list[Ob
     for step in connection.execute(_STEPS, ([row[0] for row in rows],)).fetchall():
         steps[step[0]].append(tuple(step[1:]))
     return [_built(tuple(row), tuple(steps[row[0]])) for row in rows]
+
+
+_LISTED = "r.org_id = k.org_id AND r.full_name = k.full_name AND r.unlisted_at IS NULL AND r.coordinated"
+"""The listed core repository `hub.core_repo r` a report names as `k(org_id, full_name)` (`core_repo`)."""
+_NAMED = (
+    "SELECT k.n, r.id, p.base FROM unnest(%b::uuid[], %b::text[], %b::int[]) WITH ORDINALITY"
+    f" AS k(org_id, full_name, number, n) JOIN hub.core_repo r ON {_LISTED}"
+    " LEFT JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = k.number"
+)
+"""The core pull requests a report names (`Name`), each with its position (from 1), its repository and its base (none
+while the hub has no row of it); a name of no listed core repository is left out."""
+_OF_PAGE = (
+    f"SELECT {_COLUMNS}, s.seq, s.kind, s.source, s.review1, s.review2, s.epoch, s.tag, s.number, s.at"
+    " FROM (SELECT x.id FROM unnest(%b::uuid[]) AS k(task_id) CROSS JOIN LATERAL"
+    " (SELECT m.id FROM hub.merge_obligation m WHERE m.task_id = k.task_id OFFSET 0) x"
+    " UNION SELECT x.id FROM unnest(%b::uuid[], %b::int[], %b::text[]) AS k(wg_id, epoch, tag) CROSS JOIN LATERAL"
+    " (SELECT m.id FROM hub.merge_obligation m WHERE m.wg_id = k.wg_id AND m.epoch = k.epoch AND m.tag = k.tag"
+    " UNION ALL SELECT m.id FROM hub.merge_obligation_step l JOIN hub.merge_obligation m ON m.id = l.obligation_id"
+    " WHERE l.epoch = k.epoch AND l.tag = k.tag AND l.kind = 'linked' AND m.wg_id = k.wg_id OFFSET 0) x"
+    " UNION SELECT x.id FROM unnest(%b::uuid[], %b::text[], %b::int[]) AS k(org_id, full_name, number)"
+    f" JOIN hub.core_repo r ON {_LISTED} CROSS JOIN LATERAL"
+    " (SELECT m.id FROM hub.merge_obligation m WHERE m.repo_id = r.id AND m.number = k.number OFFSET 0) x) f"
+    " CROSS JOIN LATERAL (SELECT m.* FROM hub.merge_obligation m WHERE m.id = f.id OFFSET 0) o"
+    " LEFT JOIN LATERAL (SELECT c.base FROM hub.core_pull c WHERE c.repo_id = o.repo_id AND c.number = o.number"
+    " OFFSET 0) p ON true"
+    " LEFT JOIN LATERAL (SELECT t.* FROM hub.merge_obligation_step t WHERE t.obligation_id = o.id OFFSET 0) s ON true"
+    " ORDER BY o.opened_at, o.id, s.seq"
+)
+"""Every obligation a page of a report can meet, one row per step in their order: those of its tasks (`of_tasks`), of
+its links (`_BY_LINKS`) and of the core pull requests it names (`find_pull`). Each table is read in a lateral subquery
+the planner keeps per row (`OFFSET 0`), so the plan stays index lookups per task, link, name and obligation whatever the
+statistics say, and never reads every obligation (ADR-1191: one statement for the page instead of up to two per
+item)."""
+
+
+def _built_joined(rows: Iterable[Sequence[Any]]) -> list[Obligation]:
+    """The obligations of the rows of `_OF_PAGE`, in their order: the columns of `_OBLIGATION`, then those of a step
+    (null for an obligation without one)."""
+    width = _COLUMNS.count(",") + 1
+    found: dict[UUID, tuple[tuple[Any, ...], list[tuple[Any, ...]]]] = {}
+    for row in rows:
+        _row, steps = found.setdefault(row[0], (tuple(row[:width]), []))
+        if row[width] is not None:
+            steps.append(tuple(row[width:]))
+    return [_built(row, tuple(steps)) for row, steps in found.values()]
 
 
 def _built(row: tuple[Any, ...], steps: tuple[tuple[Any, ...], ...]) -> Obligation:
@@ -358,9 +405,14 @@ def of_task(connection: Connection, task_id: UUID) -> list[Obligation]:
     return of_tasks(connection, [task_id])[task_id]
 
 
-def _step(connection: Connection, obligation: Obligation, now: datetime, kind: str, **values: Any) -> Obligation:
+_STEP_COLUMNS = "obligation_id, seq, kind, source, review1, review2, epoch, tag, number, at"
+
+
+def _step(
+    connection: Connection, obligation: Obligation, now: datetime, kind: str, page: Page | None = None, **values: Any
+) -> Obligation:
     """Append a step; the obligation with it, built from what it was and the new step (its task is locked, so no
-    other request writes to it meanwhile)."""
+    other request writes to it meanwhile). With `page` the step waits there for `save_page`."""
     step = (
         obligation.seq + 1,
         kind,
@@ -372,11 +424,13 @@ def _step(connection: Connection, obligation: Obligation, now: datetime, kind: s
         values.get("number"),
         now,
     )
-    connection.execute(
-        "INSERT INTO hub.merge_obligation_step (obligation_id, seq, kind, source, review1, review2, epoch, tag,"
-        " number, at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
-        (obligation.id, *step),
-    )
+    if page is not None:
+        page.steps.append((obligation.id, *step))
+    else:
+        connection.execute(
+            f"INSERT INTO hub.merge_obligation_step ({_STEP_COLUMNS}) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            (obligation.id, *step),
+        )
     return _built(obligation.row, (*obligation.steps, step))
 
 
@@ -385,12 +439,22 @@ def _reread(connection: Connection, obligation: Obligation) -> Obligation:
     return _built_all(connection, rows)[0]
 
 
-def _facts(connection: Connection, obligation: Obligation, source: str, facts: Facts, now: datetime) -> Obligation:
+def _facts(
+    connection: Connection,
+    obligation: Obligation,
+    source: str,
+    facts: Facts,
+    now: datetime,
+    *,
+    page: Page | None = None,
+) -> Obligation:
     """Append the facts of a source when they differ from its newest ones (module docstring, "Opened")."""
     newest = obligation.device if source == DEVICE else obligation.hub
     if obligation.met or facts == newest:
         return obligation
-    return _step(connection, obligation, now, "facts", source=source, review1=facts.review1, review2=facts.review2)
+    return _step(
+        connection, obligation, now, "facts", page, source=source, review1=facts.review1, review2=facts.review2
+    )
 
 
 def _open(
@@ -422,6 +486,53 @@ def _open(
 
 
 @dataclass(frozen=True)
+class Page:
+    """What a report reads of a whole page before its first item and what its items write (`page_sent`, `save_page`;
+    ADR-1191: a fixed number of round trips, however many items the page has). The report holds the global audit lock,
+    which every writer of an obligation takes before it writes (`agent_hub.sessions.taskstate.lock_tasks_sent`), so
+    what was read stays true until the report commits, and an obligation the page opens meets no other one."""
+
+    repos: dict[tuple[UUID, str], UUID]
+    """The listed core repository of each `(org_id, full_name)` the page names; a name of none is left out."""
+    bases: dict[Pull, str | None]
+    """The base of each named core pull request (none while the hub has no row of it)."""
+    runs: dict[Pull, frozenset[int]]
+    """The review runs the hub carried over to the merged head of a named core pull request (`carried`)."""
+    owed: dict[UUID, Obligation]
+    """Every obligation of `_OF_PAGE` and every one the page opened, by its ID, as it is after the last step."""
+    pulls: dict[Pull, UUID]
+    """The obligation of each core pull request that has one, by its ID in `owed`."""
+    opened: list[tuple[Any, ...]] = field(default_factory=list)
+    """The rows of `hub.merge_obligation` the page adds."""
+    steps: list[tuple[Any, ...]] = field(default_factory=list)
+    """The rows of `hub.merge_obligation_step` the page adds (`_STEP_COLUMNS`)."""
+
+    def pull(self, name: Name) -> Pull | None:
+        """The core pull request of a name, None for a name of no listed core repository."""
+        repo_id = self.repos.get((name[0], name[1]))
+        return None if repo_id is None else (repo_id, name[2])
+
+    def keep(self, obligation: Obligation) -> None:
+        """Take an obligation as it is after a step, or a new one."""
+        self.owed[obligation.id] = obligation
+        if obligation.pull is not None:
+            self.pulls.setdefault(obligation.pull, obligation.id)
+
+    def of_pull(self, pull: Pull) -> Obligation | None:
+        """The obligation of a named core pull request (`find_pull`), None without one."""
+        found = self.pulls.get(pull)
+        return None if found is None else self.owed[found]
+
+    def open(
+        self, owner: tuple[UUID, UUID, UUID], link: tuple[int, str], pull: Pull | None, now: datetime
+    ) -> Obligation:
+        """A new obligation (`_open`), whose row waits for `save_page`."""
+        row = (UUID(uuid7(int(now.timestamp() * 1000))), *owner, *link, *(pull or (None, None)), now)
+        self.opened.append(row)
+        return _built((*row, None if pull is None else self.bases.get(pull)), ())
+
+
+@dataclass(frozen=True)
 class Known:
     """What a report knows of its links, read in three statements for all of them (`known`; ADR-1191: a set query,
     not one per item): the obligation of each link that has one and the newest kept review facts of each link that has
@@ -433,6 +544,8 @@ class Known:
     unsaved: list[tuple[UUID, int, str, int, datetime, str | None, str | None]] = field(default_factory=list)
     """The rows of `hub.merge_review` the report's facts add (`_remember`), written together by `save_reviews`: one
     statement for a page of `MAX_ITEMS` merged items instead of one per item (ADR-1191)."""
+    page: Page | None = field(default=None, repr=False)
+    """The page these links belong to (`page_sent`), None for the one link of a caller without a page (`known`)."""
 
 
 _NEWEST_REVIEWS = (
@@ -468,6 +581,70 @@ def known_sent(connection: Connection, keys: Iterable[Key]) -> Callable[[], Know
     return read
 
 
+def page_sent(
+    connection: Connection,
+    keys: Iterable[Key],
+    task_ids: Collection[UUID],
+    names: Mapping[Name, bool],
+) -> Callable[[], Known]:
+    """What a report knows of a page (`Known` with its `Page`): the review facts of its links (`_NEWEST_REVIEWS`),
+    every obligation it can meet with its steps (`_OF_PAGE`), the core pull requests it names (`_NAMED`) and the runs
+    carried to those whose value in `names` is true (`agent_hub.coordinator.carry.carried_runs_sent`) - at most four
+    statements, sent now and read by the returned function: in the pipeline of a report one wait together with the lock
+    of its tasks, whatever the number of its items (ADR-1191). The caller sent the lock of the tasks before."""
+    from agent_hub.coordinator import carry  # noqa: PLC0415 - the coordinator imports the tasks area
+
+    wanted = sorted(set(keys))
+    arrays = ([key[0] for key in wanted], [key[1] for key in wanted], [key[2] for key in wanted])
+    named = sorted(names)
+    columns = _columns(named)
+    reviews_sent = connection.execute(_NEWEST_REVIEWS, arrays)
+    owed_sent = connection.execute(_OF_PAGE, (sorted(task_ids), *arrays, *columns))
+    named_sent = connection.execute(_NAMED, columns) if named else None
+    wanting = [name for name in named if names[name]]
+    runs_sent = carry.carried_runs_sent(connection, _columns(wanting)) if wanting else None
+
+    def read() -> Known:
+        rows = reviews_sent.fetchall()
+        reviews = {(row[0], int(row[1]), str(row[2])): (int(row[3]), row[4], row[5]) for row in rows}
+        page = Page({}, {}, {}, {}, {})
+        obligations: dict[Key, Obligation] = {}
+        for built in _built_joined(owed_sent.fetchall()):  # the oldest first: `setdefault` keeps it, as `find_links`
+            page.keep(built)
+            if built.link is not None:
+                obligations.setdefault((built.wg_id, *built.link), built)
+        for row in [] if named_sent is None else named_sent.fetchall():
+            org_id, full_name, number = named[int(row[0]) - 1]
+            page.repos[(org_id, full_name)] = row[1]
+            page.bases[(row[1], number)] = row[2]
+        runs = {} if runs_sent is None else runs_sent()
+        pulls = [(page.pull(wanting[position]), found) for position, found in runs.items()]
+        page.runs.update({pull: found for pull, found in pulls if pull is not None})
+        return Known(obligations, reviews, page=page)
+
+    return read
+
+
+def _columns(names: Sequence[Name]) -> tuple[list[UUID], list[str], list[int]]:
+    """The names as the three arrays of `k(org_id, full_name, number)`."""
+    return [name[0] for name in names], [name[1] for name in names], [name[2] for name in names]
+
+
+def name_of(org_id: UUID, pull: tuple[str, int]) -> Name:
+    """The core pull request an item of a report names (`pull`), as `core_repo` looks its repository up."""
+    return (org_id, pull[0].lower(), pull[1])
+
+
+def counts_carried(facts: Facts | None) -> bool:
+    """Whether a run the hub carried over can change the facts of a merged core pull request (`carried`): only read
+    facts with a word `missing` or `stale` ask for them."""
+    from agent_hub.coordinator import carry  # noqa: PLC0415 - the coordinator imports the tasks area
+
+    if facts is None or facts.unknown or facts.exempt:
+        return False
+    return bool({facts.review1, facts.review2} & set(carry.UNCOVERED))
+
+
 def _key(link: Link) -> Key:
     return (link.wg_id, link.epoch, link.tag)
 
@@ -491,13 +668,20 @@ def observe(
         if facts.unknown or facts.exempt:
             facts = None
         elif pull is not None:
-            facts = carried(connection, pull, facts)
-    found = _observed(connection, link, facts, now, pull, found=state.obligations.get(_key(link)))
+            facts = carried(connection, pull, facts, state.page)
+    found = _observed(connection, link, facts, now, pull, found=state.obligations.get(_key(link)), page=state.page)
     if found is not None:
-        state.obligations[_key(link)] = found
+        _keep(state, link, found)
     if kept is None:
         save_reviews(connection, state)  # a report with `kept` saves them once after all its items
     return found
+
+
+def _keep(kept: Known, link: Link, obligation: Obligation) -> None:
+    """Keep what is known of a link current after its obligation changed."""
+    kept.obligations[_key(link)] = obligation
+    if kept.page is not None:
+        kept.page.keep(obligation)
 
 
 def _observed(
@@ -508,24 +692,27 @@ def _observed(
     pull: Pull | None,
     *,
     found: Obligation | None,
+    page: Page | None = None,
 ) -> Obligation | None:
-    """`observe` from the link's obligation `found` (None without one)."""
+    """`observe` from the link's obligation `found` (None without one), with what the report read of its page and
+    where its rows wait (`page`), or by a statement each without one."""
     if found is None and pull is not None:
-        owned = find_pull(connection, pull)
+        owned = find_pull(connection, pull) if page is None else page.of_pull(pull)
         if owned is not None and owned.link is None and owned.task_id == link.task_id:
-            found = _step(connection, owned, now, "linked", epoch=link.epoch, tag=link.tag)
+            found = _step(connection, owned, now, "linked", page, epoch=link.epoch, tag=link.tag)
         elif owned is not None:
             pull = None  # the core pull request's obligation belongs to another link or task
     if found is None:
         if facts is None or facts.clean:
             return None
-        owner = (link.org_id, link.wg_id, link.task_id)
-        found = _open(connection, owner, (link.epoch, link.tag), pull, now) or find(
-            connection, link.wg_id, link.epoch, link.tag
-        )
+        owner, key = (link.org_id, link.wg_id, link.task_id), (link.epoch, link.tag)
+        if page is not None:
+            found = page.open(owner, key, pull, now)
+        else:
+            found = _open(connection, owner, key, pull, now) or find(connection, link.wg_id, *key)
         if found is None:
             return None
-    return found if facts is None else _facts(connection, found, DEVICE, facts, now)
+    return found if facts is None else _facts(connection, found, DEVICE, facts, now, page=page)
 
 
 def _remember(link: Link, facts: Facts, now: datetime, kept: Known) -> None:
@@ -553,6 +740,28 @@ def save_reviews(connection: Connection, kept: Known) -> None:
         [list(column) for column in columns],
     )
     kept.unsaved.clear()
+
+
+def save_page(connection: Connection, page: Page) -> None:
+    """Write the obligations and the steps the items of a page added (`Page.opened`, `Page.steps`), at most one
+    statement each, the obligations first; nothing without one. No answer is read, so in the pipeline of a report they
+    cost no wait. Both are plain inserts: the report holds the audit lock every writer of an obligation takes, so none
+    of them can exist already (`Page`); one that did would end the report, which stores nothing then."""
+    if page.opened:
+        connection.execute(
+            "INSERT INTO hub.merge_obligation (id, org_id, wg_id, task_id, epoch, tag, repo_id, number, opened_at)"
+            " SELECT * FROM unnest(%b::uuid[], %b::uuid[], %b::uuid[], %b::uuid[], %b::int[], %b::text[], %b::uuid[],"
+            " %b::int[], %b::timestamptz[])",
+            [list(column) for column in zip(*page.opened, strict=True)],
+        )
+        page.opened.clear()
+    if page.steps:
+        connection.execute(
+            f"INSERT INTO hub.merge_obligation_step ({_STEP_COLUMNS}) SELECT * FROM unnest(%b::uuid[], %b::int[],"
+            " %b::text[], %b::text[], %b::text[], %b::text[], %b::int[], %b::text[], %b::int[], %b::timestamptz[])",
+            [list(column) for column in zip(*page.steps, strict=True)],
+        )
+        page.steps.clear()
 
 
 _KNOWN = (
@@ -596,14 +805,19 @@ OBLIGATION, FACTS = "obligation", "reviews"
 def holds_all(connection: Connection, owed: Mapping[UUID, Sequence[Obligation]]) -> dict[UUID, str | None]:
     """What of a merge keeps each task open (module docstring, "The task"), from its obligations `owed` (`of_tasks`,
     `settle_all`): `obligation` while one is not `met`, else `reviews` (`waits_for_facts`), else None."""
-    held: dict[UUID, str | None] = {
-        task_id: OBLIGATION if any(found.state in OPEN_STATES for found in each) else None
-        for task_id, each in owed.items()
-    }
+    held = _owing(owed)
     rest = [task_id for task_id, why in held.items() if why is None]
     if rest:
         held.update(dict.fromkeys(waits_for_facts(connection, rest), FACTS))
     return held
+
+
+def _owing(owed: Mapping[UUID, Sequence[Obligation]]) -> dict[UUID, str | None]:
+    """`obligation` for each task with one that is not `met`, None for the others (`holds_all`)."""
+    return {
+        task_id: OBLIGATION if any(found.state in OPEN_STATES for found in each) else None
+        for task_id, each in owed.items()
+    }
 
 
 def holds(connection: Connection, task_id: UUID) -> str | None:
@@ -660,11 +874,13 @@ def main_session(connection: Connection, task_id: UUID, device: UUID) -> UUID | 
     return main_sessions(connection, [task_id], device)[task_id]
 
 
-def carried(connection: Connection, pull: Pull, facts: Facts) -> Facts:
+def carried(connection: Connection, pull: Pull, facts: Facts, page: Page | None = None) -> Facts:
     """The review facts of a merged core pull request with the runs the hub carried over to its merged head counted
-    (module docstring, "Carried"; `agent_hub.coordinator.carry.covered`)."""
+    (module docstring, "Carried"; `agent_hub.coordinator.carry.covered`); with `page` from the runs it read."""
     from agent_hub.coordinator import carry  # noqa: PLC0415 - the coordinator imports the tasks area
 
+    if page is not None:
+        return Facts(*carry.covered_by(page.runs.get(pull, frozenset()), facts.review1, facts.review2))
     return Facts(*carry.covered(connection, pull, facts.review1, facts.review2))
 
 
@@ -733,47 +949,65 @@ def observe_core(connection: Connection, pull: Pull, now: datetime) -> Obligatio
 
 
 _FIX = (
-    "SELECT l.epoch, l.tag FROM hub.pr_link l WHERE l.task_id = %s AND l.session_id IS NOT NULL"
-    " AND l.outcome = 'merged' AND l.outcome_at > %s AND NOT (l.wg_id = %s AND l.epoch = %s AND l.tag = %s)"
-    f" AND NOT ({_UNREAD}) AND NOT ({HUB_OUTCOME}) ORDER BY l.outcome_at, l.epoch, l.tag LIMIT 1"
+    "SELECT k.n, x.epoch, x.tag FROM unnest(%b::uuid[], %b::timestamptz[], %b::uuid[], %b::int[], %b::text[])"
+    " WITH ORDINALITY AS k(task_id, seen, wg_id, epoch, tag, n) CROSS JOIN LATERAL (SELECT l.epoch, l.tag"
+    " FROM hub.pr_link l WHERE l.task_id = k.task_id AND l.session_id IS NOT NULL AND l.outcome = 'merged'"
+    " AND l.outcome_at > k.seen AND NOT (l.wg_id = k.wg_id AND l.epoch = k.epoch AND l.tag = k.tag)"
+    f" AND NOT ({_UNREAD}) AND NOT ({HUB_OUTCOME}) ORDER BY l.outcome_at, l.epoch, l.tag LIMIT 1) x"
 )
-"""A fix pull request of an obligation: another link of the same task whose merge (`outcome_at`) came after the Review 2
-defect was first seen (`Obligation.defect_at`; module docstring, "State"), whenever it was opened. A merged link whose
-time may be the hub's time of a read of the conflict watch, which says nothing of when GitHub merged it
-(`agent_hub.tasks.completion.settle_watched`), is none: one that waits for its review facts (`_UNREAD`; its device's
-report brings GitHub's time with the facts) and one no device reports (`HUB_OUTCOME`)."""
+"""A fix pull request of each of a set of obligations, with its position (from 1): another link of the same task whose
+merge (`outcome_at`) came after the Review 2 defect was first seen (`Obligation.defect_at`; module docstring, "State"),
+whenever it was opened. A merged link whose time may be the hub's time of a read of the conflict watch, which says
+nothing of when GitHub merged it (`agent_hub.tasks.completion.settle_watched`), is none: one that waits for its review
+facts (`_UNREAD`; its device's report brings GitHub's time with the facts) and one no device reports
+(`HUB_OUTCOME`)."""
 _CORE_FIX = (
-    "SELECT p.number FROM hub.core_pull p JOIN hub.core_pull o ON o.repo_id = p.repo_id AND o.number = %s"
-    " WHERE p.repo_id = %s AND p.number <> o.number AND p.state = 'merged' AND p.base = o.base AND p.merged_at > %s"
+    "SELECT k.n, x.number FROM unnest(%b::uuid[], %b::int[], %b::timestamptz[], %b::uuid[]) WITH ORDINALITY"
+    " AS k(repo_id, number, seen, task_id, n) CROSS JOIN LATERAL (SELECT p.number FROM hub.core_pull p"
+    " JOIN hub.core_pull o ON o.repo_id = p.repo_id AND o.number = k.number WHERE p.repo_id = k.repo_id"
+    " AND p.number <> o.number AND p.state = 'merged' AND p.base = o.base AND p.merged_at > k.seen"
     " AND EXISTS (SELECT 1 FROM hub.core_pull_task l WHERE l.repo_id = p.repo_id AND l.number = p.number"
-    " AND l.task_id = %s) ORDER BY p.merged_at, p.number LIMIT 1"
+    " AND l.task_id = k.task_id) ORDER BY p.merged_at, p.number LIMIT 1) x"
 )
-"""A fix pull request of an obligation of a core pull request: another core pull request of the same repository into
-the same base whose task links name the task and whose merge (`merged_at`) came after the defect was first seen."""
+"""A fix pull request of each of a set of obligations of core pull requests, with its position (from 1): another core
+pull request of the same repository into the same base whose task links name the task and whose merge (`merged_at`) came
+after the defect was first seen."""
 
 
-def _fix_of(connection: Connection, obligation: Obligation) -> dict[str, Any] | None:
-    """The fix pull request of an obligation in the state `fix` (module docstring, "State"), None without one; in that
-    state a defect was seen, so `defect_at` is set."""
-    seen, link = cast(datetime, obligation.defect_at), obligation.link
-    found = connection.execute(
-        _FIX, (obligation.task_id, seen, obligation.wg_id, *(link if link is not None else (0, "")))
-    ).fetchone()
-    if found is not None:
-        return {"epoch": int(found[0]), "tag": str(found[1])}
-    if obligation.pull is not None:
-        repo_id, number = obligation.pull
-        core = connection.execute(_CORE_FIX, (number, repo_id, seen, obligation.task_id)).fetchone()
-        if core is not None:
-            return {"number": int(core[0])}
-    return None
+def _fixes_sent(connection: Connection, owed: Iterable[Obligation]) -> Callable[[], dict[UUID, dict[str, Any]]]:
+    """The fix pull request of each obligation of `owed` in the state `fix` that has one (module docstring, "State"),
+    by the obligation's ID: a link of its task (`_FIX`) before a core pull request (`_CORE_FIX`). Two statements for
+    all of them, none without such an obligation, sent now and read by the returned function (ADR-1191). In that state
+    a defect was seen, so `defect_at` is set."""
+    fixing = [found for found in owed if not found.met and found.state == FIX]
+    if not fixing:
+        return dict
+    links = [(found.task_id, found.defect_at, found.wg_id, *(found.link or (0, ""))) for found in fixing]
+    links_sent = connection.execute(_FIX, [list(column) for column in zip(*links, strict=True)])
+    core = [found for found in fixing if found.pull is not None]
+    core_sent = None
+    if core:
+        pulls = [(*cast(Pull, found.pull), found.defect_at, found.task_id) for found in core]
+        core_sent = connection.execute(_CORE_FIX, [list(column) for column in zip(*pulls, strict=True)])
+
+    def read() -> dict[UUID, dict[str, Any]]:
+        fixes: dict[UUID, dict[str, Any]] = {}
+        for row in [] if core_sent is None else core_sent.fetchall():
+            fixes[core[int(row[0]) - 1].id] = {"number": int(row[1])}
+        for row in links_sent.fetchall():
+            fixes[fixing[int(row[0]) - 1].id] = {"epoch": int(row[1]), "tag": str(row[2])}
+        return fixes
+
+    return read
 
 
 def settle_all(connection: Connection, task_ids: Collection[UUID], now: datetime) -> dict[UUID, list[Obligation]]:
     """Close what the obligations of each task now meet (module docstring, "State"): a fix pull request that merged is
     recorded (`fixed`), and an obligation in the state `met` closes (`met`). The tasks' obligations after it, read in
     two statements for all of them (`of_tasks`); the tasks are locked."""
-    return {task_id: _settled(connection, each, now) for task_id, each in of_tasks(connection, task_ids).items()}
+    owed = of_tasks(connection, task_ids)
+    fixes = _fixes_sent(connection, [found for each in owed.values() for found in each])()
+    return {task_id: _settled(connection, each, now, fixes) for task_id, each in owed.items()}
 
 
 def settle(connection: Connection, task_id: UUID, now: datetime) -> list[Obligation]:
@@ -781,21 +1015,60 @@ def settle(connection: Connection, task_id: UUID, now: datetime) -> list[Obligat
     return settle_all(connection, [task_id], now)[task_id]
 
 
-def _settled(connection: Connection, owed: Sequence[Obligation], now: datetime) -> list[Obligation]:
+def _settled(
+    connection: Connection,
+    owed: Sequence[Obligation],
+    now: datetime,
+    fixes: Mapping[UUID, dict[str, Any]],
+    page: Page | None = None,
+) -> list[Obligation]:
     found = []
     for obligation in owed:
         current = obligation
-        if current.met:
-            found.append(current)
-            continue
-        if current.state == FIX:
-            fix = _fix_of(connection, current)
-            if fix is not None:
-                current = _step(connection, current, now, "fixed", **fix)
-        if current.state == MET:
-            current = _step(connection, current, now, "met")
+        if not current.met:
+            if current.id in fixes:
+                current = _step(connection, current, now, "fixed", page, **fixes[current.id])
+            if current.state == MET:
+                current = _step(connection, current, now, "met", page)
         found.append(current)
     return found
+
+
+def settle_page_sent(
+    connection: Connection, kept: Known, task_ids: Collection[UUID], now: datetime
+) -> Callable[[], dict[UUID, str | None]]:
+    """What a report does after its last item (ADR-1191: one wait for the page): write what its items added
+    (`save_reviews`, `save_page`), close what the obligations of its tasks now meet (`settle_all`, from the obligations
+    the page keeps, read under the audit lock) and answer what of a merge keeps each task open (`holds_all`). The reads
+    - the fix pull requests and the tasks that wait for review facts, which only a task without an obligation in the
+    state `review` needs - go out now after the writes, whose outcomes and facts they read; the returned function takes
+    their answers and writes the steps of the obligations that closed. `kept` is current afterwards."""
+    page = cast(Page, kept.page)
+    save_reviews(connection, kept)
+    save_page(connection, page)
+    owed: dict[UUID, list[Obligation]] = {task_id: [] for task_id in task_ids}
+    for obligation in sorted(page.owed.values(), key=lambda found: (found.opened_at, found.id)):
+        if obligation.task_id in owed:
+            owed[obligation.task_id].append(obligation)
+    fixing = _fixes_sent(connection, [found for each in owed.values() for found in each])
+    asked = sorted(task_id for task_id, each in owed.items() if all(found.state != REVIEW for found in each))
+    waiting = connection.execute(_WAITING, (asked,)) if asked else None
+
+    def read() -> dict[UUID, str | None]:
+        fixes = fixing()
+        settled = {task_id: _settled(connection, each, now, fixes, page) for task_id, each in owed.items()}
+        save_page(connection, page)
+        for each in settled.values():
+            for obligation in each:
+                page.keep(obligation)
+        for key, obligation in kept.obligations.items():
+            kept.obligations[key] = page.owed[obligation.id]
+        held = _owing(settled)
+        for row in [] if waiting is None else waiting.fetchall():
+            held[row[0]] = held[row[0]] or FACTS
+        return held
+
+    return read
 
 
 def instructed(connection: Connection, link: Link, obligation_id: UUID, now: datetime, kept: Known) -> bool:
@@ -805,7 +1078,7 @@ def instructed(connection: Connection, link: Link, obligation_id: UUID, now: dat
     found = kept.obligations.get(_key(link))
     if found is None or found.id != obligation_id or found.instructed:
         return False
-    kept.obligations[_key(link)] = _step(connection, found, now, "instructed")
+    _keep(kept, link, _step(connection, found, now, "instructed", kept.page))
     return True
 
 
