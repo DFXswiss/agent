@@ -17,7 +17,7 @@ const ANONYMOUS: [string, string][] = [
 
 test(
   'every anonymous route passes the layout, touch-target and accessibility checks',
-  topic('Start', 'Public pages', 'Public pages are easy to read and use on a phone'),
+  topic('Start', 'Public pages', 'Public pages are easy to read and use on a phone', 8),
   async ({ page }) => {
     const problems: Record<string, string[]> = {};
     for (const [path, ready] of ANONYMOUS) {
