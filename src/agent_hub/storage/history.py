@@ -770,6 +770,10 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # the GitHub approval a release approval ordered (20261224102037_release_review): its outcome is set once,
         # `written_at` with every write the hub lets the central executor make
         "release_review": (Kept(WG, ("release_id",)),),
+        # the canary task of a release request (ADR-1821 section 13, 20261224114757_release_canary): bound once and
+        # ended once, never deleted; the job `release.facts` overwrites the branch head it read, whose read time alone
+        # keeps nothing
+        "release_canary": (Kept(WG, ("task_id",), bumped=("read_at", "error_at")),),
         # the merge constraints the hub keeps of a workgroup (ADR-1316 D-7, 20261219132049_wg_merge_constraints): one
         # row per workgroup, overwritten by the next publication, never deleted
         "wg_merge_constraints": (Kept(WG, ("wg_id",)),),
@@ -1054,6 +1058,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the open mark of a model credential write that left tasks of its owner for after its answer, overwritten"
             " by every such write and marked done by the scheduler's worker or the job scheduler.reschedule; the"
             " attempts are in session, its transitions and the audit chain (20261224160512_model_retry_due)",
+        ),
+        "org_rotation_record": (
+            "3c",
+            "a record on its way into credential: the switch of the rotation copies it there, an upload no switch used"
+            " never was a record of the organization; the rotation is in the audit chain, and no kept row of credential"
+            " carries a ciphertext either (20261225014115_org_rotation_record)",
         ),
         "task_count_job": (
             "3c",

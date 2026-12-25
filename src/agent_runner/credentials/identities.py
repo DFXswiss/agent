@@ -31,11 +31,10 @@ cache (`cache.py`, `credential_cache`), which is what `opened(context, owner, "g
   list), any other refusal or a transport error means no list (False): nothing is purged.
 - `known(context, owner)`: the cached records of the owner, listed first (`sync_owner`) when none is cached.
 - `refresh(context, owner)`: the hint `credentials {owner_id}` and `credentials_changed` of the desired state: the
-  legacy kinds of a user (`cache.refresh_owner`; for an organization of the device only its primary kinds,
-  `cache.ORG_KINDS` - its subscription of the second agent program, ADR-1882 as amended on 2026-12-21 -, on every
-  device that holds the organization's key, as its first-program subscriptions, amendment of 2026-12-23; so the device
-  reads a renewal or a new login of it and clears the change notice) and the owner's list
-  (`sync_owner`); without a list every cached identity record of the owner is read again by its ID.
+  legacy kinds of a user (`cache.refresh_owner`) and the owner's list (`sync_owner`); without a list every cached
+  identity record of the owner is read again by its ID. An organization of the device has no legacy kinds; its
+  subscriptions of the second agent program are read by `program_records.reread`, because the read of the primary one
+  clears the notice that stands for the further ones as well.
 - Purges (`404`, or gone from the list) first hand the decrypted body to the listeners of
   `cache.subscribe_before_purge(context, kinds, listener)` with `(owner, "github", body)`, so a token this device
   minted is revoked at GitHub (`github.revoke`, KOR-40) for an identity record as for the legacy record; a record that
@@ -325,17 +324,12 @@ async def known(context: Any, owner: str) -> list[Identity]:
 
 
 async def refresh(context: Any, owner: str) -> None:
-    """The legacy kinds of a user, the primary records of an organization (its subscription of the second agent
-    program, ADR-1882 as amended on 2026-12-21 and 2026-12-23, `cache.ORG_KINDS`: a `404` purges it) on every device
-    that holds the organization's key, as its first-program subscriptions, and the owner's identity records (module
-    docstring)."""
+    """The legacy kinds of a user and the owner's identity records (module docstring)."""
     book = book_for(context)
     async with session(context.pool) as conn:
         await book.ensure_loaded(conn)
     if owner not in book.acting_orgs():
         await cache.refresh_owner(context, owner)
-    else:
-        await cache.refresh_owner(context, owner, cache.ORG_KINDS)
     if not await sync_owner(context, owner):
         await refresh_identities(context, owner)
 

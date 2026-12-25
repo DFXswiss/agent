@@ -36,7 +36,8 @@ subscriptions, the own mailbox included; the other `subscriptions` commands (`lo
 - `subscriptions org-rotate --org <org>`: a new epoch of the organization's credential key, wrapped for every reader
   of the verified log (assigned devices, active admins, their agents), with every record of the organization sealed
   again under it - its subscriptions, its subscription of the second program, its KAS login and its company GitHub
-  records, all or nothing; only when the KAS login is among them does the answer count them by kind (`kinds`). Run it
+  records, all or nothing, more than `ROTATED_AT_ONCE` of them uploaded in parts first (`_rotate`); only when the KAS
+  login is among them does the answer count them by kind (`kinds`). Run it
   when `subscriptions org` says `rotation_due` (an admin was removed or demoted). In a session the hub sends no KAS
   login of the organization (the owner's order "never to a session", `agent_platform.orgkas`) and refuses a rotation
   of an organization that holds one (`403 forbidden` `human_only`): the command answers `not_in_session`, nothing
@@ -85,7 +86,7 @@ A further answer exists only once an organization holds its KAS login, which a h
 from __future__ import annotations
 
 import secrets
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from typing import Any
 
@@ -763,9 +764,39 @@ def _rotate(account: Account, org: str, epoch: int, opened: list[tuple[str, int,
             id=record_id, owner=org, kind=kind, version=version + 1, epoch=epoch, author=account.actor, ts=_now()
         )
         records.append(seal_credential(key, fields, body_json(body), account.signer.sig))
-    account.call("POST", f"{_base(org)}/credentials/rotate", {"epoch": epoch, "wraps": wraps, "records": records})
+    if len(records) <= ROTATED_AT_ONCE:
+        account.call("POST", f"{_base(org)}/credentials/rotate", {"epoch": epoch, "wraps": wraps, "records": records})
+    else:
+        rotation = f"{_base(org)}/credentials/rotations/{uuid7()}"
+        for part in _parts(records):
+            account.call("POST", f"{rotation}/records", {"epoch": epoch, "records": part})
+        account.call("POST", f"{rotation}/finish", {"epoch": epoch, "wraps": wraps})
     account.refresh_wraps()
     return epoch, key
+
+
+ROTATED_AT_ONCE = 222
+"""The most records of one `POST .../credentials/rotate`; more go in parts (ADR-1882, "Built: a limit per program")."""
+PART_RECORDS = 100
+"""The most records of one part (`org-credentials-rotation-records.request.json`)."""
+PART_BYTES = 900 * 1024
+"""The most characters of ciphertext of one part: the rest of the hub's bound of a body (1 MiB) is for the headers and
+signatures of `PART_RECORDS` records, about 700 bytes each."""
+
+
+def _parts(records: list[dict[str, Any]]) -> Iterator[list[dict[str, Any]]]:
+    """The records of a rotation in parts of at most `PART_RECORDS` and, beyond one record, `PART_BYTES`."""
+    part: list[dict[str, Any]] = []
+    size = 0
+    for record in records:
+        length = len(record["ct"])
+        if part and (len(part) == PART_RECORDS or size + length > PART_BYTES):
+            yield part
+            part, size = [], 0
+        part.append(record)
+        size += length
+    if part:
+        yield part
 
 
 def with_keys[T](account: Account, org: str, read: Callable[[dict[int, bytes]], T]) -> T:
@@ -903,7 +934,7 @@ def register(tree: Tree, group: Any) -> None:
         subaddresses.store,
         "store the e-mail addresses of your subscriptions (or with --org of an organization's) for the members",
         writes=True,
-        example="agent-platform subscriptions addresses --org <org_id>",
+        example="agent-platform subscriptions addresses",
         words="adresse email speichern mitglieder titel address e-mail store members title",
         then="agent-platform subscriptions list",
     )

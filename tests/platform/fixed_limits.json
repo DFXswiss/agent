@@ -85,8 +85,12 @@
    "SCAN_PAGE_LIMIT": "page"
   },
   "src/agent_hub/subscriptions/orgowned.py": {
+   "MAX_FULL": "answer",
    "MAX_ITEMS": "answer",
-   "MAX_JOBS": "page"
+   "MAX_JOBS": "page",
+   "MAX_PART": "answer",
+   "MAX_ROTATED": "answer",
+   "MAX_UPLOAD_BYTES": "size"
   },
   "src/agent_hub/autofix/detect.py": {
    "SWEEP_LIMIT": "page"
@@ -2824,6 +2828,9 @@
    "MAX_ASK": "open",
    "PAGE_MAX": "page"
   },
+  "src/agent_hub/release/canary.py": {
+   "RUN_MAX": "time"
+  },
   "src/agent_hub/release/exception.py": {
    "MAX_OPEN": "answer"
   },
@@ -3224,6 +3231,12 @@
   "contracts/api/org-credentials-rotate.request.json": {
    "/properties/records/maxItems": "answer",
    "/properties/wraps/maxItems": "answer"
+  },
+  "contracts/api/org-credentials-rotation-finish.request.json": {
+   "/properties/wraps/maxItems": "answer"
+  },
+  "contracts/api/org-credentials-rotation-records.request.json": {
+   "/properties/records/maxItems": "answer"
   },
   "contracts/api/org-subscription-transfer-create.request.json": {
    "/properties/subscriptions/maxItems": "answer"
@@ -5841,6 +5854,7 @@
    "/properties/seq/maximum": "integer"
   },
   "contracts/api/workgroup-release-approvals.response.json": {
+   "/properties/canary/properties/created/maxItems": "answer",
    "/properties/requests/maxItems": "page"
   },
   "contracts/api/workgroup-release-overview.response.json": {

@@ -4,6 +4,7 @@ U-HUB-crypto: errors, encodings, UUIDv7, HKDF labels, AES-GCM, HPKE and raw key 
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import os
@@ -24,7 +25,7 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 from agent_runner.crypto import aead, encoding, errors, hpke, ids, invite, kdf, keys
-from agent_runner.crypto.encoding import b64u_decode, b64u_encode
+from agent_runner.crypto.encoding import b64u_decode, b64u_encode, is_b64u
 from agent_runner.crypto.errors import CryptoError
 
 SUITE = pyca_hpke.Suite(pyca_hpke.KEM.X25519, pyca_hpke.KDF.HKDF_SHA256, pyca_hpke.AEAD.AES_256_GCM)
@@ -123,6 +124,32 @@ def test_b64u_round_trip(raw: bytes) -> None:
 def test_b64u_refuses_non_canonical_input(text: object) -> None:
     with refused("header_invalid"):
         b64u_decode(text)
+
+
+def _whole(text: object) -> bytes | None:
+    """The strict decoder before #2766, the reference: the decoded bytes, encoded again whole, must give the text."""
+    if not isinstance(text, str) or len(text) % 4 == 1 or not re.fullmatch("[A-Za-z0-9_-]*", text):
+        return None
+    raw = base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+    return raw if base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii") == text else None
+
+
+def test_b64u_accepts_exactly_the_canonical_texts() -> None:
+    """Every text of up to two characters and every ending of the longer ones: only these decide the trailing bits."""
+    alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+    others = "+/= \n\u00e9\u0660\ud800"
+    ends = ["", *(a + b for a in alphabet + others for b in ("", *alphabet, *others))]
+    accepted = 0
+    for text in [start + end for start in ("", "Zg", "Zm9v", "Zm9vZg", "-_-_" * 9) for end in ends]:
+        expected = _whole(text)
+        assert is_b64u(text) is (expected is not None), text
+        if expected is None:
+            with refused("header_invalid"):
+                b64u_decode(text)
+        else:
+            assert b64u_decode(text) == expected
+            accepted += 1
+    assert accepted == 5 + 3 * 64 * 4 + 2 * (16 + 64 * 64)
 
 
 def test_b64u_length() -> None:

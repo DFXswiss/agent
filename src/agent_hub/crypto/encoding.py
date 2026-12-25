@@ -37,11 +37,20 @@ def b64u_encode(raw: bytes) -> str:
     return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
 
 
+def _b64u_bytes(text: str) -> bytes | None:
+    """The bytes of strict base64url text, None for any other text. The text is decoded once: in the url-safe alphabet
+    only the bits its last 2 or 3 characters leave over can differ from the canonical text, so only these are encoded
+    again. Decoding twice and encoding the whole text took twice the time for a context chunk (ADR-1191)."""
+    if len(text) % 4 == 1 or not _B64U_RE.fullmatch(text):
+        return None
+    raw = base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+    tail = len(text) % 4
+    return raw if tail == 0 or b64u_encode(raw[1 - tail :]) == text[-tail:] else None
+
+
 def is_b64u(text: str) -> bool:
     """True for strict base64url text: url-safe alphabet, no padding, canonical trailing bits."""
-    if len(text) % 4 == 1 or not _B64U_RE.fullmatch(text):
-        return False
-    return b64u_encode(base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))) == text
+    return _b64u_bytes(text) is not None
 
 
 def b64u_decode(text: object, length: int | None = None) -> bytes:
@@ -50,10 +59,8 @@ def b64u_decode(text: object, length: int | None = None) -> bytes:
     `length` additionally requires the exact decoded size. Every violation is `header_invalid` (a malformed
     field of a structure).
     """
-    if not isinstance(text, str) or not is_b64u(text):
-        fail("header_invalid")
-    raw = base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
-    if length is not None and len(raw) != length:
+    raw = _b64u_bytes(text) if isinstance(text, str) else None
+    if raw is None or (length is not None and len(raw) != length):
         fail("header_invalid")
     return raw
 

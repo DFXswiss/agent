@@ -436,9 +436,9 @@ def test_task_usage_names_the_subscriptions_per_session(tool: Tool, hub: HubFake
     assert (second["subscriptions"]["now"], second["subscriptions"]["access"]) == ("none", "platform")
     assert second["subscriptions"]["unattributed_tokens"] == 300
     assert third["subscriptions"] is None
-    # only subscriptions of other people: no own record is opened
+    # only subscriptions of other people, each with its address as the hub names it: no own record is opened
     state_of(hub).raw_list = {"subscriptions": "broken"}  # `subscriptions list` would fail on it
-    foreign = _served(uuid7(), uuid7(), 1.0)
+    foreign = {**_served(uuid7(), uuid7(), 1.0), "address": {"sealed": None, "missing": "owner"}}
     rows = [_session_row(main, _block("subscription", None, foreign))]
     consumption(hub).answers[task] = {**empty(task), "sessions": rows}
     assert tool.run("task", "usage", "--task", task)[1]["sessions"][0]["subscriptions"]["served"][0]["own"] is False

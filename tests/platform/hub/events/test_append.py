@@ -280,13 +280,13 @@ def test_e3_kind_matrix_and_header_rules(scene: Scene) -> None:
 
 @pytest.mark.parametrize("kind", sorted(TASK_KINDS))
 def test_a_task_bound_event_names_a_task_of_its_workgroup(scene: Scene, kind: str) -> None:
-    """Check 7: a `prompt`, `task.meta`, `task.fields`, `task.agent_name` or `task.worklog` (the note of a work log,
-    ADR-906 section 9) is stored only for a task of the event's own workgroup; a task of another workgroup and an
-    unknown task are `header_invalid`, on `POST /v1/events` and on every other way into the store, and nothing is
-    stored."""
-    assert {"prompt", "task.meta", "task.fields", "task.agent_name", "task.worklog"} == TASK_KINDS
+    """Check 7: a `prompt`, `task.meta`, `task.fields`, `task.agent_name`, `task.worklog` (the note of a work log,
+    ADR-906 section 9) or `task.todo` (the text of a to-do, #2291) is stored only for a task of the event's own
+    workgroup; a task of another workgroup and an unknown task are `header_invalid`, on `POST /v1/events` and on every
+    other way into the store, and nothing is stored."""
+    assert {"prompt", "task.meta", "task.fields", "task.agent_name", "task.worklog", "task.todo"} == TASK_KINDS
     elsewhere = scene.new_task(wg=scene.draft.default_wg)
-    extra = {"ref": new_id()} if kind == "task.worklog" else {}
+    extra = {"ref": new_id()} if kind in ("task.worklog", "task.todo") else {}
     for task in (elsewhere, new_id()):
         event = scene.wg_event(scene.writer, kind, task=task, **extra)
         assert _error(scene.post(scene.writer, event)) == (400, {"error": "header_invalid"})

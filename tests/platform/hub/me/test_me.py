@@ -36,6 +36,8 @@ WORK = {
         "conflict_fixes": True,
         "due": True,
         "mentioned": True,
+        "offer": True,
+        "rule": True,
         "sprint": True,
         "status": True,
     }

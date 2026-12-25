@@ -134,6 +134,7 @@ def test_a_workflow_from_a_file_to_a_moved_task(real: RealHub, tmp_path: Path) -
     topic = str(run_ok(tool, "topic", "create", "--org", org, "--name", "Security")["topic_id"])
     assert run_ok(tool, "topic", "work", "--org", org, "--topic", topic)["topic"] == {
         "keys": None,  # the start of the topic's keys (ADR-906 section 2, WM-03)
+        "move_state": None,  # no change of its workflow left a task to move
         "topic_id": topic,
         "workflow_id": None,
     }
