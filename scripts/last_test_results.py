@@ -6,7 +6,9 @@
 `tests/platform/heavy-suites.json` names the runs and their tests (`scripts/heavy_tests.py`). Each call writes exactly
 one row per run of it: a run that is new gets an empty row, and the row of a run that is gone is dropped. A row holds
 the name of the run, the start of its last run in UTC, the seconds of all of its tests together, the cores of the
-machine (`--cores`) and the result. A run that never ran has the start 0, the duration 0 and no result.
+machine (`--cores`) and the result. A run that never ran has the start 0, the duration 0 and no result. One blank line
+stands between two rows, so git merges changes of two neighbouring rows without a conflict; a file without these lines
+is read as well and stays without them.
 
 A `<report>` is what a runner wrote about its tests; the format is read from the content:
 
@@ -316,14 +318,16 @@ def workflow_jobs(report: Mapping[str, Any], cores: str, root: Path, commit: str
 
 
 def table(text: str) -> Rows:
+    """The rows of the file's text, with or without blank lines between them."""
     rows = csv.reader(io.StringIO(text))
     if tuple(next(rows, ())) != HEADER:
         raise ReportError(f"the first line is not {','.join(HEADER)}")
     found: Rows = {}
     for values in rows:
+        if not values:
+            continue
         if len(values) != len(HEADER):
-            why = f"{len(values)} columns instead of {len(HEADER)}" if values else "a blank line"
-            raise ReportError(f"line {rows.line_num}: {why}")
+            raise ReportError(f"line {rows.line_num}: {len(values)} columns instead of {len(HEADER)}")
         found[values[0]] = Run(*values[1:])
     return found
 
@@ -542,24 +546,34 @@ def readable(files: Iterable[Path], args: argparse.Namespace, root: Path, now: d
     return found
 
 
-def text_of(rows: Rows) -> str:
+def apart(text: str) -> bool:
+    """Whether the file has a blank line between its rows. One of fewer than two rows does not show it and gets them."""
+    return "\n\n" in text or len(text.splitlines()) < 3
+
+
+def text_of(rows: Rows, blank: bool = True) -> str:
+    """The file's text of `rows`, with a blank line between two of them unless `blank` is false."""
     out = io.StringIO()
     writer = csv.writer(out, lineterminator="\n")
     writer.writerow(HEADER)
-    writer.writerows((name, *rows[name]) for name in sorted(rows))
+    for number, name in enumerate(sorted(rows)):
+        if number and blank:
+            out.write("\n")
+        writer.writerow((name, *rows[name]))
     return out.getvalue()
 
 
 def enter(file: Path, found: Rows, definition: Any, now: datetime) -> None:
-    """Write the file with these runs in it, one row per run of the definition. The lock is held from reading to
-    writing, so of two calls at the same time neither loses the row of the other."""
+    """Write the file with these runs in it, one row per run of the definition, in the form it has (`apart`). The lock
+    is held from reading to writing, so of two calls at the same time neither loses the row of the other."""
     in_time({(name, ""): run for name, run in found.items()}, now)
     directory = os.open(file.parent, os.O_RDONLY)
     try:
         fcntl.flock(directory, fcntl.LOCK_EX)
         old = refillable(held(file), now) if file.exists() else {}
         new = merged(old, found, [run.name for run in definition.runs], now)
-        file.write_text(text_of(new), encoding="utf-8")
+        blank = not file.exists() or apart(file.read_text(encoding="utf-8"))
+        file.write_text(text_of(new, blank), encoding="utf-8")
     finally:
         os.close(directory)
 

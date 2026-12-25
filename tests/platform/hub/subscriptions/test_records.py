@@ -129,9 +129,11 @@ def test_the_number_of_subscriptions_is_bounded(desk: Desk) -> None:
                 (uuid7(), writer.id, KIND, bytes(28), bytes(64)),
             )
     response = _put(writer, _record(desk, writer), 0)
-    assert (response.status_code, response.json()) == (400, {"error": "size_exceeded"})
+    assert (response.status_code, response.json()) == (400, FULL)
 
 
+FULL = {"error": "size_exceeded", "detail": {"reason": "first_program_full"}}
+"""A person holds further records of the first program only; the refusal names it since the limit is per program."""
 LIMIT = 200
 """The number of subscriptions a user may hold since 2026-12-04 (written out, so the test fails against the 40 of
 before)."""
@@ -188,7 +190,7 @@ def test_a_user_holds_two_hundred_subscriptions_and_the_next_one_is_refused(desk
     assert {item["subscription_id"] for item in usage.json()["subscriptions"]} == {item["id"] for item in listed}
     # the 201st is refused, and nothing of it is stored
     refused = _put(writer, _record(desk, writer), 0)
-    assert (refused.status_code, refused.json()) == (400, {"error": "size_exceeded"})
+    assert (refused.status_code, refused.json()) == (400, FULL)
     assert desk.world.rows("SELECT count(*) FROM hub.credential WHERE owner_id = %s", writer.id) == [(LIMIT,)]
     # another user's limit is their own
     assert _put(desk.scene.reader, _record(desk, desk.scene.reader), 0).status_code == 200

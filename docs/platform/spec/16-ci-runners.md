@@ -2284,12 +2284,14 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    It then starts only while a CI VM of its size would start now (`capacity`, the device's admission, kind `ci`, §6.6); otherwise it waits in the controller.
    It starts on the first tick on which `capacity` answers `fits`.
    A check that may start but does not is never a silent "queued": its status and the aggregate `agent/ci` name why and since when (`Controller._wait`), for example `queued: no room for a 4-core CI VM on this device (memory) since 11:50 UTC`.
-   The reasons are a closed list (`controller.WAITS`): `room`, `runner`, `github`, `owner` and `behind`.
+   The reasons are a closed list (`controller.WAITS`): `room`, `runner`, `github`, `owner`, `behind` and `heavy`.
    `room` names what `capacity` named against the VM (§17.4).
    `runner` names `runner did not answer capacity in time`, `runner not reachable` or `runner refused capacity (<code>)`, and for the start itself `runner did not answer check in time` or `runner not reachable`.
    `github` names a head without its archive, with `waiting for GitHub (quota)` for GitHub's rate limit.
    `behind` means that a check of an earlier pull request waits for room first; when that check waits for the runner's answer to `capacity` instead, the later heads' checks name the same runner reason under `runner`.
-   Another reason replaces the shown one only after `poll_seconds`, and an unchanged text is not posted again, so a waiting check costs GitHub one status per change; `agent_ci_checks_waiting_by_reason{reason}` counts the waiting checks by reason.
+   `heavy` means that another heavy check of the same pull request runs: a pull request has at most one heavy check running at a time, so several ordered ones run one after the other, and light checks do not count.
+   One whose start the runner did not answer counts as running until the runner answers, because it may have taken it.
+   Another reason replaces the shown one only after `poll_seconds` (`heavy` comes and goes at once), and an unchanged text is not posted again, so a waiting check costs GitHub one status per change; `agent_ci_checks_waiting_by_reason{reason}` counts the waiting checks by reason.
    Every call of the runner over the link is answered within 5 s (`RUNNER_ANSWER_S`), `capacity`, `check` and `pull` within 30 s (`RUNNER_SLOW_ANSWER_S`); a call without an answer counts as a runner that does not answer (`LinkTimeout`, `ci.link_timeout`, `agent_ci_link_failures_total{op}`) and is made again on a later tick, so one runner operation that hangs never holds the other heads.
    When `capacity` answers `elsewhere`, the controller names the head's short-lived download link with the `check` (§18.1a), and the check runs on the device the hub placed it on; the hub stores no copy of code, and no head archive passes it (ADR-631, addendum of 2026-12-12, section 8 withdrawn; ML-20).
    The area then obtains a fresh work VM of scope `ci` whose row names the pull request's task and creating session (D-13), unpacks the head archive into `/workspace` (`sudo -n /bin/sh -c 'tar -xz --strip-components=1 …'`),
@@ -2442,7 +2444,7 @@ Stages `accepted` (a head whose checks run),
 `agent_ci_github_errors_total{call}`, `agent_ci_link_failures_total{op}` (runner calls without an answer),
 `agent_ci_checks_waiting_by_reason{reason}` (step 5), `agent_ci_release_pulls_total{outcome}` (§18.2), `agent_ci_checks_running`,
 `agent_ci_checks_waiting`, `agent_ci_oldest_waiting_seconds`, `agent_ci_oldest_room_wait_seconds` (ADR-817: only checks whose
-Review 1 comment was found; a check the hub's retry schedule queued again only from the end of its backoff),
+Review 1 comment was found; a check the hub's retry schedule queued again only from the end of its backoff, and a heavy check only from its turn),
 `agent_ci_poll_age_seconds`, pickup and check duration
 sums, and `agent_ci_build_info{commit}` (always 1: the commit of this repository the controller runs, from the
 `direct_url.json` pip wrote when `install --source <commit>` built its program environment, or `unknown`; the first log

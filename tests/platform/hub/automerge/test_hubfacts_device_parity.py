@@ -22,6 +22,7 @@ from typing import Any
 import pytest
 
 from agent_hub.automerge import check_details, hubfacts
+from agent_hub.automerge.rules import checks
 from agent_hub.automerge.store import PROTECTED_PATHS
 from agent_hub.operations.releases import RELEASE_BASES, RELEASE_HEADS
 from agent_hub.pulls.github_app import GitHubAppError
@@ -305,10 +306,11 @@ def same(found: World) -> None:
     assert hub.get("class_check") is None
     # `fork_approval` is the hub's own as well (ADR-1661 step 5): the facts the approval of a fork's held runs needs,
     # which auto-merge's decision does not read and no device ever built; so are the Ready rule's facts (WP-29b,
-    # ADR-1939), which the device judged in its own Ready rule, never in its facts of auto-merge, and the details of the
-    # checks the tree of the merge conditions shows
+    # ADR-1939), which the device judged in its own Ready rule, never in its facts of auto-merge, the details of the
+    # checks the tree of the merge conditions shows, and what the lifecycle still waits for by name and GitHub's
+    # two answers on the merge, for the release page alone (ADR-1821 section 12)
     own = {"class_check", hubfacts.FORK_APPROVAL, hubfacts.READY_HOLD, hubfacts.REVIEW2_MODEL_READ, check_details.KEY}
-    own.add(hubfacts.LIGHT_UNREAD)
+    own |= {hubfacts.LIGHT_UNREAD, checks.LIFECYCLE_OPEN, checks.IGNORED, hubfacts.GITHUB_MERGE}
     assert set(hub) - own <= set(device), sorted(set(hub) - set(device))
     assert hub[hubfacts.READY_HOLD]["state"] in ("none", "held", "unavailable")
 
@@ -355,6 +357,7 @@ PULL = f"/repos/{REPO}/pulls/{NUMBER}"
         {"answers": {PULL: pull(draft=True)}},
         {"answers": {PULL: pull(state="closed")}},
         {"answers": {PULL: pull(mergeable=False, mergeable_state="dirty")}},
+        {"answers": {PULL: pull(mergeable_state="unstable")}},
         {"answers": {PULL: pull(head={"sha": HEAD, "ref": "feature-x", "repo": {"full_name": "fork/app"}})}},
         {"answers": {PULL: pull(head={"sha": HEAD, "ref": "feature-x", "repo": None})}},
         {"answers": {PULL: pull(base=base("main"))}},

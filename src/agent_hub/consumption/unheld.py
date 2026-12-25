@@ -16,23 +16,28 @@ bearer (`agent_hub.billing.outbox`).
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
+from uuid import UUID
 
 import psycopg
 
 from agent_hub.consumption import prices
-from agent_hub.costs.periods import hour_of
-from agent_hub.costs.record import hours
 
 Connection = psycopg.Connection[Any]
 UPSERT = (
     "INSERT INTO hub.unheld_cost_hour (hour, device_id, bearer_kind, bearer_id, org_id, wg_id, vm_id, vm_kind,"
-    " vm_class, resource, price_id, quantity) VALUES (%(hour)s, %(device)s, %(kind)s, %(bearer)s,"
-    " (SELECT org_id FROM hub.wg WHERE id = %(wg)s), %(wg)s, %(vm)s, %(vm_kind)s, %(class)s, %(source)s, %(price)s,"
-    " %(quantity)s) ON CONFLICT (hour, device_id, bearer_kind, bearer_id, vm_id, resource, price_id)"
+    " vm_class, resource, price_id, quantity) SELECT r.hour, %s::uuid, r.kind, r.bearer,"
+    " (SELECT org_id FROM hub.wg WHERE id = r.wg), r.wg, r.vm, r.vm_kind, %s::text, r.source, r.price, r.quantity"
+    " FROM unnest(%s::timestamptz[], %s::text[], %s::text[], %s::uuid[], %s::text[], %s::text[], %s::text[],"
+    " %s::bigint[], %s::bigint[]) AS r (hour, kind, bearer, wg, vm, vm_kind, source, price, quantity)"
+    " ORDER BY r.hour, r.kind, r.bearer, r.vm, r.source, r.price"
+    " ON CONFLICT (hour, device_id, bearer_kind, bearer_id, vm_id, resource, price_id)"
     " DO UPDATE SET quantity = hub.unheld_cost_hour.quantity + EXCLUDED.quantity"
 )
+"""Add the consumption of a push to its rows in one statement, in the order of their key (ADR-1191)."""
 TOTALS = (
     "SELECT r.bearer_kind, r.vm_class, r.resource, sum(r.quantity)::bigint,"
     f" coalesce(sum({prices.AMOUNT_SQL}) FILTER (WHERE p.id IS NOT NULL), 0)::bigint"
@@ -43,43 +48,37 @@ TOTALS = (
 """Per bearer kind, class and resource of a span of hours: the quantity and its micro-USD at the price of its time."""
 
 
-def record(
-    connection: Connection,
-    *,
-    device: str,
-    kind: str,
-    bearer: str,
-    wg: str | None,
-    vm: tuple[str, str, str | None],
-    source: str,
-    price_id: int,
-    quantity: int,
-    start: datetime,
-    end: datetime,
-) -> None:
-    """Add a quantity of the interval `[start, end)` to the hours it covers, split by their length (as
-    `agent_hub.costs.record.reserved`); `vm` is the VM's id, kind and class (None: the device has no class)."""
-    periods = hours(start, end)
-    vm_id, vm_kind, vm_class = vm
-    for (_none, part), (_zero, begin, _until) in zip(prices.shares(quantity, periods), periods, strict=True):
-        if part <= 0:
-            continue
-        connection.execute(
-            UPSERT,
-            {
-                "hour": hour_of(begin),
-                "device": device,
-                "kind": kind,
-                "bearer": bearer,
-                "wg": wg,
-                "vm": vm_id,
-                "vm_kind": vm_kind,
-                "class": vm_class,
-                "source": source,
-                "price": price_id,
-                "quantity": part,
-            },
+@dataclass(frozen=True)
+class Row:
+    """The key of a row of one device: the hour, the bearer, the VM, the resource and its price."""
+
+    hour: datetime
+    kind: str
+    bearer: str
+    vm_id: str
+    source: str
+    price_id: int
+
+
+def add(connection: Connection, device: UUID, vm_class: str | None, rows: Mapping[Row, tuple[str, int]]) -> None:
+    """Add to each row its quantity (above 0) of a VM of the given kind, `(vm_kind, quantity)`; `vm_class` is the class
+    of the pushing device (None: it has none). A workgroup bearer's row names its workgroup."""
+    columns = [
+        (
+            row.hour,
+            row.kind,
+            row.bearer,
+            row.bearer if row.kind == "workgroup" else None,
+            row.vm_id,
+            vm_kind,
+            row.source,
+            row.price_id,
+            quantity,
         )
+        for row, (vm_kind, quantity) in rows.items()
+    ]
+    if columns:
+        connection.execute(UPSERT, [device, vm_class, *(list(column) for column in zip(*columns, strict=True))])
 
 
 def totals(connection: Connection, start: datetime, end: datetime) -> list[dict[str, Any]]:
