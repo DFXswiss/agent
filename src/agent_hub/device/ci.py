@@ -11,9 +11,11 @@ the hub never decrypts.
   `GET /v1/device/tasks/{task}`; an unknown task or one of another workgroup is `404 not_found`. Who may read the
   task reads its CI, as on the tab CI (06-web.md section 5.4a).
 - The answer is the task's `ci.check` events of its workgroup scope newest first (`agent_hub.events.read.read_events`
-  with `before`: the `event_task (task_id, scope_seq)` index yields the order), at most `limit` (default
-  `PAGE_DEFAULT`, at most `PAGE_MAX`) and at most `PAGE_BYTES` of stored event bytes, in the form of the device pull
-  (`{scope_id, scope_seq, received_at, event}`, `more`) with `next_before`, the `before` of the next older page.
+  with `before`: the `event_task_kind (task_id, scope_id, kind, scope_seq)` index yields exactly them, in order), at
+  most `limit` (default `PAGE_DEFAULT`, at most `PAGE_MAX`) and at most `PAGE_BYTES` of stored event bytes, and none
+  beyond the statement that passes `agent_hub.events.read.PAGE_SECONDS` (ADR-1191), in the form of the device pull
+  (`{scope_id, scope_seq, received_at, event}`, `more`) with `next_before`, the `before` of the next older page. So a
+  page may hold fewer than `limit` events while `more` is true; the reader goes on at `next_before`.
 """
 
 from __future__ import annotations

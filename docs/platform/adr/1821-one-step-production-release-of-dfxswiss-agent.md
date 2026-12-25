@@ -356,7 +356,7 @@ A person may release with checks that did not pass where a GitHub admin could me
   - It asks again right before its write: a further check that failed, is missing or runs, one that got worse, a new head, an approver who is no admin any more, a check GitHub requires by then, and rules that no longer read refuse the merge.
 - For the release pull request alone the hub keeps GitHub's two answers on the merge apart: whether there is a conflict (`mergeable`) and its word (`mergeable_state`).
   The page, the approval route and the executor name the true reason (`agent_hub.release.merge_word`); auto-merge and every other pull request still ask for `clean`.
-  - The checks of a workflow the trusted lifecycle ignores (`ignored_workflows`) hold nothing, because the merge leaves them out: the build of the facts keeps their IDs (`ignored_checks`), and the page, the exception and the executor leave exactly those out.
+  - The checks of a workflow the trusted lifecycle ignores (`ignored_workflows`) hold nothing, because the merge leaves them out: the build of the facts keeps the IDs of their runs and check suites (`ignored_checks`), and the page, the exception and the executor leave exactly those out.
     A check whose name GitHub requires is never left out, and a run newer than that build counts until the next one.
   - `clean` and `unstable` hold nothing: `unstable` says that a check GitHub does not require did not pass, and the checks are judged as above.
   - A conflict is `not_mergeable`; no computed answer or a word the hub does not know is `github_unclear`; a head GitHub wants brought up to date with `main` is `github_behind`.

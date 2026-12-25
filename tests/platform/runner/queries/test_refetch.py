@@ -279,7 +279,7 @@ def test_the_hub_is_asked_page_by_page_up_to_the_mark(rig: Rig, monkeypatch: pyt
         assert refused.value is device_api.HUB_UNAVAILABLE
         assert len(refetches(k)) == 4
         assert f"runner.queries refetch_cut scope={WG} pages=1\n" in k.env.log()
-        monkeypatch.setattr(refetch, "PAGES_MAX", 1000)
+        monkeypatch.setattr(refetch, "PAGES_MAX", 4000)
         # a hub that answers only what was not asked (another scope, an old position) ends the read
         client = k.env.sync.client
         send = client.request

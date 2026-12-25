@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import importlib.util
 import io
+import subprocess
 import sys
 import threading
 from pathlib import Path
@@ -118,7 +119,9 @@ def test_new_endpoints_are_added_sorted_by_path_then_method(tmp_path: Path) -> N
     assert code == 0
     assert text.splitlines()[1:] == [
         "GET /v1/device/pr-watch,266.6,2026-12-24T10:00:00.000Z",
+        "",
         "POST /v1/device/pr-watch,482.6,2026-12-24T10:00:00.000Z",
+        "",
         "GET /v1/tasks/{task},285.4,2026-12-24T08:58:09.290Z",
     ]
 
@@ -130,9 +133,8 @@ def test_every_request_counts_not_only_the_slow_ones(tmp_path: Path) -> None:
         "2026-12-24T10:00:01Z WARNING:  hub.slow method=POST route=/v1/tasks ms=1084.6 db_ms=12.0\n",
     )
     _, text, _ = run(tmp_path, None, *lines)
-    assert (
-        text == HEADER + "GET /v1/health,1.1,2026-12-24T10:00:00.000Z\nPOST /v1/tasks,1084.6,2026-12-24T10:00:01.000Z\n"
-    )
+    rows = ("GET /v1/health,1.1,2026-12-24T10:00:00.000Z\n", "POST /v1/tasks,1084.6,2026-12-24T10:00:01.000Z\n")
+    assert text == HEADER + "\n".join(rows)
 
 
 def test_a_whole_zero_is_a_measurement_and_reads_back(tmp_path: Path) -> None:
@@ -218,6 +220,38 @@ def test_a_measurement_fills_a_row_without_one_and_the_others_stay(tmp_path: Pat
     assert text == HEADER + "GET /v1/config,7.5,2026-12-24T10:00:00.000Z\nGET /v1/me,0,0\n"
 
 
+@pytest.mark.parametrize("between", ["", "\n"])
+def test_a_file_with_and_without_blank_lines_holds_the_same_rows_and_keeps_its_form(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, between: str
+) -> None:
+    rows = ["GET /v1/a,0,0\n", "GET /v1/config,1.5,2026-12-24T08:58:08.537Z\n", "GET /v1/me,0,0\n"]
+    held = HEADER + between.join(rows)
+    assert list(times.read(held)) == ["GET /v1/a", "GET /v1/config", "GET /v1/me"]
+    assert times.read(held) == times.read(HEADER + "".join(rows))
+    code, text, path = run(tmp_path, held, line("2026-12-24T10:00:00Z", "GET", "/v1/me", "2.0"))
+    rows[2] = "GET /v1/me,2.0,2026-12-24T10:00:00.000Z\n"
+    assert (code, text) == (0, HEADER + between.join(rows))
+    monkeypatch.setattr(times, "endpoints", lambda: {"GET /v1/a", "GET /v1/me", "PUT /v1/me"})
+    assert times.main(["--file", str(path), "--routes"]) == 0
+    assert path.read_text(encoding="utf-8") == HEADER + between.join([rows[0], rows[2], "PUT /v1/me,0,0\n"])
+
+
+@pytest.mark.parametrize("between", ["", "\n"])
+def test_two_changes_of_neighbouring_rows_merge_without_a_conflict(tmp_path: Path, between: str) -> None:
+    """Git joins changes of adjacent lines to one conflict; the blank line between two rows keeps them apart."""
+    old, new = ("0,0\n", "2.0,2026-12-24T10:00:00.000Z\n")
+    sides = {"ours": (new, old, old), "base": (old, old, old), "theirs": (old, new, old)}
+    names = ("GET /v1/a,", "GET /v1/config,", "GET /v1/me,")
+    texts = {side: HEADER + between.join(map(str.__add__, names, values)) for side, values in sides.items()}
+    for side, text in texts.items():
+        (tmp_path / side).write_text(text, encoding="utf-8")
+    command = ["git", "merge-file", "-p", *sides]
+    done = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True, check=False)
+    assert done.returncode == int(not between), done.stderr
+    if between:
+        assert done.stdout == HEADER + between.join(map(str.__add__, names, (new, new, old)))
+
+
 def test_what_is_no_route_gets_no_row_and_is_named(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     lines = (
         line("2026-12-24T10:00:00Z", "POST", "(unmatched)", "0.8"),
@@ -293,7 +327,7 @@ def test_every_route_of_the_hub_has_exactly_one_row_and_no_row_is_left_over() ->
 
 def test_the_file_of_the_repository_reads_back_unchanged_when_it_exists() -> None:
     """The file `docs/platform/measurements/response-times.csv` is of the script's shape: reading and writing it
-    without a new line gives the same text."""
+    without a new line gives the same text, with one blank line between two rows."""
     if not times.FILE.exists():
         pytest.skip("the response-time file is not on this branch yet")
     text = times.FILE.read_text(encoding="utf-8")
