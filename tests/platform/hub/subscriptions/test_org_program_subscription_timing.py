@@ -316,6 +316,12 @@ def _transfer(studio: Studio, owner: Any, record_id: str, epoch: int) -> dict[st
     job("to_org", "program", 409, " exists")
     with owner.transaction():
         owner.execute("DELETE FROM hub.credential WHERE id = %s", (record_id,))
+        # the logins of the scene ended, as each device reports it after its answer: a login moves only once its former
+        # owner has no open one (`orgowned.LOGIN_OPEN`)
+        owner.execute(
+            "UPDATE hub.device_request SET state = 'answered' WHERE kind = 'program.login'"
+            " AND state IN ('pending', 'delivered')"
+        )
         # a long finished history of the same login (`HISTORY` jobs, each with its one done or failed item), which
         # the reservation's lookup never reads (`orgowned._PENDING_PROGRAM`, its partial index)
         owner.execute(

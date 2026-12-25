@@ -36,6 +36,8 @@ from tests.platform.hub.release.support import (
     facts,
     github_facts,
     path,
+    pull_facts,
+    red_checks,
     release_text,
     scene_release,
 )
@@ -450,6 +452,7 @@ def _again(release: Release, outcome: str | None, required: int) -> Any:
     if outcome is None:
         release.hub.clock.advance(executor.REVIEW_WAIT_SECONDS)
         facts(release.checkpoints)
+        pull_facts(release.checkpoints, approvals=0)
     else:
         assert release.answer(envelope, outcome) == (200, {})
     state, reason, _attempts = release.run(Engine(refuse=MISSING), Writer())
@@ -502,7 +505,21 @@ def test_an_approval_given_again_without_a_review_shows_none(checkpoints: Checkp
     assert (status, body["state"], body["github_approval"]) == (200, "ordered", None)
 
 
-@pytest.mark.parametrize("reason", ["checks_not_green", "github_refused"])
+@pytest.mark.parametrize("reason", sorted(review.UNASSESSED))
+def test_a_head_that_did_not_pass_is_approved_again(checkpoints: Checkpoints, required: int, reason: str) -> None:
+    """What the assessment refused can turn on the same head. Red without the change: `request_ordered`."""
+    release = Release(checkpoints)
+    release.ordered(required)
+    release.desk.execute("UPDATE hub.merge_request SET state = 'refused', reason = %s, ended_at = now()", reason)
+    release.hub.clock.advance(1)
+    status, body = release.approve(release.sealed(), key=release.keys[0])
+    assert (status, body["state"], body["count"]) == (200, "ordered", required), body
+    assert body["merge_request"]["state"] == "queued"
+    assert body["github_approval"]["state"] == "waiting"
+    assert len(release.requests()) == 2
+
+
+@pytest.mark.parametrize("reason", ["branch_protected", "github_refused"])
 def test_another_refusal_leaves_the_request_ordered(checkpoints: Checkpoints, required: int, reason: str) -> None:
     release = Release(checkpoints)
     release.ordered(required)
@@ -579,6 +596,7 @@ def test_the_wait_is_bounded(checkpoints: Checkpoints, required: int, sealed: bo
 def test_another_failing_criterion_is_refused_at_once(checkpoints: Checkpoints, required: int) -> None:
     release = Release(checkpoints)
     release.ordered(required)
+    red_checks(checkpoints)
     state, reason, _attempts = release.run(Engine(refuse=("approvals_missing", "checks_not_green")), Writer())
     assert (state, reason) == ("refused", "approvals_missing")
 
@@ -676,6 +694,7 @@ def test_facts_of_the_release_that_never_come_end_it_renewable(
     assert release.run(engine, writer) == ("refused", review.FACTS_MISSING, 0)
     assert writer.calls == []
     facts(checkpoints)
+    pull_facts(checkpoints, approvals=0)
     assert release.approve(release.sealed())[1]["state"] == "ordered"
 
 
@@ -697,6 +716,47 @@ def test_a_release_that_moved_while_its_facts_were_missing_is_stale(
     assert writer.calls == []
 
 
+def _enqueued(release: Release, required: int) -> tuple[Engine, Writer]:
+    """The release waits in GitHub's merge queue, and its next look is due."""
+    assert release.answer(release.ordered(required), "given") == (200, {})
+    engine, writer = Engine(), Writer(answer="enqueued")
+    assert release.run(engine, writer) == ("queued", executor.ENQUEUED, 0)
+    release.hub.clock.advance(executor.RECHECK_SECONDS + 1)
+    return engine, writer
+
+
+@UNSEEN
+def test_a_release_in_the_merge_queue_waits_for_its_missing_facts(
+    checkpoints: Checkpoints, required: int, why: str
+) -> None:
+    """Red on the old state: it was taken out of the queue and ended `review_facts_missing` at once."""
+    release = Release(checkpoints)
+    engine, writer = _enqueued(release, required)
+    _unseen(release, why)
+    assert release.run(engine, writer) == ("queued", policy.FACTS_PENDING, 0)
+    assert len(writer.dequeued) == 1
+    assert release.desk.rows("SELECT enqueued_at FROM hub.merge_request") == [(None,)]
+    github_facts(checkpoints)
+    assert release.run(engine, writer, after=STEP) == ("queued", policy.FACTS_PENDING, 0)
+    assert (len(engine.assessed), len(writer.calls)) == (1, 1)  # looked at, neither assessed nor written again
+    facts(checkpoints)
+    writer.answer = "merged"
+    assert release.run(engine, writer, after=STEP) == ("merged", None, 0)
+    assert len(writer.calls) == 2
+
+
+@UNSEEN
+def test_a_release_in_the_merge_queue_ends_when_its_facts_never_come(
+    checkpoints: Checkpoints, required: int, why: str
+) -> None:
+    release = Release(checkpoints)
+    engine, writer = _enqueued(release, required)
+    release.hub.clock.advance(executor.REVIEW_WAIT_SECONDS + executor.REVIEW_GRACE_SECONDS)
+    _unseen(release, why)
+    assert release.run(engine, writer) == ("refused", review.FACTS_MISSING, 0)
+    assert (len(writer.dequeued), len(writer.calls)) == (1, 1)
+
+
 @UNSEEN
 def test_missing_facts_hold_no_request_another_reason_refuses(
     checkpoints: Checkpoints, required: int, why: str
@@ -710,6 +770,7 @@ def test_missing_facts_hold_no_request_another_reason_refuses(
     release.hub.clock.advance(1)
     facts(checkpoints)
     assert release.approve(release.sealed())[1]["state"] == "ordered"
+    red_checks(checkpoints)
     _unseen(release, why)
     release.desk.execute("UPDATE hub.merge_request SET policy_version = %s", VERSION)
     executor.run_pass(
@@ -841,6 +902,7 @@ def test_an_approval_at_the_very_end_has_its_grace_while_the_facts_are_rebuilt(
         release.hub.clock.advance(executor.REVIEW_GRACE_SECONDS)
         facts(checkpoints)
     assert release.run(unbuilt, writer, after=STEP) == ("refused", review.FACTS_MISSING, 0)
+    pull_facts(checkpoints, approvals=0)
     assert release.approve(release.sealed())[1]["state"] == "ordered"  # the page offers it, `review.RENEWABLE`
     assert writer.calls == []
 

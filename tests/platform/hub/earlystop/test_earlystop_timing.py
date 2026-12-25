@@ -46,7 +46,7 @@ from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, CALLS,
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.earlystop.test_earlystop_plan_timing import seed_holds_and_controls
 from tests.platform.hub.monitorops.test_notices_timing import _measure
-from tests.platform.hub.movedtarget.test_movedtarget import _pull, _turn
+from tests.platform.hub.movedtarget.test_movedtarget import _mode, _pull, _turn
 from tests.platform.hub.movedtarget.test_movedtarget_timing import _seed
 from tests.platform.hub.operations.support import Ops
 
@@ -132,6 +132,7 @@ def test_every_route_and_decision_of_the_early_stop_check_stays_below_100_ms(  #
         task, session = ops.session()
         if index == 0:  # the measured session: its history and the volume around it, before its newest turn
             _pull(ops, task)
+            _mode(ops, task, "coordinator")  # its decisions also read whether a job was handed (`store.handed_job`)
             _seed(ops, owner, task, session, now)
         _turn(ops, session, now - timedelta(minutes=5))
         _order(ops, session, task, now)

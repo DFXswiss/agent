@@ -762,9 +762,18 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # time alone keeps nothing (`release_approval` and `release_approval_again` are append-only)
         "release_request": (Kept(WG, ("id",)),),
         "release_fact": (Kept(ORG, ("org_id", "number"), bumped=("read_at", "error_at")),),
+        # what a release pull request brings (20261224111936_release_page): overwritten by the job `release.overview`,
+        # whose times alone keep nothing (`release_exception` is append-only)
+        "release_overview": (
+            Kept(ORG, ("org_id", "number"), bumped=("read_at", "error_at", "rules_read_at", "rules_error_at")),
+        ),
         # the GitHub approval a release approval ordered (20261224102037_release_review): its outcome is set once,
         # `written_at` with every write the hub lets the central executor make
         "release_review": (Kept(WG, ("release_id",)),),
+        # the canary task of a release request (ADR-1821 section 13, 20261224114757_release_canary): bound once and
+        # ended once, never deleted; the job `release.facts` overwrites the branch head it read, whose read time alone
+        # keeps nothing
+        "release_canary": (Kept(WG, ("task_id",), bumped=("read_at", "error_at")),),
         # the merge constraints the hub keeps of a workgroup (ADR-1316 D-7, 20261219132049_wg_merge_constraints): one
         # row per workgroup, overwritten by the next publication, never deleted
         "wg_merge_constraints": (Kept(WG, ("wg_id",)),),

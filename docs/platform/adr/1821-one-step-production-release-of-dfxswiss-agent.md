@@ -98,7 +98,7 @@ nonce 9f1c2a7e5b3d4c6a8e0f1a2b3c4d5e6f
   - the signature verifies over exactly the request text with that key's P-256 point, the RP ID of the platform, the exact origin `https://agent.dfx.swiss`, user presence and user verification, no `crossOrigin` and no extension;
   - no approval with the same key fingerprint exists for the request (section 7 names the one exception).
 - The number of distinct counting keys a release needs is one, held in one constant at the hub (`gate.REQUIRED`), one in the web client and one in the agent tool.
-- The action shows whether the approval is given; there is no second round for the same request, except after a merge refused only for want of the GitHub approval (section 7).
+- The action shows whether the approval is given; there is no second round for the same request, except after a merge that was refused for a reason section 7 names.
 - With several registered keys the page names the one it asks for, and the person can use another one.
 - When the hub refuses a key as not allowlisted, the page offers the person's next registered key.
 - A login, an enrollment or a session's act is never an approval, and the platform never signs by itself.
@@ -158,8 +158,8 @@ Only the central executor of [ADR-538](538-a-runner-is-only-hardware.md) submits
   A review GitHub named as made is never written again and stays `given`, also when the release ends, its text expires or the hub refuses the question afterwards.
   A review of an account that may not push to the repository does not count at GitHub; the facts show it, and the request ends `review_no_access`.
   The hub keeps no list of who may push, so such an account's review is written once before that is known.
-- The review depends only on the verified passkey approval of exactly that head: neither the hub nor the central executor asks for green checks before it, and it never replaces a check.
-  Whether checks hold the release is decided by the hub's merge assessment, not by the review.
+- The review depends only on the verified passkey approval of exactly that head: the central executor asks for no green checks before it, and it never replaces a check.
+  Whether checks hold the release is decided by the hub's merge assessment, before the approval (section 12) and at the merge, not by the review.
   No ruleset is bypassed or loosened for it, and no App gets a bypass.
 - The central executor cannot see the target's allowlist; the hub checked the key against it before it released the request, and the merge executor and the target check it again.
 - The hub cannot open the central executor's answer, so that executor posts the outcome beside it as one code (`given`, or why it wrote none); the hub keeps it in `hub.release_review` and reads the pull request's facts anew after `given`.
@@ -170,14 +170,16 @@ Only the central executor of [ADR-538](538-a-runner-is-only-hardware.md) submits
   It waits also when the approval ordered no review, and when nothing fails while the facts count no approval, since the assessment does not count GitHub approvals where the workgroup asks for none.
 - GitHub answers `blocked` for a missing review as for every other unmet rule of the base, and the hub reads that as not mergeable.
   For the release pull request alone the build of its facts keeps beside it why (`review_hold`, `agent_hub.automerge.release_hold`): `review` when GitHub computed a merge without a conflict, every rule of `main` is of a type the hub knows and fewer approvals count than they require; `settling` while GitHub still computes or, for 2 minutes, has not taken a new approval into account.
-  Only then `not_mergeable` counts as the missing approval; the wait covers nothing else, so a conflict, a missing, pending or red required check, an unknown rule and every other protection are left to the assessment, which refuses them, and other merge requests are judged as before.
+  Only then `not_mergeable` counts as the missing approval; the wait covers nothing else, so a conflict, a missing, pending or red check that is not excepted (section 12), an unknown rule and every other protection are left to the assessment, which refuses them, and other merge requests are judged as before.
   A rule of `main` whose type the hub does not know keeps `review_hold` as `rule_` and the type; the refused request has that as its reason, and the page names the type.
 - A definite failure of the review ends the request with its reason (`review_not_connected`, `review_no_access`, `review_refused`, `review_stale`, `review_invalid`, `review_unreachable`, `review_facts_missing`), and the page says in one sentence what the person does.
   A request that ended without an outcome (`review_unanswered`) is not definite: the wait goes on, and an approval a person gives at GitHub by hand counts.
-- A merge request that was refused only for want of the GitHub approval does not use the release request up, which would leave the person without a way on until the text expires.
-  While the text is valid and nothing moved, the person approves the same request again on the page with one new gesture; a key that approved it already may do so, and its stored approval still counts once.
+- A merge request that was refused for want of the GitHub approval does not use the release request up, which would leave the person without a way on until the text expires.
+  The same holds when the head did not pass the merge assessment (`assessment_failed`, `checks_not_green`): a check that failed, is missing or runs, an exception that no longer holds, or GitHub's own word on the merge (section 12).
+  Each of these can turn on the same head, for example by a check that ran again.
+  While the text is valid and nothing moved, the person approves the same request again on the page with one new gesture, and only what the page offers at that moment passes; a key that approved it already may do so, and its stored approval still counts once.
   The new gesture is kept in the append-only `hub.release_approval_again`, which nothing counts, so the same call after a lost reply gets the stored state and not `key_used`.
-  That approval orders a new merge request and a new review; every other end of the merge request stays final, and sections 4 and 5 hold otherwise.
+  That approval orders a new merge request and a new review; every other end of the merge request, such as a refusal of the write by GitHub, stays final, and sections 4 and 5 hold otherwise.
 - While no central executor is online, or the page cannot read whether one is, the approval orders the merge without the request, and the page asks the person in one sentence to approve at GitHub; the merge waits for that approval as above.
 - A required status check that only the App of DFX Agent may set could be added later; it may only be added beside the existing protections, never replace one, and is no part of this decision.
 
@@ -258,23 +260,25 @@ Exactly these keys, in any order; the line below shows them in the order the dev
 - Every number is written as a whole number without a fraction or an exponent, and every year is 1 or later.
 
 **What the device keeps.**
-Every status carries the whole flow of the newest release request the device began or refused, not only what changed, and later runs repeat it until the next one.
+Every status carries the whole flow of the newest release request whose rollout the device stored, not only what changed, and later runs repeat it until the next one.
+A request refused before its rollout was stored has no step record, only its result line, and the records of the rollout before it stay.
 It holds only the newest line of each `n`, so that the text stays within its size limit.
 A later line with the same `n` replaces the earlier one.
 The step `done` ends the flow, and while it is missing the rollout is running, also after a step that failed.
 
-Two marker lines may follow the records; both start with `{` and are on purpose no valid records:
+Two marker lines may stand beside the records; both start with `{` and are on purpose no valid records:
 
-- `{"cut":n}`: not every step fits into the text.
+- `{"cut":n}`, after the records: not every step fits into the text.
   The device then keeps the steps that run or failed first and after them the newest ones; `n` is the number of steps it left out.
-- `{"unreadable":true}`: the device could not read the steps, or no new step came for four hours; the result line `running <request> <reason>` names why.
+- `{"unreadable":true}`, before the records: the device could not read the steps, or no new step came for four hours; the result line `running <request> <reason>` right before it names why.
 
 Every reader counts both as not readable, so the flow is `unclear` unless a readable `done` says that it stopped.
+Where such a result line gives a reason, the reader says instead that the target itself cannot tell how the rollout stands, and shows that reason.
 
 - `done` in the state `done`: the rollout is finished when every earlier step has ended and the step `hub` is `done`; beside a step that still runs or without that `hub` it is a contradiction.
 - `done` in the state `not_permitted` with a cause that begins with `Incomplete: `: the rollout ended and is incomplete, for example because the devices are not updated yet; this is never a success.
 - `done` in the state `failed`, or `not_permitted` with another cause: the rollout stopped.
-- A request refused before the start is a single line: the step `done`, the state `failed`, and the reason as its cause.
+- A stored rollout refused before its start is a single line: the step `done`, the state `failed`, and the reason as its cause.
 
 **Which target.**
 The steps come only from the production target an operator bound on the hub's host (section 10).
@@ -297,16 +301,135 @@ Without a record of the release it says what the status says of it, in this orde
 - the head line `request` names it: the target deployed this release last;
 - `failed <request>`: it failed, with the target's reason;
 - `running <request>` or `approved <request>`: the target accepted it and has reported no step yet;
-- `rejected <request>` with a reason that ends with `nonce already used`: the target ran it once and does not repeat it; how that ended is not said;
+- `rejected <request>` with a reason that ends with `nonce already used`: the target tried to start it once and does not repeat it; whether it ran is not said;
+- `rejected <request>` because signatures are missing (`<n> of <m> keys`), the merge is missing (`approved, waiting for the merge of pull <n> into main`) or another rollout goes on (`the rollout of request <request> still runs`): the target did not start it yet and waits, which is no refusal;
 - another `rejected <request>`: the target refused it, with its reason;
 - records of another release only: the last report holds the steps of another release;
 - none of these: the last report does not name this release.
 
 Only when no status was read does it say that there is no report.
+When the last report is older than the newest approval it says so, because the target did not count that approval in it.
 The result lines hold only the last run: a request that stays in the mailbox after a refused or failed start is `failed` in one status and `nonce already used` in the next.
 A lasting record of that end needs a change of the target's gate, tracked in its own repository.
 
 The steps are a report for people; neither the hub nor the page decides anything from them.
+
+### 12. The overview before the click, its lock and an exception for checks that did not pass
+
+Amended on 2026-12-24 by the owner's decision on releasing with red checks: what a person can do on the platform is what they could do on GitHub, neither stricter nor looser.
+A person may release with checks that did not pass where a GitHub admin could merge the pull request with them, and only when the person is registered as an admin on the platform.
+
+- The release pull request's page shows before the click, for exactly its current head and the head of `main`:
+  - the pull requests the release contains, by number and title, and the commit;
+  - the checks of the head by name with their state and a link to GitHub's page of the run;
+  - the migrations `main` does not have yet, by series, and the feature switches whose production value goes on.
+- The job `release.overview` reads the pull requests, migrations and switches from GitHub once per such pair and keeps numbers and names only (`hub.release_overview`), never a file's text; titles are those the hub keeps of its pull requests.
+- `GET /v1/workgroups/{wg}/release-overview` answers from the hub's own tables with the head the facts belong to and the time they were read; facts of another head or base are never answered.
+- One function of the hub decides whether the release takes an approval and names exactly one reason (`agent_hub.release.overview`); the page shows it in one sentence and locks the button.
+- `POST .../release-approvals` asks the same function before it verifies the signature, so the page is never the only guard.
+- What the page alone knows comes on top of it there: no approval key, no target, no proposal, an expired or another commit's proposal.
+- The checks are judged as the merge executor judges them: the hub's merge assessment of the kept facts of exactly this head (ADR-1688).
+- The merge constraints of the workgroup that releases (ADR-1316 D-7) are judged there too, by the executor's own function (`agent_hub.mergepolicy.constraints`), so no approval is offered that the executor then refuses for them.
+  No exception lifts them; only the workgroup's own criterion on the checks gives way to one, as at the executor.
+  Its criterion on approvals at GitHub holds no approval, since the approval gives one; the merge waits for it as for the review `main` asks for (section 7).
+  A workgroup without valid kept constraints releases nothing (`merge_criteria`), as it merges nothing.
+- An exception for checks that did not pass: when nothing but checks that failed, are missing or still run holds the release, an admin may release anyway.
+  - The page names each of these checks with its state; the admin ticks one box, and the approval carries the names and the states the page showed.
+  - An admin is a person with the active role `admin` of the organization the release's workgroup belongs to, which another admin sets explicitly in the signed membership log.
+    No role on GitHub, no release grant, no merge manager and no role of the platform's operators stands for it; everyone else sees no box, and the hub refuses with `exception_not_admin`.
+  - The hub accepts the exception only with the verified approval of section 4 in the same transaction, and only when the list names every check it holds as failed, missing or running for exactly this head; every approval of one release must except the same checks.
+    A named check that passed meanwhile needs no exception and is not stored.
+    A skipped check is named only where no other check is open, because GitHub takes it as passed.
+  - The person decides on what the page showed, so the state counts too, in the order failed, missing, running, skipped, passed.
+    A check that is in a worse state than the person saw, such as a running one that failed since, is not excepted; one that got better, such as a failed one that runs again or passed, stays excepted.
+  - A check is named with its workflow (`platform / unit`).
+    A name without a workflow covers a check of any workflow only while it was excepted as `missing`, because GitHub knows a check that never ran by no other name.
+  - The hub's own status `agent/hub` explains the head and is not judged, unless GitHub requires it on `main`: then the page names it like every other check.
+  - What the hub cannot name one by one (`checks_unclear`), checks it has not read (`checks_unread`) and every blocker that is no check are never excepted.
+    So a failure in the kept facts that no failed check of the head explains stays `checks_unclear`, also for the moment in which the only failed check runs again.
+  - It keeps the exception append-only (`hub.release_exception`) and writes the audit row `pr.release_exception`: who, when, the head, the checks with their states, the role and the time of the read of GitHub's rules that justified it.
+  - The executor lets the checks pass only for a merge request of origin `release` into `main` of DFXswiss/agent, only for exactly that head and only while every failed, missing or running check is one of the named ones in no worse state.
+  - An exception lifts only checks: while the approving review is missing the merge waits for it (section 7), and the exception is judged anew at every look and right before the write.
+  - An exception belongs to the approval it was given with.
+    An approval given again after a refusal brings its own or none, and only the newest approval of a key counts.
+  - A release that excepts nothing also meets the workgroup's own merge criterion on the checks, like every other merge request.
+  - It asks again right before its write: a further check that failed, is missing or runs, one that got worse, a new head, an approver who is no admin any more, a check GitHub requires by then, and rules that no longer read refuse the merge.
+- For the release pull request alone the hub keeps GitHub's two answers on the merge apart: whether there is a conflict (`mergeable`) and its word (`mergeable_state`).
+  The page, the approval route and the executor name the true reason (`agent_hub.release.merge_word`); auto-merge and every other pull request still ask for `clean`.
+  - The checks of a workflow the trusted lifecycle ignores (`ignored_workflows`) hold nothing, because the merge leaves them out: the build of the facts keeps their IDs (`ignored_checks`), and the page, the exception and the executor leave exactly those out.
+    A check whose name GitHub requires is never left out, and a run newer than that build counts until the next one.
+  - `clean` and `unstable` hold nothing: `unstable` says that a check GitHub does not require did not pass, and the checks are judged as above.
+  - A conflict is `not_mergeable`; no computed answer or a word the hub does not know is `github_unclear`; a head GitHub wants brought up to date with `main` is `github_behind`.
+  - `blocked` is never called a conflict: the hub names a missing approving review (`review_missing`) or a check GitHub requires (`github_requires_checks`), and where it can prove neither `github_blocked`.
+  - `review_missing` counts the approving reviews of exactly the head by people who may write the repository against the number the rulesets of `main` ask for.
+    The one source of it is the fact `review_hold` of section 7, also while GitHub has not taken a new approval into account.
+    The App cannot read the number a classic branch protection asks for, so a missing review of that kind is `github_blocked`.
+  - `review_missing` locks neither the page nor the approval: the approval gives the review itself, and the merge waits for it.
+    An approval without a sealed review is taken as section 7 says, and the merge waits for a review given by hand.
+  - No exception lifts any of these reasons; every other one locks the approval.
+- Which checks GitHub itself requires on `main` is a fact the hub reads in the background, no assumption: the job `release.overview` reads all rules of the rulesets for the branch and the classic branch protection every pass and keeps the names with the time of the read (`hub.release_overview`).
+  - A check that did not pass and that GitHub requires takes no exception (`github_requires_checks`, with its name); GitHub takes a skipped one as passed, and so does the hub.
+  - Without a read of the last three minutes, the limit of the other release facts, no exception holds (`github_rules_unread`); an answer that does not say what the classic protection requires counts as no read.
+- One exception names at most 50 failed, missing or running checks: a head with more is `checks_unclear` and takes none, where GitHub sets no such number.
+  Skipped checks do not count toward the 50, except where nothing but skipped checks is open.
+- One more limit remains against GitHub: there an actor on the bypass list of a ruleset can merge past a required check.
+  - The hub's App is on no such list, so GitHub would refuse its write, and the App cannot read the list without an administration permission it does not have.
+  - The platform therefore refuses there and says so; it builds no bypass and asks for no further permission, and such a merge stays a person's act on GitHub's page.
+  - Rules of another kind, for example a required workflow or deployment, name no check: the hub does not judge them, and GitHub refuses the write while one is not met.
+- No other rule is ever excepted and no rule of GitHub is bypassed: section 7 holds.
+- The passkey signs the release text alone, not the list: the list is bound to the approval by the hub's transaction and its audit row, and the receiving device does not see it.
+- The merge policy accepts an ordered release as the person's act its approval is: a request of origin `release` passes the rule that only a person merges into `main`, in the stage of releases and nowhere else.
+
+### 13. The canary task of a rollout
+
+A rollout that runs without a person needs a proof that a device works after its update, not only that its runner names the new release ([ADR-075 addendum 12](075-resource-choice.md)).
+The proof is one real task on one named device: it makes a commit GitHub reports as verified.
+There is no feature switch: the canary is active in every environment.
+The hub starts none by itself: without a person's counting approval of the request no canary exists, and without the rollout's command it gets no device.
+
+- **An ordinary task of the approving person.**
+  The hub can neither seal an instruction nor sign a commit (ADR-003, ADR-538), so it creates no task.
+  The release page creates it with `POST /v1/tasks` and `release_request` as soon as the hub stored the person's approval, without a further click, with a fixed instruction: one empty signed commit on the branch `release-canary` of DFXswiss/agent, a push, a look at GitHub's verification, then the end.
+  It runs with the session, the commit path, the model access and the rules of every task; there is no new credential, no new right and no new job type.
+- **Who.**
+  Only a person whose own stored approval of exactly this request counts now; no session, and one canary per request.
+  The hub already answers whether the person has a usable model access (`canary.model_access` of `GET .../release-approvals`), and the page says a missing one in one sentence before the click.
+- **Never a second one, and never a harm to the approval.**
+  The page keeps the prepared task and sends the same bytes again after a lost answer, so the hub answers the task it created.
+  After a reload the page reads from the same answer which requests have their canary (`canary.created`); a second creation in any other way is refused by the hub (`exists`), which the page takes as created.
+  Creating the canary is a step of its own after the approval: when it fails, the page says why and offers it again while the request is valid, and the approval stays as it is.
+  An older hub answers no `canary`, and the page then creates none.
+- **It waits without a device.**
+  Until one of its sessions had a device or the canary ended, every device counts as offline for the task (`device_offline`), whatever is free.
+- **Bound by the rollout.**
+  `agent-hub release canary <device> <commit> <request>` on the hub's host names the device.
+  It does so only when the request is ordered, its merge request made exactly this commit, the device is one of the platform's own, closed by exactly this request, its runner names exactly this commit, and the kept head of the canary branch was read within the last 180 seconds.
+  That head is kept as the one before the run.
+  From then on the scheduler may place exactly this task on exactly this device; the device stays closed for every other work.
+  When a newer request takes the pause over before the canary started, the canary does not start any more.
+  A repeated call answers the same canary, and another device or commit is refused.
+- **The result comes from the hub's own records.**
+  While a canary waits, the job `release.facts` reads the head of the canary branch, its parents and GitHub's state of its signature every 30 seconds and keeps them in the canary's row (`hub.release_canary`) with the time the read began.
+  Only this job reads GitHub; the command and the result use the kept row alone (rule E-93).
+  The canary passes when the task's session succeeded with `github.commit` and `github.push` on the bound device and the head read after that is a new commit on top of the head from before the run whose signature GitHub reports as valid.
+  A signature GitHub could not check yet, like a head it still shows as the old one, gets five minutes after the push; any other invalid signature fails at once.
+  The result of an operation is sealed, so the hub knows no commit ID of the session: the new head after the push stands for it, by record and time.
+- **The end without a run.**
+  A canary that had no device yet ends, and its task is closed, when the request is void, its merge was refused, the rollout opened a device of the request again, its session was ended, no rollout named a device within 24 hours, or the named device took no session within one hour.
+  A merge refused for a reason after which section 7 takes a new approval ends it not, because the same request may be approved again (section 7) and has one canary only.
+  The 24 hours end with the naming: a device named late has its full hour.
+  The 24 hours are the longest validity of a release text (section 3), one constant in the code.
+  The same step lifts the restriction to the named device: a task a person opens again is placed like every other, and the canary's record stays as it ended.
+- **The rules on runner devices.**
+  Nothing is stored or installed on the device for the canary (E-62).
+  The canary checks a device after its update, so the check itself needs that device.
+  It binds no kind of work to a device (E-78 point 6): any runner device of the platform can be the canary, and it is one single piece of work, ordered by the approving person's click and placed by the rollout's command.
+  The restriction to the named device is bounded: it lasts only until the first placement or the canary's time limit, one hour after the device was named.
+  When the canary ends without a placement (`not_placed`), its command answers exit 1, so the rollout stops, and the same step closes the task and lifts the restriction; closing is what the hub does with every task that is over, so no second way is needed.
+  After the first placement the task is like every other: when the device fails, the hub gives it to another one, and the canary counts as failed (`moved`) unless the named device had made its verified commit before.
+- **Audit.**
+  Each step writes `pr.release_approval` with the event `canary_created` (the person), `canary_bound`, `canary_passed`, `canary_failed` or `canary_ended` (the hub), the task and the device.
+- Not chosen: a task the hub creates itself (it would need a key that opens or seals content); a fixed technical account (a standing right to write that nobody uses); the runner's health check as the proof (it makes no commit).
 
 ## Settled points
 
@@ -321,6 +444,7 @@ The steps are a report for people; neither the hub nor the page decides anything
 - A person who holds a release grant releases production of DFXswiss/agent with one confirmation on the release pull request; that approval also gives the person's GitHub review.
 - A release grant alone, an expired, stale or replayed approval, and any automatic path never merge `main`.
 - A merge that does not produce exactly the approved parents and tree never deploys.
+- An admin of the organization can release with checks that did not pass, but only with named ones GitHub does not require and never unnoticed: the names stay in the audit log.
 - The target keeps its own trust: its allowlist, its own fetch of `main` and its own verification decide.
 
 ## Alternatives considered

@@ -618,6 +618,12 @@ def test_the_login_of_an_app_body_and_nothing_to_revoke() -> None:
 HEAD: tuple[int, dict[str, Any]] = (200, {"object": {"sha": "a" * 40}})
 MISSING: tuple[int, dict[str, Any]] = (404, {})
 MAIN = {"default_branch": "main"}
+PLAIN: tuple[int, dict[str, Any]] = (200, {"files": [{"filename": "README.md"}]})
+
+
+def workflow_files(**files: str) -> tuple[int, list[dict[str, str]]]:
+    """GitHub's list of `.github/workflows`: the object ID of each file by its name (without `.yml`)."""
+    return 200, [{"name": f"{name}.yml", "sha": sha} for name, sha in files.items()]
 
 
 @pytest.mark.parametrize(
@@ -625,15 +631,27 @@ MAIN = {"default_branch": "main"}
     [
         # the branch exists: compared from its head
         ([HEAD, (200, {"files": [{"filename": ".github/workflows/ci.yml"}]})], {}, True),
-        ([HEAD, (200, {"files": [{"filename": "README.md"}]})], {}, False),
+        ([HEAD, PLAIN, MISSING], {}, False),
         ([HEAD, (200, {"files": [{"filename": "x", "previous_filename": ".github/workflows/a"}]})], {}, True),
         # a new branch: from the default branch, or counted as a change without one
-        ([MISSING, (200, {"files": [5]})], MAIN, False),
+        ([MISSING, (200, {"files": [5]}), MISSING], MAIN, False),
         ([MISSING], {"default_branch": ""}, True),
         # an answer GitHub cuts or cannot give
         ([MISSING, (200, {"files": [{"filename": "x"}] * push.MAX_COMPARE_FILES})], MAIN, True),
         ([MISSING, (200, {})], MAIN, True),
         ([MISSING, MISSING], MAIN, True),
+        # no change in the push: the commit's workflow files against the default branch's
+        ([HEAD, PLAIN, workflow_files(ci="1"), workflow_files(ci="1")], MAIN, False),
+        ([HEAD, PLAIN, workflow_files(ci="1"), workflow_files(ci="2")], MAIN, True),  # changed there since
+        ([HEAD, PLAIN, workflow_files(ci="1", old="1"), workflow_files(ci="1")], MAIN, True),  # removed there since
+        ([HEAD, PLAIN, workflow_files(ci="1"), workflow_files(ci="1", new="1")], MAIN, False),  # added there since
+        ([HEAD, PLAIN, workflow_files(ci="1"), MISSING], MAIN, True),  # the default branch has none
+        # a list GitHub cannot give or cuts, or an unknown default branch
+        ([HEAD, PLAIN, (403, {})], MAIN, True),
+        ([HEAD, PLAIN, (200, {})], MAIN, True),
+        ([HEAD, PLAIN, (200, [{"name": "x", "sha": "1"}] * push.MAX_DIRECTORY_FILES)], MAIN, True),
+        ([HEAD, PLAIN, workflow_files(ci="1"), (403, {})], MAIN, True),
+        ([HEAD, PLAIN, workflow_files(ci="1")], {}, True),
     ],
 )
 def test_the_workflow_decision_of_a_push(answers: list[tuple[int, Any]], info: Any, expected: bool) -> None:
@@ -651,9 +669,13 @@ def test_the_workflow_decision_of_a_push(answers: list[tuple[int, Any]], info: A
     assert queue == []
 
 
+@pytest.mark.parametrize("before", [[MISSING], [HEAD, PLAIN], [HEAD, PLAIN, workflow_files(ci="1")]])
 @pytest.mark.parametrize("status", [401, 502])
-def test_a_workflow_compare_that_fails_for_the_token_or_for_now_fails_the_check(status: int) -> None:
-    queue = [MISSING, (status, {})]
+def test_a_workflow_read_that_fails_for_the_token_or_for_now_fails_the_check(
+    status: int, before: list[tuple[int, Any]]
+) -> None:
+    """The compare, the commit's workflow files and the default branch's."""
+    queue = [*before, (status, {})]
 
     def answer(_request: httpx.Request) -> httpx.Response:
         found_status, data = queue.pop(0)
