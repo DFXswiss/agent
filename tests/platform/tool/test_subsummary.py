@@ -751,13 +751,16 @@ def test_the_course_is_read_page_after_page_and_printed_once_complete(tool: Tool
     assert "cursor" not in queries[-2]
     assert queries[-1] == {**queries[-2], "cursor": f"{CURSOR}.2"}
     assert found["lines"][0]["points"][0]["free_percent"] == 7.5
-    # an older hub sends the whole course in one answer, without `history_page`
-    state_of(hub).summary = {key: value for key, value in last.items() if key != "history_page"}
+    # an older hub sends the whole course in one answer, without `history_page`; null says the same
     state_of(hub).summary_pages = {}
-    code, found = tool.run("subscriptions", "history")
-    assert code == 0, found
-    assert "cursor" not in state_of(hub).summary_queries[-1]
-    assert found["lines"][0]["points"][0]["free_percent"] == 7.5
+    older = {key: value for key, value in last.items() if key != "history_page"}
+    for answer in (older, {**older, "history_page": None}):
+        state_of(hub).summary = answer
+        code, found = tool.run("subscriptions", "history")
+        assert code == 0, found
+        assert "note" not in found
+        assert "cursor" not in state_of(hub).summary_queries[-1]
+        assert found["lines"][0]["points"][0]["free_percent"] == 7.5
 
 
 def test_a_course_the_hub_still_prepares_carries_a_note(tool: Tool, hub: HubFake, account: User) -> None:

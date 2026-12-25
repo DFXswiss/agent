@@ -3,9 +3,9 @@
     ["credential_id", "uuid"],
     ["owner_id", "uuid"],
     ["at", "timestamp with time zone"],
-    ["starts", "timestamp with time zone[]"],
-    ["general", "double precision[]"],
-    ["fable", "double precision[]"]
+    ["starts", "ARRAY"],
+    ["general", "ARRAY"],
+    ["fable", "ARRAY"]
   ],
   "primary_key": ["credential_id", "owner_id"],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],

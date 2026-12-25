@@ -474,8 +474,8 @@ def test_a_replaced_read_sample_without_steps_and_an_older_measurement_write_non
 
 def test_a_new_owners_sample_in_a_bucket_of_the_former_owner_writes_the_steps_of_the_stored_sample(keys: Keys) -> None:
     """Review 2 of #2448 at 812a5bfe, finding 5: `UPSERT_SAMPLE` replaces the measurement of a bucket and keeps the
-    stored row's owner (as develop does), and the course reads a sample by the owner stored with it
-    (`history.OWN_SAMPLES`), so the steps follow the stored row: the former owner's steps take the new measurement, the
+    stored row's owner (as develop does), and a step belongs to the owner stored with its sample
+    (`steps`), so the steps follow the stored row: the former owner's steps take the new measurement, the
     new owner gets no step of a sample it has not."""
     meter = keys.bill.meter
     writer, reader = meter.scene.writer, meter.scene.reader

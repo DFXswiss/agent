@@ -4,9 +4,9 @@
     ["label", "text"],
     ["read", "boolean"],
     ["at", "timestamp with time zone"],
-    ["starts", "timestamp with time zone[]"],
-    ["general", "double precision[]"],
-    ["fable", "double precision[]"]
+    ["starts", "ARRAY"],
+    ["general", "ARRAY"],
+    ["fable", "ARRAY"]
   ],
   "primary_key": ["device_id", "label", "read"],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
