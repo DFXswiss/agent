@@ -87,7 +87,7 @@ hub/contexts: pull request watch,2026-12-25T01:25:46Z,307.262,4,pass
 
 hub/coordinator,2026-12-24T18:06:18Z,317.697,4,pass
 
-hub/core,2026-12-25T11:28:47Z,221.970,2,pass
+hub/core,2026-12-25T11:42:14Z,272.589,2,fail
 
 hub/credentials,2026-12-24T22:19:24Z,49.608,2,pass
 
