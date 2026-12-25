@@ -231,8 +231,8 @@ def test_a_comment_gives_its_facts_the_digest_of_its_text_and_its_review_record(
 
 def test_a_comment_s_review_is_read_by_the_switch_finding_classes() -> None:
     """Review 1 of #2294 (D2): the mirror reads a comment's review as the hub's reader of pull requests reads it - with
-    the switch `finding_classes` on, a Review 2 by its `merge_blockers` and one that names `blocks_merge` as none; off,
-    exactly as before - so the comparison with the core finds no difference the reading made."""
+    the switch `finding_classes` on, a Review 2 by its `merge_blockers` and one that names `blocks_merge` as
+    invalid; off, the other way round - so the comparison with the core finds no difference the reading made."""
     counted = review_text("blockers-second-two.txt")
     flagged = review_text("second-no-defect.txt")
 
@@ -244,9 +244,10 @@ def test_a_comment_s_review_is_read_by_the_switch_finding_classes() -> None:
 
     head, number = "4c1f0e6a9b2d3c5e7f8091a2b3c4d5e6f7a8b9c0", "01a27476-3fa3-7a69-99dc-a9f86364b961"
     assert review(counted, classes=True) == facts.ReviewFact(2, head, "defects", 2, number, True)
-    assert review(flagged, classes=True) is None
-    assert review(counted) is None
-    assert review(counted, classes=False) is None
+    invalid = facts.ReviewFact(2, head, "invalid", None, None, None)
+    assert review(flagged, classes=True) == invalid
+    assert review(counted) == invalid
+    assert review(counted, classes=False) == invalid
     assert review(flagged) == facts.ReviewFact(2, head, "no_defect", 0, number, False)
 
 

@@ -16,6 +16,17 @@ subscriptions. No record takes the place of another, and a caller that names a r
 - `sync(context, owner, desired)`: the organization's further records follow the hub's list (`subscriptions.sync_owner`)
   on its change notice; nothing towards a hub below `API`, which does not know the list of the kind, and nothing for a
   person, who holds one record of it.
+- `reread(context, owner, desired)`: what a change notice of an owner re-reads (the hint `credentials` and the reconcile
+  step `credentials`). The hub keeps one notice per owner and kind, and both the list of the further records and the
+  read of the primary one clear it. So the list comes first, and the primary record is read only once the list was: a
+  list that failed, or a hub whose level this device does not know yet (`desired` None), leaves the notice, and the next
+  reconcile reads both again - as the first program's list, the only read that clears its notice for an organization.
+  A record whose own read fails after the list cleared the notice is read again as well: this device remembers the
+  owner (`cache.unread`) until a round read everything.
+- `reread_regularly(context, org)`: the same list without a notice, on every device that holds the organization's key
+  (`holding`) and does not renew its records (`quota.program_renewal`): it heals a change whose notice was cleared
+  before the device read it. The primary record is read only when the list names another ID or version of it than this
+  device caches, or one of the two has none. The list alone clears the notice, and only up to its own time.
 - `store_login(...)`: the login of one record - by ID a further one or the primary one, without an ID the primary one.
 """
 
@@ -27,11 +38,13 @@ from typing import Any, cast
 
 from psycopg import AsyncConnection
 
-from agent_runner.credentials import cache, subscriptions
+from agent_runner.credentials import cache, identities, subscriptions
 from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused, Sleep
 from agent_runner.crypto.ids import uuid7
+from agent_runner.crypto.log.wraps import CRED
 from agent_runner.orgs.book import book_for
 from agent_runner.orgs.db import session
+from agent_runner.orgs.keys import newest_held
 from agent_runner.sync.http import HubRefusal, HubTransportError
 
 KIND = subscriptions.PROGRAM_KIND
@@ -57,11 +70,46 @@ async def is_org(context: Any, owner: str) -> bool:
     return owner in book.acting_orgs()
 
 
+async def holding(context: Any) -> list[str]:
+    """The organizations this device acts in whose credential key it holds itself (`orgs.keys.newest_held`)."""
+    book = book_for(context)
+    async with session(context.pool) as conn:
+        await book.ensure_loaded(conn)
+        held = await newest_held(conn, CRED)
+    return [org for org in book.acting_orgs() if org in held]
+
+
 async def sync(context: Any, owner: str, desired: Mapping[str, Any] | None) -> bool:
     """The organization's further records as the hub lists them (module docstring); False when nothing was read."""
     if not api(desired) or not await is_org(context, owner):
         return False
     return await subscriptions.sync_owner(context, owner, KIND)
+
+
+async def reread(context: Any, owner: str, desired: Mapping[str, Any] | None) -> None:
+    """Re-read every record of an owner whose change the hub noticed (module docstring)."""
+    if desired is not None:
+        cache.unread(context).discard(owner)  # a read of this round that fails notes the owner again
+    await identities.refresh(context, owner)
+    await subscriptions.sync_owner(context, owner)
+    if desired is None or not await is_org(context, owner):
+        return
+    if api(desired) and not await sync(context, owner, desired):
+        return
+    await cache.refresh_owner(context, owner, cache.ORG_KINDS)
+
+
+async def reread_regularly(context: Any, org: str) -> None:
+    """The records of an organization of `holding` without a notice, from a hub of `API` (module docstring)."""
+    found = await subscriptions.sync_listed(context, org, KIND)
+    if found is None:
+        return
+    versions, primary = found
+    async with session(context.pool) as conn:
+        kept = await cache.cached(conn, org, KIND)
+    held = [] if kept is None else [(_id(kept[1]), kept[0])]
+    if held != [(record_id, versions[record_id]) for record_id in sorted(primary)]:
+        await cache.refresh_owner(context, org, cache.ORG_KINDS)
 
 
 def _id(record: Mapping[str, Any]) -> object:
