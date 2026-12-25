@@ -9,6 +9,7 @@ import { rmSync } from 'node:fs';
 import { join, sep } from 'node:path';
 import type { FullResult, Reporter, Suite, TestCase, TestError, TestResult, TestStep } from '@playwright/test/reporter';
 import { passOn, Refused, TimedOut } from './environment-client.ts';
+import { forgetRequests } from './environment-pace.ts';
 import {
   ENVIRONMENT_LOG,
   redactText,
@@ -100,22 +101,25 @@ export default class EnvironmentReporter implements Reporter {
     for (const { path } of result.attachments)
       if (path?.startsWith(join(this.run.outputDir, sep))) rmSync(path, { force: true });
     const title = titleOf(test);
+    const log = result.attachments.find((attachment) => attachment.name === ENVIRONMENT_LOG)?.body;
+    const { records, violations, waited } = (
+      log === undefined ? { records: [], violations: [], waited: 0 } : JSON.parse(log.toString('utf8'))
+    ) as { records: LogRecord[]; violations: string[]; waited: number };
     this.emit({
       type: 'test',
       test: title,
       file: test.location.file,
       topic: this.topics.get(test) ?? null,
       result: result.status,
-      start: result.startTime.toISOString(),
+      // the test began after the wait of the pace. Playwright leaves the wait out of `duration` itself, as the time of a
+      // fixture with a timeout of its own
+      start: new Date(result.startTime.getTime() + waited).toISOString(),
+      waited_ms: waited,
       duration_ms: result.duration,
       error: errorText(result.error),
     });
-    const log = result.attachments.find((attachment) => attachment.name === ENVIRONMENT_LOG)?.body;
-    if (log === undefined) {
-      if (result.status !== 'skipped') this.problems.push(`"${title}" has no log of the request guard`);
-      return;
-    }
-    const { records, violations } = JSON.parse(log.toString('utf8')) as { records: LogRecord[]; violations: string[] };
+    if (log === undefined && result.status !== 'skipped')
+      this.problems.push(`"${title}" has no log of the request guard`);
     for (const record of records) this.emit({ test: title, ...record });
     this.problems.push(...violations);
   }
@@ -128,6 +132,7 @@ export default class EnvironmentReporter implements Reporter {
 
   async onEnd(result: FullResult): Promise<{ status: FullResult['status'] }> {
     const [app, api] = await this.versions;
+    forgetRequests(this.run);
     if (this.waiting.size > 0) this.problems.push(`${this.waiting.size} tests never ended`);
     const status = result.status === 'passed' && this.problems.length > 0 ? 'failed' : result.status;
     const end = new Date();

@@ -287,7 +287,9 @@ export interface AccountCheck {
  *  written before this one (the time in its header), this login is taken back - the record it created is removed, one
  *  that existed keeps its name and note and is logged out. A renewal or a new name signs that time again: when the
  *  other one was written since, both stay and the list marks them. A login whose own record does not open is compared
- *  with none, so the check fails with its code. */
+ *  with none, so the check fails with its code. One whose record the list does not name is compared with none either:
+ *  the answer names the records that do not open here, as the tool does. A record that holds no login any more has no
+ *  account to compare, so nothing is named. */
 export async function refuseSameAccount(
   context: RequestsContext,
   org: string,
@@ -315,6 +317,8 @@ export async function refuseSameAccount(
     const { version, ts } = opened.header as { version: number; ts: string };
     logins.push({ row, version, ts, account, title: opened.body.name ?? account.email });
   }
+  // the login's record is not in the list, so nothing was compared: the ones that do not open here are still named
+  if (own === undefined) return { refused: null, notCompared };
   const mine = logins.find(({ row }) => row === own);
   if (mine === undefined) return { refused: null, notCompared: [] };
   const other = logins.find((item) => item.ts < mine.ts && sameAccount(mine.account, item.account));

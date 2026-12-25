@@ -13,6 +13,9 @@
 //   and takes its parent's topic; an epic has none.
 // - **Dates** (WM-22). The start and the due date follow in the same write; the form sends none while the start would
 //   be after the due date (the hub refuses that, `task_dates_order`), and says so.
+// - **Sprint and story points** (WM-21). The sprint (one of the open sprints of the chosen topic's Scrum boards; none
+//   for an epic, and a sub-task takes its parent's) and the points (a whole number from 0 to 999) follow in the same
+//   write; the form sends no points it would refuse, and says so.
 import { isUuid7 } from '../encoding/ids';
 import type { OwnType } from '../store/slices/work';
 import type { StoreState } from '../store/store';
@@ -69,13 +72,14 @@ export function offeredLevel(item: Offered, own: Readonly<Record<string, OwnType
   return type !== undefined && isLevel(type.level) ? type.level : 'standard';
 }
 
-/** The hub fields that follow the capture: the type unless it is a Task, the parent when one is chosen, and the start
- *  and the due date where the form names them (WM-22; days `YYYY-MM-DD`); empty for a Task without a parent and without
- *  dates (nothing more is written). */
+/** The hub fields that follow the capture: the type unless it is a Task, the parent when one is chosen, the start and
+ *  the due date where the form names them (WM-22; days `YYYY-MM-DD`), and the sprint and the story points where it names
+ *  them (WM-21); empty for a Task without a parent, dates, sprint and points (nothing more is written). */
 export function captureFields(
   type: Offered,
   parent: string | null,
   dates: { readonly start: string | null; readonly due: string | null } = { start: null, due: null },
+  plan: { readonly sprint: string | null; readonly points: number | null } = { sprint: null, points: null },
 ): WorkFields {
   const typed: WorkFields =
     type.issue_type === 'task' && type.type_id === null
@@ -88,6 +92,8 @@ export function captureFields(
     ...(parent !== null && { parent_id: parent }),
     ...(dates.start !== null && { start_date: dates.start }),
     ...(dates.due !== null && { due_date: dates.due }),
+    ...(plan.sprint !== null && { sprint_id: plan.sprint }),
+    ...(plan.points !== null && { points: plan.points }),
   };
 }
 
