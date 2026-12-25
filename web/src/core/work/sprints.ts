@@ -1,8 +1,8 @@
 // Sprints, the backlog and story points in the web client (ADR-906 section 4; work package WM-21). The hub holds and
 // computes them (WM-07, `org:member`, routes of work management, 03-api.md section 4.6.14): the sprints of a stored board
 // of mode Scrum (`GET /v1/orgs/{org}/boards/{board}/sprints`), the backlog of a board (`GET …/boards/{board}/backlog`:
-// the sprints that take tasks with their counts, estimates and first five tasks, then the backlog proper with its first
-// ten), one part of it page by page (`GET …/backlog/tasks`), a sprint's health (the board view's `summary.sprint`), and
+// the sprints that take tasks with their counts, estimates and first five tasks - the page shows three of them
+// (`SPRINT_TASKS_SHOWN` of `BacklogScreen.tsx`) - then the backlog proper with its first ten), one part of it page by page (`GET …/backlog/tasks`), a sprint's health (the board view's `summary.sprint`), and
 // the acts on a sprint - create (`PUT /v1/orgs/{org}/sprints/{sprint}` under the client's ID), start, complete, archive.
 // The client counts nothing of its own (invariant 7): every figure the pages show is one of these answers.
 //
@@ -38,9 +38,6 @@ import {
 } from './sprint-forms';
 import { readWithZone } from './zone';
 
-/** The tasks of a sprint the backlog shows (the hub's five), and of the backlog proper (the hub's ten). */
-export const SPRINT_TASKS_SHOWN = 5;
-export const BACKLOG_TASKS_SHOWN = 10;
 /** The tasks of one page of a part's full list (the hub's default). */
 export const BACKLOG_PAGE = 50;
 /** The planned and active sprints of a board at most (the hub's bound, scope `board`). */
@@ -335,14 +332,15 @@ export function followsParent(row: TaskRow, own: OwnType | null): boolean {
 
 /** Why the hub refused an act on sprints, where the shared reading (`dnd.ts`, `refusalOf`) has no words for it: a
  *  sprint at its capacity (`413 quota_exceeded`, scope `sprint`), the board's active sprint (`409 sprint_active`), a
- *  sprint that changed meanwhile (`409 state`), and a sprint the task may not enter (`400` at `/sprint_id`). The hub
- *  answers the last one alike for a sub-task that follows its parent and for a sprint that no longer takes tasks
- *  (completed or archived meanwhile, `_check` of `task_fields`), so `follows` - whether the task is a sub-task with a
- *  parent (`followsParent`) - tells them apart: `parent` or `closed`. Null for every other answer. */
+ *  sprint that changed meanwhile (`409 state`), a start of a sprint or a board archived meanwhile (`409 archived`), and
+ *  a sprint the task may not enter (`400` at `/sprint_id`). The hub answers the last one alike for a sub-task that
+ *  follows its parent and for a sprint that no longer takes tasks (completed or archived meanwhile, `_check` of
+ *  `task_fields`), so `follows` - whether the task is a sub-task with a parent (`followsParent`) - tells them apart:
+ *  `parent` or `closed`. Null for every other answer. */
 export function sprintRefusal(
   error: unknown,
   follows = false,
-): 'capacity' | 'parent' | 'closed' | 'active' | 'state' | null {
+): 'capacity' | 'parent' | 'closed' | 'active' | 'state' | 'archived' | null {
   if (!(error instanceof HubError)) return null;
   const detail = isRecord(error.detail) ? error.detail : {};
   // the bound of a board's sprints (scope `board`) has its own words where it can happen: "Create sprint" stays off
@@ -352,6 +350,7 @@ export function sprintRefusal(
   }
   if (error.code === 'conflict' && detail.reason === 'sprint_active') return 'active';
   if (error.code === 'conflict' && detail.reason === 'state') return 'state';
+  if (error.code === 'conflict' && detail.reason === 'archived') return 'archived';
   return null;
 }
 

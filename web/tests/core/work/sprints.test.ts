@@ -294,6 +294,8 @@ describe('the acts on a sprint', () => {
     expect(sprintRefusal(sprintInvalid)).toBe('closed');
     expect(sprintRefusal(new HubError('conflict', 409, { reason: 'sprint_active' }))).toBe('active');
     expect(sprintRefusal(new HubError('conflict', 409, { reason: 'state' }))).toBe('state');
+    // a start of a sprint, or of a board, archived meanwhile (`start_sprint` of `agent_hub.workplan.store`)
+    expect(sprintRefusal(new HubError('conflict', 409, { reason: 'archived' }))).toBe('archived');
     expect(sprintRefusal(new HubError('request_invalid', 400, { pointers: ['/points'] }))).toBeNull();
     expect(sprintRefusal(new Error('offline'))).toBeNull();
   });

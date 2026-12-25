@@ -6186,14 +6186,14 @@ The backlog and the sprints are the hub's (`core/work/sprints.ts`, [03-api.md](0
   "Start sprint" asks for its first and last day (today and 13 days later by default, at most 366 days) while the board has no active sprint, else it stays off and says why (`POST …/sprints/{sprint}/start`); the days are UTC days, as the hub keeps them, so "today" is the UTC day, and the dialog says so.
   "Complete sprint" asks where its open tasks go - a planned sprint or the backlog - and says how many the hub moved (`POST …/complete`).
   "Archive" of a planned sprint moves its tasks to the backlog (`POST …/archive`); nothing is deleted (E-66).
-  An archive the hub answers unchanged (repeated after a lost answer, or another person archived first) says that the sprint is archived and its tasks are in the backlog, without a count.
-  Each act opens a dialog that names the refusal of the hub in words: a full sprint, an active sprint already, a sprint in another state.
+  An archive the hub answers unchanged (repeated after a lost answer, or another person archived first) says that the sprint is archived and its tasks are in the backlog, without a count; every failure that is no refusal of the hub (no `4xx`, a lost answer included) counts as one that may have arrived.
+  Each act opens a dialog that names the refusal of the hub in words: a full sprint, an active sprint already, a sprint in another state, a start of a sprint or a board archived meanwhile (`409 conflict` `archived`).
   A dialog that saw a refusal or a lost answer has the backlog read again when it closes, also by "Cancel".
 - **Moving a task** (a writer of the task's workgroup).
   The shared drag and drop of §12.3a with the sprints and the backlog proper as its places: the handle, by pointer, touch and keyboard, or "Move to …" plans a task into a sprint or the backlog with one `PUT /v1/tasks/{task}/fields` (`sprint_id`), the arrows "Move up" and "Move down" move it in its part (`POST /v1/tasks/rank`).
   "Move down" of the last task shown of a part with more stays off and says why, as on the board.
   The task waits at its drop place with the pending mark until the hub answered; then the backlog is read again, or the task stands at its old place with the refusal in words: a sprint of 50 tasks (`quota_exceeded`), a sub-task with a parent, which follows its parent, or a sprint that no longer takes tasks.
-  The hub answers the last two alike with `400` at `/sprint_id`, and the task tells them apart; a sprint completed or archived meanwhile is gone from the backlog read again.
+  The hub answers the last two alike with `400` at `/sprint_id`, and the task tells them apart; a sprint completed or archived meanwhile is gone from the backlog read again, and its refusal still names it by the name the page showed.
 - **The full list of a part** `/o/:org/topics/:topic/backlog/sprints/:sprint` (list id `topic.backlog.sprint`) and `/o/:org/topics/:topic/backlog/tasks` (list id `topic.backlog.tasks`), the sub-page shell.
   It shows every task of the sprint or of the backlog proper in the hub's order, read in pages of 50 (`GET …/boards/{board}/backlog/tasks`, "Load more", a task an earlier page holds already kept once), with a search over key and title.
   The list names the sprint by its sealed name, else by its number, which comes from `GET /v1/orgs/{org}/sprints/{sprint}`; it shows no state of the sprint.

@@ -372,6 +372,29 @@ describe('the backlog of a topic', () => {
     await waitFor(() => expect(w.t.client.of(BACKLOG(w)).length).toBe(reads + 1));
   });
 
+  it('names a sprint that no longer takes tasks by its name, also when the backlog read again no longer holds it', async () => {
+    const w = await backlogWorld();
+    w.t.client.on(`PUT /v1/tasks/${B}/fields`, () => {
+      // the sprint was archived meanwhile: the backlog read again no longer shows it
+      w.sprints = w.sprints.filter((entry) => entry.id !== S2);
+      throw new HubError('request_invalid', 400, { pointers: ['/sprint_id'] });
+    });
+    await opened(w);
+    fireEvent.click(within(item(B)).getByTestId('backlog.task.menu'));
+    fireEvent.click(
+      within(screen.getByTestId('backlog.task.menu.list'))
+        .getAllByTestId('backlog.task.menu.item')
+        .find((entry) => entry.dataset.target === S2)!,
+    );
+    await screen.findByTestId('backlog.task.refused');
+    await waitFor(() =>
+      expect(screen.getAllByTestId('backlog.part').map((entry) => entry.dataset.part)).toEqual([S1, 'backlog']),
+    );
+    const refused = screen.getByTestId('backlog.task.refused');
+    expect(refused).toHaveTextContent('Sprint 2 no longer takes tasks');
+    expect(refused).not.toHaveTextContent(S2);
+  });
+
   it('says that a sub-task stays in the sprint of its parent', async () => {
     const w = await backlogWorld();
     const parent = '0190f000-0000-7000-8000-0000000000af';
@@ -567,6 +590,47 @@ describe('the acts on a sprint', () => {
       ),
     );
     expect(screen.getByTestId('backlog.done')).not.toHaveTextContent('0 tasks');
+  });
+
+  it('says an archive repeated after an answer lost as HubError on a sprint shown empty without a count', async () => {
+    const w = await backlogWorld();
+    w.parts[S2] = { ids: [] };
+    const path = `POST /v1/orgs/${w.t.org}/sprints/${S2}/archive`;
+    w.t.client.on(path, () => {
+      // the hub archived it, but its answer was lost: the client says so as `HubError('unavailable', 0)`
+      throw new HubError('unavailable', 0);
+    });
+    await opened(w);
+    fireEvent.click(within(part(S2)).getByTestId('backlog.sprint.archive'));
+    const dialog = await screen.findByTestId('backlog.archive.dialog');
+    fireEvent.click(within(dialog).getByTestId('backlog.archive.dialog.save'));
+    await within(dialog).findByTestId('backlog.archive.dialog.failed');
+    w.t.client.on(path, () => ({
+      sprint: { ...sprintBody(S2, 2, 'planned'), archived_at: '2026-12-24' },
+      to_backlog: 0,
+    }));
+    fireEvent.click(within(dialog).getByTestId('backlog.archive.dialog.save'));
+    await waitFor(() =>
+      expect(screen.getByTestId('backlog.done')).toHaveTextContent(
+        'Sprint 2 is archived, and its tasks are in the backlog.',
+      ),
+    );
+    expect(screen.getByTestId('backlog.done')).not.toHaveTextContent('0 tasks');
+  });
+
+  it('says a start of a sprint archived meanwhile in its own words', async () => {
+    const w = await backlogWorld();
+    w.sprints = [{ id: S2, number: 2, state: 'planned' }];
+    w.t.client.on(`POST /v1/orgs/${w.t.org}/sprints/${S2}/start`, () => {
+      throw new HubError('conflict', 409, { reason: 'archived' });
+    });
+    await opened(w);
+    fireEvent.click(within(part(S2)).getByTestId('backlog.sprint.start'));
+    const dialog = await screen.findByTestId('backlog.start.dialog');
+    fireEvent.click(within(dialog).getByTestId('backlog.start.dialog.save'));
+    expect(await within(dialog).findByTestId('backlog.start.dialog.failed')).toHaveTextContent(
+      'The sprint or its board was archived meanwhile.',
+    );
   });
 
   it('says an archive another person did first without a count', async () => {

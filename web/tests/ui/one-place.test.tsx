@@ -898,7 +898,7 @@ const SUB_PAGES: Readonly<
     module: 'src/ui/screens/board/BoardLanesScreen.tsx',
   },
   // every task of one sprint of a topic's board, and every task of its backlog proper (WM-21): the backlog - the view
-  // `backlog` of the topic's shell (`screens/backlog/topic-views.ts`), a child of this route - shows the first five of a
+  // `backlog` of the topic's shell (`screens/backlog/topic-views.ts`), a child of this route - shows the first three of a
   // sprint and the first ten of the backlog proper
   '/o/:org/topics/:topic/backlog/sprints/:sprint': {
     landing: '/o/:org/topics/:topic',

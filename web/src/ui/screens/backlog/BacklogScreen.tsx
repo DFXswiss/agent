@@ -102,6 +102,13 @@ export const SPRINTS_LEAD = 1;
 /** The tasks a sprint shows on the backlog: its first three by rank; "Show all" leads to its full list (C2). */
 export const SPRINT_TASKS_SHOWN = 3;
 
+/** The sprints shown so far, with the ones of `backlog` (each in its newest form). */
+function sprintsSeen(was: ReadonlyMap<string, Sprint>, backlog: Backlog): ReadonlyMap<string, Sprint> {
+  const next = new Map(was);
+  for (const item of backlog.sprints) next.set(item.sprint.id, item.sprint);
+  return next;
+}
+
 /** The address of a part's full list (`BacklogPartScreen.tsx`), with the board of the address. */
 export function partPath(org: string, topic: string, sprint: string | null, params: URLSearchParams): string {
   const base = `/o/${encodeURIComponent(org)}/topics/${encodeURIComponent(topic)}/backlog`;
@@ -353,6 +360,10 @@ function Planning({
   );
   // a board without sprints plans nothing: its tasks move only within their order
   const targets = useMemo(() => (scrum ? parts.map((part) => part.id) : []), [scrum, parts]);
+  // the sprints this page showed: a refusal of a sprint the backlog read again no longer holds (completed or archived
+  // meanwhile) still names it, never by its ID (state adjusted while rendering, as React does it for a changed prop)
+  const [seen, setSeen] = useState(() => ({ backlog, sprints: sprintsSeen(new Map(), backlog) }));
+  if (seen.backlog !== backlog) setSeen({ backlog, sprints: sprintsSeen(seen.sprints, backlog) });
   const words = (task: string): string => {
     const state = app.store.getState();
     const row = state.tasks.tasks[task];
@@ -366,8 +377,8 @@ function Planning({
         : t('board.rank.after', { task: words(place.after) });
     }
     if (target === BACKLOG) return t('backlog.part.backlog');
-    const sprint = backlog.sprints.find((item) => item.sprint.id === target);
-    return sprint === undefined ? target : names.name(sprint.sprint);
+    const sprint = backlog.sprints.find((item) => item.sprint.id === target)?.sprint ?? seen.sprints.get(target);
+    return sprint === undefined ? target : names.name(sprint);
   };
   // the sprints that stand open: the active one (else the first planned one) and every sprint a task was moved into,
   // so the task shows at its drop place; every other sprint stays closed until asked for (C6); a person's toggle wins
@@ -908,7 +919,7 @@ function useActFailure(): (error: unknown) => string {
   const reason = useReason();
   return (error) => {
     const own = sprintRefusal(error);
-    return own === 'capacity' || own === 'active' || own === 'state'
+    return own === 'capacity' || own === 'active' || own === 'state' || own === 'archived'
       ? t(`backlog.act.${own}`)
       : t('backlog.act.failed', { reason: reason(sendErrorCode(error)) });
   };
@@ -1289,7 +1300,8 @@ function ArchiveDialog({
           : t('backlog.done.archived', { sprint: name, backlog: taskCount(t, locale, done.toBacklog) }),
       );
     } catch (error) {
-      if (!(error instanceof HubError)) setDoubt(true);
+      // every failure without a refusal of the hub (a 4xx) may have arrived: a lost answer is `HubError('unavailable', 0)`
+      if (!(error instanceof HubError && error.status >= 400 && error.status < 500)) setDoubt(true);
       setFailure(failureOf(error));
       setBusy(false);
     }
