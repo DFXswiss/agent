@@ -38,7 +38,7 @@ from uuid import UUID
 
 from pydantic import Field
 
-from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK, AuditRow, append_audit
 from agent_hub.auth.fields import Strict, Uuid7
 from agent_hub.billing import mac, prices
 from agent_hub.crypto.encoding import format_time
@@ -140,11 +140,19 @@ def _agent(connection: Any, wg: UUID, session_id: UUID) -> store.Session:
     return found[0]
 
 
+def _locked_live(connection: Any, wg: UUID, now: datetime) -> store.Booking | None:
+    """The workgroup's live booking, locked in the one lock order of the bookings: the global audit lock first, then
+    the booking's row ("Lock order" of `agent_hub.macbooking.store`), as the registration of `mac.request` and the operation handler take them,
+    so a member's write never waits for a `mac.request` of the workgroup that waits for it."""
+    connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
+    return store.live(connection, wg, now, lock=True)
+
+
 def book(context: HubContext, user: UUID, wg: UUID, body: BookRequest) -> dict[str, Any]:
     now = context.clock()
     with context.pool.connection() as connection, connection.transaction():
         rights.require(connection, user, rights.WG_WRITE, wg_id=wg, write=True)
-        if store.live(connection, wg, now, lock=True) is not None:
+        if _locked_live(connection, wg, now) is not None:
             raise HubError("conflict", detail={"reason": EXISTS})
         session = _agent(connection, wg, UUID(body.session_id))
         if str(session.device_id) not in store.ready_devices(connection, [session.device_id]):
@@ -158,7 +166,7 @@ def assign(context: HubContext, user: UUID, wg: UUID, body: AssignRequest) -> di
     now = context.clock()
     with context.pool.connection() as connection, connection.transaction():
         rights.require(connection, user, rights.WG_WRITE, wg_id=wg, write=True)
-        booking = store.live(connection, wg, now, lock=True)
+        booking = _locked_live(connection, wg, now)
         if booking is None or booking.id != UUID(body.booking_id):
             raise HubError("not_found")
         session = _agent(connection, wg, UUID(body.session_id))
@@ -178,7 +186,7 @@ def end(context: HubContext, user: UUID, wg: UUID, booking_id: UUID) -> dict[str
     with context.pool.connection() as connection, connection.transaction():
         # a member without write access or an archived workgroup `403`, an unknown workgroup `404`
         rights.require(connection, user, rights.WG_WRITE, wg_id=wg, write=True)
-        booking = store.live(connection, wg, now, lock=True)
+        booking = _locked_live(connection, wg, now)
         if booking is None or booking.id != booking_id:
             raise HubError("not_found")
         try:

@@ -23,6 +23,13 @@
   can carry a booking (it announced `mac.booking` and reports a stock of Macs) and whether it is the booking's device.
 
 Every write is a new row or a change of a live row; nothing is deleted (KONZEPT E-66).
+
+**Lock order.** Every writer of a booking takes the global audit lock (`agent_hub.audit.chain.AUDIT_LOCK`) first and
+the booking's row (`live(..., lock=True)`, `by_operation`, `pending_booked`) after it: the registration of `mac.request`
+and `mac.release` (`agent_hub.operations.register`, the audit lock before step 5c), the operation handler of the outbox
+(`agent_hub.outbox.handlers_operation`, the audit lock before `agent_hub.macbooking.outbox`) and the members' writes
+(`agent_hub.macbooking.routes`, the audit lock before the row). So no two writers of a workgroup's booking wait for
+each other.
 """
 
 from __future__ import annotations

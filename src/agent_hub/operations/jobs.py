@@ -86,8 +86,9 @@ DUE_SQL = (
 
 def void_bookings(context: Any) -> int:
     """Void every `pending` booking whose creating `mac.request` ended `expired` or `failed` (module docstring); how
-    many. A transaction of its own without the audit lock, as the booking routes lock a booking row before the audit
-    lock; booking rows another transaction holds are skipped and found by the next pass."""
+    many. A transaction of its own without the audit lock: it writes no audit row and waits for no lock, since booking
+    rows another transaction holds (every other writer holds the audit lock before such a row, "Lock order" of
+    `agent_hub.macbooking.store`) are skipped and found by the next pass."""
     now = context.clock()
     with context.pool.connection() as connection, connection.transaction():
         rows = connection.execute(
