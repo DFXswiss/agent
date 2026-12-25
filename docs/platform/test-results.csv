@@ -411,11 +411,11 @@ web core/agents and chat,2026-12-24T15:57:09Z,8.775,4,pass
 
 web core/basics,2026-12-24T15:57:08Z,7.447,4,fail
 
-web core/costs and subscriptions,2026-12-24T15:57:09Z,10.546,4,pass
+web core/costs and subscriptions,2026-12-25T03:57:15Z,5.285,2,pass
 
 web core/crypto and log,0,0,,
 
-web core/monitoring and release,2026-12-24T23:38:35Z,0.856,4,pass
+web core/monitoring and release,2026-12-25T03:58:06Z,1.211,2,pass
 
 web core/net and store,2026-12-25T01:02:00Z,1.044,4,pass
 
@@ -497,11 +497,11 @@ web ui/basics,2026-12-24T15:58:19Z,142.509,4,pass
 
 web ui/calm pages and shell,2026-12-24T15:59:20Z,8.600,4,pass
 
-web ui/costs and subscriptions,2026-12-24T15:58:11Z,66.128,4,pass
+web ui/costs and subscriptions,2026-12-25T03:58:23Z,44.580,2,pass
 
 web ui/monitoring and devices,2026-12-24T15:58:10Z,22.450,4,pass
 
-web ui/organization and members,2026-12-24T15:58:51Z,39.139,4,pass
+web ui/organization and members,2026-12-25T03:59:33Z,21.259,2,pass
 
 web ui/pulls and release,2026-12-24T23:38:59Z,12.939,4,pass
 
