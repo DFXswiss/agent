@@ -22,6 +22,7 @@ from agent_runner.quota import renewal
 from agent_runner.quota.further import FurtherPoller
 from agent_runner.sessions.records import time_text
 
+from ..credentials.kit import BOB
 from ..credentials.subscription_kit import SubscriptionHub
 from ..model.kit import ALICE, TOKEN, Env, model_env
 from ..sync.fakehub import SCHEMAS
@@ -355,7 +356,8 @@ def test_pending_renewals_end_when_the_record_is_gone_and_stay_after_conflicts_o
         hub.put_refusals = [(404, {"error": "not_found"})]
         assert await renewer.write(waiting, DUE + 1 + renewal.RETRY_S) is True
         assert f"pending_dropped id={record} reason=gone" in env.log()
-        # a record deleted while a renewal waits: the conflict finds nothing, the row goes
+        # a record deleted while a renewal waits: the hub refuses the write (`forbidden`) as for a device that may not
+        # renew now; the one read by ID tells the two apart
         del hub.served[record]
         second = hub.add(login(refresh="second-0123456789"), owner=ALICE)
         grant(auth, "second-0123456789")
@@ -363,7 +365,30 @@ def test_pending_renewals_end_when_the_record_is_gone_and_stay_after_conflicts_o
         await polls.tick(DESIRED, DUE + 900)
         [waiting] = await renewal.pending(env.context)
         assert waiting.id == second
-        del hub.served[second]
+        kept = hub.served.pop(second)
+        hub.refusals[second] = (503, {"error": "unavailable"})
+        assert await renewal.flush(env.context, waiting) is False  # the read decides nothing: kept
+        assert f"pending_kept id={second} error=CredentialUnavailable reason=refused code=forbidden" in env.log()
+        del hub.refusals[second]
+        assert await renewal.flush(env.context, waiting) is True
+        assert await renewal.pending(env.context) == []
+        # moved to another owner meanwhile: no record of this owner, the row goes as well
+        await renewal._keep(env.context, waiting)
+        hub.add(login(refresh="moved-0123456789"), owner=BOB, author="bob", version=2, record_id=second)
+        assert await renewal.flush(env.context, waiting) is True
+        assert await renewal.pending(env.context) == []
+        assert hub.served[second].record["header"]["version"] == 2
+        # deleted right after the write's conflict: the read after it finds nothing, the row goes as well
+        hub.served[second] = kept
+        await renewal._keep(env.context, waiting)
+        original = hub.answer
+
+        def deleted(record_id: str) -> tuple[int, Any]:
+            hub.served.pop(record_id, None)
+            return original(record_id)
+
+        hub.put_refusals = [CONFLICT]
+        hub.answer = deleted  # type: ignore[method-assign]
         assert await renewal.flush(env.context, waiting) is True
         assert await renewal.pending(env.context) == []
 

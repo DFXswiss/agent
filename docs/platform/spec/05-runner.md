@@ -3535,7 +3535,7 @@ relay form (§10.2a) the central executor opens the same records (`relay.resolve
 record for an order `own`, and for an order `shared` the organization's `openai_subscription` record with exactly the
 ordered ID, only while the executor holds the organization's credential key (else `unreadable`, never another record
 and never the owner's own); only the central executor's cache of that record follows the organization's change notice
-(`credentials.identities.refresh` with `cache.ORG_KINDS`, [KONZEPT E-95](../KONZEPT.md#e-95): no other device reads an organization's key),
+(`credentials.program_records.reread` with `cache.ORG_KINDS`, [KONZEPT E-95](../KONZEPT.md#e-95): no other device reads an organization's key),
 and the session keeps the label `subscription` (`model.ordered.label_of`).
 For a session of an admin's private organization, while the device state names `subscriptions.admin_private`, the
 record of an organization its owner is an active admin of by the opening device's verified logs serves as well, after
@@ -3758,12 +3758,16 @@ Otherwise the runner provisions the direct form:
   The provider rotates the refresh token, so the sealed next version is kept in `runner.credential_renewal` before it
   is written with `renewal: true` (`PUT /v1/device/credentials/{owner}/openai_subscription`); after a
   `version_conflict` the new tokens are merged into the current record only while it still holds the replaced refresh
-  token, else a newer login won and the row goes (`quota.program_renewal`, the steps of `quota.renewal`).
+  token or another device marked it `relogin: "renewal_refused"` meanwhile, else a newer login won and the row goes
+  (`quota.program_renewal`, the steps of `quota.renewal`).
 - **An organization's records by ID (ADR-1882 as amended on 2026-12-24).**
   The organization's primary record stays in `runner.credential_cache`; every further one is kept by its ID in `runner.subscription_cache` (`credentials.program_records`).
   An order opens exactly the record it names, else `unreadable`, and a deleted record is withdrawn from the sessions that hold exactly it.
   `program.login` for an organization takes `subscription_id`, `name` and `note`; without `subscription_id` it writes the primary record.
   Towards a hub with `subscriptions.api >= 9` the device lists the organization's records on its change notice, and the elected device renews each further one with `PUT /v1/device/subscriptions/{id}` (its pending renewal in `runner.program_renewal`, one row per record) and reports per record ID what it needs (`quota.need` with `unavailable`, no reading of a quota).
+  The hub keeps one change notice for all of them, which the list and the read of the primary record both clear.
+  So the device reads the list first and the primary record only once the list was read; a list that failed, or a hub whose level the device does not know yet, leaves the notice to the next reconcile (`program_records.reread`).
+  A pending renewal of a deleted further record goes as one of the first program does (§10.6, `quota/renewal.py`): with `404`, or with `403` once a read by its ID finds no record.
   The hub orders a further record only to a device that announced `model.program_records`, which this runner does.
 
 ### 10.3 Session environment (allow-list; nothing inherited)
@@ -3870,7 +3874,8 @@ platform budget counts the pending cost (§10.2), every pending item besides the
   The answer is sealed as the next record version and stored in `runner.subscription_renewal`
   (with the sealed record it replaces) **before** it is written with `PUT /v1/device/subscriptions/{id}` without a
   request; the row is written again on every tick (the token endpoint is not asked again for the record meanwhile)
-  until the hub confirmed it, the record is gone (`404`) or a newer login replaced it (after a `version_conflict` the
+  until the hub confirmed it, the record is gone (`404`, or `403` and one read by its ID finds no record of this owner;
+  the hub answers a write without a request for a record it does not hold with `403`) or a newer login replaced it (after a `version_conflict` the
   current record decides: still the replaced refresh token, or marked `relogin` → merged into it; else dropped).
   `invalid_grant` → the next version without `token` and `refresh_token`, with `relogin: "renewal_refused"` (only
   while the record still holds the refused refresh token); any other failure → again after 60 s. Rows of owners the

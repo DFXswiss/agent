@@ -673,20 +673,84 @@ def test_a_further_record_is_renewed_by_its_id_only_towards_a_hub_that_takes_it(
     run_org(store_dsn, body)
 
 
-def test_a_pending_renewal_of_a_deleted_record_goes(store_dsn: str) -> None:
+@pytest.mark.parametrize("answer", ["forbidden", "not_found", "version_conflict"])
+def test_a_pending_renewal_of_a_deleted_record_goes(store_dsn: str, answer: str) -> None:
+    """The hub answers a write without a request for a record it does not hold with `forbidden`; whatever it answers,
+    the row goes with the first write and nothing is written again."""
+
     async def body(env: Env, endpoint: Endpoint, hub: SubscriptionHub) -> None:
         second = hub.add(org_login("b"), owner=ORG_A, kind=KIND)
 
         def deleted() -> httpx.Response:
             del hub.served[second]
-            hub.put_refusals.append((409, {"error": "version_conflict", "detail": {"expected": 0}}))
+            if answer != "forbidden":  # else the hub's own rule answers
+                hub.put_refusals.append((404 if answer == "not_found" else 409, {"error": answer}))
             return tokens()
 
         endpoint.answers.append(deleted)
-        await renewer(env, endpoint).tick(BY_ID, NOW)
+        found = renewer(env, endpoint)
+        await found.tick(BY_ID, NOW)
         assert await rows(env) == []
         assert second not in hub.served
+        assert second not in found.retry_at
         assert f"program_pending_dropped owner={ORG_A} id={second} reason=gone" in env.log()
+        await found.tick(BY_ID, NOW + renewal.RETRY_S)
+        assert len(hub.puts) == 1
+
+    run_org(store_dsn, body)
+
+
+@pytest.mark.parametrize("read", ["stored", "failed"])
+def test_a_forbidden_write_keeps_the_row_unless_the_record_is_gone(store_dsn: str, read: str) -> None:
+    """`forbidden` also means that this device may not renew the record now: the row, the only copy of the rotated
+    token, stays while the hub holds the record, and while the one read by its ID fails."""
+
+    async def body(env: Env, endpoint: Endpoint, hub: SubscriptionHub) -> None:
+        second = hub.add(org_login("b"), owner=ORG_A, kind=KIND)
+
+        def refused() -> httpx.Response:
+            env.hub.renewers.clear()
+            if read == "failed":
+                hub.refusals[second] = (503, {"error": "unavailable"})
+            return tokens()
+
+        endpoint.answers.append(refused)
+        found = renewer(env, endpoint)
+        before = len(hub.asked)
+        await found.tick(BY_ID, NOW)
+        assert hub.asked[before:] == [second] * 3  # listed, fresh before the renewal, and once after the refusal
+        assert [row[1] for row in await rows(env)] == [second]
+        assert found.retry_at[second] == NOW + renewal.RETRY_S
+        hub.refusals.clear()
+        env.hub.renewers.add(ORG_A)
+        await found.tick(BY_ID, NOW + renewal.RETRY_S)
+        assert hub.opened(second)["refresh_token"] == NEW_REFRESH
+        assert await rows(env) == []
+
+    run_org(store_dsn, body)
+
+
+@pytest.mark.parametrize("primary", [True, False])
+def test_a_pending_renewal_wins_over_a_refusal_of_another_device(store_dsn: str, primary: bool) -> None:
+    """Another device asked with the replaced refresh token and marked the record `renewal_refused`: it lost the race,
+    and the pending renewal holds the only live login, so nobody has to log in again (as `test_renewal.py`)."""
+
+    async def body(env: Env, endpoint: Endpoint, hub: SubscriptionHub) -> None:
+        record = hub.add(org_login("b"), owner=ORG_A, kind=KIND, primary=primary)
+        env.hub.renewers.clear()
+        endpoint.answers.append(tokens())
+        found = renewer(env, endpoint)
+        await found.tick(BY_ID, NOW)
+        assert [row[1] for row in await rows(env)] == [record]
+        marked = {name: value for name, value in org_login("b").items() if name not in ("token", "refresh_token")}
+        marked.update({"relogin": renewal.RELOGIN, "name": "Team b"})
+        hub.add(marked, owner=ORG_A, kind=KIND, primary=primary, version=2, record_id=record)
+        env.hub.renewers.add(ORG_A)
+        await found.tick(BY_ID, NOW + renewal.RETRY_S)
+        assert hub.served[record].record["header"]["version"] == 3
+        assert hub.opened(record) == renewed_body(name="Team b")
+        assert await rows(env) == []
+        assert len(endpoint.seen) == 1
 
     run_org(store_dsn, body)
 

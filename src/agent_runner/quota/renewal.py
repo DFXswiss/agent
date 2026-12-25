@@ -27,8 +27,10 @@ for such a record `RENEW_BEFORE_S` before `expires_at` and at once after the usa
    → the current record decides: does it still hold the refresh token the renewal replaced (an owner changed its
    name, note or use), or was it refused meanwhile (`relogin`, a renewal of another device that lost the race), the
    new tokens are merged into it (its other fields win) and the row is kept for the next try; otherwise a newer login
-   won and the row goes. A gone record (`404`) drops the row; a transport error, `forbidden` (the device no longer
-   measures the owner and did not write the stored version) or a missing key keep it for the next tick.
+   won and the row goes. A gone record (`404`) drops the row, also when the hub answers the write `forbidden`, as it
+   does for a record it does not hold, and the record is not found by its ID (`_gone`); a transport error, `forbidden`
+   for a stored record (the device no longer measures the owner and did not write the stored version) or a missing key
+   keep it for the next tick.
 5. **`invalid_grant`.** A `400`/`401` whose JSON names `error: "invalid_grant"` means the login is dead: the record is
    written as its next version without `token` and `refresh_token`, with `relogin: "renewal_refused"` ("log in
    again"), but only while the current record still holds the refused refresh token. Any other answer, a malformed
@@ -187,7 +189,7 @@ async def flush(context: Any, item: Pending) -> bool:
                 return True
             rebased = await _rebase(context, item, body)
         except (CredentialUnavailable, HubTransportError, HubRefusal, RecordRefused) as exc:
-            return await _failed(context, item.id, exc)
+            return await _failed(context, item, exc)
         finally:
             body.clear()
         if rebased is None:
@@ -197,13 +199,26 @@ async def flush(context: Any, item: Pending) -> bool:
     return False
 
 
-async def _failed(context: Any, record_id: str, exc: Exception) -> bool:
+async def _gone(context: Any, item: Pending, exc: Exception) -> bool:
+    """The hub no longer holds the record a write failed for: it says so, or it refuses the write (`forbidden`, its
+    answer to a write without a request for a record it does not hold, but also to a device that may not renew it now),
+    and the one read by ID finds none of this owner. A read that fails decides nothing."""
+    if not isinstance(exc, CredentialUnavailable) or exc.code != "forbidden":
+        return isinstance(exc, CredentialUnavailable) and exc.code == "not_found"
+    try:
+        current = await subscriptions.fetch(context, item.id)
+    except (RecordRefused, HubRefusal, HubTransportError):
+        return False
+    return current is None or current.owner != item.owner
+
+
+async def _failed(context: Any, item: Pending, exc: Exception) -> bool:
     """A write that failed: a gone record drops the row (True), anything else keeps it (False)."""
-    if isinstance(exc, CredentialUnavailable) and exc.code == "not_found":
-        await _drop(context, record_id, "gone")
+    if await _gone(context, item, exc):
+        await _drop(context, item.id, "gone")
         return True
     detail = f"reason={exc.reason} code={exc.code}" if isinstance(exc, CredentialUnavailable) else ""
-    _line(context, f"pending_kept id={record_id} error={type(exc).__name__} {detail}".rstrip())
+    _line(context, f"pending_kept id={item.id} error={type(exc).__name__} {detail}".rstrip())
     return False
 
 

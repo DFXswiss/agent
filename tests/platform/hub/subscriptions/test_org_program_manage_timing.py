@@ -45,6 +45,7 @@ from tests.platform.hub.subscriptions.test_org_owned_timing import (
     _restart_without_warmed_signatures,
 )
 from tests.platform.hub.subscriptions.test_org_program_manage import (
+    UNCHECKED,
     _ask,
     _full,
     _list,
@@ -434,6 +435,23 @@ def _rotations_at_once(studio: Studio, routes: Routes, owner: Any) -> None:
         )
 
 
+def _rotations_refused(studio: Studio, routes: Routes) -> None:
+    """A rotation with more records than one organization can hold is refused for their count alone, with one too many
+    and with a body near the bytes the route takes (`EVENT_BATCH_BYTES`), and changes nothing."""
+    admin, epoch = studio.scene.admin, studio.org_epoch() + 1
+    url = f"/v1/orgs/{studio.org}/credentials/rotate"
+    wraps = [studio.wrap(admin, epoch, admin)]
+
+    def refused(count: int) -> None:
+        body = {"epoch": epoch, "wraps": wraps, "records": [{}] * count}
+        answer = admin.browser.post(url, json=body, extensions=UNCHECKED)
+        assert (answer.status_code, answer.json()["detail"]) == (400, {"pointers": ["/records"]}), answer.text
+
+    for count in (2 * FURTHER + COMPANY + 3, 1_000_000):
+        routes.tries(f"POST /v1/orgs/{{org}}/credentials/rotate ({count} records, refused)", lambda n=count: refused(n))
+    assert studio.org_epoch() == epoch - 1
+
+
 def _transfers(studio: Studio, routes: Routes, first: list[str]) -> None:
     """A transfer to the organization while the second program is full: refused at the first program's limit, started
     and moved with one place left; a move takes that place, so the next one needs a removal."""
@@ -473,6 +491,7 @@ def test_the_routes_answer_within_100_ms_while_both_programs_are_full(
     _writes(studio, routes, primary, second[0])
     _changes(studio, routes, second, first)
     _rotations(studio, routes)
+    _rotations_refused(studio, routes)
     _transfers(studio, routes, first)
     _rotations_at_once(studio, routes, owner)
     routes.once(

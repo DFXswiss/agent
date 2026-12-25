@@ -26,6 +26,15 @@ Additive; no schema changes with this entry.
   Towards an older hub the runner renews the primary record as before.
 - With this level the elected device also reports the need of an organization's primary record by its ID, whatever the switch `org_program_subscriptions` says; the hub stores it and tells the organization's admins once (`subscription.attention`).
 
+## Change notices and deleted records
+
+- The hub keeps one change notice per owner and kind; the list and the read of the primary record both clear it.
+  The runner reads the list first and the primary record only once the list was read, so a failed list leaves the notice to the next reconcile.
+- The hub answers a write without a request for a record it does not hold with `403` `forbidden`.
+  The runner then reads the record by its ID once and drops its pending renewal when the hub holds no such record; a record that is still there, or a read that fails, keeps it.
+- No route, field or answer of the hub changes.
+  The runner version rises by the raise file `runner_raises/PR-2756.json` of both packages, which also covers the fields `files` and `files_from` of `test.run`; the minimum runner version stays.
+
 ## A rollback of the runner
 
 - A pending renewal of a primary record (stored at the device, not yet confirmed by the hub) is kept where the release before keeps it, so an older runner writes it and nobody logs in again.

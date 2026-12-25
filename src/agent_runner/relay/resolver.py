@@ -17,7 +17,7 @@
   the record of an organization its owner is an active admin of by this executor's verified logs (`served`,
   `model.hosted.private_served`, ADR-1907) serves as well, opened the same way with that organization's credential key
   and only when its cached record is the ordered one. Only the executor's cache of it follows the organization's
-  change notice (`credentials.identities.refresh`, `cache.ORG_KINDS`; KONZEPT E-95: no other device reads an
+  change notice (`credentials.program_records.reread`; KONZEPT E-95: no other device reads an
   organization's key).
 - `shared` (`subscription`) of the first program: the further subscription `subscription_id`, fetched and verified
   (`credentials.subscriptions`), its token current (`expires_at`), and its **sealed** use allowing the session's

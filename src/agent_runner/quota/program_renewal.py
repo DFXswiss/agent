@@ -38,9 +38,11 @@ openai_subscription`:
    newest `CK` epoch this device holds (`_resealed`), so a key rotation since the renewal does not strand it; an
    `epoch_stale` refusal is tried again with the next seal. Written -> the row goes. `version_conflict` -> the
    current record decides, as in `quota.renewal`: does it still hold the refresh token the renewal replaced (the
-   owner or a renewal changed another field), the new tokens are merged into it (its other fields win), sealed for
-   its version and kept for the next try; otherwise a newer login won and the row goes. A gone record drops the row;
-   a transport error, a refusal or a missing key keep it for the next tick.
+   owner or a renewal changed another field), or was it refused meanwhile (`relogin: "renewal_refused"`, a renewal of
+   another device that lost the race), the new tokens are merged into it (its other fields win), sealed for its version
+   and kept for the next try; otherwise a newer login won and the row goes. A gone record drops the row: `not_found`,
+   or for a further record `forbidden` and no record under its ID (`_gone`). A transport error, any other refusal or a
+   missing key keep it for the next tick.
 5. **`invalid_grant`.** A `400`/`401` whose JSON names `error: "invalid_grant"`: the login is dead. The record is
    written as its next version without `token` and `refresh_token`, with `relogin: "renewal_refused"`, but only while
    the current record still holds the refused refresh token. Any other answer is tried again after `renewal.RETRY_S`.
@@ -489,8 +491,9 @@ class ProgramRenewer:
                     return True
                 rebased = await self._rebase(item)
             except (cache.CredentialUnavailable, cache.RecordRefused, HubRefusal, HubTransportError) as exc:
-                if slot.record is not None and getattr(exc, "code", None) == "not_found":
+                if slot.record is not None and await self._gone(slot, exc):
                     await _drop(self.context, slot, "gone")
+                    self.retry_at.pop(slot.key, None)
                     return False
                 _line(self.context, f"program_pending_kept {slot} error={type(exc).__name__}")
                 self.retry_at[slot.key] = now + renewal.RETRY_S
@@ -502,9 +505,22 @@ class ProgramRenewer:
         _line(self.context, f"program_pending_kept {slot} error=attempts")
         return False
 
+    async def _gone(self, slot: Slot, exc: Exception) -> bool:
+        """The hub no longer holds the further record a write failed for: it says so, or it refuses the write
+        (`forbidden`, its answer to a write without a request for a record it does not hold, but also to a device that
+        may not renew it now), and the one read by ID finds none. A read that fails decides nothing."""
+        code = getattr(exc, "code", None)
+        if code != "forbidden":
+            return code == "not_found"
+        try:
+            return await self._fetch(slot) is None
+        except (cache.CredentialUnavailable, cache.RecordRefused, HubRefusal, HubTransportError):
+            return False
+
     async def _rebase(self, item: Pending) -> Pending | None:
         """After a `version_conflict`: the row merged into the current record (kept), or None (dropped) when the
-        current record no longer holds the refresh token the renewal replaced - a newer login won - or is gone."""
+        current record no longer holds the refresh token the renewal replaced - a newer login won - or is gone. A record
+        another device marked `renewal_refused` meanwhile holds none: that device lost the race, the renewal wins."""
         slot = item.slot
         current = await self._fetch(slot)
         if current is None:
@@ -514,7 +530,8 @@ class ProgramRenewer:
         now_body = await cache.open_record(self.context, slot.owner, KIND, current)
         new = await cache.open_record(self.context, slot.owner, KIND, item.record)
         try:
-            if now_body.get("refresh_token") != base.get("refresh_token"):
+            refused = now_body.get("relogin") == renewal.RELOGIN and "refresh_token" not in now_body
+            if now_body.get("refresh_token") != base.get("refresh_token") and not refused:
                 await _drop(self.context, slot, "newer_login")
                 return None
             merged = {name: value for name, value in now_body.items() if name != "relogin"}

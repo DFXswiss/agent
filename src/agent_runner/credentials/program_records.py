@@ -16,6 +16,11 @@ subscriptions. No record takes the place of another, and a caller that names a r
 - `sync(context, owner, desired)`: the organization's further records follow the hub's list (`subscriptions.sync_owner`)
   on its change notice; nothing towards a hub below `API`, which does not know the list of the kind, and nothing for a
   person, who holds one record of it.
+- `reread(context, owner, desired)`: what a change notice of an owner re-reads (the hint `credentials` and the reconcile
+  step `credentials`). The hub keeps one notice per owner and kind, and both the list of the further records and the
+  read of the primary one clear it. So the list comes first, and the primary record is read only once the list was: a
+  list that failed, or a hub whose level this device does not know yet (`desired` None), leaves the notice, and the next
+  reconcile reads both again - as the first program's list, the only read that clears its notice for an organization.
 - `store_login(...)`: the login of one record - by ID a further one or the primary one, without an ID the primary one.
 """
 
@@ -27,7 +32,7 @@ from typing import Any, cast
 
 from psycopg import AsyncConnection
 
-from agent_runner.credentials import cache, subscriptions
+from agent_runner.credentials import cache, identities, subscriptions
 from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused, Sleep
 from agent_runner.crypto.ids import uuid7
 from agent_runner.orgs.book import book_for
@@ -62,6 +67,17 @@ async def sync(context: Any, owner: str, desired: Mapping[str, Any] | None) -> b
     if not api(desired) or not await is_org(context, owner):
         return False
     return await subscriptions.sync_owner(context, owner, KIND)
+
+
+async def reread(context: Any, owner: str, desired: Mapping[str, Any] | None) -> None:
+    """Re-read every record of an owner whose change the hub noticed (module docstring)."""
+    await identities.refresh(context, owner)
+    await subscriptions.sync_owner(context, owner)
+    if desired is None or not await is_org(context, owner):
+        return
+    if api(desired) and not await sync(context, owner, desired):
+        return
+    await cache.refresh_owner(context, owner, cache.ORG_KINDS)
 
 
 def _id(record: Mapping[str, Any]) -> object:
