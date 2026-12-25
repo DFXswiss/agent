@@ -501,6 +501,10 @@ GET /v1/device/pull,4.4,2026-12-24T23:51:05.744Z,
 
 POST /v1/device/relay-grants,0,0,
 
+GET /v1/device/release-update,5.9,2026-12-25T11:48:50.234Z,
+
+POST /v1/device/release-update/report,6.4,2026-12-25T11:48:55.950Z,
+
 POST /v1/device/renewal-handovers,3.9,2026-12-24T20:55:07.112Z,
 
 POST /v1/device/renewal-handovers/confirm,0,0,
