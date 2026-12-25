@@ -413,31 +413,37 @@ def _one(
     else:
         decision = load.without_device(connection, wg)
     if isinstance(decision, NoPlacement) and decision.reason == task.state_reason:
+        # the task waits for this reason already (a follow-up to a task whose former session never got a device): the
+        # follow-up's new session still tells its author, once per prompt (`_told_waiting`)
+        _told_waiting(connection, session_id, decision, now, effects)
         return 0
     place(connection, task, session_id, decision, now, actor=HUB, effects=effects)
-    if isinstance(decision, NoPlacement) and task.state_reason is None:
+    if isinstance(decision, NoPlacement):
         _told_waiting(connection, session_id, decision, now, effects)
     return 1 if isinstance(decision, Placement) else 0
 
 
 FOLLOW_UP_SQL = (
-    "SELECT s.created_at > t.created_at AND f.reason IS NULL FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
-    " JOIN hub.session_transition f ON f.session_id = s.id AND f.seq = 1 WHERE s.id = %s AND s.depth = 0"
+    "SELECT f.reason IS NULL AND EXISTS (SELECT 1 FROM hub.session o WHERE o.task_id = s.task_id AND o.depth = 0"
+    " AND o.id <> s.id) FROM hub.session s JOIN hub.session_transition f ON f.session_id = s.id AND f.seq = 1"
+    " WHERE s.id = %s AND s.depth = 0"
 )
 """Whether a waiting session is the main session a follow-up prompt created (`agent_hub.tasks.service.add_prompt`):
-a main session created after its task - the main session of a new task is created with it, at the task's own time -
-whose first transition has no reason (the other routes that leave a main session for this worker name theirs: the
-attempt after a model credential, after a refusal for capacity and the start of a conflict report)."""
+a main session of a task that has another main session before it - the main session of a new task is its task's only
+one, whatever the clock says of their times - whose first transition has no reason (the other routes that leave a main
+session for this worker name theirs: the attempt after a model credential, after a refusal for capacity and the start
+of a conflict report)."""
 
 
 def _told_waiting(connection: Any, session_id: UUID, decision: NoPlacement, now: datetime, effects: Effects) -> None:
     """The notice the request of a follow-up gave before ADR-2431 decision 9 was amended: a follow-up's new main
-    session that this worker leaves waiting for a device (a reason of the category `waiting_for_device`) - it waited
-    without a reason since the request (`core.AFTER_ANSWER`) - tells the author of the prompt that created it once
-    (`prompt.waiting_for_device`, `notifications.rules.waiting_rule`, KOR-46): the newest of its pending prompts, as
-    the request told only the prompt it received, not an earlier one the session took over. The rows go out after the
-    commit through the notification worker (`rules.WRITTEN`). The main session of a new task notifies nobody, as before
-    (its creator sees the reason with the task); a session with another reason is told nothing here."""
+    session that this worker leaves waiting for a device (a reason of the category `waiting_for_device`, also one its
+    task already waited for) tells the author of the prompt that created it once (`prompt.waiting_for_device`,
+    `notifications.rules.waiting_rule`, KOR-46, which writes no second row for a prompt: a later pass of the job
+    writes nothing): the newest of its pending prompts, as the request told only the prompt it received, not an earlier
+    one the session took over (a later prompt to the waiting session is told by its own request). The rows go out
+    after the commit through the notification worker (`rules.WRITTEN`). The main session of a new task notifies
+    nobody, as before (its creator sees the reason with the task); a session with another reason is told nothing."""
     from agent_hub.notifications import rules  # noqa: PLC0415 - the notifications area reads the sessions modules
     from agent_hub.sessions import prompts  # noqa: PLC0415 - the routing imports the scheduler
 
