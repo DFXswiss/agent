@@ -954,7 +954,10 @@ rule yet, it holds all the same.
   3. Finish your pull request and let it merge as soon as possible.
      When another session already works on the failure, do this at once: it then brings the base in and repairs it there.
   4. Only when nobody works on it, capture a task that repairs it.
-     Where the platform has no operation for that, name the missing task in your last answer.
+     Do it with `task.capture` and the row's name as `entry`: `title` and `text` capture the new task.
+     When point 1 found a task or a pull request of your workgroup, assign the row to it with the same operation, by
+     `task_id` or `number`.
+     Only where the platform refuses the operation or does not know it yet, name the missing task in your last answer.
 
   The text of the pull request names for each row it ignores the name, the time, the evidence that your change is not
   the cause (for example that it is red on `develop` too) and the task or pull request that repairs it.
