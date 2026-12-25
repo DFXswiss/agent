@@ -153,7 +153,7 @@ hub/monitoring,2026-12-25T06:05:53Z,229.836,4,pass
 
 hub/monitoring: capacity and delivery,2026-12-25T06:13:06Z,249.981,4,fail
 
-hub/monitoring: fleet and devices,2026-12-25T04:55:32Z,148.415,4,fail
+hub/monitoring: fleet and devices,2026-12-25T09:14:06Z,105.389,2,fail
 
 hub/monitoring: github,2026-12-25T06:09:05Z,283.824,4,pass
 
@@ -173,7 +173,7 @@ hub/organizations,2026-12-25T03:25:50Z,169.402,4,pass
 
 hub/outbox,2026-12-25T00:06:32Z,259.429,2,pass
 
-hub/placement,2026-12-25T03:27:40Z,83.225,4,pass
+hub/placement,2026-12-25T09:12:07Z,66.588,2,fail
 
 hub/platform,2026-12-25T03:28:59Z,76.750,4,pass
 
@@ -191,11 +191,11 @@ hub/records,2026-12-25T03:43:54Z,112.553,4,pass
 
 hub/requests,2026-12-24T22:20:02Z,47.193,2,pass
 
-hub/scheduler,2026-12-24T23:48:19Z,156.894,4,pass
+hub/scheduler,2026-12-25T09:05:30Z,180.844,2,pass
 
 hub/scheduler: occupancy,2026-12-25T03:45:44Z,77.904,4,pass
 
-hub/scheduler: placement and reach,2026-12-24T23:43:10Z,104.989,4,pass
+hub/scheduler: placement and reach,2026-12-25T09:02:24Z,137.510,2,pass
 
 hub/sessions,2026-12-24T22:30:19Z,48.416,2,pass
 
@@ -215,9 +215,9 @@ hub/subscriptions,2026-12-25T04:46:50Z,189.288,2,pass
 
 hub/supervision,2026-12-25T03:54:23Z,134.678,4,pass
 
-hub/tasks,2026-12-25T00:14:27Z,180.758,4,pass
+hub/tasks,2026-12-25T09:09:08Z,189.946,2,fail
 
-hub/tasks: creation and prompts,2026-12-25T06:34:19Z,124.317,4,pass
+hub/tasks: creation and prompts,2026-12-25T09:00:18Z,96.535,2,pass
 
 hub/tasks: query,2026-12-25T04:02:30Z,174.935,4,pass
 
@@ -417,11 +417,11 @@ web core/crypto and log,0,0,,
 
 web core/monitoring and release,2026-12-24T23:38:35Z,0.856,4,pass
 
-web core/net and store,2026-12-25T01:02:00Z,1.044,4,pass
+web core/net and store,2026-12-25T09:20:03Z,0.766,2,pass
 
 web core/pulls and records,2026-12-24T15:57:07Z,7.300,4,pass
 
-web core/tasks,2026-12-24T23:38:46Z,3.801,4,pass
+web core/tasks,2026-12-25T09:21:09Z,4.485,2,pass
 
 web core/work management,2026-12-24T15:57:19Z,3.360,4,pass
 
