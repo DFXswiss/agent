@@ -604,6 +604,38 @@ That thread computes a third of the time in pieces of 5 to 40 ms, from a fixed s
 - No request took over 100 ms; the slowest took 46.3 ms, at both intervals.
 - The idle requests of 10 reads were measured, but their lines did not leave the run.
 
+### What the row of the endpoint measures
+
+`POST /v1/device/outbox` has one row in [response-times.csv](response-times.csv); `scripts/measure_response_time.py` enters it from the last push of the timing test in `test_early_items.py`.
+**It does not measure the full repair:**
+
+- That test switches off [taking the scope heads last](#the-scope-head-is-taken-later), because it compares two earlier orders.
+- Its last push runs beside a thread that is busy about 85 % of the time.
+- The interpreter's switch interval is 5 ms there and the client shares the hub's process; the hub that serves runs at 0.2 ms (#2708).
+
+### The served hub: pull and push at both intervals
+
+[outbox-push/served_routes.py](outbox-push/served_routes.py) measures `GET /v1/device/pull` and `POST /v1/device/outbox` on the hub as it serves, with the full repair and the client in a process of its own.
+It repeats the first measurement of #2708, which ran each interval once, 5 ms always first, beside another load.
+
+Fixed on 2026-12-25, before the measuring run:
+
+- **Turns:** 5, 0.2, 0.2 and 5 ms, each with a hub and a database of its own.
+- **Requests of a turn:** 12 devices in 72 rounds, so 864 pulls and 864 pushes of 8 items; before them 16 rounds without a burst.
+- **Pace:** a round every 1.25 s; all pulls of a round within 30 ms, its pushes spread over it.
+- **Bursts:** [those above](#how-the-bursts-are-built), by the clock and from the same seed in every turn.
+  A push does not start them: the client has its own interpreter, so a group cannot hold it up.
+  The first turn's rounds without a burst decide how often the groups come, for all turns alike.
+- **Valid** is a turn with 12 to 18 % of the windows of the hub's process over 80 % of a core.
+  After all turns each invalid one is run once more; both are reported.
+- **Counted:** every request by the hub's own time and by the client's, the CPU of the hub with and without the load, the waits for a connection.
+
+Its tables are small, unlike production's.
+
+The pace comes from a trial with one full turn at 5 and one at 0.2 ms.
+Both were valid (15.3 and 15.7 % of the windows), each took under two minutes, and no round fell behind.
+The trial ran on one core, once per interval, so its times are no evidence for the comparison and are not used.
+
 ## Volume
 
 Production's row counts, read on 2026-12-25 at 01:38 CET.
@@ -694,5 +726,8 @@ The report names the interval it ran at.
 `python docs/platform/measurements/outbox-push/small_statements.py report.txt` runs the small statements in about two minutes.
 It needs `AGENT_HUB_TEST_POSTGRES` alone, makes a database of its own and drops it; `BENCH_SWITCH_MS` names the intervals, without it `5,0.2,0.2,5`.
 
-The test ends red when a statement of the hub took longer than 100 ms (`statement_budget.py`); the report is written before that.
+`python docs/platform/measurements/outbox-push/served_routes.py` measures both routes on the served hub in about eight minutes, each repeated turn two more.
+It needs `AGENT_HUB_TEST_POSTGRES` and the free port 8788, and ends with 1 when a turn is invalid again or no time was left to repeat it; `--out` keeps every request.
+
+The measurement above ends red when a statement of the hub took longer than 100 ms (`statement_budget.py`); the report is written before that.
 Its last lines hold a summary, every such statement with its time, load and owner, why the run is red, and the proof of the waits.
