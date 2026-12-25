@@ -1,11 +1,12 @@
 """The response-time check: was every route of the hub measured within the last 72 hours?
 
-    python3 -I scripts/response_times_check.py [--root <checkout>] [--json <file>]
+    python3 -I scripts/response_times_check.py [--root <checkout> | --commit <sha>] [--json <file>]
 
 It reads two things of a checkout and measures nothing: `docs/platform/measurements/response-times.csv` and the routes
 of the hub (the route files of the hub call inventory, `scripts/response_times.py`). `--root` names another checkout to
-judge than the one this script lies in; its files are read as data and none of its code runs. No workflow requires the
-check yet.
+judge than the one this script lies in, `--commit` a commit of the repository `--url`, whose two inputs it fetches; the
+files are read as data and none of their code runs. The release gate (`platform-release-gate.yml`) runs it on the head
+of `staging` -> `main`.
 
 It passes only when every route has a row whose measurement has a time that is not in the future and at most
 `MAX_AGE_HOURS` old. `0,0` is no measurement and never a fast one. Anything it cannot read does not pass (`REASONS`).
@@ -28,7 +29,12 @@ import csv
 import importlib.util
 import io
 import json
+import os
+import re
+import subprocess
 import sys
+import tempfile
+import time
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -36,6 +42,10 @@ from types import ModuleType
 from typing import Any, NamedTuple
 
 SCHEMA = "response-times-check/v1"
+REPOSITORY = "https://github.com/DFXswiss/agent.git"
+COMMIT = re.compile(r"[0-9a-f]{40}")
+GIT_SECONDS = 20
+"""How long all calls of Git for one commit may take together: the release gate has a minute for everything."""
 MESSAGE = 140
 """The longest description GitHub takes for a commit status."""
 MAX_AGE_HOURS = 72
@@ -140,13 +150,13 @@ def judge(rows: Mapping[str, Any], routes: Iterable[str], now: datetime) -> Verd
 
 
 def message(verdict: Verdict) -> str:
-    """The verdict in one line of at most `MESSAGE` characters: the counts, the oldest measurement, until when a passed
-    check holds and how many measurements are over the bound."""
+    """The verdict in one line of at most `MESSAGE` characters: the counts, how many measurements are over the bound,
+    and the oldest measurement or, last and as the release gate reads it, until when a passed check holds."""
     over = f"{len(verdict.over)} over {BUDGET_MS:.0f} ms"
     oldest = f"oldest {verdict.oldest:%Y-%m-%dT%H:%MZ}" if verdict.oldest else "no measurement"
     if verdict.valid_until:
-        text = f"All {verdict.routes} routes measured within {MAX_AGE_HOURS} h; {oldest}"
-        return f"{text}, valid until {verdict.valid_until:%Y-%m-%dT%H:%MZ}; {over}"
+        text = f"All {verdict.routes} routes measured within {MAX_AGE_HOURS} h; {over}"
+        return f"{text}; valid until {verdict.valid_until:%Y-%m-%dT%H:%M:%SZ}"
     counts = ", ".join(f"{len(names)} {REASONS[reason][0]}" for reason, names in verdict.problems.items())
     return f"Response times: {counts}; {oldest}; {over}"[:MESSAGE]
 
@@ -192,22 +202,58 @@ def document(verdict: Verdict) -> dict[str, Any]:
     }
 
 
+def fetched(commit: str, url: str, into: Path) -> Path:
+    """The file and the routes of the commit `commit` of the repository `url`, in the empty directory `into`."""
+    if not COMMIT.fullmatch(commit):
+        raise ValueError("the commit is no full lower-case SHA")
+
+    end = time.monotonic() + GIT_SECONDS
+
+    def git(*args: str) -> None:
+        command = ["git", "-C", str(into), *args]
+        quiet = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+        subprocess.run(command, check=True, capture_output=True, timeout=max(end - time.monotonic(), 0.1), env=quiet)
+
+    file = times.FILE.relative_to(times.ROOT).as_posix()
+    try:
+        git("init", "--quiet")
+        git("config", "core.symlinks", "false")
+        git("remote", "add", "origin", url)
+        git("fetch", "--quiet", "--depth=1", "--no-tags", "--filter=blob:none", "origin", commit)
+        git("sparse-checkout", "set", "--no-cone", f"/{times.ROUTES.as_posix()}/", f"/{file}")
+        git("checkout", "--quiet", "FETCH_HEAD")
+    except subprocess.SubprocessError as error:
+        raise ValueError(f"commit {commit[:8]} could not be fetched ({type(error).__name__})") from error
+    return into
+
+
 def write(path: Path, data: Mapping[str, Any]) -> None:
     path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
 def main(argv: Sequence[str] | None = None, now: datetime | None = None) -> int:
     parser = argparse.ArgumentParser(description=f"Check that every route was measured within {MAX_AGE_HOURS} hours.")
-    parser.add_argument("--root", type=Path, default=times.ROOT, help="the checkout to judge (default: %(default)s)")
+    where = parser.add_mutually_exclusive_group()
+    where.add_argument("--root", type=Path, default=times.ROOT, help="the checkout to judge (default: %(default)s)")
+    where.add_argument("--commit", help="judge the files of this commit (full SHA) instead of a checkout")
+    parser.add_argument("--url", default=REPOSITORY, help="the repository that holds the commit")
     parser.add_argument("--json", type=Path, help="write the verdict for programs to this file")
     args = parser.parse_args(argv)
+    with tempfile.TemporaryDirectory() as empty:
+        return run(args, Path(empty), now)
+
+
+def run(args: argparse.Namespace, empty: Path, now: datetime | None) -> int:
+    """The check itself. `empty` takes the files of `--commit`."""
     try:
-        text = (args.root / times.FILE.relative_to(times.ROOT)).read_text(encoding="utf-8")
-        verdict = judge(rows_of(text), times.endpoints(args.root), now or datetime.now(UTC))
+        root = args.root if args.commit is None else fetched(args.commit, args.url, empty)
+        text = (root / times.FILE.relative_to(times.ROOT)).read_text(encoding="utf-8")
+        verdict = judge(rows_of(text), times.endpoints(root), now or datetime.now(UTC))
         if args.json:
             write(args.json, document(verdict))
     except (OSError, ValueError, csv.Error) as error:
-        line = f"Not judged: {error}".replace("\n", " ")[:MESSAGE]
+        # the directory of a commit is a random name that says nothing
+        line = f"Not judged: {error}".replace(f"{empty}/", "").replace("\n", " ")[:MESSAGE]
         print(line)
         if args.json:
             with contextlib.suppress(OSError):  # the file that cannot be written may be this one
