@@ -88,7 +88,9 @@ Inside the booking the Mac is held by exactly one session of the workgroup at a 
 
 - When the booking starts, the hub books one charge of the minimum period: `minimum_hours` Mac hours, on the booking's organization and workgroup.
   A booking by an agent starts when its `mac.request` succeeded; a booking by a member with the first runtime item of its Mac (`agent_hub.macbooking.outbox`).
-  A runner of `mac.booking_runtime` names the booking in every runtime item of the booked Mac (`booking_id`, `billing.api` 4, contracts/changes/MAC-BOOKING-RUNTIME.md): only that item starts a member's booking, and only the booked Mac's items are covered by the minimum period, never a Mac of a task or a session of the same workgroup on the device; an older runner's items are matched by workgroup and device as before.
+  A runner of `mac.booking_runtime` names the booking in every runtime item of the booked Mac (`booking_id`, `billing.api` 4, contracts/changes/MAC-BOOKING-RUNTIME.md).
+  Only that item starts a member's booking, and only the booked Mac's items are covered by the minimum period, never a Mac of a task or a session of the same workgroup on the device.
+  An older runner's items are matched by workgroup and device as before.
   Reason: another Mac of the workgroup on the same device must neither start a booking whose box is not ready nor run free under its minimum period.
 - A Mac hour costs `mac_packages` × `per_package_hour` (12 × 0.072 = 0.864 USD in the list of ADR-1085), derived from the package price and never a second number; a list without the package price uses its `per_hour.mac` (stored history).
   The code lives in its own module (`agent_hub.billing.mac`), and the runtime handler calls it before its own pricing, so the price list parser of ADR-1085 and this change meet only in two inserted lines.

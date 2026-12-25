@@ -155,7 +155,9 @@ has no account).
   the meter runs on every device kind also while no price list is in force, and the hub records every item's reserved
   capacity in `reservation_counter` for the USD equivalent at market prices; the charge stays as above.
   From `billing.api` 3 (the VM packages) the hub takes an item without `size`: a runner of the packages names the capacity only, and an item with neither `size` nor `cpus` is refused (`request_invalid`).
-  From `billing.api` 4 (ADR-1106, contracts/changes/MAC-BOOKING-RUNTIME.md) the hub takes `booking_id` on an item of a dedicated Mac: a runner of `mac.booking_runtime` names the booking of a Mac it holds for a workgroup, and the hub covers an item by a booking's minimum period only for the booking it names (`agent_hub.billing.mac.booking_of`); an item of another kind with `booking_id` is refused (`request_invalid`).
+  From `billing.api` 4 (ADR-1106, contracts/changes/MAC-BOOKING-RUNTIME.md) the hub takes `booking_id` on an item of a dedicated Mac.
+  A runner of `mac.booking_runtime` names the booking of a Mac it holds for a workgroup, and the hub covers an item by a booking's minimum period only for the booking it names (`agent_hub.billing.mac.booking_of`).
+  An item of another kind with `booking_id` is refused (`request_invalid`).
 - The runner sends the new `usage` fields only to a hub whose device state has `billing.api` (older hubs refuse
   unknown fields).
   The hub reads `access_origin` only from platform devices; `operator` and `platform` are charged with the factor of
