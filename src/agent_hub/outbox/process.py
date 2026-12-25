@@ -776,8 +776,8 @@ def _run_items(
     parsed: dict[int, object],
     ran: Ran,
     phase: EventPhase,
-    last: int,
     *,
+    last: int,
     checked: bool,
 ) -> Handled:
     """Rule 3: every item up to the stop, in its order. With `checked` (rule 2a) the events are stored later, and their
@@ -869,7 +869,7 @@ def process(
     else:
         # rule 2: the items that need none of its locks before the event phase, so the scope heads are held the shortest
         ran, phase = early_then_events(push, new, parsed, early_items(new, parsed))
-    handled = _run_items(push, planned, parsed, ran, phase, last, checked=checked is not None)
+    handled = _run_items(push, planned, parsed, ran, phase, last=last, checked=checked is not None)
     outcome = handled.outcome
     if handled.receipts:
         columns = [list(column) for column in zip(*handled.receipts, strict=True)]
