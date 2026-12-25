@@ -14,7 +14,8 @@ are created by this device's logins (`store_login`) and by the owner's clients.
 - `sync_owner(context, owner)`: `GET /v1/device/subscriptions?owner_id=` lists the owner's records; records the list
   names in a newer version than cached are fetched, cached ones it no longer names are purged. The list is a hint only
   (IDs and versions); an entry of another owner or out of form makes the whole answer unusable. No list (a refusal, a
-  transport error, a malformed answer) purges nothing (False).
+  transport error, a malformed answer) purges nothing (False). A list or a listed record that could not be read now is
+  read again with the next reconcile (`cache.read_failed`).
 - The `credentials` hint and the reconcile step `credentials` call `sync_owner` for every changed owner, so a changed
   use or a new login of a shared subscription reaches the pool (`model.operator`).
 - `opened(context, found)`: the decrypted body for one use (verified again); never written or logged.
@@ -269,6 +270,7 @@ async def sync_owner(context: Any, owner: str, kind: str = KIND) -> bool:
         listed, primary = _listed(owner, answer)
     except (HubRefusal, HubTransportError, wire.ResponseInvalid) as exc:
         _line(context, f"list_failed owner={owner} error={type(exc).__name__}")
+        cache.read_failed(context, owner, exc)
         return False
     async with session(context.pool) as conn:
         held = {found.id: found.version for found in await cached_of(conn, owner, kind)}
@@ -286,6 +288,7 @@ async def sync_owner(context: Any, owner: str, kind: str = KIND) -> bool:
         except Exception as exc:
             detail = f" code={exc.code}" if isinstance(exc, (HubRefusal, RecordRefused)) else ""
             _line(context, f"fetch_failed id={record_id} error={type(exc).__name__}{detail}")
+            cache.read_failed(context, owner, exc)
     return True
 
 

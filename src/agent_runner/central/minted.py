@@ -327,7 +327,7 @@ async def _record_read(context: Any, owner: str, digest: str) -> bool:
     every record the hub names for the owner was read completely (`_read_completely`) - then none of them holds the
     token any more (a reconnect replaced it, or the owner has none), and keeping its hash is harmless; False while a
     read failed or a listed record is missing, outdated or does not open, so the copy is not confirmed yet."""
-    await identities.refresh(context, owner)  # a user's legacy kinds and the owner's identity records
+    await identities.refresh(context, owner)  # every kind of the owner, as on a credential change
     if await _token_cached(context, owner, digest):
         return True
     return await _read_completely(context, owner)

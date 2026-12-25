@@ -3,11 +3,12 @@ in `credentials_changed` of the desired state is re-read (`program_records.rerea
 every cached GitHub identity record of the owner, a user or an organization (`identities.refresh`, KOR-47), its
 subscription records (`subscriptions.sync_owner`, KOR-69: a changed use or a new login of a shared subscription reaches
 the pool even when the live hint was missed), and an organization's subscriptions of the second agent program. The hub
-lists an owner until each changed record was read again, deletions as `404`."""
+lists an owner until each changed record was read again, deletions as `404`, but takes the list of the subscriptions for
+the read of each; an owner of whose records one could not be read is taken again here (`cache.unread`)."""
 
 from __future__ import annotations
 
-from agent_runner.credentials import program_records
+from agent_runner.credentials import cache, program_records
 from agent_runner.reconcile import wire
 from agent_runner.reconcile.engine import Run
 from agent_runner.registry import ReconcileStep
@@ -17,7 +18,7 @@ async def step(run: Run) -> None:
     desired = run.desired or {}
     listed = wire.array(desired.get("credentials_changed", []), "credentials_changed")
     owners = [wire.uuid_text(item, "credentials_changed") for item in listed]
-    for owner in owners:
+    for owner in [*owners, *sorted(cache.unread(run.context) - set(owners))]:
         await program_records.reread(run.context, owner, desired)
 
 

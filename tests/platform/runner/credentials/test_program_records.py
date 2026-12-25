@@ -295,6 +295,83 @@ def test_a_change_notice_stays_until_the_further_records_were_listed(
     run(store_dsn, body)
 
 
+@pytest.mark.parametrize("answer", ["refused", "lost"])
+@pytest.mark.parametrize("failing", ["further", "primary", "first_program"])
+def test_a_record_that_could_not_be_read_after_the_list_is_read_with_the_next_reconcile(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, failing: str, answer: str
+) -> None:
+    """The list clears the hub's notice before the listed records and the primary one are read. When one of these reads
+    fails, the device reads the owner's records again with each reconcile until all were read, and then no more."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        primary, second, _third = three(hub)
+        first = hub.add(subscription_body(), owner=ORG_A)
+        await program_records.reread(env.context, ORG_A, DESIRED)
+        hub.add(login("one-new"), owner=ORG_A, kind=PROGRAM_KIND, primary=True, version=2, record_id=primary)
+        hub.add(login("two-new"), owner=ORG_A, kind=PROGRAM_KIND, version=2, record_id=second)
+        hub.add(subscription_body(), owner=ORG_A, version=2, record_id=first)
+        noticed(env)
+        serve(monkeypatch, DESIRED)
+        target = {
+            "further": f"/v1/device/subscriptions/{second}",
+            "primary": f"/v1/device/credentials/{ORG_A}/{PROGRAM_KIND}",
+            "first_program": f"/v1/device/subscriptions/{first}",
+        }[failing]
+        original = env.hub.route
+
+        def failed(method: str, asked: str, sent: Any) -> tuple[int, dict[str, Any]]:
+            if asked != target:
+                return original(method, asked, sent)
+            if answer == "lost":
+                raise httpx.ReadError("connection lost")
+            return 503, {"error": "unavailable"}
+
+        async def read() -> tuple[str, str, int]:
+            async with env.pool.connection() as conn:
+                found = await subscriptions.cached(conn, first)
+            assert found is not None
+            return await token_of(env, primary), await token_of(env, second), found.version
+
+        async def reconcile() -> int:
+            found = await env.desired()
+            found.desired = {**(found.desired or {}), **DESIRED}
+            assert found.desired["credentials_changed"] == []  # the hub names the owner no more
+            before = len(gets(env))
+            (step,) = STEPS
+            await step.run(found)
+            return len(gets(env)) - before
+
+        env.hub.route = failed  # type: ignore[method-assign]
+        await HINTS["credentials"](env.context, {"owner_id": ORG_A})
+        behind = {"further": ("one-new", "two", 2), "primary": ("one", "two-new", 2)}
+        assert await read() == behind.get(failing, ("one-new", "two-new", 1))
+        assert await reconcile() > 0  # still failing: asked again, and kept
+        assert await read() == behind.get(failing, ("one-new", "two-new", 1))
+        env.hub.route = original  # type: ignore[method-assign]
+        assert await reconcile() > 0
+        assert await read() == ("one-new", "two-new", 2)
+        assert await reconcile() == 0
+
+    run(store_dsn, body)
+
+
+def test_a_refused_record_is_not_asked_for_again(store_dsn: str) -> None:
+    """A refusal another round would not change - no right to the record - waits for the next notice."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        _primary, second, _third = three(hub)
+        hub.refusals[second] = (403, {"error": "forbidden"})
+        await program_records.reread(env.context, ORG_A, DESIRED)
+        assert cache.unread(env.context) == set()
+        hub.refusals[second] = (429, {"error": "rate_limited"})
+        await program_records.reread(env.context, ORG_A, DESIRED)
+        assert cache.unread(env.context) == {ORG_A}
+        await program_records.reread(env.context, ORG_A, None)  # without a desired state not every record is read
+        assert cache.unread(env.context) == {ORG_A}
+
+    run(store_dsn, body)
+
+
 def test_towards_an_older_hub_the_notice_reads_the_primary_record_alone(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:

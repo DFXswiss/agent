@@ -523,6 +523,7 @@ It supersedes the sentence "one record per organization, not a list" of the amen
    A session that holds another record of the organization keeps it while this device still caches that one; an unknown holder is withdrawn, as before.
    The hub keeps one change notice for all records of the kind, and the read of the primary one clears it as the list does.
    So a device reads the list first and the primary record only once the list was read (`program_records.reread`, since #2756 in place of the read in `identities.refresh`); a failed list leaves the notice to the next reconcile.
+   The list clears the notice before the listed records are read; when such a read then fails for the moment, the device remembers the owner in memory and reads its records again with the next reconcile (`cache.unread`).
 7. **The login.**
    `program.login` for an organization takes `subscription_id`, `name` and `note`; without `subscription_id` it writes the primary record, as before.
    The logins of different records run side by side.

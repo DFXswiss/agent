@@ -30,6 +30,7 @@ Additive; no schema changes with this entry.
 
 - The hub keeps one change notice per owner and kind; the list and the read of the primary record both clear it.
   The runner reads the list first and the primary record only once the list was read, so a failed list leaves the notice to the next reconcile.
+  A record it could not read after the list (the hub unreachable, `5xx` or `429`) it reads again with the next reconcile, without a notice.
 - The hub answers a write without a request for a record it does not hold with `403` `forbidden`.
   The runner then reads the record by its ID once and drops its pending renewal when the hub holds no such record; a record that is still there, or a read that fails, keeps it.
 - No route, field or answer of the hub changes.

@@ -21,6 +21,8 @@ subscriptions. No record takes the place of another, and a caller that names a r
   read of the primary one clear it. So the list comes first, and the primary record is read only once the list was: a
   list that failed, or a hub whose level this device does not know yet (`desired` None), leaves the notice, and the next
   reconcile reads both again - as the first program's list, the only read that clears its notice for an organization.
+  A record whose own read fails after the list cleared the notice is read again as well: this device remembers the
+  owner (`cache.unread`) until a round read everything.
 - `store_login(...)`: the login of one record - by ID a further one or the primary one, without an ID the primary one.
 """
 
@@ -71,6 +73,8 @@ async def sync(context: Any, owner: str, desired: Mapping[str, Any] | None) -> b
 
 async def reread(context: Any, owner: str, desired: Mapping[str, Any] | None) -> None:
     """Re-read every record of an owner whose change the hub noticed (module docstring)."""
+    if desired is not None:
+        cache.unread(context).discard(owner)  # a read of this round that fails notes the owner again
     await identities.refresh(context, owner)
     await subscriptions.sync_owner(context, owner)
     if desired is None or not await is_org(context, owner):

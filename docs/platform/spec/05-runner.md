@@ -3767,6 +3767,8 @@ Otherwise the runner provisions the direct form:
   Towards a hub with `subscriptions.api >= 9` the device lists the organization's records on its change notice, and the elected device renews each further one with `PUT /v1/device/subscriptions/{id}` (its pending renewal in `runner.program_renewal`, one row per record) and reports per record ID what it needs (`quota.need` with `unavailable`, no reading of a quota).
   The hub keeps one change notice for all of them, which the list and the read of the primary record both clear.
   So the device reads the list first and the primary record only once the list was read; a list that failed, or a hub whose level the device does not know yet, leaves the notice to the next reconcile (`program_records.reread`).
+  The list clears the notice before the listed records and the primary one are read.
+  So when one of these reads finds the hub unreachable, `5xx` or `429`, the device remembers the owner in memory (`cache.unread`) and the next reconcile reads its records again, for both programs.
   A pending renewal of a deleted further record goes as one of the first program does (§10.6, `quota/renewal.py`): with `404`, or with `403` once a read by its ID finds no record.
   The hub orders a further record only to a device that announced `model.program_records`, which this runner does.
 
