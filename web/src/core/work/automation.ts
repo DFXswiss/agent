@@ -33,8 +33,9 @@ export const PAGE_MAX = 200;
  *  hub's `STORED_MAX` + 1, the agent tool's `FIGURE_MAX`): a page never shows a figure the contract excludes. */
 export const RULE_FIGURE_MAX = 2001;
 
-/** The most runs the landing part of a rule shows (calm pages: at most ten per list). */
-export const RUNS_SHOWN = 10;
+/** The most runs the page of a rule shows, as many as the task page shows (`TASK_RUNS_SHOWN`): with the rule's facts
+ *  and its description the page stays within one screen height (calm page C2); the rest is its full list (C3). */
+export const RUNS_SHOWN = 5;
 
 /** The hub's total of a rule's runs in one workgroup (`contracts/api/org-rule-runs.response.json`, #2407): counted
  *  exactly up to `RUNS_TOTAL_MAX` (the hub's `RUNS_TOTAL_MAX`), `RUNS_TOTAL_BOUND` - the contract's `maximum` - means

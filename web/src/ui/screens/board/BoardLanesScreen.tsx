@@ -6,7 +6,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { sendErrorCode } from '../../../core/tasks/send';
-import { type Lane, LANES_PAGE, loadLanes, type Swimlane } from '../../../core/work/board';
+import { type Lane, LANES_PAGE, loadLanes, scrumBoard, type Swimlane } from '../../../core/work/board';
+import { isSprintId } from '../../../core/work/sprints';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
 import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
@@ -80,6 +81,9 @@ function LanesList() {
   const quick = useQuickFilters(org, profile, settled);
   const query = filterQuery(quick.state);
   const boardId = board?.id ?? null;
+  // a sprint only of a stored Scrum board, as the board reads it (WM-21)
+  const askedSprint = params.get('sprint');
+  const sprint = board !== null && scrumBoard(board) && isSprintId(askedSprint) ? askedSprint : null;
   // the pages read belong to one board and one query: another one starts again from its first page
   const readOf = `${boardId ?? ''} ${query === undefined ? '' : String(query)}`;
   const [own, setRead] = useState<Read & { readonly of: string }>({
@@ -102,7 +106,7 @@ function LanesList() {
   useEffect(() => {
     if (boardsFailed !== null || boardId === null || query === undefined) return;
     let live = true;
-    loadLanes(app.tasks, org, boardId, { query, cursor: cursor.at, limit: LANES_PAGE }).then(
+    loadLanes(app.tasks, org, boardId, { query, sprint, cursor: cursor.at, limit: LANES_PAGE }).then(
       (page) =>
         live &&
         setRead((was) =>
@@ -119,7 +123,7 @@ function LanesList() {
     return () => {
       live = false;
     };
-  }, [app, org, boardId, query, cursor, boardsFailed, readOf]);
+  }, [app, org, boardId, sprint, query, cursor, boardsFailed, readOf]);
   const readOn = () => {
     if (boardsFailed !== null) boards.reload();
     setRead((was) => ({ ...was, status: 'loading' }));

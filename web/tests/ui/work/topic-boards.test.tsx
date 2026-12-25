@@ -349,6 +349,60 @@ describe('the boards of a topic in its settings', () => {
     await waitFor(() => expect(screen.getByTestId('topicconfig.board.words')).toHaveTextContent('counts in points'));
   });
 
+  it('reads the section again when the dialog closes after a change whose answer was lost', async () => {
+    const t = await world();
+    boards(t, [board()]);
+    putSealed(t.store, t.org, [sealed(t.org, 100, BOARD_KIND, BOARD, PROFILE)]);
+    // the hub may store the change, and its answer is lost on the way
+    t.client.on(`PUT /v1/orgs/${t.org}/boards/${BOARD}`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    mount(t);
+    await choose('topicconfig.board.edit');
+    const dialog = await screen.findByTestId('topicconfig.board.dialog');
+    fireEvent.change(within(dialog).getByTestId('topicconfig.board.unit'), { target: { value: 'points' } });
+    fireEvent.click(within(dialog).getByTestId('topicconfig.board.save'));
+    expect(await within(dialog).findByTestId('topicconfig.board.failed')).toHaveAttribute('data-code', 'unavailable');
+    const reads = t.client.of(`GET /v1/orgs/${t.org}/topics/${TOPIC}/boards`).length;
+    fireEvent.click(within(dialog).getByTestId('topicconfig.board.cancel'));
+    await waitFor(() => expect(screen.queryByTestId('topicconfig.board.dialog')).toBeNull());
+    // the hub may hold the change: the section reads the boards again instead of showing the board as read before
+    await waitFor(() => expect(t.client.of(`GET /v1/orgs/${t.org}/topics/${TOPIC}/boards`).length).toBe(reads + 1));
+  });
+
+  it('keeps a name another writer gave the board since the dialog opened and the field kept', async () => {
+    const t = await world();
+    const state = boards(t, [board()]);
+    puts(t, state, BOARD);
+    putSealed(t.store, t.org, [sealed(t.org, 100, BOARD_KIND, BOARD, PROFILE)]);
+    mount(t);
+    await choose('topicconfig.board.edit');
+    const dialog = await screen.findByTestId('topicconfig.board.dialog');
+    // another writer renames the board since the dialog opened with the name "Team"
+    act(() => putSealed(t.store, t.org, [sealed(t.org, 150, BOARD_KIND, BOARD, { ...PROFILE, name: 'Team 2' })]));
+    expect(within(dialog).getByTestId('topicconfig.board.name-field')).toHaveValue('Team');
+    fireEvent.change(within(dialog).getByTestId('topicconfig.board.unit'), { target: { value: 'points' } });
+    fireEvent.click(within(dialog).getByTestId('topicconfig.board.save'));
+    await screen.findByTestId('topicconfig.boards.notice');
+    // the name field is as the dialog opened it: no name is sealed over the other writer's
+    expect(t.client.of('POST /v1/events')).toHaveLength(0);
+  });
+
+  it('names the board in the notice as the hub stores it, never with a name this save did not seal', async () => {
+    const t = await world();
+    const state = boards(t, [board()]);
+    puts(t, state, BOARD);
+    putSealed(t.store, t.org, [sealed(t.org, 100, BOARD_KIND, BOARD, PROFILE)]);
+    mount(t);
+    await choose('topicconfig.board.edit');
+    const dialog = await screen.findByTestId('topicconfig.board.dialog');
+    act(() => putSealed(t.store, t.org, [sealed(t.org, 150, BOARD_KIND, BOARD, { ...PROFILE, name: 'Team 2' })]));
+    fireEvent.change(within(dialog).getByTestId('topicconfig.board.unit'), { target: { value: 'points' } });
+    fireEvent.click(within(dialog).getByTestId('topicconfig.board.save'));
+    // the field still shows "Team", which this save did not seal: the notice names the stored "Team 2"
+    expect(await screen.findByTestId('topicconfig.boards.notice')).toHaveTextContent(/^The board Team 2 is saved\.$/);
+  });
+
   it('says the settings saved when the name is refused as not readable after they were stored', async () => {
     const t = await world();
     const state = boards(t, [board()]);
