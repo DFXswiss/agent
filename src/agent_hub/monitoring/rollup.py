@@ -71,9 +71,11 @@ history the same way (`backfill_hours`, `HOURS_RANGE`, `metric_rollup_cursor.hou
 Every statement of the pass stays within ADR-1191's 100 ms (#2074, #2752): the pass reads the buckets of the received
 samples once (`read_touched`, in slices), and every recompute takes the keys that follow from them as parameters, a
 chunk, an hour, a two-hour bucket or a day per statement; the back-fills, the fold and the prunes go in such steps
-too. Statements that found the touched rows themselves, with the cursor in a subquery, made the planner expect a third
-of the samples and read the whole history of rollups for them. It stays one transaction: the archive rule of the pruned
-samples (`agent_hub.storage.classes._BUILT_BEFORE`) needs the prune and the cursor's move in the same one.
+too. Limit: this is not proven for the passes that fold a history not folded yet, where one statement took over 100 ms
+in three of five runs, in two of them while the disk stalled (`docs/platform/hub-call-inventory/F-PR2752.md`).
+Statements that found the touched rows themselves, with the cursor in a subquery, made the planner expect a third of
+the samples and read the whole history of rollups for them. The pass stays one transaction: the archive rule of the
+pruned samples (`agent_hub.storage.classes._BUILT_BEFORE`) needs the prune and the cursor's move in the same one.
 """
 
 from __future__ import annotations
