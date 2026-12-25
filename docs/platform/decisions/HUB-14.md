@@ -28,6 +28,10 @@
    **Amendment of 2026-12-24: one frame per session and push** (#2517, ADR-1191).
    Each accepted `usage` item names its session (`agent_hub.usage.outbox.frame_later`), and after the push's commit one call builds the frames of every session of the push at once (`publish_frames`), each with the session's final counters and its task's `task_usage`.
    A catch-up push therefore sends one frame per session, not one per item, and the coalescing left out above is in place.
+   **Amendment of 2026-12-25: the frames leave the request** (#2742, ADR-1191).
+   The push only queues them (`agent_hub.usage.frames.queue`); the notification worker (`agent_hub.notifications.signals.queue`) reads and sends them after the answer.
+   The counters are committed before the answer as before, so every read of the API shows them at once, and an open browser shows the older figures until the frame arrives.
+   A frame lost with its process is not sent again, as before: the next `usage` item of the session sends the totals, and so does the next read.
 3. **Replay.**
    Strict `origin_seq` order and the receipts of HUB-10 make a resent item `replayed` without running a
    handler; neither `usage_counter` nor `usage_daily` counts twice (tested).

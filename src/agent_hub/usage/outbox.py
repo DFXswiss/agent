@@ -20,7 +20,8 @@ section 4 `<area>/outbox.py:HANDLERS`, claimed as base handlers with `BASE_KINDS
   workgroup, so task readers see the counters and the strip's figures live without a read of their own. It is built
   after the commit of the push, once per session for all its `usage` items, in one transaction of five statements for
   every session of the push (`frame_later`, ADR-1191): its reads never run under the push's locks, and a push of many
-  items of one session sends the one frame of its final counters.
+  items of one session sends the one frame of its final counters. The notification worker builds it after the answer
+  (`agent_hub.usage.frames`, also what a reader sees until then).
 
 The handlers of one `usage` item - this one and the extensions of the billing, models and subscriptions areas - read
 the session row once (`agent_hub.outbox.base.session_facts`) and the pushing device's row once per push
@@ -79,16 +80,12 @@ unless it lies earlier, and the time of the limit stays visible.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any
 from uuid import UUID
 
-from agent_hub.consumption.totals import usage_totals_of
 from agent_hub.costs import record as cost_record
 from agent_hub.errors import HubError
 from agent_hub.outbox.base import Handler, ItemContext, moment, session_facts
 from agent_hub.outbox.bodies import QuotaBody, UsageBody
-from agent_hub.sessions import rows
-from agent_hub.sessions.effects import Effects
 from agent_hub.subscriptions import accounts, history, need
 from agent_hub.subscriptions.store import store_family_reading, store_reading
 from agent_hub.usage import binding
@@ -187,35 +184,19 @@ def handle_usage(item: ItemContext, body: UsageBody) -> None:
 
 def frame_later(item: ItemContext, org: UUID, task: UUID, session: UUID) -> None:
     """Leave the `session` frame of the item's session for after the commit (module docstring): the push collects
-    its sessions (`PushContext.session_frames`) and the first of its items' calls that runs builds the frames of all
-    of them at once (`publish_frames`), so a push of many `usage` items reads them once, outside its transaction and
-    its locks (ADR-1191). Every item leaves the call: a refused item's call is dropped with its savepoint, and the call
-    of any other item of the push still sends the frames."""
+    its sessions (`PushContext.session_frames`) and the first of its items' calls that runs hands all of them to the
+    notification worker at once (`agent_hub.usage.frames.queue`), so a push of many `usage` items reads them once,
+    outside its transaction, its locks and its request (ADR-1191). Every item leaves the call: a refused item's call is
+    dropped with its savepoint, and the call of any other item of the push still sends the frames."""
     pending = item.push.session_frames
     pending[session] = (org, task)
-    item.later.append(lambda context: publish_frames(context.pool, pending))
+    item.after.append(lambda: _queue_frames(pending))
 
 
-def publish_frames(pool: Any, pending: dict[UUID, tuple[UUID, UUID]]) -> None:
-    """Build and send the `session` frames of `pending` - row, newest transition, counters and the task totals - in
-    one transaction of five statements for any number of sessions and tasks, then forget them; a later call of the
-    same push finds nothing left to send."""
-    if not pending:
-        return
-    wanted = dict(pending)
-    pending.clear()
-    sessions = list(wanted)
-    with pool.connection() as connection:
-        frames = rows.session_frames(connection, sessions)
-        usages = rows.usage_jsons(connection, sessions)
-        totals = usage_totals_of(connection, sorted({task for _org, task in wanted.values()}, key=str))
-    effects = Effects()
-    for session, (org, task) in wanted.items():
-        if frames[session]["session"] is None:
-            continue  # a session removed since the commit has no frame
-        data = {**frames[session], "usage": usages.get(session), "task_usage": totals[task]}
-        effects.org_frame(org, "session", data)
-    effects.flush()
+def _queue_frames(pending: dict[UUID, tuple[UUID, UUID]]) -> None:
+    from agent_hub.usage import frames  # noqa: PLC0415 - it reads sessions, whose model access imports this module
+
+    frames.queue(pending)
 
 
 def handle_quota(item: ItemContext, body: QuotaBody) -> None:

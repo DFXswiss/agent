@@ -35,6 +35,7 @@ from agent_hub.http import timing
 from agent_hub.outbox import process, routes
 from agent_hub.outbox.bodies import RawItem, RuntimeBody
 from agent_hub.outbox.process import Planned, early_items, parse_all
+from tests.platform.hub.conftest import real_decisions
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.outbox.support import Outbox, item, sample, usage_body
@@ -465,7 +466,9 @@ def test_the_hold_of_the_scope_head_by_concurrent_pushes_of_a_runner_mix(
                 busy(loaded)
                 holds.clear()
                 try:
-                    _rounds(outbox, devices, ROUNDS)
+                    # the frames of the `usage` items on the notification worker, as production sends them
+                    with real_decisions(outbox.hub.app.state.hub):
+                        _rounds(outbox, devices, ROUNDS)
                 finally:
                     busy(False)
             measured[(loaded, mode)] = len(holds.holds)

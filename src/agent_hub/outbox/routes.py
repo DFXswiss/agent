@@ -70,8 +70,9 @@ async def post_outbox(context: Context, principal: ActiveDevice, body: OutboxReq
     outcome = await run_push(device, body.items, run)
     await asyncio.to_thread(outcome.flush)
     await publish_rows_async(context, outcome.notices)
-    # what an item left for a connection of its own (the log counts of `handlers_audit` and the `session` frames of
-    # the push's `usage` items, `usage.outbox.frame_later`; a decision of the model access made again is an open row
-    # of `hub.access_pending` that the notification worker decides)
-    await asyncio.to_thread(outcome.follow, context)
+    # what an item left for a connection of its own (the log counts of `handlers_audit`; the `session` frames of the
+    # push's `usage` items and a decision of the model access made again are the notification worker's,
+    # `usage.outbox.frame_later` and `hub.access_pending`); no thread for a push that left nothing
+    if outcome.later:
+        await asyncio.to_thread(outcome.follow, context)
     return outcome.answer()

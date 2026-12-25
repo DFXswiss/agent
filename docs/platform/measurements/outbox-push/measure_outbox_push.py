@@ -38,7 +38,7 @@ from agent_core.record.connection import parse_connection_string
 from agent_hub.db.pool import open_served_pool
 from agent_hub.http import timing
 from agent_hub.outbox import process, routes
-from tests.platform.hub.conftest import HubDatabase, admin_params
+from tests.platform.hub.conftest import HubDatabase, admin_params, real_decisions
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.outbox import outbox_push_plans as plans
 from tests.platform.hub.outbox import outbox_push_seed as volume
@@ -377,8 +377,10 @@ def test_every_push_at_volume(
             server.reset()
             busy(loaded)
             try:
-                for _ in range(ROUNDS):
-                    case(outbox, devices, watch)
+                # what a push leaves for the notification worker runs there, beside the next pushes, as in production
+                with real_decisions(outbox.hub.app.state.hub):
+                    for _ in range(ROUNDS):
+                        case(outbox, devices, watch)
             finally:
                 busy(False)
             pushes, own = watch.take(), server.largest(migrated_db.name)

@@ -23,9 +23,9 @@ model access made again (`agent_hub.models.outbox`) - does not do it in the push
 of the audit chain already (its events, an earlier item), and every other writer of a session takes the task row first.
 It keeps an open row of `hub.access_pending` instead, which the notification worker decides right after the answer
 (`agent_hub.models.pending`). `item.later`, which the route runs after the commit
-(`agent_hub.outbox.process.Outcome.follow`), carries the log counts of `agent_hub.outbox.handlers_audit` and the
-`session` frames of a push's `usage` items, read once per push for all its sessions
-(`agent_hub.usage.outbox.frame_later`).
+(`agent_hub.outbox.process.Outcome.follow`), carries the log counts of `agent_hub.outbox.handlers_audit`. The
+`session` frames of a push's `usage` items are read once per push for all its sessions, after the commit and on the
+notification worker (`agent_hub.usage.outbox.frame_later`): the push only queues them.
 """
 
 from __future__ import annotations
@@ -135,8 +135,8 @@ class ItemContext:
     later: list[Callable[[Any], None]] = field(default_factory=list)
     """Work the item leaves for after the commit of its push, on a connection of its own: each call gets the hub
     context of the route (its pool and configuration). For a write that must lock task rows after the push took the
-    lock of the audit chain (module docstring) - it cannot be made inside the push - and for reads that must not run
-    under the push's locks (the `session` frames of `usage` items, `agent_hub.usage.outbox.frame_later`)."""
+    lock of the audit chain (module docstring): it cannot be made inside the push. The answer waits for it, so reads
+    nobody waits for go to the notification worker instead (`agent_hub.usage.outbox.frame_later`)."""
     measuring: list[UUID] | None = None
     """The central executors that take the measurement (`agent_hub.central.store.measuring`), read once per item by
     the first handler of its chain that needs them (`agent_hub.usage.binding.measuring`); None until then. The usage

@@ -1,20 +1,25 @@
 """ADR-1191: the statements of a push of `usage` items. The handlers of one item - the usage area's base handler and
 the extensions of billing, models and subscriptions - read the session row once (`agent_hub.outbox.base.session_facts`),
 the pushing device's row is read once per push (`PushContext.device_row`), and the `session` frames are built once per
-push after its commit, for every session of it at once (`agent_hub.usage.outbox.frame_later`)."""
+push after its answer, for every session of it at once, on the notification worker
+(`agent_hub.usage.outbox.frame_later`)."""
 
 from __future__ import annotations
 
 import collections
+import threading
 from typing import Any
 
 import pytest
 
 from agent_hub.device import row as device_row
 from agent_hub.http import timing
+from agent_hub.notifications import signals as worker
 from agent_hub.outbox import base
 from agent_hub.sessions import rows
 from agent_hub.stream.publish import MemoryPublisher
+from agent_hub.usage import frames as usage_frames
+from tests.platform.hub.conftest import real_decisions
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.outbox.support import Outbox
 from tests.platform.hub.tasks.support import frames
@@ -112,3 +117,58 @@ def test_a_refused_usage_item_keeps_the_frames_of_the_others(outbox: Outbox, pub
     answer = outbox.ok(outbox.usage(3, new_id()))
     assert [result["status"] for result in answer["results"]] == ["rejected"]
     assert frames(published, "session") == []
+
+
+def test_the_answer_never_waits_for_the_frames_of_its_usage_items(
+    outbox: Outbox, statements: Statements, published: MemoryPublisher, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """On the real notification worker: the push is answered while the frame is held back, the API shows the committed
+    counters by then, no statement of the frame runs in the request, and the frame follows with the final counters."""
+    task, session = outbox.session()
+    entered, release = threading.Event(), threading.Event()
+    publish = usage_frames.publish
+
+    def held_back(pool: Any, wanted: Any) -> None:
+        entered.set()
+        assert release.wait(30)
+        publish(pool, wanted)
+
+    monkeypatch.setattr(usage_frames, "publish", held_back)
+    published.clear()
+    with real_decisions(outbox.hub.app.state.hub):
+        try:
+            answered = counted(outbox, statements, outbox.usage(1, session), outbox.usage(2, session))
+            assert answered == {"ok": 2}  # the answer is here, and the frame is not
+            assert entered.wait(30)
+            assert frames(published, "session") == []
+            assert outbox.position() == 2
+            read = outbox.scene.reader.browser.get(f"/v1/tasks/{task}").json()
+            assert read["usage"]["value_micro_usd"] == 3000
+        finally:
+            release.set()
+        worker.wait()
+        [frame] = frames(published, "session")
+    assert (frame["usage"]["requests"], frame["task_usage"]["value_micro_usd"]) == (2, 3000)
+    assert statements.count(rows.USAGE_OF) == 0
+
+
+def test_a_failing_frame_leaves_the_push_and_the_next_frame_alone(
+    outbox: Outbox, published: MemoryPublisher, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A frame that cannot be built is logged by the worker; the next item's frame carries the totals of both."""
+    _task, session = outbox.session()
+
+    def failing(_connection: Any, _sessions: Any) -> Any:
+        raise RuntimeError("no frame")
+
+    with real_decisions(outbox.hub.app.state.hub):
+        with monkeypatch.context() as patch:
+            patch.setattr(rows, "usage_jsons", failing)
+            published.clear()
+            assert outbox.statuses(outbox.usage(1, session)) == [(1, "ok", None)]
+            worker.wait()
+            assert frames(published, "session") == []
+        assert outbox.statuses(outbox.usage(2, session)) == [(2, "ok", None)]
+        worker.wait()
+        [frame] = frames(published, "session")
+    assert frame["usage"]["requests"] == 2
