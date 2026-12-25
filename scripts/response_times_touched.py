@@ -32,7 +32,6 @@ import importlib.util
 import sys
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
-from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from types import ModuleType
