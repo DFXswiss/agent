@@ -117,13 +117,13 @@ NEXT: dict[str, str] = {
         "The hub does not name this session as the running hosted orchestrator of this task (another session or "
         "task, none, or an orchestrator that is ended, stopping or closed): nothing was sent to the hub. A "
         "text sent while the orchestrator is starting or waiting is kept (`orchestrator_starting`), not refused: by "
-        "the device that serves its session for about five minutes, then the chat is told it was not delivered; while "
-        "no device serves the session, nothing reads the bot and Telegram keeps the text (up to 24 hours)."
+        "the device that serves its session for up to 23 hours, handed over by itself once the orchestrator runs; "
+        "while no device serves the session, nothing reads the bot and Telegram keeps the text (up to 24 hours)."
     ),
     "orchestrator_starting": (
         "The hub names this session as the hosted orchestrator of this task, but its main session is still starting "
         "(or continued after a device failure): nothing was sent; the device that serves the session hands the "
-        "message over again every few seconds for about five minutes, then the chat is told it was not delivered."
+        "message over by itself once it runs and keeps it for up to 23 hours, so it need not be sent again."
     ),
     "prompt_taken": (
         "The hub holds another prompt with this Telegram message's ID: the message was handed over before (by this "
@@ -383,6 +383,11 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "database lists it today, such as `--tz Europe/Zurich` or `--tz Asia/Kolkata` - not an old name "
         "(`Asia/Calcutta`), an abbreviation (`CET`) or `localtime`."
     ),
+    ("hub_refused", "course_changing"): (
+        "The subscriptions of the course changed between its pages several times in a row (a subscription was added, "
+        "removed or changed its use), so the hub started the course again each time; nothing is printed as complete. "
+        "Run `agent-platform subscriptions history` again shortly."
+    ),
     ("hub_refused", "tz_invalid"): (
         "The hub does not list the time zone of this search, although this machine does: it is an old name of a zone "
         "(`Asia/Calcutta`, `Europe/Kiev`) or a zone newer than the hub's zone database. Nothing was changed. Run the "
@@ -568,6 +573,12 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "the organization's credential key without sealing that login again, so nobody could open it any more; nothing "
         "was stored. An admin who stays rotates the key first with `agent-platform subscriptions org-rotate --org "
         "<org_id>`, which seals the KAS login again under that admin's name; then run the command again."
+    ),
+    ("hub_refused", "rotation_too_large"): (
+        "The records of the organization hold more than 4 MiB together, the most one rotation of its credential key "
+        "takes; nothing was changed, and the key is still the one of before. Remove subscriptions or company GitHub "
+        "accounts the organization no longer needs, or shorten long notes of its subscriptions, then run "
+        "`agent-platform subscriptions org-rotate --org <org_id>` again."
     ),
     ("hub_refused", "kas_unverifiable"): (
         "Your own KAS login does not open on this computer (another agent of yours wrote it, or your credential key "

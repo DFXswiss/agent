@@ -142,11 +142,16 @@ def test_a_row_without_a_route_is_named_and_does_not_decide(root: Path, capsys: 
     )
 
 
+def test_blank_lines_between_the_rows_change_no_verdict(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert judged(root, *ROWS) == 0
+    dense, text = out(root), capsys.readouterr().out
+    assert judged(root, "\n\n".join(ROWS)) == 0
+    assert (out(root), capsys.readouterr().out) == (dense, text)
+
+
 def test_what_cannot_be_read_is_not_judged(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert judged(root, *ROWS, header="endpoint,ms,at") == 2
     assert out(root)["verdict"] == "error"
-    assert judged(root, ROWS[0], "", *ROWS[1:]) == 2
-    assert "line 3 of the response-time file is empty" in capsys.readouterr().out
     assert judged(root, *ROWS, f'"{A}') == 2
     (root / check.times.ROUTES / "GET_c.md").write_text("no table\n", encoding="utf-8")
     assert judged(root, *ROWS) == 2

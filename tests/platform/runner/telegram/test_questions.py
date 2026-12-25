@@ -39,6 +39,7 @@ from .support import (
     guest,
     message,
     ok,
+    page,
     refusal,
     run,
 )
@@ -339,6 +340,31 @@ def test_a_vote_in_any_chat_answers_the_question_in_every_chat(store_dsn: str, m
         ]
         assert rig.bot.sent == [(CHAT, texts.QUESTION_CLOSED)]
         assert sorted(rig.bot.stopped) == [(CHAT, POLL_MESSAGES), (SECOND_CHAT, POLL_MESSAGES + 1)]
+
+    run(store_dsn, monkeypatch, body)
+
+
+@pytest.mark.parametrize(
+    ("question", "answer", "option"), [(QUESTION, vote(2, 1), "SQLite"), (BUTTONS, press(2, "a:2"), "Later")]
+)
+def test_an_answer_behind_a_kept_message_is_kept_and_handed_over_after_it(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, question: Question, answer: Any, option: str
+) -> None:
+    async def body(rig: Rig) -> None:
+        await asked(rig, question)
+        delivery = guest(rig, monkeypatch)
+        await rig.state(MAIN, "stopped")
+        before = list(rig.bot.sent)
+        rig.bot.updates = [message(1, "first"), answer]
+        for _ in range(2):
+            assert await poll(rig) == bridge.IDLE_S
+        assert rig.bot.sent == [*before, (CHAT, page(texts.NOT_RUNNING)), (CHAT, texts.KEPT)]
+        assert delivery.env.handed == []
+        await rig.state(MAIN, "idle")
+        await poll(rig)
+        chosen = f"[Answer to the orchestrator's question: {question.question}]\n\n{option}"
+        assert delivery.env.handed == [(MAIN, "first"), (MAIN, chosen)]
+        assert await states(rig) == dict.fromkeys((1, 2), store.ACCEPTED)
 
     run(store_dsn, monkeypatch, body)
 

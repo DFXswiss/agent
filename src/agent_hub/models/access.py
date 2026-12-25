@@ -836,13 +836,14 @@ def _read_at(reading: dict[str, Any] | None) -> tuple[Sequence[dict[str, Any]] |
 
 NEEDS_LOGIN = (
     "SELECT n.credential_id::text FROM hub.subscription_need n JOIN hub.credential c ON c.id = n.credential_id"
-    " WHERE n.credential_id = ANY(%s) AND n.cause IN ('token_expired', 'token_refused')"
-    " AND n.fetched_at >= c.updated_at"
+    " WHERE n.credential_id = ANY(%s) AND (n.cause IN ('token_expired', 'token_refused')"
+    " OR (n.cause = 'renewal_failed' AND c.kind = 'openai_subscription')) AND n.fetched_at >= c.updated_at"
 )
 """The records whose measuring device reported that their token expired or was refused (`quota.need`, 05-runner.md
 section 10.6a): the hub's only knowledge of a record's token - its `expires_at` is sealed in the record. Only a
 report made since the record's newest version was stored counts: a new login or a renewal stores a new version, and a
-report from before it is about the token it replaced."""
+report from before it is about the token it replaced. A subscription of the second agent program (ADR-1882) counts
+with a refused renewal as well: its record holds no token any more, and no reading of its quota tells it."""
 
 
 def needing_login(connection: Connection, records: Sequence[UUID]) -> set[str]:

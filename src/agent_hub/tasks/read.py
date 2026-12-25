@@ -589,18 +589,19 @@ def urgency_hold(connection: Connection, task: UUID, now: datetime) -> dict[str,
 
 
 def get_task(connection: Connection, task: UUID) -> dict[str, Any]:
-    """A task with its sessions and transitions (module docstring); the caller checked `task:read`."""
-    sessions = [
-        {
-            "session": session,
-            "usage": rows.usage_json(connection, session["session_id"]),
-            "transitions": rows.session_transitions(connection, session["session_id"], TASK_TRANSITIONS),
-        }
-        for session in rows.task_sessions(connection, task, SESSIONS_MAX)
-    ]
+    """A task with its sessions and transitions (module docstring); the caller checked `task:read`. The usage and the
+    transitions of all its sessions are one statement each, so their number does not grow with the sessions (ADR-1191:
+    a task with 100 sessions took 200 statements for them)."""
+    sessions = rows.task_sessions(connection, task, SESSIONS_MAX)
+    ids = [UUID(session["session_id"]) for session in sessions]
+    usage = rows.usage_jsons(connection, ids) if ids else {}
+    transitions = rows.session_transitions_of(connection, ids, TASK_TRANSITIONS) if ids else {}
     return {
         "task": rows.task_json(connection, task),
-        "sessions": sessions,
+        "sessions": [
+            {"session": session, "usage": usage.get(session_id), "transitions": transitions[session_id]}
+            for session_id, session in zip(ids, sessions, strict=True)
+        ],
         "transitions": rows.task_transitions(connection, task, TASK_TRANSITIONS),
         "attention": attention_row_json(connection, task),
         "model_switch": model_switch(connection, task),

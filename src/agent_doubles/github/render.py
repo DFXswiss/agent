@@ -542,15 +542,66 @@ def pull_changes(repo: Repo, pull: Pull) -> tuple[str, str, list[FileChange], in
     return head, base, changes, commits
 
 
+PASSED = frozenset({"success", "neutral", "skipped"})
+"""The conclusions of a completed check run GitHub takes as passed."""
+
+
+def _checks(repo: Repo, sha: str) -> dict[str, bool]:
+    """Whether each check of `sha` passed, by the name GitHub knows it by: the newest check run of every name and the
+    newest status of every context, both when a name has both."""
+    runs = {
+        run.name: run.status == "completed" and run.conclusion in PASSED
+        for run in repo.check_runs
+        if run.head_sha == sha
+    }
+    statuses = {item.context: item.state == "success" for item in repo.statuses if item.sha == sha}
+    return {name: runs.get(name, True) and statuses.get(name, True) for name in {*runs, *statuses}}
+
+
+def _reviews_missing(repo: Repo, item: Pull, parameters: dict[str, Any], sha: str) -> bool:
+    """A ``pull_request`` rule holds the merge: a person's newest review asks for changes, or fewer approve than it
+    asks for (with ``dismiss_stale_reviews_on_push`` only those of the head)."""
+    newest = {
+        review.user: review
+        for review in repo.reviews
+        if review.number == item.number and review.state in ("APPROVED", "CHANGES_REQUESTED")
+    }
+    stale = parameters.get("dismiss_stale_reviews_on_push") is True
+    given = [r for r in newest.values() if r.state == "APPROVED" and (not stale or r.commit_id == sha)]
+    wanted = parameters.get("required_approving_review_count", 0)
+    return len(given) < wanted or any(r.state == "CHANGES_REQUESTED" for r in newest.values())
+
+
+def _merge_word(repo: Repo, item: Pull, base: str, head: str) -> str:
+    """``mergeable_state`` of an open pull request without a conflict that is no draft: ``blocked`` while a rule of the
+    base (`Repo.branch_rules`) misses a required check or a review, ``behind`` while a strict one wants the base's tip
+    in the head, ``unstable`` while a check nothing requires failed or still runs, else ``clean``."""
+    checks, behind = _checks(repo, head), False
+    for rule in repo.branch_rules.get(item.base, []):
+        parameters = rule.get("parameters") or {}
+        if rule.get("type") == "pull_request" and _reviews_missing(repo, item, parameters, head):
+            return "blocked"
+        if rule.get("type") == "required_status_checks":
+            if not all(checks.get(check["context"], False) for check in parameters.get("required_status_checks", [])):
+                return "blocked"
+            strict = parameters.get("strict_required_status_checks_policy") is True
+            behind = behind or (strict and base not in repo.ancestors(head))
+    return "behind" if behind else "clean" if all(checks.values()) else "unstable"
+
+
 def mergeability(repo: Repo, item: Pull, known: bool, base_sha: str | None = None) -> tuple[bool | None, str]:
     """``mergeable`` and ``mergeable_state`` of a pull request: unknown (``null``, ``"unknown"``) while not computed
     and for a closed one; else whether the base merges into the head cleanly, with the state ``draft`` for a draft
-    (whatever ``mergeable`` is), ``dirty`` for a conflict and ``clean`` otherwise (`agent_doubles.github.repos`).
+    (whatever ``mergeable`` is), ``dirty`` for a conflict and otherwise what the checks, the reviews and the rules of
+    the base leave (`_merge_word`; `agent_doubles.github.repos`): ``mergeable`` stays true for ``blocked``.
     `base_sha`: the base commit it was computed for, when that is not the base branch's tip (``mergeable_stale``)."""
     if item.state == "closed" or not known:
         return None, "unknown"
-    clean = repo.merges_cleanly(base_sha or repo.branch(item.base) or "", repo.head_of(item) or "")
-    return clean, "draft" if item.draft else "clean" if clean else "dirty"
+    base, head = base_sha or repo.branch(item.base) or "", repo.head_of(item) or ""
+    clean = repo.merges_cleanly(base, head)
+    if item.draft:
+        return clean, "draft"
+    return clean, _merge_word(repo, item, base, head) if clean else "dirty"
 
 
 def pull(

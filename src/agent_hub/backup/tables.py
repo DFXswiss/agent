@@ -495,9 +495,14 @@ RULES: tuple[TableRule, ...] = (
     TableRule("release_request", "wg_id = ANY(%(wgs)s)"),
     TableRule("release_approval", "wg_id = ANY(%(wgs)s)", append_only=True),
     TableRule("release_fact", "org_id = %(org)s"),
+    # what the release brings and the exceptions for its red checks (append-only; ADR-1821, 20261224111936_release_page)
+    TableRule("release_overview", "org_id = %(org)s"),
+    TableRule("release_exception", "wg_id = ANY(%(wgs)s)", append_only=True),
     # the GitHub approval each release approval ordered (20261224102037_release_review)
     TableRule("release_review", "wg_id = ANY(%(wgs)s)"),
     TableRule("release_approval_again", "wg_id = ANY(%(wgs)s)", append_only=True),
+    # the canary task of a release request (ADR-1821 section 13, 20261224114757_release_canary)
+    TableRule("release_canary", "wg_id = ANY(%(wgs)s)"),
     # the merge constraints the hub keeps of each workgroup (ADR-1316 D-7)
     TableRule("wg_merge_constraints", "wg_id = ANY(%(wgs)s)"),
     TableRule("log_query", WG_ROWS),
@@ -794,6 +799,10 @@ EXCLUDED: Mapping[str, str] = {
     "github_delivery": (
         "the platform-wide feed of GitHub's deliveries (ADR-798 A1.3), no org's data: devices read it from its current"
         " end, and a missed delivery is covered by the slow fallback poll"
+    ),
+    "org_rotation_record": (
+        "runtime state: the uploaded records of a rotation that did not switch the key yet (migration"
+        " 20261225014115_org_rotation_record); the client of an admin uploads them again"
     ),
     "subscription_address_head": (
         "the current row of subscription_address per record and organization (migration"

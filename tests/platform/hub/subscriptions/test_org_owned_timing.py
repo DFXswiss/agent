@@ -473,14 +473,15 @@ def test_the_start_of_a_further_subscription_reads_only_the_outstanding_ones(
             AtHub(desk, monkeypatch).once(lambda: status(admin.browser.post(url, json=body), 200))
         )
     }
+    bound = (UUID(studio.org), KIND)
     with studio.hub.pool.connection() as connection:
         started = time.perf_counter()
-        [(pending,)] = connection.execute(orgowned._PENDING_FURTHER, (UUID(studio.org),)).fetchall()
+        [(pending,)] = connection.execute(orgowned._PENDING_FURTHER, bound).fetchall()
         figures["statement orgowned._PENDING_FURTHER"] = time.perf_counter() - started
-        plan = connection.execute("EXPLAIN (FORMAT JSON) " + orgowned._PENDING_FURTHER, (UUID(studio.org),)).fetchone()
+        plan = connection.execute("EXPLAIN (FORMAT JSON) " + orgowned._PENDING_FURTHER, bound).fetchone()
     assert pending == 1
     assert plan is not None
-    assert "subscription_transfer_item_further_pending" in str(plan[0])
+    assert "subscription_transfer_item_further_kind_pending" in str(plan[0])
     report(figures)
     assert all(seconds < BOUND for seconds in figures.values()), figures
 

@@ -39,6 +39,10 @@ jobs:
   volume:
     name: hub volume
     runs-on: ubuntu-latest
+    concurrency:
+      # the branch it measures, which may be another one than the branch it was started on
+      group: heavy-runner-${{ inputs.ref || github.ref_name }}
+      queue: max
     # the longest a job of GitHub's hosted runner may run; every test of tests/platform/hub/volume holds its own limit
     # (pytest-timeout) inside it
     timeout-minutes: 360

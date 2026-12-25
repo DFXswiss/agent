@@ -71,7 +71,10 @@ milestones keep the 7 days.
 bisection, `measured`; `course_charts` computes both variants from one lookup per step and a row's figure again only
 where its sample or one of its `thresholds` changes), null for a step in which no subscription of the line was measured
 in the step or at most `STALE_MS` before its end and for a step that starts after now. The route reads in its
-transaction (`read`) and computes afterwards (`compute`).
+transaction (`read`) and computes afterwards (`compute`). Where the step tables hold the span the course comes in pages
+of subscriptions (`agent_hub.subscriptions.stepcourse`, `agent_hub.subscriptions.coursepages`, ADR-2469): each answer's
+course is that of the subscriptions of its page and the ones before, `history_page` names the cursor of the next page
+(`cursor`) and how many subscriptions are counted of how many, and the last page's course is that of all of them.
 
 **Requests** (`owner_requests`, once for both variants and in every answer, also one with `variant`): the keys of the
 subscriptions that ask the caller to act (`owner_keys`) and their number, the figure "Action needed" of the page and
@@ -114,7 +117,7 @@ from agent_hub.log.platform import PlatformState
 from agent_hub.models import limits
 from agent_hub.models.quotas import further_state, is_fable, operator_subscriptions, unopened
 from agent_hub.orgs.logs import member_orgs
-from agent_hub.subscriptions import history, orgowned
+from agent_hub.subscriptions import coursepages, history, orgowned, stepcourse
 from agent_hub.subscriptions import verdict as verdict_rule
 from agent_hub.subscriptions.shared import Shared, admin_orgs_of, released_in, usable_by
 from agent_hub.subscriptions.store import (
@@ -188,6 +191,8 @@ class Query:
     variants: tuple[bool, ...] = (False, True)
     """The variants of the switch "Fable" the answer computes (`variant`): both by default, else the one asked for;
     the other one is null in the answer."""
+    cursor: tuple[str, int] | None = None
+    """The page of the course asked for (`cursor`, only with a span; `coursepages.cursor_of`), None: the first."""
 
 
 AHEAD_RE = re.compile(r"^[1-9][0-9]{0,7}$")
@@ -222,7 +227,10 @@ def checked(params: Mapping[str, str | None], now: datetime) -> Query:
         names[record] = key
     since, until, step = params.get("since"), params.get("until"), params.get("step")
     span = None if since is None and until is None and step is None else history.checked(since, until, step, now)
-    return Query(names, span, _ahead(params.get("ahead"), span), _variants(params.get("variant")))
+    cursor = coursepages.cursor_of(params.get("cursor"))
+    if cursor is not None and span is None:
+        raise HubError("request_invalid", detail={"pointers": ["/cursor"]})
+    return Query(names, span, _ahead(params.get("ahead"), span), _variants(params.get("variant")), cursor)
 
 
 VARIANTS = {"general": (False,), "fable": (True,)}
@@ -1584,6 +1592,11 @@ class Inputs:
     rows: list[Row]
     own: list[tuple[Any, ...]] | None = None
     files: list[list[tuple[Any, ...]]] | None = None
+    steps: stepcourse.Read | None = None
+    """The course read from the step tables (`agent_hub.subscriptions.stepcourse`) where they hold the span, of the
+    subscriptions of one page (`page`); then `own` and `files` stay None."""
+    page: coursepages.Page | None = None
+    """The page of the course `steps` holds (`agent_hub.subscriptions.coursepages`, ADR-2469)."""
 
 
 def read(
@@ -1610,6 +1623,22 @@ def read(
     if query.span is None:
         return Inputs(rows)
     span = query.span
+    if stepcourse.readable(connection, span, now):
+        # the steps hold the span: their rows and a probe per subscription of one page of the course instead of every
+        # sample (ADR-1191, ADR-2469)
+        countable = [row for row in rows if not unverifiable(row)]
+        page = coursepages.select(
+            user,
+            query.cursor,
+            span=span,
+            variants=query.variants,
+            names=query.names,
+            countable=countable,
+            lines=lines_of(rows, ms_of(now)),
+            now=now,
+        )
+        found = stepcourse.read(connection, user, page.rows, orgs, span=span, now=page.run.now)
+        return Inputs(rows, steps=found, page=page)
     files = [history.operator_rows(connection, org, span) for org in orgs]
     records = history.own_rows(connection, user, span, families=programs)
     if usable:
@@ -1762,17 +1791,26 @@ def _compute(inputs: Inputs, query: Query, now: datetime) -> dict[str, Any]:
     rows, at = inputs.rows, ms_of(now)
     charts: dict[bool, dict[str, Any] | None] = {False: None, True: None}
     course = None if query.span is None else course_of(inputs, query.span)
-    if course is not None and query.span is not None:
+    paged: dict[str, Any] | None = None
+    if inputs.steps is not None and inputs.page is not None:
+        # the page's figures added to the pages before it (`coursepages`, ADR-2469)
+        charts = {**charts, **coursepages.charts(inputs.page, inputs.steps)}
+        paged = coursepages.answer(inputs.page)
+    elif course is not None and query.span is not None:
         countable = [row for row in rows if not unverifiable(row)]
         charts = {
             **charts,
             **course_charts(course, countable, lines_of(rows, at), query.span, at, variants=query.variants),
         }
+        paged = coursepages.whole(countable)
     # the same for both variants: in every answer, also one that computes only one variant (SUB-VARIANT)
     asking = owner_keys(rows)
-    return {
+    found: dict[str, Any] = {
         "at": when(at),
         "owner_requests": {"count": len(asking), "subscriptions": asking},
         "general": variant(rows, False, at, charts[False], query.ahead) if False in query.variants else None,
         "fable": variant(rows, True, at, charts[True], query.ahead) if True in query.variants else None,
     }
+    if paged is not None:
+        found["history_page"] = paged
+    return found

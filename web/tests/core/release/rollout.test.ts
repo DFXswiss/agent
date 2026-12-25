@@ -347,6 +347,20 @@ describe('the read', () => {
     expect((await made.read(first))!.flow.kind).toBe('stale');
   });
 
+  it('says that a report is older than the last approval, which it does not count yet', async () => {
+    const made = await world();
+    const target = await made.store();
+    made.order();
+    const request = made.hub.approvals[0] as { approvals: object[]; count: number };
+    const at = (time: string) => ({ fingerprint: `SHA256:${'A'.repeat(43)}`, person_id: made.t.me.id, at: time });
+    Object.assign(request, { approvals: [at('2026-12-19T09:30:00.001Z')], count: 1 });
+    expect((await made.read())!.beforeApproval).toBe(false);
+    await made.report(target, statusText(`rejected ${ID} 1 of 2 keys`));
+    expect(await made.read()).toMatchObject({ beforeApproval: true, flow: { kind: 'waiting' } });
+    request.approvals = [at('2026-12-19T09:30:00.000Z')];
+    expect((await made.read())!.beforeApproval).toBe(false);
+  });
+
   it("follows the device's newest signed status, and never takes one another key signed", async () => {
     const made = await world();
     const target = await made.store();

@@ -201,6 +201,16 @@
       "reason": "The required check of every pull request (.github/pr-guard.json): a light check of seconds that the gate dispatches once a Review 1 comment names the head (a draft also needs the label ci) and that every push to develop, staging and main runs, whose result on the head's commit is the release pull request's (ADR-902, ADR-957); checks that the JSON configuration files parse and lets the lifecycle mark a pull request ready on light CI alone; not part of the author report."
     },
     {
+      "workflow": ".github/workflows/platform-pr-check.yml",
+      "job": "platform",
+      "reason": "A part of the required light check of platform-pr-check.yml on a runner of its own (ADR-1998, amendment of 2026-12-24): the JSON and Markdown checks and the fast consistency tests of the platform, started like the job check under ADR-902; the job check is green only when it is; not part of the author report."
+    },
+    {
+      "workflow": ".github/workflows/platform-pr-check.yml",
+      "job": "web",
+      "reason": "A part of the required light check of platform-pr-check.yml on a runner of its own (ADR-1998, amendment of 2026-12-24): the web and E2E static checks, the web consistency and UI tests and the release build checks of the web client on a dispatch or in the merge queue (ADR-902, ADR-2546); a push or a dispatch on staging ends it green within seconds, since the release gate judges every job of the run; the job check is green only when it is; not part of the author report."
+    },
+    {
       "workflow": ".github/workflows/agent-core-dev.yaml",
       "job": "build-and-push",
       "reason": "Publishes the development Docker image after a push to develop and notifies the image publish endpoint; runs on the merged branch with registry credentials, not a pull-request test."

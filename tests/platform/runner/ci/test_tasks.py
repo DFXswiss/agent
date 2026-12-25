@@ -149,6 +149,8 @@ def test_the_task_serves_the_area_until_the_daemon_stops(home: Path, monkeypatch
     )
     monkeypatch.setattr(tasks, "browsers_of", lambda _context, _workvms: None)
     monkeypatch.setattr(tasks, "pulls_for", lambda _context, _env: None)
+    monkeypatch.setattr(tasks, "placer_for", lambda _context, _env: None)
+    monkeypatch.setattr(tasks, "starts_for", lambda _context: None)
     from agent_runner.sessions import service  # noqa: PLC0415
 
     monkeypatch.setattr(service, "service_for", lambda _context: SimpleNamespace(env=Env()))

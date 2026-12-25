@@ -19,6 +19,11 @@
    (the items as named, ADR-904 stage S1c) is the
    **duplicate key**: a request of the same session with the same key while a run is queued, starting or running joins
    that run (same `run_id`, same result). A finished run is never joined.
+   **At most one heavy run at a time per pull request** (harness rules, "What a pull request tests and measures"): a
+   run that is no light check (`TestRuns._repositories`) is refused at once, before any VM, while another one of the
+   same task and repository is queued, starting or running on this device - `limit_exceeded`, not retried, with a
+   sentence that names the run it waits for (`second_heavy`). The device does not know the pull request of a run: the
+   task and the repository the command names stand for it, and a command that names none counts for every repository.
 3. **VM**: a fresh VM of scope `run` (`WorkVms.obtain`: warm pool, else the FIFO queue and a cold clone); a failed
    start fails the operation (retryable: nothing ran). `ready_ms` is measured from here. Its cores are the larger of
    the requested `cpus` and what the resource declaration of the command's script in the exported workspace needs
@@ -126,7 +131,17 @@ from agent_runner.subagents.guest_features import (
     without_lifetime,
 )
 from agent_runner.vaultuse import vm as vault_vm
-from agent_runner.workvm import jobmemory, jobs, lifetime, records, resources, resultfiles, sync
+from agent_runner.workvm import (
+    a38_command,
+    jobmemory,
+    jobs,
+    lifetime,
+    records,
+    resources,
+    resultfiles,
+    sync,
+    test_rule,
+)
 from agent_runner.workvm.jobs import WorkVmError
 from agent_runner.workvm.manager import (
     OLD_HELPER,
@@ -157,6 +172,11 @@ RESULT_OUTPUT = frozenset({"tail", "files", "files_from"})
 """The keys of a run's result that carry its output (the last lines it printed, the names and hashes of its result
 files): never stored in `runner.test_run`
 (`TestRuns._end`); `summary` holds counts only and `log` the size of the output and where it is kept."""
+LIGHT_KINDS = frozenset({"lint", "format"})
+"""The kinds of a light check, while its command names no test program."""
+MEASUREMENT = re.compile(r"\bmeasure[\w-]*\.(?:py|js|mjs|ts|sh)\b")
+"""The script of a single measurement of an endpoint or a page, light as a run of the kind `custom`. Every other
+`custom` run is heavy: `scripts/due_tests.py run` or `make platform` start a suite and name no test program."""
 NOWHERE = "nowhere"
 """`kept` of a log reference whose complete output nobody keeps (`log_reference`)."""
 
@@ -170,6 +190,14 @@ def log_reference(output_bytes: int, kept: str) -> dict[str, Any] | None:
     complete output is kept - `machine` (on the job's work VM or Mac while it lives) or `nowhere`. The hub stores no
     full log (ADR-080, addendum of 2026-12-12). None without output."""
     return None if output_bytes <= 0 else {"bytes": output_bytes, "kept": kept}
+
+
+def second_heavy(run_id: str) -> str:
+    """The sentence of a heavy run refused because the heavy run `run_id` of the same pull request still goes."""
+    return (
+        f"The heavy test run {run_id} of this task on the same repository still goes, and a pull request has at most"
+        " one heavy test run at a time. Nothing ran: request this run again when that one has ended."
+    )
 
 
 # -- summary ---------------------------------------------------------------------------------------------------------
@@ -331,6 +359,8 @@ class Active:
     org_id: str
     result: asyncio.Future[dict[str, Any]]
     cancel: str | None = None
+    repositories: frozenset[str] | None = None
+    """The repositories a heavy run names (empty: none, so any of them); None for a light check."""
 
 
 @dataclass
@@ -420,6 +450,9 @@ class TestRuns:
             )
             joined = next((found for found in self.active.values() if found.key == key and not found.cancel), None)
             if joined is None:
+                # no await from here to the registration: two runs of one task never both find none
+                repositories = self._repositories(params)
+                self._check_alone(session.task_id, repositories)
                 active = Active(
                     run_id=new_run_id(),
                     key=key,
@@ -427,6 +460,7 @@ class TestRuns:
                     task_id=session.task_id,
                     org_id=session.org_id,
                     result=asyncio.get_running_loop().create_future(),
+                    repositories=repositories,
                 )
                 self.active[active.run_id] = active
         if joined is not None:
@@ -443,6 +477,32 @@ class TestRuns:
             self.active.pop(active.run_id, None)
         active.result.set_result(result)
         return result
+
+    def _repositories(self, params: Mapping[str, Any]) -> frozenset[str] | None:
+        """The repositories a heavy run names in its command and `cwd` (empty: it names none); None for a light check
+        or a single measurement: a kind of `LIGHT_KINDS`, or `custom` with a `MEASUREMENT`, whose command names no
+        test program of the hub's rule (`test_rule`; a rule this device cannot read exempts nothing)."""
+        command, kind = str(params["command"]), str(params["kind"])
+        if kind in LIGHT_KINDS or (kind == "custom" and MEASUREMENT.search(command)):
+            try:
+                rule = self.workvms.deps.test_rule()
+            except test_rule.RuleMissing:
+                pass
+            else:
+                if rule is None or test_rule.program(command, rule) is None:
+                    return None
+        return a38_command.concerned(command, str(params.get("cwd", WORKSPACE)))
+
+    def _check_alone(self, task_id: str, repositories: frozenset[str] | None) -> None:
+        """Refuse a heavy run while another heavy run of its pull request goes (module docstring, step 2)."""
+        if repositories is None:
+            return
+        for found in self.active.values():
+            if found.task_id != task_id or found.repositories is None:
+                continue
+            if repositories & found.repositories or not repositories or not found.repositories:
+                self.store.log(f"runner.testrun second_heavy task_id={task_id} run_id={found.run_id}")
+                raise OperationFailed("limit_exceeded", message=second_heavy(found.run_id))
 
     def _asked(self, params: Mapping[str, Any]) -> tuple[resultfiles.Ask | None, resultfiles.Policy | None]:
         """The result files the run names with the hub's limits (ADR-2488), checked before any VM is used;

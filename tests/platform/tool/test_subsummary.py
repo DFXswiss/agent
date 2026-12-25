@@ -724,6 +724,75 @@ def test_a_course_is_refused_for_an_unknown_range_or_without_it(tool: Tool, hub:
     assert (code != 0, found["error"], found["reason"]) == (True, "hub_refused", "response_invalid")
 
 
+CURSOR = "Qm9vdGgtY3Vyc29yLXRlc3"
+
+
+def _page(values: list[float], following: str | None, counted: int, *, restarted: bool = False) -> Json:
+    """The fixture's answer as one page of its course (SUB-COURSE-PAGED): the first line of the course with `values`,
+    `history_page` with the cursor of the next page (`following`) and the subscriptions counted so far of 4."""
+    answer: Json = json.loads(json.dumps(ANSWER))
+    for name in ("general", "fable"):
+        line = answer[name]["history"]["lines"][0]
+        line["values"] = values[: len(line["values"])] + line["values"][len(values) :]
+    answer["history_page"] = {"next": following, "counted": counted, "total": 4, "restarted": restarted}
+    return answer
+
+
+def test_the_course_is_read_page_after_page_and_printed_once_complete(tool: Tool, hub: HubFake, account: User) -> None:
+    """`history` follows `history_page.next` as `cursor` with the same span and prints the course of the last page,
+    the one of every subscription; an earlier page's course is never printed."""
+    seed(hub, account)
+    first, last = _page([1.0], f"{CURSOR}.2", 2), _page([7.5], None, 4)
+    state_of(hub).summary = first
+    state_of(hub).summary_pages = {f"{CURSOR}.2": last}
+    code, found = tool.run("subscriptions", "history")
+    assert code == 0, found
+    queries = state_of(hub).summary_queries
+    assert "cursor" not in queries[-2]
+    assert queries[-1] == {**queries[-2], "cursor": f"{CURSOR}.2"}
+    assert found["lines"][0]["points"][0]["free_percent"] == 7.5
+    # an older hub sends the whole course in one answer, without `history_page`
+    state_of(hub).summary = {key: value for key, value in last.items() if key != "history_page"}
+    state_of(hub).summary_pages = {}
+    code, found = tool.run("subscriptions", "history")
+    assert code == 0, found
+    assert "cursor" not in state_of(hub).summary_queries[-1]
+    assert found["lines"][0]["points"][0]["free_percent"] == 7.5
+
+
+def test_a_course_that_keeps_starting_again_is_refused(tool: Tool, hub: HubFake, account: User) -> None:
+    """Every page starts the course again (the subscriptions change between the pages): after `RESTARTS` the tool
+    reports `course_changing` instead of a course; one restart less still ends with the complete course."""
+    seed(hub, account)
+    pages = {f"{CURSOR}.{n}": _page([1.0], f"{CURSOR}.{n + 1}", 2, restarted=True) for n in range(10)}
+    state_of(hub).summary = _page([1.0], f"{CURSOR}.0", 2)
+    state_of(hub).summary_pages = pages
+    code, found = tool.run("subscriptions", "history")
+    assert (code != 0, found["error"], found["reason"]) == (True, "hub_refused", "course_changing")
+    cursors = [query.get("cursor") for query in state_of(hub).summary_queries]
+    assert cursors[-(subsummary.RESTARTS + 2) :] == [None, *(f"{CURSOR}.{n}" for n in range(subsummary.RESTARTS + 1))]
+    pages[f"{CURSOR}.{subsummary.RESTARTS - 1}"] = _page([3.0], None, 4, restarted=True)
+    code, found = tool.run("subscriptions", "history")
+    assert code == 0, found
+    assert found["lines"][0]["points"][0]["free_percent"] == 3.0
+
+
+@pytest.mark.parametrize(
+    "page",
+    [
+        "x",
+        {"next": None, "counted": 4, "total": 4},
+        {"next": None, "counted": 4, "total": 4, "restarted": "no"},
+        {"next": 5, "counted": 4, "total": 4, "restarted": False},
+    ],
+)
+def test_a_malformed_page_of_the_course_is_refused(tool: Tool, hub: HubFake, account: User, page: Any) -> None:
+    seed(hub, account)
+    state_of(hub).summary = {**ANSWER, "history_page": page}
+    code, found = tool.run("subscriptions", "history")
+    assert (code != 0, found["error"], found["reason"]) == (True, "hub_refused", "response_invalid")
+
+
 def test_a_share_as_the_page_writes_it() -> None:
     cases: list[tuple[float, str]] = [(33.25, "33.3%"), (33.24, "33.2%"), (100.0, "100%"), (0.04, "0%"), (12.0, "12%")]
     assert [subsummary.percent(value) for value, _text in cases] == [text for _value, text in cases]

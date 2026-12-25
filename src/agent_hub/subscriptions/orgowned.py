@@ -25,14 +25,16 @@ another user's record.
 - `rotate_org(...)`: a new epoch of the organization's credential key with its wraps for every reader (devices,
   admins, their agents) and every record of the organization sealed again under it, all or nothing - its KAS login
   (`agent_hub.credentials.orgkas`) included; the client of an admin runs it after an admin was removed or demoted
-  (section 2).
+  (section 2). With more than `MAX_ROTATED` records the client uploads them in parts first (`put_rotation_records`) and
+  then switches the key and all of them at once (`finish_rotation`), so no request checks hundreds of signatures
+  (ADR-1191, ADR-1882 "Built: a limit per program"); `prune_uploads` removes what is left of an upload.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, cast
 from uuid import UUID
 
@@ -41,10 +43,9 @@ import psycopg
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
 from agent_hub.credentials import notices, orgkas, records
-from agent_hub.crypto.encoding import b64u_decode, canonical, format_time
+from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.orgs import rights
-from agent_hub.subscriptions import verdict
 from agent_hub.wraps.rules import cred_epoch, org_cred_readers, store_wraps
 
 Connection = psycopg.Connection[Any]
@@ -52,7 +53,7 @@ KIND = records.SUBSCRIPTION
 TO_ORG, TO_USER = "to_org", "to_user"
 DIRECTIONS = (TO_ORG, TO_USER)
 MAX_ITEMS = records.MAX_SUBSCRIPTIONS
-"""At most this many records per job: every further subscription an owner holds."""
+"""At most this many records per job: every further subscription of one program an owner holds."""
 MAX_JOBS = 20
 """The jobs `transfers_of` lists, newest first."""
 MIRRORS = (
@@ -245,14 +246,15 @@ def _item_owners(connection: Connection, org: UUID, user: UUID, direction: str, 
 
 _PENDING_FURTHER = (
     "SELECT count(*) FROM hub.subscription_transfer_item WHERE to_owner = %s AND state = 'pending' AND further"
+    " AND further_kind = %s"
 )
-"""The pending items of further subscriptions towards an owner (`start_transfer`'s bound), by the partial index
-`subscription_transfer_item_further_pending` (the migration `20261223172212_subscription_transfer_item_further`), no
-join: an item is marked `further` when it is inserted, and a deleted record ends its pending items (the trigger
-`credential_ends_transfer_items`), so every row read counts, and a start keeps their number within `MAX_ITEMS`. A
-pending item of a primary record of `PROGRAM_KINDS` is no further subscription and is not read; the store would mark one
-of an organization's further record of the kind (`20261224093007_org_program_subscriptions`), which no job moves
-(`movable`)."""
+"""The pending items of further subscriptions of one program towards an owner (`start_transfer`'s bound), by the partial
+index `subscription_transfer_item_further_kind_pending` (the migration `20261224204425_transfer_item_program`), no join:
+an item is marked `further` with its program (`further_kind`) when it is inserted, and a deleted record ends its pending
+items (the trigger `credential_ends_transfer_items`), so every row read counts, and a start keeps their number within
+`MAX_ITEMS`. A pending item of a primary record of `PROGRAM_KINDS` is no further subscription and is not read; the store
+would mark one of an organization's further record of the kind, which no job moves (`movable`), and it would count
+against the second program alone."""
 
 
 def _lock_owners(connection: Connection, user: UUID, org: UUID) -> None:
@@ -395,15 +397,16 @@ def start_transfer(
     # `subscription_transfer_item_one_pending`): a deletion of a record then ends at most one item and one job (the
     # trigger `credential_ends_transfer_items`), whatever jobs and targets named it
     _reserve_program(connection, org=org, user=user, logins=[item.record_id for item in owners], now=now)
-    # the new owner holds at most `MAX_SUBSCRIPTIONS` further subscriptions: its own and those of its pending items
-    # (ADR-1892); a primary record of `PROGRAM_KINDS` is no further subscription and counts in no such bound, neither
-    # as an item of this job nor as a pending item of another one
+    # the new owner holds at most `MAX_SUBSCRIPTIONS` further subscriptions of a program: its own and those of its
+    # pending items (ADR-1892), each program by itself (ADR-1882, the owner decision of 2026-12-24); a primary record of
+    # `PROGRAM_KINDS` is no further subscription and counts in no such bound, neither as an item of this job nor as a
+    # pending item of another one, and the further ones a job moves are the first program's (`movable`)
     target = owners[0].target
     further = sum(1 for item in owners if item.kind == KIND)
     if further:
-        pending = connection.execute(_PENDING_FURTHER, (target,)).fetchone()
-        if records.held_subscriptions(connection, target) + int(cast(tuple[int], pending)[0]) + further > MAX_ITEMS:
-            raise HubError("size_exceeded")
+        pending = int(cast(tuple[int], connection.execute(_PENDING_FURTHER, (target, KIND)).fetchone())[0])
+        if records.held_subscriptions(connection, target, KIND) + pending + further > MAX_ITEMS:
+            raise records.program_full(KIND)
     inserted = connection.execute(
         "INSERT INTO hub.subscription_transfer (id, org_id, started_by, direction, filter, items, created_at,"
         " updated_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (id) DO NOTHING",
@@ -576,24 +579,34 @@ def put_item(
         return records.Change(version=stored.version, devices=(), stored=False)
     if state != "pending" or stored is None or stored.owner.id != source:
         raise HubError("conflict", detail={"reason": "transfer_item_moved"})
-    if kind == KIND and records.held_subscriptions(connection, target) >= MAX_ITEMS:
-        raise HubError("size_exceeded")
+    if kind == KIND and records.held_subscriptions(connection, target, KIND) >= MAX_ITEMS:
+        raise records.program_full(KIND)
     if kind in PROGRAM_KINDS and connection.execute(_PRIMARY_HELD, (target, [kind])).fetchone() is not None:
         raise HubError("conflict", detail={"reason": "exists"})
     # a renewal of the login stored meanwhile (the provider rotates its refresh token) is a newer version: the client
     # opens it and seals it again, so the moved record holds the newest tokens and no copy of the login stays behind
     if expected_version != stored.version:
         raise HubError("version_conflict", detail={"expected": stored.version})
-    header = records.verify_record(
+    found = records.verified_record(
         record, owner=target, kind=kind, author=author, epoch=cred_epoch(connection, str(target))
     )
+    header = found.header
     if header["id"] != str(record_id) or header["version"] != expected_version + 1:
         raise HubError("request_invalid", detail={"pointers": ["/record/header"]})
-    content = (canonical(dict(header)).decode("ascii"), b64u_decode(record["ct"]), b64u_decode(record["sig"]))
     connection.execute(
         "UPDATE hub.credential SET owner_id = %s, owner_kind = %s, version = %s, epoch = %s, header_text = %s,"
         " ct = %s, sig = %s, updated_at = %s WHERE id = %s",
-        (target, target_kind, header["version"], header["epoch"], *content, now, record_id),
+        (
+            target,
+            target_kind,
+            header["version"],
+            header["epoch"],
+            found.header_text,
+            found.ct,
+            found.sig,
+            now,
+            record_id,
+        ),
     )
     _move_mirrors(connection, record_id, target)
     _mark_done(connection, transfer_id, record_id, now)
@@ -679,11 +692,124 @@ def fail_item(
 
 _RESEAL = (
     "UPDATE hub.credential c SET version = u.version, epoch = %s, header_text = u.header_text, ct = u.ct, sig = u.sig,"
-    " updated_at = %s FROM unnest(%s::uuid[], %s::integer[], %s::text[], %s::bytea[], %s::bytea[])"
+    " updated_at = %s FROM unnest(%b::uuid[], %b::integer[], %b::text[], %b::bytea[], %b::bytea[])"
     " AS u(id, version, header_text, ct, sig) WHERE c.id = u.id"
 )
 """Every record of a rotation sealed again under the new epoch (`rotate_org`): one statement over the primary key for
-all of them, not one statement per record (ADR-1191; M73 measures it with the 201 records of an organization)."""
+all of them, not one statement per record (ADR-1191; M73 measures it with every record of an organization). The arrays
+go in the binary form (`%b`): the text form writes every ciphertext out as hex digits, twice its size."""
+
+
+def _open_rotation(connection: Connection, *, org: UUID, user: UUID, epoch: int, session: bool) -> None:
+    """The gate every step of a rotation passes: the organization's lock, an active admin of it (`404 not_found`), no
+    session while the organization holds its KAS login (`403 forbidden` `human_only`), and `epoch` the next one of the
+    organization's credential key (`409 version_conflict` with `expected`)."""
+    rights.require(connection, user, rights.ORG_ADMIN, org_id=org)
+    records.lock_owner(connection, org, records.ORG)
+    # the admin right again under the organization's lock, which a demotion in its log holds as well
+    rights.require(connection, user, rights.ORG_ADMIN, org_id=org)
+    # the KAS login's presence under the same lock, which its first store and its move hold too (`orgkas`): a session
+    # is refused whenever the login exists when its rotation is decided, after the 404 rule
+    if session and orgkas.held(connection, org):
+        raise HubError("forbidden", detail={"reason": "human_only"})
+    current = cred_epoch(connection, str(org)) or 0
+    if epoch != current + 1:
+        raise HubError("version_conflict", detail={"expected": current + 1})
+
+
+def _check_wraps(
+    connection: Connection, org: UUID, epoch: int, wraps: Sequence[Mapping[str, Any]], root_key: bytes
+) -> None:
+    """The wraps of a rotation name the organization's key of `epoch` and reach every reader of it."""
+    for index, wrap in enumerate(wraps):
+        if (wrap.get("scope"), wrap.get("scope_id"), wrap.get("epoch")) != ("cred", str(org), epoch):
+            raise HubError("request_invalid", detail={"pointers": [f"/wraps/{index}"]})
+    readers = org_cred_readers(connection, org, root_key, admins=True)
+    if not readers <= {wrap.get("recipient_id") for wrap in wraps}:
+        raise HubError("request_invalid", detail={"pointers": ["/wraps"]})
+
+
+def _verified(
+    record_list: Sequence[Mapping[str, Any]], *, org: UUID, author: records.Author, epoch: int
+) -> dict[UUID, tuple[str, int, records.Verified]]:
+    """`(kind, version, parts to store)` of every record by its ID, each signature checked once (`verified_record`);
+    a record given twice is `409 version_conflict`."""
+    found: dict[UUID, tuple[str, int, records.Verified]] = {}
+    for record in record_list:
+        header = record.get("header")
+        kind = header.get("kind") if isinstance(header, dict) else None
+        if not isinstance(kind, str) or kind not in records.KINDS:
+            raise HubError("header_invalid")
+        parts = records.verified_record(record, owner=org, kind=kind, author=author, epoch=epoch)
+        record_id = UUID(cast(str, parts.header["id"]))
+        if record_id in found:
+            raise HubError("version_conflict")
+        found[record_id] = (kind, cast(int, parts.header["version"]), parts)
+    return found
+
+
+def _next_versions(connection: Connection, org: UUID) -> dict[UUID, tuple[str, int]]:
+    """`(kind, version)` every record of the organization has after a rotation, by its ID; the rows are locked."""
+    return {
+        row[0]: (str(row[1]), int(row[2]) + 1)
+        for row in connection.execute(
+            "SELECT id, kind, version FROM hub.credential WHERE owner_id = %s AND owner_kind = 'org' FOR UPDATE",
+            (org,),
+        )
+    }
+
+
+def _switched(
+    connection: Connection,
+    *,
+    org: UUID,
+    author: records.Author,
+    epoch: int,
+    wraps: Sequence[Mapping[str, Any]],
+    given: Mapping[UUID, tuple[str, int]],
+    now: datetime,
+    root_key: bytes,
+) -> frozenset[str]:
+    """The new epoch with its wraps, once `given` - the `(kind, version)` of every record sealed again - is exactly what
+    the organization's records are next (`409 version_conflict`); the caller writes the records in the same transaction
+    and ends it with `_rotated`. The recipients of the wraps."""
+    if dict(given) != _next_versions(connection, org):
+        raise HubError("version_conflict")
+    connection.execute(
+        "INSERT INTO hub.scope_epoch (scope, scope_id, epoch, created_at) VALUES ('cred', %s, %s, %s)",
+        (org, epoch, now),
+    )
+    return store_wraps(connection, list(wraps), wrapper=str(author.id), now=now, root_key=root_key).recipients
+
+
+def _rotated(
+    connection: Connection,
+    *,
+    org: UUID,
+    user: UUID,
+    author: records.Author,
+    epoch: int,
+    given: Mapping[UUID, tuple[str, int]],
+    recipients: frozenset[str],
+    now: datetime,
+    root_key: bytes,
+) -> records.Rotation:
+    """The audit row of a rotation and its notices: every record of the organization, its primary record of the second
+    program's subscription kind included, is noticed to every holder of its key (ADR-1882 amendment of 2026-12-23); its
+    KAS login to no device, since no device reads it (`agent_hub.credentials.orgkas`)."""
+    _audit(
+        connection,
+        "credential.rotate",
+        user,
+        now,
+        org,
+        target_id=str(org),
+        detail={"epoch": epoch, "records": len(given), "owner_kind": records.ORG},
+        agent=author.id if author.kind == "agent" else None,
+    )
+    noticed = sorted({kind for kind, _version in given.values()} - {records.KAS})
+    devices = notices.note_change(connection, org, noticed, now, root_key=root_key) if noticed else []
+    return records.Rotation(devices=tuple(devices), recipients=recipients)
 
 
 def rotate_org(
@@ -699,114 +825,203 @@ def rotate_org(
     root_key: bytes,
     session: bool = False,
 ) -> records.Rotation:
-    """A new epoch of the organization's credential key and every record of the organization sealed again under it
-    (module docstring): the wraps reach every reader of the hub's verified log (devices, active admins and their
-    agents), every record of the organization comes once with the next version, signed by the caller; anything missing,
-    extra or stale is `409 version_conflict`, a wrap of another scope or epoch `request_invalid`. The worker's checks of
-    the stored records (`verdict.prepare`) start once the rotation's own work is done (`verdict.held`). An admin's
+    """A new epoch of the organization's credential key and every record of the organization sealed again under it, in
+    one request (module docstring): the wraps reach every reader of the hub's verified log (devices, active admins and
+    their agents), every record of the organization comes once with the next version, signed by the caller; anything
+    missing, extra or stale is `409 version_conflict`, a wrap of another scope or epoch `request_invalid`. An admin's
     agent paired to a platform session (`session`) is `403 forbidden` `human_only` while the organization holds its KAS
-    login, which never reaches a session (`agent_hub.credentials.orgkas`); a rotation without it would be incomplete."""
-    with verdict.held():
-        return _rotate_org(
-            connection,
-            org=org,
-            user=user,
-            author=author,
-            epoch=epoch,
-            wraps=wraps,
-            record_list=record_list,
-            now=now,
-            root_key=root_key,
-            session=session,
-        )
+    login, which never reaches a session (`agent_hub.credentials.orgkas`); a rotation without it would be incomplete.
+    Each signature is checked once, here; the later verdicts of the records find that check kept (`verdict.keep`). At
+    most `MAX_ROTATED` records: beyond them the request is `size_exceeded` with the reason `rotation_in_parts`, and the
+    client uploads them in parts (`put_rotation_records`, `finish_rotation`)."""
+    _open_rotation(connection, org=org, user=user, epoch=epoch, session=session)
+    if len(record_list) > MAX_ROTATED:
+        raise HubError("size_exceeded", detail={"reason": "rotation_in_parts"})
+    _check_wraps(connection, org, epoch, wraps, root_key)
+    sealed = _verified(record_list, org=org, author=author, epoch=epoch)
+    given = {record_id: (kind, version) for record_id, (kind, version, _parts) in sealed.items()}
+    recipients = _switched(
+        connection, org=org, author=author, epoch=epoch, wraps=wraps, given=given, now=now, root_key=root_key
+    )
+    if sealed:
+        # every record in one statement over the primary key (ADR-1191), not one statement per record
+        connection.execute(_RESEAL, (epoch, now, *_columns(sealed)))
+    return _rotated(
+        connection, org=org, user=user, author=author, epoch=epoch, given=given, recipients=recipients, now=now,
+        root_key=root_key,
+    )  # fmt: skip
 
 
-def _rotate_org(
+def _columns(sealed: Mapping[UUID, tuple[str, int, records.Verified]]) -> tuple[list[Any], ...]:
+    """The records of `_verified` as the arrays of one statement: IDs, versions, headers, ciphertexts, signatures."""
+    parts = [found for _kind, _version, found in sealed.values()]
+    return (
+        list(sealed),
+        [version for _kind, version, _found in sealed.values()],
+        [found.header_text for found in parts],
+        [found.ct for found in parts],
+        [found.sig for found in parts],
+    )
+
+
+# --- the same rotation with its records uploaded in parts ----------------------------------------------------------
+
+MAX_ROTATED = records.MAX_SUBSCRIPTIONS + records.MAX_GITHUB_RECORDS + len(records.ORG_SINGLE_KINDS)
+"""The most records of one `rotate_org`: what an organization held before each program got a limit of its own."""
+MAX_FULL = MAX_ROTATED + records.MAX_SUBSCRIPTIONS
+"""Every record an organization can hold: the further ones of the second program have a limit of their own. The most
+records the body of `rotate_org` names, so a longer list is refused before its items are read (ADR-1191)."""
+MAX_PART = 100
+"""The most records of one part (`put_rotation_records`)."""
+MAX_UPLOAD_BYTES = 4 * 1024 * 1024
+"""The most ciphertext of all records of one rotation in parts: `finish_rotation` copies it in one statement and the
+next rotation's first part removes it in one, each within 100 ms (ADR-1191, ADR-1882 "Built: a limit per program" point
+5). More than one `rotate_org` ever took, whose body of 4 MiB holds about 3 MiB of ciphertext in base64url."""
+UPLOAD_KEPT = timedelta(hours=1)
+"""How long an uploaded record waits for its `finish_rotation` before `prune_uploads` removes it."""
+PRUNE_ROWS = 500
+"""The rows one statement of `prune_uploads` removes."""
+_UPLOADED = "org_id = %s AND user_id = %s AND rotation_id = %s"
+"""One upload: it belongs to the person, whoever signed it - the user or the user's own agent, which acts for its
+user. Whose signature its records carry is `author_key`."""
+_STORE_PART = (
+    "INSERT INTO hub.org_rotation_record (org_id, user_id, rotation_id, credential_id, kind, version, epoch,"
+    " header_text, ct, sig, author_key, created_at)"
+    " SELECT %s, %s, %s, u.id, u.kind, u.version, %s, u.header_text, u.ct, u.sig, %b, %s"
+    " FROM unnest(%b::uuid[], %b::integer[], %b::text[], %b::bytea[], %b::bytea[], %b::text[])"
+    " AS u(id, version, header_text, ct, sig, kind) ON CONFLICT DO NOTHING"
+)
+_SAME_PART = (
+    "SELECT count(*) FROM hub.org_rotation_record r"
+    " JOIN unnest(%b::uuid[], %b::text[], %b::bytea[], %b::bytea[]) AS u(id, header_text, ct, sig)"
+    f" ON r.credential_id = u.id WHERE r.{_UPLOADED.replace(' AND ', ' AND r.')}"
+    " AND r.header_text = u.header_text AND r.ct = u.ct AND r.sig = u.sig AND r.author_key = %b"
+)
+"""How many records of a part are stored with exactly these bytes, signed under this key: a repeat of its request."""
+_UPLOADED_BYTES = f"SELECT coalesce(sum(octet_length(ct)), 0) FROM hub.org_rotation_record WHERE {_UPLOADED}"
+"""The ciphertext of an upload (`MAX_UPLOAD_BYTES`); PostgreSQL reads each length from its row, not the ciphertext."""
+_RESEAL_UPLOADED = (
+    "UPDATE hub.credential c SET version = r.version, epoch = r.epoch, header_text = r.header_text, ct = r.ct,"
+    f" sig = r.sig, updated_at = %s FROM hub.org_rotation_record r WHERE r.{_UPLOADED.replace(' AND ', ' AND r.')}"
+    " AND r.epoch = %s AND r.author_key = %b AND c.id = r.credential_id"
+)
+"""`_RESEAL` from the uploaded records: no record passes through the request that switches the key."""
+
+
+def put_rotation_records(
     connection: Connection,
     *,
     org: UUID,
     user: UUID,
     author: records.Author,
+    rotation: UUID,
     epoch: int,
-    wraps: Sequence[Mapping[str, Any]],
     record_list: Sequence[Mapping[str, Any]],
     now: datetime,
-    root_key: bytes,
-    session: bool,
-) -> records.Rotation:
-    """`rotate_org` inside its `verdict.held` block."""
-    rights.require(connection, user, rights.ORG_ADMIN, org_id=org)
-    records.lock_owner(connection, org, records.ORG)
-    # the admin right again under the organization's lock, which a demotion in its log holds as well
-    rights.require(connection, user, rights.ORG_ADMIN, org_id=org)
-    # the KAS login's presence under the same lock, which its first store and its move hold too (`orgkas`): a session
-    # is refused whenever the login exists when its rotation is decided, after the 404 rule
-    if session and orgkas.held(connection, org):
-        raise HubError("forbidden", detail={"reason": "human_only"})
-    current = cred_epoch(connection, str(org)) or 0
-    if epoch != current + 1:
-        raise HubError("version_conflict", detail={"expected": current + 1})
-    for index, wrap in enumerate(wraps):
-        if (wrap.get("scope"), wrap.get("scope_id"), wrap.get("epoch")) != ("cred", str(org), epoch):
-            raise HubError("request_invalid", detail={"pointers": [f"/wraps/{index}"]})
-    readers = org_cred_readers(connection, org, root_key, admins=True)
-    if not readers <= {wrap.get("recipient_id") for wrap in wraps}:
-        raise HubError("request_invalid", detail={"pointers": ["/wraps"]})
-    stored = {
-        str(row[0]): (str(row[1]), int(row[2]))
+    session: bool = False,
+) -> int:
+    """Store one part of the records of the rotation `rotation`, sealed again under the next epoch, beside the records
+    of the organization, which stay as they are until `finish_rotation` (ADR-1191: the signature checks of a full
+    organization leave the request that switches the key). The gate and the checks of every record are those of
+    `rotate_org`; a record the organization does not hold, of another kind or not the next version is `409
+    version_conflict`, and so is one the rotation holds already with other bytes; the same bytes again change nothing.
+    A person has one open upload per organization, the person's own agent included: a part of a new rotation removes the
+    records of the former one. A part with which the upload would hold more than `MAX_UPLOAD_BYTES` is `size_exceeded`
+    with the reason `rotation_too_large`, and nothing of it is stored. The number of records of the part."""
+    _open_rotation(connection, org=org, user=user, epoch=epoch, session=session)
+    sealed = _verified(record_list, org=org, author=author, epoch=epoch)
+    ids, versions, headers, cts, sigs = _columns(sealed)
+    held = {
+        row[0]: (str(row[1]), int(row[2]) + 1)
         for row in connection.execute(
-            "SELECT id, kind, version FROM hub.credential WHERE owner_id = %s AND owner_kind = 'org' FOR UPDATE",
-            (org,),
+            "SELECT id, kind, version FROM hub.credential WHERE id = ANY(%s::uuid[]) AND owner_id = %s"
+            " AND owner_kind = 'org'",
+            (ids, org),
         )
     }
-    updates: list[tuple[Any, ...]] = []
-    kinds: set[str] = set()
-    for record in record_list:
-        header = record.get("header")
-        kind = header.get("kind") if isinstance(header, dict) else None
-        if not isinstance(kind, str) or kind not in records.KINDS:
-            raise HubError("header_invalid")
-        checked = records.verify_record(record, owner=org, kind=kind, author=author, epoch=epoch)
-        previous = stored.pop(cast(str, checked["id"]), None)
-        if previous is None or previous[0] != kind or checked["version"] != previous[1] + 1:
-            raise HubError("version_conflict")
-        kinds.add(kind)
-        updates.append(
-            (
-                UUID(cast(str, checked["id"])),
-                checked["version"],
-                canonical(checked).decode("ascii"),
-                b64u_decode(record["ct"]),
-                b64u_decode(record["sig"]),
-            )
-        )
-    if stored:
+    if held != {record_id: (kind, version) for record_id, (kind, version, _parts) in sealed.items()}:
         raise HubError("version_conflict")
     connection.execute(
-        "INSERT INTO hub.scope_epoch (scope, scope_id, epoch, created_at) VALUES ('cred', %s, %s, %s)",
-        (org, epoch, now),
+        "DELETE FROM hub.org_rotation_record WHERE org_id = %s AND user_id = %s AND rotation_id <> %s",
+        (org, user, rotation),
     )
-    wrapped = store_wraps(connection, list(wraps), wrapper=str(author.id), now=now, root_key=root_key)
-    if updates:
-        # every record in one statement over the primary key (ADR-1191), not one statement per record
-        ids, versions, headers, cts, sigs = (list(column) for column in zip(*updates, strict=True))
-        connection.execute(_RESEAL, (epoch, now, ids, versions, headers, cts, sigs))
-    _audit(
-        connection,
-        "credential.rotate",
-        user,
-        now,
-        org,
-        target_id=str(org),
-        detail={"epoch": epoch, "records": len(updates), "owner_kind": records.ORG},
-        agent=author.id if author.kind == "agent" else None,
+    kinds = [kind for kind, _version, _parts in sealed.values()]
+    stored = connection.execute(
+        _STORE_PART,
+        (org, user, rotation, epoch, author.sig_public, now, ids, versions, headers, cts, sigs, kinds),
+    ).rowcount
+    if stored < len(ids):
+        same = connection.execute(
+            _SAME_PART, (ids, headers, cts, sigs, org, user, rotation, author.sig_public)
+        ).fetchone()
+        if same is None or int(same[0]) != len(ids):
+            raise HubError("version_conflict")
+    total = connection.execute(_UPLOADED_BYTES, (org, user, rotation)).fetchone()
+    assert total is not None  # an aggregate always answers one row
+    if int(total[0]) > MAX_UPLOAD_BYTES:
+        raise HubError("size_exceeded", detail={"reason": "rotation_too_large"})
+    return len(ids)
+
+
+def finish_rotation(
+    connection: Connection,
+    *,
+    org: UUID,
+    user: UUID,
+    author: records.Author,
+    rotation: UUID,
+    epoch: int,
+    wraps: Sequence[Mapping[str, Any]],
+    now: datetime,
+    root_key: bytes,
+    session: bool = False,
+) -> tuple[records.Rotation, int]:
+    """Switch the organization to the next epoch of its credential key with the records the caller uploaded for
+    `rotation` (`put_rotation_records`), all in this one transaction: `rotate_org` with its records read from the
+    upload. The uploaded records must be exactly the organization's records, each with its next version, uploaded by the
+    same person and signed under the key the caller signs with now; one missing, extra or stale - also of another
+    rotation, of another admin, signed by the person's other identity (the user or the user's agent), or removed since -
+    is `409 version_conflict`, and nothing changes. The outcome and the number of records; the job
+    `subscriptions.prune_rotations` removes the used upload."""
+    _open_rotation(connection, org=org, user=user, epoch=epoch, session=session)
+    _check_wraps(connection, org, epoch, wraps, root_key)
+    upload = (org, user, rotation, epoch, author.sig_public)
+    given = {
+        row[0]: (str(row[1]), int(row[2]))
+        for row in connection.execute(
+            f"SELECT credential_id, kind, version FROM hub.org_rotation_record WHERE {_UPLOADED} AND epoch = %s"
+            " AND author_key = %b",
+            upload,
+        )
+    }
+    recipients = _switched(
+        connection, org=org, author=author, epoch=epoch, wraps=wraps, given=given, now=now, root_key=root_key
     )
-    # every record of the organization, its primary record of the second program's subscription kind included, is
-    # noticed to every holder of its key (ADR-1882 amendment of 2026-12-23); its KAS login to no device, since no
-    # device reads it (`agent_hub.credentials.orgkas`)
-    noticed = sorted(kinds - {records.KAS})
-    devices = notices.note_change(connection, org, noticed, now, root_key=root_key) if noticed else []
-    return records.Rotation(devices=tuple(devices), recipients=wrapped.recipients)
+    # every record read above must be written: one gone since would leave a record under the former key beside the new
+    # one. The organization's lock keeps `prune_uploads` and every other request out; this holds without relying on it
+    if connection.execute(_RESEAL_UPLOADED, (now, *upload)).rowcount != len(given):
+        raise HubError("version_conflict")
+    rotated = _rotated(
+        connection, org=org, user=user, author=author, epoch=epoch, given=given, recipients=recipients, now=now,
+        root_key=root_key,
+    )  # fmt: skip
+    return rotated, len(given)
+
+
+def prune_uploads(connection: Connection, now: datetime) -> int:
+    """Remove at most `PRUNE_ROWS` uploaded records no rotation can use any more: older than `UPLOAD_KEPT`, or of an
+    epoch the organization has reached (`finish_rotation` used them, or another rotation came first). It takes the lock
+    of each organization it removes rows of, which every step of a rotation holds (`_open_rotation`), and leaves out one
+    that is held (`SKIP LOCKED`; a later pass comes to it): the job and a request never each hold rows the other waits
+    for. The weaker lock lets the writes of other tables that name the organization go on. The number removed."""
+    return connection.execute(
+        "DELETE FROM hub.org_rotation_record WHERE (org_id, user_id, rotation_id, credential_id) IN"
+        " (SELECT r.org_id, r.user_id, r.rotation_id, r.credential_id FROM hub.org_rotation_record r"
+        " JOIN hub.org o ON o.id = r.org_id"
+        " WHERE r.created_at < %s OR EXISTS (SELECT 1 FROM hub.scope_epoch e WHERE e.scope = 'cred'"
+        " AND e.scope_id = r.org_id AND e.epoch = r.epoch) LIMIT %s FOR NO KEY UPDATE OF o SKIP LOCKED)",
+        (now - UPLOAD_KEPT, PRUNE_ROWS),
+    ).rowcount
 
 
 def rotation_due(connection: Connection, org: UUID, root_key: bytes) -> bool:

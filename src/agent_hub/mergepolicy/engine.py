@@ -257,7 +257,8 @@ def admitted(decision: Decision, origin: str) -> bool:
     """Whether the stored decision's verdict lets a request of `origin` pass (module docstring): `merge` always;
     `person` for a person's own request, and for a merge order only in the feature stage - there the order lifts the
     class, which is the only difference its origin makes to the assessment (`assess.assess`), and in every other stage
-    the verdict of an order is `person` and does not pass, as before."""
+    the verdict of an order is `person` and does not pass, as before; and for an approved release (`RELEASE`) only in
+    the stage of a release into `main`."""
     if decision.verdict == "merge":
         return True
     if decision.verdict != "person":

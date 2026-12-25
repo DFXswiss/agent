@@ -23,11 +23,11 @@ threads never cancels a pass they accepted (`JobRunner._end_threads`). A pass th
 holds two connections at once can take more; the bound does not count that, and whether a job does it is not measured.
 
 **Start offset**: the first pass of each loop waits its `initial_delay_seconds` plus an offset of the job's own
-(`start_offsets`, by default `spread_offsets`: each job at the point below `min(interval_seconds, OFFSET_MAX_SECONDS)`
-farthest from the passes of the jobs placed before it), so no two loops begin together, whatever their intervals.
-With the 89 jobs of the snapshot no two first passes are within 78 ms and never more than two within 150 ms (before:
-`automation.rules` and `ciplace.place` both at 0.1818 s, 20 pairs within 50 ms), and the jobs of one interval stay
-89 ms apart or more in phase (the seven every second 125 ms). Placing them takes about 5 ms, once at the start. The
+(`start_offsets`, by default `spread_offsets`: each job at the free place below `min(interval_seconds,
+OFFSET_MAX_SECONDS)` farthest from the passes of the jobs placed before it, the places `OFFSET_STEP_SECONDS` apart), so
+no two loops begin together, whatever their intervals. With the 102 registered jobs no two first passes, and no two
+passes of one interval in phase, are within 76 ms, and never more than two first passes within 150 ms (halving the
+widest gap instead cut gaps to 62 ms while wider ones stood elsewhere: three within 150 ms from the 90th job on). The
 cadence after the first pass is the one before, the interval after
 each pass, so a one-second job starts within its first second and then runs about every second; passes of different
 durations move the loops against each other over time as before. Tests that need the first pass at once pass
@@ -100,6 +100,11 @@ def check_jobs(jobs: Iterable[object]) -> list[Job]:
     return found
 
 
+OFFSET_STEP_SECONDS = 1 / 13
+"""The distance of the places of `spread_offsets`, 76.9 ms: more than half of 150 ms, so never three first passes
+begin within 150 ms while a place is free; the 5 s of `OFFSET_MAX_SECONDS` hold 65 places."""
+
+
 def _placing_order(job: Job) -> tuple[float, float, str]:
     """The order in which `spread_offsets` places the jobs: the narrowest window first, then interval and name."""
     return (min(job.interval_seconds, OFFSET_MAX_SECONDS), job.interval_seconds, job.name)
@@ -107,11 +112,12 @@ def _placing_order(job: Job) -> tuple[float, float, str]:
 
 def spread_offsets(jobs: Sequence[Job]) -> dict[str, float]:
     """The start offset of each job (module docstring), below `min(interval_seconds, OFFSET_MAX_SECONDS)`, its window.
-    The jobs are placed one after the other (`_placing_order`); each takes the
-    point of its window farthest from the jobs placed before it: from their first passes (`initial_delay_seconds` plus
-    offset) and, for a job of the same interval, also from their later passes (the first pass plus whole intervals).
-    So no two jobs share a first pass, whatever their intervals, and the jobs of one interval keep apart after it. The
-    same jobs get the same offsets in every process."""
+    The jobs are placed one after the other (`_placing_order`); each takes the place of its window, a multiple of
+    `OFFSET_STEP_SECONDS`, farthest from the jobs placed before it: from their first passes (`initial_delay_seconds`
+    plus offset) and, for a job of the same interval, also from their later passes (the first pass plus whole
+    intervals). A place nearer than one step to such a pass is taken; when every place of the window is taken, the job
+    goes to the middle of the widest gap. So no two jobs share a first pass, whatever their intervals, and the jobs of
+    one interval keep apart after it. The same jobs get the same offsets in every process."""
     placed: list[tuple[float, float]] = []  # (interval, first pass) of the jobs placed so far
     offsets: dict[str, float] = {}
     for job in sorted(jobs, key=_placing_order):
@@ -124,8 +130,11 @@ def spread_offsets(jobs: Sequence[Job]) -> dict[str, float]:
             else:
                 points.append(first - delay)
         edge = min(interval, OFFSET_MAX_SECONDS) * (1 - 1 / 4096)  # the last point of the window
-        inside = sorted(point for point in points if 0 <= point <= edge)
-        candidates = [0.0, edge, *((a + b) / 2 for a, b in itertools.pairwise([0.0, *inside, edge]))]
+        places = [number * OFFSET_STEP_SECONDS for number in range(int(edge / OFFSET_STEP_SECONDS) + 1)]
+        candidates = [c for c in places if all(abs(c - p) > OFFSET_STEP_SECONDS - 1e-9 for p in points)]
+        if not candidates:  # every place is taken: halve the widest gap
+            inside = sorted(point for point in points if 0 <= point <= edge)
+            candidates = [0.0, edge, *((a + b) / 2 for a, b in itertools.pairwise([0.0, *inside, edge]))]
         offset = max(candidates, key=lambda c: (round(min((abs(c - p) for p in points), default=0.0), 9), -c))
         placed.append((interval, delay + offset))
         offsets[job.name] = offset

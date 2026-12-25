@@ -55,8 +55,9 @@ Changed by the [amendment of 2026-12-24](#amendment-of-2026-12-24-the-working-ru
    Changed by [ADR-2663](2663-one-row-per-heavy-test-run.md): a run with a failed test is entered as failed, and one without the report of each of its tests without a result.
 8. Results may also be handed in piece by piece (owner's decision), through the same script, which merges them row by row, the newer run first.
    What the script takes today: the reports of pytest, Vitest, Playwright and Go, for a test with cases together with the list of its cases.
-   A row `job::` it takes only from the complete list of jobs of one run of `heavy-results`; single job rows need a change of the script, which is later work.
-   Changed by [ADR-2663](2663-one-row-per-heavy-test-run.md): the script takes no report of Go, and a new test in an existing run needs no row of its own.
+   When this was decided, it took a row `job::` only from the complete list of jobs of one run of `heavy-results`.
+   Changed by [ADR-2663](2663-one-row-per-heavy-test-run.md): each of the three runs that are a job of `platform-web` may also be entered by itself, from its own commands (point 7 there).
+   The script takes no report of Go, and a new test in an existing run needs no row of its own.
 
 ### The heavy results check
 
@@ -175,7 +176,7 @@ This decision keeps what was decided for this repository and why:
 What serves the rule here:
 
 - `platform-pr-check` compares the rows with what a pull request touches: `scripts/due_tests.py check` those of the heavy test runs, `scripts/response_times_touched.py` those of the endpoints.
-- `scripts/due_tests.py list` names what is due, and `scripts/due_tests.py run` starts one run by itself and enters its row; `heavy-results.yml` still runs all suites at once.
+- `scripts/due_tests.py list` names what is due, and `scripts/due_tests.py run` starts one run by itself and enters its row; `heavy-results.yml` still runs all suites in one run, their jobs one after the other.
 - The rows of the three runs that are a job of `platform-web` come from their own commands or from the list of jobs of a run of `heavy-results` ([ADR-2663](2663-one-row-per-heavy-test-run.md) point 7).
 
 Not built yet: the release gate does not judge the response times.
