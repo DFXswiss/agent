@@ -932,6 +932,13 @@ def person_filter() -> str:
     return f" AND {responsible_sql()} = %s"
 
 
+NO_JIT = "SET LOCAL jit = off"
+"""Run before the statements of a workgroup's open list, in the read's transaction (`list_links`; `SET LOCAL` ends with
+it): the planner counts the probes of `same.counted` and `same.opened` per open link high, so from about 3,600 links
+without an outcome on its estimate passes `jit_above_cost`, and compiling took about 33 ms in each of two statements
+that run in 5 ms (ADR-1191; as `agent_hub.pulls.read.NO_JIT` and `agent_hub.models.access.NO_JIT` for theirs)."""
+
+
 def list_links(
     connection: Connection,
     wg_id: UUID,
@@ -979,6 +986,7 @@ def list_links(
         # for it (`same.counted_link`), with the age of its oldest link that has not ended (`same.opened`) as the row's
         # `created_at`, by which the rows are ordered, paged and counted stale (contracts/changes/PR-LINK-SAME.md);
         # a task's list keeps each of the task's links
+        connection.execute(NO_JIT)
         source = (
             "(SELECT wg_id, epoch, tag, sealed, task_id, session_id, linked_by,"
             f" {same.opened('pr_link')} AS created_at, outcome, outcome_at, assignee_id FROM hub.pr_link"

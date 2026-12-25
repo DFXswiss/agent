@@ -310,7 +310,7 @@ def same(found: World) -> None:
     # checks the tree of the merge conditions shows, and what the lifecycle still waits for by name and GitHub's
     # two answers on the merge, for the release page alone (ADR-1821 section 12)
     own = {"class_check", hubfacts.FORK_APPROVAL, hubfacts.READY_HOLD, hubfacts.REVIEW2_MODEL_READ, check_details.KEY}
-    own |= {hubfacts.LIGHT_UNREAD, checks.LIFECYCLE_OPEN, hubfacts.GITHUB_MERGE}
+    own |= {hubfacts.LIGHT_UNREAD, checks.LIFECYCLE_OPEN, checks.IGNORED, hubfacts.GITHUB_MERGE}
     assert set(hub) - own <= set(device), sorted(set(hub) - set(device))
     assert hub[hubfacts.READY_HOLD]["state"] in ("none", "held", "unavailable")
 

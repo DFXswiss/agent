@@ -326,12 +326,14 @@ def test_the_address_write_names_the_version_of_the_opened_header_never_the_newe
     monkeypatch.setattr(
         subaddresses,
         "_sealed",
-        lambda _account, _opener, _record, email, orgs: [{"org_id": org, "epoch": 1, "sealed": email} for org in orgs],
+        lambda _account, _opener, _record, email, orgs: ([_written(org, email) for org in orgs], {}),
     )
     found = subaddresses.store(opened_account, type("Args", (), {"org": None})(), None)
     assert found["written"] == [{"id": newer, "orgs": [ORG]}, {"id": first, "orgs": [ORG]}]
     # the record that does not verify is never written
-    assert found["skipped"] == [{"id": stranger, "reason": "no_address"}]
+    assert found["skipped"] == [
+        {"id": stranger, "reason": "unreadable", "next": subaddresses.STEPS["unreadable"]},
+    ]
     assert puts == [
         (newer, {"version": 3, "sig": newer_record["sig"], "addresses": [_written(ORG, "team@example.com")]}),
         (first, {"version": 1, "sig": first_record["sig"], "addresses": [_written(ORG, "first@example.com")]}),
@@ -490,7 +492,7 @@ def test_the_address_writers_admit_only_a_record_its_contract_allows(
     monkeypatch.setattr(
         subaddresses,
         "_sealed",
-        lambda _account, _opener, _record, email, orgs: [_written(org, email) for org in orgs],
+        lambda _account, _opener, _record, email, orgs: ([_written(org, email) for org in orgs], {}),
     )
     found = subaddresses.store(opened_account, type("Args", (), {"org": None if path == "own" else ORG})(), None)
     if validity == "invalid":
