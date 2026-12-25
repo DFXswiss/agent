@@ -5,7 +5,7 @@ together give what they gave one by one.
 Most of a completing page's time on a runner was its waits for the database, not the work of its statements
 (`agent_hub.tasks.completion.report` in pipeline mode: a read that is fetched waits for every statement sent before it).
 The page now sends together what needs no answer in between: the lock of its tasks with the reads under it
-(`taskstate.lock_tasks_sent`, `obligations.known_sent`, `completion._outcomes_sent`), the reads of the attention
+(`taskstate.lock_tasks_sent`, `obligations.page_sent`, `completion._outcomes_sent`), the reads of the attention
 derivation after its first one (`attention.store.read_inputs_all`), the main sessions with the core repositories
 (`obligations.main_sessions_sent`, `obligations.core_repos_sent`), and the derivation of the closes takes the rows the
 report locked instead of locking them again (`completion.complete_all`, `locked`). A wait of the pipeline is counted
@@ -39,11 +39,12 @@ from tests.platform.hub.tasks.support import audit_rows
 
 TARGET = "/v1/device/pr-outcomes"
 MERGED_AT = "2026-11-30T09:15:00.000Z"
-WAITS = 22
-"""The waits of a completing page (two items per task): 21 on the head that counted them first, before it 28 (the lock
-and each read under it, the attention derivation's reads one by one, a second lock of the tasks, the main sessions and
-the core repositories one after the other); one more since a task closes only without an open to-do (#2291: the read
-of `completion._todos_open` before the closes). The global audit lock before the task rows adds none: it goes out with
+WAITS = 16
+"""The waits of a completing page (two items per task): 28 before #1633, 21 after it, 22 since a task closes only without
+an open to-do (#2291), and 16 since #2764 sends together what the page reads of its obligations, core pull requests,
+main sessions and core repositories (`obligations.page_sent`), what its last item leaves to settle
+(`obligations.settle_page_sent`), the attention's lock with its inputs, and the open to-dos with the other reads before
+the closes (`completion._before_close`). The global audit lock before the task rows adds none: it goes out with
 the lock of the tasks and the reads under it (`taskstate.lock_tasks_sent`), and the reads that decide which tasks a
 report leaves unlocked go out with the page's first read (`completion._LINKS`). A page whose rule books more than
 `CLOSE_IN_REQUEST` tasks waits once more: the `task` frames of the tasks it leaves `completing` are read together
