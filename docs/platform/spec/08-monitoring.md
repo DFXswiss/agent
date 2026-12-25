@@ -737,6 +737,7 @@ There is one hub process per database ([hub-operation.md §1](../runbooks/hub-op
   (`rollup.WORKVM_RAN`).
 - Every statement of the pass stays within the 100 ms of [ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) (#2752): the pass reads the buckets of the received samples once (`rollup.read_touched`) and gives them to each recompute as keys, a chunk, an hour, a two-hour bucket or a day per statement; the fold, the back-fills and the prunes go in such steps as well.
   Limit: this is not proven for the passes that fold a history not folded yet, where one statement took over 100 ms in three of five runs on a test VM ([F-PR2752](../hub-call-inventory/F-PR2752.md)); production has folded its history.
+  Nor is it proven for the pass after hours of standstill, where `rollup.PRUNE_SAMPLES` took 136.4 ms once on a test VM with 2 cores.
   The pass stays one transaction; it folds about 25,000 rollups at most (`rollup.FOLD_BATCH`), and the next pass goes on from there.
 - Works for user-owned devices that have no DFX monitoring stack.
 - Usage, cost, context and quota values are not resource metrics; they arrive as `usage`/`quota` items
