@@ -32,6 +32,8 @@
    The push only queues them (`agent_hub.usage.frames.queue`); the notification worker (`agent_hub.notifications.signals.queue`) reads and sends them after the answer.
    The counters are committed before the answer as before, so every read of the API shows them at once, and an open browser shows the older figures until the frame arrives.
    A frame lost with its process is not sent again, as before: the next `usage` item of the session sends the totals, and so does the next read.
+   The counters themselves are written at the end of the push (`agent_hub.usage.outbox.write`, `agent_hub.subscriptions.outbox.write`), one row per key for all its items, in one pipeline with the receipts (`agent_hub.outbox.process`, rule 5).
+   They commit in the same transaction as before, and a value the database refuses still rejects its item alone.
 3. **Replay.**
    Strict `origin_seq` order and the receipts of HUB-10 make a resent item `replayed` without running a
    handler; neither `usage_counter` nor `usage_daily` counts twice (tested).

@@ -25,7 +25,8 @@ section 4 `<area>/outbox.py:HANDLERS`, claimed as base handlers with `BASE_KINDS
 
 The handlers of one `usage` item - this one and the extensions of the billing, models and subscriptions areas - read
 the session row once (`agent_hub.outbox.base.session_facts`) and the pushing device's row once per push
-(`PushContext.device_row`).
+(`PushContext.device_row`). The rows of these counters are additive and no handler of a push reads them, so the
+items leave them for the end of the push (`ItemContext.together`, `write`), where one pipeline carries them.
 
 Strict `origin_seq` order and the receipts of the outbox make every delta count exactly once (a replay is `replayed`
 and runs no handler).
@@ -79,12 +80,15 @@ unless it lies earlier, and the time of the limit stays visible.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+from datetime import datetime
 from uuid import UUID
 
 from agent_hub.costs import record as cost_record
+from agent_hub.costs.periods import hour_of
 from agent_hub.errors import HubError
-from agent_hub.outbox.base import Handler, ItemContext, moment, session_facts
+from agent_hub.outbox.base import Handler, ItemContext, PushContext, moment, session_facts
 from agent_hub.outbox.bodies import QuotaBody, UsageBody
 from agent_hub.subscriptions import accounts, history, need
 from agent_hub.subscriptions.store import store_family_reading, store_reading
@@ -111,11 +115,10 @@ UPSERT_COUNTER = (
     " context_window_tokens, last_provider, updated_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
     f" ON CONFLICT (session_id) DO UPDATE SET {_ADD}, {_LATEST}"
 )
-MODEL_COUNTERS = COUNTERS
 UPSERT_MODEL_COUNTER = (
-    f"INSERT INTO hub.usage_model_counter (session_id, model_id, {', '.join(MODEL_COUNTERS)})"
-    f" VALUES (%s, %s, {', '.join(['%s'] * len(MODEL_COUNTERS))}) ON CONFLICT (session_id, model_id) DO UPDATE SET"
-    f" {', '.join(f'{name} = hub.usage_model_counter.{name} + EXCLUDED.{name}' for name in MODEL_COUNTERS)}"
+    f"INSERT INTO hub.usage_model_counter (session_id, model_id, {', '.join(COUNTERS)})"
+    f" VALUES (%s, %s, {', '.join(['%s'] * len(COUNTERS))}) ON CONFLICT (session_id, model_id) DO UPDATE SET"
+    f" {', '.join(f'{name} = hub.usage_model_counter.{name} + EXCLUDED.{name}' for name in COUNTERS)}"
 )
 """The delta per session and model (ADR-477 section 1): the item's model, else the session's; none without either."""
 UPSERT_DAILY = (
@@ -154,32 +157,66 @@ def platform_work(model_access: str | None, cost_basis: str) -> bool:
     return model_access == PLATFORM or (model_access is None and cost_basis == PROVIDER_COST)
 
 
+@dataclass(frozen=True)
+class Used:
+    """What one accepted `usage` item adds (`write`): the counters of `body` to its session, to `model` (None: neither
+    the item nor the session names one), to the `hour` of its request and, when `org` names one (platform work), to
+    that org's day."""
+
+    session: UUID
+    model: str | None
+    hour: datetime
+    org: UUID | None
+    body: UsageBody
+
+
+def _sum[Key](rows: dict[Key, list[int]], key: Key, counts: Iterable[int]) -> None:
+    """Add `counts` to the row of `key`."""
+    found = rows.get(key)
+    rows[key] = list(counts) if found is None else [old + new for old, new in zip(found, counts, strict=True)]
+
+
 def handle_usage(item: ItemContext, body: UsageBody) -> None:
-    """Add the delta to the session's counters and, for platform access, to the org's day (module docstring)."""
+    """Leave the delta for the session's counters and, for platform access, for the org's day (module docstring) to
+    the end of the push (`write`)."""
     facts = session_facts(item, body.session_id)
-    session = facts.id
-    delta = body.delta
-    item.connection.execute(
-        UPSERT_COUNTER,
-        (
-            session,
-            *(getattr(delta, name) for name in COUNTERS),
-            body.cost_basis,
-            body.context_used_tokens,
-            body.context_window_tokens,
-            body.last_provider,
-            item.now,
-        ),
-    )
-    model = body.model or facts.model_id
-    if model:
-        counts = (getattr(delta, name) for name in MODEL_COUNTERS)
-        item.connection.execute(UPSERT_MODEL_COUNTER, (session, model, *counts))
     at = cost_record.request_time(item.now, body.at, facts.created_at)
-    cost_record.tokens(item.connection, session, at, model, delta)
-    if platform_work(facts.model_access, body.cost_basis):
-        item.connection.execute(UPSERT_DAILY, (facts.org_id, utc_day(item.now), item.device, delta.cost_micro_usd))
-    frame_later(item, facts.org_id, facts.task_id, session)
+    org = facts.org_id if platform_work(facts.model_access, body.cost_basis) else None
+    item.together(write, [Used(facts.id, body.model or facts.model_id or None, hour_of(at), org, body)])
+    frame_later(item, facts.org_id, facts.task_id, facts.id)
+
+
+def write(push: PushContext, rows: list[Used]) -> None:
+    """Add what the `usage` items of the push used to `usage_counter`, `usage_model_counter`, `hub.cost_hour` and
+    `usage_daily`, always in this order: the counters of one key summed, its latest reported values those of the last
+    item, the rows of a table in the order of their keys (ADR-1191). No statement's answer is read, so in the pipeline
+    at the end of a push they cost no wait of their own (`agent_hub.outbox.process`)."""
+    connection = push.connection
+    counters: dict[UUID, list[int]] = {}
+    latest: dict[UUID, UsageBody] = {}
+    models: dict[tuple[UUID, str], list[int]] = {}
+    hours: dict[tuple[datetime, UUID, str], list[int]] = {}
+    days: dict[UUID, list[int]] = {}
+    for row in rows:
+        delta = row.body.delta
+        counts = [getattr(delta, name) for name in COUNTERS]
+        _sum(counters, row.session, counts)
+        latest[row.session] = row.body
+        if row.model is not None:
+            _sum(models, (row.session, row.model), counts)
+        _sum(hours, (row.hour, row.session, row.model or ""), (cost_record.token_count(delta), delta.cost_micro_usd))
+        if row.org is not None:
+            _sum(days, row.org, (delta.cost_micro_usd,))
+    for session, counts in sorted(counters.items()):
+        body = latest[session]
+        shown = (body.cost_basis, body.context_used_tokens, body.context_window_tokens, body.last_provider)
+        connection.execute(UPSERT_COUNTER, (session, *counts, *shown, push.now))
+    for (session, model), counts in sorted(models.items()):
+        connection.execute(UPSERT_MODEL_COUNTER, (session, model, *counts))
+    for (hour, session, model), (tokens, value) in sorted(hours.items()):
+        cost_record.add(connection, session, hour, "tokens", tokens, model=model, value=value)
+    for org, (cost,) in sorted(days.items()):
+        connection.execute(UPSERT_DAILY, (org, utc_day(push.now), push.device, cost))
 
 
 def frame_later(item: ItemContext, org: UUID, task: UUID, session: UUID) -> None:

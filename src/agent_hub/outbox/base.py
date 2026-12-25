@@ -153,7 +153,8 @@ class ItemContext:
     def together(self, write: Write, rows: list[Any]) -> None:
         """Leave `rows` to be written by `write` with those of the push's other items, once, as the last writes of the
         push (`agent_hub.outbox.process`, ADR-1191): for additive rows no handler of the push reads. `write` sums the
-        rows of one key and writes in the order of the keys. At once when the push writes item by item."""
+        rows of one key, writes in the order of the keys and reads no answer: the statements go out in one pipeline
+        (`agent_hub.outbox.process`). At once when the push writes item by item."""
         if self.push.together:
             self.batches.setdefault(write, []).extend(rows)
         else:

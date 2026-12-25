@@ -44,10 +44,12 @@
    the last stored item, in one statement (`RECEIPTS`), then one `outbox.rejected` audit row per rejected item (all of
    them in one append, in the order of the items) - all in the same transaction.
 5. **What the items wrote together.** What the `runtime` items read is read once per push before rule 2
-   (`agent_hub.outbox.runtime`), and the consumption they leave (`ItemContext.together`) is written last, one statement
-   per table for the whole push, the rows of one key summed and in the order of their keys (ADR-1191). When the
-   database refuses such a row as data, the push is rolled back and run once more with each item writing its own rows
-   in its savepoint (`RowsRefused`), so rule 3 rejects the item at fault alone.
+   (`agent_hub.outbox.runtime`), and what the `runtime` and `usage` items add to counters
+   (`ItemContext.together`) is written last, the rows of one key summed and in the order of their keys, the writers in
+   one fixed order (ADR-1191). When the database refuses such a row as data, the push is rolled back and run once
+   more with each item writing its own rows in its savepoint (`RowsRefused`), so rule 3 rejects the item at fault
+   alone. The receipts, the audit rows and these rows go out in one pipeline (`_book`): almost none of their answers is
+   read, so they cost one wait, not one each (two with a rejected item, whose audit row needs the chain's head).
 
 `acked_through` is the stream position after the push. The returned `Outcome` holds the response, the effects to
 send after the commit (`Outcome.flush`, which also queues the `session` frames of `usage` items on the notification
@@ -617,17 +619,35 @@ def _keep(outcome: Outcome, item: ItemContext) -> None:
 
 
 class RowsRefused(Exception):
-    """The database refused, as data, a row the items of the push left to be written together (`_write_together`), for
-    example a counter that would overflow. The caller rolls the push back and processes it again with `together` False:
+    """The database refused, as data, a row the items of the push left to be written together (`_book`), for example
+    a counter that would overflow. The caller rolls the push back and processes it again with `together` False:
     each item then writes its own rows in its savepoint, so exactly the item at fault is rejected."""
 
 
 def _write_together(push: PushContext) -> None:
-    """The rows the stored items left for the end of the push (`ItemContext.together`), each writer once."""
+    """The rows the stored items left for the end of the push (`ItemContext.together`), each writer once, in the order
+    of the writers' names whatever the order of the items: every push locks the rows of two writers in one order."""
+    for write in sorted(push.batches, key=lambda found: (found.__module__, found.__qualname__)):
+        write(push, push.batches[write])
+
+
+def _book(push: PushContext, receipts: tuple[Any, ...], rejected: Sequence[tuple[Planned, str]]) -> None:
+    """Rules 4 and 5: the receipts with the stream position, the `outbox.rejected` rows and the rows the items left for
+    the end of the push, in this order in one pipeline (ADR-1191, as `agent_hub.tasks.completion.report`). The server
+    runs the statements in the order they are sent, each with its own snapshot, so the locks are taken in the order of
+    before; the block's end waits for all answers and raises the first failure, still inside the push's transaction. A
+    refusal of data is one of the common rows' (`RowsRefused`) when the push has any."""
     try:
-        for write, rows in push.batches.items():
-            write(push, rows)
+        with push.connection.pipeline():
+            push.connection.execute(RECEIPTS, receipts)
+            # the audit rows after every other lock: the audit lock is held from here to the commit
+            _audit_rejected(push, rejected)
+            # the common rows after the audit lock, also when only a refused item takes it: every push that takes both
+            # takes them in this order, and none waits for the audit lock while it holds a row another push writes
+            _write_together(push)
     except DATA_REFUSALS as error:
+        if not push.batches:
+            raise
         raise RowsRefused from error
 
 
@@ -710,10 +730,5 @@ def process(
         outcome.acked_through = seq
     if receipts:
         columns = [list(column) for column in zip(*receipts, strict=True)]
-        connection.execute(RECEIPTS, (*columns, outcome.acked_through, device))
-        # the audit rows after every other lock: the audit lock is held from here to the commit
-        _audit_rejected(push, rejected)
-        # the consumption rows after the audit lock, also when only a refused item takes it: every push that takes both
-        # takes them in this order, and none waits for the audit lock while it holds a row another push writes
-        _write_together(push)
+        _book(push, (*columns, outcome.acked_through, device), rejected)
     return outcome
