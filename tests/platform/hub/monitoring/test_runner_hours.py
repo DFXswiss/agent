@@ -271,21 +271,30 @@ def pass_scene(watch: Watch) -> None:
         )
 
 
+ROWS_BLOCKS = 25
+"""The blocks of a table one statement of `rows_of` reads: the scene's rollups in one statement took 108.6 ms on a test
+VM with 2 cores, and every statement on the hub's connection has 100 ms, the test's own as well."""
+
+
 def rows_of(connection: Any, tables: tuple[str, ...]) -> dict[str, list[str]]:
     """Every row of `tables` without `OF_THE_RUN`, in one order. The core-seconds of `metric_total` are a sum of floats
     whose last bits depend on the order of adding, so they are taken to a millionth."""
     rounded = " || jsonb_build_object('cpu_core_seconds', round(t.cpu_core_seconds::numeric, 6))"
-    return {
-        table: [
-            row[0]
-            for row in connection.execute(
+    found: dict[str, list[str]] = {}
+    for table in tables:
+        (blocks,) = connection.execute(
+            "SELECT pg_relation_size(%s::regclass) / current_setting('block_size')::int", (f"hub.{table}",)
+        ).fetchone()
+        rows: list[str] = []
+        for block in range(0, blocks, ROWS_BLOCKS):
+            part = connection.execute(
                 f"SELECT ((to_jsonb(t) - %s::text[]){rounded if table == 'metric_total' else ''})::text"
-                f" FROM hub.{table} t ORDER BY 1",
-                (OF_THE_RUN,),
+                f" FROM hub.{table} t WHERE t.ctid >= %s::tid AND t.ctid < %s::tid",
+                (OF_THE_RUN, f"({block},0)", f"({block + ROWS_BLOCKS},0)"),
             ).fetchall()
-        ]
-        for table in tables
-    }
+            rows += [row[0] for row in part]
+        found[table] = sorted(rows)
+    return found
 
 
 def test_a_pass_in_small_steps_writes_what_one_in_large_steps_writes(
