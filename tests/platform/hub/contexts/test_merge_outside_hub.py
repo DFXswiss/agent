@@ -598,6 +598,7 @@ def test_a_build_held_for_an_earlier_pull_request_is_built_again_once_that_one_i
     ready(ops, seen={**READ, "after_pulls": [OTHER]})
     _second(ops)
     ops.desk.execute("UPDATE hub.pull_record_pull SET merge_failure = 'held:earlier_open' WHERE number = %s", NUMBER)
+    ops.desk.execute("UPDATE hub.pull_record_pull SET state = 'open' WHERE number = %s", OTHER)
     ops.hub.clock.advance(hubfacts.MAX_AGE_S + 1)
     ops.desk.execute("UPDATE hub.pull_record_pull SET merge_built_at = %s WHERE number = %s", ops.hub.clock(), OTHER)
     assert build(ops) == 0

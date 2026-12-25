@@ -555,9 +555,21 @@ def _held_write(pool: Any, row: Sequence[Any], writers: live.OrgWriters, write: 
                 LOG.exception("prflow.ready unlock key=%s failed", key)
 
 
+SLICE = 200
+"""The hub Readies of the window one `STUCK` checks. Each costs up to three random page reads (its claim's index page
+and row, its outcome's index page), so an unbounded window grew with the Readies of the hour: 2 050 of them took 93 ms
+with an empty cache, 84 ms of it reading, and 122 ms once (ADR-1191). A slice bounds every statement, whatever the
+hour holds."""
+WINDOW = (
+    "SELECT i.org_id, i.key, i.recorded_at, i.id FROM hub.core_pull_intent i"
+    " WHERE i.recorded_at > %s AND (i.recorded_at, i.id) > (%s, %s) AND i.mode = 'hub' AND i.kind = 'ready'"
+    " ORDER BY i.recorded_at, i.id LIMIT %s"
+)
+"""The next `SLICE` hub Readies after a position (`recorded_at`, `id`), ended or not, from the partial index
+`core_pull_intent_hub` alone (`kind`, `org_id` and `key` are included, so no row of the table is fetched)."""
 STUCK = (
-    "WITH w AS MATERIALIZED (SELECT i.org_id, i.key, i.recorded_at, i.id FROM hub.core_pull_intent i"
-    " WHERE i.recorded_at > %s AND i.mode = 'hub' AND i.kind = 'ready'),"
+    "WITH w AS MATERIALIZED (SELECT u.org_id, u.key, u.recorded_at, u.id"
+    " FROM unnest(%s::uuid[], %s::text[], %s::timestamptz[], %s::uuid[]) AS u (org_id, key, recorded_at, id)),"
     " s AS MATERIALIZED (SELECT w.org_id, w.key, w.recorded_at, w.id FROM w"
     " JOIN LATERAL (SELECT c.ran_at FROM hub.core_pull_intent_run c WHERE c.org_id = w.org_id AND c.key = w.key"
     " AND c.outcome = 'claimed' LIMIT 1) c ON true"
@@ -567,15 +579,10 @@ STUCK = (
     " SELECT i.org_id, i.repo_id, i.number, i.head_sha, i.kind, i.key, i.detail, i.recorded_at, i.id FROM s"
     " JOIN hub.core_pull_intent i ON i.org_id = s.org_id AND i.key = s.key ORDER BY s.recorded_at, s.id"
 )
-"""The hub Readies recorded within `store.LIVE_WINDOW` plus `readying.CLAIM_WINDOW` (the pending page claims up to
-the end of `store.LIVE_WINDOW`, and such a claim is stuck only `readying.CLAIM_WINDOW` later, Review 1 of 3879e59; the
-partial index `core_pull_intent_hub` as `_PENDING`, read first) whose claim is older than `readying.CLAIM_WINDOW` and
-has no outcome (one probe each of the run's keys,
-`core_pull_intent_run_key` and `core_pull_intent_run_outcome`): the hub stopped between the claim and the outcome,
-perhaps after the write (Review of 5be361f: the job owns its claims). It reads the window's hub Readies, as the pending
-page does, never the run table by itself. The window is read from the partial index alone (`w`: its columns `kind`,
-`org_id` and `key` are included, so no row of the table is fetched for a Ready that is not stuck), and only the at
-most `LIMIT` stuck ones are read whole (`core_pull_intent_key`): reading every Ready of the window from the table took
+"""Those hub Readies of one slice (`WINDOW`) whose claim is older than `readying.CLAIM_WINDOW` and has no outcome (one
+probe each of the run's keys, `core_pull_intent_run_key` and `core_pull_intent_run_outcome`): the hub stopped between
+the claim and the outcome, perhaps after the write (Review of 5be361f: the job owns its claims). Only the at most
+`LIMIT` stuck ones are read whole (`core_pull_intent_key`): reading every Ready of the window from the table took
 103 ms once with a cold cache at 200 000 rows (the merge of develop at e46d4e3, ADR-1191)."""
 _OUTCOME = "SELECT 1 FROM hub.core_pull_intent_run WHERE org_id = %s AND key = %s AND outcome <> 'claimed'"
 
@@ -608,11 +615,31 @@ UNSETTLED = "unsettled"
 """The count of a stuck claim the pass closed (`_unsettled`)."""
 
 
+def _stuck(pool: Any, now: datetime, claim_window: timedelta) -> list[Sequence[Any]]:
+    """The oldest at most `LIMIT` stuck claims (`STUCK`) of the hub Readies recorded within `store.LIVE_WINDOW` plus
+    `claim_window` (`readying.CLAIM_WINDOW`): the pending page claims up to the end of `store.LIVE_WINDOW`, and such a
+    claim is stuck only `claim_window` later (Review 1 of 3879e59). The window is read slice by slice (`WINDOW`,
+    `SLICE`), oldest first, each in a transaction of its own, to its end or until `LIMIT` were found."""
+    start = now - store.LIVE_WINDOW - claim_window
+    after: tuple[Any, Any] = (start, UUID(int=0))
+    found: list[Sequence[Any]] = []
+    while len(found) < LIMIT:
+        with transaction(pool) as connection:
+            window = connection.execute(WINDOW, (start, *after, SLICE)).fetchall()
+            if window:
+                columns = [list(column) for column in zip(*window, strict=True)]
+                found += connection.execute(STUCK, (*columns, now - claim_window, LIMIT - len(found))).fetchall()
+        if len(window) < SLICE:
+            break
+        after = (window[-1][2], window[-1][3])
+    return found
+
+
 def run_pass(
     pool: Any, now: datetime, writers: live.OrgWriters, clock: Callable[[], datetime] | None = None
 ) -> dict[str, int]:
     """One pass (module docstring); the count of each outcome. Nothing while no organization has a writer. `clock`
-    stamps each outcome at the end of its write (`_one`). First the pass closes its stuck claims (`STUCK`,
+    stamps each outcome at the end of its write (`_one`). First the pass closes its stuck claims (`_stuck`,
     `_unsettled`), then it carries out the pending intents."""
     if not isinstance(writers, live.OrgWriters) or not writers.available():
         return {}
@@ -622,11 +649,7 @@ def run_pass(
     after: tuple[Any, Any] = (start, UUID(int=0))
     counted: dict[str, int] = {}
     handled = 0
-    with transaction(pool) as connection:
-        stuck = connection.execute(
-            STUCK, (start - readying.CLAIM_WINDOW, now - readying.CLAIM_WINDOW, LIMIT)
-        ).fetchall()
-    for row in stuck:
+    for row in _stuck(pool, now, readying.CLAIM_WINDOW):
         try:
             name = _unsettled(pool, row, now)
         except Exception:  # one claim's failure is logged and never stops the pass
