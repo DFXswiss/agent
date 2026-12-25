@@ -196,6 +196,8 @@ The review does not change files.
   The required check `platform-pr-check` and `make platform-lint` run `scripts/check_markdown.py`, which names every finding as `file:line: rule`; `python3 scripts/reflow_markdown.py <file>` reflows a file, and `--resolve <file>` merges a conflicting file of an older branch sentence by sentence.
 - What a pull request tests and measures, and what a release needs of it, says [`images/harness/RULES.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures) alone.
   The two lists are `docs/platform/test-results.csv` (written by `scripts/last_test_results.py`) and `docs/platform/measurements/response-times.csv` (written by `scripts/response_times.py` from the hub's own request lines).
+  One blank line stands between two rows of a list, so changes of neighbouring rows merge without a conflict.
+  The scripts keep these lines; whoever resolves a conflict of a list by hand keeps them as well.
   That the static script of the issue coordinator still runs the whole `pytest` before Ready for review is no instruction to a session ([docs/issue-coordinator.md](docs/issue-coordinator.md)).
   Model lanes never execute tests themselves.
   Tests need PostgreSQL (`AGENT_TEST_PG` or a local `initdb`).
@@ -524,6 +526,9 @@ This rule ([KONZEPT E-87](docs/platform/KONZEPT.md#e-87), [ADR-1191](docs/platfo
     An endpoint that no test gets a successful answer from has one line in [`tests/platform/hub/calls/lines.py`](tests/platform/hub/calls/lines.py) with its role, path values, query and body, and no test of its own.
   - `python3 -I scripts/response_times_check.py` names every endpoint that is due.
   - A test's database is mostly smaller than production's, so a measured value can lie below production's.
+  - The list documents production, so a value measured there goes before one of a test VM: a test value is entered only where the row holds no production value, and in a conflict the production value stays although the test value is newer.
+    The one exception is an endpoint the pull request touches: it is measured again and its newer row is entered.
+    The production values are the rows measured on 2026-12-24 from 08:52 to 08:58 UTC (#2501); a pull request that enters later ones says so in its text.
 - The rule "Every page within 100 ms" above stays as it is and is the stricter bound for the requests a held page waits for.
 
 ## Complete test coverage is mandatory
@@ -649,7 +654,10 @@ On a feature PR it runs them only when the branch itself changes, since its merg
 That is `web/`, `e2e/platform/`, `contracts/`, `src/agent_platform/guide.md`, `docs/platform/calm-pages-work-packages.md`, `tests/platform/light-consistency.json`, `scripts/light_consistency.py`, the `Makefile`, `platform-pr-check.yml` or an `.editorconfig` above `web/` or `e2e/platform`.
 Otherwise the part says so in one line and runs only the Python checks of `e2e/platform`; a comparison that fails runs everything.
 Only light checks run automatically ([ADR-1998](docs/platform/adr/1998-only-light-checks-run-automatically-on-a-push.md)), so that the 10 minutes of the default CI budget suffice.
-So no push run of develop, staging or main runs them: `static` runs the same Python lint, format, migration, Markdown and type checks on every event, and `check` skips both web steps on a push and sets up no Node there; its push run keeps the JSON, Markdown and platform consistency checks.
+So no push run of develop, staging or main runs them: `static` runs the same Python lint, format, migration, Markdown and type checks on every event.
+In `platform-pr-check` the part `web checks and release build` still starts on a push, and its step `need` answers `needed=no` there, as on a dispatch on `staging`.
+So every later step of that part, from the checkout and the setup of Python and Node to the web and release build checks and the time of the part, is skipped by its condition, and the part ends green within seconds.
+The push run keeps the JSON, Markdown and platform consistency checks of the part `platform tests`.
 They also run in `platform-web`: its job `web` runs ESLint, Prettier and tsc of `web/`, its job `vitest` every Vitest file including the web consistency and UI tests, and its job `e2e static` the static checks of `e2e/platform`.
 Each of the three jobs has a row in the result file, which the release into `main` needs fresh ([ADR-2559](docs/platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
 The check of the launcher (`make launcher-check`: format, vet, its Go tests and its darwin build) runs in no automatic job since the amendment on runners of their own to ADR-1998: not on a feature PR, not on merge groups, not on a push.
@@ -747,14 +755,15 @@ Required checks remain required even when run manually.
 The budget is held by the measured running time of the jobs ([ADR-1998](docs/platform/adr/1998-only-light-checks-run-automatically-on-a-push.md), amendment on runners of their own).
 The sums of the longest measured running times per event, with their runs in `tests/platform/test_ci_budget.py`:
 
-- Feature PR after Review 1 — 579 s: 13 for the dispatch, 252 for `platform tests` with the step `scripts/due_tests.py check`, 202 for `web checks and release build` (an estimate until a run measures it), 6 for `check` and 106 for `static`.
+- Feature PR after Review 1 — 600 s: 13 for the dispatch, 273 for `platform tests` with the step `scripts/due_tests.py check`, 194 for `web checks and release build`, 9 for `check` and 111 for `static`.
 - Push to `develop` — 432 s: 265 for `platform tests` with the step `scripts/due_tests.py check`, 15 for `web checks and release build` (an estimate until a push run measures it), 4 for `check`, 109 for `static`, 10 for opening release PRs and 29 for checking the release source.
 - Push to `staging` — 449 s: the same as `develop` with 250 for `platform tests`, measured before staging held that step, and 32 for judging the release PR into `main`.
 - Push to `main` — 279 s: 151 for `platform tests`, measured before main held that step, 15 for `web checks and release build`, 4 for `check` and 109 for `static`.
 
-The estimate of `web checks and release build` on a pull request is the longest measured `web checks` job (169 s) and `release build` job (153 s) on runners of their own, less the launcher check (88 s, its smaller measurement) and the setup of the second runner (32 s); `tests/platform/test_ci_budget.py` names the run of each figure.
+The runs of `web checks and release build` on a pull request replaced its estimate of 202 s with their longest time, 194 s; `tests/platform/test_ci_budget.py` names the run of each figure.
+The sum of a pull request update reaches the 600 s of the budget and leaves no room: the next longer measurement crosses it, and its work then moves to the manual suites.
 `tests/platform/test_ci_budget.py` sums every automatic job of every automatic workflow per event, fails above 600 s and checks that it names exactly the automatic jobs the workflow files run for each event.
-The job `check` of `platform-pr-check` sums the running time of the jobs of its run and warns above the run's share of the budget, 420 s for a dispatch and 360 s for a push.
+The job `check` of `platform-pr-check` sums the running time of the jobs of its run and warns above the run's share of the budget, 360 s for a dispatch and 360 s for a push.
 
 - `platform-pr-check` runs its parts as jobs on runners of their own: `platform tests` (the JSON and Markdown checks and the platform consistency tests, on every event) and `web checks and release build` (the web and E2E static checks and the web consistency and UI tests, then the release build checks, on one runner with one setup and one `npm ci`).
   Each part sets itself up, so the parts cost more runner time than one job and less wall time.

@@ -1621,6 +1621,8 @@
    "MAX_PER_PAGE": "time",
    "MAX_POINTERS": "answer",
    "VAULT_ITEMS_MAX": "answer",
+   "RESULT_FILES_MAX": "answer",
+   "RESULT_RUNS_MAX": "answer",
    "MAX_INPUTS": "external",
    "MAX_INPUT_LENGTH": "size",
    "_VISUAL_PATH_MAX": "size"
@@ -2824,6 +2826,9 @@
   "src/agent_hub/deploy/targets.py": {
    "MAX_ASK": "open",
    "PAGE_MAX": "page"
+  },
+  "src/agent_hub/release/canary.py": {
+   "RUN_MAX": "time"
   },
   "src/agent_hub/release/exception.py": {
    "MAX_OPEN": "answer"
@@ -5839,6 +5844,7 @@
    "/properties/seq/maximum": "integer"
   },
   "contracts/api/workgroup-release-approvals.response.json": {
+   "/properties/canary/properties/created/maxItems": "answer",
    "/properties/requests/maxItems": "page"
   },
   "contracts/api/workgroup-release-overview.response.json": {

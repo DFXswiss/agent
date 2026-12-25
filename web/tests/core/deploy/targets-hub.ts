@@ -64,6 +64,8 @@ export class TargetsHub {
   bound: string | null | undefined = undefined;
   /** The requests that created a target, by ID (a repeat with the same bytes answers the same ID). */
   readonly created = new Map<string, string>();
+  /** What the hub says of the canary tasks (ADR-1821 section 13); undefined: an older hub, which says nothing. */
+  canary: unknown = undefined;
   /** What `POST release-approvals` answers to each body (set by a test). */
   approve: (body: Record<string, unknown>) => unknown = () => {
     throw new Error('no approval route');
@@ -112,6 +114,7 @@ export class TargetsHub {
     client.on(`GET /v1/workgroups/${wg}/release-approvals`, () => ({
       requests: this.approvals,
       target: this.bound === undefined ? (this.rows.find((row) => row.retired_at === null)?.id ?? null) : this.bound,
+      ...(this.canary !== undefined && { canary: this.canary }),
     }));
     client.on(`GET /v1/workgroups/${wg}/release-overview`, () => this.overview());
     client.on(`POST /v1/workgroups/${wg}/release-approvals`, (body) => this.approve(body as Record<string, unknown>));

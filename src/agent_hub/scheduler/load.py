@@ -101,6 +101,10 @@ device assigned later holds only the epochs from its assignment on and would end
 (monitor #1635 on 2026-12-18). Every decision of a session of a task (`decide` with `task`, `elsewhere`) applies it
 after the runtime and model filters; the monitor's own placement (`agent_hub.monitorops.placement`) passes its task
 too.
+
+A canary task (ADR-1821 section 13, `agent_hub.scheduler.canary`): until one of its sessions had a device or it ended,
+every device counts as offline for it except the one its operator command named, and that one, closed for the release,
+counts as online for this task alone (`held`, in `inputs` and in `agent_hub.scheduler.reschedule`).
 """
 
 from __future__ import annotations
@@ -131,6 +135,7 @@ from agent_hub.macbooking import store as mac_store
 from agent_hub.monitor import keys as monitor_keys
 from agent_hub.platformjoin.sql import self_joined
 from agent_hub.scheduler import diskroom, health, occupancy, reach, settings
+from agent_hub.scheduler.canary import with_canary
 from agent_hub.scheduler.core import (
     FREE_CPU,
     FREE_DISK,
@@ -942,6 +947,7 @@ def inputs(
         candidates(connection, wg_id, now, online_seconds, reserved_now=reserved_now) if read is None else read,
         owner,
     )
+    found = held(connection, found, task, now, online_seconds)
     needed = runtime if runtime is not None else runtime_of(connection, task)
     kept = with_runtime(connection, found, needed)
     if found and not kept:
@@ -956,6 +962,14 @@ def inputs(
         pin = None if booked is None else Pin(booked, None)
     kept, preferred = pinned(kept, pin)
     return Inputs(kept, preferred)
+
+
+def held(
+    connection: Connection, found: list[Candidate], task: UUID | str | None, now: datetime, online_seconds: int
+) -> list[Candidate]:
+    """The candidates for a session of `task` under the hold of a canary task (`agent_hub.scheduler.canary`); every
+    other task's candidates are unchanged."""
+    return with_canary(connection, found, task, now=now, online_seconds=online_seconds)
 
 
 @dataclass(frozen=True)

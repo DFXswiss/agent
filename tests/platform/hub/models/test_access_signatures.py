@@ -1,6 +1,6 @@
 """U-HUB-models (ADR-1191, pull request #1942): the signature checks of the subscription records leave the request path
-of the access decision without ever being skipped - every write of a subscription record has the check of the bytes
-it stores made in a worker (`verdict.prepare`, from `records.verify_record`), the job `subscriptions.warm_signatures`
+of the access decision without ever being skipped - every write of a subscription record keeps the check it made of the
+bytes it stores (`verdict.keep`, from `records.verified_record`), the job `subscriptions.warm_signatures`
 makes the check of every stored record at the hub's start and every hour (`verdict.warm`), and a verdict that meets
 bytes not checked yet checks them itself."""
 
@@ -8,7 +8,8 @@ from __future__ import annotations
 
 import logging
 import secrets
-from collections.abc import Iterator
+from collections.abc import Callable
+from functools import partial
 from typing import Any
 from uuid import UUID
 
@@ -16,10 +17,11 @@ import pytest
 
 from agent_hub.credentials import records
 from agent_hub.crypto import credential as credential_format
-from agent_hub.crypto.encoding import b64u_decode, canonical, format_time
+from agent_hub.crypto import signed
+from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical, format_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.crypto.ids import uuid7
-from agent_hub.crypto.keys import Identity
+from agent_hub.crypto.keys import Identity, ed25519_verify
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
 from agent_hub.subscriptions import jobs, verdict
@@ -29,38 +31,30 @@ from tests.platform.hub.orgs.support import REGISTERED
 
 
 @pytest.fixture(autouse=True)
-def empty_checks() -> Iterator[None]:
+def empty_checks() -> None:
     """Every test starts with no check kept, as a hub right after its start before the job ran."""
-    _settle()
     with verdict._SIGNED_LOCK:
         verdict._SIGNED.clear()
-    yield
-    _settle()
-
-
-def _settle() -> None:
-    """Wait until the worker of `verdict.prepare` made every check handed to it."""
-    verdict._CHECKS.submit(lambda: None).result(timeout=30)
 
 
 @pytest.fixture
 def checks(monkeypatch: pytest.MonkeyPatch) -> list[bytes]:
     """The signatures every real check verifies: `verdict.verify_stored` as the verdict calls it
-    on the stored bytes, and `verify_credential` as a write checks the record it receives."""
+    on the stored bytes, and `records.ed25519_verify` as a write checks the record it receives."""
     made: list[bytes] = []
     stored = verdict.verify_stored
-    received = credential_format.verify_credential
+    received = ed25519_verify
 
     def counted(header: Any, ct: bytes, sig: bytes, key: bytes) -> dict[str, object]:
         made.append(sig)
         return stored(header, ct, sig, key)
 
-    def counted_received(record: Any, key: bytes) -> dict[str, object]:
-        made.append(b64u_decode(record["sig"]))
-        return received(record, key)
+    def counted_received(key: bytes, sig: bytes, message: bytes) -> None:
+        made.append(sig)
+        received(key, sig, message)
 
     monkeypatch.setattr(verdict, "verify_stored", counted)
-    monkeypatch.setattr(credential_format, "verify_credential", counted_received)
+    monkeypatch.setattr(records, "ed25519_verify", counted_received)
     return made
 
 
@@ -173,47 +167,105 @@ def _sealed(record: str, owner: str, signer: Identity, kind: str = "claude_subsc
     return credential_format.seal_credential(secrets.token_bytes(32), fields, b"{}", signer.sig)
 
 
-def test_a_written_subscription_record_is_checked_at_the_write_outside_the_request(
-    keys: Keys, checks: list[bytes], monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_written_subscription_record_keeps_the_check_of_the_write(keys: Keys, checks: list[bytes]) -> None:
     owner = keys.bill.scene.reader.id
     signer = REGISTERED[owner]
     author = records.Author(UUID(owner), "user", signer.sig_public())
     record = _sealed(str(uuid7()), owner, signer)
-    handed: list[tuple[str, bytes, bytes, bytes]] = []
-    original = verdict.prepare
-
-    def watched(header_text: str, ct: bytes, sig: bytes, key: bytes) -> Any:
-        handed.append((header_text, ct, sig, key))
-        return original(header_text, ct, sig, key)
-
-    monkeypatch.setattr(verdict, "prepare", watched)
     header = records.verify_record(record, owner=UUID(owner), kind="claude_subscription", author=author, epoch=1)
+    assert len(checks) == 1  # the write's own check, made once
     # the bytes every writer stores (`_checked_content`, `rotate`, `orgowned`) under the writer's key
     stored = (canonical(dict(header)).decode("ascii"), b64u_decode(record["ct"]), b64u_decode(record["sig"]))
-    assert handed == [(*stored, signer.sig_public())]
-    _settle()
-    assert len(checks) == 2  # the write's own check, and the one of the worker on the stored bytes
-    digest = verdict._signed_digest(*stored, signer.sig_public())
-    with verdict._SIGNED_LOCK:
-        assert verdict._SIGNED[digest] == 1  # the epoch the verdict of the record reads later
     checks.clear()
     assert verdict._signed_epoch(*stored, signer.sig_public()) == 1
     assert checks == []
-    # a record of another kind is no subscription: nothing is handed to the worker
+    # the check of the stored bytes made anew gives the answer that was kept
+    with verdict._SIGNED_LOCK:
+        verdict._SIGNED.clear()
+    assert verdict._signed_epoch(*stored, signer.sig_public()) == 1
+    assert len(checks) == 1
+    # a record of another kind is no subscription: no check of it is kept
+    with verdict._SIGNED_LOCK:
+        verdict._SIGNED.clear()
     other = _sealed(str(uuid7()), owner, signer, kind="anthropic_api_key")
     records.verify_record(other, owner=UUID(owner), kind="anthropic_api_key", author=author, epoch=1)
-    assert len(handed) == 1
+    assert not verdict._SIGNED
 
 
-def test_a_refused_record_hands_nothing_to_the_worker(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Every refusal of `verify_record` comes before the check of the stored bytes: the oversized record, the forged
-    signature, a header of another owner and a stale epoch."""
+def test_the_kept_check_of_a_write_answers_only_for_its_bytes_and_key(checks: list[bytes]) -> None:
+    """Another ciphertext, signature, header or key is checked anew and does not verify."""
+    owner, signer = str(uuid7()), Identity.generate()
+    author = records.Author(UUID(owner), "user", signer.sig_public())
+    record, other = (_sealed(str(uuid7()), owner, signer) for _ in range(2))
+    records.verify_record(record, owner=UUID(owner), kind="claude_subscription", author=author, epoch=1)
+    checks.clear()
+    header, ct, sig = _stored(record)
+    other_header, other_ct, other_sig = _stored(other)
+    key = signer.sig_public()
+    for parts in (
+        (other_header, ct, sig, key),
+        (header, other_ct, sig, key),
+        (header, ct, other_sig, key),
+        (header, ct, sig, Identity.generate().sig_public()),
+    ):
+        assert verdict._signed_epoch(*parts) is None
+    assert len(checks) == 4
+
+
+def _stored(record: dict[str, Any]) -> tuple[str, bytes, bytes]:
+    return canonical(record["header"]).decode("ascii"), b64u_decode(record["ct"]), b64u_decode(record["sig"])
+
+
+def _answer(check: Callable[[], object]) -> object:
+    try:
+        return check()
+    except CryptoError as error:
+        return error.code
+
+
+def test_the_check_of_a_write_answers_as_the_reference_check() -> None:
+    """`records._checked`, which keeps the parts it makes, and `signed.verify` give the same header and ciphertext for a
+    good record and the same code for every fault, also where a record has two of them."""
+    owner, signer = str(uuid7()), Identity.generate()
+    good = _sealed(str(uuid7()), owner, signer)
+    header, big = good["header"], b64u_encode(b"x" * (credential_format.MAX_CT_BYTES + 1))
+    cases: dict[str, tuple[object, object]] = {
+        "good": (good, None),
+        "no record": ([], "header_invalid"),
+        "a key too few": ({"header": header, "ct": good["ct"]}, "header_invalid"),
+        "a key too many": ({**good, "more": 1}, "header_invalid"),
+        "a header of another version": ({**good, "header": {**header, "v": 2}}, "header_invalid"),
+        "a header that is not ASCII": ({**good, "header": {**header, "id": "\u00e4"}}, "non_ascii"),
+        "a ciphertext that is no text": ({**good, "ct": 1}, "header_invalid"),
+        "a ciphertext with padding": ({**good, "ct": good["ct"] + "="}, "header_invalid"),
+        "a ciphertext too long": ({**good, "ct": big}, "size_exceeded"),
+        "too long and a malformed signature": ({**good, "ct": big, "sig": "!"}, "size_exceeded"),
+        "a malformed signature": ({**good, "sig": "!"}, "signature_invalid"),
+        "a signature that is no text": ({**good, "sig": None}, "signature_invalid"),
+        "a short signature": ({**good, "sig": good["sig"][:-4]}, "signature_invalid"),
+        "a changed header": ({**good, "header": {**header, "version": 2}}, "signature_invalid"),
+        "the signature of another": ({**good, "sig": _sealed(str(uuid7()), owner, signer)["sig"]}, "signature_invalid"),
+    }
+    key = signer.sig_public()
+    for name, (record, code) in cases.items():
+        expected = _answer(partial(signed.verify, credential_format.FORMAT, record, key))
+        found = _answer(partial(records._checked, record, key))
+        if isinstance(found, records.Verified):
+            assert (found.header, found.ct) == expected, name
+            assert (found.header_text, found.sig) == (canonical(header).decode("ascii"), b64u_decode(good["sig"])), name
+            assert code is None, name
+        else:
+            assert found == expected == code, name
+    other = Identity.generate().sig_public()
+    assert _answer(lambda: records._checked(good, other)) == "signature_invalid"
+
+
+def test_a_refused_record_keeps_no_check(keys: Keys) -> None:
+    """Every refusal of `verify_record` comes before the check is kept: the oversized record, the forged signature, a
+    header of another owner and a stale epoch."""
     owner = keys.bill.scene.reader.id
     signer = REGISTERED[owner]
     author = records.Author(UUID(owner), "user", signer.sig_public())
-    handed: list[object] = []
-    monkeypatch.setattr(verdict, "prepare", lambda *parts: handed.append(parts))
     kind = "claude_subscription"
     oversized = {**_sealed(str(uuid7()), owner, signer), "ct": "A" * (records.MAX_CT_CHARS + 1)}
     forged = _sealed(str(uuid7()), owner, Identity.generate())
@@ -227,79 +279,11 @@ def test_a_refused_record_hands_nothing_to_the_worker(keys: Keys, monkeypatch: p
         with pytest.raises(HubError) as refused:
             records.verify_record(record, owner=UUID(str(named)), kind=kind, author=author, epoch=epoch)
         assert refused.value.code == code
-    assert handed == []
+    assert not verdict._SIGNED
 
 
-def test_a_check_prepared_for_a_signature_that_does_not_verify_keeps_none(checks: list[bytes]) -> None:
-    owner, signer = str(uuid7()), Identity.generate()
-    record = _sealed(str(uuid7()), owner, signer)
-    stored = (canonical(record["header"]).decode("ascii"), b64u_decode(record["ct"]), b64u_decode(record["sig"]))
-    assert verdict.prepare(*stored, signer.sig_public()).result(timeout=30) == 1
-    assert verdict.prepare(*stored, Identity.generate().sig_public()).result(timeout=30) is None
-    assert len(checks) == 2
-
-
-def test_an_empty_held_block_hands_nothing_to_the_worker(checks: list[bytes]) -> None:
-    """A `held` block in which `prepare` gets no check gives the worker no job, and the next check outside a block
-    goes to the worker at once again (`held` resets the held checks when it ends)."""
-    with verdict.held():
-        pass
-    _settle()
-    assert checks == []
-    owner, signer = str(uuid7()), Identity.generate()
-    record = _sealed(str(uuid7()), owner, signer)
-    stored = (canonical(record["header"]).decode("ascii"), b64u_decode(record["ct"]), b64u_decode(record["sig"]))
-    assert verdict.prepare(*stored, signer.sig_public()).result(timeout=30) == 1
-    assert len(checks) == 1
-
-
-def test_a_held_block_hands_its_checks_to_the_worker_when_it_ends(checks: list[bytes]) -> None:
-    """`verdict.held` (the rotation of an organization's key, `orgowned.rotate_org`): the checks `prepare` gets inside
-    the block wait until it ends - also through a nested block - and are then all made by the worker, each with its
-    result in its future; none is skipped."""
-    owner, signer = str(uuid7()), Identity.generate()
-    stored: list[tuple[str, bytes, bytes]] = []
-    for _ in range(3):
-        record = _sealed(str(uuid7()), owner, signer)
-        header = canonical(record["header"]).decode("ascii")
-        stored.append((header, b64u_decode(record["ct"]), b64u_decode(record["sig"])))
-    with verdict.held():
-        first = verdict.prepare(*stored[0], signer.sig_public())
-        with verdict.held():
-            second = verdict.prepare(*stored[1], Identity.generate().sig_public())
-        third = verdict.prepare(*stored[2], signer.sig_public())
-        _settle()
-        assert checks == []
-        assert [first.done(), second.done(), third.done()] == [False, False, False]
-    assert [first.result(timeout=30), second.result(timeout=30), third.result(timeout=30)] == [1, None, 1]
-    assert len(checks) == 3
-    # outside a block a check goes to the worker at once, as before
-    _settle()
-    assert verdict.prepare(*stored[0], signer.sig_public()).result(timeout=30) == 1
-
-
-def test_a_failing_check_in_a_held_block_ends_in_its_future_and_the_next_check_goes_on(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A check of a `held` block that fails with something other than a `CryptoError` carries exactly that error in
-    its future, as `ThreadPoolExecutor.submit` does, and the next check of the same block still gets its result."""
-    owner, signer = str(uuid7()), Identity.generate()
-    stored: list[tuple[str, bytes, bytes]] = []
-    for _ in range(2):
-        record = _sealed(str(uuid7()), owner, signer)
-        header = canonical(record["header"]).decode("ascii")
-        stored.append((header, b64u_decode(record["ct"]), b64u_decode(record["sig"])))
-    error = RuntimeError("check failed")
-    original = verdict.verify_stored
-
-    def failing(header: Any, ct: bytes, sig: bytes, key: bytes) -> dict[str, object]:
-        if sig == stored[0][2]:
-            raise error
-        return original(header, ct, sig, key)
-
-    monkeypatch.setattr(verdict, "verify_stored", failing)
-    with verdict.held():
-        broken = verdict.prepare(*stored[0], signer.sig_public())
-        following = verdict.prepare(*stored[1], signer.sig_public())
-    assert broken.exception(timeout=30) is error
-    assert following.result(timeout=30) == 1
+def test_the_checks_a_write_keeps_stay_within_the_bound(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(verdict, "SIGNED_KEPT", 2)
+    for index in range(3):
+        verdict.keep(str(index), b"ct", b"sig", b"key", index)
+    assert list(verdict._SIGNED.values()) == [1, 2]
