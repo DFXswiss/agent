@@ -283,7 +283,7 @@ def hub_pool(migrated_db: HubDatabase) -> Iterator[HubPool]:
         pool.close()
 
 
-def _checkpoints(owner:psycopg.Connection[Any], desk: Desk) -> None:
+def _checkpoints(owner: psycopg.Connection[Any], desk: Desk) -> None:
     """The checkpoints, pins and failed starts of `_CHECKPOINTS` to `_FAILURES` (seeded after the fixture of #1872)."""
     values = {"now": desk.hub.clock(), "device": desk.scene.device.id}
     with owner.transaction():

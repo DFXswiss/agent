@@ -21,6 +21,9 @@ so they run without parallel workers and JIT; every statement of the hub runs as
 
 `CLIENTS` clients of the device ask for its state at the same time from the hub's first request on, on the pools of the
 served hub (`hub_pool`): every single request within 100 ms, the cold first ones included. Nothing here hides a call.
+Before its first request each test prepares the connections of the device calls with the function the served hub calls
+at its start, before it listens (`_started`): here after the seed, since the served hub starts on a database that has
+its rows. So the first request is the first one after a start of the served hub.
 
 The "before" figures of ADR-1191 section 6 come from this same file on the base branch's source, run with
 `AGENT_HUB_E87_BEFORE=1` (`BEFORE`): only the check of the plan, which names the index of this change, is left out
@@ -37,12 +40,11 @@ from collections.abc import Callable, Iterator
 from typing import Any, cast
 from uuid import UUID
 
-import psycopg
 import pytest
-from psycopg_pool import ConnectionPool
 
 from agent_core.record.connection import parse_connection_string
-from agent_hub.db.pool import open_served_pool
+from agent_hub.db.pool import HubPool, open_served_pool
+from agent_hub.device import rehearsal
 from agent_hub.device.state import LIVE_SQL
 from agent_hub.operations import remote
 from agent_hub.sessions import device_state
@@ -60,7 +62,7 @@ concurrent_clients`), each with its own connection, signature and nonces."""
 
 
 @pytest.fixture
-def hub_pool(migrated_db: HubDatabase) -> Iterator[ConnectionPool[psycopg.Connection[Any]]]:
+def hub_pool(migrated_db: HubDatabase) -> Iterator[HubPool]:
     """The served hub's pools as `agent_hub.app` opens them (`open_served_pool`), not the smaller pool of the other hub
     tests, so the requests here wait as they do in production."""
     pool = open_served_pool(parse_connection_string(migrated_db.writer_url))
@@ -201,6 +203,12 @@ def _calls(call: Callable[[], object]) -> list[float]:
     return found
 
 
+def _started(ops: Ops, pool: HubPool) -> None:
+    """The start of the served hub before it listens (`agent_hub.app`): its own function prepares the connections of the
+    device calls (`agent_hub.device.rehearsal.prepare`). Printed: what it prepared."""
+    print(f"\nE-87 the start: {rehearsal.prepare(pool, ops.hub.config, ops.hub.clock)}")
+
+
 def _nodes(node: dict[str, Any]) -> list[dict[str, Any]]:
     """`node` of a JSON plan and every node below it."""
     return [node, *(found for child in node.get("Plans", []) for found in _nodes(child))]
@@ -266,7 +274,7 @@ def _session_list(ops: Ops, device: UUID, figures: dict[str, list[float]]) -> No
 @pytest.mark.timing
 @pytest.mark.timeout(900)
 def test_remote_children_and_the_device_state_answer_within_100_ms_beside_a_long_history(
-    seeded: tuple[Ops, str], monkeypatch: pytest.MonkeyPatch, former_session_list: list[float]
+    seeded: tuple[Ops, str], hub_pool: HubPool, monkeypatch: pytest.MonkeyPatch, former_session_list: list[float]
 ) -> None:
     ops, child = seeded
     print(
@@ -323,6 +331,7 @@ def test_remote_children_and_the_device_state_answer_within_100_ms_beside_a_long
         assert response.status_code == 200, response.text
         listed.append(response.json()["remote_children"])
 
+    _started(ops, hub_pool)
     gc.collect()
     for _ in range(TRIES):
         state()
@@ -343,7 +352,7 @@ def test_remote_children_and_the_device_state_answer_within_100_ms_beside_a_long
 @pytest.mark.timing
 @pytest.mark.timeout(900)
 def test_the_device_state_answers_within_100_ms_for_concurrent_clients(
-    seeded: tuple[Ops, str], monkeypatch: pytest.MonkeyPatch
+    seeded: tuple[Ops, str], hub_pool: HubPool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`CLIENTS` clients of the device ask for its state at the same time, `TRIES` times each, from the hub's first
     request on: every single request at the hub (ADR-1191 section 2: its wait for a worker thread, a pool connection
@@ -367,6 +376,7 @@ def test_the_device_state_answers_within_100_ms_for_concurrent_clients(
             answers.append((body["sessions"], body["remote_children"]))
 
     threads = [threading.Thread(target=run, args=(client,)) for client in clients]
+    _started(ops, hub_pool)
     gc.collect()
     for thread in threads:
         thread.start()
@@ -387,7 +397,7 @@ def test_the_device_state_answers_within_100_ms_for_concurrent_clients(
 @pytest.mark.timing
 @pytest.mark.timeout(900)
 def test_the_device_state_answers_within_100_ms_for_concurrent_devices(
-    seeded: tuple[Ops, str], monkeypatch: pytest.MonkeyPatch
+    seeded: tuple[Ops, str], hub_pool: HubPool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`CLIENTS` distinct devices of the workgroup - the measured one with its history and `CLIENTS - 1` enrolled
     devices of their own identity - ask for their state at the same time, `TRIES` times each, from the hub's first
@@ -411,6 +421,7 @@ def test_the_device_state_answers_within_100_ms_for_concurrent_devices(
                 return
 
     threads = [threading.Thread(target=run, args=(client,)) for client in clients]
+    _started(ops, hub_pool)
     gc.collect()
     for thread in threads:
         thread.start()
