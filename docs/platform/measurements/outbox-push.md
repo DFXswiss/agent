@@ -239,6 +239,42 @@ No assertion of a test failed: each error is the check after a test that a state
 **Lost, because the output of a run is cut:** the endpoint's own figure, the time of every single push, the texts of the statements over 100 ms and the statements of the lock's holders.
 The endpoint's step was green, which does not say that it stayed within 100 ms.
 
+### The last run: the served hub, the endpoint and the heavy test runs
+
+Run `tr-a38782310ece` on dc562f27, 2026-12-25 from 18:22 UTC, on 2 cores, with #2708 and #2769 in it.
+What left the run: [outbox-push/last-run-2026-12-25.txt](outbox-push/last-run-2026-12-25.txt).
+
+**Pull and push on the hub as it serves**, with the full repair, [by the plan fixed before](#the-served-hub-pull-and-push-at-both-intervals).
+Each cell is the slowest request in ms by the hub's own time and how many of all took over 100 ms:
+
+| Load | Route | Turn 1, 5 ms | Turn 2, 0.2 ms | Turn 3, 0.2 ms | Turn 4, 5 ms |
+|---|---|---|---|---|---|
+| Without a burst | Pull | 69.3 (0 of 192) | 68.9 (0 of 192) | 68.3 (0 of 192) | 66.4 (0 of 192) |
+| Without a burst | Push | 32.7 (0 of 192) | 32.2 (0 of 192) | 34.7 (0 of 192) | 31.5 (0 of 192) |
+| Bursts by the clock | Pull | 215.4 (57 of 864) | 147.9 (74 of 864) | 157.8 (75 of 864) | 207.2 (55 of 864) |
+| Bursts by the clock | Push | 163.9 (23 of 864) | 127.3 (14 of 864) | 143.9 (17 of 864) | 151.7 (23 of 864) |
+
+- All four turns were valid (13.9, 14.5, 14.1 and 13.9 % of the windows busy), so none was repeated.
+- **Neither route stays within 100 ms beside the bursts, at either interval.**
+- **0.2 ms is worse for the number of slow pulls:** 149 of 1,728 go over, at 5 ms 112 of 1,728.
+  Its slowest pull is faster: 157.8 against 215.4 ms.
+- **0.2 ms is better for the pushes in both:** 31 against 46 of 1,728 go over, the slowest takes 143.9 against 163.9 ms.
+- The hub's CPU time is nearly the same (27.7 s against 27.3 and 27.4 s in 90 s), with about 1.7 times the voluntary context switches.
+- At 5 ms 12 statements took over 100 ms, at 0.2 ms none.
+  Six of the 12 left the run: two of the push (101.9 and 119.9 ms), three resets of a pool connection (113.8 to 116.0 ms) and one read for the notifications (102.5 ms).
+- The client's slowest times are up to 49 ms longer than the hub's own (turn 4, push), so a request can also wait before the hub counts it.
+- These pushes are not comparable with those of [the repeat](#the-repeat-before-and-after-in-one-run): small tables, another client, and there a burst began with most pushes.
+
+**The endpoint's own figure is 110.9 ms**, 83.9 ms of it in 41 statements, so over the bound.
+[It does not measure the full repair](#what-the-row-of-the-endpoint-measures).
+
+**The seven touched heavy test runs are all green**, also the five that were red in the repeat.
+Two things changed since then, #2769 and [the place of the database](#where-the-databases-lay); which of them ended the errors without a pause of the collector is not measured.
+
+**One check is red:** `test_ci_plan.py` misses the measured seconds of new test files of this change in `tests/platform/shard_seconds/`.
+They have to be measured by a run.
+No repeat of this run was made.
+
 ## Where the time goes
 
 From the slowest original of each case in run 2 (ms):
@@ -302,7 +338,7 @@ The savings are the measured times of what each step removes in the two slowest 
 - **The cause itself.**
   Fewer round trips mean fewer waits; what one wait costs beside a busy thread stays the same.
   Which function runs in production's bursts is not known; [outbox-push/interpreter-holders.md](outbox-push/interpreter-holders.md) lists the candidates from the code and what would name it.
-  A shorter switch interval of the hub's interpreter (5 ms today, 0.2 ms in the guest and the runner, ADR-414) is the subject of #2708.
+  Since #2708 the hub that serves has a switch interval of 0.2 ms, as the guest and the runner (ADR-414), instead of 5 ms.
 - **Eight savepoint commands**, 1.5 ms in the slowest push of 8 items and 34.8 ms in that of 24.
   psycopg's own savepoint waits at its begin and at its end also inside a pipeline, so a pipeline around it saves nothing.
 - **Two writes of a `metrics` item**: the answer of the first decides which work VMs count, and a later item of the same push reads the rows of the second.
@@ -635,6 +671,21 @@ Its tables are small, unlike production's.
 The pace comes from a trial with one full turn at 5 and one at 0.2 ms.
 Both were valid (15.3 and 15.7 % of the windows), each took under two minutes, and no round fell behind.
 The trial ran on one core, once per interval, so its times are no evidence for the comparison and are not used.
+The results are [above](#the-last-run-the-served-hub-the-endpoint-and-the-heavy-test-runs).
+
+### Where the databases lay
+
+A test VM has a small real disk (about 1.4 GB free) and a large encrypted volume under `/tmp`, on which an fsync was seen to stall for up to 89.8 ms under heavy writing (another run of the same task).
+
+| Run | Data | Write-ahead log |
+|---|---|---|
+| The runs with all 11,765,396 events | The volume under `/tmp` | The volume under `/tmp` |
+| `tr-a38782310ece` | The volume under `/tmp` | The real disk |
+
+- For the first row the place is concluded, not recorded: a database of 12.7 GB does not fit on the real disk, and the script took the volume with more room.
+- So a `COMMIT` or a full table write in those runs can hold a stall of that volume.
+  Whether one of their slow requests does is not known; the branch and `develop` were measured on the same volume.
+- In the last run the real disk had at least 1,599 MB free, the volume under `/tmp` 16,392 MB.
 
 ## Volume
 
