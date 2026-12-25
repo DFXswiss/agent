@@ -2985,6 +2985,9 @@ wipe never changes the identity (legacy rule).
   - Columns: `scope_id` PK, `start_seq`, `begun_at` (runner migration `20261216093000_inbox_start`)
   - Notes: the present position at which the device began a workgroup scope it got for the first time (ADR-538 §6a, `05-runner.md` §2.3); events at or below it are fetched only as named.
     No row: the scope was pulled from its start.
+- Table: `inbox_begin`
+  - Columns: `scope_id` PK, `scope_seq` (runner migration `20261225021500_inbox_begin`)
+  - Notes: the last position a begin of a workgroup scope handled that has not ended, written with that event's consumers and deleted when the scope gets its cursor (ADR-538 §6a, `05-runner.md` §2.3).
 - Table: `golden`
   - Columns: `version` PK, `lima_name`, `claude_version`, `guest_version`, `image_digest`, `built_at`, `state` CHECK in (`building`,`ready`,`retired`), `guest_changes` text[] default empty (runner migration `0058_golden_guest_changes`)
   - Notes: `guest_changes`: the names of the guest contract changes of the golden's guest (`src/agent_guest/contract_changes/`), which the gates after guest 0.32.0 ask for (ADR-491); empty for a golden of the former rule

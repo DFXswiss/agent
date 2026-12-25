@@ -99,7 +99,7 @@ hub/credentials: program login,2026-12-24T14:22:44Z,231.924,4,fail
 
 hub/crypto and db,2026-12-25T01:36:54Z,113.730,4,pass
 
-hub/dates and events,2026-12-25T01:38:12Z,212.623,4,pass
+hub/dates and events,2026-12-25T02:34:33Z,201.755,4,pass
 
 hub/deploy and release,2026-12-25T00:47:36Z,488.142,4,pass
 
@@ -321,7 +321,7 @@ runner/guest link and inbox,2026-12-24T20:34:46Z,116.001,1,pass
 
 runner/install and metrics,0,0,,
 
-runner/login,2026-12-25T00:20:34Z,95.685,1,fail
+runner/login,2026-12-25T02:58:33Z,215.116,2,pass
 
 runner/logs and mail,2026-12-24T13:34:30Z,87.100,4,pass
 
@@ -337,7 +337,7 @@ runner/organizations,2026-12-24T13:40:37Z,91.103,4,pass
 
 runner/prompts,2026-12-24T13:34:30Z,212.640,4,fail
 
-runner/queries,2026-12-25T01:03:43Z,56.291,4,pass
+runner/queries,2026-12-25T02:28:13Z,43.654,4,pass
 
 runner/quota,2026-12-24T20:43:11Z,79.074,1,pass
 
@@ -395,7 +395,7 @@ tool/sessions,2026-12-24T13:45:57Z,292.298,4,fail
 
 tool/setup,2026-12-24T13:40:12Z,337.397,4,fail
 
-tool/subscriptions,2026-12-24T13:54:23Z,586.096,4,fail
+tool/subscriptions,2026-12-25T02:14:05Z,361.106,1,pass
 
 tool/tasks,2026-12-24T13:50:17Z,337.920,4,fail
 
