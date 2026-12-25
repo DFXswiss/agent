@@ -22,7 +22,6 @@ from agent_hub.costs import record
 from agent_hub.http import timing
 from agent_hub.outbox import process, routes
 from agent_hub.outbox.bodies import RawItem
-from agent_hub.subscriptions import outbox as subscriptions
 from agent_hub.subscriptions import tokens
 from agent_hub.usage import outbox as usage
 from tests.platform.hub.events.support import Json
@@ -183,7 +182,7 @@ def _failing(monkeypatch: pytest.MonkeyPatch, sqlstate: str, times: int) -> list
             connection.execute(f"DO $$ BEGIN RAISE EXCEPTION 'refused' USING ERRCODE = '{sqlstate}'; END $$")
         add(connection, rows)
 
-    monkeypatch.setattr(subscriptions.tokens, "add", failing)
+    monkeypatch.setattr(tokens, "add", failing)  # `subscriptions.outbox` reads it from the module
     return calls
 
 
@@ -220,7 +219,12 @@ def test_any_other_failure_inside_the_pipeline_fails_the_push_and_stores_nothing
 def test_the_first_failure_of_the_pipeline_is_the_one_raised(outbox: Outbox) -> None:
     """A later statement of an aborted pipeline reports only that it did not run: the block raises the cause."""
     with outbox.hub.pool.connection() as connection:
-        with pytest.raises(psycopg.errors.NumericValueOutOfRange), connection.transaction(), connection.pipeline():
-            connection.execute("SELECT 9223372036854775807::bigint + %s::bigint", (1,))
-            connection.execute("SELECT 1")
+
+        def refused() -> None:
+            with connection.transaction(), connection.pipeline():
+                connection.execute("SELECT 9223372036854775807::bigint + %s::bigint", (1,))
+                connection.execute("SELECT 1")
+
+        with pytest.raises(psycopg.errors.NumericValueOutOfRange):
+            refused()
         assert connection.execute("SELECT 1").fetchone() == (1,)

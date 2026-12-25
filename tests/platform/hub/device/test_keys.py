@@ -125,7 +125,8 @@ def test_the_key_read_is_one_statement_without_a_transaction(fleet: Fleet) -> No
     owner = "device key read"
     with timing.attributed(owner):
         found = keys.resolve_device(fleet.hub.app.state.hub, keys.key_id_of(device.id))
-    assert found is not None and found.refusal is None
+    assert found is not None
+    assert found.refusal is None
     counts = {
         item.shape.text: item.count for item in timing.TIMINGS.snapshot().statements if item.owner == f"job {owner}"
     }

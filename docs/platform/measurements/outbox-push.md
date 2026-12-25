@@ -54,6 +54,30 @@ Every push of it, and every statement of the slowest original of each case: [out
 - Beside the busy interpreter the statements alone take over 100 ms in 19 of the 40 pushes of 8 items and in all 20 of 24 items.
   The time outside them reaches at most 64.4 ms.
 
+### Without the repair, at two switch intervals
+
+Run `tr-1784e9018b98` of #2708 on 2 cores, with this script on the tree of #2708, so without the four steps below.
+It ran the turns 5, 0.2, 0.2 and 5 ms of the interpreter's switch interval; each cell is the slowest push in ms and how many of all took over 100 ms:
+
+| Load | Push | Turn 1, 5 ms | Turn 2, 0.2 ms | Turn 3, 0.2 ms | Turn 4, 5 ms |
+|---|---|---|---|---|---|
+| Idle | 8 items | 20.8 (0 of 40) | 19.3 (0 of 40) | 31.4 (0 of 40) | 20.2 (0 of 40) |
+| Idle | 24 items | 68.9 (0 of 20) | 52.3 (0 of 20) | 62.0 (0 of 20) | 70.5 (0 of 20) |
+| Bursts, first form | 8 items | 162.8 (38 of 1,378) | 166.0 (50 of 1,292) | 181.6 (52 of 1,192) | 181.4 (36 of 1,222) |
+| Bursts, first form | 24 items | 213.4 (33 of 253) | 190.9 (20 of 239) | 185.2 (20 of 238) | 244.9 (33 of 212) |
+| Bursts, first form | Copy of 24 items | 164.4 (3 of 253) | 64.0 (0 of 239) | 88.3 (0 of 238) | 155.5 (4 of 212) |
+| Permanently busy | 8 items | 123.2 (10 of 40) | 53.9 (0 of 40) | 52.7 (0 of 40) | 121.4 (8 of 40) |
+| Permanently busy | 24 items | 147.7 (20 of 20) | 89.5 (0 of 20) | 93.2 (0 of 20) | 159.5 (20 of 20) |
+
+- The burst rows are **harder than production's figures**: they come from the first form of that load, [corrected since](#how-the-bursts-are-built).
+  They are not comparable with a run of the corrected form.
+- The other rows are not touched by that correction.
+
+### After the repair: not measured yet
+
+Run `tr-3f40ab42caaa` on 145d27cc ended after 70 seconds, before any test and any push: lint and types found three faults in the new tests.
+They are corrected; the run has to be made again.
+
 ## Where the time goes
 
 From the slowest original of each case in run 2 (ms):
