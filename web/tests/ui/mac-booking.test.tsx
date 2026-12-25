@@ -253,6 +253,42 @@ describe('the booking of a dedicated Mac', () => {
     expect(t.client.of(`POST ${path}/end`)[0]!.body).toEqual({ booking_id: BOOKING });
   });
 
+  it('says when a booking pending on an agent’s request can be cancelled', async () => {
+    const t = await taskWorld();
+    on(t);
+    const pending = { ...EMPTY, booking: booking(FIRST, undefined, 'pending'), can_end: false };
+    t.client.on(`GET /v1/workgroups/${t.wg}/mac-booking`, () => pending);
+    page(t);
+    await screen.findByTestId('wg-settings.mac.state');
+    expect(screen.getByTestId('wg-settings.mac.end.hint')).toHaveTextContent('once the agent’s request');
+    const waiting = within(openActions()).getByTestId('wg-settings.mac.end');
+    expect(waiting).toHaveTextContent('Cancel the booking');
+    expect(waiting).toBeDisabled();
+  });
+
+  it('cancels a member’s booking that still waits for its box, after a confirmation', async () => {
+    const t = await taskWorld();
+    on(t);
+    const path = `/v1/workgroups/${t.wg}/mac-booking`;
+    let current: unknown = { ...EMPTY, booking: booking(FIRST, undefined, 'pending'), can_end: true };
+    t.client.on(`GET ${path}`, () => current);
+    t.client.on(`POST ${path}/end`, () => {
+      current = EMPTY;
+      const voided = { ...booking(FIRST, undefined, 'pending'), state: 'void', ended_at: '2026-12-14T11:00:00.000Z' };
+      return { booking: { ...voided, ended_by: t.me.id } };
+    });
+    page(t);
+    await screen.findByTestId('wg-settings.mac.state');
+    expect(screen.queryByTestId('wg-settings.mac.end.hint')).toBeNull();
+    fireEvent.click(within(openActions()).getByTestId('wg-settings.mac.end'));
+    const dialog = await screen.findByTestId('wg-settings.mac.end.dialog');
+    expect(dialog).toHaveTextContent('Cancel the booking of the Mac?');
+    expect(within(dialog).getByTestId('wg-settings.mac.end.text')).toHaveTextContent('nothing is charged');
+    fireEvent.click(within(dialog).getByTestId('wg-settings.mac.end.dialog.confirm'));
+    expect(await screen.findByTestId('wg-settings.mac.none')).toBeVisible();
+    expect(t.client.of(`POST ${path}/end`)[0]!.body).toEqual({ booking_id: BOOKING });
+  });
+
   it('shows a reader the booking without a control, and nothing while the hub has it off', async () => {
     const t = await taskWorld({ member: true });
     const read = await idOf('wg mac-booking read');

@@ -25,7 +25,7 @@ def knows_reasons(bill: Bill, device: Actor | None = None) -> None:
 
 def refused(ops: Ops, session: str, device: Actor | None = None) -> tuple[Json, Json]:
     """The answer of a refused `mac.request` and the answer of its repetition."""
-    body = ops.request(session, "mac.request", **({} if device is None else {"device": device}))
+    body = ops.request(session, "mac.request", device=device)
     body["mac_booking"] = {}
     first = ops.register(body) if device is None else ops.register(body, device)
     again = ops.register(body) if device is None else ops.register(body, device)

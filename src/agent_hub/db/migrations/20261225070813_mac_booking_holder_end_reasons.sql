@@ -10,6 +10,13 @@
 -- (20261221090500_audit_wait_writes): every existing row passed the narrower check and new rows are checked at once, so
 -- no scan of the table holds its lock. A previous hub never writes the new reasons and reads a reason only to show it.
 
+-- The two partial indexes serve the statements that find the open hold of the ending sessions and of the closing tasks
+-- (`end_holds`, on every end of a session and close of a task): only open holds are in them, at most one per live
+-- booking, so each statement reads a few index entries whatever the history of the holds (the 100 ms rule of every
+-- statement, ADR-1191). The hold a request took is found by `operation_id`, which is UNIQUE already.
+
 ALTER TABLE hub.mac_booking_holder DROP CONSTRAINT mac_booking_holder_reason_check;
 ALTER TABLE hub.mac_booking_holder ADD CONSTRAINT mac_booking_holder_reason_check
   CHECK (reason IN ('moved', 'released', 'ended', 'session_ended', 'task_closed', 'request_failed')) NOT VALID;
+CREATE INDEX mac_booking_holder_open_session ON hub.mac_booking_holder (session_id) WHERE unassigned_at IS NULL;
+CREATE INDEX mac_booking_holder_open_task ON hub.mac_booking_holder (task_id) WHERE unassigned_at IS NULL;

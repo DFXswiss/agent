@@ -15,9 +15,10 @@ operation is answered by the outbox's state rules (`expired` again changes nothi
 
 After the expiries every pass voids each `pending` Mac booking whose creating `mac.request` ended `expired` or `failed`
 (`void_bookings`, ADR-1106: no Mac was booked), so the workgroup can book anew at once and is not blocked until the
-booking's end, and ends each open hold of a live booking whose `mac.request` ended so (reason `request_failed`). The sweep reads the state of the operations, so it is idempotent and catches up after a crash or a
-failed pass; it runs after the expiries' commit and their frames and signals, without the audit lock
-(`agent_hub.macbooking.outbox` voids the booking of a request the runner ends, in the same outbox item).
+booking's end, and ends each open hold of a live booking whose `mac.request` ended so (reason `request_failed`). The
+sweep reads the state of the operations, so it is idempotent and catches up after a crash or a failed pass; it runs
+after the expiries' commit and their frames and signals, without the audit lock (`agent_hub.macbooking.outbox`
+voids the booking of a request the runner ends, in the same outbox item).
 
 The job searches for overdue operations without any lock (`_due`), served by the partial index `operation_unstarted` of
 the operations that wait for their decision or their start, and takes the global audit lock only when it found one
@@ -88,8 +89,8 @@ def void_bookings(context: Any) -> int:
     """Void every `pending` booking whose creating `mac.request` ended `expired` or `failed`, and end every open hold
     a `mac.request` took that ended so (module docstring); the larger of the two counts, so the caller repeats while
     either filled its batch. A transaction of its own without the audit lock: it writes no audit row and waits for no
-    lock, since booking rows another transaction holds (every other writer holds the audit lock before such a row, "Lock order" of
-    `agent_hub.macbooking.store`) are skipped and found by the next pass."""
+    lock, since booking rows another transaction holds (every other writer holds the audit lock before such a row,
+    "Lock order" of `agent_hub.macbooking.store`) are skipped and found by the next pass."""
     now = context.clock()
     with context.pool.connection() as connection, connection.transaction():
         rows = connection.execute(

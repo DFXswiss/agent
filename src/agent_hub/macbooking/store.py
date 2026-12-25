@@ -22,7 +22,8 @@
   `20261225070813_mac_booking_holder_end_reasons`): the hub ends the open row when the holding session ends
   (`session_ended`), when the holder's task closes (`task_closed`) and when the `mac.request` that took it fails or
   expires (`request_failed`); the booking goes on without a holder, as after a release.
-- **End** (`end`): a member ends the booking early, never before its minimum period passed (`MinimumNotPassed`).
+- **End** (`end`): a member ends the booking early, never before its minimum period passed (`MinimumNotPassed`); a
+  member's booking still waiting for its box is cancelled at once (`cancellable`: `void`, `ended_by`, nothing charged).
 - **Agents** (`agents`): the live sessions of the workgroup a member may give the Mac to, each with whether its device
   can carry a booking (it announced `mac.booking` and reports a stock of Macs) and whether it is the booking's device.
 
@@ -245,9 +246,9 @@ def end_holds(
     """End the open holds of the sessions, or of the tasks when `tasks` is given (module docstring): the holding session
     ended (`SESSION_ENDED`, `agent_hub.sessions.transitions.record_all`) or its task closed (`TASK_CLOSED`,
     `agent_hub.sessions.taskstate.close_tasks`); the booking goes on without a holder, like after a `mac.release`. One
-    statement, which only the open holds match (at most one per booking, the partial index `mac_booking_holder_open`),
-    and no answer is read, so a caller that sends its statements in a pipeline waits for none of it. Called under the
-    audit lock ("Lock order")."""
+    statement, served by the partial indexes `mac_booking_holder_open_session` and `mac_booking_holder_open_task` of
+    the open holds (at most one per booking), and none while `ids` is empty; no answer is read, so a caller that sends
+    its statements in a pipeline waits for none of it. Called under the audit lock ("Lock order")."""
     column, ids = ("session_id", sessions) if tasks is None else ("task_id", tasks)
     if ids:
         connection.execute(
@@ -396,9 +397,12 @@ def activate(connection: Connection, booking: Booking, now: datetime) -> Booking
     return cast(Booking, by_id(connection, booking.id))
 
 
-def void(connection: Connection, booking: Booking, now: datetime) -> None:
-    """The booking's `mac.request` failed or expired: no Mac was booked."""
-    connection.execute("UPDATE hub.mac_booking SET state = 'void', ended_at = %s WHERE id = %s", (now, booking.id))
+def void(connection: Connection, booking: Booking, now: datetime, *, user: UUID | None = None) -> None:
+    """No Mac was booked: the booking's `mac.request` failed or expired, or the member `user` cancelled a booking that
+    has no box yet (`end`, `ended_by`)."""
+    connection.execute(
+        "UPDATE hub.mac_booking SET state = 'void', ended_at = %s, ended_by = %s WHERE id = %s", (now, user, booking.id)
+    )
     _unassign(connection, booking.id, now, "ended")
 
 
@@ -406,9 +410,28 @@ def charged(connection: Connection, booking_id: UUID) -> None:
     connection.execute("UPDATE hub.mac_booking SET minimum_charged = true WHERE id = %s", (booking_id,))
 
 
+def cancellable(booking: Booking) -> bool:
+    """A member's booking that waits for its box (`pending`, no `mac.request` created it): a member cancels it at once,
+    since nothing was started or charged (`end`). A booking pending on the `mac.request` that created it is not: that
+    request may be assigning the box right now (`pending_request`)."""
+    return booking.state == "pending" and booking.operation_id is None
+
+
+def can_end(booking: Booking | None, now: datetime) -> bool:
+    """Whether a member may end the booking now (`end`): cancel it without a box, or end it once active and its minimum
+    period passed."""
+    if booking is None:
+        return False
+    return cancellable(booking) or (booking.state == "active" and now >= booking.minimum_until)
+
+
 def end(connection: Connection, booking: Booking, user: UUID, now: datetime) -> Booking:
-    """A member ends the booking now (module docstring); `MinimumNotPassed` before its minimum period passed."""
-    if booking.state != "active" or now < booking.minimum_until:
+    """A member ends the booking now (module docstring): a booking without a box becomes `void` (`cancellable`), an
+    active one `ended`; `MinimumNotPassed` before its minimum period passed or while its creating request runs."""
+    if cancellable(booking):
+        void(connection, booking, now, user=user)
+        return cast(Booking, by_id(connection, booking.id))
+    if not can_end(booking, now):
         raise MinimumNotPassed(str(booking.id))
     connection.execute(
         "UPDATE hub.mac_booking SET state = 'ended', ends_at = %s, ended_at = %s, ended_by = %s WHERE id = %s",

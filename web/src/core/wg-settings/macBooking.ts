@@ -67,7 +67,8 @@ export interface MacAgent {
 
 export interface MacBookingView {
   readonly booking: MacBooking | null;
-  /** The hub's answer whether a member may end the booking now (active, its minimum period passed). */
+  /** The hub's answer whether a member may end the booking now (active, its minimum period passed), or cancel it (a
+   * member's booking that still waits for its box). */
   readonly canEnd: boolean;
   readonly agents: readonly MacAgent[];
   readonly hours: { readonly minimum: number; readonly maximum: number };
