@@ -51,11 +51,20 @@ def key_id_of(device_id: UUID | str) -> str:
 
 
 def resolve_device(context: KeyContext, key_id: str) -> ResolvedKey | None:
-    """The principal and verifier of a device key (module docstring)."""
+    """The principal and verifier of a device key (module docstring).
+
+    `RESOLVE` runs on its own (autocommit), without a `BEGIN` and a `COMMIT` around it (ADR-1191): that `COMMIT` ended
+    a transaction that only read, and yet every signed device request waited for it. The replay protection never rested
+    on it: the nonce is recorded after the signature check in a transaction of its own (`http.nonces.insert_nonce`)."""
     device_id = UUID(hex=key_id[len(DEVICE_PREFIX) :])
     signals.bind(context)
     with context.pool.connection() as connection:
-        row = connection.execute(RESOLVE, (device_id,)).fetchone()
+        connection.autocommit = True
+        try:
+            row = connection.execute(RESOLVE, (device_id,)).fetchone()
+        finally:
+            if not connection.closed:  # a broken connection is closed, and the pool discards it
+                connection.autocommit = False
     if row is None:
         return None
     state, sig_pub, disabled, kind, left_org = row

@@ -1,0 +1,91 @@
+Run tr-b93de4b2165f on aaf23c28, 2026-12-25 09:24 to 10:46 UTC, 2 CPUs, exit 1: the branch and develop 81a742b6 measured in
+one run with the same script. What follows is the text that left the run, unchanged. Only the last 8 KiB of an output leave its
+machine; the packed report had no room there, so the time of every single push, the list of the statements over 100 ms, the
+statements of the lock holders, the pieces' lengths, the idle requests of 10 reads and the endpoint's own line are lost.
+"red alone 0/3" below is no result: every one of these six repetitions ended at its time limit of 150 s (exit 124).
+
+again_3_head exit=124 seconds=150
+again_3_develop exit=124 seconds=150
+disk free 18433 MB, events 11765396, 2 CPUs
+for both measurements: 2891 s
+measurements begin 10:01:28 UTC
+measure_after exit=1 seconds=1219
+measure_before exit=1 seconds=1226
+small exit=0 seconds=126
+measurements end 10:44:19 UTC
+develop_1 exit=0 seconds=125
+develop: no time for hub/devices
+develop: no time for hub/models
+develop: no time for hub/outbox
+develop: no time for hub/subscriptions
+==== the end of the output, complete in itself
+(a) heavy runs
+{"schema": "heavy-run/v1", "test": "hub/billing and costs", "last_run": "2026-12-25T09:29:19Z", "duration_seconds": "212.954", "cpu_cores": "2", "result": "fail", "sources": "efc1bbe15c412118691869c8102c8716dc981e37ad8e1582dd49bb0f27288188"}
+{"schema": "heavy-run/v1", "test": "hub/dates and events", "last_run": "2026-12-25T09:31:24Z", "duration_seconds": "277.848", "cpu_cores": "2", "result": "pass", "sources": "7b177337f3e3e6a7455877fa76221b86c8488f0df3ab449ca685f5214892a398"}
+{"schema": "heavy-run/v1", "test": "hub/devices", "last_run": "2026-12-25T09:34:13Z", "duration_seconds": "221.784", "cpu_cores": "2", "result": "fail", "sources": "75f7c3417a0432ce8ee6ce08b6a8c27bd741a5cf82e236d0264d12f40c139568"}
+{"schema": "heavy-run/v1", "test": "hub/models", "last_run": "2026-12-25T09:36:59Z", "duration_seconds": "220.971", "cpu_cores": "2", "result": "fail", "sources": "2349b9ff71ed4a804bcfc7a10c20d828a414b5fbf112346175a9774b207c31d1"}
+{"schema": "heavy-run/v1", "test": "hub/outbox", "last_run": "2026-12-25T09:39:08Z", "duration_seconds": "248.449", "cpu_cores": "2", "result": "fail", "sources": "f8962f32bc0fb1b18200f5bb887de99ea63aba9c4ceb314a81a8512d36598c5a"}
+{"schema": "heavy-run/v1", "test": "hub/subscriptions", "last_run": "2026-12-25T09:42:03Z", "duration_seconds": "288.261", "cpu_cores": "2", "result": "fail", "sources": "7e71e25cd886c5b653e3eef4f82b484a285fc993ef9096d45b7705fa5e5b09a5"}
+{"schema": "heavy-run/v1", "test": "hub/usage", "last_run": "2026-12-25T09:45:18Z", "duration_seconds": "129.184", "cpu_cores": "2", "result": "pass", "sources": "068e5e30a95f3b2151f25d44cba400753efd33bce67bd15115a89f05e2286487"}
+(b) red tests: 8; the cause is a slow statement of the hub where ms come first
+row_1 hub/billing/test_credit.py::test_exhausted_orgs_and_balances (teardown; red alone: head 0/3, develop 0/3): 108.5 ms POST /v1/orgs gc=107.6ms/1: WITH stored AS (INSERT INTO hub.event (scope_id, scope_seq, id, scope, org_id, w
+row_1 hub/costs/test_costs_read.py::test_who_reads_the_costs (teardown; red alone: head 0/3, develop 0/3): 107.1 ms (unattributed) gc=0.0ms/0: COMMIT
+row_1 hub/costs/test_value_read.py::test_more_than_a_thousand_tasks_are_all_counted (teardown; red alone: head 0/3, develop 0/3): 166.4 ms (unattributed) gc=0.0ms/0: INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at,
+row_3 hub/device/test_enroll.py::test_platform_enrollment_waits_for_certification (teardown; red alone: head 0/3, develop 0/3): 100.4 ms thread pool gc=99.8ms/1: RESET ALL; SET ROLE NONE; SET search_path = pg_catalog, hub, pg_temp; SET TIME Z / 100.6 ms POST
+row_3 hub/device/test_state.py::test_the_limits_section_carries_the_subagent_settings (teardown; red alone: head 0/3, develop 0/3): 117.8 ms POST /v1/platform/log gc=116.6ms/1: INSERT INTO hub.audit (seq, at, actor_id, actor_kind, action, result, org_id, wg
+row_4 hub/model_credentials/test_store.py::test_a_write_out_of_form_is_refused (teardown; red alone: head 0/3, develop 0/3): 102.4 ms POST /v1/orgs gc=100.8ms/1: INSERT INTO hub.audit (seq, at, actor_id, actor_kind, action, result, org_id, wg
+row_5 hub/outbox/test_runtime_batch.py::test_a_push_stores_the_rows_its_items_stored_one_by_one[M5] (teardown; red alone: head 0/3, develop 0/3): 138.0 ms POST /v1/orgs gc=86.3ms/1: INSERT INTO hub.audit (seq, at, actor_id, actor_kind, action, result, org_id, wg
+row_6 hub/subscriptions/test_org_program_manage.py::test_an_older_runner_gets_no_login_of_a_named_subscription (teardown; red alone: head 0/3, develop 0/3): 103.5 ms thread pool gc=0.0ms/0: RESET ALL; SET ROLE NONE; SET search_path = pg_catalog, hub, pg_temp; SET TIME Z
+(c) slowest ms (over 100 ms/pushes) in the turns 5 | 0.2 | 0.2 | 5 ms; met: pushes beside a burst
+-- after, the branch
+bursts 24: 224.6 (40/40, met 40, busy 13.2 %) | 139.5 (12/41, met 41, busy 14.6 %) | 162.8 (11/41, met 41, busy 13.7 %) | 207.6 (42/42, met 42, busy 13.6 %)
+bursts 8: 170.1 (65/92, met 74, busy 14.9 %) | 147.0 (14/86, met 73, busy 14.2 %) | 134.6 (11/92, met 78, busy 13.7 %) | 168.2 (74/92, met 79, busy 14.9 %)
+hard 24: 141.7 (20/20) | 79.7 (0/20) | 79.4 (0/20) | 152.3 (20/20)
+hard 8: 102.1 (1/40) | 52.4 (0/40) | 42.8 (0/40) | 110.9 (1/40)
+idle 24: 68.4 (0/20) | 40.8 (0/20) | 44.4 (0/20) | 68.0 (0/20)
+idle 8: 33.1 (0/40) | 25.5 (0/40) | 28.1 (0/40) | 25.8 (0/40)
+none over, the slowest: bursts 24, copy 33; hard 24, copy 63; idle 24, copy 14; paced 24 78; paced 24, copy 17; paced 8 25
+statements over 100 ms: 65
+insert of the scope heads: 31 waits, the longest 129.6 ms; 254 inserts took 5 ms or more in the hub, 40 of them hold such a wait; the longest without one 127.2 ms
+red because: 65 statements of the hub took over (tests/platform/statement_budget.py)
+-- before, develop
+bursts 24: 227.0 (42/42, met 42, busy 14.2 %) | 212.1 (40/40, met 40, busy 13.0 %) | 198.6 (43/43, met 43, busy 13.6 %) | 246.8 (41/41, met 41, busy 13.1 %)
+bursts 8: 184.7 (85/90, met 87, busy 14.4 %) | 175.4 (49/84, met 79, busy 13.6 %) | 186.1 (48/88, met 86, busy 13.9 %) | 196.5 (84/94, met 87, busy 14.8 %)
+hard 24: 166.2 (20/20) | 102.1 (2/20) | 101.2 (1/20) | 180.3 (20/20)
+hard 8: 128.9 (21/40) | 59.5 (0/40) | 69.9 (0/40) | 184.5 (33/40)
+idle 24: 75.1 (0/20) | 59.8 (0/20) | 57.0 (0/20) | 80.8 (0/20)
+idle 8: 32.4 (0/40) | 32.6 (0/40) | 27.3 (0/40) | 36.1 (0/40)
+none over, the slowest: bursts 24, copy 64; hard 24, copy 74; idle 24, copy 17; paced 24 78; paced 24, copy 14; paced 8 32
+statements over 100 ms: 77
+insert of the scope heads: 179 waits, the longest 159.8 ms; 207 inserts took 5 ms or more in the hub, 155 of them hold such a wait; the longest without one 145.3 ms
+red because: 77 statements of the hub took over (tests/platform/statement_budget.py)
+(d) green: packages tree pip causes npm opaque database develop ruff format migrations markdown types hygiene test_push_end test_push_start test_usage_push_statements test_early_items test_keys test_nonce_commit test_pending test_heads_last test_scope_head_hold test_rules test_runtime_batch test_append test_parallel test_notify test_ci_check push_hold endpoint touched row_2 row_7 small develop_1
+row_1 exit=1 seconds=124
+row_3 exit=1 seconds=166
+row_4 exit=1 seconds=129
+row_5 exit=1 seconds=175
+row_6 exit=1 seconds=195
+rows_check exit=1 seconds=0
+again_1_head exit=124 seconds=150
+again_1_develop exit=124 seconds=150
+again_2_head exit=124 seconds=150
+again_2_develop exit=124 seconds=150
+again_3_head exit=124 seconds=150
+again_3_develop exit=124 seconds=150
+disk free 18433 MB, events 11765396, 2 CPUs
+for both measurements: 2891 s
+measurements begin 10:01:28 UTC
+[more packed]
+(e) small reads: interval, idle or computing, reads; median/p90/p99/slowest of a statement, of a request's db_ms per statement; slowest request (over)
+5 i 100 .063/.146/.424/1.186 .066/.154/.287/.287 36.4 (0/74)
+5 c 100 .032/.065/.100/22.195 .039/.208/.407/.417 43.8 (0/303)
+5 c 10 .038/.074/6.083/18.921 .043/.359/2.631/2.990 36.3 (0/302)
+.2 i 100 .059/.127/.404/1.041 .059/.162/.197/.197 24.8 (0/74)
+.2 c 100 .064/.111/1.187/3.358 .068/.286/.365/.410 46.3 (0/303)
+.2 c 10 .068/.747/1.554/2.418 .068/.720/.894/.944 15.0 (0/302)
+.2 i 100 .089/.205/.403/1.716 .091/.191/.257/.257 32.4 (0/74)
+.2 c 100 .063/.099/1.214/3.037 .069/.284/.414/.426 45.4 (0/303)
+.2 c 10 .067/.710/1.480/2.890 .067/.692/.938/1.105 14.8 (0/302)
+5 i 100 .071/.138/.347/2.290 .069/.175/.261/.261 33.4 (0/74)
+5 c 100 .062/.071/.114/26.286 .063/.258/.435/.442 46.3 (0/303)
+5 c 10 .064/.080/6.466/20.378 .065/.470/2.247/2.450 33.4 (0/302)
