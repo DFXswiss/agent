@@ -38,6 +38,16 @@ opens beyond its device pool, at most 10 per hub deployment (owner decision of 2
 100 connections, 3 of them reserved, and the hub used 12)."""
 
 
+FLEET_CONNECTIONS = 1
+"""The connection of the fleet's own build (`agent_hub.platform.routes`, ADR-1191): opened beyond the device pool, it
+counts against `GENERAL_POOL_MAX`, so the general lane holds one fewer (`GENERAL_LANE_MAX`)."""
+
+
+GENERAL_LANE_MAX = GENERAL_POOL_MAX - FLEET_CONNECTIONS
+"""The connections of the served hub's general lane (`open_served_pool`): `GENERAL_POOL_MAX` less the fleet's own
+connection, so the hub opens at most `GENERAL_POOL_MAX` beyond its device pool."""
+
+
 class HubPool(ConnectionPool[psycopg.Connection[Any]]):
     """The hub's pool: psycopg_pool's own, with the return of a connection counted under `thread pool`. The return has
     no public hook: `_return_connection` is psycopg_pool's private one, and
@@ -232,9 +242,9 @@ def open_served_pool(dsn: ConnectionString, *, timeout: float = 30.0) -> Connect
     """The pools of the served hub (`agent_hub.app`): both lanes open all of their connections before the hub serves,
     each warmed (`configure_warm`). The device lane holds its `DEVICE_POOL_MAX` connections, so no device call waits for
     a connection to be opened or for a fresh backend's caches (V1, ADR-1191); the general lane - the browser's calls,
-    the jobs and the threads of the process - holds its `GENERAL_POOL_MAX`, so no browser call waits for them either
+    the jobs and the threads of the process - holds its `GENERAL_LANE_MAX`, so no browser call waits for them either
     (V7): before, each lane started with one connection and its first requests opened the others. The number of
-    connections stays as it was: at most `DEVICE_POOL_MAX` and `GENERAL_POOL_MAX`."""
+    connections stays as it was: at most `DEVICE_POOL_MAX`, and `GENERAL_POOL_MAX` with the fleet's own connection."""
     pool = _open(
         dsn,
         min_size=DEVICE_POOL_MAX,
@@ -246,8 +256,8 @@ def open_served_pool(dsn: ConnectionString, *, timeout: float = 30.0) -> Connect
     try:
         pool.general = _open(
             dsn,
-            min_size=GENERAL_POOL_MAX,
-            max_size=GENERAL_POOL_MAX,
+            min_size=GENERAL_LANE_MAX,
+            max_size=GENERAL_LANE_MAX,
             timeout=timeout,
             name="agent-hub-general",
             warm=True,

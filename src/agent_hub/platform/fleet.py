@@ -815,40 +815,77 @@ def agent_vms(
     return found, cut
 
 
+WORK_SAMPLES_BATCH = 500
+"""The work VMs whose newest samples one statement of `work_samples` reads. The samples are the rows of
+`hub.metric_sample` the newest keys name, each on a page of its own where the samples were not written in time order:
+for the 1500 work VMs of the fleet's timing estate one statement read 3,124 pages from the disk and took 107.7 ms on two
+cores before a build had read them (`work_vms` in one statement, probe of task 01a2a672; 20.9 ms once they were in
+memory). A third of them per statement stays far within the 100 ms of every statement (ADR-1191), as the warm-up reads
+the tables in parts (`agent_hub.db.pool.WARM_BATCH`); no index lets a statement read fewer of those pages, since the
+answer carries each sample whole."""
+
+
+def work_samples_sql() -> str:
+    """The newest samples of the listed work VMs by their keys (`hub.metric_sample`, by its primary key): the size, and
+    with the sample before it (`prev`) the VM's `latest`."""
+    return (
+        f"SELECT m.entity_id, m.cpus, m.mem_limit_bytes, m.disk_limit_bytes, {sample_select('m')}"
+        " FROM unnest(%s::text[], %s::timestamptz[]) AS k(id, ts)"
+        " JOIN hub.metric_sample m ON m.entity_kind = 'workvm' AND m.entity_id = k.id AND m.ts = k.ts"
+        + PREVIOUS.format(kind="m.entity_kind", id="m.entity_id", ts="m.ts")
+        + written("m")
+    )
+
+
+def work_samples(connection: Connection, keys: list[tuple[str, datetime]]) -> dict[str, tuple[Any, ...]]:
+    """The newest sample of each work VM of `keys` (its ID and the time `hub.metric_latest` names), by the VM's ID: the
+    size and then the columns of `sample_select` (`work_samples_sql`); in statements of at most `WORK_SAMPLES_BATCH`
+    work VMs each."""
+    found: dict[str, tuple[Any, ...]] = {}
+    sql = work_samples_sql()
+    for start in range(0, len(keys), WORK_SAMPLES_BATCH):
+        part = keys[start : start + WORK_SAMPLES_BATCH]
+        rows = connection.execute(sql, ([key[0] for key in part], [key[1] for key in part])).fetchall()
+        found.update((row[0], tuple(row[1:])) for row in rows)
+    return found
+
+
 def work_vms(
     connection: Connection, devices: list[str] | None, now: datetime, hidden: list[str] | None = None
 ) -> tuple[list[dict[str, Any]], bool]:
     """The work, CI and test VMs of `devices` (`of_devices`, with the hosts `hidden` left out) with their newest
-    samples (`_vms`), their sessions' tasks and their assignments, and whether the read was cut. One statement of its
-    own, so the route can run it beside `devices_of` and `agent_vms`; on its connection then the listed VMs'
-    assignments (`assignments`, by their keys) and the pull requests of their CI checks (`pull_names`, once per
-    distinct org and head), never a probe per VM."""
+    samples (`_vms`), their sessions' tasks and their assignments, and whether the read was cut. The work VMs in one
+    statement, by the keys of their newest samples (`hub.metric_latest`), then those samples by their keys in parts
+    (`work_samples`); a work VM whose newest sample is gone is not listed. Then the listed VMs' assignments
+    (`assignments`, by their keys) and the pull requests of their CI checks (`pull_names`, once per distinct org and
+    head), never a probe per VM."""
     found: list[dict[str, Any]] = []
     listed, params = of_devices("w.device_id", devices, hidden)
     # the kind of a work VM (`kind_sql`): `ci` for a CI VM, `ci` or `test_run` when `hub.test_vm` names it with its
     # session (ADR-1836, by its key: a later work VM of another session that drew the same random ID stays `work`),
     # else `work`; a VM whose newest sample says it ended is listed no more
-    # `m` is the newest sample of the work VM (the key `hub.metric_latest` holds): its size, and with the sample
-    # before it (`prev`) the VM's `latest`, read once in this statement
-    work = connection.execute(
-        "SELECT w.entity_id, w.device_id::text, w.session_id::text, s.org_id::text, s.wg_id::text, w.state, m.cpus,"
-        f" m.mem_limit_bytes, m.disk_limit_bytes, {kind_sql('w.entity_id', 'w.session_id')}, s.task_id::text, w.ts,"
-        f" {sample_select('m')}"
+    keys = connection.execute(
+        "SELECT w.entity_id, w.device_id::text, w.session_id::text, s.org_id::text, s.wg_id::text, w.state,"
+        f" {kind_sql('w.entity_id', 'w.session_id')}, s.task_id::text, w.ts"
         f" FROM {RECENT_WORKVMS} w"
-        " JOIN hub.metric_sample m ON m.entity_kind = w.entity_kind AND m.entity_id = w.entity_id AND m.ts = w.ts"
-        + PREVIOUS.format(kind="m.entity_kind", id="m.entity_id", ts="m.ts")
-        + written("m")
         # the session of each listed work VM by its key (`OFFSET 0`: a probe per VM, never a scan of the whole session
         # history the planner may otherwise merge with them)
-        + " CROSS JOIN LATERAL (SELECT s.org_id, s.wg_id, s.task_id FROM hub.session s WHERE s.id = w.session_id"
+        " CROSS JOIN LATERAL (SELECT s.org_id, s.wg_id, s.task_id FROM hub.session s WHERE s.id = w.session_id"
         " OFFSET 0) s"
         " JOIN hub.device d ON d.id = w.device_id"
         f" WHERE {listed} AND w.state <> %s"
         " ORDER BY d.enrolled_at DESC, d.id DESC, w.entity_id LIMIT %s",
         (now - SESSION_GRACE, *params, ENDED, VMS_MAX + 1),
     ).fetchall()
-    cut = len(work) > VMS_MAX
-    work = work[:VMS_MAX]
+    cut = len(keys) > VMS_MAX
+    keys = keys[:VMS_MAX]
+    samples = work_samples(connection, [(row[0], row[8]) for row in keys])
+    # the columns in the order below: key, device, session, org, workgroup, state, the size, kind, task, time, sample
+    work = [
+        (*row[:6], *sample[:3], row[6], row[7], row[8], *sample[3:])
+        for row in keys
+        if (sample := samples.get(row[0])) is not None
+    ]
     reported = assignments(connection, [(row[0], row[2]) for row in work])
     for row in work:
         vm_id, device, session, org, wg, state, cpus, memory, disk, kind, task, sampled = row[:12]
@@ -928,6 +965,29 @@ def ci_pulls_for(pulls: Iterable[dict[str, Any]], orgs: Iterable[str]) -> list[d
     mine = set(orgs)
     keys = ("vm_id", "session_id", "sha", "repo", "number")
     return [{key: pull[key] for key in keys} for pull in pulls if pull["org_id"] in mine]
+
+
+ADMITTED_SQL = (
+    "SELECT EXISTS (SELECT 1 FROM hub.platform_role WHERE user_id = %s AND role = ANY(%s) AND revoked_seq IS NULL),"
+    " ARRAY(SELECT org_id::text FROM hub.org_member WHERE principal_id = %s AND kind = 'user' AND removed_seq IS NULL)"
+)
+"""The right (`is_admin`) and the orgs the reader is an active member of (`reader_orgs`) in one statement."""
+
+
+def admitted_orgs(pool: Any, user: UUID) -> list[str]:
+    """`403 forbidden` unless the user is a platform admin (`require_admin`), else the orgs the user is an active member
+    of (`reader_orgs`): one statement in autocommit on a pooled connection, handed back as it was lent - no `BEGIN`, no
+    `COMMIT` beside the request (as `agent_hub.http.nonces.insert_nonce`)."""
+    with pool.connection() as connection:
+        connection.autocommit = True
+        try:
+            row = connection.execute(ADMITTED_SQL, (user, list(ADMIN_ROLES), user)).fetchone()
+        finally:
+            if not connection.closed:  # a broken connection is closed, and the pool discards it
+                connection.autocommit = False
+    if row is None or not row[0]:
+        raise HubError("forbidden")
+    return [str(org) for org in row[1]]
 
 
 def reader_orgs(connection: Connection, user: UUID) -> list[str]:

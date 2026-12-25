@@ -60,7 +60,7 @@ from agent_hub.notifications import kinds as notification_kinds
 from agent_hub.notifications import preferences
 from agent_hub.operations import limits as operation_limits
 from agent_hub.orgs import logs as org_logs
-from agent_hub.platform.routes import warm_fleet
+from agent_hub.platform.routes import close_fleet, warm_fleet
 from agent_hub.prflow import ready_writer
 from agent_hub.registry import (
     DECISION_FIELDS,
@@ -310,6 +310,7 @@ def create_app(
             await runner.stop()
             _merging_stopped(installed=installed)
             await read_log.stop()
+            await close_fleet(context)
             if own_pool:
                 await asyncio.to_thread(active.close)
 

@@ -758,10 +758,10 @@ def paused(watch: Watch, by: Actor) -> int:
         return int(fleet._summary(connection, watch.now(), watch.hub.config.device_online_seconds)["paused"])
 
 
-def test_reads_at_the_same_time_share_the_last_finished_answer(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
-    """ADR-1191 section 7: a platform admin who reads while another reader waits for the next build gets the last
-    finished answer at once, without waiting and without a build of its own; the reader alone waits for the build that
-    holds the change committed before it; a caller without the right is refused, before and after."""
+def test_reads_at_the_same_time_share_one_build(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-1191 section 7: a platform admin who reads while another reader waits for a build joins that build - no
+    answer from before it, no build of its own; the reader alone waits for the build that holds the change committed
+    before it; a caller without the right is refused, before and after."""
     first, second = admin(watch), admin(watch, "inviter")
     scene(watch)
     refused(watch.member)  # no right: refused before anything of the answer is read
@@ -773,17 +773,18 @@ def test_reads_at_the_same_time_share_the_last_finished_answer(watch: Watch, mon
     one, answers = in_thread(lambda: first.browser.get("/v1/platform/fleet"))
     assert held.started.wait(30)  # alone: it waits for a build that holds the change
     two, joined = in_thread(lambda: second.browser.get("/v1/platform/fleet"))
-    two.join(30)  # not held: the last finished answer, while the first read still waits
-    assert [response.status_code for response in joined] == [200]
-    assert json.loads(joined[0].content)["summary"]["paused"] == before
+    time.sleep(0.2)  # the second read waits for the running build
     assert one.is_alive()
+    assert two.is_alive()
     held.released.set()
-    one.join(30)
-    assert [response.status_code for response in answers] == [200]
-    assert json.loads(answers[0].content)["summary"]["paused"] == expected == before + 1
+    for thread in (one, two):
+        thread.join(30)
+    assert [response.status_code for response in (*answers, *joined)] == [200, 200]
+    assert {json.loads(found[0].content)["summary"]["paused"] for found in (answers, joined)} == {expected}
+    assert expected == before + 1
     assert held.calls == 1
     assert not building()
-    refused(watch.member)  # the kept answer reaches nobody without the right either
+    refused(watch.member)  # the shared answer reaches nobody without the right either
 
 
 def test_a_change_is_in_the_next_read_also_of_the_one_who_made_it(watch: Watch) -> None:
@@ -800,9 +801,9 @@ def test_a_change_is_in_the_next_read_also_of_the_one_who_made_it(watch: Watch) 
 def test_the_one_who_changed_something_waits_for_its_own_build_also_beside_other_readers(
     watch: Watch, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A platform operator who closed a device through the hub (`agent_hub.http.writes`) does not get the last finished
-    answer from before its change, although another reader waits at the same time: it starts a build of its own
-    beside the one that runs, and gets the answer that holds its change."""
+    """A platform operator who closed a device through the hub (`agent_hub.http.writes`) does not join the build that
+    began before its change, although another reader waits at the same time: it waits for the next build, which begins
+    only once the running one ended (never two builds at once), and gets the answer that holds its change."""
     first, second = admin(watch), admin(watch, "inviter")
     scene(watch)
     before = read(first)["summary"]["paused"]
@@ -815,17 +816,54 @@ def test_the_one_who_changed_something_waits_for_its_own_build_also_beside_other
     assert closed.status_code == 200, closed.text
     assert writes.last(str(first.id)) is not None
     one, answers = in_thread(lambda: first.browser.get("/v1/platform/fleet"))
-    deadline = time.monotonic() + 30
-    while held.calls < 2 and time.monotonic() < deadline:
-        time.sleep(0.01)
-    assert held.calls == 2  # a build of its own, begun after its write
-    assert one.is_alive()  # it waits for that build, not the last finished answer
+    time.sleep(0.2)
+    assert held.calls == 1  # its build waits for the running one: never two at once
+    assert one.is_alive()  # it waits for that next build, not the running one from before its write
     held.released.set()
     for thread in (one, two):
         thread.join(30)
+    assert held.calls == 2  # the next build, begun after its write
     assert [response.status_code for response in (*answers, *joined)] == [200, 200]
     assert json.loads(answers[0].content)["summary"]["paused"] == before + 1
     assert not building()
+
+
+def test_the_build_reads_on_the_fleets_own_connection_one_at_a_time(
+    watch: Watch, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The builds read on the fleet's own connection (`routes._on_line`, `agent_hub.db.pool.FLEET_CONNECTIONS`), never
+    on a connection of the pool that lends to the requests, and one build at a time, also with readers that come
+    together and one whose own write is newer than the running build."""
+    first, second = admin(watch), admin(watch, "inviter")
+    scene(watch)
+    seen: list[Any] = []
+    active, most = [0], [0]
+    real = routes._on_line
+
+    def counted(context: Any, work: Any) -> Any:
+        def inner(connection: Any) -> Any:
+            active[0] += 1
+            most[0] = max(most[0], active[0])
+            seen.append(connection)
+            try:
+                return work(connection)
+            finally:
+                active[0] -= 1
+
+        return real(context, inner)
+
+    monkeypatch.setattr(routes, "_on_line", counted)
+    readers = [in_thread(lambda user=user: read(user)) for user in (first, second, first, second)]
+    closed = first.browser.put(f"/v1/platform/devices/{watch.own.id}/pause", json={"paused": True, "reason": "test"})
+    assert closed.status_code == 200, closed.text
+    readers.append(in_thread(lambda: read(first)))
+    for thread, _found in readers:
+        thread.join(30)
+    assert all(found and found[0]["devices"] for _thread, found in readers)
+    assert seen
+    assert most[0] == 1
+    assert {id(connection) for connection in seen} == {id(routes._LINES[watch.hub.pool].connection)}
+    assert getattr(seen[0], "_pool", None) is None  # no pooled connection
 
 
 def test_the_answer_is_built_at_the_start_before_anyone_asks(watch: Watch) -> None:
@@ -835,38 +873,13 @@ def test_the_answer_is_built_at_the_start_before_anyone_asks(watch: Watch) -> No
     assert any(state.kept is not None for state in states.values())
 
 
-def test_a_kept_answer_is_current_only_within_its_second_with_its_starts_and_its_cap() -> None:
-    now = datetime(2026, 12, 25, 8, 0, tzinfo=UTC)
-    starts = restarts.STATE.served(now)
+def test_a_build_begun_before_the_readers_own_write_is_one_it_may_not_join() -> None:
     began = time.monotonic()
-    kept = routes.KeptFleet(now, starts, (b"{}", []), began=began)
-    assert routes._fleet_current(kept, now)
-    assert routes._fleet_current(kept, now + timedelta(seconds=routes.FLEET_KEPT_SECONDS))
-    assert not routes._fleet_current(kept, now + timedelta(seconds=routes.FLEET_KEPT_SECONDS + 0.001))
-    older = routes.KeptFleet(now, starts, (b"{}", []), began=began - 2)
-    assert not routes._fleet_current(older, now)  # too old by the process's clock
-    assert not routes._fleet_current(routes.KeptFleet(now, {"other": 1}, (b"{}", []), began=began), now)
-    assert not routes._fleet_current(kept, now, 1)  # the hub's cap was switched on since
-    capped = routes.KeptFleet(now, starts, (b"{}", []), cap=1, began=began)
-    assert routes._fleet_current(capped, now, 1)
-    assert not routes._fleet_current(capped, now)  # and off again
-    assert not routes._fleet_current(None, now)
-
-
-def test_the_last_finished_answer_is_shared_only_beside_other_readers_and_never_before_the_own_write() -> None:
-    now = datetime(2026, 12, 25, 8, 0, tzinfo=UTC)
-    began = time.monotonic()
-    kept = routes.KeptFleet(now, restarts.STATE.served(now), (b"{}", []), began=began)
-    alone, together = routes._FleetState(kept=kept, readers=1), routes._FleetState(kept=kept, readers=2)
-    assert not routes._fleet_shares(alone, kept, "reader", now, None)  # alone: it waits for a fresh answer
-    assert routes._fleet_shares(together, kept, "reader", now, None)
-    assert not routes._fleet_shares(together, None, "reader", now, None)
-    assert not routes._fleet_shares(together, kept, "reader", now + timedelta(seconds=2), None)  # too old
-    assert not routes._fleet_shares(together, kept, "reader", now, 1)  # another cap
-    writes.note("writer", began - 1)
-    assert routes._fleet_shares(together, kept, "writer", now, None)  # its write is in the answer
-    writes.note("writer", began + 1)
-    assert not routes._fleet_shares(together, kept, "writer", now, None)  # its write is newer than the answer
+    assert not routes._fleet_before_write(None, began)
+    writes.note("fleet-writer", began - 1)
+    assert not routes._fleet_before_write("fleet-writer", began)  # its write is in the build
+    writes.note("fleet-writer", began + 1)
+    assert routes._fleet_before_write("fleet-writer", began)  # its write is newer than the build
 
 
 def test_a_failed_computation_reaches_every_reader_and_the_next_read_computes_again(
