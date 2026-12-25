@@ -44,7 +44,7 @@ Executor:
    line back to the tip, by parent, tree and message) and takes those again, so a repeated attempt ends at the same
    head; the App's pre-check reads the upstream's tip with a read token of the upstream (`_upstream_tip`) and the
    executor moves the branch with `workflows: write` when the new line changes `.github/workflows/` against the old
-   head (`push.app_widens`));
+   head or differs there from the default branch (`push.app_widens`));
 3. no commit written (every change on the upstream already, or no commit of its own): the branch is **not** moved,
    the result names the old head (`up_to_date`), never the upstream tip; otherwise the lease: the branch is read again;
    at the new head already means an earlier attempt moved it and its answer was lost (success); it must else still be
@@ -353,8 +353,8 @@ def _conflict_message(sha: str, onto: str, paths: list[str]) -> str:
 
 async def _move(ctx: OperationContext, github: GitHubClient, *, branch: str, head: str, current: str) -> None:
     """The forced move of the branch from `head` to `current` (executor step 3), settled like `github.push`; a company
-    account's App moves it with `workflows: write` when the new line changes `.github/workflows/` (`push.app_widens`,
-    ADR-681 section 2)."""
+    account's App moves it with `workflows: write` when the new line changes `.github/workflows/` or differs there from
+    the default branch (`push.app_widens`, ADR-681 section 2)."""
     repo = str(ctx.params["repo"])
     path, moved = f"/repos/{repo}/git/refs/heads/{_ref(branch)}", {"sha": current, "force": True}
     try:

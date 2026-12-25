@@ -1064,6 +1064,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Reihe zwingen: Was ein Vorgang braucht, gehört zu ihm.
   So hat jedes Abo sein eigenes Postfach statt eines einzigen je
   Konto.
+- **Abgrenzung (Vorgabe des Owners vom 2026-12-24):** Die schweren Testläufe eines Pull Requests sind in diesem Sinn nicht unabhängig voneinander; was für sie gilt, steht allein in den [Harness-Regeln](../../images/harness/RULES.md), Abschnitt „What a pull request tests and measures“.
 - **Wortlaut:** „agent sollte doch so augebaut sein dass es parallel solche dinge machen kann in parallellen sandboxen“
   (zur Anmeldung von fünf neuen Abos, die nur nacheinander ging, weil die Plattform nur ein Postfach je Konto hält)
 - **Bezug:** präzisiert [§16 Punkt 1](#k-16-b1) (Hunderte parallele Hauptagenten und temporäre Umgebungen) für die
@@ -2277,11 +2278,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   ein berührter aufwendiger Test startet weiter nur von Hand.
   Der Release-Pull-Request `develop` → `staging` hat nur
   die leichten Prüfungen.
-  Vor jedem Merge von `staging` → `main` sind auf genau seinem Head jede aufwendige Suite (von
-  Hand gestartet), ein Release-Review und das Cloudflare-Security-Review bestanden.
-  Die aufwendigen Plattform-Prüfungen des CI-Controllers startet dort seit 2026-12-21 der Controller selbst (ADR-1929, unten).
-  Geändert seit 2026-12-24 für `DFXswiss/agent` (ADR-2559, unten): statt eines Laufs auf genau diesem Head zählen frische Ergebnisse der aufwendigen Tests.
-  Keine Regel dieses Abschnitts wird
+  Vor jedem Merge von `staging` → `main` sind auf genau seinem Head ein Release-Review und das Cloudflare-Security-Review bestanden.
+  Dazu braucht er seit 2026-12-24 in jedem Kern-Repository frische Ergebnisse der aufwendigen Tests, wie [What a pull request tests and measures](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures) sagt.
+  Die aufwendigen Plattform-Prüfungen des CI-Controllers startet der Controller dort seit 2026-12-21 selbst, aber nur für ein Repository, dessen Eintrag die Release-Regel `staging>main` nennt, also nie für `DFXswiss/agent` (ADR-1929 und ADR-2559, unten).
+  Keine andere Regel dieses Abschnitts wird
   dadurch aufgehoben oder abgeschwächt.
 - **Seit 2026-12-15 [ADR-1065](adr/1065-a38-test-and-review-protocol.md)** (Entscheid des Owners, wörtlich: „ja, entfernen, auch für docs“, auf die Frage, ob das Release-Gate aus `DFXswiss/packages` und auch aus `DFXswiss/docs` entfernt wird):
   Ein Kern-Repository ohne `staging` braucht für seinen Release-Pull-Request `develop` → `main` nur dessen eigene Prüfungen, kein Release-Review, kein Cloudflare-Security-Review und kein Release-Gate (Abschnitt 4).
@@ -4903,7 +4903,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Ganze Dateien in einer Antwort, ohne Grenze ihrer Grösse: `GET /downloads/runner/{name}` und die Auslieferung des Web-Builds (`GET /assets/{name:path}`, `GET /build-manifest.json`, `GET /agents.md`, `GET /manifest.webmanifest`, `GET /sw.js`, `GET /icons/{name}`, die Seite `index.html` für jede Route von `SPA_ROUTES` und die Auffangroute `GET /{rest:path}`).
     Grosse Körper: die Chunks von Kontexten (bis 2 MiB), Anhängen (bis 1 MiB) und Laufprotokollen (bis 256 KiB), je mit 28 B Versiegelung.
     Ebenso 17 weitere Routen mit Körpern bis 4 MiB (`EVENT_BATCH_BYTES`), darunter `POST /v1/events`, `POST /v1/device/outbox`, `POST /v1/orgs/{org}/log`, `POST /v1/wraps` und `POST /v1/device/pr-watch`; der Bericht eines Monitor-Laufs (etwa 1,85 MiB).
-    Grosse Antworten: `GET /v1/device/pull` und `GET /v1/scopes/{scope_id}/events` (bis 4 MiB gespeicherter Ereignisbytes je Seite, `agent_hub.events.read.PAGE_BYTES`); die Antwort des Log-Speichers an `POST /v1/device/loki/query` (bis 16 MiB gelesen, `agent_hub.loki.client.MAX_BODY_BYTES`).
+    Grosse Antworten: `GET /v1/device/pull` und `GET /v1/scopes/{scope_id}/events` (seit #2704 bis 1 MiB gespeicherter Ereignisbytes je Seite statt 4 MiB, `agent_hub.events.read.PAGE_BYTES`); die Antwort des Log-Speichers an `POST /v1/device/loki/query` (bis 16 MiB gelesen, `agent_hub.loki.client.MAX_BODY_BYTES`).
     Listen ohne Seite oder mit grosser Seite und Anfragen, die viele Zeilen schreiben, gehören nicht hierher: sie sind gewöhnliche Aufrufe der Regel (ADR-1191 Abschnitt 4).
     Welche Aufrufe offen sind und was ein Pull Request zeigen muss, der einen Aufruf berührt, steht in ADR-1191 Abschnitt 6.
     Keine Ausnahme ist erteilt oder angedeutet; jede Route, Grund und Vorschlag stehen in [ADR-1191](adr/1191-every-hub-api-call-answers-within-100-ms.md) Abschnitt 5
@@ -5093,7 +5093,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
   - Schließt: Paket P4 von [ADR-538](adr/538-a-runner-is-only-hardware.md) (der zentrale Ausführungsdienst hält das Token und schiebt die Images), Neuausstellung mit P6
     Geändert am 2026-12-16 durch [ADR-538](adr/538-a-runner-is-only-hardware.md) Abschnitt 4c (Pull Request #1396): der zentrale Ausführer erhält ein eigenes neues Token; das Token eines Pool-Geräts wird beim Rollout von Abschnitt 4c Punkt 9, spätestens mit P6, widerrufen und nicht neu ausgestellt.
 - Regel / Stelle: [E-62](#e-62) Telegram-Brücke des gehosteten Orchestrators
-  - Gebauter Stand heute: Der Runner des Geräts, auf dem die neueste Haupt-Session des gehosteten Orchestrators einer Person läuft, öffnet ihren Datensatz `telegram_bot` mit ihrem `CK`, hält das Bot-Token im Klartext im Speicher, ruft Telegram damit auf (`getMe`, `getUpdates`, `sendMessage` und `deleteWebhook`, Letzteres nur, um einen anderswo gesetzten Webhook zu entfernen;
+  - Gebauter Stand heute: Der Runner des Geräts, auf dem die neueste Haupt-Session mit einem Gerät des gehosteten Orchestrators einer Person läuft, öffnet ihren Datensatz `telegram_bot` mit ihrem `CK`, hält das Bot-Token im Klartext im Speicher, ruft Telegram damit auf (`getMe`, `getUpdates`, `sendMessage` und `deleteWebhook`, Letzteres nur, um einen anderswo gesetzten Webhook zu entfernen;
     seit [ADR-835](adr/835-telegram-voice-messages-and-files.md) auch `getFile` und den Download einer Sprachnachricht, seit [ADR-908](adr/908-telegram-pictures-and-files-as-attachments.md) auch eines Bildes oder einer Datei;
     seit ADR-706 §11 und §12 auch `sendChatAction`, `setMessageReaction` und `setMyCommands`), liest die Texte der verknüpften Chats im Klartext, lädt deren Sprachnachrichten (seit ADR-908 auch Bilder und Dateien) herunter und trägt den Ton (bei einem Bild oder einer Datei deren Bytes) (im Speicher, nur für die Übergabe) zum Gast der VM des Orchestrators, der ihn transkribiert,
     und spiegelt die Antworten des Orchestrators im Klartext dorthin; er beantwortet auch die Geräteanfrage `telegram.link` und schreibt dabei neue Versionen des Datensatzes.

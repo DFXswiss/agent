@@ -16,6 +16,8 @@
 // Code of the feature: called only while the hub has work management on.
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
+import type { NotificationRow } from '../store/slices/notifications';
+import type { SessionEntry } from '../store/slices/tasks';
 import type { TasksContext } from '../tasks/pull';
 import { type Paged, parsePage, parseRun, type Run } from './automation';
 
@@ -150,4 +152,42 @@ export function mayAnswer(offer: Offer, me: string | null, writer: boolean): boo
  *  person, so its row has no acting person), else null. */
 export function ruleOfDetail(detail: Readonly<Record<string, unknown>>, actor: string | null): string | null {
   return actor === null && isId(detail.rule_id) ? detail.rule_id : null;
+}
+
+/** The notification kinds of the automation of a task (WM-14): an offer to start an agent and a rule's notice. */
+const TASK_AUTOMATION_KINDS: readonly string[] = ['task.agent_offer', 'automation.notice'];
+
+/**
+ * The newest notification of the reader about the automation of `task` (its ID; '' without one). An offer and a run
+ * change no field of the task's row, so the row's live frame does not bring them; the reader's own notification of
+ * them does (a live `notification` frame), and the section reads again when this changes.
+ */
+export function automationSignal(rows: Readonly<Record<string, NotificationRow>>, task: string): string {
+  let newest: NotificationRow | null = null;
+  for (const row of Object.values(rows)) {
+    if (row.task_id !== task || !TASK_AUTOMATION_KINDS.includes(row.kind)) continue;
+    const later =
+      newest === null ||
+      row.created_at > newest.created_at ||
+      (row.created_at === newest.created_at && row.notification_id > newest.notification_id);
+    if (later) newest = row;
+  }
+  return newest?.notification_id ?? '';
+}
+
+/**
+ * Whether an agent was started on the task after `offer` was made, as the hub tells it: the task's main session
+ * (`main_session_id`) is a main session the store holds (`agent_path` null; a row of an older hub names none and
+ * counts as unknown) created after the offer. Then the offer may be answered `taken` - also after a reload that lost
+ * the page's own memory of the start.
+ */
+export function agentStartedAfter(
+  offer: Offer,
+  task: { readonly main_session_id: string | null },
+  sessions: Readonly<Record<string, SessionEntry>>,
+): boolean {
+  if (task.main_session_id === null) return false;
+  const main = sessions[task.main_session_id]?.row;
+  if (main === undefined || main.agent_path !== null) return false;
+  return Date.parse(main.created_at) > Date.parse(offer.createdAt);
 }

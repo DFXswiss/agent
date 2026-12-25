@@ -700,6 +700,8 @@ TABLES = {
     "subscription_renewal": ["id", "owner_id", "base_version", "base_record", "record", "created_at"],
     # 20261214101500_credential_renewal: renewals of an owner's own subscription login not yet confirmed by the hub
     "credential_renewal": ["owner_id", "kind", "base_version", "base_record", "record", "created_at"],
+    # 20261224130100_test_run_files: the named result files of a test run kept for later runs of its task
+    "test_run_files": ["run_id", "task_id", "bytes", "kept_at", "kept_until"],
     # 20261216230556_central_kept (ADR-538 section 4b point 3): a central executor's sealed copies and pre-check items
     "central_kept_copy": [
         "operation_id",

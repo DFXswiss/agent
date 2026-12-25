@@ -55,8 +55,9 @@ Changed by the [amendment of 2026-12-24](#amendment-of-2026-12-24-the-working-ru
    Changed by [ADR-2663](2663-one-row-per-heavy-test-run.md): a run with a failed test is entered as failed, and one without the report of each of its tests without a result.
 8. Results may also be handed in piece by piece (owner's decision), through the same script, which merges them row by row, the newer run first.
    What the script takes today: the reports of pytest, Vitest, Playwright and Go, for a test with cases together with the list of its cases.
-   A row `job::` it takes only from the complete list of jobs of one run of `heavy-results`; single job rows need a change of the script, which is later work.
-   Changed by [ADR-2663](2663-one-row-per-heavy-test-run.md): the script takes no report of Go, and a new test in an existing run needs no row of its own.
+   When this was decided, it took a row `job::` only from the complete list of jobs of one run of `heavy-results`.
+   Changed by [ADR-2663](2663-one-row-per-heavy-test-run.md): each of the three runs that are a job of `platform-web` may also be entered by itself, from its own commands (point 7 there).
+   The script takes no report of Go, and a new test in an existing run needs no row of its own.
 
 ### The heavy results check
 
@@ -110,10 +111,11 @@ Changed by the [amendment of 2026-12-24](#amendment-of-2026-12-24-the-working-ru
 
 ### What has no heavy results check
 
-21. No check of a pull request into `develop` reads the results yet, and no ruleset of `develop` requires one.
-    The light checks test the logic of the check on small repositories of their own, and of the real result file only its form.
+21. The heavy results check does not judge a pull request into `develop`, and no ruleset of `develop` requires it.
+    There the light check `platform-pr-check` reads only the rows of the runs the pull request touches (`scripts/due_tests.py check`).
+    The light checks also test the logic of the heavy results check on small repositories of their own, and the form of the real result file.
     What such a pull request owes says the rule the [amendment of 2026-12-24](#amendment-of-2026-12-24-the-working-rule-stands-in-one-place) names.
-22. This decision covers `DFXswiss/agent` only; the other core repositories keep [ADR-1065](1065-a38-test-and-review-protocol.md) as it is.
+22. This decision covers `DFXswiss/agent` only; the other core repositories follow the same rule since 2026-12-24 with checks of their own ([ADR-1065](1065-a38-test-and-review-protocol.md)).
 23. For `DFXswiss/agent` the CI controller starts no heavy check, on no pull request and on no release.
     The rule of [ADR-1929](1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md) stays in the controller's code, because it serves other repositories and acts only for one whose controller entry names `release=staging>main`.
     So the live entry of `DFXswiss/agent` on the controller's device must not name `release=staging>main`.
@@ -171,10 +173,10 @@ This decision keeps what was decided for this repository and why:
    An administrator who applied the earlier version takes that status out of the ruleset of `staging` again; this decision changes no ruleset itself.
 5. Code reads the limit for the heavy tests from one place, `max_age_hours` in `tests/platform/heavy-suites.json`; the gap of point 14 stays.
 
-Not built yet, each in a pull request of its own:
+What serves the rule here:
 
-- The release gate does not judge the response times.
-- No light check compares the rows of the heavy test runs with what a pull request touches, so until then the author and both reviews see to it.
-  For the endpoints `scripts/response_times_touched.py` does so in `platform-pr-check`.
-- No command starts what is due: `scripts/heavy_results_check.py` names it, `scripts/heavy_tests.py` prints the commands of one run, and `heavy-results.yml` runs all suites at once.
-- The rows of the three runs that are a job of `platform-web` come only from the list of jobs of a run of `heavy-results`.
+- `platform-pr-check` compares the rows with what a pull request touches: `scripts/due_tests.py check` those of the heavy test runs, `scripts/response_times_touched.py` those of the endpoints.
+- `scripts/due_tests.py list` names what is due, and `scripts/due_tests.py run` starts one run by itself and enters its row; `heavy-results.yml` still runs all suites in one run, their jobs one after the other.
+- The rows of the three runs that are a job of `platform-web` come from their own commands or from the list of jobs of a run of `heavy-results` ([ADR-2663](2663-one-row-per-heavy-test-run.md) point 7).
+
+Not built yet: the release gate does not judge the response times.

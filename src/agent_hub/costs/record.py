@@ -8,11 +8,11 @@ it belongs to, in its own transaction, so the hour table and the totals always a
   the hub's receive time nor before the session's start - the time `agent_hub.billing.outbox.book_tokens` books the
   real token charge at, so a late outbox puts computed and real costs into the same hour), with the model of the item,
   else the session's (`''` when neither is known);
-- `reserved(...)`: the `runtime` item (`agent_hub.consumption.outbox.record_reservation`) - every quantity it adds to
-  `reservation_counter`, split over the UTC hours its interval covers in proportion to their length, largest remainder
-  first (`agent_hub.consumption.prices.shares`), so the parts add up to the quantity; the base handler refuses an
-  interval longer than one hour (`agent_hub.billing.outbox.MAX_INTERVAL`), so one item touches at most two UTC hours
-  per resource and price;
+- `add_reserved(...)`: the `runtime` items of a push (`agent_hub.consumption.outbox.write`) - every quantity they add
+  to `reservation_counter`, split over the UTC hours its interval covers in proportion to their length, largest
+  remainder first (`hour_parts`, `agent_hub.consumption.prices.shares`), so the parts add up to the quantity; the base
+  handler refuses an interval longer than one hour (`agent_hub.billing.outbox.MAX_INTERVAL`), so one item touches at
+  most two UTC hours per resource and price;
 - the egress fold (`agent_hub.monitoring.rollup.EGRESS_HOURS`): the bytes of each folded bucket to the hour of the
   bucket's start, in SQL beside the fold's own statement.
 
@@ -22,6 +22,8 @@ must already have its history. A delta of nothing adds no row.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -101,17 +103,41 @@ def hours(start: datetime, end: datetime) -> list[tuple[int, datetime, datetime]
     return found or [(0, start, start)]
 
 
-def reserved(
-    connection: Connection,
-    session: UUID | str,
-    source: str,
-    *,
-    price_id: int,
-    quantity: int,
-    start: datetime,
-    end: datetime,
-) -> None:
-    """A `reservation_counter` delta of the interval `[start, end)` split over its hours (module docstring)."""
+def hour_parts(quantity: int, start: datetime, end: datetime) -> list[tuple[datetime, int]]:
+    """`quantity` of the interval `[start, end)` split over its hours (module docstring): `(hour, part)`, without the
+    hours that get nothing."""
     periods = hours(start, end)
-    for (_none, part), (_zero, begin, _until) in zip(prices.shares(quantity, periods), periods, strict=True):
-        add(connection, session, hour_of(begin), source, part, price_id=price_id)
+    parts = zip(prices.shares(quantity, periods), periods, strict=True)
+    return [(hour_of(begin), part) for (_none, part), (_zero, begin, _until) in parts if part > 0]
+
+
+@dataclass(frozen=True)
+class Reserved:
+    """The key of an hour row of reserved capacity (`add_reserved`), with the session's `(org, workgroup, task)`."""
+
+    hour: datetime
+    session: UUID
+    scope: tuple[UUID, UUID, UUID]
+    source: str
+    price_id: int
+
+
+UPSERT_RESERVED = (
+    "INSERT INTO hub.cost_hour (hour, session_id, org_id, wg_id, task_id, source, price_id, quantity)"
+    " SELECT * FROM unnest(%s::timestamptz[], %s::uuid[], %s::uuid[], %s::uuid[], %s::uuid[], %s::text[],"
+    " %s::bigint[], %s::bigint[]) AS r (hour, session_id, org_id, wg_id, task_id, source, price_id, quantity)"
+    " ORDER BY hour, session_id, source, price_id"
+    " ON CONFLICT (hour, session_id, source, model_id, price_id, spread) DO UPDATE SET"
+    " quantity = hub.cost_hour.quantity + EXCLUDED.quantity"
+)
+"""Add the reserved capacity of a push to its hour rows in one statement, in the order of their key: two transactions
+that write the same rows lock them in the same order (ADR-1191)."""
+
+
+def add_reserved(connection: Connection, rows: Mapping[Reserved, int]) -> None:
+    """Add each quantity (above 0) to its hour row (`UPSERT_RESERVED`)."""
+    columns = [
+        (row.hour, row.session, *row.scope, row.source, row.price_id, quantity) for row, quantity in rows.items()
+    ]
+    if columns:
+        connection.execute(UPSERT_RESERVED, [list(column) for column in zip(*columns, strict=True)])

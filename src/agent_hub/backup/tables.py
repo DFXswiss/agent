@@ -495,9 +495,14 @@ RULES: tuple[TableRule, ...] = (
     TableRule("release_request", "wg_id = ANY(%(wgs)s)"),
     TableRule("release_approval", "wg_id = ANY(%(wgs)s)", append_only=True),
     TableRule("release_fact", "org_id = %(org)s"),
+    # what the release brings and the exceptions for its red checks (append-only; ADR-1821, 20261224111936_release_page)
+    TableRule("release_overview", "org_id = %(org)s"),
+    TableRule("release_exception", "wg_id = ANY(%(wgs)s)", append_only=True),
     # the GitHub approval each release approval ordered (20261224102037_release_review)
     TableRule("release_review", "wg_id = ANY(%(wgs)s)"),
     TableRule("release_approval_again", "wg_id = ANY(%(wgs)s)", append_only=True),
+    # the canary task of a release request (ADR-1821 section 13, 20261224114757_release_canary)
+    TableRule("release_canary", "wg_id = ANY(%(wgs)s)"),
     # the merge constraints the hub keeps of each workgroup (ADR-1316 D-7)
     TableRule("wg_merge_constraints", "wg_id = ANY(%(wgs)s)"),
     TableRule("log_query", WG_ROWS),
