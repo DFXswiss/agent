@@ -823,10 +823,14 @@ def test_a_change_touches_the_runs_of_its_test_files_and_of_its_topics(repositor
         "src/": ["tests/"],
         "web/src/": ["web/tests/"],
         "web/src/screens/": ["web/tests/", "web/e2e/"],
+        "src/shared.py": ["tests/test_a.py"],
+        "web/src/top.ts": ["web/tests/unit.test.ts", "web/e2e/page.spec.ts"],
     }
     repository.save()
     loaded = heavy.load(repository.root)
     for file, runs in {
+        "src/shared.py": {ONE, GROUP},  # an entry of its own, whose test file holds the tests of two runs
+        "web/src/top.ts": {UNITS, PAGES},
         "tests/test_new.py": {ONE},
         "tests/test_a.py": {ONE, GROUP},  # it holds the tests of two runs
         "web/tests/unit.test.ts": {UNITS},
@@ -842,7 +846,7 @@ def test_a_change_touches_the_runs_of_its_test_files_and_of_its_topics(repositor
         found = heavy.touched(loaded, [file])
         assert (set(found.runs), found.central) == (runs, []), file
     # what only the directory of all tests would hold, and what no entry names
-    central = ["src/sums/test_helpers.txt", "src/any.py", "tests/conftest.py", "pyproject.toml"]
+    central = ["src/sums/test_helpers.txt", "src/any.py", "web/src/top.tsx", "tests/conftest.py", "pyproject.toml"]
     assert heavy.touched(loaded, central) == ({}, central)
     both = heavy.touched(loaded, ["src/deep/a.py", "tests/test_new.py"])
     assert both == ({ONE: ["src/deep/a.py", "tests/test_new.py"]}, [])
@@ -1024,10 +1028,144 @@ def test_every_path_of_a_run_names_something(committed: Any) -> None:
 
 
 def test_the_topics_of_the_code_name_directories_that_exist(committed: Any) -> None:
-    named = [path for source, tests in committed.code.items() for path in (source, *tests)]
+    topics = {source: tests for source, tests in committed.code.items() if source.endswith("/")}
+    named = [path for source, tests in topics.items() for path in (source, *tests)]
     assert [path for path in named if not path.endswith("/") or not (ROOT / path).is_dir()] == []
     packages = {f"src/{path.name}/" for path in (ROOT / "src").glob("agent_*") if (path / "__init__.py").is_file()}
     assert packages <= committed.code.keys()
+
+
+QUOTED = re.compile(r"""["'`]([^"'`\n]+)["'`]""")
+PYTHON_IMPORT = re.compile(
+    r"""(?:^|(?<!: )["';])[ \t]*"""
+    r"(?:from[ \t]+([\w.]+)[ \t]+import[ \t]+(\([^)]*\)|[^\n]*)|import[ \t]+([\w., \t]+))",
+    re.M,
+)
+"""Also at the start of a text, the code of a program a test starts, but not after `: `: that is the content of an
+example file (`{"src/agent_x/y.py": "import agent_x.z"}`)."""
+
+
+def named_modules(file: str, text: str) -> set[str]:
+    """What a test file names of other files, as paths without an ending: its imports, wherever they stand in it, and
+    its texts that spell a module (`monkeypatch.setattr("agent_x.y.LIMIT", ...)`, `vi.mock("../x")`). The path of
+    a source file in a text (`src/agent_guest/ogg.py`) is mostly an example of a changed file, so it does not count."""
+    here = file.rpartition("/")[0]
+    if not file.endswith(".py"):
+        paths = [path for path in QUOTED.findall(text) if path.startswith(".")]
+        return {re.sub(r"\.[jt]sx?$", "", os.path.normpath(f"{here}/{path}")) for path in paths}
+    found: set[str] = set()
+    for source, names, modules in PYTHON_IMPORT.findall(text):
+        for module in modules.split(","):
+            found.add(module.split(" as ")[0].strip().replace(".", "/"))
+        dots = len(source) - len(source.lstrip("."))
+        base = source.lstrip(".").replace(".", "/")
+        if dots:
+            base = "/".join(filter(None, [*here.split("/")[: len(here.split("/")) - dots + 1], base]))
+        found.add(base)
+        for name in re.sub(r"#[^\n]*|[()]", "", names).split(","):
+            if word := re.match(r"\s*(\w+)", name):
+                found.add(f"{base}/{word[1]}")
+    for spelled in re.findall(r"""(?<!== )"([^"\n]+)"|'([^'\n]+)'""", text):
+        for module in re.findall(r"^agent_\w+(?:\.\w+)+", "".join(spelled)):
+            parts = module.split(".")
+            found.update("/".join(parts[:end]) for end in range(2, len(parts) + 1))
+    return found
+
+
+def misplaced(root: Path, definition: Any) -> list[str]:
+    """What the entries of `code` for single source files say other than the imports of the tests do.
+
+    A test file imports a source file itself, through a file beside the tests that it imports, or through a
+    `conftest.py` above it. That a source file imports another one does not count, as for a topic."""
+    entries = {source: tests for source, tests in definition.code.items() if not source.endswith("/")}
+    sources = {source.removeprefix("src/").rpartition(".")[0]: source for source in entries}
+    names: dict[str, set[str]] = {}
+    for top in ("tests", "web/tests", "web/e2e"):
+        for path in (root / top).rglob("*"):
+            if path.suffix in (".py", ".ts", ".tsx"):
+                file = path.relative_to(root).as_posix()
+                names[file] = named_modules(file, path.read_text(encoding="utf-8"))
+    helpers = {file.rpartition(".")[0].removesuffix("/__init__").removesuffix("/index"): file for file in names}
+    steps: dict[str, set[str]] = {}
+    for file, named in names.items():
+        # pytest puts the directory of a test file on the path, so a helper beside it has no package
+        beside = {f"{file.rpartition('/')[0]}/{name}" for name in named}
+        steps[file] = {helpers[name] for name in named | beside if name in helpers}
+    direct = {file: {sources[name] for name in named if name in sources} for file, named in names.items()}
+
+    def imported(test: str) -> set[str]:
+        above = [f"{folder.as_posix()}/conftest.py" for folder in Path(test).parents]
+        seen: set[str] = set()
+        left = [test, *(file for file in above if file in names)]
+        while left:
+            if (file := left.pop()) not in seen:
+                seen.add(file)
+                left.extend(steps[file])
+        return {source for file in seen for source in direct[file]}
+
+    patterns = [(place.root, pattern) for place in definition.discovery.values() for pattern in place.files]
+    tests = [file for file in names if any(file.startswith(top) and Path(file).match(name) for top, name in patterns)]
+    imports = {test: found for test in tests if (found := imported(test))}
+    wrong = [f"{source}: no such file" for source in entries if not (root / source).is_file()]
+    for source, listed in entries.items():
+        wrong += [f"{source}: {test} does not import it" for test in listed if source not in imports.get(test, ())]
+        runs = {name for test in listed for name in heavy.runs_of_file(definition, test)}
+        missing: dict[str, str] = {}
+        for test in sorted(test for test, found in imports.items() if source in found):
+            for name in heavy.runs_of_file(definition, test) - runs:
+                missing.setdefault(name, test)
+        wrong += [f"{source}: the run {name} is missing, its {test} imports it" for name, test in missing.items()]
+    return sorted(wrong)
+
+
+def test_a_source_file_with_an_entry_of_its_own_belongs_to_every_run_that_imports_it(committed: Any) -> None:
+    """A run that starts to import such a file gets one of its test files into the entry; a file that many runs share
+    has no entry and stays central."""
+    assert misplaced(ROOT, committed) == []
+
+
+def test_an_entry_other_than_the_imports_is_found(repository: Repository) -> None:
+    files = {
+        "src/agent_a/one.py": "",
+        "src/agent_a/two.py": "",
+        "web/src/top.ts": "",
+        "tests/helper.py": "from agent_a import (\n    one,  # used below\n)\n",
+        "tests/deep/conftest.py": "import agent_a.two as two\n",
+        "tests/deep/test_deep.py": "def test_deep(): ...\n",
+        "tests/test_a.py": FILES["tests/test_a.py"] + "from tests import helper\n",
+        "tests/test_light.py": FILES["tests/test_light.py"] + "from agent_a import one, two\n",
+        "web/tests/unit.test.ts": "import { top } from '../src/top';\n" + FILES["web/tests/unit.test.ts"],
+    }
+    for file, text in files.items():
+        repository.write(file, text)
+    repository.definition["runs"][0]["paths"] = ["tests/deep/"]
+    repository.definition["runs"][1]["paths"] = ["tests/test_a.py"]
+    right = {
+        "src/agent_a/one.py": ["tests/test_a.py"],
+        "src/agent_a/two.py": ["tests/deep/test_deep.py"],
+        "web/src/top.ts": ["web/tests/unit.test.ts"],
+    }
+
+    def wrong(**changes: list[str]) -> list[str]:
+        repository.definition["code"] = right | {f"src/agent_a/{name}.py": tests for name, tests in changes.items()}
+        repository.save()
+        return misplaced(repository.root, heavy.load(repository.root))
+
+    assert wrong() == []
+    assert wrong(one=["tests/deep/test_deep.py"]) == [
+        "src/agent_a/one.py: tests/deep/test_deep.py does not import it",
+        f"src/agent_a/one.py: the run {GROUP} is missing, its tests/test_a.py imports it",
+    ]
+    assert wrong(two=["tests/deep/test_deep.py", "tests/test_a.py"]) == [
+        "src/agent_a/two.py: tests/test_a.py does not import it"
+    ]
+    assert wrong(gone=["tests/test_a.py"]) == [
+        "src/agent_a/gone.py: no such file",
+        "src/agent_a/gone.py: tests/test_a.py does not import it",
+    ]
+    deep = 'def test_deep(monkeypatch):\n    monkeypatch.setattr("agent_a.one.LIMIT", 1)\n'
+    repository.write("tests/deep/test_deep.py", deep)
+    assert wrong() == [f"src/agent_a/one.py: the run {ONE} is missing, its tests/deep/test_deep.py imports it"]
 
 
 @pytest.mark.parametrize(
@@ -1035,6 +1173,8 @@ def test_the_topics_of_the_code_name_directories_that_exist(committed: Any) -> N
     [
         ("src/agent_hub/tasks/query.py", {"hub/tasks: query"}),
         ("src/agent_hub/config.py", set()),
+        ("src/agent_guest/ogg.py", {"guest/basics", "linux/guest"}),
+        ("src/agent_runner/registry.py", set()),
         ("src/agent_runner/telegram/bot.py", {"runner/telegram"}),
         ("web/src/core/tasks/store.ts", {"web core/tasks"}),
         (
