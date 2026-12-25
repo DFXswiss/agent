@@ -149,7 +149,7 @@ hub/models: subscriptions,2026-12-25T05:10:17Z,338.969,4,fail
 
 hub/monitor operations,2026-12-25T04:52:06Z,205.222,4,pass
 
-hub/monitoring,2026-12-24T13:59:03Z,349.647,4,fail
+hub/monitoring,2026-12-25T05:39:27Z,278.723,4,pass
 
 hub/monitoring: capacity and delivery,2026-12-24T13:43:49Z,657.608,4,fail
 
@@ -211,7 +211,7 @@ hub/stream,2026-12-25T03:51:51Z,177.564,4,pass
 
 hub/stream: terminal,2026-12-25T03:53:59Z,15.366,4,pass
 
-hub/subscriptions,2026-12-25T03:16:42Z,172.605,2,pass
+hub/subscriptions,2026-12-25T04:46:50Z,189.288,2,pass
 
 hub/supervision,2026-12-25T03:54:23Z,134.678,4,pass
 
@@ -289,13 +289,13 @@ runner/assignments and catch-up,2026-12-24T13:54:04Z,66.618,4,pass
 
 runner/basics,2026-12-25T00:16:57Z,64.377,1,pass
 
-runner/central,2026-12-24T13:40:12Z,112.806,4,pass
+runner/central,2026-12-25T05:32:24Z,46.821,2,pass
 
 runner/ci,2026-12-24T21:50:06Z,80.644,4,pass
 
 runner/contexts,2026-12-24T13:38:41Z,210.420,4,pass
 
-runner/credentials,2026-12-24T20:33:09Z,153.227,1,pass
+runner/credentials,2026-12-25T05:31:22Z,94.717,2,pass
 
 runner/crypto,2026-12-25T02:58:24Z,25.891,4,pass
 
@@ -339,7 +339,7 @@ runner/prompts,2026-12-25T02:51:05Z,121.165,4,pass
 
 runner/queries,2026-12-25T02:28:13Z,43.654,4,pass
 
-runner/quota,2026-12-24T20:43:11Z,79.074,1,pass
+runner/quota,2026-12-25T05:30:41Z,55.679,2,pass
 
 runner/requests and reviews,2026-12-24T21:13:40Z,42.011,1,pass
 
