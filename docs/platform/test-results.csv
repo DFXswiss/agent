@@ -211,7 +211,7 @@ hub/stream,2026-12-24T13:40:37Z,313.663,4,fail
 
 hub/stream: terminal,2026-12-24T14:42:43Z,22.872,4,fail
 
-hub/subscriptions,2026-12-25T00:49:47Z,172.351,2,fail
+hub/subscriptions,2026-12-25T02:54:34Z,172.272,2,pass
 
 hub/supervision,2026-12-24T14:04:40Z,254.508,4,fail
 
