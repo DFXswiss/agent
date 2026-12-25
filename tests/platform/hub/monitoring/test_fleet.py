@@ -10,7 +10,7 @@ import asyncio
 import json
 import threading
 import time
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -740,28 +740,105 @@ def in_thread(call: Any) -> tuple[threading.Thread, list[Any]]:
     return thread, found
 
 
+def building() -> bool:
+    """Whether a build of the fleet's answer runs now, in any pool and loop (`routes._FLEET`)."""
+    return any(state.running is not None for loops in list(routes._FLEET.values()) for state in loops.values())
+
+
+def paused(watch: Watch, by: Actor) -> int:
+    """Close the own device for new sessions (a committed change the fleet shows) and name the paused devices then."""
+    watch.desk.execute(
+        "UPDATE hub.device SET placement_paused_at = now(), placement_paused_by = %s,"
+        " placement_pause_reason = 'maintenance' WHERE id = %s",
+        by.id,
+        watch.own.id,
+    )
+    with watch.hub.pool.connection() as connection:
+        return int(fleet._summary(connection, watch.now(), watch.hub.config.device_online_seconds)["paused"])
+
+
 def test_reads_at_the_same_time_share_one_computation(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
-    """ADR-1191 section 7: a platform admin who reads while the answer is computed waits for that computation instead
-    of starting another; a caller without the right is refused at once, also while one runs; nothing is kept after the
-    computation, so the next read computes again."""
+    """ADR-1191 section 7: a platform admin who reads while the answer is built waits for that build instead of
+    starting another; a caller without the right is refused at once, also while one runs; the finished answer is kept,
+    so the next read without a change in between gets it without a build."""
     first, second = admin(watch), admin(watch, "inviter")
     scene(watch)
+    refused(watch.member)  # no right: refused before anything of the answer is read
+    # each reader's first read of the window is in the read log now; a change makes the next read build again
+    read(first), read(second)
     held = HeldOverview()
     held.install(monkeypatch)
+    paused(watch, first)
     one, answers = in_thread(lambda: first.browser.get("/v1/platform/fleet"))
     assert held.started.wait(30)
     two, joined = in_thread(lambda: second.browser.get("/v1/platform/fleet"))
-    refused(watch.member)  # no right: refused while the computation runs, never handed its answer
-    time.sleep(0.2)  # the second read is waiting for the running computation
+    time.sleep(0.2)  # the second read is waiting for the running build
     held.released.set()
     for thread in (one, two):
         thread.join(30)
     assert [response.status_code for response in (*answers, *joined)] == [200, 200]
     assert answers[0].content == joined[0].content
     assert held.calls == 1
-    assert not routes._FLEET_RUNNING  # nothing kept after the computation
-    assert read(first)["devices"]
-    assert held.calls == 2
+    assert not building()
+    assert read(first) == json.loads(answers[0].content)  # the kept answer: nothing changed since
+    assert held.calls == 1
+    refused(watch.member)  # the kept answer reaches nobody without the right either
+
+
+def test_a_change_is_in_the_next_read_also_of_the_one_who_made_it(watch: Watch) -> None:
+    """After a committed change the next read waits for a build that holds it: never the kept answer from before."""
+    reader = admin(watch)
+    scene(watch)
+    before = read(reader)["summary"]["paused"]
+    assert read(reader)["summary"]["paused"] == before  # kept
+    expected = paused(watch, reader)
+    assert expected == before + 1
+    assert read(reader)["summary"]["paused"] == expected
+
+
+def test_a_build_that_started_before_a_change_is_not_handed_to_a_later_reader(
+    watch: Watch, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A reader that read the log position after a change does not take the answer of a build that started from a
+    position before it: it waits for that build and then for one from its own position, which holds the change."""
+    first, second = admin(watch), admin(watch, "inviter")
+    scene(watch)
+    before = read(first)["summary"]["paused"]
+    assert read(first)["summary"]["paused"] == before  # after the first read's row in the read log: kept from here
+    held = HeldOverview()
+    held.install(monkeypatch)
+    one, answers = in_thread(lambda: first.browser.get("/v1/platform/fleet"))
+    assert not held.started.wait(0.5)  # nothing changed: the kept answer, no build
+    one.join(30)
+    assert json.loads(answers[0].content)["summary"]["paused"] == before
+    expected = paused(watch, first)
+    one, answers = in_thread(lambda: first.browser.get("/v1/platform/fleet"))
+    assert held.started.wait(30)  # a build from the position after the change, held before its reads
+    reopened = "UPDATE hub.device SET placement_paused_at = NULL, placement_paused_by = NULL,"
+    watch.desk.execute(reopened + " placement_pause_reason = NULL WHERE id = %s", watch.own.id)
+    two, joined = in_thread(lambda: second.browser.get("/v1/platform/fleet"))
+    time.sleep(0.2)  # the second read waits for the held build, which started before the reopening
+    held.released.set()
+    for thread in (one, two):
+        thread.join(30)
+    assert expected == before + 1
+    assert [response.status_code for response in (*answers, *joined)] == [200, 200]
+    # the held build read after the reopening as well (each statement sees what is committed when it starts)
+    assert json.loads(answers[0].content)["summary"]["paused"] == before
+    assert json.loads(joined[0].content)["summary"]["paused"] == before
+    assert held.calls == 2  # the second read did not take the build from before the reopening
+
+
+def test_a_kept_answer_serves_only_its_position_its_second_and_its_starts() -> None:
+    now = datetime(2026, 12, 25, 8, 0, tzinfo=UTC)
+    starts = restarts.STATE.served(now)
+    kept = routes.KeptFleet(10, now, starts, (b"{}", []))
+    assert routes._fleet_serves(kept, 10, now)
+    assert routes._fleet_serves(kept, 9, now + timedelta(seconds=routes.FLEET_KEPT_SECONDS))
+    assert not routes._fleet_serves(kept, 11, now)  # committed since
+    assert not routes._fleet_serves(kept, 10, now + timedelta(seconds=routes.FLEET_KEPT_SECONDS + 0.001))
+    assert not routes._fleet_serves(routes.KeptFleet(10, now, {"other": 1}, (b"{}", [])), 10, now)
+    assert not routes._fleet_serves(None, 0, now)
 
 
 def test_a_failed_computation_reaches_every_reader_and_the_next_read_computes_again(
@@ -779,81 +856,77 @@ def test_a_failed_computation_reaches_every_reader_and_the_next_read_computes_ag
     for thread in (one, two):
         thread.join(30)
     assert [response.status_code for response in (*answers, *joined)] == [503, 503]
-    assert (held.calls, routes._FLEET_RUNNING) == (1, {})
-    assert read(second)["devices"]
+    assert (held.calls, building()) == (1, False)
+    assert read(second)["devices"]  # nothing was kept of the failed build
     assert held.calls == 2
 
 
-def test_a_reader_that_leaves_does_not_cancel_the_shared_computation(watch: Watch) -> None:
-    """The computation runs shielded: cancelling one waiting caller leaves it to the others, and it is forgotten when
-    it ends (`_fleet_ended`)."""
+KEPT = routes.KeptFleet(1, datetime(2026, 12, 25, tzinfo=UTC), None, (b"answer", []))
 
-    async def scenario() -> tuple[routes.FleetAnswer, bool]:
+
+def test_a_reader_that_leaves_does_not_cancel_the_shared_computation() -> None:
+    """The build runs shielded: cancelling one waiting caller leaves it to the others, and it is forgotten when it ends
+    (`_fleet_ended`)."""
+
+    async def scenario() -> tuple[routes.KeptFleet, bool]:
         loop = asyncio.get_running_loop()
         gate = asyncio.Event()
+        state = routes._FleetState()
 
-        async def compute() -> routes.FleetAnswer:
+        async def build() -> routes.KeptFleet:
             await gate.wait()
-            return b"answer", []
+            return KEPT
 
-        task = routes._FLEET_RUNNING[loop] = loop.create_task(compute())
-        task.add_done_callback(lambda done: routes._fleet_ended(loop, done))
+        task = state.running = loop.create_task(build())
+        task.add_done_callback(lambda done: routes._fleet_ended(state, done))
         leaving, staying = asyncio.shield(task), asyncio.shield(task)
         await asyncio.sleep(0)
         leaving.cancel()
         gate.set()
         answer = await staying
         await asyncio.sleep(0)
-        return answer, loop in routes._FLEET_RUNNING
+        return answer, state.running is not None
 
-    assert asyncio.run(scenario()) == ((b"answer", []), False)
+    assert asyncio.run(scenario()) == (KEPT, False)
 
 
 class Ended:
-    """A computation that has ended but is still registered (its done callback has not run yet)."""
+    """A build that has ended but is still registered (its done callback has not run yet)."""
 
     def done(self) -> bool:
         return True
 
 
-class StillRegistered(dict[Any, Any]):
-    """`_FLEET_RUNNING` in which every loop still names an ended computation until a new one takes its place."""
-
-    def get(self, key: Any, default: Any = None) -> Any:
-        return super().get(key, Ended())
-
-
 def test_a_read_after_an_ended_computation_computes_again(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A computation that ended but is still registered is not joined: the read starts a new one, which takes its
-    place and is forgotten when it ends."""
+    """A build that ended but is still registered is not joined: the read starts a new one, which takes its place, is
+    forgotten when it ends and leaves its answer kept."""
     reader = admin(watch)
-    registered = StillRegistered()
-    monkeypatch.setattr(routes, "_FLEET_RUNNING", registered)
+    state = routes._FleetState(running=Ended())  # type: ignore[arg-type]
+    monkeypatch.setattr(routes, "_fleet_state", lambda context, loop: state)
     held = HeldOverview()
     held.released.set()
     held.install(monkeypatch)
     assert read(reader)["devices"]
     assert held.calls == 1
-    assert dict(registered) == {}
+    assert state.running is None
+    assert state.kept is not None
 
 
 def test_an_ended_computation_leaves_the_newer_one_in_place() -> None:
-    """`_fleet_ended` of a computation that a newer one replaced already removes nothing."""
+    """`_fleet_ended` of a build that a newer one replaced already removes nothing."""
 
     async def scenario() -> bool:
         loop = asyncio.get_running_loop()
+        state = routes._FleetState()
 
-        async def compute() -> routes.FleetAnswer:
-            return b"answer", []
+        async def build() -> routes.KeptFleet:
+            return KEPT
 
-        older, newer = loop.create_task(compute()), loop.create_task(compute())
+        older, newer = loop.create_task(build()), loop.create_task(build())
         await asyncio.gather(older, newer)
-        routes._FLEET_RUNNING[loop] = newer
-        try:
-            routes._fleet_ended(loop, older)
-            return routes._FLEET_RUNNING.get(loop) is newer
-        finally:
-            routes._FLEET_RUNNING.pop(loop, None)
+        state.running = newer
+        routes._fleet_ended(state, older)
+        return state.running is newer
 
     assert asyncio.run(scenario())
 
