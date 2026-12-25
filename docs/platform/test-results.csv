@@ -99,7 +99,7 @@ hub/credentials: program login,2026-12-24T14:22:44Z,231.924,4,fail
 
 hub/crypto and db,2026-12-25T01:36:54Z,113.730,4,pass
 
-hub/dates and events,2026-12-25T02:21:38Z,210.969,4,fail
+hub/dates and events,2026-12-25T02:34:33Z,201.755,4,pass
 
 hub/deploy and release,2026-12-25T00:47:36Z,488.142,4,pass
 
@@ -287,7 +287,7 @@ repository/images and migrations,2026-12-24T18:07:33Z,70.354,4,pass
 
 runner/assignments and catch-up,2026-12-24T13:54:04Z,66.618,4,pass
 
-runner/basics,2026-12-25T02:23:53Z,56.961,4,fail
+runner/basics,2026-12-25T02:36:45Z,57.845,4,pass
 
 runner/central,2026-12-24T13:40:12Z,112.806,4,pass
 
