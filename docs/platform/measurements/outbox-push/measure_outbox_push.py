@@ -79,6 +79,8 @@ PACED = "idle interpreter, at the pace of the bursts' case"
 RUNTIMES = 16
 """The `runtime` items of the larger push beside the runner's mix, as `test_copies_in_flight.py` has them."""
 OUT = os.environ.get("BENCH_OUT", "/tmp/outbox-push.txt")
+REPEATS = int(os.environ.get("BENCH_REPEATS", "8"))
+"""How many invalid turns beside the bursts are run once more in all, for a run with little time."""
 SERVER_LOG = os.environ.get("BENCH_PG_LOG")
 """The log of the measured PostgreSQL on this machine; without it the waits stay unproven, and the report says so."""
 SIZES = (4, 2, 1)
@@ -396,6 +398,9 @@ class Found:
     details: list[str] = field(default_factory=list)
     table: list[str] = field(default_factory=list)
     wrong: list[str] = field(default_factory=list)
+    invalid: list[str] = field(default_factory=list)
+    """The burst turns whose load missed production's figures; their pushes are not used."""
+    repeated: int = 0
 
 
 def paced(load: bursts.Bursts, seconds: float, least: int, one: Callable[[], None]) -> None:
@@ -421,7 +426,7 @@ def measured(
 ) -> None:
     """Every case under every load at the interval now set."""
 
-    def closed(name: str, load: str, burst: bursts.Bursts | None = None) -> None:
+    def closed(name: str, load: str, burst: bursts.Bursts | None = None, beside: str = "") -> None:
         pushes, own = watch.take(), server.largest(database)
         for kind, some in (
             ("original", [push for push in pushes if not push.copy]),
@@ -433,7 +438,8 @@ def measured(
             met = None if burst is None else sum(burst.met(push.begun, push.ended) for push in some)
             found.lines += reported(title, some, met)
             over = sum(push.ms > timing.BUDGET_SECONDS * 1000 for push in some)
-            found.table.append(f"{turn} | {load} | {name}, {kind} | {some[0].ms:.1f} | {over} of {len(some)}")
+            count = f"{over} of {len(some)}" + ("" if met is None else f", met {met}, {beside}")
+            found.table.append(f"{turn} | {load} | {name}, {kind} | {some[0].ms:.1f} | {count}")
             if kind == "original":
                 found.details.append(f"== the slowest: {title}, {some[0].ms:.1f} ms")
                 found.details += detail(some[0], some, own)
@@ -465,21 +471,31 @@ def measured(
             paced(pace, PACED_SECONDS, 1, one)
         own = sum(window.full() for window in windows.found) / len(windows.found)
         every = bursts.group_every(own)
+        closed(name, PACED)
         found.lines.append(
             f"== {name}, the pushes alone at their pace: {100 * own:.1f} % of the windows over 80 % of a core,"
             f" so a group comes about every {every:.2f} s"
         )
-        closed(name, PACED)
-        watch.where = f"{turn}, {BURSTS}, {name}"
-        server.reset()
-        with real_decisions(context), bursts.Bursts(every, pushed=True) as burst, bursts.Windows() as windows:
-            watch.load = burst
-            paced(burst, BURST_SECONDS, ROUNDS, one)
-        watch.load = None
-        beside = bursts.summary(burst, windows.found, alone=False)
-        found.lines += [f"== the bursts and the pushes together: {name}", *beside.lines]
-        found.wrong += [f"{turn}, {name}: {text}" for text in beside.wrong]
-        closed(name, BURSTS, burst)
+        # a turn whose load is not production's is invalid and stays in the report as such; it is run once more, for
+        # its load alone, whatever its pushes took
+        for attempt in (1, 2):
+            watch.where = f"{turn}, {BURSTS}, {name}"
+            server.reset()
+            with real_decisions(context), bursts.Bursts(every, pushed=True) as burst, bursts.Windows() as windows:
+                watch.load = burst
+                paced(burst, BURST_SECONDS, ROUNDS, one)
+            watch.load = None
+            beside = bursts.summary(burst, windows.found, alone=False)
+            found.lines += [f"== the bursts and the pushes together: {name}, attempt {attempt}", *beside.lines]
+            closed(name, BURSTS, burst, f"busy {100 * beside.busy:.1f} %{' INVALID' if beside.wrong else ''}")
+            if not beside.wrong:
+                break
+            found.invalid += [f"{turn}, {name}, attempt {attempt}: {text}" for text in beside.wrong]
+            if attempt == 2 or found.repeated >= REPEATS:
+                found.wrong.append(f"{turn}, {name}: no valid turn beside the bursts")
+                break
+            found.repeated += 1
+            every *= 1.15 if beside.busy > bursts.TARGET else 1 / 1.15
 
 
 def test_every_push_at_volume(
@@ -560,6 +576,9 @@ def test_every_push_at_volume(
                 found.lines.append(title)
                 found.details.append(title)
                 measured(outbox, devices, watch, busy, server, migrated_db.name, turn, found)
+                with open(OUT, "w", encoding="utf-8") as sink:  # what is there when the run is ended from outside
+                    part = [*lines, *found.lines, "== summary: the turns so far", *found.table, *found.invalid]
+                    sink.write("\n".join(part) + "\n")
     finally:
         sys.setswitchinterval(before)
     found.lines += waits.every(witness.found, watch.known)
@@ -574,6 +593,8 @@ def test_every_push_at_volume(
         *found.table,
         f"== statements of the hub over 100 ms: {len(over)}",
         *over,
+        f"== invalid turns beside the bursts, not used: {len(found.invalid)}",
+        *found.invalid,
         "== why this run is red",
         *(causes or ["it is not"]),
         *waits.proof(witness.found, watch.known, missing=witness.missing),

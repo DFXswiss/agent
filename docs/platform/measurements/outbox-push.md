@@ -121,8 +121,26 @@ Each cell is the slowest push in ms and how many of all took over 100 ms:
 | Permanently busy | 24 items | 178.2 (20 of 20) | 83.1 (0 of 20) | 76.5 (0 of 20) | 165.8 (20 of 20) |
 | Permanently busy | Copy of 24 items | 73.2 (0 of 20) | 24.0 (0 of 20) | 14.8 (0 of 20) | 65.9 (0 of 20) |
 
-- **The bound of 100 ms does not hold.**
-  Beside the bursts pushes went over at both intervals; beside the permanently busy interpreter they did at 5 ms and none did at 0.2 ms.
+**These figures are no proof; the whole run is repeated with nothing else running.**
+Other test runs of the same task ran at the same time, from about 05:33 to 05:39 and from about 05:55 to 06:05 UTC.
+Only the endpoint's line carries a time (06:00:06 UTC).
+The rest is calculated from the length of the steps, for the turns to about half a minute:
+
+| Part of this run | UTC, calculated | Beside another run |
+|---|---|---|
+| Checks and the named tests, the two red ones too | 05:34 to 05:38:30 | Yes |
+| Seeding, plans and the load alone | 05:38:30 to 05:44:30 | The first half minute |
+| Turn 1 | 05:44:30 to 05:48:20 | No |
+| Turn 2 | 05:48:20 to 05:52:10 | No |
+| Turn 3 | 05:52:10 to 05:56 | The last minute, bursts with 24 items |
+| Turn 4 | 05:56 to 05:59:45 | Yes, all of it |
+| The endpoint alone | 06:00 | Yes |
+| hub/billing and costs, hub/dates and events | 06:00 to 06:05:45 | Yes |
+| The other five heavy test runs | 06:05:45 to 06:19 | No |
+
+What the run showed, to be confirmed or refuted by the repeat:
+
+- Beside the bursts pushes went over at both intervals; beside the permanently busy interpreter they did at 5 ms and none did at 0.2 ms.
 - The endpoint measured alone took 106.8 ms, 78.0 ms of it in 41 statements; the run before had 92.4 ms.
 - 64 statements took over 100 ms, none in the run before.
   The one whose text left the run is the read of the stream position with 169.1 ms, beside the bursts at 5 ms.
@@ -221,10 +239,7 @@ The savings are the measured times of what each step removes in the two slowest 
   Two pushes into one scope therefore wait for each other; only a shorter time from that statement to the commit shortens the wait.
   Step 2 does that by six waits at most, and [taking it later](#the-scope-head-is-taken-later) by more.
   Pushes that take another shared lock keep the earlier order and the longer wait.
-- **Beside the bursts these changes and the switch interval of 0.2 ms together are not enough.**
-  Fewer or shorter waits of a push do not take the computing threads out of its process.
-  Proposed, not built: a process of its own for the hub's jobs, so that their computing holds another interpreter.
-  It helps only against bursts that come from jobs; so the thread that returns every 1.4 s has to be named first.
+- **Whether these changes and the switch interval of 0.2 ms together are enough beside the bursts** is open until the repeat.
 
 ### The scope head is taken later
 
@@ -364,6 +379,24 @@ Measured on the production hub on 2026-12-25 at 03:36 CET, read-only from `/proc
 - Many threads compute at once in short bursts.
 - Not shown: the load by day, and which function runs in a burst.
 
+### One push in production with 219 statements
+
+Seen on 2026-12-25 between 05:31 and 05:57 UTC: a push took 144.1 ms with 219 statements, 34.2 ms of it in them.
+
+- **How many items it had is not recorded**, so this is counted from the code and assumes the mix of the measured push.
+  Its 46 statements do not grow with `event` or `runtime` items: 8 and 24 items both ran 46.
+  Each further `usage` item adds 8 statements before the repair, 9 when it names its model.
+  If all 173 statements above the 46 came from `usage` items, they were about 19 to 22 more, so the push had about 27 to 30 items.
+  Other kinds of items run other statements, so with them the number differs.
+- **What the four steps make of it, under the same assumption:** the hub would wait about 105 to 120 times in place of 219.
+  About 30 waits stay for the push itself, and 4 for each further `usage` item: two for its savepoint, two for its reads.
+  Its writes go into the common pipeline.
+- **The round trips are not what made this push slow.**
+  The 219 statements took 0.16 ms each on average; 109.9 of the 144.1 ms passed in the hub's process outside them.
+  In the measured pushes beside a busy interpreter most of the time was inside the statements.
+  If the statements left out cost the same average, the four steps save about 16 to 18 ms of the 34.2 ms, and the work of the process for them, which is not measured.
+  By this alone the push would stay over 100 ms.
+
 ### How the bursts are built
 
 [outbox-push/outbox_push_bursts.py](outbox-push/outbox_push_bursts.py), all of it plain Python code that holds the interpreter lock:
@@ -400,6 +433,14 @@ The round and its group both came by the clock, the round between 20 ms before a
 The client runs in the hub's process, so a group held it up as well; most likely its push reached the hub only once the group was over (read from the counts above, not measured by itself).
 Since then the group of a round waits until the round's first push has reached the hub, and begins 0 to 20 ms later.
 That makes the burst rows harder than those of that run, at 5 ms above all; the two forms are not comparable.
+
+**For the repeat after run `tr-6cac97bb2871`:**
+
+- The bursts stay the same and meet the pushes the same way, now for the code before and after the repair in one run.
+- Only the groups between the rounds come more seldom: they are laid out for 12.5 % of the windows in place of 15 %.
+  Bursts and pushes lengthen each other, so all six turns of 8 items had 16.9 to 18.1 % and two of them missed the limit of 18 %.
+- Each turn names its share of busy windows and how many of its pushes met a burst.
+- A turn outside 12 to 18 % is marked `INVALID`, is not used and runs once more, whatever its pushes took.
 
 **Why a push is slower beside a burst than beside the permanently busy interpreter:**
 
@@ -489,7 +530,7 @@ python -m pytest -c tests/platform/pytest.ini --confcutdir=tests/platform --impo
   -p no:cacheprovider -n 0 -s -m timing tests/platform/hub/outbox/test_measure_outbox_push.py
 ```
 
-`BENCH_ROUNDS` sets the rounds, `BENCH_BURST_SECONDS` the seconds beside the bursts, `BENCH_OUT` the file of the report and `BENCH_<TABLE>` the rows of a table.
+`BENCH_ROUNDS` sets the rounds, `BENCH_BURST_SECONDS` the seconds beside the bursts, `BENCH_REPEATS` how many invalid turns run once more, `BENCH_OUT` the file of the report and `BENCH_<TABLE>` the rows of a table.
 `BENCH_PG_LOG` names the log of that PostgreSQL on the same machine; without it the waits stay unproven, and the report says so.
 
 **Two switch intervals in one run:** `BENCH_SWITCH_MS=5,0.2` sets the interpreter's switch interval to 5 ms, runs every case under every load, and does the same at 0.2 ms, on the same rows.

@@ -55,6 +55,9 @@ FULL, SINGLE = 0.80, 0.60
 SHARE = (0.12, 0.18)
 """The share of busy windows the load alone must have; production had 0.15."""
 TARGET = 0.15
+AIM = 0.125
+"""The share the groups are laid out for beside pushes. Bursts and pushes together fill about 2.5 points more than the
+sum of both alone, because they lengthen each other: laid out for 0.15 the turns of 8 items filled 16.9 to 18.1 %."""
 SECONDS = 32.0
 """How long production was read, and how long the load alone is checked."""
 PUSH_EVERY = 1.5
@@ -65,8 +68,8 @@ LATEST = 0.020
 
 def group_every(own: float) -> float:
     """How often the groups come when the pushes alone fill the share `own` of the windows, so that both together fill
-    `TARGET`; at least a fifth of the groups stays."""
-    return GROUP_EVERY * TARGET / max(TARGET - own, TARGET / 5)
+    about `TARGET` (`AIM`); at least a fifth of the groups stays."""
+    return GROUP_EVERY * TARGET / max(AIM - own, TARGET / 5)
 
 
 @dataclass(frozen=True)
@@ -256,6 +259,8 @@ class Summary:
     lines: list[str]
     wrong: list[str]
     """What does not match production's figures, empty when the load is what it claims to be."""
+    busy: float = 0.0
+    """The share of the windows over 80 % of a core."""
 
 
 def summary(load: Bursts, windows: list[Window], *, alone: bool) -> Summary:
@@ -288,7 +293,7 @@ def summary(load: Bursts, windows: list[Window], *, alone: bool) -> Summary:
         wrong.append(f"{100 * busy:.1f} % of the windows are busy, not about 15 %")
     if alone and not 1.3 <= every <= 1.5:
         wrong.append(f"the thread returns every {every:.2f} s, not about every 1.4 s")
-    return Summary(lines, wrong)
+    return Summary(lines, wrong, busy)
 
 
 def alone(seconds: float = SECONDS) -> Summary:
