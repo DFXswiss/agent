@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createI18n, type Locale } from '../../../src/core/i18n';
 import { HubError } from '../../../src/core/net/signedFetch';
 import type { TaskRow } from '../../../src/core/store/slices/tasks';
+import { formatDay } from '../../../src/core/work/days';
 import { WORK_MANAGEMENT } from '../../../src/core/work/features';
 import { I18nProvider } from '../../../src/ui/i18n';
 import { BacklogPartScreen } from '../../../src/ui/screens/backlog/BacklogPartScreen';
@@ -212,7 +213,8 @@ describe('the backlog of a topic', () => {
     expect(screen.getAllByTestId('backlog.part').map((entry) => entry.dataset.part)).toEqual([S1, S2, 'backlog']);
     expect(within(part(S1)).getByTestId('backlog.sprint.name')).toHaveTextContent('Sprint 1');
     expect(within(part(S1)).getByTestId('backlog.sprint.state')).toHaveTextContent('Active');
-    expect(within(part(S1)).getByTestId('backlog.sprint.days')).toHaveTextContent('2026-12-21 to 2027-01-03');
+    // the days by the language through Intl, as the dates section and the timeline show them (06-web.md §12.3c)
+    expect(within(part(S1)).getByTestId('backlog.sprint.days')).toHaveTextContent('Dec 21, 2026 to Jan 3, 2027');
     expect(within(part(S1)).getByTestId('backlog.part.figures')).toHaveTextContent('1 task, 3 story points');
     expect(within(part(S2)).getByTestId('backlog.sprint.days')).toHaveTextContent('No days set');
     expect(tasks(S1)).toEqual([A]);
@@ -474,6 +476,12 @@ describe('the acts on a sprint', () => {
     const dialog = await screen.findByTestId('backlog.start.dialog');
     // the hub's days are UTC days, and the dialog says so
     expect(within(dialog).getByTestId('backlog.start.utc')).toHaveTextContent('UTC days');
+    // with the UTC day of today by the language, never raw
+    const today = new Date(w.t.app.tasks.now()).toISOString().slice(0, 10);
+    expect(within(dialog).getByTestId('backlog.start.utc')).toHaveTextContent(
+      `today is ${formatDay(today, 'en')} in UTC`,
+    );
+    expect(within(dialog).getByTestId('backlog.start.utc').textContent).not.toMatch(/\d{4}-\d{2}-\d{2}/);
     fireEvent.change(within(dialog).getByTestId('backlog.start.first'), { target: { value: '2027-01-10' } });
     fireEvent.change(within(dialog).getByTestId('backlog.start.last'), { target: { value: '2027-01-09' } });
     fireEvent.click(within(dialog).getByTestId('backlog.start.dialog.save'));
@@ -487,13 +495,27 @@ describe('the acts on a sprint', () => {
     });
   });
 
-  it('keeps "Start sprint" off while the board has an active sprint', async () => {
+  it('keeps "Start sprint" off while the board has an active sprint, and says why in a visible sentence', async () => {
     const w = await backlogWorld();
     await opened(w);
     const start = within(part(S2)).getByTestId('backlog.sprint.start');
     expect(start).toHaveAttribute('aria-disabled', 'true');
+    // the reason stands on the page, not only in the button's title, as "Create sprint" says its own at the most sprints
+    const why = screen.getByTestId('backlog.start.active');
+    expect(why).toBeVisible();
+    expect(why).toHaveTextContent('The board has an active sprint: complete it first.');
+    expect(start).toHaveAttribute('aria-describedby', why.id);
     fireEvent.click(start);
     expect(screen.queryByTestId('backlog.start.dialog')).toBeNull();
+  });
+
+  it('says no reason for "Start sprint" while no sprint is active', async () => {
+    const w = await backlogWorld();
+    w.sprints = [{ id: S2, number: 2, state: 'planned' }];
+    await opened(w);
+    expect(within(part(S2)).getByTestId('backlog.sprint.start')).not.toHaveAttribute('aria-disabled');
+    expect(within(part(S2)).getByTestId('backlog.sprint.start')).not.toHaveAttribute('aria-describedby');
+    expect(screen.queryByTestId('backlog.start.active')).toBeNull();
   });
 
   it('completes the active sprint into a planned one and says what the hub moved', async () => {
@@ -628,9 +650,42 @@ describe('the acts on a sprint', () => {
     fireEvent.click(within(part(S2)).getByTestId('backlog.sprint.start'));
     const dialog = await screen.findByTestId('backlog.start.dialog');
     fireEvent.click(within(dialog).getByTestId('backlog.start.dialog.save'));
-    expect(await within(dialog).findByTestId('backlog.start.dialog.failed')).toHaveTextContent(
-      'The sprint or its board was archived meanwhile.',
-    );
+    const failed = await within(dialog).findByTestId('backlog.start.dialog.failed');
+    expect(failed).toHaveTextContent('The sprint or its board was archived meanwhile. Nothing was changed;');
+    expect(failed).not.toHaveTextContent('started');
+  });
+
+  // the hub refuses a save and an archive of an archived sprint or board with the same 409 `archived`
+  // (`agent_hub.workplan.store`): the words hold for every dialog, not only for the start
+  it('says a save of a sprint whose board was archived meanwhile in words true for the save', async () => {
+    const w = await backlogWorld();
+    await opened(w);
+    fireEvent.click(screen.getByTestId('backlog.create'));
+    const dialog = await screen.findByTestId('backlog.create.dialog');
+    const id = within(dialog)
+      .getByTestId('backlog.create.name')
+      .id.replace(/-name$/, '');
+    w.t.client.on(`PUT /v1/orgs/${w.t.org}/sprints/${id}`, () => {
+      throw new HubError('conflict', 409, { reason: 'archived' });
+    });
+    fireEvent.click(within(dialog).getByTestId('backlog.create.dialog.save'));
+    const failed = await within(dialog).findByTestId('backlog.create.dialog.failed');
+    expect(failed).toHaveTextContent('The sprint or its board was archived meanwhile. Nothing was changed;');
+    expect(failed).not.toHaveTextContent('started');
+  });
+
+  it('says an archive of a sprint archived meanwhile in words true for the archive', async () => {
+    const w = await backlogWorld();
+    w.t.client.on(`POST /v1/orgs/${w.t.org}/sprints/${S2}/archive`, () => {
+      throw new HubError('conflict', 409, { reason: 'archived' });
+    });
+    await opened(w, 'de');
+    fireEvent.click(within(part(S2)).getByTestId('backlog.sprint.archive'));
+    const dialog = await screen.findByTestId('backlog.archive.dialog');
+    fireEvent.click(within(dialog).getByTestId('backlog.archive.dialog.save'));
+    const failed = await within(dialog).findByTestId('backlog.archive.dialog.failed');
+    expect(failed).toHaveTextContent('Der Sprint oder sein Board wurde inzwischen archiviert. Nichts wurde geändert;');
+    expect(failed).not.toHaveTextContent('gestartet');
   });
 
   it('says an archive another person did first without a count', async () => {
@@ -784,5 +839,8 @@ describe('with the switch', () => {
     await opened(w, 'de');
     expect(screen.getByTestId('backlog.head')).toHaveTextContent('Backlog von');
     expect(screen.getByTestId('backlog').textContent).not.toMatch(/ß/);
+    // the days by the German language, never raw
+    expect(within(part(S1)).getByTestId('backlog.sprint.days')).toHaveTextContent('21. Dez. 2026 bis 3. Jan. 2027');
+    expect(screen.getByTestId('backlog').textContent).not.toMatch(/\d{4}-\d{2}-\d{2}/);
   });
 });

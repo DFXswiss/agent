@@ -15,7 +15,7 @@ from coverage import Coverage
 
 from agent_hub import features, github_access
 from agent_runner import hub_binding
-from tests.platform import feature_switches, timing_guard
+from tests.platform import feature_switches, heap, timing_guard
 from tests.platform.hub import statement_budget
 from tests.platform.runner import decided
 
@@ -128,7 +128,8 @@ def arm_backstop(config: pytest.Config) -> None:
 
 @pytest.hookimpl(hookwrapper=True)
 def pytest_runtest_protocol(item: pytest.Item) -> Iterator[None]:
-    """Arm the second stage (`BACKSTOP_S` after the hard limit) for the whole protocol of the test."""
+    """Arm the second stage (`BACKSTOP_S` after the hard limit) for the whole protocol of the test. After the teardown
+    of a test marked `timing` nothing stays frozen (`pytest_runtest_call`): what it seeded is collected."""
     limit = hard_limit(item)
     item.config.stash[BACKSTOP_AT] = time.monotonic() + limit + BACKSTOP_S if limit > 0 else 0.0
     arm_backstop(item.config)
@@ -137,6 +138,8 @@ def pytest_runtest_protocol(item: pytest.Item) -> Iterator[None]:
     finally:
         item.config.stash[BACKSTOP_AT] = 0.0
         faulthandler.cancel_dump_traceback_later()
+        if item.get_closest_marker("timing") is not None:
+            gc.unfreeze()
 
 
 @pytest.hookimpl(hookwrapper=True)
@@ -147,20 +150,17 @@ def pytest_runtest_call(item: pytest.Item) -> Iterator[None]:
     platform suite one at a time under `coverage run` (`platform-runner.yml`, job `timing`, `-n 0`), never next to the
     other xdist workers of a shard, whose load decided their bounds (run 49555973701).
 
-    Its call also starts with the objects that the tests before it left in this worker frozen (`gc.freeze`): the
-    collector then scans only what the test itself makes, as a process of its own would, instead of the heap of
-    every earlier test of the worker (measured on 8 December: the summary of 200 subscriptions took 1.3-1.6 s in a
-    process of its own, 2.9 s in a worker of a whole shard)."""
-    timing = item.get_closest_marker("timing") is not None
+    Its call also starts with the objects that the tests before it left in this worker, and its own fixtures, frozen
+    (`heap.freeze`): the collector then scans only what the call itself makes, as a process of its own would, instead
+    of the heap of every earlier test of the worker (measured on 8 December: the summary of 200 subscriptions took
+    1.3-1.6 s in a process of its own, 2.9 s in a worker of a whole shard). Every other test of the platform run starts
+    frozen before its setup (`tests/platform/heap.py`)."""
     tracer = untraced_timing(item)
-    if timing:
-        gc.collect()
-        gc.freeze()
+    if item.get_closest_marker("timing") is not None:
+        heap.freeze()
     try:
         yield
     finally:
-        if timing:
-            gc.unfreeze()
         if tracer is not None:
             tracer.start()
 
@@ -253,10 +253,13 @@ def budget_plugin(config: pytest.Config) -> statement_budget.Plugin | None:
     """Register the hooks of the statement budget for every test of the platform run (`-c tests/platform/pytest.ini`),
     once: a hub statement over 100 ms in any platform test - also one that serves a hub in its process outside
     `tests/platform/hub` - fails that test (`tests/platform/hub/statement_budget.py`); the router of the timing logger
-    is in place before any test file is collected. The legacy run gets none."""
+    is in place before any test file is collected. With them come the hooks that keep the collector's pauses in a test
+    short (`tests/platform/heap.py`). The legacy run gets none."""
     if config.inipath != PLATFORM_INI:
         return None
     statement_budget.install()
+    if not config.pluginmanager.has_plugin(heap.PLUGIN):
+        config.pluginmanager.register(heap.Plugin(), heap.PLUGIN)
     found = config.pluginmanager.get_plugin(statement_budget.PLUGIN)
     if found is None:
         found = statement_budget.Plugin()
