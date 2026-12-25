@@ -18,7 +18,8 @@ interpreter, the hard limit. The bursts come last, so the two others run as befo
 `BENCH_SWITCH_MS` names the interpreter's switch intervals to measure, in ms, for example `5,0.2`; without it the
 interval stays the one the process has. An interval may stand there twice (`5,0.2,0.2,5`); every turn is reported.
 
-The last lines name the summary, every statement of the hub over 100 ms and why the run is red.
+The last lines name the summary, every statement of the hub over 100 ms, why the run is red, and the proof of what the
+insert of the scope heads waits for (`outbox_push_waits.py`), read from the server's log that `BENCH_PG_LOG` names.
 """
 
 # ruff: noqa: T201
@@ -51,6 +52,7 @@ from tests.platform.hub.events.support import Json
 from tests.platform.hub.outbox import outbox_push_bursts as bursts
 from tests.platform.hub.outbox import outbox_push_plans as plans
 from tests.platform.hub.outbox import outbox_push_seed as volume
+from tests.platform.hub.outbox import outbox_push_waits as waits
 from tests.platform.hub.outbox.support import Outbox
 from tests.platform.hub.outbox.test_early_items import Device, Runtime, busy
 from tests.platform.hub.quiet import quiet
@@ -77,6 +79,8 @@ PACED = "idle interpreter, at the pace of the bursts' case"
 RUNTIMES = 16
 """The `runtime` items of the larger push beside the runner's mix, as `test_copies_in_flight.py` has them."""
 OUT = os.environ.get("BENCH_OUT", "/tmp/outbox-push.txt")
+SERVER_LOG = os.environ.get("BENCH_PG_LOG")
+"""The log of the measured PostgreSQL on this machine; without it the waits stay unproven, and the report says so."""
 SIZES = (4, 2, 1)
 """The plans are taken at the seeded events divided by each of these; the pushes are measured at the last one."""
 RECEIPTS = "INSERT INTO hub.outbox_receipt"
@@ -148,8 +152,9 @@ class Watch:
         self._mutex = threading.Lock()
         self._collections: list[tuple[float, float]] = []
         self._collecting = 0.0
+        self.known = waits.Pushes([], [], [])
+        """What the proof of the waits lays beside the server's log (`outbox_push_waits.py`)."""
         self.where = "before the first turn"
-        """The turn, load and case that run now, for `over`."""
         self.over: list[tuple[float, str]] = []
         """Every statement of the hub over the budget, of any owner: its ms and its line."""
         done, record, original = timing.statement_done, timing.TIMINGS.request, process.process
@@ -169,6 +174,8 @@ class Watch:
             text = fixed.text if fixed is not None else timing.query_text(query)
             if options.get("command"):
                 text = timing.command_shape(query).text
+            if text.startswith(waits.HEAD):
+                self.known.heads.append((time.time(), seconds * 1000))
             with self._mutex:
                 self._open.setdefault(id(owner), (owner, []))[1].append(Step(ended - seconds, ended, text))
 
@@ -190,13 +197,23 @@ class Watch:
                     )
                 )
 
-        def measured_process(*args: Any, **kwargs: Any) -> Any:
+        def measured_process(connection: Any, device: Any, *args: Any, **kwargs: Any) -> Any:
             self.running.set()
-            return original(*args, **kwargs)
+            self.known.begun.append((time.time(), connection.info.backend_pid, str(device)))
+            return original(connection, device, *args, **kwargs)
 
         monkeypatch.setattr(timing, "statement_done", measured_done)
         monkeypatch.setattr(timing.TIMINGS, "request", measured_request)
         monkeypatch.setattr(routes, "process", measured_process)
+
+    @property
+    def where(self) -> str:
+        """The turn, load and case that run now, for `over` and for the waits."""
+        return self.known.where[-1][1]
+
+    @where.setter
+    def where(self, name: str) -> None:
+        self.known.where.append((time.time(), name))
 
     def collected(self, phase: str, _info: dict[str, int]) -> None:
         """A pause of the garbage collector (`gc.callbacks`)."""
@@ -510,22 +527,25 @@ def test_every_push_at_volume(
     lines += ["== the load of the bursts alone, no push running", *checked.lines]
     found = Found(wrong=[f"the load alone: {text}" for text in checked.wrong])
     before = sys.getswitchinterval()
+    witness = waits.Waits(admin_params(), SERVER_LOG)
     try:
-        for number, interval in enumerate(INTERVALS or [before], start=1):
-            sys.setswitchinterval(interval)
-            turn = f"turn {number}, {sys.getswitchinterval() * 1000:g} ms"
-            watch.where = f"{turn}, warm-up"
-            with migrated_db.admin() as admin:
-                admin.execute("CHECKPOINT")
-            for _ in range(3):  # no turn starts on cold pages or on the state of the other interval
-                for _name, case in CASES:
-                    case(outbox, devices, watch)
-            title = f"==== {turn}; the slowest of the warm-up {watch.take()[0].ms:.1f} ms"
-            found.lines.append(title)
-            found.details.append(title)
-            measured(outbox, devices, watch, busy, server, migrated_db.name, turn, found)
+        with witness:
+            for number, interval in enumerate(INTERVALS or [before], start=1):
+                sys.setswitchinterval(interval)
+                turn = f"turn {number}, {sys.getswitchinterval() * 1000:g} ms"
+                watch.where = f"{turn}, warm-up"
+                with migrated_db.admin() as admin:
+                    admin.execute("CHECKPOINT")
+                for _ in range(3):  # no turn starts on cold pages or on the state of the other interval
+                    for _name, case in CASES:
+                        case(outbox, devices, watch)
+                title = f"==== {turn}; the slowest of the warm-up {watch.take()[0].ms:.1f} ms"
+                found.lines.append(title)
+                found.details.append(title)
+                measured(outbox, devices, watch, busy, server, migrated_db.name, turn, found)
     finally:
         sys.setswitchinterval(before)
+    found.lines += waits.every(witness.found, watch.known)
     over = [line for _ms, line in sorted(watch.over, reverse=True)]
     causes = [f"WRONG LOAD: {text}" for text in found.wrong]
     if over:
@@ -539,6 +559,7 @@ def test_every_push_at_volume(
         *over,
         "== why this run is red",
         *(causes or ["it is not"]),
+        *waits.proof(witness.found, watch.known, missing=witness.missing),
     ]
     report = "\n".join(
         [*lines, *found.lines, "== plans on hub.event", *levels, *side_by_side, *found.details, *last]

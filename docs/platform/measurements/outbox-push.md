@@ -147,8 +147,74 @@ The savings are the measured times of what each step removes in the two slowest 
 - **Two writes of a `metrics` item**: the answer of the first decides which work VMs count, and a later item of the same push reads the rows of the second.
 - **The reads of each `usage` item**, about two per item; they could be read once per push.
 - **The scope head.**
-  Its row stays locked until the commit, so that `scope_seq` has no gap and the key epoch is checked under the lock.
-  Two pushes into one scope therefore wait for each other; only a shorter time from that statement to the commit shortens the wait, and step 2 does that by six waits at most.
+  Its row stays locked until the commit, so that `scope_seq` has no gap and commits in its order.
+  Two pushes into one scope therefore wait for each other; only a shorter time from that statement to the commit shortens the wait.
+  Step 2 does that by six waits at most, and the proposal below would do more.
+
+### Proposal, not built: take the scope head later
+
+To be built only if the next run proves that the wait is the row lock of another push ([how](#how-the-wait-for-the-scope-head-is-proven)).
+
+**Today.**
+The insert into `hub.scope_head` is number 22 of the 46 statements of run 2 (`_lock_heads` in `src/agent_hub/events/store.py`, called from `store_events` in `src/agent_hub/outbox/process.py`).
+Its row is held during the 18 statements after it, up to the commit, number 40:
+
+| Number | Statement |
+|---|---|
+| 23, 24 | The second look for events stored meanwhile, the insert of the events |
+| 25, 26 | Two savepoints released |
+| 27, 28 | Two reads of the platform's and the organization's log |
+| 29, 30, 34, 36 | Savepoint and reads of the `usage` item |
+| 31, 32, 33, 35 | Its counters, hour, day and tokens |
+| 37, 38, 39 | Receipts with the stream position, the reserved capacity and its hours |
+| 40 | The commit |
+
+- In the slowest push of 8 items these 18 took 63.7 ms in the hub, but at most 6.3 ms in PostgreSQL, the flush of the commit not included.
+  Another push into the scope waits for all of it.
+- After step 2 of the repair twelve waits for the interpreter are left under the lock, counted in the code: ten statements, the pipeline and the commit.
+
+**Why it is taken there.**
+
+- The number: each event stores its `scope_seq`, and the locked row gives it.
+- The order of the commits: readers go on from the last number they saw, so a lower one must never commit later.
+  Only the lock held to the commit guarantees that.
+- The second look for the same event under the lock.
+- The order of the locks.
+
+There is no hash chain per scope: the audit chain is one for the whole hub, and the events a runner sends most write no audit row of their own.
+The key epoch does not need the row either; it is guarded by the lock of the organization's row, which stays where it is.
+
+**The order of the locks** is organization rows, scope heads, the global audit lock, task rows, session rows.
+It is written in `src/agent_hub/events/store.py`, in [HUB-06](../decisions/HUB-06.md) (11a) and, since #2562, in `src/agent_hub/sessions/taskstate.py`.
+The device's stream row comes before all of them (`outbox/process.py`, rule 1); only pushes of the same device take it.
+
+**As the very last statement it would make deadlocks possible**, in two ways:
+
+- Behind the audit lock: such a push holds the audit lock and waits for the head, while `POST /v1/events` or the registration of an operation holds the head and waits for the audit lock.
+- Behind the consumption rows (`cost_hour`): their key names no device, so a push of another device that took the head first can wait for the same row.
+
+**The proposal** is therefore the first statement of the last pipeline, not the last statement of all:
+
+1. The checks of the events stay early, with the organization's row; they decide a refusal or a new sealing, as today.
+2. The items run, without the head.
+3. One pipeline sends the head together with the events, then the receipts, then the consumption rows.
+4. The commit.
+
+The order of the locks stays the one above.
+
+It applies only to a push that takes no other shared lock before its end: events without an audit row of their own, `metrics`, `runtime` items that run no statement, and `usage` items that book no charge.
+Every other push keeps today's order, because its items need the audit lock or write rows that others write under the head.
+
+**What must be true for the events:**
+
+- They cannot be written before the head, because the number is part of the row and of its notification.
+  Head and events become one statement, which computes both from the row it just raised.
+- The second look falls away in the pipeline.
+  A push whose event was stored meanwhile then fails at the unique ID, is rolled back and runs once more in today's order, as `RowsRefused` already does for a refused value.
+- Nothing before the commit needs the stored event; the live frame does, and it is sent after the commit.
+
+**What two pushes into one scope then wait for:** the statements of the other's last pipeline, at most 4.9 ms in PostgreSQL by the figures of run 2, two waits of its process for the interpreter in place of twelve, and the flush of its commit.
+The wait does not disappear, and the figures after such a change are not measured.
 
 ## Method
 
@@ -165,6 +231,20 @@ The savings are the measured times of what each step removes in the two slowest 
   Their statements belong to the worker, not to a push.
 - A statement sent in a pipeline shows only the time of its sending; the wait for all of them stands in its own line, `PIPELINE WAIT`.
 - Every push is reported, slowest first; beside the bursts the slowest 40 in full and all others by their time alone, with the number of pushes that met a burst.
+
+### How the wait for the scope head is proven
+
+[outbox-push/outbox_push_waits.py](outbox-push/outbox_push_waits.py) lets PostgreSQL name every wait for a lock of 5 ms and more:
+
+- For the measured turns it sets `log_lock_waits=on`, `deadlock_timeout=5ms` (1 s by default) and a log line that begins with the time and the backend; afterwards the server gets its former settings back.
+  This changes only the log and when the check for a deadlock begins: no statement gets a lock sooner or later by it.
+- The server's log then gives the waiting statement, the lock and its row, the backend that holds it and the length of the wait.
+- From that line to the end of the wait, a process of its own asks `pg_stat_activity` for the holder's state, its current or last statement and the begin of its transaction, and `pg_locks` whether the holder has the transaction ID waited for.
+- The hub's process notes which backend ran which device's push, so it is not guessed whether the holder is a push.
+- Each insert of the scope heads of 5 ms and more is laid beside these waits: the report counts those with such a wait inside and names the longest without one.
+- The report ends with this proof and the longest waits in full.
+
+Tried in a work VM on a real PostgreSQL with stand-ins for the pushes: all 78 waits between two devices were named with the other device as holder, and the one behind a transaction that was no push as such.
 
 ## Cases
 
@@ -307,7 +387,7 @@ What it does not prove:
 
 ## Run it
 
-Start PostgreSQL 16 with `shared_preload_libraries=pg_stat_statements` and `pg_stat_statements.track_planning=on`, then copy the four files and run `measure_outbox_push.py`.
+Start PostgreSQL 16 with `shared_preload_libraries=pg_stat_statements` and `pg_stat_statements.track_planning=on`, then copy the five files and run `measure_outbox_push.py`.
 Its copy must be named `test_*.py`: `tests/platform/timing_guard.py` stops a run whose tests marked `timing` lie in another file.
 
 ```bash
@@ -318,6 +398,7 @@ python -m pytest -c tests/platform/pytest.ini --confcutdir=tests/platform --impo
 ```
 
 `BENCH_ROUNDS` sets the rounds, `BENCH_BURST_SECONDS` the seconds beside the bursts, `BENCH_OUT` the file of the report and `BENCH_<TABLE>` the rows of a table.
+`BENCH_PG_LOG` names the log of that PostgreSQL on the same machine; without it the waits stay unproven, and the report says so.
 
 **Two switch intervals in one run:** `BENCH_SWITCH_MS=5,0.2` sets the interpreter's switch interval to 5 ms, runs every case under every load, and does the same at 0.2 ms, on the same rows.
 An interval may stand there twice, as in `5,0.2,0.2,5`; before each turn come a checkpoint and three rounds that are not measured, of which the slowest push is named.
@@ -328,4 +409,4 @@ The report names the interval it ran at.
 `python docs/platform/measurements/outbox-push/outbox_push_bursts.py` runs the load of the bursts alone and checks it, without the hub and without a database.
 
 The test ends red when a statement of the hub took longer than 100 ms (`statement_budget.py`); the report is written before that.
-Its last lines hold a summary, every such statement with its time, load and owner, and why the run is red.
+Its last lines hold a summary, every such statement with its time, load and owner, why the run is red, and the proof of the waits.
