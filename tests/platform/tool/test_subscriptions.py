@@ -331,7 +331,9 @@ def test_the_address_write_names_the_version_of_the_opened_header_never_the_newe
     found = subaddresses.store(opened_account, type("Args", (), {"org": None})(), None)
     assert found["written"] == [{"id": newer, "orgs": [ORG]}, {"id": first, "orgs": [ORG]}]
     # the record that does not verify is never written
-    assert found["skipped"] == [{"id": stranger, "reason": "no_address"}]
+    assert found["skipped"] == [
+        {"id": stranger, "reason": "unreadable", "next": subaddresses.STEPS["unreadable"]},
+    ]
     assert puts == [
         (newer, {"version": 3, "sig": newer_record["sig"], "addresses": [_written(ORG, "team@example.com")]}),
         (first, {"version": 1, "sig": first_record["sig"], "addresses": [_written(ORG, "first@example.com")]}),
@@ -496,7 +498,9 @@ def test_the_address_writers_admit_only_a_record_its_contract_allows(
     if validity == "invalid":
         assert (puts, found["written"]) == ([], [])
         return
-    address = content.get("email") if kind == KIND else None
+    # both kinds: no token of the fixtures of the second program names an address, so the one its record keeps counts
+    # (`subaddresses.program_address`, ADR-1882, amendment of 2026-12-24)
+    address = content.get("email")
     written = {"version": 1, "sig": record["sig"], "addresses": [{"org_id": ORG, "epoch": 1, "sealed": address}]}
     assert puts == [(record_id, written)]
 
