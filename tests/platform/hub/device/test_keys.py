@@ -2,16 +2,21 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+from typing import cast
+
+import psycopg
 import pytest
 from fastapi.routing import APIRoute, APIWebSocketRoute
 
-from agent_hub.auth.keys import Principal
-from agent_hub.device import keys
+from agent_hub.auth.keys import KeyContext, Principal
+from agent_hub.device import keys, signals
 from agent_hub.errors import HubError
-from agent_hub.http import limits
+from agent_hub.http import limits, timing
 from agent_hub.http.pipeline import key_kind
 from agent_hub.http.routing import route_spec
 from agent_hub.registry import KEY_RESOLVERS, merge_mappings
+from tests.platform.hub.core.test_nonce_commit import SpyPool
 from tests.platform.hub.device.support import Fleet, new_device, org_device_scene
 from tests.platform.hub.orgs.support import World
 
@@ -111,6 +116,56 @@ def test_unknown_device_and_wrong_key(fleet: Fleet) -> None:
     assert refusal(fleet.client(new_device()).get("/v1/device/state")) == (401, "key_unknown")
     device, _ = fleet.platform_device()
     assert refusal(fleet.client(device, new_device().identity).get("/v1/device/state")) == (401, "signature_invalid")
+
+
+def test_the_key_read_is_one_statement_without_a_transaction(fleet: Fleet) -> None:
+    """ADR-1191: the hub's own statement figures of one key lookup name `RESOLVE` alone, no `BEGIN` and no `COMMIT`
+    (besides it at most the pool's check of the lent connection)."""
+    device, _ = fleet.platform_device()
+    owner = "device key read"
+    with timing.attributed(owner):
+        found = keys.resolve_device(fleet.hub.app.state.hub, keys.key_id_of(device.id))
+    assert found is not None and found.refusal is None
+    counts = {
+        item.shape.text: item.count for item in timing.TIMINGS.snapshot().statements if item.owner == f"job {owner}"
+    }
+    assert counts.pop(timing.EMPTY_STATEMENT, 1) == 1
+    assert counts == {timing.shape_of(keys.RESOLVE).text: 1}
+
+
+@pytest.mark.parametrize("breaks", [False, True])
+def test_the_key_read_hands_its_connection_back(fleet: Fleet, monkeypatch: pytest.MonkeyPatch, breaks: bool) -> None:
+    """The connection goes back as it was lent, so its next borrower gets a transaction as before; one that broke is
+    left to the pool, which discards it, and the failure goes to the gate."""
+    device, _ = fleet.platform_device()
+    monkeypatch.setattr(signals, "bind", lambda _context: None)
+    pool = SpyPool(fleet.hub.pool, breaks=breaks)
+    context, key_id = cast(KeyContext, SimpleNamespace(pool=pool)), keys.key_id_of(device.id)
+    if breaks:
+        with pytest.raises(psycopg.OperationalError):
+            keys.resolve_device(context, key_id)
+    else:
+        assert keys.resolve_device(context, key_id) is not None
+    [lent] = pool.lent
+    assert lent.calls == [(keys.RESOLVE, True)]
+    assert lent.connection.closed is breaks
+    assert lent.connection.autocommit is breaks
+
+
+def test_the_nonce_of_a_device_request_stands_without_the_key_reads_commit(fleet: Fleet) -> None:
+    """The replay protection does not rest on the key read's transaction: the nonce of a device's request is committed
+    by its own statement (another connection sees it), and the same signed request sent again is refused."""
+    device, _ = fleet.platform_device()
+    first = fleet.client(device).get("/v1/device/state")
+    assert first.status_code == 200
+    signed = {name: first.request.headers[name] for name in ("Agent-Key", "Agent-Time", "Agent-Nonce")}
+    signed["Agent-Signature"] = first.request.headers["Agent-Signature"]
+    with fleet.hub.pool.connection() as connection:
+        assert connection.execute(
+            "SELECT count(*) FROM hub.request_nonce WHERE key_id = %s AND nonce = %s",
+            (signed["Agent-Key"], signed["Agent-Nonce"]),
+        ).fetchone() == (1,)
+    assert refusal(fleet.hub.base.get("/v1/device/state", headers=signed)) == (401, "nonce_replayed")
 
 
 def test_browser_keys_are_no_device(fleet: Fleet, world: World) -> None:
