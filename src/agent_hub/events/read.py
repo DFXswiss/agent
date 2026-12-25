@@ -184,7 +184,8 @@ def read_events(
     `PAGE_BYTES`) of them beyond the first, sealed with an epoch of at least `min_epoch` or of `any_epoch_kinds`
     (module docstring). Without `with_head` the scope's head is not read and `head` is 0: for a caller that answers
     no `head` (the device pull, `agent_hub.device.pull`), which so saves a statement per scope. `until` is the time of
-    `clock` at which the page begins no further segment (default: `PAGE_SECONDS` from now)."""
+    `clock` at which the page takes no further events (default: `PAGE_SECONDS` from now); a segment begins after it only
+    while the page does not know yet whether a matching event follows."""
     max_bytes = PAGE_BYTES if max_bytes is None else max_bytes
     until = clock() + PAGE_SECONDS if until is None else until
     backwards = before is not None

@@ -230,6 +230,7 @@ NOT_PER_TASK = {
     "golden_switch_request": "an operator's request of that move",
     "guest_cursor": "the journal position of a workgroup VM",
     "inbox_cursor": "the inbox position of a scope",
+    "inbox_begin": "how far a begin of a workgroup scope came that did not end yet (ADR-538 section 6a)",
     "inbox_start": "the position a device began a workgroup scope at (ADR-538 section 6a)",
     "log_entry": "an organization's membership log",
     "log_head": "an organization's membership log head",

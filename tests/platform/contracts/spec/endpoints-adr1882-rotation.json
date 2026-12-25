@@ -1,0 +1,27 @@
+{
+  "description": "Endpoints added by ADR-1882 (amendment of 2026-12-24, \"Built: a limit per program\"): the rotation of an organization's credential key with its records uploaded in parts (03-api.md section 4.8; only while the feature org_subscriptions is on).",
+  "rights": [
+    "org:admin"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/credentials/rotations/{id}/records",
+      "rights": [
+        "org:admin"
+      ],
+      "section": "4.8"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/credentials/rotations/{id}/finish",
+      "rights": [
+        "org:admin"
+      ],
+      "section": "4.8"
+    }
+  ]
+}

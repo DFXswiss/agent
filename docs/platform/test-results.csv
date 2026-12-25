@@ -27,7 +27,7 @@ hub/analysis and attachments,2026-12-24T20:54:30Z,85.124,1,pass
 
 hub/attention,2026-12-24T14:29:04Z,397.616,4,fail
 
-hub/audit,2026-12-24T23:46:58Z,85.280,4,pass
+hub/audit,2026-12-25T00:52:58Z,113.135,2,pass
 
 hub/auth,2026-12-24T13:57:43Z,373.636,4,fail
 
@@ -43,7 +43,7 @@ hub/automerge: decisions of the hub,2026-12-25T00:45:31Z,167.374,4,pass
 
 hub/automerge: read reasons,2026-12-24T13:57:34Z,276.242,4,fail
 
-hub/backup,2026-12-24T23:45:43Z,39.026,4,pass
+hub/backup,2026-12-25T00:54:38Z,47.444,2,pass
 
 hub/backup: restore,2026-12-24T13:34:27Z,1226.361,4,fail
 
@@ -99,11 +99,11 @@ hub/credentials: program login,2026-12-24T14:22:44Z,231.924,4,fail
 
 hub/crypto and db,2026-12-25T02:46:17Z,74.244,4,pass
 
-hub/dates and events,2026-12-25T01:38:12Z,212.623,4,pass
+hub/dates and events,2026-12-25T02:34:33Z,201.755,4,pass
 
 hub/deploy and release,2026-12-25T02:47:13Z,502.672,4,pass
 
-hub/devices,2026-12-25T01:04:29Z,192.038,4,pass
+hub/devices,2026-12-25T02:25:55Z,169.870,4,pass
 
 hub/early stop,2026-12-24T17:58:40Z,218.122,8,pass
 
@@ -133,7 +133,7 @@ hub/milestones and modes,2026-12-25T01:35:05Z,89.430,4,pass
 
 hub/models,2026-12-25T00:41:44Z,116.459,4,pass
 
-hub/models: access,2026-12-25T02:40:37Z,116.876,4,pass
+hub/models: access,2026-12-25T03:17:58Z,118.363,4,pass
 
 hub/models: organization programs,2026-12-24T21:59:56Z,303.119,2,pass
 
@@ -145,7 +145,7 @@ hub/models: replay and refusals,2026-12-25T01:36:17Z,89.245,4,fail
 
 hub/models: reviews,2026-12-24T13:47:39Z,433.392,4,fail
 
-hub/models: subscriptions,2026-12-24T13:43:49Z,382.759,4,fail
+hub/models: subscriptions,2026-12-25T00:58:22Z,275.977,2,pass
 
 hub/monitor operations,2026-12-24T13:34:17Z,241.932,4,fail
 
@@ -205,13 +205,13 @@ hub/sessions: routing,2026-12-24T13:34:17Z,376.495,4,pass
 
 hub/sprints,2026-12-24T13:40:10Z,173.951,4,fail
 
-hub/storage,2026-12-24T23:44:52Z,75.801,4,pass
+hub/storage,2026-12-25T00:55:15Z,130.719,2,pass
 
 hub/stream,2026-12-25T01:00:00Z,163.896,4,pass
 
 hub/stream: terminal,2026-12-24T14:42:43Z,22.872,4,fail
 
-hub/subscriptions,2026-12-24T22:26:09Z,152.610,2,pass
+hub/subscriptions,2026-12-25T02:54:34Z,172.272,2,pass
 
 hub/supervision,2026-12-25T01:05:03Z,140.083,4,pass
 
@@ -287,7 +287,7 @@ repository/images and migrations,2026-12-24T18:07:33Z,70.354,4,pass
 
 runner/assignments and catch-up,2026-12-24T13:54:04Z,66.618,4,pass
 
-runner/basics,2026-12-24T23:17:40Z,62.957,1,pass
+runner/basics,2026-12-25T02:36:45Z,57.845,4,pass
 
 runner/central,2026-12-24T13:40:12Z,112.806,4,pass
 
@@ -317,7 +317,7 @@ runner/github: quota and budgets,2026-12-24T13:40:12Z,151.402,4,fail
 
 runner/github: watch,2026-12-24T14:14:27Z,97.433,4,fail
 
-runner/guest link and inbox,0,0,,
+runner/guest link and inbox,2026-12-25T02:20:25Z,105.446,4,pass
 
 runner/install and metrics,0,0,,
 
@@ -337,7 +337,7 @@ runner/organizations,2026-12-24T13:40:37Z,91.103,4,pass
 
 runner/prompts,2026-12-24T13:34:30Z,212.640,4,fail
 
-runner/queries,2026-12-25T01:03:43Z,56.291,4,pass
+runner/queries,2026-12-25T02:28:13Z,43.654,4,pass
 
 runner/quota,2026-12-24T13:34:44Z,79.947,4,pass
 
@@ -351,7 +351,7 @@ runner/subagents,2026-12-24T13:59:03Z,169.591,4,pass
 
 runner/sync,2026-12-24T13:34:17Z,167.223,4,pass
 
-runner/task wipe and vault,2026-12-24T14:20:52Z,101.971,4,pass
+runner/task wipe and vault,2026-12-25T02:24:52Z,77.132,4,pass
 
 runner/telegram,2026-12-24T13:34:27Z,315.296,4,pass
 
@@ -387,7 +387,7 @@ tool/devices,2026-12-24T14:26:23Z,362.215,4,pass
 
 tool/github,2026-12-24T23:40:28Z,147.066,4,pass
 
-tool/identity and keys,2026-12-24T13:50:31Z,249.798,4,pass
+tool/identity and keys,2026-12-25T00:51:51Z,104.758,2,pass
 
 tool/pull requests,2026-12-24T14:04:18Z,378.028,4,pass
 
@@ -395,7 +395,7 @@ tool/sessions,2026-12-24T13:45:57Z,292.298,4,fail
 
 tool/setup,2026-12-24T13:40:12Z,337.397,4,fail
 
-tool/subscriptions,2026-12-24T13:54:23Z,586.096,4,fail
+tool/subscriptions,2026-12-25T02:14:05Z,361.106,1,pass
 
 tool/tasks,2026-12-24T13:50:17Z,337.920,4,fail
 

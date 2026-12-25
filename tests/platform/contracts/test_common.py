@@ -387,6 +387,8 @@ def test_format(contracts: Contracts, name: str, value: object, valid: bool) -> 
         ("conflict", "todo_unknown", False),
         ("size_exceeded", "first_program_full", True),
         ("size_exceeded", "second_program_full", True),
+        ("size_exceeded", "rotation_in_parts", True),
+        ("size_exceeded", "rotation_too_large", True),
         ("size_exceeded", "third_program_full", False),
     ],
 )
