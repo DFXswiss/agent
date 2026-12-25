@@ -1,0 +1,63 @@
+"""A copy of a push that still runs waits in the process (ADR-050, ADR-1191 section 7).
+
+A runner sends a push whose answer is late once more with the same items on another connection. While the first request
+still ran, its copy borrowed a second connection of the device pool and held it until the first one's commit, waiting
+for the `device_stream` row. `run_push` lets the copy wait for the end of the first push's transaction before it hands
+over any work, so it holds neither a connection nor a worker thread nor a lock request meanwhile.
+
+The wait decides nothing: after it the copy runs the push like every other request, so its answer is always read from
+the database. When the first push committed, the copy finds its receipts and is `replayed` without a lock
+(`agent_hub.outbox.process`, rule 0); when it failed, the copy stores the items itself. A push with other items never
+waits here, and a copy that reaches another process of the hub finds no running push: the `device_stream` row serialises
+them as before.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from uuid import UUID
+
+from agent_hub.outbox.bodies import RawItem
+from agent_hub.outbox.process import Outcome
+
+
+@dataclass(frozen=True, eq=False)
+class _Push:
+    """One push whose transaction runs now, or waits for its worker thread."""
+
+    items: Sequence[RawItem]
+    work: asyncio.Task[Outcome]
+
+
+_RUNNING: dict[tuple[int, UUID], list[_Push]] = {}
+"""The running pushes of this process by event loop and device; an entry lives only while a push of the device runs."""
+
+
+async def run_push(device: UUID, items: Sequence[RawItem], work: Callable[[], Outcome]) -> Outcome:
+    """`work()` - the push's transaction - in a worker thread, once no push of the same items of the device runs.
+
+    The transaction is a task of its own: a request that is cancelled leaves it running, so its copy still waits for
+    the transaction's real end. `asyncio.wait` neither cancels that task with the copy nor raises its failure here."""
+    loop = asyncio.get_running_loop()
+    key = (id(loop), device)
+    while (original := _same(key, items)) is not None:
+        await asyncio.wait({original.work})
+    push = _Push(items, loop.create_task(asyncio.to_thread(work)))
+    _RUNNING.setdefault(key, []).append(push)
+    push.work.add_done_callback(lambda _done: _ended(key, push))  # the first callback: before any waiting copy goes on
+    return await asyncio.shield(push.work)
+
+
+def _same(key: tuple[int, UUID], items: Sequence[RawItem]) -> _Push | None:
+    """The running push of the device with the same items, if there is one."""
+    return next((push for push in _RUNNING.get(key, ()) if push.items == items), None)
+
+
+def _ended(key: tuple[int, UUID], push: _Push) -> None:
+    """Forget a push whose transaction ended, with the device's entry when it was the last one."""
+    running = _RUNNING[key]
+    running.remove(push)
+    if not running:
+        del _RUNNING[key]

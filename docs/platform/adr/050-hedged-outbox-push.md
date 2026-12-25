@@ -99,7 +99,15 @@ Status: Accepted (2026-11-23)
   (`tests/platform/runner/sync/test_push_hedge.py`, agent-core `tests/platform/hub/outbox/test_late_copies.py`,
   KOR-19).
 
+**Amendment (2026-12-24, #2709): a copy waits in the process.**
+While the first request ran, its copy held a second connection of the hub's device pool and waited in the database for the `device_stream` row.
+Now a push whose items equal those of a push of the same device that this hub process still runs waits for the end of that transaction before it borrows a connection (`agent_hub.outbox.copies`, [ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md) section 7).
+The wait decides nothing: afterwards the copy runs as every push does, so it is answered `replayed` from the committed receipts, or stores the items itself when the first request failed.
+A copy that reaches another hub process, and a push with other items, wait for the row as before.
+The copy still lasts as long as its original, the contracts and the runner are unchanged.
+
 ## Alternatives considered
+- For the amendment, handing the first request's result to the copy: the copy's answer differs (`replayed`), and an answer that is not read from the database could state what the database does not hold.
 - Two batches on the way at once (pipelining): the second batch would reach the hub before the first when the first
   hangs and be refused with `409 origin_seq_gap`.
 - A shorter TCP retransmission timeout or a wired link for T2: not in the product's hands, and T2 keeps its link.
