@@ -6750,6 +6750,7 @@ checks C2, C3, C7, C8, C9 and C12 on what is visible; for C7 it fails on visible
 one of the codes above.
 C2 is not checked for the landing pages of `C2_ACCEPTED` in `web/e2e/volume/calm.ts`, each
 with the decision that accepts it.
+For C9 the sentences of `C9_ACCEPTED` there may show one full ID (ADR-796 §4, ADR-1892 §6c).
 `web/e2e/volume/calm-allow.ts` lists the routes that do not pass yet, each with the work
 package that converts it ([calm-pages-work-packages.md](../calm-pages-work-packages.md)).
 The list only shrinks: a
