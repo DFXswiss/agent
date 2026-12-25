@@ -1,0 +1,304 @@
+"""U-HUB-monitoring-timing (rule E-87, ADR-1191 sections 2 and 6, #2752): every statement of the job `monitoring.rollup`
+(`rollup.roll_up`, one whole pass) within 100 ms at production's volume.
+
+The estate (`_seed`): production's planner estimates of 2026-12-25 for the tables a pass reads - 42,192 sessions, 29,593
+sessions and work VMs with samples, 475,742 rows of `reservation_counter` (every third VM a CI VM), 617,333 rows of
+`cost_hour` -, 15 devices, and the raw samples of the last 7 h, one per entity and 15 s (about 371,000; estimate:
+404,161). Production's number of 5-minute rollups was not at hand: the seed gives each entity `LIFE` buckets, so that
+the raw samples come out right, which makes about 1.5 million over `DAYS` days (an assumption).
+
+The scenes follow each other on that database, each a pass as the job runs it, committed:
+
+- `history`: the derived tables are empty; the passes recompute the last 7 h, fold the whole history and back-fill until
+  nothing older is left. They were vacuumed while empty (`WRITTEN`): the plan PostgreSQL then keeps for a prepared
+  statement read the whole growing `runner_usage_entity` for each entity, up to 273 ms (`rollup.OWN_PLANS`).
+- `steady`: a pass finds what it finds every five minutes.
+- `named late`: the counter names `LATE` CI VMs only now, whose rollups lie hours back, so the pass recomputes each of
+  these hours. Before #2752 one statement joined every entity of the history with its rollups for each touched hour:
+  280 ms in a steady pass, 2.5 s in this one.
+- `standstill`: the pass finds the samples of 7 h at once.
+- `expired`: 5-minute rollups past their retention are pruned (`rollup.prune_rollups`, rolled back).
+
+Every statement is timed to its last row, printed by name with its slowest run, and held to 100 ms. At the end the
+derived tables must hold what the rollups say (`_assert_sums`): nothing is lost or counted twice where a statement's
+chunk, slice, hour or day ends.
+"""
+
+from __future__ import annotations
+
+import time
+from collections import defaultdict
+from contextlib import AbstractContextManager
+from datetime import datetime, timedelta
+from typing import Any, cast
+
+import pytest
+from psycopg import Connection
+
+from agent_hub.monitoring import rollup
+from tests.platform.hub import statement_budget
+from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.monitoring.support import Watch
+from tests.platform.hub.pulls.timing_links import job_summary
+from tests.platform.hub.quiet import quiet
+
+pytestmark = [pytest.mark.timing, pytest.mark.timeout(600)]
+BOUND_SECONDS = 0.100
+"""ADR-1191 section 1, for every single statement."""
+ENTITIES, LIFE, DAYS, DEVICES = 29_593, 53, 24, 15
+"""The sessions and work VMs of the history, one born after the other over `DAYS` days, each alive for `LIFE` buckets of
+five minutes (about 240 at a time)."""
+SESSIONS, COUNTERS, COST_HOURS = 42_192, 475_742, 617_333
+LATE, LATE_HOURS = 5, 4
+STANDSTILL = timedelta(hours=7)
+FIVE_MINUTES = timedelta(minutes=5)
+SESSION = "md5('session-' || {0})::uuid"
+SEED = f"""
+CREATE TABLE public.entity AS
+SELECT CASE WHEN i % 2 = 0 THEN 'session' ELSE 'workvm' END AS kind,
+  CASE WHEN i % 2 = 0 THEN {SESSION.format("i")}::text ELSE 'wvm-' || lpad(to_hex(i), 8, '0') END AS id,
+  {SESSION.format("(i / 2 * 2)")} AS session_id, md5('device-' || i % {DEVICES})::uuid AS device_id,
+  date_bin('5 minutes', %(now)s::timestamptz + interval '1 day'
+    - i * interval '{(DAYS + 1) * 86400 / ENTITIES} seconds', timestamptz 'epoch') AS born
+FROM generate_series(0, {ENTITIES} - 1) i
+UNION ALL
+SELECT 'device', md5('device-' || d)::uuid::text, NULL, md5('device-' || d)::uuid,
+  %(now)s::timestamptz - interval '{DAYS} days'
+FROM generate_series(0, {DEVICES} - 1) d;
+INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, depth, state, created_at, ended_at)
+SELECT {SESSION.format("i")}, md5('task-' || i % 3004)::uuid, md5('org-' || i % 20)::uuid, md5('wg-' || i % 60)::uuid,
+  md5('user-' || i % 300)::uuid, md5('device-' || i % {DEVICES})::uuid, 0, 'stopped',
+  %(now)s::timestamptz - i * interval '60 seconds', %(now)s::timestamptz - i * interval '60 seconds'
+FROM generate_series(0, {SESSIONS} - 1) i;
+INSERT INTO hub.metric_rollup (entity_kind, entity_id, ts, device_id, samples, cpu_ratio_avg, cpu_ratio_max,
+  mem_used_bytes_avg, mem_used_bytes_max, mem_limit_bytes_avg, mem_limit_bytes_max, net_rx_bytes, net_tx_bytes,
+  uptime_seconds, reachable, state, received_through)
+SELECT e.kind, e.id, b, e.device_id, 20, 0.5, 0.9, 1024, 2048, 4096, 4096, 7, n * 1000 + 1, 60, true, 'running',
+  b + interval '5 minutes'
+FROM public.entity e
+CROSS JOIN LATERAL generate_series(0, CASE WHEN e.kind = 'device' THEN {DAYS} * 288 ELSE {LIFE} - 1 END) n
+CROSS JOIN LATERAL (SELECT e.born + n * interval '5 minutes' AS b) x
+WHERE b < %(raw)s;
+INSERT INTO hub.metric_total (entity_kind, entity_id, session_id, task_id, samples, measured_seconds, cpu_seconds,
+  mem_seconds, first_at, last_at)
+SELECT e.kind, e.id, e.session_id, s.task_id, 1, 0, 0, 0, e.born, e.born
+FROM public.entity e JOIN hub.session s ON s.id = e.session_id WHERE e.kind = 'workvm' AND e.born < %(raw)s;
+INSERT INTO hub.reservation_counter (session_id, vm_id, vm_kind, resource, price_id, quantity)
+SELECT {SESSION.format(f"((i / 4) % {SESSIONS})")},
+  CASE WHEN (i / 4) % 3 = 0 THEN 'wvm-f' || lpad(to_hex(i / 4), 7, '0') ELSE 'vm-' || lpad(to_hex(i / 4), 8, '0') END,
+  CASE WHEN (i / 4) % 3 = 0 THEN 'ci' ELSE 'session' END, (ARRAY['held', 'vcpu', 'memory', 'disk'])[1 + i % 4], i % 4, i
+FROM generate_series(0, {COUNTERS} - 1) i;
+INSERT INTO hub.cost_hour (hour, session_id, task_id, org_id, wg_id, source, price_id, quantity)
+SELECT date_trunc('hour', %(now)s::timestamptz - n * interval '60 seconds') + (j / 4 / {SESSIONS}) * interval '1 hour',
+  {SESSION.format("n")}, md5('task-' || n % 3004)::uuid, md5('org-' || n % 20)::uuid, md5('wg-' || n % 60)::uuid,
+  (ARRAY['held', 'vcpu', 'memory', 'disk'])[1 + j % 4], j % 4, 1000 + n
+FROM generate_series(0, {COST_HOURS} - 1) j CROSS JOIN LATERAL (SELECT (j / 4) % {SESSIONS} AS n) x;
+INSERT INTO hub.metric_rollup_cursor (id, received_through) VALUES (1, %(raw)s)
+  ON CONFLICT (id) DO UPDATE SET received_through = EXCLUDED.received_through
+"""
+"""Written as the superuser without triggers. `entity` also holds the entities born within the day after `now`, so the
+later scenes meet new ones. A work VM without raw samples has the session its total names (`rollup.owned`), so each of
+the history has a total without any time."""
+SAMPLES = f"""
+INSERT INTO hub.metric_sample (entity_kind, entity_id, ts, device_id, session_id, cpu_ratio, mem_used_bytes,
+  mem_limit_bytes, net_rx_bytes, net_tx_bytes, uptime_seconds, reachable, state, cpus, received_at)
+SELECT e.kind, e.id, t, e.device_id, CASE WHEN e.kind = 'workvm' THEN e.session_id END, 0.5, 1024, 4096, 7,
+  extract(epoch FROM t - e.born)::bigint, 60, true, 'running', 1, t + interval '1 second'
+FROM generate_series(%(since)s::timestamptz, %(until)s::timestamptz - interval '15 seconds', interval '15 seconds') t
+JOIN public.entity e ON e.kind = 'device' OR (e.born <= t AND e.born > t - interval '{LIFE * 5} minutes')
+"""
+NAMED_LATE = f"""
+INSERT INTO hub.reservation_counter (session_id, vm_id, vm_kind, resource, price_id, quantity)
+SELECT session_id, id, 'ci', 'vcpu', 1, 1 FROM public.entity
+WHERE kind = 'workvm' AND born <= %(now)s::timestamptz - interval '{LATE_HOURS} hours' ORDER BY born DESC LIMIT {LATE}
+"""
+READ = (
+    "hub.session",
+    "hub.metric_rollup",
+    "hub.metric_sample",
+    "hub.reservation_counter",
+    "hub.cost_hour",
+    "hub.metric_rollup_cursor",
+)
+WRITTEN = (
+    "hub.metric_rollup_2h",
+    "hub.device_capacity_step",
+    "hub.runner_usage_entity",
+    "hub.runner_usage_last",
+    "hub.runner_usage_2h",
+    "hub.runner_usage_day",
+    "hub.runner_usage_hour",
+    "hub.runner_usage_hour_kind",
+    "hub.runner_usage_person_hour",
+    "hub.runner_usage_person_day",
+    "hub.metric_total",
+    "hub.ci_vm",
+)
+NAMES = {
+    value: name
+    for name, value in vars(rollup).items()
+    if name.isupper() and isinstance(value, str) and value.startswith(("SELECT ", "WITH ", "INSERT ", "DELETE "))
+}
+
+
+class Timed:
+    """The pass's connection, each statement timed to its last row (`execute` reads the whole answer)."""
+
+    def __init__(self, connection: Connection[Any]) -> None:
+        self.connection = connection
+        self.took: dict[str, list[float]] = defaultdict(list)
+
+    def execute(self, query: str, params: Any = None) -> Any:
+        started = time.perf_counter()
+        found = self.connection.execute(query, params)
+        seconds = time.perf_counter() - started
+        self.took[NAMES.get(query) or " ".join(query.split())[:60]].append(seconds)
+        return found
+
+    def transaction(self) -> AbstractContextManager[Any]:
+        return self.connection.transaction()
+
+
+@pytest.fixture
+def seeded(watch: Watch, migrated_db: HubDatabase) -> datetime:
+    """The estate of the module docstring with the raw samples of the last 7 h; the start of its newest bucket."""
+    now = rollup.bucket_start(watch.now())
+    raw = now - STANDSTILL
+    with statement_budget.fixture_setup("seeded"), migrated_db.admin() as admin:
+        admin.execute("SET session_replication_role = replica")
+        for statement in SEED.split(";\n"):
+            admin.execute(cast(Any, statement.replace("%", "%%").replace("%%(", "%(")), {"now": now, "raw": raw})
+        admin.execute(cast(Any, SAMPLES), {"since": raw, "until": now})
+        admin.execute("GRANT SELECT ON public.entity TO PUBLIC")
+    quiet(migrated_db, *READ, *WRITTEN)
+    return now
+
+
+def _pass(watch: Watch, now: datetime, name: str, took: dict[str, dict[str, list[float]]]) -> rollup.RollupPass:
+    """One pass at `now`, its statements into `took[name]`. The cursor then stands at `now`, the scene's clock, and not
+    at the database's, so the next pass finds the samples received after `now`."""
+    with watch.hub.pool.connection() as connection:
+        timed = Timed(connection)
+        done = rollup.roll_up(cast(Any, timed), now)
+        connection.execute("UPDATE hub.metric_rollup_cursor SET received_through = %s WHERE id = 1", (now,))
+    for statement, seconds in timed.took.items():
+        took[name].setdefault(statement, []).extend(seconds)
+    return done
+
+
+def _assert_sums(database: HubDatabase, now: datetime) -> None:
+    """The derived tables against the 5-minute rollups they come from, over the whole history."""
+    folded = rollup.bucket_start(now - rollup.RAW_RETENTION)
+    ours = "r.entity_kind IN ('session', 'workvm')"
+    deltas = rollup.egress_deltas(f"{ours} AND r.ts < %(folded)s").replace(EARLIER, "")
+    core = "round(sum((r.cpu_ratio_avg::float8 * least(r.samples * 15, 300))::numeric), 3)"
+    checks = {
+        "two-hour rollups": (
+            "SELECT sum(samples), round(sum(cpu_core_seconds), 3) FROM hub.metric_rollup_2h",
+            f"SELECT sum(r.samples), {core} FROM hub.metric_rollup r",
+        ),
+        "device steps": (
+            "SELECT count(*) FROM hub.device_capacity_step WHERE step = 300",
+            "SELECT count(*) FROM hub.metric_rollup WHERE entity_kind = 'device'",
+        ),
+        "entities": (
+            "SELECT count(*), min(first_at), max(last_at) FROM hub.runner_usage_entity",
+            f"SELECT count(DISTINCT r.entity_id), min(r.ts), max(r.ts) FROM hub.metric_rollup r WHERE {ours}",
+        ),
+        "entities per last day": (
+            "SELECT sum(entities) FROM hub.runner_usage_last",
+            "SELECT count(*) FROM hub.runner_usage_entity",
+        ),
+        **{
+            table: (
+                f"SELECT round(sum(core_seconds), 3) FROM hub.{table}",
+                f"SELECT {core} FROM hub.metric_rollup r WHERE {ours}",
+            )
+            for table in (
+                "runner_usage_2h",
+                "runner_usage_day",
+                "runner_usage_hour",
+                "runner_usage_hour_kind",
+                "runner_usage_person_hour",
+                "runner_usage_person_day",
+            )
+        },
+        "totals": (
+            "SELECT count(*), sum(measured_seconds), sum(net_tx_last) FROM hub.metric_total",
+            "SELECT count(*), sum(seconds), sum(last) FROM (SELECT sum(least(r.samples * 15, 300)) AS seconds,"
+            " (array_agg(r.net_tx_bytes ORDER BY r.ts DESC))[1] AS last FROM hub.metric_rollup r"
+            f" WHERE {ours} AND r.ts < %(folded)s GROUP BY r.entity_id) t",
+        ),
+        "egress of the counter and of the hours": (
+            "SELECT sum(quantity), sum(quantity) FROM hub.reservation_counter WHERE resource = 'egress'",
+            "SELECT (SELECT sum(quantity) FROM hub.cost_hour WHERE source = 'egress'),"
+            f" (SELECT sum(bytes) FROM ({deltas}) d)",
+        ),
+        "late CI VMs": (
+            "SELECT count(*) FROM hub.ci_vm c JOIN public.entity e ON e.id = c.vm_id",
+            f"SELECT {LATE}",
+        ),
+    }
+    with database.admin() as admin:
+        admin.execute("SET TIME ZONE 'UTC'")
+        for name, (kept, expected) in checks.items():
+            found = admin.execute(cast(Any, kept)).fetchone()
+            assert found == admin.execute(cast(Any, expected), {"folded": folded}).fetchone(), name
+
+
+EARLIER = ", k.net_tx_last"
+"""`egress_deltas` continues from the counter of the fold before; over the whole history there is none."""
+
+
+def test_every_statement_of_a_pass_stays_within_the_bound_at_production_volume(
+    watch: Watch, migrated_db: HubDatabase, seeded: datetime
+) -> None:
+    now = seeded
+    took: dict[str, dict[str, list[float]]] = defaultdict(dict)
+    passes = 0
+    while passes == 0 or done.backfilled or done.steps_backfilled or done.usage_backfilled or done.hours_backfilled:
+        done = _pass(watch, now, "history", took)
+        passes += 1
+        assert passes < 40, "the back-fills must end"
+    assert passes > DAYS // 2  # two days of the history each
+    with migrated_db.admin() as admin:  # `recorded_at` is the database's clock, ahead of the scene's: long ago instead
+        admin.execute("UPDATE hub.ci_vm SET recorded_at = '1970-01-01T00:00:00Z'")
+    quiet(migrated_db, *READ, *WRITTEN)
+
+    def step(name: str, gap: timedelta) -> rollup.RollupPass:
+        """The samples of the next `gap`, then a pass."""
+        nonlocal now
+        with migrated_db.admin() as admin:
+            admin.execute(cast(Any, SAMPLES), {"since": now, "until": now + gap})
+        now += gap
+        return _pass(watch, now, name, took)
+
+    for _ in range(3):
+        steady = step("steady", FIVE_MINUTES)
+        assert steady.rolled_up > 400
+        assert steady.folded > 200
+        assert steady.samples_pruned > 4_000
+    with migrated_db.admin() as admin:
+        admin.execute(cast(Any, NAMED_LATE), {"now": now})
+    late = step("named late", FIVE_MINUTES)
+    assert late.hours > 3 * steady.hours  # the hours of the late CI VMs beside the pass's own
+    standstill = step("standstill", STANDSTILL)
+    assert standstill.rolled_up > 15_000
+    assert standstill.samples_pruned == rollup.PRUNE_BATCH
+    _assert_sums(migrated_db, now)
+    with watch.hub.pool.connection() as connection, connection.transaction(force_rollback=True):
+        timed = Timed(connection)
+        assert rollup.prune_rollups(cast(Any, timed), seeded - timedelta(days=DAYS, hours=-6)) > 10_000
+        took["expired"] = timed.took
+
+    lines: list[str] = []
+    over: dict[str, float] = {}
+    for scene, statements in took.items():
+        slowest = sorted(((max(times), name, len(times)) for name, times in statements.items()), reverse=True)
+        shown = ", ".join(f"{name} {top * 1000:.1f} ms of {runs}" for top, name, runs in slowest[:6])
+        count, seconds = sum(map(len, statements.values())), sum(map(sum, statements.values()))
+        lines.append(f"{scene}: {count} statements in {seconds:.2f} s; slowest {shown}")
+        over |= {f"{scene}: {name}": round(top * 1000, 1) for top, name, _ in slowest if top >= BOUND_SECONDS}
+    print("\nmonitoring.rollup:\n" + "\n".join(lines))
+    job_summary("`monitoring/test_rollup_pass_timing.py`: " + "; ".join(lines))
+    assert over == {}, over
