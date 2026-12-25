@@ -553,10 +553,10 @@ FOLD_ROWS = 1_000
 """The rollups a slice of `fold` reads before the bucket that ends it (#2752): the fold adds up whole buckets, so a
 slice holds at most these and the rollups of one bucket. One statement over the whole span took 6 s for 1.5 million
 rollups."""
-FOLD_BATCH = 100_000
-"""The rollups one pass folds at most, to a slice (as `PRUNE_BATCH`, a backlog goes in steps, #2752): some 34 hours of
-production's, so only a history not folded yet takes several passes. All 1.9 million of one in a single pass kept its
-transaction open for about 30 s by hand, and what it wrote made the disk stall its own statements."""
+FOLD_BATCH = 25_000
+"""The rollups one pass folds at most, to a slice (as `PRUNE_BATCH`, a backlog goes in steps, #2752): some 8 hours of
+production's, so only a longer standstill or a history not folded yet takes several passes. All 1.9 million of one in a
+single pass kept its transaction open for about 30 s by hand."""
 NEVER = datetime(1970, 1, 1, tzinfo=UTC)
 
 COARSE_SECONDS = 7200

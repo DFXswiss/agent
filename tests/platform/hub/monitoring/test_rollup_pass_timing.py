@@ -367,7 +367,7 @@ def test_every_statement_of_a_pass_stays_within_the_bound_at_production_volume(
         left = done.backfilled, done.steps_backfilled, done.usage_backfilled, done.hours_backfilled, done.folded
         if not any(left):
             break
-        assert passes < 40, "the back-fills and the fold must end"
+        assert passes < 120, "the back-fills and the fold must end"  # only against an endless loop: 77 by hand
         with migrated_db.admin() as admin:  # stands in for the 5 minutes to the next pass (module docstring)
             admin.execute("CHECKPOINT")
     assert passes > DAYS // 2  # two days of the history each
