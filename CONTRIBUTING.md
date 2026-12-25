@@ -155,6 +155,7 @@ The review does not change files.
   Release pull requests are merged with a merge commit, and only a person merges them.
   The one narrow exception is [ADR-1821](docs/platform/adr/1821-one-step-production-release-of-dfxswiss-agent.md) for the release pull request `staging` -> `main` of this repository, in force once that decision is accepted and built; until then a person merges it as above.
   Then the hub's executor merges it once a person with a release grant gave one approval with an allowlisted approval key over its signed release request, and the target deploys only the merge commit that approval names.
+  An admin of the organization may give that approval although checks did not pass that GitHub itself does not require on `main`, with a logged exception that names each of them (ADR-1821 section 12).
   Nothing else changes: DEV and STG, every other repository, every other merge condition and every refusal of a session stay as they are.
 - Push the branch to this repository or to a fork of it.
   A pull request from a fork gets no CI from the gate (ADR-902), so no held run of it waits for an approval; this repository runs no A38 guard workflow that would approve one ([ADR-871](docs/platform/adr/871-agent-dfx-swiss-the-only-approval-authority.md) section 7, phase 3).
@@ -195,6 +196,9 @@ The review does not change files.
   The required check `platform-pr-check` and `make platform-lint` run `scripts/check_markdown.py`, which names every finding as `file:line: rule`; `python3 scripts/reflow_markdown.py <file>` reflows a file, and `--resolve <file>` merges a conflicting file of an older branch sentence by sentence.
 - What a pull request tests and measures, and what a release needs of it, says [`images/harness/RULES.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures) alone.
   The two lists are `docs/platform/test-results.csv` (written by `scripts/last_test_results.py`) and `docs/platform/measurements/response-times.csv` (written by `scripts/response_times.py` from the hub's own request lines).
+  This repository makes one exception to that rule, for the values measured in production: ["Every hub call within 100 ms"](#every-hub-call-within-100-ms) states it.
+  One blank line stands between two rows of a list, so changes of neighbouring rows merge without a conflict.
+  The scripts keep these lines; whoever resolves a conflict of a list by hand keeps them as well.
   That the static script of the issue coordinator still runs the whole `pytest` before Ready for review is no instruction to a session ([docs/issue-coordinator.md](docs/issue-coordinator.md)).
   Model lanes never execute tests themselves.
   Tests need PostgreSQL (`AGENT_TEST_PG` or a local `initdb`).
@@ -248,6 +252,8 @@ The review does not change files.
   A run a person starts on a newer staging head still replaces a run of an older staging head in the suite's group (the exception to (5)).
   A concurrency group holds one running and one pending run: a newly queued run of the group replaces the pending one, and `cancel-in-progress: false` protects only the run in progress.
   So in the groups with `cancel-in-progress: false` (the guard, `auto-release-pr`) a run in progress is never cancelled, a newer run replaces a waiting one of the same group, and the newest run decides; the deploy workflows (`agent-core-dev`, `agent-core-prd`) keep their serialization as it is, which today is no concurrency group at all.
+  The jobs of the heavy suites and of `heavy-results` share one more group per branch, `heavy-runner-<branch>` with `queue: max`, where up to 100 jobs wait in order and none replaces another: so one branch, and with it one pull request, never takes more than one hosted runner for heavy suites.
+  Only the job `cancelled` of a suite is outside it: it tests nothing and posts the status of a cancelled run at once.
   The canceller of a close keys a pull request whose head is `develop`, `staging` or `main` or a fork's branch by its own `refs/pull/<n>/merge`, built from its number, also when it was merged and `github.ref` is its base branch, so it never cancels the push runs of a long-lived branch.
   A newer commit or the close of a pull request cancels nothing in five cases, each stated below: the close of a pull request that GitHub reports as conflicting, a newer commit of a release pull request (the `pull_request` runs of `release source branch` and the release gate have no concurrency group and are never cancelled; with a merge conflict no newer run starts at all),
   a commit with a skip instruction (`[skip ci]` and the like, or the trailer `skip-checks: true`), a newer commit pushed to a branch created before this rule, until `develop` is merged into it once, and a push that changes no file (an empty commit, or a forced push to a commit with the same tree).
@@ -514,13 +520,18 @@ This rule ([KONZEPT E-87](docs/platform/KONZEPT.md#e-87), [ADR-1191](docs/platfo
 - The inventory [hub-call-inventory.md](docs/platform/hub-call-inventory.md) lists every route of the hub with its state and every known violation with its figures and the pull request that repairs it (ADR-1191 section 7).
   It keeps one file per entry and one file per route and method in [hub-call-inventory/](docs/platform/hub-call-inventory/README.md), so pull requests that change different calls change different files.
   `tests/platform/test_hub_call_inventory.py` fails on a route it does not list; a pull request that measures or repairs a call updates the call's entry file and route file there.
-- The rule for the measured response times is in [`images/harness/RULES.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures); this repository adds only these commands:
+- The rule for the measured response times is in [`images/harness/RULES.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures); this repository adds only these commands and one exception, for the values measured in production:
   - The list is [`docs/platform/measurements/response-times.csv`](docs/platform/measurements/response-times.csv); after adding or removing a route, `python3 scripts/response_times.py --routes` adds or removes its row.
+    [Its notes](docs/platform/measurements/response-times.md) name the rows whose time or value is less exact than the others.
   - `python scripts/response_times_touched.py --list` names the endpoints a change touches; `platform-pr-check` runs it without `--list` as the check.
   - `python scripts/measure_response_time.py "<endpoint>"` measures one endpoint with a PostgreSQL of its own (`apt-get install -y postgresql`) and prints the line that `python3 scripts/response_times.py` enters.
     An endpoint that no test gets a successful answer from has one line in [`tests/platform/hub/calls/lines.py`](tests/platform/hub/calls/lines.py) with its role, path values, query and body, and no test of its own.
   - `python3 -I scripts/response_times_check.py` names every endpoint that is due.
   - A test's database is mostly smaller than production's, so a measured value can lie below production's.
+  - The exception to the rule's sentence that in a conflict the newer run of each row stays: the list documents production, so a value measured there goes before one of a test VM.
+    A test value is entered only where the row holds no production value, and in a conflict the production value stays although the test value is newer.
+    An endpoint the pull request touches keeps to the rule: it is measured again, its newer row is entered, and that row stays in a conflict.
+    The production values are the rows measured on 2026-12-24 from 08:52 to 08:58 UTC (#2501); a pull request that enters later ones says so in its text.
 - The rule "Every page within 100 ms" above stays as it is and is the stricter bound for the requests a held page waits for.
 
 ## Complete test coverage is mandatory
@@ -605,6 +616,7 @@ It builds millions of rows and needs the machine alone, so it is heavy and runs 
 The workflow `platform-hub-volume.yml` runs `make platform-volume` by hand on GitHub's hosted runner: `gh workflow run platform-hub-volume.yml -f ref=<branch, tag or commit>` (Actions -> platform-hub-volume -> Run workflow), or called by `heavy-results.yml`, which a person starts, never on a pull request, a push or a schedule.
 It starts PostgreSQL 16 as `platform-web-e2e.yml` does and keeps the JSON reports (`AGENT_HUB_VOLUME_REPORT` and `AGENT_HUB_V39_REPORT`) as the artifact `hub-volume-report`, also when a test fails.
 A second dispatch from the same branch cancels a run of it that is still going (its concurrency group is the workflow and the branch, as the start rule demands).
+Give the branch as `ref`: its job then waits in the queue of that branch's heavy jobs, while a commit gets a queue of its own.
 The job runs at most 360 minutes, the limit of GitHub's hosted runner, which may end a full run before every test file of `tests/platform/hub/volume` finished.
 What it is not: a hosted runner is shared with other work, so a red run of it names the code or the machine, and it is not the dedicated runner ADR-1191 section 7 asks for.
 A person runs the test, with `make platform-volume` or this workflow, before a merge that changes a call of its table.
@@ -630,7 +642,9 @@ Run the platform part outside the job, for an agent with `test.run` in a test VM
 Before any test runs, the script ends with exit 2 and names the remedy when a test would fail for the setup alone: no `.git`, a platform package imported from outside the clone's `src` (an editable install of another checkout), or a console script of the interpreter that `PATH` does not find first.
 `tests/platform/light-consistency-inventory.md` names the consistency tests that the scans of the test files kept heavy although they pass without PostgreSQL, each with the point of the rule it misses, and the counts of those scans, which cover most but not every test file.
 A test of that kind that is on neither file is added to the list by the change that finds it.
-The release build checks of the web client (`make platform-web-check`: reproducible build, CSP/SRI, the guide's bytes, the first-load budget) are light: the required job `check` of `platform-pr-check` runs them on a dispatch whose branch changes, since its merge base with develop, `web/`, `src/agent_platform/guide.md`, the `Makefile` or that workflow, and when that comparison fails.
+The release build checks of the web client (`make platform-web-check`: reproducible build, CSP/SRI, the guide's bytes, the first-load budget) are light: the part `web checks and release build` of `platform-pr-check` runs them after its web checks.
+It runs them on a dispatch whose branch changes, since its merge base with develop, `web/`, `src/agent_platform/guide.md`, the `Makefile` or that workflow, and when that comparison fails.
+There they run `npm run build:check` on the `node_modules` the web checks installed, with no second `npm ci`.
 A push runs them no more ([ADR-1998](docs/platform/adr/1998-only-light-checks-run-automatically-on-a-push.md)): the job `web` of `platform-web` runs the same `npm ci` and `npm run build:check`, and the release into `main` needs its fresh result ([ADR-2559](docs/platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
 Every release build runs `web/scripts/build-check.mjs` itself and refuses a build that fails it, so no environment deploys such a build.
 A dispatch on develop or main always runs them, since on develop that comparison would compare the tip with itself.
@@ -643,14 +657,18 @@ On a feature PR it runs them only when the branch itself changes, since its merg
 That is `web/`, `e2e/platform/`, `contracts/`, `src/agent_platform/guide.md`, `docs/platform/calm-pages-work-packages.md`, `tests/platform/light-consistency.json`, `scripts/light_consistency.py`, the `Makefile`, `platform-pr-check.yml` or an `.editorconfig` above `web/` or `e2e/platform`.
 Otherwise the part says so in one line and runs only the Python checks of `e2e/platform`; a comparison that fails runs everything.
 Only light checks run automatically ([ADR-1998](docs/platform/adr/1998-only-light-checks-run-automatically-on-a-push.md)), so that the 10 minutes of the default CI budget suffice.
-So no push run of develop, staging or main runs them: `static` runs the same Python lint, format, migration, Markdown and type checks on every event, and `check` skips both web steps on a push and sets up no Node there; its push run keeps the JSON, Markdown and platform consistency checks.
+So no push run of develop, staging or main runs them: `static` runs the same Python lint, format, migration, Markdown and type checks on every event.
+In `platform-pr-check` the part `web checks and release build` still starts on a push, and its step `need` answers `needed=no` there, as on a dispatch on `staging`.
+So every later step of that part, from the checkout and the setup of Python and Node to the web and release build checks and the time of the part, is skipped by its condition, and the part ends green within seconds.
+The push run keeps the JSON, Markdown and platform consistency checks of the part `platform tests`.
 They also run in `platform-web`: its job `web` runs ESLint, Prettier and tsc of `web/`, its job `vitest` every Vitest file including the web consistency and UI tests, and its job `e2e static` the static checks of `e2e/platform`.
 Each of the three jobs has a row in the result file, which the release into `main` needs fresh ([ADR-2559](docs/platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
-The check of the launcher (`make launcher-check`: format, vet, its Go tests and its darwin build) follows the same rule since the amendment of 2026-12-24 to ADR-1998.
-On merge groups `check` always runs it, as a part beside the platform tests and after the web checks; no push run of develop, staging or main runs it, and the job `e2e static` of `platform-web` runs it as well.
-On a feature PR `check` runs it only when the branch changes, since its merge base with develop, what the check reads: `launcher/`, `scripts/launcher/`, `images/launcher/`, `tests/platform/launcher/`, `scripts/light_consistency.py`, the `Makefile` or `platform-pr-check.yml`.
-Otherwise the part says in one line that no launcher check is needed; a comparison that fails runs the check.
-A manual run of `check` on staging runs what the push run of staging runs: the JSON, Markdown and platform consistency checks, without the web parts, the release build checks and the check of the launcher.
+The check of the launcher (`make launcher-check`: format, vet, its Go tests and its darwin build) runs in no automatic job since the amendment on runners of their own to ADR-1998: not on a feature PR, not on merge groups, not on a push.
+So a broken launcher is no longer seen on a pull request.
+The job `e2e static` of `platform-web`, a heavy suite started by hand, runs it and right after it the guard of its build (`python3 -I scripts/light_consistency.py launcher`); `tests/platform/heavy-suites.json` lists both commands for that job.
+Its run `web/static checks of the end-to-end tests` has the row in `docs/platform/test-results.csv` that documents the last result of the check.
+The platform tests of every light run skip that guard (`LAUNCHER_CHECK=skipped`), since no light job builds the launcher.
+A manual run of `check` on staging runs what the push run of staging runs: the JSON, Markdown and platform consistency checks, without the web checks and the release build checks.
 A person starts it for a staging head whose push run did not end green, and the release gate counts it as that head's `check`; the parts left out are covered by the required results of the jobs of `platform-web`.
 A manual run of `check` on develop or main still runs every part.
 Every heavy suite runs only on an explicit manual start, on any branch: `gh workflow run <workflow> --ref <branch>`, or on GitHub Actions -> the workflow -> Run workflow -> the branch; a newer commit of a feature branch cancels it.
@@ -703,7 +721,7 @@ The runbook `docs/platform/runbooks/ci-controller.md` describes it.
   - What it is: The web client's release checks, lint, types, Vitest with its coverage thresholds and the build (4 to 7 minutes, so heavy), and the static checks of the E2E harness with the check of the launcher (job `e2e static`); it holds the checks the push runs no longer run (ADR-1998).
   - Start by hand: `gh workflow run platform-web.yml --ref <branch>` (Actions -> platform-web -> Run workflow)
 - Suite: `platform-web-e2e`
-  - What it is: The Playwright suite of the web client against the real hub in parallel shard jobs (up to 60 minutes each), then one job that checks the complete test inventory and runs the merged browser coverage gate and the volume gate.
+  - What it is: The Playwright suite of the web client against the real hub in shard jobs, one after the other (up to 60 minutes each), then one job that checks the complete test inventory and runs the merged browser coverage gate and the volume gate.
   - Start by hand: `gh workflow run platform-web-e2e.yml --ref <branch>` (Actions -> platform-web-e2e -> Run workflow)
 - Suite: `platform-hub-volume`
   - What it is: The measurement of the hub's calls and statements on a data set as large as production's (`tests/platform/hub/volume`).
@@ -737,15 +755,29 @@ Prioritize fast checks that catch consequential failures and avoid duplicate wor
 Move all work beyond the budget to manually triggered workflows.
 Required checks remain required even when run manually.
 
-The following allocations are upper bounds in runner-minutes, including the update of an existing release pull request.
+The budget is held by the measured running time of the jobs ([ADR-1998](docs/platform/adr/1998-only-light-checks-run-automatically-on-a-push.md), amendment on runners of their own).
+The sums of the longest measured running times per event, with their runs in `tests/platform/test_ci_budget.py`:
 
-- Feature PR after Review 1 — 1 for dispatch, 7 for `check` and at most 2 for `static`, both on every feature PR.
-- Push to `develop` — 6 for `check`, 2 for `static`, 1 for opening release PRs and 1 for checking the release source.
-- Push to `staging` — 5 for `check`, 2 for `static`, 1 for opening release PRs, 1 for checking the release source and 1 for judging the release PR into `main`.
-- Push to `main` — 6 for `check` and 2 for `static`.
-- Merge queue of `develop` — 7 for `check` and 2 for `static` on the merge result.
+- Feature PR after Review 1 — 600 s: 13 for the dispatch, 273 for `platform tests` with the step `scripts/due_tests.py check`, 194 for `web checks and release build`, 9 for `check` and 111 for `static`.
+- Push to `develop` — 432 s: 265 for `platform tests` with the step `scripts/due_tests.py check`, 15 for `web checks and release build` (an estimate until a push run measures it), 4 for `check`, 109 for `static`, 10 for opening release PRs and 29 for checking the release source.
+- Push to `staging` — 449 s: the same as `develop` with 250 for `platform tests`, measured before staging held that step, and 32 for judging the release PR into `main`.
+- Push to `main` — 279 s: 151 for `platform tests`, measured before main held that step, 15 for `web checks and release build`, 4 for `check` and 109 for `static`.
 
-`tests/platform/test_ci_budget.py` reads the job limits and checks these sums in the light suite.
+The runs of `web checks and release build` on a pull request replaced its estimate of 202 s with their longest time, 194 s; `tests/platform/test_ci_budget.py` names the run of each figure.
+The sum of a pull request update reaches the 600 s of the budget and leaves no room: the next longer measurement crosses it, and its work then moves to the manual suites.
+`tests/platform/test_ci_budget.py` sums every automatic job of every automatic workflow per event, fails above 600 s and checks that it names exactly the automatic jobs the workflow files run for each event.
+The job `check` of `platform-pr-check` sums the running time of the jobs of its run and warns above the run's share of the budget, 360 s for a dispatch and 360 s for a push.
+
+- `platform-pr-check` runs its parts as jobs on runners of their own: `platform tests` (the JSON and Markdown checks and the platform consistency tests, on every event) and `web checks and release build` (the web and E2E static checks and the web consistency and UI tests, then the release build checks, on one runner with one setup and one `npm ci`).
+  Each part sets itself up, so the parts cost more runner time than one job and less wall time.
+  A push and a dispatch on `staging` have the work of `platform tests` alone: `web checks and release build` still starts, since the release gate judges every job of the run and a skipped job fails it, decides in its second step that the run does not need its work and ends green within seconds.
+- Its job `check` starts after the parts and is the required check: it is green only when every part is green.
+- `platform-static` has one job `static`.
+- A run of `platform-pr-check` holds at most two runners at once (the organization has 20 concurrent jobs).
+- The web part keeps no cache of `npm`: on a push it installs nothing, and a cache of a feature branch serves only that branch, so a cache would cost the save and restore on most runs that use it once.
+- The `timeout-minutes` of every light job is 10 on every event: a safety net against a hung job, never the budget, chosen far above the longest measured healthy run so that no healthy run is cancelled.
+  A part that takes more than 7 minutes warns in its run.
+
 The review gate requests the same `check` for a documentation-only change as for a code change.
 A task in the working mode `coordinator` has the same budget: its light jobs start after Review 1 as well (ADR-1478 as amended on 2026-12-24).
 The gate matches the repository, workflow, branch, requested commit in the run title and actual commit before skipping a duplicate dispatch.
@@ -755,9 +787,7 @@ The fast UI tests in `scripts/light_consistency.py` cover the PR overview and re
 On `develop` a burst of merges can replace waiting light runs without interrupting the running ones or serializing merges.
 The release PR takes both results from its current head.
 
-If a light job needs longer, start just its workflow in Actions with the branch, the full current `head` SHA and `extended` selected.
-The extended limits of 8 minutes for `check` and 9 for `static` require an explicit dispatch.
-No automatic trigger requests them.
+The input `extended` of both light workflows stays accepted and has no effect: the safety net of every light job is 10 minutes already.
 A timeout must be investigated and leaves the check unsatisfied.
 The manual workflow `heavy-results.yml` is the entry point for the heavy suites including E2E; neither it nor the heavy results check runs automatically.
 

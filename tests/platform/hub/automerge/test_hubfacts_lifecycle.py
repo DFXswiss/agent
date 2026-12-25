@@ -24,6 +24,7 @@ from agent_hub import features
 from agent_hub.automerge import hubfacts, review_columns, visual_carry
 from agent_hub.automerge import store as automerge_store
 from agent_hub.automerge.conditions import Conditions
+from agent_hub.automerge.rules import checks
 from agent_hub.crypto.ids import uuid7
 from agent_hub.features import OFF
 from agent_hub.pulls import reader as pull_reader
@@ -541,6 +542,17 @@ def test_with_records_the_facts_take_the_review_columns(
     before = hubfacts.facts_of(kept, conditions)
     assert (before.review1, before.review2) == (BUILT["review1"], BUILT["review2"])
     assert (found.facts_key == before.facts_key) is (expected == (BUILT["review1"], BUILT["review2"]))
+
+
+def test_what_the_lifecycle_waits_for_is_no_part_of_auto_merge() -> None:
+    """What is kept for the release page (ADR-1821 section 12) changes neither auto-merge's facts nor their key."""
+    named = {"missing": ["unit"], "running": [], "read": True}
+    plain = hubfacts.Kept(UUID(int=1), 7, HEAD, {**BUILT}, True, ())
+    ignored, answer = {"runs": [21], "red_checks": False}, {"mergeable": True, "state": "x"}
+    more = {**BUILT, checks.LIFECYCLE_OPEN: named, checks.IGNORED: ignored, hubfacts.GITHUB_MERGE: answer}
+    with_names = hubfacts.Kept(UUID(int=1), 7, HEAD, more, True, ())
+    conditions = Conditions(0, (), 0)
+    assert hubfacts.facts_of(with_names, conditions) == hubfacts.facts_of(plain, conditions)
 
 
 def test_freshness_reads_every_condition() -> None:

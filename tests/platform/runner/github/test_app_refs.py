@@ -1,9 +1,8 @@
 """U-RUN-github (ADR-681 section 2): every move of a ref by a company account's GitHub App asks for `workflows: write`
-exactly when the move brings a change below `.github/workflows/` - `github.merge` of a pull request that changes one,
-`github.create_branch` at a commit that differs there from the default branch and the forced move of `github.rebase` -
-and `github.rebase` of an App through the pipeline: the upstream read
-with a token of its own (with the operation's token when the App is not installed on it), and a retried attempt that
-takes the commits the earlier attempt wrote.
+exactly when the move brings a change below `.github/workflows/` or its commit holds a file there that differs from the
+default branch's - `github.push`, `github.create_branch` and the forced move of `github.rebase` - and `github.rebase`
+of an App through the pipeline: the upstream read with a token of its own (with the operation's token when the App is
+not installed on it), and a retried attempt that takes the commits the earlier attempt wrote.
 Against the GitHub double, whose installation tokens are refused such moves without `workflows` (and with
 `workflows` granted to the installation here, unless a test says otherwise)."""
 
@@ -218,6 +217,85 @@ def test_an_apps_rebase_of_a_branch_that_changes_a_workflow_writes_its_trees_wit
 
     run10(store_dsn, github, tmp_path, body, allowed=(REPO, FORK))
     assert {"repositories": ["hello-fork"], "permissions": {**app.BRANCH, "workflows": "write"}} in minted(github)
+
+
+def with_workflow(data: dict[str, Any]) -> dict[str, Any]:
+    """`data` whose default branch `main` holds a workflow from the start."""
+    data["repositories"][0]["branches"][0]["commits"].append({"message": "CI.", "files": {WORKFLOW: "on: push\n"}})
+    return data
+
+
+def test_an_apps_push_and_new_branch_behind_a_workflow_change_of_the_default_branch_ask_for_workflows(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """GitHub compares the pushed commit's workflow files with the default branch's: the push of one commit that changes
+    no workflow is refused without `workflows` once the default branch changed one, and so is a new branch at a commit
+    of the default branch's own history from before that change. A branch behind other files of the default branch asks
+    for nothing more."""
+    github = start_github(world=with_app(with_workflow(run10_world())))
+    old = repo(github).refs["refs/heads/main"]
+
+    async def body(r: R10) -> None:
+        kit = Kit(r)
+        company = await kit.company()
+        sid = await kit.started()
+        named = {"github_identity": company}
+
+        async def pushed() -> Any:
+            kit.change(sid)
+            made = await r.run(sid, "github.commit", {"repo": REPO, "branch": "work", "message": "Change.", **named})
+            sha = ok(made)["commit_sha"]
+            assert made.checked is not None
+            assert "workflows" not in made.checked["data"]
+            op = await r.run(sid, "github.push", {"repo": REPO, "branch": "work", "commit_sha": sha, **named})
+            assert ok(op)["sha"] == repo(github).refs["refs/heads/work"] == sha
+            return op.checked
+
+        ok(await r.run(sid, "github.create_branch", {"repo": REPO, "branch": "work", "from": "main", **named}))
+        ok(await r.run(sid, "github.checkout", {"repo": REPO, "ref": "work", **named}))
+        advance(github, "main", {"NEWS.md": "news\n"})
+        assert "workflows" not in (await pushed())["data"]
+        assert not asked_workflows(github)
+        advance(github, "main", {WORKFLOW: "on: pull_request\n"})
+        assert (await pushed())["data"]["workflows"] is True
+        assert asked_workflows(github)
+        ok(await r.run(sid, "github.create_branch", {"repo": REPO, "branch": "old", "from": old, **named}))
+        assert repo(github).refs["refs/heads/old"] == old
+
+    run10(store_dsn, github, tmp_path, body)
+    assert {"repositories": ["hello"], "permissions": {**app.BRANCH, "workflows": "write"}} in minted(github)
+
+
+def test_an_apps_rebase_behind_a_workflow_change_of_the_default_branch_moves_with_workflows(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """Neither the branch nor the upstream changed a workflow, but the fork's default branch did: the forced move asks
+    for `workflows`."""
+    data = with_workflow(copy.deepcopy(run10_world()))
+    data["repositories"].append({"full_name": FORK, "fork_of": REPO})
+    github = start_github(world=with_app(data, extra=(FORK,)))
+
+    async def body(r: R10) -> None:
+        kit = Kit(r)
+        company = await kit.company()
+        sid = await kit.started()
+        named = {"github_identity": company}
+        ok(await r.run(sid, "github.create_branch", {"repo": FORK, "branch": "work", "from": "main", **named}))
+        ok(await r.run(sid, "github.checkout", {"repo": FORK, **named}))
+        (r.guest.work(sid) / "repos" / "octo-org" / "hello-fork" / "README.md").write_text("changed in the fork\n")
+        made = ok(await r.run(sid, "github.commit", {"repo": FORK, "branch": "work", "message": "Change.", **named}))
+        mine = made["commit_sha"]
+        ok(await r.run(sid, "github.push", {"repo": FORK, "branch": "work", "commit_sha": mine, **named}))
+        advance(github, "main", {"NEWS.md": "upstream\n"})
+        changed = {"message": "CI.", "files": {WORKFLOW: "on: pull_request\n"}}
+        github.double.world.add_commit({"repo": FORK, "branch": "main", "commit": changed})
+        assert not asked_workflows(github)
+        result = ok(await r.run(sid, "github.rebase", {"repo": FORK, "branch": "work", "onto": "main", **named}))
+        fork_repo: Any = github.double.world.repo("octo-org", "hello-fork")
+        assert fork_repo.refs["refs/heads/work"] == result["new_sha"] != mine
+
+    run10(store_dsn, github, tmp_path, body, allowed=(REPO, FORK))
+    assert asked_workflows(github)
 
 
 def test_an_apps_rebase_reads_an_upstream_it_is_not_installed_on_with_the_operations_token(

@@ -683,7 +683,7 @@ PROGRAM_BODIES: dict[str, dict[str, Any]] = {
     # Review 2 of #2355, finding 3: bodies that do not pass `contracts/credentials/openai_subscription.json`
     "empty": {},
     "token_not_text": {"token": 5},
-    "unknown_field": {"token": jwt({"email": "org-gpt@example.com"}), "email": "org-gpt@example.com"},
+    "unknown_field": {"token": jwt({"email": "org-gpt@example.com"}), "address": "org-gpt@example.com"},
     # a valid login without an address (a refused renewal): it ends the stored one
     "addressless": {"relogin": "renewal_refused"},
 }

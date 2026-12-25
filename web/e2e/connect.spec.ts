@@ -157,6 +157,15 @@ test('connects the main orchestrator with one gesture; a second one is added nex
   ).toBeVisible();
   await expect(page.getByTestId('agents.activity.row.who').filter({ hasText: 'by you' }).first()).toBeVisible();
 
+  // the hub enters a read in the audit up to 5 s later, and the page reads its list once: it opens when the row is there
+  await expect
+    .poll(async () => {
+      const audit = (await user.request('GET', `/v1/orgs/${ada.org}/audit?action=read.org`)) as {
+        rows: { agent_id?: string }[];
+      };
+      return audit.rows.some((row) => row.agent_id === agent.id);
+    })
+    .toBe(true);
   await page.goto(`/o/${ada.org}/audit`);
   await page.getByTestId('login.submit').click();
   const marked = page.locator('[data-testid="audit.row"][data-action="read.org"] [data-testid="audit.row.agent"]');
@@ -194,6 +203,12 @@ test('connects the main orchestrator with one gesture; a second one is added nex
   expect((await second.request('GET', '/v1/agent/me')).status).toBe(200);
   const confirmation = page.locator(
     `[data-testid="confirmations.item"][data-confirmation="${asked.detail.confirmation_id}"]`,
+  );
+  // the open section reads its list every 5 s, as long as an assertion waits: the assertion follows the read that has it
+  await page.waitForResponse(
+    async (response) =>
+      new URL(response.url()).pathname === '/v1/me/step-confirmations' &&
+      (await response.text()).includes(asked.detail.confirmation_id),
   );
   await expect(confirmation).toContainText('Disconnect an agent');
   await confirmation.getByTestId('confirmations.confirm').click();
@@ -424,6 +439,8 @@ test('a member without admin right adds a second orchestrator next to the first 
     await bobPage.goto(`/connect#${await agent.fragment()}`);
     await bobPage.getByTestId('connect.confirm').click();
     await handover;
+    // the agent's redirect is a page load of its own: the next `goto` must not cross it
+    await expect(bobPage).toHaveURL(/\/login\?next=/);
     expect(status).toBe(200);
   };
   const ids = async () => (await admin.log(ada.org)).state.activeAgents(member.userId).map((found) => found.id);

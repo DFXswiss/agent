@@ -51,13 +51,13 @@ from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
-from agent_hub import vm_size
 from agent_hub.agents.store import acting_user
 from agent_hub.billing import credit, fx, prices
 from agent_hub.billing import mac as booked_mac
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
+from agent_hub.outbox import runtime
 from agent_hub.outbox.base import Handler, ItemContext, session_facts
 from agent_hub.outbox.bodies import RuntimeBody, UsageBody
 from agent_hub.usage.budget import utc_day
@@ -68,7 +68,7 @@ SKEW = timedelta(seconds=300)
 MAX_INTERVAL = timedelta(hours=1)
 """The longest interval `to - from` of one `runtime` item (`contracts/outbox/objects.json` `body_runtime`: at most one
 hour per item; the runner sends a longer gap in pieces of `agent_runner.billing.meter.MAX_ITEM_MS`). A longer one is
-refused: the hour rows of `hub.cost_hour` an item writes (`agent_hub.costs.record.reserved`) stay bounded by it."""
+refused: the hour rows of `hub.cost_hour` an item writes (`agent_hub.costs.record.hour_parts`) stay bounded by it."""
 COUNTS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens")
 INSERT_CHARGE = (
     "INSERT INTO hub.charge (id, org_id, wg_id, task_id, session_id, device_id, origin_seq, part, kind, at,"
@@ -95,15 +95,14 @@ UNATTRIBUTED = UUID(int=0)
 
 
 def served_session(item: ItemContext, session_id: str) -> tuple[UUID, UUID, UUID, UUID]:
-    """`(org_id, wg_id, task_id, session_id)` of a session of an org the device serves (`404`/`403` otherwise)."""
-    row = item.connection.execute(
-        "SELECT org_id, wg_id, task_id, id FROM hub.session WHERE id = %s", (session_id,)
-    ).fetchone()
-    if row is None:
+    """`(org_id, wg_id, task_id, session_id)` of a session of an org the device serves (`404`/`403` otherwise), read
+    once per push for all its `runtime` items (`agent_hub.outbox.runtime`, ADR-1191)."""
+    ids = runtime.session_ids(item.push, session_id)
+    if ids is None:
         raise HubError("not_found")
-    if str(row[0]) not in {org for org, _wg in item.view().assigned()}:
+    if str(ids[0]) not in {org for org, _wg in item.view().assigned()}:
         raise HubError("forbidden")
-    return row[0], row[1], row[2], row[3]
+    return ids
 
 
 def measured(item: ItemContext, text: str | None) -> datetime:
@@ -189,18 +188,6 @@ def platform_device(item: ItemContext) -> bool:
     return item.push.platform_device()
 
 
-def device_class(item: ItemContext) -> str | None:
-    """The stored class of the pushing device (`agent_hub.vm_size.class_sql`), None for a device without a class;
-    its row exists, `platform_device` read it."""
-    row = cast(
-        tuple[str | None],
-        item.connection.execute(
-            f"SELECT {vm_size.class_sql('d')} FROM hub.device d WHERE d.id = %s", (item.device,)
-        ).fetchone(),
-    )
-    return row[0]
-
-
 def book_tokens(item: ItemContext, body: UsageBody) -> None:
     """The token charge of one `usage` item (module docstring)."""
     facts = session_facts(item, body.session_id)  # read once for the item's handlers (`session_facts`)
@@ -261,8 +248,7 @@ def book_runtime(item: ItemContext, body: RuntimeBody) -> None:
     if not platform_device(item):
         # the normal case of every org device since billing api 2 (one item per holder every 5 s): no log line
         return
-    stored = device_class(item)
-    if body.vm_kind != prices.MAC and stored is not None and not vm_size.sold(stored):
+    if body.vm_kind != prices.MAC and not runtime.sells_vms(item.push):
         # a Lima VM of a device whose stored class is not sold (M5) is never charged (owner decision of 2026-12-14);
         # its reserved capacity is still recorded by the extension `agent_hub.consumption.outbox`
         return

@@ -15,6 +15,7 @@ from agent_hub.community import crypto as community_format
 from agent_hub.config import LokiLogin
 from agent_hub.crypto.encoding import b64u_encode, canonical
 from agent_hub.loki import client as loki_client
+from agent_runner.contexts.archive import PIECE_BYTES
 from tests.platform.hub.analysis.support import Reads
 from tests.platform.hub.attachments.test_attachments import put, seal, upload
 from tests.platform.hub.auth import test_approval_passkeys as passkeys
@@ -283,6 +284,12 @@ def upload_begun(stage: Stage) -> None:
     )
 
 
+def piece(stage: Stage) -> None:
+    """A piece of a new checkpoint, as large as the runner seals them (nonce and tag are 28 bytes)."""
+    ct = secrets.token_bytes(PIECE_BYTES + 28)
+    stage.values.update(object=new_id(), index="0", ct=b64u_encode(ct), size=len(ct))
+
+
 def watched(stage: Stage) -> None:
     body = {"id": new_id(), "wg_id": stage.scene.wg, "epoch": 1, "sealed": SEALED_WATCH}
     stage.values["id"] = ok(stage.scene.admin.browser.post(f"/v1/orgs/{stage.scene.org}/repo-watches", json=body))["id"]
@@ -496,6 +503,7 @@ STATES: dict[str, Callable[[Stage], None]] = {
         merge_open,
         milestone,
         minted,
+        piece,
         pinned,
         placement,
         pull,

@@ -46,13 +46,13 @@ program an organization holds (`ORG_PRIMARY_KINDS`), by its ID (`make_primary` a
 `agent_hub.subscriptions`): a new user `github` record becomes primary only when the user has no primary record, a new
 `claude_subscription` record never (ADR-090 section 1: measure only until its owner switches it on, and no endpoint
 moves its mark), nor a new `openai_subscription` record of an organization; the first program's records of an owner and
-its further ones of the second program count together (`held_subscriptions`); more than `MAX_RECORDS[kind]` records of
-one owner are `size_exceeded`. A user's first `mailbox` record becomes primary too (ADR-099 section 2). A
-`personal_rules` record of `put_identity` is the user's record for one workgroup (`wg`, ADR-478 section 3) and never
-primary: the primary one is the general record of ADR-344 that the endpoints from before address; the audit of a
-workgroup record names `wg_id`. A company `github` record may hold a GitHub App (ADR-681): its public part, App ID and
-slug, is kept in `github_app` with the version that names it (removed by a version without it, gone with the record) and
-shown in the metadata.
+its further ones of the second program each have a limit of their own (`held_subscriptions`, `program_full`); more than
+`MAX_RECORDS[kind]` records of one owner are `size_exceeded`. A user's first `mailbox` record becomes primary too
+(ADR-099 section 2). A `personal_rules` record of `put_identity` is the user's record for one workgroup (`wg`, ADR-478
+section 3) and never primary: the primary one is the general record of ADR-344 that the endpoints from before address;
+the audit of a workgroup record names `wg_id`. A company `github` record may hold a GitHub App (ADR-681): its public
+part, App ID and slug, is kept in `github_app` with the version that names it (removed by a version without it, gone
+with the record) and shown in the metadata.
 
 **Telegram bot.** A write of the user's `telegram_bot` record names the bot's numeric ID (`bot_id`, the prefix of the
 sealed token) in plaintext; it is required for this kind and refused for every other kind (`request_invalid`, pointer
@@ -90,8 +90,9 @@ from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
 from agent_hub.credentials import notices
 from agent_hub.crypto import credential as credential_format
-from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical, format_time
-from agent_hub.crypto.errors import CryptoError
+from agent_hub.crypto.encoding import P, b64u_decode, b64u_encode, canonical, format_time, is_b64u, require_keys
+from agent_hub.crypto.errors import CryptoError, fail
+from agent_hub.crypto.keys import ed25519_verify
 from agent_hub.errors import ERROR_STATUSES, HubError
 from agent_hub.features import MULTI_AGENT, Switches
 from agent_hub.telegram import store as telegram
@@ -124,9 +125,10 @@ USER, ORG = "user", "org"
 MAX_GITHUB_RECORDS = 20
 """At most this many `github` records per owner (ADR-078 section 1)."""
 MAX_SUBSCRIPTIONS = 200
-"""At most this many subscription records per owner (`held_subscriptions`): the `claude_subscription` records, a user's
-primary one included (ADR-090 section 1; 40 until 2026-12-04), and an organization's further subscriptions of the second
-program (ADR-1882, amendment of 2026-12-24); the one primary record of that program is not counted."""
+"""At most this many subscription records per owner and program (`held_subscriptions`): the `claude_subscription`
+records, a user's primary one included (ADR-090 section 1; 40 until 2026-12-04), and, counted apart, an organization's
+further subscriptions of the second program (the owner decision of 2026-12-24, ADR-1882); the one primary record of that
+program is not counted."""
 MAX_MAILBOXES = 200
 """At most this many `mailbox` records per user (ADR-099 section 2; a technical bound, at least `MAX_SUBSCRIPTIONS`)."""
 MAX_PERSONAL_RULES = 200
@@ -139,7 +141,9 @@ MAX_RECORDS = {
 }
 _LEGACY = "owner_kind = 'user' AND is_primary"
 """The records the endpoints from before address: user-owned primary ones (every record of a single kind is)."""
-ORG_PRIMARY_KINDS = frozenset({"openai_subscription"})
+PROGRAM_SUBSCRIPTION = "openai_subscription"
+"""The kind of a subscription of the second agent program."""
+ORG_PRIMARY_KINDS = frozenset({PROGRAM_SUBSCRIPTION})
 """The kinds an organization holds one primary record of (ADR-1882 as amended on 2026-12-21: the second agent program's
 subscription login held by the organization like its Claude subscriptions, ADR-1892), sealed under the organization's
 credential key: the device routes address it with the organization as owner (`put_record`, `get_record`,
@@ -147,7 +151,10 @@ credential key: the device routes address it with the organization as owner (`pu
 Its further records of these kinds (amendment of 2026-12-24) are addressed by their ID like its first-program
 subscriptions (`agent_hub.subscriptions.routes`)."""
 SUBSCRIPTION_KINDS = frozenset({SUBSCRIPTION}) | ORG_PRIMARY_KINDS
-"""The kinds the routes by record ID of `agent_hub.subscriptions.routes` serve (`load_subscription`)."""
+"""The kinds the routes by record ID of `agent_hub.subscriptions.routes` serve (`load_subscription`), one per agent
+program, each with its own limit of `MAX_SUBSCRIPTIONS`."""
+PROGRAM_FULL = {SUBSCRIPTION: "first_program_full", PROGRAM_SUBSCRIPTION: "second_program_full"}
+"""The reason of `program_full` per kind of `SUBSCRIPTION_KINDS`."""
 ORG_SINGLE_KINDS = ORG_PRIMARY_KINDS | {KAS}
 """Every kind an organization holds one primary record of: those of `ORG_PRIMARY_KINDS` and, since the owner decision
 of 2026-12-23 (ADR-418 and ADR-1892 as amended), its KAS login (`kas`), which only the routes of
@@ -271,14 +278,49 @@ def device_key(connection: Connection, device_id: UUID) -> bytes:
     return bytes(cast(tuple[bytes], row)[0])
 
 
-def verify_record(record: object, *, owner: UUID, kind: str, author: Author, epoch: int | None) -> dict[str, object]:
-    """Steps 1 and 2 of the module docstring plus the epoch (`epoch_stale`); returns the checked header."""
+@dataclass(frozen=True)
+class Verified:
+    """A record that passed `verified_record`: its checked header and the parts the hub stores - the canonical header,
+    the raw ciphertext and the raw signature -, each made once, so a write of many records in one request
+    (`agent_hub.subscriptions.orgowned.rotate_org`, ADR-1191) decodes nothing twice."""
+
+    header: dict[str, object]
+    header_text: str
+    ct: bytes
+    sig: bytes
+
+
+_RECORD_KEYS = frozenset({"header", "ct", "sig"})
+
+
+def _checked(record: object, key: bytes) -> Verified:
+    """The checks of `agent_hub.crypto.signed.verify` on a record, in its order and with its codes, keeping the parts
+    they make: `verify` gives back neither the canonical header nor the raw signature, so the hub made both a second
+    time for every record it stores. Kept here, not in the reference crypto, which `agent_runner.crypto` copies
+    unchanged (as `agent_hub.subscriptions.verdict.verify_stored`); `test_access_signatures.py` holds both to the same
+    answers."""
+    data = require_keys(record, _RECORD_KEYS)
+    header = credential_format.check_header(data["header"])
+    ct = b64u_decode(data["ct"])
+    if len(ct) > credential_format.MAX_CT_BYTES:
+        fail("size_exceeded")
+    header_text, sig = canonical(header), data["sig"]
+    if not isinstance(sig, str) or not is_b64u(sig):
+        fail("signature_invalid")
+    raw = b64u_decode(sig)
+    ed25519_verify(key, raw, P + credential_format.FORMAT.sig_label + header_text + ct)
+    return Verified(header=header, header_text=header_text.decode("ascii"), ct=ct, sig=raw)
+
+
+def verified_record(record: object, *, owner: UUID, kind: str, author: Author, epoch: int | None) -> Verified:
+    """Steps 1 and 2 of the module docstring plus the epoch (`epoch_stale`), and the parts to store."""
     if isinstance(record, Mapping) and isinstance(record.get("ct"), str) and len(record["ct"]) > MAX_CT_CHARS:
         raise HubError("size_exceeded")
     try:
-        header = credential_format.verify_credential(record, author.sig_public)
+        found = _checked(record, author.sig_public)
     except CryptoError as error:
         raise _crypto_refusal(error) from None
+    header = found.header
     if header["owner"] != str(owner) or header["kind"] != kind or header["author"] != str(author.id):
         raise HubError("header_invalid")
     if header["epoch"] != epoch:
@@ -286,16 +328,15 @@ def verify_record(record: object, *, owner: UUID, kind: str, author: Author, epo
     from agent_hub.subscriptions import verdict  # noqa: PLC0415 - verdict imports this module
 
     if kind in verdict.KINDS:
-        # the bytes every writer of a subscription record stores (the verified record is a mapping), checked now
-        # outside the request for the verdicts that read them later (`verdict.prepare`, ADR-1191)
-        checked = cast(Mapping[str, Any], record)
-        verdict.prepare(
-            canonical(dict(header)).decode("ascii"),
-            b64u_decode(checked["ct"]),
-            b64u_decode(checked["sig"]),
-            author.sig_public,
-        )
-    return header
+        # the check just made of the bytes every writer of a subscription record stores, kept for the verdicts that read
+        # them later (`verdict.keep`, ADR-1191)
+        verdict.keep(found.header_text, found.ct, found.sig, author.sig_public, header["epoch"])
+    return found
+
+
+def verify_record(record: object, *, owner: UUID, kind: str, author: Author, epoch: int | None) -> dict[str, object]:
+    """The checked header of `verified_record`."""
+    return verified_record(record, owner=owner, kind=kind, author=author, epoch=epoch).header
 
 
 def lock_owner(connection: Connection, owner: UUID, owner_kind: str = USER) -> None:
@@ -334,15 +375,34 @@ def _is_primary(connection: Connection, record_id: UUID) -> bool:
     return bool(row is not None and row[0])
 
 
-def held_subscriptions(connection: Connection, owner: UUID) -> int:
-    """The subscriptions of the owner that count against `MAX_SUBSCRIPTIONS`: every record of the first program and the
-    further ones of the second program (the index of the owner's records)."""
+def held_subscriptions(connection: Connection, owner: UUID, kind: str) -> int:
+    """The subscriptions of one program (`kind`) the owner holds that count against its `MAX_SUBSCRIPTIONS`: every
+    record of the first program, the further ones of the second (the index of the owner's records by kind)."""
     row = connection.execute(
-        "SELECT count(*) FROM hub.credential WHERE owner_id = %s"
-        " AND (kind = %s OR (kind = ANY(%s::text[]) AND NOT is_primary))",
-        (owner, SUBSCRIPTION, sorted(ORG_PRIMARY_KINDS)),
+        "SELECT count(*) FROM hub.credential WHERE owner_id = %s AND kind = %s AND NOT (is_primary AND %s)",
+        (owner, kind, kind in ORG_PRIMARY_KINDS),
     ).fetchone()
     return int(cast(tuple[int], row)[0])
+
+
+_REMOVED = (
+    "SELECT EXISTS (SELECT 1 FROM hub.audit WHERE org_id = %s AND target_id = %s AND action = 'credential.delete')"
+)
+"""Whether an organization's record of an ID was removed (`removed`), one probe of `audit_org_target_action_newest`."""
+
+
+def removed(connection: Connection, org: UUID, record_id: UUID) -> bool:
+    """A record of the organization with this ID was removed before: the audit of its deletion (`delete_identity`,
+    written in the deletion's transaction and never deleted) is the trace the hard deletion leaves. A login that names
+    such an ID creates no record (ADR-1882, "Built: the records are managed by ID" point 4)."""
+    row = connection.execute(_REMOVED, (org, str(record_id))).fetchone()
+    return bool(cast(tuple[bool], row)[0])
+
+
+def program_full(kind: str) -> HubError:
+    """The refusal of one more subscription of the program `kind` beyond its `MAX_SUBSCRIPTIONS`: `size_exceeded` whose
+    reason names the program (`PROGRAM_FULL`), since the other program's limit may have places left."""
+    return HubError("size_exceeded", detail={"reason": PROGRAM_FULL[kind]})
 
 
 def _insert(
@@ -355,11 +415,11 @@ def _insert(
     now: datetime,
     primary: bool,
 ) -> UUID:
-    """Store a new record (`size_exceeded` beyond `MAX_RECORDS` and, for a subscription, beyond `MAX_SUBSCRIPTIONS`
-    over both programs; `409 id_conflict` for a used ID)."""
+    """Store a new record (`size_exceeded` beyond `MAX_RECORDS` and, for a subscription, beyond the
+    `MAX_SUBSCRIPTIONS` of its program, `program_full`; `409 id_conflict` for a used ID)."""
     if kind == SUBSCRIPTION or (kind in ORG_PRIMARY_KINDS and not primary):
-        if held_subscriptions(connection, owner.id) >= MAX_SUBSCRIPTIONS:
-            raise HubError("size_exceeded")
+        if held_subscriptions(connection, owner.id, kind) >= MAX_SUBSCRIPTIONS:
+            raise program_full(kind)
     elif kind in MAX_RECORDS:
         count = connection.execute(
             "SELECT count(*) FROM hub.credential WHERE owner_id = %s AND kind = %s", (owner.id, kind)

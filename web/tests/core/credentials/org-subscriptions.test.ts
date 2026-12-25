@@ -22,13 +22,14 @@ import { setLog } from '../../../src/core/store/slices/orgs';
 import { actor, T0 } from '../log/world';
 import {
   orgLoginDevices,
+  PROGRAM_LOGIN,
   setSubscriptionMailbox,
   startSubscriptionLogin,
 } from '../../../src/core/credentials/subscriptions';
 import { validRequestBody } from '../../../src/core/requests/bodies';
 import { prepareRequest } from '../../../src/core/requests/client';
 import { adminOrgIds, loadOrgSubscriptions, orgWaiting } from '../../../src/core/subscriptions/orgs';
-import { D, ORG_MAILBOX as MAILBOX, orgDevices, orgWorld } from './org-hub';
+import { D, ORG_MAILBOX as MAILBOX, orgDevices, orgPrograms, orgWorld } from './org-hub';
 import { A, B, C } from './sub-hub';
 import type { CredWorld } from './world';
 
@@ -82,6 +83,22 @@ describe("an organization's subscriptions in an admin's browser", () => {
       [C, 'manual'],
     ]);
     expect(JSON.stringify(found)).not.toContain(MAILBOX.imap_password);
+  });
+
+  it("lists the second program's waiting ones beside them, as the hub names them", async () => {
+    const world = await orgWorld();
+    const { plain, named, shut } = await orgPrograms(world);
+    const found = await loadOrgSubscriptions(world.t.context, world.t.org);
+    const rows = found.rows.map((row) => [row.key, row.program, row.byId, row.name, row.email, row.token, row.code]);
+    expect(rows).toEqual([
+      // the primary one without words of its own is logged in plainly, every other one by its ID
+      [plain, 'openai', false, null, 'first@example.com', true, null],
+      [named, 'openai', true, 'Second', 'second@example.com', false, null],
+      [shut, 'openai', true, null, null, false, 'decrypt_failed'],
+      [A, 'claude', true, 'Tessa', MAILBOX.email, true, null],
+    ]);
+    expect(found.rows.map((row) => row.need?.blocker)).toEqual(['manual', 'manual', 'manual', 'human_check']);
+    expect(JSON.stringify(found.rows)).not.toContain('org-program-token-not-real');
   });
 
   it('reads an older answer, an empty list and refuses a malformed one', async () => {
@@ -286,6 +303,27 @@ describe("an organization's subscriptions in an admin's browser", () => {
     expect((await orgLoginDevices(t.context, t.org, true)).cause).toBe('device_outdated');
     t.client.on('GET /v1/me/devices', answer([], null));
     expect((await orgLoginDevices(t.context, t.org, true)).cause).toBeNull();
+  });
+
+  it("chooses for the second program's login a device that runs it, and never names the first one's program", async () => {
+    const { t } = await orgWorld();
+    const row = (can: string[], features: string[] = []) => ({
+      device_id: t.device.id,
+      kind: 'platform',
+      org_id: t.org,
+      wg_ids: [t.wg],
+      online: true,
+      last_seen_at: null,
+      can,
+      features,
+    });
+    const answer = (rows: unknown[], preferred: string | null) => () => ({ devices: rows, preferred });
+    t.client.on('GET /v1/me/devices', answer([row(['program_login'])], t.device.id));
+    const found = await orgLoginDevices(t.context, t.org, false, PROGRAM_LOGIN);
+    expect([found.preselected, found.cause]).toEqual([t.device.id, null]);
+    expect(t.client.of('GET /v1/me/devices').at(-1)!.target).toContain('purpose=program_login');
+    t.client.on('GET /v1/me/devices', answer([row(['subscription_login'], ['login.cli_missing'])], null));
+    expect((await orgLoginDevices(t.context, t.org, false, PROGRAM_LOGIN)).cause).toBe('device_outdated');
   });
 
   it('changes nothing of an organization whose key has not reached the user', async () => {

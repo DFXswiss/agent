@@ -125,6 +125,13 @@ workgroup (`owner_left`; `not_acting` without a verified log of the organization
 it to that workgroup (`not_released`); a copy of the operator's account needs neither (`_exempt`). No operation,
 `github.*` type or instruction of another person ever reaches this function; a foreign copy of the operator's token
 does not open (`shared`).
+
+Approval of a release (ADR-1821 section 7): the GitHub approval of a release is an act of the person who approved it
+with their passkey, no operation of a task, so no task owner and no workgroup decide it. `opened_for_approval(context,
+person)` opens that person's own `github` body for the one review of `github.release_review`, whose request the
+person's own identity signed; the release to a workgroup, which lets the agents of a task act with the connection,
+plays no part. Only an account of the person's own opens: never the App form (`app_form`), never the operator's
+account or a copy of its token (`shared`).
 """
 
 from __future__ import annotations
@@ -576,6 +583,17 @@ async def opened_for_start(context: Any, owner_id: str, org_id: str, wg_id: str)
                 raise cache.CredentialUnavailable(OWNER_LEFT_REASON)
             if not released(body, wg_id):
                 raise cache.CredentialUnavailable(NOT_RELEASED_REASON)
+        yield body
+
+
+@asynccontextmanager
+async def opened_for_approval(context: Any, person: str) -> AsyncIterator[dict[str, Any]]:
+    """The `github` body of the person who approved a release, for the review in their own name (module docstring)."""
+    async with cache.opened(context, person, "github") as body:
+        if app.is_app(body):
+            raise cache.CredentialUnavailable("app_form")
+        if _exempt(body) or operator.foreign_copy(context, person, body.get("token")):
+            raise cache.CredentialUnavailable("shared")
         yield body
 
 

@@ -14,13 +14,15 @@ build keeps beside it, under `KEY` and only for `BASES`, what the merge executor
 - `SETTLING`: GitHub has not computed the merge yet (`mergeable` null), or an approval of the head is younger than
   `SETTLE_SECONDS` and GitHub still answers `blocked`: it may not have taken the approval into account yet.
 
-Nothing else is kept, so everything else refuses as before: a conflict (`dirty`, `mergeable` false), `behind`,
-`unstable`, rules that do not read, and a head that stays `blocked` although its approvals count
-(an unresolved conversation, for example). The state of the required checks is no part of this fact: a missing, pending
+Nothing else is kept: a conflict (`dirty`, `mergeable` false), `behind`, rules that do not read, and a head that stays
+`blocked` although its approvals count (an unresolved conversation, for example) refuse as before, each with its true
+reason (`agent_hub.release.merge_word`). `unstable` holds no merge of GitHub; the checks behind it are judged by
+`agent_hub.release.exception`. The state of the required checks is no part of this fact: a missing, pending
 or red one fails the assessment's own rules `checks` and `release_gate`.
 
-The fact changes no other decision: `hubfacts.facts_of` leaves it out of auto-merge's facts and key, and only a merge
-request of origin `release` reads it."""
+The fact changes no other decision: `hubfacts.facts_of` leaves it out of auto-merge's facts and key. Besides a merge
+request of origin `release` only the release page and the approval route read it, to name the missing review
+(`agent_hub.release.merge_word`)."""
 
 from __future__ import annotations
 

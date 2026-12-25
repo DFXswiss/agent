@@ -14,8 +14,11 @@ one is exactly that file or that test (`<file>::<test>`).
 
 A change touches a run (`touched`) with one of its test files, or with code of its topic. `code` names for a directory
 of the source the directories its tests lie in: a source file belongs to the run that would hold a test of the same path
-and name there (`src/agent_hub/tasks/query.py` to the one of `tests/platform/hub/tasks/test_query.py`). What only the
-directory itself would hold, or no entry of `code` names, is a central file and touches no run.
+and name there (`src/agent_hub/tasks/query.py` to the one of `tests/platform/hub/tasks/test_query.py`). A single file of
+the source may have an entry of its own, for a file whose topic its path does not tell (`src/agent_guest/ogg.py`): it
+names one test file of each run whose tests import that file, and the file belongs to these runs.
+`tests/platform/test_heavy_results_check.py` holds these entries to the imports. What only the directory itself would
+hold, or no entry of `code` names, is a central file and touches no run.
 
 The commands write their reports to `{out}`. `needs` of a kind is what its runs cannot start without: a variable of the
 environment (upper case), a path of the checkout (with a `/`) or a program. `alone` says what a run would share with the
@@ -134,7 +137,7 @@ class Definition(NamedTuple):
     skipped: Mapping[str, str]
     """Tests no suite can run, each with its reason."""
     code: Mapping[str, tuple[str, ...]]
-    """The directories of the tests of each directory of the source."""
+    """The directories of the tests of each directory of the source, and the test files of a single source file."""
 
     def run_of(self, test: str) -> str | None:
         """The run of a test, `LIGHT` or `OUTSIDE` for one in no run, None for a test nothing claims."""
@@ -399,6 +402,13 @@ def mirrored(path: str) -> str:
     return f"{directory}{slash}{re.sub(r'(?<=[a-z0-9])(?=[A-Z])', '-', stem).lower()}.test.ts"
 
 
+def runs_of_file(definition: Definition, file: str) -> set[str]:
+    """The runs a test file holds tests of; none for a light one and for one no suite runs."""
+    parts = {run.name for run in definition.runs for path in run.paths if path.startswith(f"{file}::")}
+    owner = definition.run_of(file)
+    return parts | ({owner} if owner and owner not in (LIGHT, OUTSIDE) else set())
+
+
 def touched(definition: Definition, files: Iterable[str]) -> Touched:
     """The runs a change of these files touches, by the files alone: an import across topics does not count."""
     runs: dict[str, list[str]] = {}
@@ -408,11 +418,12 @@ def touched(definition: Definition, files: Iterable[str]) -> Touched:
             continue
         places = [place for place in definition.discovery.values() if file.startswith(place.root)]
         if any(fnmatchcase(file.rpartition("/")[2], pattern) for place in places for pattern in place.files):
-            parts = {run.name for run in definition.runs for path in run.paths if path.startswith(f"{file}::")}
-            owner = definition.run_of(file)
-            found = parts | ({owner} if owner and owner not in (LIGHT, OUTSIDE) else set())
+            found = runs_of_file(definition, file)
+        elif file in definition.code:
+            found = {name for test in definition.code[file] for name in runs_of_file(definition, test)}
         else:
-            top = max((source for source in definition.code if file.startswith(source)), key=len, default="")
+            tops = (source for source in definition.code if source[-1] == "/" and file.startswith(source))
+            top = max(tops, key=len, default="")
             paths = [(root, root + mirrored(file.removeprefix(top))) for root in definition.code.get(top, ())]
             claims = [(root, definition.claim([path])) for root, path in paths]
             found = {claim[1] for root, claim in claims if claim and len(claim[0]) > len(root)}

@@ -495,9 +495,14 @@ RULES: tuple[TableRule, ...] = (
     TableRule("release_request", "wg_id = ANY(%(wgs)s)"),
     TableRule("release_approval", "wg_id = ANY(%(wgs)s)", append_only=True),
     TableRule("release_fact", "org_id = %(org)s"),
+    # what the release brings and the exceptions for its red checks (append-only; ADR-1821, 20261224111936_release_page)
+    TableRule("release_overview", "org_id = %(org)s"),
+    TableRule("release_exception", "wg_id = ANY(%(wgs)s)", append_only=True),
     # the GitHub approval each release approval ordered (20261224102037_release_review)
     TableRule("release_review", "wg_id = ANY(%(wgs)s)"),
     TableRule("release_approval_again", "wg_id = ANY(%(wgs)s)", append_only=True),
+    # the canary task of a release request (ADR-1821 section 13, 20261224114757_release_canary)
+    TableRule("release_canary", "wg_id = ANY(%(wgs)s)"),
     # the merge constraints the hub keeps of each workgroup (ADR-1316 D-7)
     TableRule("wg_merge_constraints", "wg_id = ANY(%(wgs)s)"),
     TableRule("log_query", WG_ROWS),
@@ -795,10 +800,23 @@ EXCLUDED: Mapping[str, str] = {
         "the platform-wide feed of GitHub's deliveries (ADR-798 A1.3), no org's data: devices read it from its current"
         " end, and a missed delivery is covered by the slow fallback poll"
     ),
+    "org_rotation_record": (
+        "runtime state: the uploaded records of a rotation that did not switch the key yet (migration"
+        " 20261225014115_org_rotation_record); the client of an admin uploads them again"
+    ),
     "subscription_address_head": (
         "the current row of subscription_address per record and organization (migration"
         " 20261224090137_subscription_address_head), derived: the insert trigger of subscription_address fills it"
         " again from the restored rows"
+    ),
+    "subscription_usage_hour": (
+        "the sums of subscription_usage per UTC hour (migration 20261225031248_subscription_usage_hour), derived: the"
+        " trigger of subscription_usage fills them again from the restored rows"
+    ),
+    "subscription_usage_hour_fill": (
+        "the hub-wide mark of the back-fill of subscription_usage_hour (migration"
+        " 20261225031248_subscription_usage_hour): no org's data; the job's first pass writes its row (no row: the"
+        " back-fill has not started), so a restore starts without one and the restored hub fills again"
     ),
     "github_delivery_count": (
         "hub-wide counters of received and refused GitHub deliveries per day, and of stored ones whose hand-off"

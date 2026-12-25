@@ -55,6 +55,7 @@ The device's routes `POST /v1/deploy-targets/{id}/proposals` and `PUT /v1/deploy
 The agent tool's `deploy pending` and `deploy sign` (ADR-849 step 7) are not built yet; the rows deploy-request-show and deploy-approve name them as gaps.
 The change that builds them fills those rows with their commands, route mappings and guide examples.
 The records of open deploy requests and their notification `deploy.attention` (ADR-849 step 8) are the row deploy-pending with its route `GET /v1/orgs/{org}/deploy-attention`, `n/a` for the tool until step 7 brings `deploy pending`.
+The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 section 13) is the row release-canary: the page creates it right after the person's approval; the tool cannot approve a release, so it creates none.
 
 ## Actions
 
@@ -280,6 +281,18 @@ The records of open deploy requests and their notification `deploy.attention` (A
 - Action: subscriptions-org
   - Screen: screens/subscriptions, the section per organization "Waiting for your login or check as an admin of the organization" on the landing page and on `/subscriptions/all?waiting=1`: for every active admin the waiting subscriptions of `owner_requests`, opened with the organization's key, with "Log in now" (its check for humans in the picture) and the own mailbox (ADR-1892 §6a)
   - Command: `subscriptions org --org` (then `subscriptions login --id`, `subscriptions check --request`, `subscriptions mailbox --id`, `vnc --login`)
+  - State: done
+- Action: subscriptions-org-manage
+  - Screen: settings/subscription-logins on the page "Manage subscriptions" (`/subscriptions/manage`, all of them on `/subscriptions/manage/all?org=<id>`): an organization's subscriptions of both agent programs for its active admins, each logged in, named, logged out and removed like an own one (ADR-1882 as amended on 2026-12-25)
+  - Command: `subscriptions org --org` (then `subscriptions login --id`, `subscriptions rename --id --name`, `subscriptions note --id --note|--clear`, `subscriptions logout --id`, `subscriptions remove --id`)
+  - State: done
+- Action: subscriptions-org-add
+  - Screen: settings/subscription-logins, "Add a subscription" of an organization, of either agent program (ADR-1882 as amended on 2026-12-25)
+  - Command: `subscriptions add --for-org --program --name --note` (then `program login --request --wait` for the second program)
+  - State: done
+- Action: subscriptions-transfer
+  - Screen: settings/subscription-logins and settings/credentials: "Move to an organization" of an own subscription of either agent program and "Move back to me" (ADR-1882 as amended on 2026-12-25)
+  - Command: `subscriptions transfer --org --id --back --program --domain --job --dry-run`
   - State: done
 - Action: subscriptions-addresses
   - Screen: screens/subscriptions (no button: a visit of the page stores the e-mail address of each own subscription, and of each subscription of an organization for its admin, sealed for the members who see a row of it, where it is missing, cleared by a login, sealed under an older epoch or no longer the record's; ADR-1892 §6c)
@@ -510,6 +523,10 @@ The records of open deploy requests and their notification `deploy.attention` (A
   - Screen: screens/github-pull (the card "Production release" of the release pull request `staging` -> `main` of DFXswiss/agent: the newest proposal of the release target checked as the gate checks it and the hub's state of its approvals, ADR-1821)
   - Command: `release request --wg --pull` (the release target, its newest proposal for the pull request opened with the reader key, the device's signature and the text checked as the client checks them, and the hub's state, count and reason as answered, with the merge request's reason while the review at GitHub is missing)
   - State: done
+- Action: release-overview-show
+  - Screen: screens/github-pull (what the release brings, its checks and the one reason that locks the approval in the card "Production release", ADR-1821 section 12)
+  - Command: `release overview --wg --pull` (the pull requests, commit, checks, migrations and feature switches as the hub answers them, the one reason that locks the click, the open checks and whether your user may except them; giving the exception is part of the person's own gesture)
+  - State: done
 - Action: release-rollout-show
   - Screen: screens/github-pull (the rollout steps in the card "Production release" once a request is ordered: the records in the newest signed status of the bound target's device, ADR-1821 section 11)
   - Command: `release rollout --wg --pull` (the same records from the same signed status of the bound target, checked as the client checks them, both against the shared cases of the contracts)
@@ -517,6 +534,10 @@ The records of open deploy requests and their notification `deploy.attention` (A
 - Action: release-approve
   - Screen: screens/github-pull (the approval with one approval key in the card "Production release": the signature sealed to the device's mailbox, then given to the hub together with the sealed request for the person's GitHub approval, whose state the card shows, ADR-1821 sections 4 and 7)
   - Command: (none: an approval is the person's gesture with their own approval key over exactly the shown text, ADR-849 section 5, ADR-1821, ADR-1528 section 3)
+  - State: n/a
+- Action: release-canary
+  - Screen: screens/github-pull (the canary task of the release in the card "Production release": created right after the person's approval, a warning before it without a model access, a failed creation with its reason and "Try again", ADR-1821 section 13)
+  - Command: (none: only a person whose approval counts creates it, and the tool cannot approve a release)
   - State: n/a
 - Action: deploy-request-show
   - Screen: screens/deploy (the approval page `/deploy/:target/:request` of one production deploy request: the proposal opened with the reader key and checked as the gate checks it, the device's status, and the signatures on the platform counted by distinct key, ADR-849 section 7; its sub-page `.../keys` of every approval key)
@@ -1604,7 +1625,13 @@ The records of open deploy requests and their notification `deploy.attention` (A
 - Route: `GET /v1/me/subscriptions/usage/hours`
   - Actions: subscriptions-hours
 - Route: `GET /v1/orgs/{org}/subscriptions`
-  - Actions: subscriptions-org
+  - Actions: subscriptions-org, subscriptions-org-manage, subscriptions-org-add, subscriptions-transfer
+- Route: `POST /v1/orgs/{org}/subscription-transfers`
+  - Actions: subscriptions-transfer
+- Route: `GET /v1/orgs/{org}/subscription-transfers/{id}`
+  - Actions: subscriptions-transfer
+- Route: `PUT /v1/orgs/{org}/subscription-transfers/{id}/items/{subscription}`
+  - Actions: subscriptions-transfer
 - Route: `GET /v1/orgs/{org}/kas`
   - Actions: org-kas-show, org-kas-reveal
 - Route: `PUT /v1/orgs/{org}/kas`
@@ -1680,7 +1707,9 @@ The records of open deploy requests and their notification `deploy.attention` (A
 - Route: `POST /v1/deploy-targets/{id}/signatures`
   - Actions: release-approve, deploy-approve
 - Route: `GET /v1/workgroups/{wg}/release-approvals`
-  - Actions: release-request-show, release-rollout-show
+  - Actions: release-request-show, release-rollout-show, release-canary
+- Route: `GET /v1/workgroups/{wg}/release-overview`
+  - Actions: release-overview-show
 - Route: `POST /v1/workgroups/{wg}/release-approvals`
   - Actions: release-approve
 - Route: `DELETE /v1/me/registration`
@@ -2024,7 +2053,7 @@ The records of open deploy requests and their notification `deploy.attention` (A
 - Route: `GET /v1/stream`
   - Actions: session-follow, platform-browser
 - Route: `POST /v1/tasks`
-  - Actions: task-create, task-github-identity, process-analysis, task-capture, task-modes-choose, task-model, task-handling, work-navigation
+  - Actions: task-create, task-github-identity, process-analysis, task-capture, task-modes-choose, task-model, task-handling, work-navigation, release-canary
 - Route: `PUT /v1/tasks/{task}/fields`
   - Actions: task-fields, tasks-table, work-parts, task-status, task-hierarchy, work-navigation, task-dates, boards
 - Route: `GET /v1/orgs/{org}/issue-types`
@@ -2446,6 +2475,15 @@ persons.
   - Kind: outside
 - Step: next:state
   - Way without a person: `mailbox signin` (the sign-in at a mailbox's provider is the provider's login of the mailbox's owner, ADR-904 stage S2c: an agent that drives a browser on the owner's computer - named by the variable AGENT_PLATFORM_BROWSER - completes it like the owner; a mailbox with an IMAP password needs none, `mailbox add`)
+  - Kind: outside
+- Step: next:not_moved_by_you
+  - Way without a person: `subscriptions transfer --org --back --id` (the agent of the account whose move brought the subscription to the organization, person or agent; the hub gives it back to no other account, ADR-1882)
+  - Kind: built
+- Step: next:program_exists
+  - Way without a person: `subscriptions transfer --org --program` (moves the own login to an organization) or `credentials delete --kind` (removes it), then the way back again; an organization holds several only where the platform switched them on (per environment, no setting of the account; ADR-1882)
+  - Kind: built
+- Step: next:program_options
+  - Way without a person: `subscriptions add --for-org --program --name --note` without the options of the first program's login; the code is entered at the provider, an account outside the platform, and `subscriptions transfer --org --program` moves a login that exists already without a new sign-in (ADR-1882)
   - Kind: outside
 - Step: next:mode_needs_instruction
   - Way without a person: `task mode on --task --mode` (the agent of an account outside a platform session, also of an account of an agent alone; a session switches a mode on with the operation task.mode and a quote of the instruction it was given, ADR-098 §3)

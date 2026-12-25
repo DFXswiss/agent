@@ -54,8 +54,14 @@ INCOMPLETE = "Incomplete: "
 FAULTS = ("failed", "not_permitted")
 DEPLOYED_RE = re.compile(r"(?:[0-9a-f]{64})?")
 USED = "nonce already used"
-"""The end of the gate's reason for a request it ran once and does not run again."""
-GOING_ON = frozenset({"running", "running_faulty", "between", "begun"})
+"""The end of the gate's reason for a request it tried to start once and does not start again."""
+WAITING_RE = re.compile(
+    r"(?:[^:]*: )?(?:[0-9]+ of [0-9]+ keys(?: \[[^\n]*)?"
+    r"|approved, waiting for the merge of pull [0-9]+ into main|the rollout of request [0-9a-f]{64} still runs)"
+)
+"""The gate's reasons for a request it did not start yet and looks at again in its next run: signatures are missing,
+the merge is missing, or another rollout runs. Every other reason of a `rejected` line is a refusal."""
+GOING_ON = frozenset({"running", "running_faulty", "between", "begun", "waiting"})
 STALE = timedelta(hours=5)
 """A flow that still goes on in a report older than this is `stale`: a gate at work reports again at the latest after
 four hours without a new step."""
@@ -205,15 +211,21 @@ def flow_of(rows: list[dict[str, Any]], lost: int) -> str:
     return "running_faulty" if faulty else runs
 
 
-def _result_of(text: str, request_id: str) -> tuple[str, str | None]:
-    """What a status text without a record of `request_id` says of it, by its head and its result lines, and the
-    target's reason."""
+def _results(text: str, request_id: str) -> dict[str, str | None]:
+    """The first result line of each kind of `request_id` in a status text: its reason, None without one."""
     found: dict[str, str | None] = {}
     for line in _tail(text):
         kind, _, rest = line.partition(" ")
         ident, _, reason = rest.partition(" ")
         if ident == request_id:
             found.setdefault(kind, reason or None)
+    return found
+
+
+def _result_of(text: str, request_id: str) -> tuple[str, str | None]:
+    """What a status text without a record of `request_id` says of it, by its head and its result lines, and the
+    target's reason."""
+    found = _results(text, request_id)
     if text.split("\n")[len(HEAD)] == f"request {request_id}":
         return "deployed", None
     if "failed" in found:
@@ -222,15 +234,21 @@ def _result_of(text: str, request_id: str) -> tuple[str, str | None]:
         return "begun", found.get("running")
     if "rejected" in found:
         why = found["rejected"]
-        return ("used", None) if why is not None and why.endswith(USED) else ("rejected", why)
+        if why is not None and why.endswith(USED):
+            return "used", None
+        return "waiting" if why is not None and WAITING_RE.fullmatch(why) else "rejected", why
     return ("other_release" if any(line.startswith("{") for line in _tail(text)) else "unnamed"), None
 
 
 def report_of(text: str, request_id: str, now: datetime) -> dict[str, Any]:
     """What a status text of the release target (`_status_time`) says of the release `request_id` at `now`: its steps,
-    the count of records that are not readable, `flow` and `why`."""
+    the count of records that are not readable, `flow` and `why`. Records that say nothing clear beside a `running` line
+    with a reason are `stuck`: the target itself cannot tell how the rollout stands, and says why."""
     steps, lost = parse_rollout(text, request_id)
     flow, why = (flow_of(steps, lost), None) if steps or lost else _result_of(text, request_id)
+    stuck = _results(text, request_id).get("running") if flow == "unclear" else None
+    if stuck is not None:
+        flow, why = "stuck", stuck
     time = _status_time(text)
     if flow in GOING_ON and time is not None and now - deploy._second_time(time) > STALE:
         flow = "stale"
@@ -305,13 +323,14 @@ def release_rollout(account: Account, wg: str, pull: int, now: datetime | None =
     of the pull request, `target` null (`unbound`) while it names no bound target; `unopened` for one whose record does
     not open here or is not the release's, and `reported` null (`unreported`) while no status of the device is read.
     `device` says how many entries of its mailbox were read and when the newest of them arrived, as `release request`
-    does (null while no mailbox was read)."""
+    does (null while no mailbox was read). `before_approval`: the report is older than the newest approval, so the
+    target did not count that one in it."""
     org = _org_of(account, wg)
     requests, bound = deploy.release_approvals(account, wg, pull)
     # the hub answers the newest request first
     ordered = next((item for item in requests if item["state"] == "ordered"), None)
     shown: dict[str, Any] = {"target": bound, "request_id": None, "reported": None, "flow": "not_ordered"}
-    shown.update(why=None, steps=[], lost=0, cut=False, note=None, device=None)
+    shown.update(why=None, steps=[], lost=0, cut=False, note=None, device=None, before_approval=False)
     if ordered is None:
         return shown
     shown["request_id"] = ordered["request_id"]
@@ -326,6 +345,8 @@ def release_rollout(account: Account, wg: str, pull: int, now: datetime | None =
     status = _newest_status(target, target.reader, entries)
     if status is not None:
         shown["reported"] = status[0]
+        reported = deploy._second_time(status[0])
+        shown["before_approval"] = any(parse_time(item["at"]) > reported for item in ordered["approvals"])
         shown.update(report_of(status[1], ordered["request_id"], now or datetime.now(UTC)))
     return shown
 

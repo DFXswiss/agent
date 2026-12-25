@@ -488,14 +488,14 @@ def _turns(ops: Ops, task: str) -> Any:
 def test_a_task_whose_hand_back_no_job_continues_gets_the_turn_rules_of_a_task_without_the_mode(
     ops: Ops, core_org: CoreOrg
 ) -> None:
-    """Round 5 of #2144 (Review 2 at 3de646e, the decision E-76): while the task keeps a hand-back and the machine
-    drives no open pull request of it, no job of the hub continues it, so the hub sends no turn rules (null, as for a
-    task without the mode) and the device answers an early turn end; while the machine drives one, the mode's rules
-    stay."""
+    """Round 5 of #2144 (Review 2 at 3de646e, the decision E-76): while the machine drives no open pull request of the
+    task - it handed its pull request back, or has none yet (ADR-1417 addendum "An early stop no job continues") -, no
+    job of the hub continues it, so the hub sends no turn rules (null, as for a task without the mode) and answers an
+    early turn end; while the machine drives one, the mode's rules stay."""
     core_org(ops.scene.org)
     task, session = _on(ops)
     mode_rules = turns.of("coordinator")
-    assert _turns(ops, task) == mode_rules
+    assert _turns(ops, task) is None  # no pull request yet: no job of the hub continues the task
     _take_part(ops, task, session, "pushed", ELSEWHERE)
     _session(ops, session, "idle")
     now = _now(ops)
