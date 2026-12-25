@@ -2,8 +2,9 @@
 """ADR-1191 sections 2 and 6: where the time of every single push of `POST /v1/device/outbox` goes, at a volume like
 production's (`outbox_push_seed.py`).
 
-Copied as `test_measure_outbox_push.py`, with the files `outbox_push_*.py`, into `tests/platform/hub/outbox/` to run (it needs the fixtures of that suite, and `tests/platform/timing_guard.py` takes a
-test marked `timing` only from a file named `test_*.py`) and run alone with `-m timing -n 0 -s`; volume, cases, reading
+Copied as `test_measure_outbox_push.py`, with the files `outbox_push_*.py`, into `tests/platform/hub/outbox/` to run (it
+needs the fixtures of that suite, and `tests/platform/timing_guard.py` takes a test marked `timing` only from a file
+named `test_*.py`) and run alone with `-m timing -n 0 -s`; volume, cases, reading
 and commands: `docs/platform/measurements/outbox-push.md`.
 
 The hub records every request and statement itself (`agent_hub.http.timing`); this script keeps each of them with its
@@ -11,10 +12,13 @@ begin and end under the request that owns it, so a push is split without a remai
 before, between and after them, which are the hub's own process. It works on a push whose statements go through a
 pipeline as well (`PIPELINE WAIT`). Every push is reported, slowest first; nothing is averaged and nothing left out.
 
-Every case runs under three loads (`LOADS`): an idle interpreter, bursts as measured in production at night
+Every case runs under three loads: an idle interpreter, bursts as measured in production at night
 (`outbox_push_bursts.py`, which also proves that the load is what it claims to be), and the permanently busy
-interpreter, the hard limit. `BENCH_SWITCH_MS` names the interpreter's switch intervals to measure, in ms, for example
-`5,0.2`; without it the interval stays the one the process has.
+interpreter, the hard limit. The bursts come last, so the two others run as before there were three.
+`BENCH_SWITCH_MS` names the interpreter's switch intervals to measure, in ms, for example `5,0.2`; without it the
+interval stays the one the process has. An interval may stand there twice (`5,0.2,0.2,5`); every turn is reported.
+
+The last lines name the summary, every statement of the hub over 100 ms and why the run is red.
 """
 
 # ruff: noqa: T201
@@ -57,8 +61,10 @@ pytestmark = [pytest.mark.timing, pytest.mark.timeout(4800)]
 ROUTE = "/v1/device/outbox"
 ROUNDS = int(os.environ.get("BENCH_ROUNDS", "20"))
 """Rounds per case; a round is two pushes: of two devices at once, or of one device and its copy."""
-BURST_SECONDS = float(os.environ.get("BENCH_BURST_SECONDS", str(bursts.SECONDS)))
-"""How long a case runs beside the bursts at least, so that its pushes meet many of them; and the load's own check."""
+BURST_SECONDS = float(os.environ.get("BENCH_BURST_SECONDS", "90"))
+"""How long a case runs beside the bursts at least, so that its pushes meet many of them."""
+PACED_SECONDS = 20.0
+"""How long the same pushes run at the same pace without a burst, to see how many windows they fill themselves."""
 INTERVALS = [float(ms) / 1000 for ms in os.environ.get("BENCH_SWITCH_MS", "").split(",") if ms.strip()]
 """The switch intervals to measure one after another (s); empty: the one the process has."""
 IDLE, BURSTS, BUSY = (
@@ -66,8 +72,8 @@ IDLE, BURSTS, BUSY = (
     "bursts as measured in production at night",
     "permanently busy interpreter (hard limit)",
 )
-LOADS = (IDLE, BUSY, BURSTS)
-"""The bursts come last, so the two other loads run as they did before there were three."""
+PACED = "idle interpreter, at the pace of the bursts' case"
+"""The pushes before the bursts of each case, which show how many windows the pushes fill themselves."""
 RUNTIMES = 16
 """The `runtime` items of the larger push beside the runner's mix, as `test_copies_in_flight.py` has them."""
 OUT = os.environ.get("BENCH_OUT", "/tmp/outbox-push.txt")
@@ -142,12 +148,21 @@ class Watch:
         self._mutex = threading.Lock()
         self._collections: list[tuple[float, float]] = []
         self._collecting = 0.0
+        self.where = "before the first turn"
+        """The turn, load and case that run now, for `over`."""
+        self.over: list[tuple[float, str]] = []
+        """Every statement of the hub over the budget, of any owner: its ms and its line."""
         done, record, original = timing.statement_done, timing.TIMINGS.request, process.process
 
         def measured_done(query: Any, seconds: float, **options: Any) -> None:
             ended = time.perf_counter()
             done(query, seconds, **options)
             owner = timing.CURRENT.get()
+            if seconds > timing.BUDGET_SECONDS:
+                fixed = options.get("fixed")
+                name = owner.name if owner is not None else timing.UNATTRIBUTED
+                shape = shaped(fixed.text if fixed is not None else timing.query_text(query))
+                self.over.append((seconds * 1000, f"{seconds * 1000:.1f} ms, {self.where}, {name}: {shape[:90]}"))
             if owner is None or owner.route != ROUTE and owner.route != timing.UNMATCHED:
                 return
             fixed = options.get("fixed")
@@ -338,8 +353,29 @@ def reported(title: str, some: list[Push], met: int | None) -> list[str]:
     lines = [f"== {title}: {len(some)} pushes{beside}, {over} over 100 ms, {slow} statements over 100 ms"]
     lines += [row(push) for push in whole]
     if others:
-        lines.append("the others, ms: " + " ".join(f"{push.ms:.0f}" for push in others))
+        lines.append("the others, ms: " + " ".join(f"{push.ms:.1f}" for push in others))
     return lines
+
+
+@dataclass
+class Found:
+    """What the turns gave: the lines of the report, one line of the summary per case and kind, what is wrong."""
+
+    lines: list[str] = field(default_factory=list)
+    details: list[str] = field(default_factory=list)
+    table: list[str] = field(default_factory=list)
+    wrong: list[str] = field(default_factory=list)
+
+
+def paced(load: bursts.Bursts, seconds: float, least: int, one: Callable[[], None]) -> None:
+    """Rounds of pushes at the moments of the load, for `seconds` and at least `least` of them."""
+    until, rounds = time.perf_counter() + seconds, 0
+    for moment in load.moments():
+        if rounds >= least and moment > until:
+            return
+        time.sleep(max(0.0, moment - time.perf_counter()))
+        one()
+        rounds += 1
 
 
 def measured(
@@ -349,49 +385,67 @@ def measured(
     busy: Callable[[bool], None],
     server: Server,
     database: str,
-) -> tuple[list[str], list[str], list[str]]:
-    """Every case under every load at the interval now set: the pushes, the details, what is wrong with the bursts."""
-    lines, details, wrong = [], [], []
-    checked = bursts.alone(BURST_SECONDS)
-    lines += ["== the load of the bursts alone, no push running", *checked.lines]
-    wrong += checked.wrong
-    for load in ((IDLE, BUSY), (BURSTS,)):
-        for name, case in CASES:
-            for kind_of_load in load:
-                server.reset()
-                burst: bursts.Bursts | None = None
-                # what a push leaves for the notification worker runs there, beside the next pushes, as in production
-                with real_decisions(outbox.hub.app.state.hub):
-                    if kind_of_load == BURSTS:
-                        with bursts.Bursts() as burst, bursts.Windows() as windows:
-                            until, rounds = time.monotonic() + BURST_SECONDS, 0
-                            while rounds < ROUNDS or time.monotonic() < until:
-                                case(outbox, devices, watch)
-                                rounds += 1
-                        beside = bursts.summary(burst, windows.found, alone=False)
-                        lines += [f"== the load of the bursts beside the pushes: {name}", *beside.lines]
-                        wrong += beside.wrong
-                    else:
-                        busy(kind_of_load == BUSY)
-                        try:
-                            for _ in range(ROUNDS):
-                                case(outbox, devices, watch)
-                        finally:
-                            busy(False)
-                pushes, own = watch.take(), server.largest(database)
-                for kind, some in (
-                    ("original", [push for push in pushes if not push.copy]),
-                    ("copy", [push for push in pushes if push.copy]),
-                ):
-                    if not some:
-                        continue
-                    title = f"{name}, {kind_of_load}, {kind}"
-                    met = None if burst is None else sum(burst.met(push.begun, push.ended) for push in some)
-                    lines += reported(title, some, met)
-                    if kind == "original":
-                        details.append(f"== the slowest: {title}, {some[0].ms:.1f} ms")
-                        details += detail(some[0], some, own)
-    return lines, details, wrong
+    turn: str,
+    found: Found,
+) -> None:
+    """Every case under every load at the interval now set."""
+
+    def closed(name: str, load: str, burst: bursts.Bursts | None = None) -> None:
+        pushes, own = watch.take(), server.largest(database)
+        for kind, some in (
+            ("original", [push for push in pushes if not push.copy]),
+            ("copy", [push for push in pushes if push.copy]),
+        ):
+            if not some:
+                continue
+            title = f"{name}, {load}, {kind}"
+            met = None if burst is None else sum(burst.met(push.begun, push.ended) for push in some)
+            found.lines += reported(title, some, met)
+            over = sum(push.ms > timing.BUDGET_SECONDS * 1000 for push in some)
+            found.table.append(f"{turn} | {load} | {name}, {kind} | {some[0].ms:.1f} | {over} of {len(some)}")
+            if kind == "original":
+                found.details.append(f"== the slowest: {title}, {some[0].ms:.1f} ms")
+                found.details += detail(some[0], some, own)
+
+    # what a push leaves for the notification worker runs there, beside the next pushes, as in production; it is done
+    # before the next case begins (`real_decisions`)
+    context = outbox.hub.app.state.hub
+    for name, case in CASES:
+        for load in (IDLE, BUSY):
+            watch.where = f"{turn}, {load}, {name}"
+            server.reset()
+            with real_decisions(context):
+                busy(load == BUSY)
+                try:
+                    for _ in range(ROUNDS):
+                        case(outbox, devices, watch)
+                finally:
+                    busy(False)
+            closed(name, load)
+    for name, case in CASES:
+
+        def one(case: Callable[[Outbox, list[Device], Watch], None] = case) -> None:
+            case(outbox, devices, watch)
+
+        watch.where = f"{turn}, {PACED}, {name}"
+        server.reset()
+        with real_decisions(context), bursts.Bursts(computing=False) as pace, bursts.Windows() as windows:
+            paced(pace, PACED_SECONDS, 1, one)
+        own = sum(window.full() for window in windows.found) / len(windows.found)
+        every = bursts.group_every(own)
+        found.lines.append(
+            f"== {name}, the pushes alone at their pace: {100 * own:.1f} % of the windows over 80 % of a core,"
+            f" so a group comes about every {every:.2f} s"
+        )
+        closed(name, PACED)
+        watch.where = f"{turn}, {BURSTS}, {name}"
+        server.reset()
+        with real_decisions(context), bursts.Bursts(every) as burst, bursts.Windows() as windows:
+            paced(burst, BURST_SECONDS, ROUNDS, one)
+        beside = bursts.summary(burst, windows.found, alone=False)
+        found.lines += [f"== the bursts and the pushes together: {name}", *beside.lines]
+        found.wrong += [f"{turn}, {name}: {text}" for text in beside.wrong]
+        closed(name, BURSTS, burst)
 
 
 def test_every_push_at_volume(
@@ -452,24 +506,45 @@ def test_every_push_at_volume(
         "push: ms total/statements/outside, pool wait, thread wait, collector, largest statement, statements",
         "statement: gap before, ms, largest ms of the shape in the case, largest ms in PostgreSQL itself, text",
     ]
-    details: list[str] = []
-    wrong: list[str] = []
+    checked = bursts.alone()
+    lines += ["== the load of the bursts alone, no push running", *checked.lines]
+    found = Found(wrong=[f"the load alone: {text}" for text in checked.wrong])
     before = sys.getswitchinterval()
     try:
-        for interval in INTERVALS or [before]:
+        for number, interval in enumerate(INTERVALS or [before], start=1):
             sys.setswitchinterval(interval)
-            title = f"==== switch interval {sys.getswitchinterval() * 1000:g} ms"
-            rows, slowest, unlike = measured(outbox, devices, watch, busy, server, migrated_db.name)
-            lines += [title, *rows]
-            details += [title, *slowest]
-            wrong += unlike
+            turn = f"turn {number}, {sys.getswitchinterval() * 1000:g} ms"
+            watch.where = f"{turn}, warm-up"
+            with migrated_db.admin() as admin:
+                admin.execute("CHECKPOINT")
+            for _ in range(3):  # no turn starts on cold pages or on the state of the other interval
+                for _name, case in CASES:
+                    case(outbox, devices, watch)
+            title = f"==== {turn}; the slowest of the warm-up {watch.take()[0].ms:.1f} ms"
+            found.lines.append(title)
+            found.details.append(title)
+            measured(outbox, devices, watch, busy, server, migrated_db.name, turn, found)
     finally:
         sys.setswitchinterval(before)
-    lines += [f"WRONG LOAD: {text}" for text in wrong]
-    lines += ["== plans on hub.event", *levels, *side_by_side]
-    report = "\n".join([*lines, *details]) + "\n"
+    over = [line for _ms, line in sorted(watch.over, reverse=True)]
+    causes = [f"WRONG LOAD: {text}" for text in found.wrong]
+    if over:
+        causes.append(f"{len(over)} statements of the hub took over 100 ms (tests/platform/statement_budget.py)")
+    if timing.TIMINGS.failures:
+        causes.append(f"the hub's timing failed {timing.TIMINGS.failures} times")
+    last = [
+        "== summary: turn | load | case | slowest ms | pushes over 100 ms",
+        *found.table,
+        f"== statements of the hub over 100 ms: {len(over)}",
+        *over,
+        "== why this run is red",
+        *(causes or ["it is not"]),
+    ]
+    report = "\n".join(
+        [*lines, *found.lines, "== plans on hub.event", *levels, *side_by_side, *found.details, *last]
+    )
     with open(OUT, "w", encoding="utf-8") as sink:
-        sink.write(report)
+        sink.write(report + "\n")
     print("\n" + report, flush=True)
     assert timing.TIMINGS.failures == 0
-    assert wrong == [], "the bursts are not the load production showed"
+    assert found.wrong == [], "the bursts are not the load production showed"

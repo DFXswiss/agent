@@ -147,10 +147,12 @@ The savings are the measured times of what each step removes in the two slowest 
 Each case runs under three loads:
 
 1. **Idle interpreter**, 20 rounds.
-2. **Bursts as measured in production at night**, at least 20 rounds and at least 32 seconds (below).
+2. **Bursts as measured in production at night**, at least 20 rounds and at least 90 seconds (below).
+   Before it the same pushes run for 20 seconds at the same pace on an idle interpreter; they are reported as well.
    The two runs before the repair did not have this load yet.
-3. **Permanently busy interpreter, the hard limit**, 20 rounds: one thread holds the interpreter 85 % of the time.
-   Production at night is below this load.
+3. **Permanently busy interpreter, the hard limit**, 20 rounds: one thread computes 8.5 of every 10 ms by the clock and pauses for the rest.
+   In the sum it is above production at night.
+   The time it waits for the lock counts as well: beside the pushes it really computed only 41 to 71 % of the time (run `tr-1784e9018b98` of #2708).
 
 | Case | Items of a push | Why |
 |---|---|---|
@@ -187,9 +189,33 @@ The script checks the load itself:
 - A process of its own reads the CPU time of every thread of the test process from `/proc` in windows of 50 ms, as production was read.
 - First the load runs alone for 32 s.
   The run ends red when not 12 to 18 % of the windows are over 80 % of a core, when a burst is not 30 to 44 ms long, or when the single thread does not return every 1.3 to 1.5 s.
-- Then the same figures are printed for the time beside the pushes, for all threads and for the threads of the load alone; there the pushes add their own work.
+- Then the same is checked for the bursts and the pushes together; here, too, the run ends red when not 12 to 18 % of the windows are over 80 % of a core.
 - Tried alone on a work VM with one core: 14.8 % of 608 windows, bursts of 30.0 to 44.0 ms, the single thread every 1.41 s, all threads 22 % of a core.
-- Production's threads together used 32 % of a core; the rest is the hub's own work, which the pushes stand for.
+- Production's threads together used 32 % of a core.
+
+**Corrected on 2026-12-25: the first form of this load was harder than production.**
+It let the pushes follow each other without a pause, about 1,200 to 1,400 of 8 items in 32 seconds, and added them to bursts that filled the 15 % alone.
+Production's 15 % already hold the hub's own work, its pushes included.
+In run `tr-1784e9018b98` of #2708, which used that form, 34 to 47 % of the windows were over 80 % of a core with 8 items and 76 to 81 % with 24.
+Since then:
+
+- A round of pushes comes about every 1.8 s.
+  It begins at a chance moment between 20 ms before and 110 ms after the begin of a group, so most pushes meet a burst, although few pushes run; the report counts them.
+  The share of pushes over 100 ms is therefore not the share in production.
+- The groups come as much more seldom as the pushes fill windows themselves, so that both together fill about 15 %.
+  The client's threads run in the same process and count as well.
+
+**Why a push is slower beside a burst than beside the permanently busy interpreter:**
+
+- A burst has three threads that want the lock, so after a round trip a push can wait for three turns in place of one.
+- The threads of a burst compute a fixed CPU time without a pause; the busy thread pauses 1.5 ms after every 8.5 ms.
+- In the sum the bursts compute less, but inside a burst they are the harder neighbour.
+
+What stays unlike production:
+
+- The hub and PostgreSQL share 2 cores here, 8 there.
+  Python code of one process uses one core at a time on both, but here PostgreSQL has only the other one left.
+- That three threads compute at once for 90 to 132 ms is assumed: production's figures give the share of the windows, not how many threads compute in one or how long such a stretch lasts.
 
 ## Volume
 
@@ -270,6 +296,7 @@ python -m pytest -c tests/platform/pytest.ini --confcutdir=tests/platform --impo
 `BENCH_ROUNDS` sets the rounds, `BENCH_BURST_SECONDS` the seconds beside the bursts, `BENCH_OUT` the file of the report and `BENCH_<TABLE>` the rows of a table.
 
 **Two switch intervals in one run:** `BENCH_SWITCH_MS=5,0.2` sets the interpreter's switch interval to 5 ms, runs every case under every load, and does the same at 0.2 ms, on the same rows.
+An interval may stand there twice, as in `5,0.2,0.2,5`; before each turn come a checkpoint and three rounds that are not measured, of which the slowest push is named.
 Without it the interval stays the one the process has.
 That is not the interval of `agent-hub serve`: the script starts the hub's app inside the test process, not by that command, so an interval set there has to be named here.
 The report names the interval it ran at.
@@ -277,3 +304,4 @@ The report names the interval it ran at.
 `python docs/platform/measurements/outbox-push/outbox_push_bursts.py` runs the load of the bursts alone and checks it, without the hub and without a database.
 
 The test ends red when a statement of the hub took longer than 100 ms (`statement_budget.py`); the report is written before that.
+Its last lines hold a summary, every such statement with its time, load and owner, and why the run is red.

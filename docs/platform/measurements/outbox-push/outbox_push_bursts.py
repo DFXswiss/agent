@@ -15,6 +15,11 @@ How the load is built (`Bursts`), all of it plain Python code that holds the int
 Single bursts of 30 to 44 ms alone could not give the 15 %: a window of 50 ms is over 80 % only while a burst covers
 40 ms of it, which such a burst does in one window of seven, so more than 20 of them a second would be needed.
 
+Beside the pushes the sum counts: production's figures hold the hub's own work, its pushes included, so load and pushes
+together must fill about 15 % of the windows, not the load alone. So the pushes do not follow each other without a pause
+(`moments`), and the groups come as much more seldom as the pushes fill windows themselves (`group_every`). To meet the
+load all the same, every round begins at a chance moment shortly before or during a group.
+
 The proof (`Windows`, `summary`): a process of its own reads the CPU time of every thread of this process from
 /proc/<pid>/task/*/schedstat every 50 ms, as production was read, so it neither needs the interpreter lock nor disturbs
 the load. `python outbox_push_bursts.py` runs the load alone for 32 s and prints the figures.
@@ -47,8 +52,20 @@ FULL, SINGLE = 0.80, 0.60
 """A window is busy above `FULL` of a core for all threads together; one thread fills it above `SINGLE`."""
 SHARE = (0.12, 0.18)
 """The share of busy windows the load alone must have; production had 0.15."""
+TARGET = 0.15
 SECONDS = 32.0
-"""How long production was read, and how long the load is checked."""
+"""How long production was read, and how long the load alone is checked."""
+PUSH_EVERY = 1.5
+"""The least time between the groups two rounds of pushes meet (s)."""
+BEFORE, AFTER = 0.020, 0.110
+"""A round begins at a chance moment from `BEFORE` before to `AFTER` after the begin of its group (s): a push may begin
+in quiet and be caught by the group, or begin inside it."""
+
+
+def group_every(own: float) -> float:
+    """How often the groups come when the pushes alone fill the share `own` of the windows, so that both together fill
+    `TARGET`; at least a fifth of the groups stays."""
+    return GROUP_EVERY * TARGET / max(TARGET - own, TARGET / 5)
 
 
 @dataclass(frozen=True)
@@ -73,7 +90,9 @@ def compute(seconds: float) -> float:
 class Bursts:
     """The threads of the load, running inside the `with` block."""
 
-    def __init__(self) -> None:
+    def __init__(self, every: float = GROUP_EVERY, *, computing: bool = True) -> None:
+        """`every`: how often a group comes (s). Without `computing` nothing computes, only `moments` are given."""
+        self.every, self.computing = every, computing
         self.done: list[Burst] = []
         self.threads: list[int] = []
         """The kernel's IDs of the threads, which /proc names."""
@@ -89,7 +108,7 @@ class Bursts:
     def _starts(self, kind: str) -> Iterator[tuple[float, list[float]]]:
         """When each burst of `kind` begins, and the length of each of its threads: the same for all of them."""
         chance = random.Random(f"outbox-push-{kind}")  # noqa: S311 - a fixed sequence, not a secret
-        every, spread, count = (RETURN_EVERY, 0.1, 1) if kind == "return" else (GROUP_EVERY, 0.5, GROUP)
+        every, spread, count = (RETURN_EVERY, 0.1, 1) if kind == "return" else (self.every, 0.5, GROUP)
         at = 0.0
         while True:
             at += every * chance.uniform(1 - spread, 1 + spread)
@@ -101,6 +120,8 @@ class Bursts:
         for at, lengths in self._starts(kind):
             if self._stop.wait(max(0.0, self._began + at - time.perf_counter())):
                 return
+            if not self.computing:
+                continue
             begun = time.perf_counter()
             used = compute(lengths[number])
             self.done.append(Burst(kind, begun, time.perf_counter(), used))
@@ -119,6 +140,17 @@ class Bursts:
         for thread in self._threads:
             thread.join(5)
 
+    def moments(self) -> Iterator[float]:
+        """When a round of pushes begins (`time.perf_counter`), without an end; one already past is left out."""
+        chance = random.Random("outbox-push-moments")  # noqa: S311 - a fixed sequence, not a secret
+        last = self._began
+        for at, _lengths in self._starts("group"):
+            begins = self._began + at
+            moment = begins + chance.uniform(-BEFORE, AFTER)
+            if begins - last >= PUSH_EVERY and moment > time.perf_counter():
+                last = begins
+                yield moment
+
     def met(self, begun: float, ended: float) -> bool:
         """Whether a burst ran at any time from `begun` to `ended` (`time.perf_counter`)."""
         return any(burst.begun < ended and burst.ended > begun for burst in list(self.done))
@@ -133,6 +165,9 @@ class Window:
 
     def share(self, only: list[int] | None = None) -> float:
         return sum(used for thread, used in self.threads.items() if only is None or thread in only) / self.seconds
+
+    def full(self) -> bool:
+        return self.share() > FULL
 
     def largest(self) -> float:
         return max(self.threads.values(), default=0.0)
@@ -201,9 +236,9 @@ class Summary:
 
 
 def summary(load: Bursts, windows: list[Window], *, alone: bool) -> Summary:
-    """`alone`: no push ran, so all threads of the process count, as in production, and the figures must match."""
+    """All threads of the process count, as in production; beside the pushes they are part of the sum."""
     seconds = sum(window.seconds for window in windows)
-    busy = sum(window.share() > FULL for window in windows) / len(windows)
+    busy = sum(window.full() for window in windows) / len(windows)
     own = sum(window.share(load.threads) > FULL for window in windows) / len(windows)
     filled = [window.largest() * 1000 for window in windows if window.largest() > SINGLE * window.seconds]
     lengths = [burst.cpu * 1000 for burst in load.done]
@@ -214,7 +249,7 @@ def summary(load: Bursts, windows: list[Window], *, alone: bool) -> Summary:
     core = sum(window.share() * window.seconds for window in windows) / seconds
     lines = [
         f"{len(windows)} windows of {1000 * seconds / len(windows):.1f} ms in {seconds:.1f} s; all threads"
-        f" {100 * core:.0f} % of a core",
+        f" {100 * core:.0f} % of a core (production 32 %)",
         f"windows over 80 % of a core: all threads {100 * busy:.1f} %, the load's threads {100 * own:.1f} %"
         " (production 15 %)",
         f"bursts: {len(lengths)} of one thread, {min(lengths, default=0):.1f} to {max(lengths, default=0):.1f} ms of"
@@ -226,7 +261,7 @@ def summary(load: Bursts, windows: list[Window], *, alone: bool) -> Summary:
     wrong = []
     if not lengths or min(lengths) < SHORTEST * 1000 or max(lengths) > LONGEST * 1000 + 1:
         wrong.append("a burst is not 30 to 44 ms long")
-    if alone and not SHARE[0] <= busy <= SHARE[1]:
+    if not SHARE[0] <= busy <= SHARE[1]:
         wrong.append(f"{100 * busy:.1f} % of the windows are busy, not about 15 %")
     if alone and not 1.3 <= every <= 1.5:
         wrong.append(f"the thread returns every {every:.2f} s, not about every 1.4 s")
