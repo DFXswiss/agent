@@ -55,7 +55,7 @@ from uuid import UUID
 import psycopg
 from psycopg.types.json import Jsonb
 
-from agent_hub.credentials.eligibility import eligible_owners
+from agent_hub.credentials.eligibility import eligible_users, org_key_owners
 from agent_hub.credentials.records import (
     IDENTITY_COLUMNS,
     SUBSCRIPTION,
@@ -422,17 +422,18 @@ def set_use(
 
 
 def shared_for(
-    connection: Connection, device: UUID, orgs: list[str], platform: PlatformState | None
+    connection: Connection, device: UUID, orgs: list[str], platform: PlatformState | None, *, jit_off: bool = False
 ) -> list[dict[str, Any]]:
     """The further subscriptions the device may be asked to use (ADR-788): the rule of `shared.released_in` over the
     organizations the device serves - the operator's pool only with `platform`, the verified platform state, which the
     caller gives for a platform device only - each with `orgs`, the organizations among them whose sessions may use it,
     and only those whose owner's credential key the device holds (a user's `CK`, or an organization's key for a
-    subscription the organization owns, ADR-1892; `eligibility.eligible_owners`, one statement for every owner);
+    subscription the organization owns, ADR-1892; the rule of `eligibility.eligible_owners` for every owner at once);
     ordered by record ID. The runner uses one for a session only when `orgs` names the session's organization and the
-    sealed `use` allows it as well."""
-    releases = released_in(connection, orgs, platform)
-    holding = eligible_owners(connection, device, [release.owner for release in releases])
+    sealed `use` allows it as well. `jit_off` as in `shared.released_in`."""
+    releases = released_in(connection, orgs, platform, jit_off=jit_off)
+    owners = {release.owner for release in releases}
+    holding = org_key_owners(connection, device, owners) | eligible_users(connection, device) if owners else set()
     found = [
         {"subscription_id": str(release.id), "owner_id": str(release.owner), "orgs": release.orgs()}
         for release in releases
