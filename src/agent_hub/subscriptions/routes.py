@@ -35,10 +35,10 @@ organization reads, renames, logs out and removes each of them, its primary one 
 person's own one stays behind `/v1/me/credentials`. The switch `org_program_subscriptions` guards one act alone, the
 creation of a further one, on the browser's and the device's `PUT`, at a `program.login`
 (`agent_hub.requests.store.create_request`) and at the move of a person's own login to an organization that holds a
-primary one (`orgowned.start_transfer`, `orgowned.put_item`); while `multi_agent` is off these records are unknown here, except to the
-deletion, which stays possible at any time. A device writes a further one while answering an active `program.login`
-whose `slot` names it - the primary one through `PUT /v1/device/credentials/{owner}/{kind}` - or without a request by
-the rules below.
+primary one (`orgowned.start_transfer`, `orgowned.put_item`); while `multi_agent` is off these records are
+unknown here, except to the deletion, which stays possible at any time. A device writes a further one while answering an
+active `program.login` whose `slot` names it - the primary one through `PUT /v1/device/credentials/{owner}/{kind}` - or
+without a request by the rules below.
 
 A device writes a user's further subscription while answering an active `claude.login` of that user
 (`request_id`, `agent_hub.requests.store.authorizes_write`), or - without `request_id` - **re-seals** or **renews**

@@ -313,9 +313,9 @@ def _owner(studio: Studio, record_id: str) -> list[tuple[Any, ...]]:
 
 def test_the_person_moves_the_own_login_to_the_organization_without_a_new_login_and_back(desk: Any) -> None:
     """`agent-platform subscriptions transfer --program`: the person's one primary record of the kind becomes the
-    primary record of an organization that holds none - the same ID, the next version sealed under the organization's key, its
-    reading along -, so there is one record and never two live copies of the login; afterwards the person holds none,
-    the organization's list carries it, and the way back makes it the person's own record again."""
+    primary record of an organization that holds none - the same ID, the next version sealed under the organization's
+    key, its reading along -, so there is one record and never two live copies of the login; afterwards the person holds
+    none, the organization's list carries it, and the way back makes it the person's own record again."""
     studio = Studio(desk)
     admin = studio.scene.admin
     _first_key(studio)
