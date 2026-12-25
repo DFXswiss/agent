@@ -29,7 +29,7 @@ hub/attention,2026-12-25T01:51:29Z,145.014,1,pass
 
 hub/audit,2026-12-25T00:52:58Z,113.135,2,pass
 
-hub/auth,2026-12-25T06:06:39Z,138.923,2,pass
+hub/auth,2026-12-25T10:09:00Z,104.020,2,pass
 
 hub/autofix,2026-12-25T00:18:56Z,111.126,4,pass
 
@@ -97,7 +97,7 @@ hub/credentials: own login occupancy,2026-12-24T20:52:10Z,181.125,4,pass
 
 hub/credentials: program login,2026-12-25T02:30:06Z,248.329,4,pass
 
-hub/crypto and db,2026-12-25T09:12:00Z,106.784,2,pass
+hub/crypto and db,2026-12-25T10:10:22Z,88.610,2,pass
 
 hub/dates and events,2026-12-25T05:54:05Z,205.955,4,pass
 
@@ -451,7 +451,7 @@ web e2e volume/automation and boards,0,0,,
 
 web e2e volume/basics,2026-12-19T07:27:06Z,188.276,4,pass
 
-web e2e volume/costs and subscriptions,2026-12-19T07:26:49Z,799.838,4,pass
+web e2e volume/costs and subscriptions,2026-12-25T10:40:06Z,744.825,2,pass
 
 web e2e volume/devices and monitoring,2026-12-19T07:36:14Z,368.587,4,pass
 
