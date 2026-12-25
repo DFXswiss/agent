@@ -133,7 +133,7 @@
         "count": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 200
+          "maximum": 401
         },
         "subscriptions": {
           "type": "array",
@@ -141,7 +141,7 @@
             "$ref": "../common.json#/$defs/uuid"
           },
           "minItems": 0,
-          "maxItems": 200
+          "maxItems": 401
         }
       },
       "required": [
