@@ -521,7 +521,7 @@ POST /v1/device/sessions/{session}/browser/live,3.6,2026-12-24T20:57:14.800Z
 
 GET /v1/device/sessions/{session}/orchestrator,5.0,2026-12-24T20:17:28.092Z
 
-GET /v1/device/state,6.2,2026-12-25T07:38:12.147Z
+GET /v1/device/state,11.2,2026-12-25T12:11:10.011Z
 
 GET /v1/device/subscriptions,3.4,2026-12-24T20:31:30.995Z
 
