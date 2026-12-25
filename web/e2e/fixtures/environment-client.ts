@@ -7,6 +7,7 @@ import https from 'node:https';
 import net from 'node:net';
 import zlib from 'node:zlib';
 import { devices } from '@playwright/test';
+import { noteRequest } from './environment-pace.ts';
 import { refusal, type Answer, type EnvironmentRun } from './test-environments.ts';
 
 /** What a request names that the browser did not send itself: the run's own browser (playwright.environments.config.ts). */
@@ -55,6 +56,7 @@ export function passOn(
   );
   headers['user-agent'] ??= USER_AGENT;
   headers['accept-encoding'] = Object.keys(DECODERS).join(', ');
+  noteRequest(run, url);
   return new Promise((resolve, reject) => {
     const start = Date.now();
     const began = performance.now();
