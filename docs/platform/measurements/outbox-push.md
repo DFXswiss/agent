@@ -121,7 +121,7 @@ Each cell is the slowest push in ms and how many of all took over 100 ms:
 | Permanently busy | 24 items | 178.2 (20 of 20) | 83.1 (0 of 20) | 76.5 (0 of 20) | 165.8 (20 of 20) |
 | Permanently busy | Copy of 24 items | 73.2 (0 of 20) | 24.0 (0 of 20) | 14.8 (0 of 20) | 65.9 (0 of 20) |
 
-**These figures are no proof; the whole run is repeated with nothing else running.**
+**These figures are no proof; the whole run was [repeated](#the-repeat-before-and-after-in-one-run).**
 Other test runs of the same task ran at the same time, from about 05:33 to 05:39 and from about 05:55 to 06:05 UTC.
 Only the endpoint's line carries a time (06:00:06 UTC).
 The rest is calculated from the length of the steps, for the turns to about half a minute:
@@ -138,7 +138,7 @@ The rest is calculated from the length of the steps, for the turns to about half
 | hub/billing and costs, hub/dates and events | 06:00 to 06:05:45 | Yes |
 | The other five heavy test runs | 06:05:45 to 06:19 | No |
 
-What the run showed, to be confirmed or refuted by the repeat:
+What the run showed:
 
 - Beside the bursts pushes went over at both intervals; beside the permanently busy interpreter they did at 5 ms and none did at 0.2 ms.
 - The endpoint measured alone took 106.8 ms, 78.0 ms of it in 41 statements; the run before had 92.4 ms.
@@ -165,6 +165,79 @@ The same holds for the result lines of the seven heavy test runs, so their rows 
 Five of the seven heavy test runs were red in the same way, with 1 to 4 errors; hub/dates and events and hub/devices were green.
 The cause of these errors did not leave the run.
 In two runs before, `tr-5489cae7542f` and `tr-f2fe6cace745`, such an error was a statement that sets up a pool connection, with 105.2 and 101.2 ms; that it is the same here is assumed.
+
+### The repeat, before and after in one run
+
+Run `tr-b93de4b2165f` on aaf23c28, 2026-12-25 from 09:24 to 10:46 UTC, on 2 cores with all 11,765,396 events.
+The branch was measured first, then `develop` (81a742b6), with the same script and the same bursts.
+No other test run of this task ran beside it; other tasks ran some, and whether they shared its machine is not known.
+What left the run: [outbox-push/repeat-2026-12-25.txt](outbox-push/repeat-2026-12-25.txt).
+Each cell is the slowest push in ms and how many of all took over 100 ms.
+
+**After, the branch:**
+
+| Load | Push | Turn 1, 5 ms | Turn 2, 0.2 ms | Turn 3, 0.2 ms | Turn 4, 5 ms |
+|---|---|---|---|---|---|
+| Idle | 8 items | 33.1 (0 of 40) | 25.5 (0 of 40) | 28.1 (0 of 40) | 25.8 (0 of 40) |
+| Idle | 24 items | 68.4 (0 of 20) | 40.8 (0 of 20) | 44.4 (0 of 20) | 68.0 (0 of 20) |
+| Bursts at a push | 8 items | 170.1 (65 of 92) | 147.0 (14 of 86) | 134.6 (11 of 92) | 168.2 (74 of 92) |
+| Bursts at a push | 24 items | 224.6 (40 of 40) | 139.5 (12 of 41) | 162.8 (11 of 41) | 207.6 (42 of 42) |
+| Permanently busy | 8 items | 102.1 (1 of 40) | 52.4 (0 of 40) | 42.8 (0 of 40) | 110.9 (1 of 40) |
+| Permanently busy | 24 items | 141.7 (20 of 20) | 79.7 (0 of 20) | 79.4 (0 of 20) | 152.3 (20 of 20) |
+
+**Before, `develop`:**
+
+| Load | Push | Turn 1, 5 ms | Turn 2, 0.2 ms | Turn 3, 0.2 ms | Turn 4, 5 ms |
+|---|---|---|---|---|---|
+| Idle | 8 items | 32.4 (0 of 40) | 32.6 (0 of 40) | 27.3 (0 of 40) | 36.1 (0 of 40) |
+| Idle | 24 items | 75.1 (0 of 20) | 59.8 (0 of 20) | 57.0 (0 of 20) | 80.8 (0 of 20) |
+| Bursts at a push | 8 items | 184.7 (85 of 90) | 175.4 (49 of 84) | 186.1 (48 of 88) | 196.5 (84 of 94) |
+| Bursts at a push | 24 items | 227.0 (42 of 42) | 212.1 (40 of 40) | 198.6 (43 of 43) | 246.8 (41 of 41) |
+| Permanently busy | 8 items | 128.9 (21 of 40) | 59.5 (0 of 40) | 69.9 (0 of 40) | 184.5 (33 of 40) |
+| Permanently busy | 24 items | 166.2 (20 of 20) | 102.1 (2 of 20) | 101.2 (1 of 20) | 180.3 (20 of 20) |
+
+All 16 burst turns were valid, with 13.0 to 14.9 % of the windows busy.
+Of 8 items 73 to 87 pushes of a turn met a burst, of 24 items every push did.
+
+- **Not every push stays within 100 ms.**
+  Beside the bursts pushes go over at both intervals; beside the permanently busy interpreter they do at 5 ms, and at 0.2 ms none does after the repair.
+- **The repair alone helps, but is not enough.**
+  Beside the bursts at 5 ms 139 of 184 pushes of 8 items still go over, before 169 of 184, and with 24 items all do.
+- **The interval of 0.2 ms alone is not enough either:** on `develop` 97 of 172 pushes of 8 items go over beside the bursts, and all with 24.
+- **Both together are the best of the four, and still not enough:** 25 of 178 pushes of 8 items and 23 of 82 of 24 items go over beside the bursts.
+- **0.2 ms against 5 ms, on the branch:** better in every turn beside the bursts and beside the permanently busy interpreter.
+  Idle it is better with 24 items; with 8 items the turns overlap (25.5 and 28.1 against 33.1 and 25.8 ms).
+- **What holds the interpreter here is the load itself:** three threads of 30 to 44 ms each, by construction.
+  Which function does it in production is not measured.
+
+**The scope head:** its insert had 31 waits of 5 ms and more, before the repair 179; the longest took 129.6 ms, before 159.8 ms.
+One insert took 127.2 ms without such a wait, on `develop` one took 145.3 ms, so that is not an effect of the repair; its cause is not shown.
+
+**Statements over 100 ms:** 65 on the branch, 77 on `develop`.
+This makes both measurements red.
+
+**Tests of this run:** the checks and all 15 named test files were green, `test_push_start.py` and `test_ci_check.py` too.
+Of the seven heavy test runs hub/dates and events and hub/usage were green, five were red with 8 errors.
+No assertion of a test failed: each error is the check after a test that a statement of the hub took over 100 ms.
+
+| Test | Statement (ms) | Garbage collector inside it (ms) |
+|---|---|---|
+| `billing/test_credit.py`, exhausted organizations | 108.5 | 107.6 |
+| `costs/test_costs_read.py`, who reads the costs | 107.1, a `COMMIT` | 0 |
+| `costs/test_value_read.py`, more than a thousand tasks | 166.4, an insert of the test's tasks | 0 |
+| `device/test_enroll.py`, platform enrollment | 100.4 and 100.6 | 99.8 in the first |
+| `device/test_state.py`, limits section | 117.8 | 116.6 |
+| `model_credentials/test_store.py`, write out of form | 102.4 | 100.8 |
+| `outbox/test_runtime_batch.py`, rows one by one, M5 | 138.0 | 86.3 |
+| `subscriptions/test_org_program_manage.py`, older runner | 103.5, the pool's reset | 0 |
+
+- Five of the eight are one pause of the garbage collector in the test process, in four of them nearly the whole statement.
+- **Whether `develop` has these errors too is not proven.**
+  The red tests were to run alone three times on both, but each of the six repetitions reached its limit of 150 seconds.
+  Only hub/billing and costs had time to run whole on `develop`, and it was green there.
+
+**Lost, because the output of a run is cut:** the endpoint's own figure, the time of every single push, the texts of the statements over 100 ms and the statements of the lock's holders.
+The endpoint's step was green, which does not say that it stayed within 100 ms.
 
 ## Where the time goes
 
@@ -239,7 +312,7 @@ The savings are the measured times of what each step removes in the two slowest 
   Two pushes into one scope therefore wait for each other; only a shorter time from that statement to the commit shortens the wait.
   Step 2 does that by six waits at most, and [taking it later](#the-scope-head-is-taken-later) by more.
   Pushes that take another shared lock keep the earlier order and the longer wait.
-- **Whether these changes and the switch interval of 0.2 ms together are enough beside the bursts** is open until the repeat.
+- **These changes and the switch interval of 0.2 ms together are not enough beside the bursts** ([the repeat](#the-repeat-before-and-after-in-one-run)).
 
 ### The scope head is taken later
 
@@ -499,9 +572,37 @@ That thread computes a third of the time in pieces of 5 to 40 ms, from a fixed s
   The median does not move: it stays about a tenth of production's.
 - A median of 0.3 ms needs a delay in more than half of the requests, and most requests here meet no piece.
 - One core hides most of the waits: PostgreSQL usually answers before the computing thread gets the core back, so few of the statements beside a piece waited at all.
-  On two cores the thread computes on while PostgreSQL answers, so more statements will wait; the repeat runs it there.
+  On two cores the thread computes on while PostgreSQL answers, so it was measured there too.
 - A statement took longer in the idle process than beside the computing thread.
   That the idle core has to wake up first is assumed; it would add to every statement of a quiet hub without any lock.
+
+**Measured on 2 cores in run `tr-b93de4b2165f`:**
+
+| Interval, load, reads of a request | `db_ms` per statement: median / 90th / 99th / slowest (ms) |
+|---|---|
+| 5 ms, idle, 100 | 0.066 / 0.154 / 0.287 / 0.287 and 0.069 / 0.175 / 0.261 / 0.261 |
+| 0.2 ms, idle, 100 | 0.059 / 0.162 / 0.197 / 0.197 and 0.091 / 0.191 / 0.257 / 0.257 |
+| 5 ms, computing, 100 | 0.039 / 0.208 / 0.407 / 0.417 and 0.063 / 0.258 / 0.435 / 0.442 |
+| 0.2 ms, computing, 100 | 0.068 / 0.286 / 0.365 / 0.410 and 0.069 / 0.284 / 0.414 / 0.426 |
+| 5 ms, computing, 10 | 0.043 / 0.359 / 2.631 / 2.990 and 0.065 / 0.470 / 2.247 / 2.450 |
+| 0.2 ms, computing, 10 | 0.068 / 0.720 / 0.894 / 0.944 and 0.067 / 0.692 / 0.938 / 1.105 |
+
+| Interval, load, reads of a request | A single statement: median / 90th / 99th / slowest (ms) |
+|---|---|
+| 5 ms, idle, 100 | 0.063 / 0.146 / 0.424 / 1.186 and 0.071 / 0.138 / 0.347 / 2.290 |
+| 0.2 ms, idle, 100 | 0.059 / 0.127 / 0.404 / 1.041 and 0.089 / 0.205 / 0.403 / 1.716 |
+| 5 ms, computing, 100 | 0.032 / 0.065 / 0.100 / 22.195 and 0.062 / 0.071 / 0.114 / 26.286 |
+| 0.2 ms, computing, 100 | 0.064 / 0.111 / 1.187 / 3.358 and 0.063 / 0.099 / 1.214 / 3.037 |
+| 5 ms, computing, 10 | 0.038 / 0.074 / 6.083 / 18.921 and 0.064 / 0.080 / 6.466 / 20.378 |
+| 0.2 ms, computing, 10 | 0.068 / 0.747 / 1.554 / 2.418 and 0.067 / 0.710 / 1.480 / 2.890 |
+
+- **The cause of production's figures is not proven by it.**
+  At 5 ms only the slow end of the short requests fits production (99th percentile 2.2 to 2.6 ms).
+  The median stays at 0.04 to 0.07 ms against 0.29 ms and more, and the 90th percentile at 0.47 ms or less against 0.86 ms and more.
+- So the wait for one computing thread can explain production's slow requests, not what every statement costs there.
+- At 0.2 ms the slowest waits are far shorter, but the 90th percentile of the short requests is higher (0.69 and 0.72 against 0.36 and 0.47 ms): more statements wait, each for less.
+- No request took over 100 ms; the slowest took 46.3 ms, at both intervals.
+- The idle requests of 10 reads were measured, but their lines did not leave the run.
 
 ## Volume
 
