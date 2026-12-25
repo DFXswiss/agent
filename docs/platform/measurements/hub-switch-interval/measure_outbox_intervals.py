@@ -3,8 +3,9 @@
 (`agent_hub.cli.SWITCH_INTERVAL_S`), in one process on one seeded database.
 
 It uses the measurement of `docs/platform/measurements/outbox-push/` without a change: its seed, its two cases (8 and
-24 items, with the copy of the larger push) and its three loads - an idle interpreter, bursts as measured in production
-at night, and the permanently busy interpreter as the hard limit. The bursts are the load that speaks for production.
+24 items, with the copy of the larger push) and its three loads - an idle interpreter, bursts, and one permanently busy
+thread. With the scripts of 6eb2d075, as run tr-1784e9018b98 used them, the bursts are harder than production at night:
+three threads at once and pushes without a pause; the case is corrected since 2ccaead0 (`F-PR2708.md`).
 To run, copy that directory's four scripts under their own names and this one as `test_measure_outbox_intervals.py`
 into `tests/platform/hub/outbox/`, and run this one alone with `-m timing -n 0 -s`, PostgreSQL started as
 `outbox-push.md` says.
