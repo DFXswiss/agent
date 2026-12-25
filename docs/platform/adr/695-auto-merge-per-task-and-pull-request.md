@@ -681,12 +681,12 @@ The hub neither sets an open pull request Ready nor merges it while one of two m
 
 - `waits_for`: it carries a label `waits-for:<login>`; a label without a login holds nothing.
 - `earlier_open`: the line `Merge order` of the section `Depends on` of its text names an earlier pull request that is still open, as `#N first` or `after #N`.
-  Several numbers may stand in one line (`after #1, #2 and #3`), and the repository or the address of the pull request may stand in front of the number.
+  Several numbers may stand in one line (`after #1, #2 and #3`), and the repository or the address of the pull request may stand in front of the number, as may the words `PR` and `pull request`.
   At most 20 numbers count; the own number, a pull request of another repository and an answer that starts with `none` hold nothing.
 
 Both are conditions of section 3 for a pull request into a base the hub merges into, right after `closed` and before `draft`, so the card of a held draft names what it waits for.
 They hold every way the hub takes: its own merge, a person's merge order, a merge request of a person or a session to the hub, and every Ready the hub writes, also one a session asks for (`ready_rule=waits_for`, `ready_rule=earlier_open`).
-A pull request on the release path keeps its own rules.
+A merge on the release path and a direct merge into `main` keep their own rules and read no hold; a Ready a session asks for is refused there as well.
 No comment is read for them.
 
 **When the hold ends.**
@@ -701,6 +701,7 @@ The labels are those the hub's reader keeps, and the numbers are a kept fact of 
 Facts built before this change name no number; they are built again within ten minutes (`hubfacts.MAX_AGE_S`).
 While a hold stands, auto-merge starts no missing light checks of the head either; the start from a Review 1 record is unchanged.
 Outside the core repositories the same two marks count on the hub's own read of the pull request; there an earlier pull request holds only while the hub keeps a row of it, and a quiet pull request is read every half hour, so its hold may end that much later.
+There the hub asks for the merge of a head once: a hold that appears between that request and the write ends the request, and a person merges that head after the hold.
 
 ## Consequences
 

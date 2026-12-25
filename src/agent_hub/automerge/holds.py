@@ -4,7 +4,8 @@
   `agent_hub.openpulls.store`); a label without a login holds nothing.
 - `earlier_open`: the line `Merge order` of the section `Depends on` of its text names an earlier pull request that is
   open (`after_pulls`). The forms are `#N first` and `after #N`, each also with several numbers (`after #1, #2 and #3`)
-  and with the repository or the address of the pull request in front of the number (`after agent#N`). The own number
+  and with the repository or the address of the pull request in front of the number (`after agent#N`) or the word
+  itself (`after PR #N`); `not after`, `not necessarily after` and `before or after` name no order. The own number
   and a pull request of another repository hold nothing, an answer that starts with `none` names no order, and a comment
   is never read.
 
@@ -41,10 +42,10 @@ NUMBERS_MAX = 20
 ANSWER_MAX = 2000
 """The most characters of the line that are read."""
 _URL = re.compile(r"https?://github\.com/([\w.-]+/[\w.-]+)/pull/(\d{1,9})(?:[/?#][^\s,;)]*)?", re.IGNORECASE)
-_LINK = re.compile(r"\[([^\]\[]*)\]\([^()\s]*\)")
-_REF = r"(?:[\w.-]+/)?(?:[\w.-]+)?#\d{1,9}\b"
+_LINK = re.compile(r"\[([^\]\[]*)\]\(([^()\s]*)\)")
+_REF = r"(?:(?:PR|pull request)s?\s+)?(?:[\w.-]+/)?(?:[\w.-]+)?#\d{1,9}\b"
 _LIST = rf"{_REF}(?:\s*(?:,\s*and\b|,|\band\b|&|\+)\s*{_REF})*"
-_AFTER = re.compile(rf"(?<!\bnot )\bafter\s+({_LIST})", re.IGNORECASE)
+_AFTER = re.compile(rf"(?<!\bnot )(?<!\bnot necessarily )(?<!\bbefore or )\bafter\s+({_LIST})", re.IGNORECASE)
 _FIRST = re.compile(rf"(?<![\w./#-])({_LIST})\s+first\b", re.IGNORECASE)
 _NAMED = re.compile(r"((?:[\w.-]+/)?[\w.-]+)?#(\d{1,9})")
 _NONE = re.compile(r"^\W*none\b", re.IGNORECASE)
@@ -56,13 +57,20 @@ def _here(named: str, repo: str) -> bool:
     return not named or named.lower() in (full, full.rpartition("/")[2])
 
 
+def _linked(link: re.Match[str]) -> str:
+    """A link as the pull request its address names when its words are a number, else its words: `[#12](…/api/pull/12)`
+    is the pull request of the other repository."""
+    words, address = link.groups()
+    return address if _NAMED.fullmatch(words) and _URL.fullmatch(address) else words
+
+
 def after_pulls(body: object, repo: str, number: int) -> list[int]:
     """The numbers of the earlier pull requests of `repo` the text of the pull request `number` names (module
     docstring), sorted, at most `NUMBERS_MAX`; none without the line."""
     answer = text.answer_of(body, text.DEPENDS_ON, MERGE_ORDER) if isinstance(body, str) else None
     if answer is None or _NONE.match(answer):
         return []
-    line = _URL.sub(r"\1#\2", _LINK.sub(r"\1", answer[:ANSWER_MAX]))
+    line = _URL.sub(r"\1#\2", _LINK.sub(_linked, answer[:ANSWER_MAX].replace("`", "")))
     found = [match.group(1) for pattern in (_AFTER, _FIRST) for match in pattern.finditer(line)]
     numbers = {int(ref) for names in found for named, ref in _NAMED.findall(names) if _here(named, repo)}
     return sorted(numbers - {number, 0})[:NUMBERS_MAX]
