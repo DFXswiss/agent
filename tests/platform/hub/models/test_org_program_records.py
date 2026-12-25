@@ -120,14 +120,15 @@ def _reading(keys: Keys, record: str, used: float) -> None:
     )  # fmt: skip
 
 
-def _needs_login(keys: Keys, record: str) -> None:
-    """The measuring device reported that the token of the record's current version was refused (`quota.need`)."""
+def _needs_login(keys: Keys, record: str, cause: str = "token_refused") -> None:
+    """The measuring device reported that the record's current version needs a login: its token was refused, or its
+    renewal was (`renewal_failed`, the elected device's report of a record of this kind)."""
     now = _desk(keys).hub.clock()
     keys.execute(
         "INSERT INTO hub.subscription_need (credential_id, owner_id, cause, blocker, since, fetched_at, device_id)"
-        " SELECT id, owner_id, 'token_refused', 'manual', %s, GREATEST(updated_at, %s), %s FROM hub.credential"
+        " SELECT id, owner_id, %s, 'manual', %s, GREATEST(updated_at, %s), %s FROM hub.credential"
         " WHERE id = %s",
-        now, now, keys.device.id, record,
+        cause, now, now, keys.device.id, record,
     )  # fmt: skip
 
 
@@ -228,7 +229,7 @@ def test_review_2_falls_back_with_quota_only_when_every_record_is_used_up(
     assert _reasons(keys) == [review2_fallback.QUOTA]
 
 
-@pytest.mark.parametrize("why", ["removed", "blocked", "need"])
+@pytest.mark.parametrize("why", ["removed", "blocked", "token_refused", "renewal_failed"])
 def test_a_record_that_needs_a_login_is_passed_over_for_the_other(
     keys: Keys, monkeypatch: pytest.MonkeyPatch, why: str
 ) -> None:
@@ -238,7 +239,7 @@ def test_a_record_that_needs_a_login_is_passed_over_for_the_other(
     elif why == "blocked":
         _mark(keys, primary, limits.BLOCKED, None)
     else:
-        _needs_login(keys, primary)
+        _needs_login(keys, primary, why)
     child = _child(keys, ops, session)
     assert _model(keys, child) == (CODEX, ASTRA)
     assert _order(keys, child)[:3] == ("subscription", "shared", further)

@@ -303,6 +303,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row: how far the one-time backfill of the step tables and the newest figures reached"
             " (20261224093006_subscription_step_fill, 20261224221700_subscription_newest)",
         ),
+        "subscription_usage_hour_fill": (
+            "latest",
+            "one row: from which hour on the token use per hour is complete (20261225031248_subscription_usage_hour)",
+        ),
         "audit_verify": ("latest", "one row: how far the job verified the audit chain"),
         "topic_move_scan": ("latest", "one row: the topic the round of the job workflows.moves looked at last"),
         "event_audit_cover": ("latest", "one row per scope: how far the audit job summarised"),
@@ -896,6 +900,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " changed or deleted (ADR-538 section 4c, 20261216134418_central_builds)",
         ),
         "subscription_usage": ("record", "tokens per person and five-minute slot (ADR-103)"),
+        "subscription_usage_hour": (
+            "record",
+            "the sums of subscription_usage per UTC hour, person and session, at most a row per row of it"
+            " (20261225031248_subscription_usage_hour)",
+        ),
         "token_usage": ("record", "tokens per session, person, access kind and five-minute slot (ADR-896 section 8)"),
         # --- records kept by decision ---
         "audit": (

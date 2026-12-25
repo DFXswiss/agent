@@ -85,6 +85,7 @@
    "SCAN_PAGE_LIMIT": "page"
   },
   "src/agent_hub/subscriptions/orgowned.py": {
+   "MAX_FULL": "answer",
    "MAX_ITEMS": "answer",
    "MAX_JOBS": "page",
    "MAX_PART": "answer",

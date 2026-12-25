@@ -813,6 +813,15 @@ EXCLUDED: Mapping[str, str] = {
         " 20261224090137_subscription_address_head), derived: the insert trigger of subscription_address fills it"
         " again from the restored rows"
     ),
+    "subscription_usage_hour": (
+        "the sums of subscription_usage per UTC hour (migration 20261225031248_subscription_usage_hour), derived: the"
+        " trigger of subscription_usage fills them again from the restored rows"
+    ),
+    "subscription_usage_hour_fill": (
+        "the hub-wide mark of the back-fill of subscription_usage_hour (migration"
+        " 20261225031248_subscription_usage_hour): no org's data; the job's first pass writes its row (no row: the"
+        " back-fill has not started), so a restore starts without one and the restored hub fills again"
+    ),
     "github_delivery_count": (
         "hub-wide counters of received and refused GitHub deliveries per day, and of stored ones whose hand-off"
         " failed by event (handoff_failed): no org's data"

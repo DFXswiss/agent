@@ -29,7 +29,7 @@ from tests.platform.hub.quiet import quiet
 
 CURRENT = """
 UPDATE hub.core_pull SET read_at = %(now)s WHERE org_id = %(org)s;
-UPDATE hub.pr_link SET outcome_seen_at = LEAST(outcome_seen_at, %(now)s) WHERE wg_id = %(wg)s
+UPDATE hub.pr_link SET outcome_seen_at = LEAST(outcome_seen_at, %(now)s) WHERE wg_id = %(wg)s AND outcome IS NOT NULL
 """
 """The reader read every row at the pass's time, after the hub saw the booked outcomes: every row is current
 (`hub_outcomes.current`), so the pass names as many bookings as before."""
