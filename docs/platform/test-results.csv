@@ -49,7 +49,7 @@ hub/backup: restore,2026-12-24T13:34:27Z,1226.361,4,fail
 
 hub/backup: split and memory,2026-12-25T06:03:04Z,276.078,4,fail
 
-hub/basics,2026-12-24T22:23:53Z,207.031,2,pass
+hub/basics,2026-12-25T10:14:07Z,173.674,4,pass
 
 hub/billing and costs,2026-12-24T19:56:57Z,111.983,4,pass
 
