@@ -897,8 +897,8 @@ async def org_token(env: Env, record_id: str) -> str:
 
 def test_a_device_that_does_not_renew_reads_a_missed_change_with_its_next_regular_list(store_dsn: str) -> None:
     """The hub's notice of a change was cleared before this device read it. A device that holds the organization's key
-    and renews nothing reads the list and the primary record every `POLL_S`: both changes and a deletion reach it. When
-    nothing changed these two reads are all; it never asks the provider and writes nothing."""
+    and renews nothing reads the list every `POLL_S` and what it names in another version: both changes and a deletion
+    reach it. When nothing changed the list is all; it never asks the provider and writes nothing."""
 
     async def body(env: Env, endpoint: Endpoint, hub: SubscriptionHub) -> None:
         primary = hub.add(org_login("a"), owner=ORG_A, kind=KIND, primary=True)
@@ -913,7 +913,7 @@ def test_a_device_that_does_not_renew_reads_a_missed_change_with_its_next_regula
 
         assert await asked(NOW) == [LIST, *sorted([by_id(second), by_id(third)]), PRIMARY]
         assert await asked(NOW + POLL_S - 1) == []
-        assert await asked(NOW + POLL_S) == [LIST, PRIMARY]
+        assert await asked(NOW + POLL_S) == [LIST]
         hub.add(org_login("a2"), owner=ORG_A, kind=KIND, primary=True, version=2, record_id=primary)
         hub.add(org_login("b2"), owner=ORG_A, kind=KIND, version=2, record_id=second)
         del hub.served[third]
@@ -925,7 +925,37 @@ def test_a_device_that_does_not_renew_reads_a_missed_change_with_its_next_regula
             assert not await program_records.held(conn, ORG_A, KIND, third)
         assert (endpoint.seen, hub.puts, await rows(env), await needs(env)) == ([], [], [], [])
         found = renewer(env, endpoint)  # another start of the daemon
-        assert await asked(NOW + 2 * POLL_S + 1) == [LIST, PRIMARY]
+        assert await asked(NOW + 2 * POLL_S + 1) == [LIST]
+
+    run_org(store_dsn, body)
+
+
+def test_the_regular_list_decides_whether_the_primary_record_is_read(store_dsn: str) -> None:
+    """Read when this device caches none, when another record took its place, whatever its version, and when it is gone,
+    which purges it; not when the list names the cached one, nor when neither has one."""
+
+    async def body(env: Env, endpoint: Endpoint, hub: SubscriptionHub) -> None:
+        first = hub.add(org_login("a"), owner=ORG_A, kind=KIND, primary=True)
+        found = renewer(env, endpoint)
+
+        async def asked() -> list[str]:
+            found.listed.clear()  # the next regular list
+            before = len(env.hub.requests)
+            await found.tick(FOLLOWS, NOW)
+            return [item.target for item in env.hub.requests[before:]]
+
+        assert [await asked(), await asked()] == [[LIST, PRIMARY], [LIST]]
+        async with env.pool.connection() as conn:
+            await conn.execute("DELETE FROM runner.credential_cache WHERE owner_id = %s", (ORG_A,))
+        assert [await asked(), await asked()] == [[LIST, PRIMARY], [LIST]]
+        assert await org_token(env, first) == "access-a"
+        del hub.served[first]
+        other = hub.add(org_login("b"), owner=ORG_A, kind=KIND, primary=True)
+        assert [await asked(), await asked()] == [[LIST, PRIMARY], [LIST]]
+        assert await org_token(env, other) == "access-b"
+        del hub.served[other], env.hub.records[(ORG_A, KIND)]
+        assert [await asked(), await asked()] == [[LIST, PRIMARY], [LIST]]
+        assert await env.cache_rows() == []
 
     run_org(store_dsn, body)
 

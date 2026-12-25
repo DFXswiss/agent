@@ -264,6 +264,11 @@ def _listed(owner: str, answer: Mapping[str, object]) -> tuple[dict[str, int], f
 
 async def sync_owner(context: Any, owner: str, kind: str = KIND) -> bool:
     """Fetch what the owner's list names anew, purge what it no longer names (module docstring)."""
+    return await sync_listed(context, owner, kind) is not None
+
+
+async def sync_listed(context: Any, owner: str, kind: str) -> tuple[dict[str, int], frozenset[str]] | None:
+    """`sync_owner`, and what the list named (`_listed`); None when no list was read."""
     query = f"{LIST_TARGET}?owner_id={owner}" + ("" if kind == KIND else f"&kind={kind}")
     try:
         answer = await cache._sync(context).client.request("GET", query)
@@ -271,7 +276,7 @@ async def sync_owner(context: Any, owner: str, kind: str = KIND) -> bool:
     except (HubRefusal, HubTransportError, wire.ResponseInvalid) as exc:
         _line(context, f"list_failed owner={owner} error={type(exc).__name__}")
         cache.read_failed(context, owner, exc)
-        return False
+        return None
     async with session(context.pool) as conn:
         held = {found.id: found.version for found in await cached_of(conn, owner, kind)}
     for record_id in sorted(set(held) - set(listed)):
@@ -289,7 +294,7 @@ async def sync_owner(context: Any, owner: str, kind: str = KIND) -> bool:
             detail = f" code={exc.code}" if isinstance(exc, (HubRefusal, RecordRefused)) else ""
             _line(context, f"fetch_failed id={record_id} error={type(exc).__name__}{detail}")
             cache.read_failed(context, owner, exc)
-    return True
+    return listed, primary
 
 
 async def _open(context: Any, found: Subscription) -> dict[str, Any]:

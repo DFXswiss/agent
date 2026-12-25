@@ -23,9 +23,10 @@ subscriptions. No record takes the place of another, and a caller that names a r
   reconcile reads both again - as the first program's list, the only read that clears its notice for an organization.
   A record whose own read fails after the list cleared the notice is read again as well: this device remembers the
   owner (`cache.unread`) until a round read everything.
-- `reread_regularly(context, owner, desired)`: the same list and the same read of the primary record without a notice,
-  on every device that holds the organization's key (`holding`) and does not renew its records
-  (`quota.program_renewal`): it heals a change whose notice was cleared before the device read it.
+- `reread_regularly(context, org)`: the same list without a notice, on every device that holds the organization's key
+  (`holding`) and does not renew its records (`quota.program_renewal`): it heals a change whose notice was cleared
+  before the device read it. The primary record is read only when the list names another ID or version of it than this
+  device caches, or one of the two has none. The list alone clears the notice, and only up to its own time.
 - `store_login(...)`: the login of one record - by ID a further one or the primary one, without an ID the primary one.
 """
 
@@ -98,10 +99,17 @@ async def reread(context: Any, owner: str, desired: Mapping[str, Any] | None) ->
     await cache.refresh_owner(context, owner, cache.ORG_KINDS)
 
 
-async def reread_regularly(context: Any, owner: str, desired: Mapping[str, Any] | None) -> None:
-    """The organization's records of the second program without a notice (module docstring)."""
-    if await sync(context, owner, desired):
-        await cache.refresh_owner(context, owner, cache.ORG_KINDS)
+async def reread_regularly(context: Any, org: str) -> None:
+    """The records of an organization of `holding` without a notice, from a hub of `API` (module docstring)."""
+    found = await subscriptions.sync_listed(context, org, KIND)
+    if found is None:
+        return
+    versions, primary = found
+    async with session(context.pool) as conn:
+        kept = await cache.cached(conn, org, KIND)
+    held = [] if kept is None else [(_id(kept[1]), kept[0])]
+    if held != [(record_id, versions[record_id]) for record_id in sorted(primary)]:
+        await cache.refresh_owner(context, org, cache.ORG_KINDS)
 
 
 def _id(record: Mapping[str, Any]) -> object:
