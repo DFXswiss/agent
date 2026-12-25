@@ -53,10 +53,12 @@ RECOUNTED_EXCLUDED = ("session_open_count", "session_open_delta")
 the numbers of open sessions per workgroup and VM, counted from the restored sessions as delta rows (migration
 `20261222182519_session_active_order`), so the restored hub holds the source's numbers (`open_numbers`: the totals and
 the deltas summed, as the overview reads them; how they are split between the two tables depends on the folds)."""
-REFILLED_EXCLUDED = ("subscription_address_head",)
+REFILLED_EXCLUDED = ("subscription_address_head", "subscription_usage_hour")
 """The tables no export carries that the insert trigger of a restored table fills again from its restored rows: the
 current address per subscription record and organization, kept from the restored history `subscription_address`
-(migration `20261224090137_subscription_address_head`), so the restored hub holds the source's rows."""
+(migration `20261224090137_subscription_address_head`), and the token use of a subscription per hour, summed from the
+restored rows of `subscription_usage` (migration `20261225001900_subscription_usage_hour`), so the restored hub holds
+the source's rows."""
 OPEN_NUMBERS = (
     "SELECT wg_id::text, vm_id, sum(sessions)::integer FROM (SELECT wg_id, vm_id, sessions FROM hub.session_open_count"
     " UNION ALL SELECT wg_id, vm_id, sessions FROM hub.session_open_delta) x GROUP BY 1, 2 HAVING sum(sessions) <> 0"
@@ -73,7 +75,7 @@ def open_numbers(database: HubDatabase) -> list[tuple[Any, ...]]:
 def assert_excluded_restored(target: HubDatabase, source: HubDatabase, table: str) -> None:
     """A restored hub holds of a table no export carries the source's open numbers for a recounted table (non-empty:
     the estate has open sessions, one of them on a VM), the source's rows for a refilled table (non-empty: the estate
-    has a stored subscription address), else the seeded rows."""
+    has a stored subscription address and a row of token use), else the seeded rows."""
     if table in RECOUNTED_EXCLUDED:
         expected = open_numbers(source)
         assert any(row[1] != "" for row in expected), table

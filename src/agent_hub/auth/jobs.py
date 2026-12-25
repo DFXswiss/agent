@@ -51,6 +51,10 @@ USER_ROWS = (
     "DELETE FROM hub.subscription_step WHERE owner_id = %(user)s AND credential_id IN"
     " (SELECT s.credential_id FROM hub.subscription_sample s WHERE s.owner_id = %(user)s)",
     "DELETE FROM hub.subscription_sample WHERE owner_id = %(user)s",
+    # the hours of these rows first, found through them (20261225001900_subscription_usage_hour)
+    "DELETE FROM hub.subscription_usage_hour h USING hub.subscription_usage u WHERE u.owner_id = %(user)s"
+    " AND h.credential_id = u.credential_id AND h.user_id = u.user_id AND h.session_id = u.session_id"
+    " AND h.hour <= u.slot AND h.hour > u.slot - interval '1 hour'",
     "DELETE FROM hub.subscription_usage WHERE owner_id = %(user)s",
     "DELETE FROM hub.credential WHERE owner_id = %(user)s",
     "DELETE FROM hub.quota_snapshot WHERE owner_id = %(user)s",

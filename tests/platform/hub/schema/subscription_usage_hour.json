@@ -1,0 +1,27 @@
+{
+  "columns": [
+    ["credential_id", "uuid"],
+    ["hour", "timestamp with time zone"],
+    ["user_id", "uuid"],
+    ["session_id", "uuid"],
+    ["last_slot", "timestamp with time zone"],
+    ["requests", "bigint"],
+    ["input_tokens", "bigint"],
+    ["output_tokens", "bigint"],
+    ["cache_read_tokens", "bigint"],
+    ["cache_write_tokens", "bigint"]
+  ],
+  "primary_key": ["credential_id", "hour", "user_id", "session_id"],
+  "indexes": [
+    "(user_id, credential_id, hour)"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": [
+      "the sums of subscription_usage per UTC hour, person and session (migration 20261225001900_subscription_usage_hour)"
+    ],
+    "indexes": [
+      "the subscriptions a person used since a time (migration 20261225001900_subscription_usage_hour)"
+    ]
+  }
+}
