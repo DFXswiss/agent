@@ -759,13 +759,14 @@ def paused(watch: Watch, by: Actor) -> int:
 
 def test_reads_at_the_same_time_share_one_computation(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
     """ADR-1191 section 7: a platform admin who reads while the answer is built waits for that build instead of
-    starting another; a caller without the right is refused at once, also while one runs; the finished answer is kept,
-    so the next read without a change in between gets it without a build."""
+    starting another; a caller without the right is refused, before and after; the finished answer is kept, so the next
+    read without a change in between gets it without a build."""
     first, second = admin(watch), admin(watch, "inviter")
     scene(watch)
     refused(watch.member)  # no right: refused before anything of the answer is read
     # each reader's first read of the window is in the read log now; a change makes the next read build again
-    read(first), read(second)
+    read(first)
+    read(second)
     held = HeldOverview()
     held.install(monkeypatch)
     paused(watch, first)
