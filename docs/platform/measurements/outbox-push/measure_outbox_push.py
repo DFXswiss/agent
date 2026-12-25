@@ -1,0 +1,376 @@
+# agent-resources: cpus=2 memory=4GiB
+"""ADR-1191 sections 2 and 6: where the time of every single push of `POST /v1/device/outbox` goes, at a volume like
+production's (`outbox_push_seed.py`).
+
+Copied with `outbox_push_seed.py` into `tests/platform/hub/outbox/` to run (it needs the fixtures of that suite) and run
+alone with `-m timing -n 0 -s`; volume, cases, reading and commands: `docs/platform/measurements/outbox-push.md`.
+
+The hub records every request and statement itself (`agent_hub.http.timing`); this script keeps each of them with its
+begin and end under the request that owns it, so a push is split without a remainder: its statements, and the gaps
+before, between and after them, which are the hub's own process. It works on a push whose statements go through a
+pipeline as well (`PIPELINE WAIT`). Every push is reported, slowest first; nothing is averaged and nothing left out.
+"""
+
+# ruff: noqa: T201
+# (a measurement script, outside the linted paths of the Makefile like `review-claim/`)
+
+from __future__ import annotations
+
+import asyncio
+import gc
+import os
+import re
+import shutil
+import sys
+import threading
+import time
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, field
+from typing import Any
+
+import psycopg
+import pytest
+from psycopg_pool import ConnectionPool
+
+from agent_core.record.connection import parse_connection_string
+from agent_hub.db.pool import open_served_pool
+from agent_hub.http import timing
+from agent_hub.outbox import process, routes
+from tests.platform.hub.conftest import HubDatabase, admin_params
+from tests.platform.hub.events.support import Json
+from tests.platform.hub.outbox import outbox_push_seed as volume
+from tests.platform.hub.outbox.support import Outbox
+from tests.platform.hub.outbox.test_early_items import Device, Runtime, busy
+from tests.platform.hub.quiet import quiet
+
+__all__ = ["busy"]
+pytestmark = [pytest.mark.timing, pytest.mark.timeout(4800)]
+
+ROUTE = "/v1/device/outbox"
+ROUNDS = int(os.environ.get("BENCH_ROUNDS", "20"))
+"""Rounds per case; a round is two pushes: of two devices at once, or of one device and its copy."""
+RUNTIMES = 16
+"""The `runtime` items of the larger push beside the runner's mix, as `test_copies_in_flight.py` has them."""
+OUT = os.environ.get("BENCH_OUT", "/tmp/outbox-push.txt")
+RECEIPTS = "INSERT INTO hub.outbox_receipt"
+_VALUE = re.compile(r"%\(\w+\)[sbt]|%[sbt]|\$\d+|\?")
+_SPACE = re.compile(r"\s+")
+
+
+@dataclass
+class Step:
+    """One statement of a push: when the hub began it and had its answer."""
+
+    begun: float
+    ended: float
+    text: str
+
+    @property
+    def ms(self) -> float:
+        return (self.ended - self.begun) * 1000
+
+
+@dataclass
+class Push:
+    """One request of the route as the hub timed it."""
+
+    begun: float = 0.0
+    ended: float = 0.0
+    steps: list[Step] = field(default_factory=list)
+    pool_ms: float = 0.0
+    thread_ms: float = 0.0
+    gc_ms: float = 0.0
+    server_ms: float = 0.0
+
+    @property
+    def ms(self) -> float:
+        return (self.ended - self.begun) * 1000
+
+    @property
+    def database_ms(self) -> float:
+        return sum(step.ms for step in self.steps)
+
+    @property
+    def copy(self) -> bool:
+        """A copy writes no receipt: it is answered from the committed ones."""
+        return not any(step.text.startswith(RECEIPTS) for step in self.steps)
+
+    def gaps(self) -> list[float]:
+        """The time in the hub's process before each statement, then after the last one (ms)."""
+        found, last = [], self.begun
+        for step in self.steps:
+            found.append((step.begun - last) * 1000)
+            last = max(last, step.ended)
+        return [*found, (self.ended - last) * 1000]
+
+
+def shaped(text: str) -> str:
+    """A statement's text without its values, equal for the hub's text and for `pg_stat_statements`'."""
+    command = timing.command_shape(text).text
+    if command != timing.OTHER_COMMAND:
+        return command
+    return _SPACE.sub(" ", _VALUE.sub("~", timing._LITERALS.sub("~", text)).replace("%%", "%")).strip()
+
+
+class Watch:
+    """Every request of the route with its statements, kept by the owner the hub's timing gives them."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.pushes: list[Push] = []
+        self.running = threading.Event()
+        self._open: dict[int, tuple[timing.Owner, list[Step]]] = {}
+        self._mutex = threading.Lock()
+        self._collections: list[tuple[float, float]] = []
+        self._collecting = 0.0
+        done, record, original = timing.statement_done, timing.TIMINGS.request, process.process
+
+        def measured_done(query: Any, seconds: float, **options: Any) -> None:
+            ended = time.perf_counter()
+            done(query, seconds, **options)
+            owner = timing.CURRENT.get()
+            if owner is None or owner.route != ROUTE and owner.route != timing.UNMATCHED:
+                return
+            fixed = options.get("fixed")
+            text = fixed.text if fixed is not None else timing.query_text(query)
+            if options.get("command"):
+                text = timing.command_shape(query).text
+            with self._mutex:
+                self._open.setdefault(id(owner), (owner, []))[1].append(Step(ended - seconds, ended, text))
+
+        def measured_request(method: str, route: str, kind: str, seconds: float) -> None:
+            ended = time.perf_counter()
+            record(method, route, kind, seconds)
+            owner = timing.CURRENT.get()
+            if route != ROUTE or owner is None:
+                return
+            with self._mutex:
+                _owner, steps = self._open.pop(id(owner), (owner, []))
+                self.pushes.append(
+                    Push(
+                        ended - seconds,
+                        ended,
+                        sorted(steps, key=lambda step: step.begun),
+                        owner.pool_wait_seconds * 1000,
+                        owner.thread_wait_seconds * 1000,
+                    )
+                )
+
+        def measured_process(*args: Any, **kwargs: Any) -> Any:
+            self.running.set()
+            return original(*args, **kwargs)
+
+        monkeypatch.setattr(timing, "statement_done", measured_done)
+        monkeypatch.setattr(timing.TIMINGS, "request", measured_request)
+        monkeypatch.setattr(routes, "process", measured_process)
+
+    def collected(self, phase: str, _info: dict[str, int]) -> None:
+        """A pause of the garbage collector (`gc.callbacks`)."""
+        if phase == "start":
+            self._collecting = time.perf_counter()
+        else:
+            self._collections.append((self._collecting, time.perf_counter()))
+
+    def take(self) -> list[Push]:
+        """The pushes since the last call, slowest first, each with the collector's pauses inside it."""
+        with self._mutex:
+            found, self.pushes = self.pushes, []
+        for push in found:
+            push.gc_ms = 1000 * sum(
+                max(0.0, min(push.ended, ended) - max(push.begun, begun)) for begun, ended in self._collections
+            )
+        return sorted(found, key=lambda push: push.ms, reverse=True)
+
+
+@pytest.fixture
+def hub_pool(migrated_db: HubDatabase) -> Iterator[ConnectionPool[Any]]:
+    """The pools of the served hub: both lanes, every connection open and warmed before the hub serves."""
+    pool = open_served_pool(parse_connection_string(migrated_db.writer_url))
+    try:
+        yield pool
+    finally:
+        pool.close()
+
+
+@pytest.fixture
+def watch(monkeypatch: pytest.MonkeyPatch) -> Iterator[Watch]:
+    found = Watch(monkeypatch)
+    gc.callbacks.append(found.collected)
+    yield found
+    gc.callbacks.remove(found.collected)
+
+
+class Server:
+    """PostgreSQL's own time per statement (`pg_stat_statements`), when the server has loaded it: the largest single
+    execution and planning of each shape since `reset`. The flush of a commit is not in it."""
+
+    def __init__(self) -> None:
+        self.connection = psycopg.connect(**admin_params(), autocommit=True)
+        try:
+            self.connection.execute("CREATE EXTENSION IF NOT EXISTS pg_stat_statements")
+            self.connection.execute("SELECT count(*) FROM pg_stat_statements")
+            self.on = True
+        except psycopg.Error:
+            self.on = False
+
+    def reset(self) -> None:
+        if self.on:
+            self.connection.execute("SELECT pg_stat_statements_reset()")
+
+    def largest(self, database: str) -> dict[str, float]:
+        if not self.on:
+            return {}
+        found: dict[str, float] = {}
+        for query, ms in self.connection.execute(
+            "SELECT s.query, s.max_exec_time + s.max_plan_time FROM pg_stat_statements s"
+            " JOIN pg_database d ON d.oid = s.dbid WHERE d.datname = %s",
+            (database,),
+        ).fetchall():
+            shape = shaped(str(query))
+            found[shape] = max(found.get(shape, 0.0), float(ms))
+        return found
+
+
+def larger(device: Device) -> list[Json]:
+    """The runner's mix and `RUNTIMES` further `runtime` items: 24 items."""
+    pushed, runtime = device.mix(), Runtime(device.outbox)
+    pushed += [
+        runtime(device.seq + number, device.session, vm_id=f"vm-0000e2{number:02d}")
+        for number in range(1, RUNTIMES + 1)
+    ]
+    device.seq += RUNTIMES
+    return pushed
+
+
+def send(sends: list[tuple[Callable[[], None], Device, list[Json], str]]) -> None:
+    """Send the pushes, each on its thread; the first item of each is what it waits for before it sends."""
+    errors: list[BaseException] = []
+
+    def one(ready: Callable[[], None], device: Device, items: list[Json], status: str) -> None:
+        try:
+            ready()
+            answer = device.outbox.fleet.client(device.actor).post(ROUTE, json={"items": items})
+            assert answer.status_code == 200, answer.text
+            assert {result["status"] for result in answer.json()["results"]} == {status}, answer.text
+        except BaseException as error:  # reported by the round
+            errors.append(error)
+
+    threads = [threading.Thread(target=one, args=each) for each in sends]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(120)
+    assert errors == []
+
+
+def two_devices(outbox: Outbox, devices: list[Device], _watch: Watch) -> None:
+    """The push `scripts/measure_response_time.py` measures: 8 items, two devices at once."""
+    outbox.hub.clock.advance(0.3)
+    barrier = threading.Barrier(len(devices), timeout=30)
+    send([(lambda: barrier.wait() and None, device, device.mix(), "ok") for device in devices])
+
+
+def with_copy(outbox: Outbox, devices: list[Device], watch: Watch) -> None:
+    """24 items of one device, and their copy as soon as the first request's transaction runs."""
+    outbox.hub.clock.advance(0.3)
+    items = larger(devices[0])
+    watch.running.clear()
+
+    def begun() -> None:
+        assert watch.running.wait(30)
+
+    send([(lambda: None, devices[0], items, "ok"), (begun, devices[0], items, "replayed")])
+
+
+CASES = (("8 items, two devices at once", two_devices), ("24 items and their copy", with_copy))
+
+
+def row(push: Push) -> str:
+    """ms total/statements/outside, waits for pool and thread, collector, largest statement, count of statements."""
+    outside = push.ms - push.database_ms
+    largest = max((step.ms for step in push.steps), default=0.0)
+    return (
+        f"{push.ms:.1f}/{push.database_ms:.1f}/{outside:.1f} {push.pool_ms:.1f} {push.thread_ms:.1f}"
+        f" {push.gc_ms:.1f} {largest:.1f} {len(push.steps)}"
+    )
+
+
+def detail(push: Push, pushes: list[Push], server: dict[str, float]) -> list[str]:
+    """The statements of one push in their order: the gap before it, its time, the largest time of its shape in the
+    case, the largest PostgreSQL itself took for that shape, its text."""
+    largest: dict[str, float] = {}
+    for step in (step for each in pushes for step in each.steps):
+        shape = shaped(step.text)
+        largest[shape] = max(largest.get(shape, 0.0), step.ms)
+    gaps, lines = push.gaps(), []
+    for gap, step in zip(gaps, push.steps, strict=False):
+        shape = shaped(step.text)
+        own = f"{server[shape]:.2f}" if shape in server else "-"
+        lines.append(f"{gap:.1f} {step.ms:.1f} {largest[shape]:.1f} {own} {shape[:64]}")
+    return [*lines, f"{gaps[-1]:.1f} after the last statement"]
+
+
+def test_every_push_at_volume(
+    outbox: Outbox,
+    migrated_db: HubDatabase,
+    busy: Callable[[bool], None],  # noqa: F811
+    watch: Watch,
+) -> None:
+    begun = time.monotonic()
+    devices = [Device(outbox, outbox.device, "vm-0000e101"), Device(outbox, outbox.scene.other_device, "vm-0000e102")]
+    with migrated_db.admin() as admin:
+        counts = volume.seed(admin, now=outbox.hub.clock(), org=outbox.scene.org, wg=outbox.scene.wg)
+        [(size,)] = admin.execute("SELECT pg_database_size(current_database())").fetchall()
+        names = ("server_version", "shared_buffers", "fsync", "synchronous_commit", "max_wal_size")
+        settings = {name: admin.execute("SELECT current_setting(%s)", (name,)).fetchone()[0] for name in names}
+    quiet(migrated_db, *(f"hub.{table}" for table in volume.TABLES))
+    # the served hub's executor (two lanes, the wait for a thread counted), in place of the event loop's own
+    portal = outbox.hub.base.portal
+    assert portal is not None
+
+    async def served() -> None:
+        asyncio.get_running_loop().set_default_executor(timing.TimedExecutor(timing.default_workers()))
+
+    portal.call(served)
+    server = Server()
+    for _ in range(3):  # warm: the devices' stream rows, the hub's caches, the prepared statements
+        for _name, case in CASES:
+            case(outbox, devices, watch)
+    watch.take()
+    memory = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 2**30
+    lines = [
+        f"machine {os.cpu_count()} CPUs {memory:.1f} GiB, Python {sys.version.split()[0]}, {settings}",
+        f"rows {counts}, database {size / 1e9:.1f} GB, disk free {shutil.disk_usage('/tmp').free / 1e9:.1f} GB",
+        f"seeded in {time.monotonic() - begun:.0f} s; PostgreSQL's own times: {server.on}",
+        "push: ms total/statements/outside, pool wait, thread wait, collector, largest statement, statements",
+        "statement: gap before, ms, largest ms of the shape in the case, largest ms in PostgreSQL itself, text",
+    ]
+    details: list[str] = []
+    for name, case in CASES:
+        for loaded in (False, True):
+            server.reset()
+            busy(loaded)
+            try:
+                for _ in range(ROUNDS):
+                    case(outbox, devices, watch)
+            finally:
+                busy(False)
+            pushes, own = watch.take(), server.largest(migrated_db.name)
+            for kind, some in (
+                ("original", [push for push in pushes if not push.copy]),
+                ("copy", [push for push in pushes if push.copy]),
+            ):
+                if not some:
+                    continue
+                title = f"{name}, {'busy' if loaded else 'idle'} interpreter, {kind}"
+                over = sum(push.ms > timing.BUDGET_SECONDS * 1000 for push in some)
+                slow = sum(step.ms > timing.BUDGET_SECONDS * 1000 for push in some for step in push.steps)
+                lines.append(f"== {title}: {len(some)} pushes, {over} over 100 ms, {slow} statements over 100 ms")
+                lines += [row(push) for push in some]
+                if kind == "original":
+                    details.append(f"== the slowest: {title}, {some[0].ms:.1f} ms")
+                    details += detail(some[0], some, own)
+    report = "\n".join([*lines, *details]) + "\n"
+    with open(OUT, "w", encoding="utf-8") as sink:
+        sink.write(report)
+    print("\n" + report, flush=True)
+    assert timing.TIMINGS.failures == 0
