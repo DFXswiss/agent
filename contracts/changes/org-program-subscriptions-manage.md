@@ -1,7 +1,7 @@
 # An organization's subscriptions of the second agent program by ID
 
 ADR-1882 as amended on 2026-12-24: an organization may hold several `openai_subscription` records, and each is managed by its ID with the rights and forms of its first-program subscriptions.
-The feature switch `org_program_subscriptions` (`dev` and `local` on, `stg` and `prd` off) guards one act alone, the creation of a further record.
+The feature switch `org_program_subscriptions` guards one act alone, the creation of a further record.
 
 - `GET`, `PUT` and `DELETE /v1/subscriptions/{id}` and `GET /v1/subscriptions/{id}/limits` take an organization's `openai_subscription` record, the primary one included, for every active admin of it; a person's own one stays behind `/v1/me/credentials`.
   A `PUT` that creates a further one is `400 request_invalid` at `/record/header/kind` while the switch is off, and at `/org_id` without an organization; it takes no `use`.
@@ -18,10 +18,10 @@ Roll-out: update the hub first, then the runners, then the agent tool and the we
 The switch goes on in an environment only once every device that holds an organization's credential key announces `model.program_records`.
 
 - An older hub answers `404 not_found` for an `openai_subscription` record at the routes by ID and one row of `program_records` without metadata; it refuses the query field `kind` with `400 request_invalid`.
-  A runner that asks for the kind therefore needs a hub it knows to serve it; the change that builds the runner's part raises the announced level for that.
+  A runner that asks for the kind therefore needs a hub it knows to serve it; the runner's part raises the announced level for that ([org-program-records-runner.md](org-program-records-runner.md), `subscriptions.api` 9).
 - An older runner keeps the primary record alone, through the routes it knows, and is unchanged by this; its list of subscriptions, without `kind`, names no record of the second program.
 - An older runner would store a login that names a subscription in the primary record: the hub refuses such a login for a device that does not announce `model.program_records` with `409 peer_outdated` and the device in `detail.devices`, before anything is stored or sent.
-  No runner announces it yet, so no login of a further record starts yet.
+  The runner of [org-program-records-runner.md](org-program-records-runner.md) announces it.
 - An older runner that writes a new login of the primary record drops its `name`, `note` and `email`, which it does not know; a renewal keeps the fields it read.
 - An older agent tool, web client or runner checks a body against its own contract: a record with `name`, `note`, `email` or `relogin` `logged_out` does not pass there.
   It shows such a record as one that cannot be read and serves nothing from it; no client writes these fields yet, and the tool and the web that write them come after the runners.

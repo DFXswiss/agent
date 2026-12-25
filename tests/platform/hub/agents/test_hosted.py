@@ -1,11 +1,12 @@
 """U-HUB-agents (the hosted orchestrator, ADR-320, ADR-763; 11-agent-access.md section 11a): `POST /v1/tasks` with
 `orchestrator: true` creates the user's one hosted orchestrator in the user's private organization with the built-in
 profile `orchestrator` (audit `task.create` with `orchestrator`); a second one is refused (`orchestrator_unavailable`,
-`exists`), also when the first one is closed and under concurrent creations; `GET /v1/me/orchestrator` always names
-the same one, with its task, newest main session and that session's agent (with its last use), also when its task is
-closed, and closing it keeps it the user's one (a prompt reopens it); the database holds one row per user (migration
-0097_hosted_orchestrator_one_per_user, `mark` answers a second one with `exists`); a user with a second one of the
-rollout keeps both and sees one; the profile never changes; the confirmation of its session pairing needs no
+`exists`), also when the first one is closed and under concurrent creations; a creation takes the user's pairing lock
+before the audit lock, so it never closes a cycle with an orchestrator registration; `GET /v1/me/orchestrator` always
+names the same one, with its task, newest main session and that session's agent (with its last use), also when its
+task is closed, and closing it keeps it the user's one (a prompt reopens it); the database holds one row per user
+(migration 0097_hosted_orchestrator_one_per_user, `mark` answers a second one with `exists`); a user with a second one
+of the rollout keeps both and sees one; the profile never changes; the confirmation of its session pairing needs no
 pairing-tagged login (the browser session of the person suffices), every other pairing still does; a suspend keeps its
 orchestrator, stopped still revokes it. Attacks: another organization, an agent of the user, another user."""
 
@@ -24,7 +25,7 @@ from psycopg.types.json import Jsonb
 from agent_hub import features
 from agent_hub.agents import hosted, orchestrator, store
 from agent_hub.agents.scope import ORCHESTRATOR_EXCEPTIONS, agent_allowed
-from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.features import Switches
@@ -251,6 +252,64 @@ def test_concurrent_creations_yield_one(world: World) -> None:
     assert rows(world.hub, "SELECT count(*) FROM hub.hosted_orchestrator_task WHERE user_id = %s", user.id) == [(1,)]
     (stored,) = rows(world.hub, "SELECT task_id::text FROM hub.hosted_orchestrator_task WHERE user_id = %s", user.id)
     assert me(user)["orchestrator"]["task_id"] == stored[0]
+
+
+_AUDIT_LOCK_TRIED = "SELECT pg_catalog.pg_try_advisory_xact_lock(%s)"
+
+
+def test_a_creation_waits_for_the_pairing_lock_holding_no_audit_lock(world: World) -> None:
+    """The lock order of the pairing lock (`store.lock_user`): before `append_events` and the global audit lock. An
+    orchestrator registration of the user (`orchestrator.register`) holds the user's pairing lock and then appends its
+    audit row under the audit lock; a creation of the user's hosted orchestrator took the audit lock in
+    `append_events` and the pairing lock only in `hosted.check_new`, so the two waited for each other. Now the
+    creation takes the pairing lock first (`hosted.lock_new`): while the registration holds it, the creation waits
+    holding no audit lock, the registration appends its audit row at once and commits, and the creation follows."""
+    user = world.user()
+    draft = world.private_org(user)
+    context: HubContext = world.hub.app.state.hub
+    item = body(draft, user)
+    outcomes: list[str] = []
+
+    def creation() -> None:
+        try:
+            service.create_task(
+                context,
+                uuid.UUID(user.id),
+                uuid.UUID(item["task_id"]),
+                uuid.UUID(item["wg_id"]),
+                item["events"],
+                orchestrator=True,
+            ).announce()
+            outcomes.append("created")
+        except (HubError, psycopg.Error) as error:
+            outcomes.append(repr(error))
+
+    thread = threading.Thread(target=creation)
+    with world.hub.pool.connection() as registration, registration.transaction():
+        registration.execute("SET LOCAL lock_timeout = '5s'")  # a regression fails, it never hangs
+        store.lock_user(registration, uuid.UUID(user.id))  # `register`: the pairing lock, then its audit row
+        thread.start()
+        until_waiting(world.hub.pool, 1, what="the creation")
+        # the creation waits for the pairing lock and holds no audit lock meanwhile: the registration takes it at once
+        tried = registration.execute(_AUDIT_LOCK_TRIED, (AUDIT_LOCK,)).fetchone()
+        assert tried == (True,), "the creation holds the audit lock while it waits for the pairing lock"
+        append_audit(
+            registration,
+            AuditRow(
+                at=world.hub.clock(),
+                actor_kind="user",
+                actor_id=uuid.UUID(user.id),
+                action="agent.pairing",
+                result="ok",
+                target_kind="agent",
+                target_id=new_id(),
+            ),
+        )
+    thread.join(20)
+    assert outcomes == ["created"], outcomes
+    assert rows(world.hub, "SELECT task_id::text FROM hub.hosted_orchestrator_task WHERE user_id = %s", user.id) == [
+        (item["task_id"],)
+    ]
 
 
 def test_the_database_holds_one_row_per_user(world: World) -> None:

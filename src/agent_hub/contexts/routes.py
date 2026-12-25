@@ -40,6 +40,7 @@ import asyncio
 import functools
 import re
 from collections.abc import Callable
+from contextlib import nullcontext
 from datetime import datetime
 from typing import Annotated, Any, Literal, cast
 from uuid import UUID
@@ -56,6 +57,7 @@ from agent_hub.contexts import involvement, same, store, watch, who
 from agent_hub.crypto.encoding import b64u_decode
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.db.pool import transaction
+from agent_hub.db.whole import whole_results
 from agent_hub.device.access import DeviceView, device_view, device_view_read
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
@@ -318,12 +320,18 @@ async def _device_work[T](
     return await asyncio.to_thread(run)
 
 
-async def _device_read[T](context: HubContext, principal: Any, work: Callable[[Any, DeviceView, UUID], T]) -> T:
-    """`work(connection, view, device)` of a device's read of the pull request records (core-pulls, core-reviews) in one
-    worker thread, each statement on its own (autocommit), ADR-1191: no `BEGIN`, isolation level and `COMMIT` around
-    statements that each read one consistent snapshot - the view in one statement (`access.device_view_read`), then the
-    work's own, which reads its facts in one statement. Three round trips fewer than `_device_work`, each of which
-    waited for the database and then for the process's interpreter again under the hub's load."""
+async def _device_read[T](
+    context: HubContext, principal: Any, work: Callable[[Any, DeviceView, UUID], T], *, whole: bool = False
+) -> T:
+    """`work(connection, view, device)` of a device's read of the pull request records (core-pulls, core-reviews) and of
+    its conflict watch (pr-watch) in one worker thread, each statement on its own (autocommit), ADR-1191: no `BEGIN`,
+    isolation level and `COMMIT` around statements that each read one consistent snapshot - the view in one statement
+    (`access.device_view_read`), then the work's own. Those of the records read their facts in one statement; the
+    conflict watch adds to the links of its first statement what its later ones find for each of them (the auto-merge
+    state, a running fix) and the waiting notices, each true at its own moment, as the device's next read finds it.
+    Three round trips fewer than `_device_work`, each of which waited for the database and then for the process's
+    interpreter again under the hub's load. `whole`: every answer is received in one call (`db.whole.whole_results`),
+    for a work whose statements answer many rows."""
     device = device_id(principal)
     root = context.config.platform_root_key
 
@@ -331,7 +339,8 @@ async def _device_read[T](context: HubContext, principal: Any, work: Callable[[A
         with context.pool.connection() as connection:
             connection.autocommit = True
             try:
-                return work(connection, device_view_read(connection, device, root), device)
+                with whole_results(connection) if whole else nullcontext():
+                    return work(connection, device_view_read(connection, device, root), device)
             finally:
                 if not connection.closed:
                     connection.autocommit = False
@@ -466,13 +475,13 @@ async def get_device_pr_link(
 @router.get("/v1/device/pr-watch", auth="device", right="device:wg", read_resource="device.pr_watch")
 async def get_pr_watch(context: Context, principal: ActiveDevice) -> dict[str, Any]:
     now, switches, core_org = context.clock(), context.config.features, context.config.core_repos_org
-    return await _device_work(
+    return await _device_read(
         context,
         principal,
         lambda connection, view, device: watch.assigned(
             connection, view, device, now=now, switches=switches, core_org=core_org
         ),
-        read=True,
+        whole=True,
     )
 
 

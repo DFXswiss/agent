@@ -12,7 +12,8 @@
 //   inside `main` holds more than it shows sideways, except `pre`, `.xterm`, Markdown and `[data-scroll-ok]`; a line cut
 //   with an ellipsis is a visible cut, not a hidden one, and does not count;
 // - C7 no milliseconds, C8 no raw state word as the whole text of an element, C9 no UUID (full or shortened) in the
-//   visible text of `main` (a collapsed disclosure and `title` attributes are not visible text).
+//   visible text of `main` (a collapsed disclosure and `title` attributes are not visible text), except the one full
+//   UUID of a sentence of `C9_ACCEPTED`.
 //
 // A full-list sub-page (C4: the page a person opens on purpose with "show all n") is no landing page: it may be long
 // and list more than 10 items. The guard knows it from the page itself, never from a list of routes: the building
@@ -23,8 +24,8 @@
 // Like `layout-checks.ts`, each check returns readable problems instead of failing, so one run lists every problem of
 // every route. The figures of each view go to `test-results/.volume/calm.jsonl`; the allow-list and the verdict over a
 // run are in `calm-allow.ts`.
-import { appendFileSync, mkdirSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import type { Page, TestInfo } from '@playwright/test';
 import { WEB_DIR } from '../fixtures/env.ts';
 import { horizontalOverflow, settled } from '../helpers/layout-checks.ts';
@@ -59,6 +60,13 @@ export const C2_ACCEPTED: Readonly<Record<string, string>> = {
   'route:/o/:org (start_net_free)':
     "ADR-1291 section 6: by the owner's order of 2026-12-15 the start page shows the charts of the subscriptions and of the devices open, one below the other",
 };
+/** The sentences that may show one full UUID (C9), each with the decision that accepts it; a key is the start of their
+ *  message keys in the catalogs. The exception reaches the whole sentence only (`acceptedSentence`), on every page and
+ *  in every element alike: a UUID alone, a shortened one, a second one or one in another text stays a finding. */
+export const C9_ACCEPTED: Readonly<Record<string, string>> = {
+  'subscriptions.address.missing.':
+    'ADR-1892 section 6c: a subscription without an address is told apart by its ID, which its repair names as well',
+};
 /** The most rows a list of a landing page shows (C3). */
 export const MAX_ROWS = 10;
 /** Boxes that may scroll sideways (C12): code, the terminal, Markdown and what a screen marks on purpose. */
@@ -87,6 +95,9 @@ const RAW_STATES = [
   'parked',
   'ready',
 ];
+/** A full UUID, and one in full or shortened, as the visible text shows them (C9). */
+const FULL_UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+const ANY_UUID = `${FULL_UUID}|\\b[0-9a-f]{8}-(?:…|\\.\\.\\.)`;
 /** How many places one problem names at most. */
 const SAMPLES = 5;
 /** How long the whole check of one view may take on an answering page (a frozen page is `measure`'s finding). */
@@ -94,6 +105,15 @@ const CHECK_MS = 90_000;
 /** How long a usable view may take to show its data (`loaded`), and how often the page is asked meanwhile. */
 const LOAD_MS = 30_000;
 const LOAD_STEP_MS = 400;
+
+/** A visible text that shows a UUID. */
+interface IdText {
+  /** The UUID as shown, in full or shortened (the first one of the text). */
+  readonly id: string;
+  /** The whole text of the element that shows it. */
+  readonly text: string;
+  readonly where: string;
+}
 
 interface Raw {
   /** The page shows a full-list sub-page (`FULL_LIST`, visible). */
@@ -106,7 +126,8 @@ interface Raw {
   readonly boxes: string[];
   readonly milliseconds: string[];
   readonly states: string[];
-  readonly uuids: string[];
+  /** Every text with a UUID; `problemsOf` leaves out the accepted sentences. */
+  readonly uuids: IdText[];
 }
 
 /** Reads the page as it is now (runs in the page: no reference to anything outside). */
@@ -115,6 +136,7 @@ function read(input: {
   lists: string;
   fullList: string;
   states: string[];
+  uuid: string;
   maxRows: number;
   samples: number;
 }): Raw {
@@ -192,9 +214,9 @@ function read(input: {
   // C7-C9: the visible text of `main`, text node by text node
   const milliseconds: string[] = [];
   const states: string[] = [];
-  const uuids: string[] = [];
+  const uuids: IdText[] = [];
   const time = /\b\d{1,2}:\d{2}:\d{2}[.,]\d{3}\b|\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[.,]\d{3}/;
-  const uuid = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|\b[0-9a-f]{8}-(?:…|\.\.\.)/;
+  const uuid = new RegExp(input.uuid);
   const walker = document.createTreeWalker(main, NodeFilter.SHOW_TEXT);
   for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
     const text = (node.nodeValue ?? '').trim();
@@ -207,7 +229,7 @@ function read(input: {
     if (found) milliseconds.push(`"${found[0]}" (${where})`);
     if (input.states.includes(text) && (parent.textContent ?? '').trim() === text) states.push(`"${text}" (${where})`);
     const id = uuid.exec(text);
-    if (id) uuids.push(`"${id[0]}" (${where})`);
+    if (id) uuids.push({ id: id[0], text: (parent.textContent ?? '').trim(), where });
   }
   const some = (items: string[]): string[] =>
     items.length > input.samples ? [...items.slice(0, input.samples), `… ${items.length - input.samples} more`] : items;
@@ -220,8 +242,38 @@ function read(input: {
     boxes: some(boxes),
     milliseconds: some(milliseconds),
     states: some(states),
-    uuids: some(uuids),
+    uuids,
   };
+}
+
+/** The sentences of `C9_ACCEPTED` as the catalogs hold them, in both languages, each as the pattern of the whole text:
+ *  a full UUID in the place of `{id}`, any text in the place of another value (the name of a token file). */
+const ACCEPTED_SENTENCES: readonly RegExp[] = Object.keys(C9_ACCEPTED).flatMap((start) => {
+  const area = start.split('.')[0]!;
+  return ['en', 'de'].flatMap((locale) => {
+    const file = join(WEB_DIR, 'src/core/i18n/lazy', `${area}.${locale}.json`);
+    return Object.entries(JSON.parse(readFileSync(file, 'utf8')) as Record<string, string>)
+      .filter(([key]) => `${area}.${key}`.startsWith(start))
+      .map(([, sentence]) => {
+        const parts = sentence
+          .split(/(\{\w+\})/)
+          .map((part) =>
+            part === '{id}' ? FULL_UUID : /^\{\w+\}$/.test(part) ? '.+' : part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
+          );
+        return new RegExp(`^${parts.join('')}$`);
+      });
+  });
+});
+
+/** Whether `text` is one of the sentences of `C9_ACCEPTED` and nothing else, with its one full UUID as the only one. */
+const acceptedSentence = (text: string): boolean =>
+  text.match(new RegExp(ANY_UUID, 'g'))?.length === 1 && ACCEPTED_SENTENCES.some((sentence) => sentence.test(text));
+
+/** The findings of C9: every text with a UUID but the accepted sentences, at most `SAMPLES` by name. */
+function uuidProblems(texts: readonly IdText[]): string[] {
+  const found = texts.filter(({ text }) => !acceptedSentence(text)).map(({ id, where }) => `"${id}" (${where})`);
+  const more = found.length - SAMPLES;
+  return [...found.slice(0, SAMPLES), ...(more > 0 ? [`… ${more} more`] : [])].map((item) => `C9 UUID ${item}`);
 }
 
 /** The readable problems of what a page showed at `size` (`sideways`: the document's `horizontalOverflow`): C2, C3,
@@ -238,7 +290,7 @@ export function problemsOf(size: CalmSize, raw: Raw, sideways: readonly string[]
     ...raw.boxes.map((item) => `C12 box scrolls sideways: ${item}`),
     ...raw.milliseconds.map((item) => `C7 milliseconds ${item}`),
     ...raw.states.map((item) => `C8 raw state ${item}`),
-    ...raw.uuids.map((item) => `C9 UUID ${item}`),
+    ...uuidProblems(raw.uuids),
   ];
 }
 
@@ -278,6 +330,7 @@ async function figuresAt(
     lists: LISTS,
     fullList: FULL_LIST,
     states: RAW_STATES,
+    uuid: ANY_UUID,
     maxRows: MAX_ROWS,
     samples: SAMPLES,
   });

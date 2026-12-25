@@ -48,9 +48,10 @@ export), has a later number (`store.DueSession.due_seq`) and stays due, so the n
    is `git` when git holds the whole workspace and `git_unsaved` otherwise (`archive.git_state`; a paused session
    with unsaved work holds a switch of its VM to a new golden, `store.checkpoint_holds`). The log line
    `checkpoint_taken` carries the measurement (`workspace_bytes`, `history_bytes`, `unsaved`, ...);
-5. gzip, 2 MiB pieces, each sealed with `k_ctx` of a new object (UUIDv7, random salt) under the **current** epoch key
-   of the workgroup (`runner.scope_key`), written to the cache; the manifest is signed with the device key and the
-   object recorded `sealed` together with the content hash (one transaction); the upload task is woken.
+5. gzip, pieces of `archive.PIECE_BYTES` (256 KiB), each sealed with `k_ctx` of a new object (UUIDv7, random salt)
+   under the **current** epoch key of the workgroup (`runner.scope_key`), written to the cache; the manifest is signed
+   with the device key and the object recorded `sealed` together with the content hash (one transaction); the upload
+   task is woken.
 
 Export failures: a guest refusal (`not_found`: no such session - or a guest without the export route, which answers
 the same, HOT-24; `state_conflict`: no conversation yet; `size_exceeded`: transcript over its limit) drops this request

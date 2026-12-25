@@ -85,7 +85,7 @@ def register(tree: Tree) -> None:
         "capacity",
         _capacity,
         "GitHub use per credential and hour against its limit; with --identity by endpoint, caller and task (admins)",
-        example="agent-platform github capacity --identity installation:31 --hours 24",
+        example="agent-platform github capacity --hours 24",
         words="kontingent quota kapazitaet capacity limit rate auslastung margin reserve endpunkt aufrufer endpoint",
     )
     sub.add_argument("--hours", type=int, default=None, help="hours back, the current one included (1-168; 1-24)")

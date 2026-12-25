@@ -279,6 +279,27 @@ def test_a_bound_target_that_is_not_the_releases_or_does_not_open_shows_nothing(
     assert rollout(tool, gate)["flow"] == "unopened"
 
 
+def test_a_report_older_than_the_last_approval_says_so(tool: Tool, hub: HubFake, account: User) -> None:
+    gate = Gate(tool, hub, account)
+    order(gate)
+    assert rollout(tool, gate)["before_approval"] is False  # no report was read
+    report(gate, status(f"rejected {ID} 1 of 2 keys"))
+    [given] = approval(TEXT)["approvals"]
+    for at, before in (("2026-12-19T09:30:00.000Z", False), ("2026-12-19T09:30:00.001Z", True)):
+        ordered = approval(TEXT, state="ordered", approvals=[{**given, "at": at}])
+        state_of(hub).approvals[(gate.wg, PULL)] = [ordered]
+        assert rollout(tool, gate)["before_approval"] is before
+
+
+def test_every_key_of_the_hubs_answer_is_read(tool: Tool, hub: HubFake, account: User) -> None:
+    """Red without the change: `response_invalid` for `canary` and for the `github_approval` of a request."""
+    gate = Gate(tool, hub, account)
+    listed = [approval(TEXT, state="ordered", github_approval=None)]
+    answer = {"requests": listed, "target": gate.id, "canary": {"model_access": True}}
+    state_of(hub).answers["approvals"] = (200, answer)
+    assert rollout(tool, gate)["flow"] == "unreported"
+
+
 def test_a_request_of_another_pull_is_no_order(tool: Tool, hub: HubFake, account: User) -> None:
     gate = Gate(tool, hub, account)
     state_of(hub).approvals[(gate.wg, PULL)] = [approval(TEXT, state="ordered", pull=PULL + 1)]

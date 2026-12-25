@@ -28,7 +28,8 @@ A request is announced by the hint `request {request_id}` or listed in `requests
 3. **dispatches** a root request (`follows` empty) to the handler of its kind (`<area>/requests.py:HANDLERS`,
    `registry.request_handlers`) in its own asyncio task (`Flow`). At most one flow per user, kind and slot is active
    (the slot of a kind is a field of the **decrypted** body, `SLOTS`: `claude.login` - its `subscription_id`, so the
-   logins of different subscriptions run side by side, KOR-73, ADR-100 section 2; `vnc.open` - the `id` of its
+   logins of different subscriptions run side by side, KOR-73, ADR-100 section 2; `program.login` the same,
+   ADR-1882; `vnc.open` - the `id` of its
    screen, so the owner holds one connection per screen, ADR-106; `process.profile` - its `vm` and `target`, so
    captures of different processes run side by side, ADR-465; `terminal.attach` - its `window`, so the windows of a
    person run side by side, ADR-544; a body without it is a slot of its own): a newer
@@ -118,6 +119,7 @@ MAX_SLOTS = 200
 once."""
 SLOTS: dict[str, str | tuple[str, ...]] = {
     "claude.login": "subscription_id",
+    "program.login": "subscription_id",
     "vnc.open": "id",
     "process.profile": ("vm", "target"),
     "terminal.attach": "window",

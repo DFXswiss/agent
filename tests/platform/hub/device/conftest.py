@@ -6,8 +6,9 @@ from collections.abc import Iterator
 
 import pytest
 
+from agent_hub.device import pull, state
 from agent_hub.device import signals as device_signals
-from agent_hub.device import state
+from agent_hub.events import read
 from agent_hub.orgs import logs
 from agent_hub.stream import publish
 from tests.platform.hub.conftest import HubHarness
@@ -26,6 +27,16 @@ def fresh_state() -> Iterator[None]:
     device_signals.wait()
     device_signals._context.clear()
     state.configure()
+
+
+@pytest.fixture(autouse=True)
+def page_time(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The time of a page of events (`agent_hub.events.read.PAGE_SECONDS`) stands still, so what a page holds never
+    depends on how fast the machine is; a test of that time sets its own `PAGE_SECONDS`. The timing tests keep the real
+    clock: they judge the hub as it runs."""
+    if request.node.get_closest_marker("timing") is None:
+        for module in (read, pull):
+            monkeypatch.setattr(module, "clock", lambda: 0.0)
 
 
 @pytest.fixture

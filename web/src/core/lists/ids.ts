@@ -109,6 +109,9 @@ export const LIST_IDS = [
   'subscriptions.usage.sessions',
   // the full list of "Manage subscriptions" (KOR-69, ADR-796)
   'subscriptions.manage',
+  // the same page for an organization the user is an active admin of (`?org=`, ADR-1882 as amended on 2026-12-25), with
+  // filters of its own (at most 200 of each program)
+  'subscriptions.manage.org',
   // the refusals and limits of one own subscription, newest first, 50 a page from the hub (SUB-LIMITS)
   'subscriptions.limits',
   // the record of the production log queries of a workgroup (ADR-775 section 3)
