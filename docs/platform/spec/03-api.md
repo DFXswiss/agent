@@ -5228,7 +5228,8 @@ A refused client waits the
 - Frame: `task`
   - Data: task row after a change
 - Frame: `session`
-  - Data: session row + newest transition; after a push with `usage` items also the session's counter (`usage`) and the task's new `task_usage` (§4.6), one frame per session and push after its commit, so no client reads the totals again; the frame of a newly created main session also carries `task_usage` (its context share is not known yet, so no client keeps the former main session's)
+  - Data: session row + newest transition; after a push with `usage` items also the session's counter (`usage`) and the task's new `task_usage` (§4.6), one frame per session and push after its commit and its answer (the hub's notification worker sends it), so no client reads the totals again;
+    the frame of a newly created main session also carries `task_usage` (its context share is not known yet, so no client keeps the former main session's)
 - Frame: `operation`
   - Data: operation row after a change
 - Frame: `log`

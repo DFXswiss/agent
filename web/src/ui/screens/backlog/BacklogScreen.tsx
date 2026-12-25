@@ -35,6 +35,7 @@ import { sendErrorCode } from '../../../core/tasks/send';
 import { type Board, isRankTarget, rankOf, rankTarget, scrumBoard } from '../../../core/work/board';
 import { rankTask, selectRowsOf } from '../../../core/work/children';
 import { isPending, refusalOf } from '../../../core/work/dnd';
+import { formatDay } from '../../../core/work/days';
 import { taskWords } from '../../../core/work/label';
 import { ownTypeId } from '../../../core/work/naming';
 import {
@@ -101,6 +102,10 @@ export const SPRINTS_LEAD = 1;
 
 /** The tasks a sprint shows on the backlog: its first three by rank; "Show all" leads to its full list (C2). */
 export const SPRINT_TASKS_SHOWN = 3;
+
+/** The page's sentence why "Start sprint" is off while the board has an active sprint (as "Create sprint" says its own
+ *  at the most sprints); each such button names it. */
+const START_ACTIVE = 'backlog-start-active';
 
 /** The sprints shown so far, with the ones of `backlog` (each in its newest form). */
 function sprintsSeen(was: ReadonlyMap<string, Sprint>, backlog: Backlog): ReadonlyMap<string, Sprint> {
@@ -278,6 +283,11 @@ function BacklogBody({ board, boards }: { readonly board: Board; readonly boards
       {planner && sprints.length >= SPRINTS_OPEN_MAX && (
         <p id="backlog-create-full" className="text-sm text-theme-text-muted" data-testid="backlog.create.full">
           {t('backlog.create.full', { max: String(SPRINTS_OPEN_MAX) })}
+        </p>
+      )}
+      {planner && active !== null && sprints.some((item) => item.sprint.state === 'planned') && (
+        <p id={START_ACTIVE} className="text-sm text-theme-text-muted" data-testid="backlog.start.active">
+          {t('backlog.sprint.start.active')}
         </p>
       )}
       {!scrum && (
@@ -610,17 +620,20 @@ function SprintPart({
   readonly onToggle: () => void;
   readonly onAct: (dialog: Dialog) => void;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const { sprint } = item;
+  // the days by the language, as the dates section and the timeline show them (06-web.md §12.3c)
   const days =
     sprint.start === null || sprint.end === null
       ? t('backlog.days.none')
-      : t('backlog.days', { start: sprint.start, end: sprint.end });
-  const act = (kind: 'start' | 'complete' | 'archive', disabled: string | null = null) => (
+      : t('backlog.days', { start: formatDay(sprint.start, locale), end: formatDay(sprint.end, locale) });
+  // an act that is off says why in the button's title and in the page's sentence it names (`START_ACTIVE`)
+  const act = (kind: 'start' | 'complete' | 'archive', disabled: string | null = null, why?: string) => (
     <button
       type="button"
       className={DIALOG_BUTTON}
       aria-disabled={disabled !== null || drag.state.phase === 'pending' || undefined}
+      aria-describedby={disabled === null ? undefined : why}
       title={disabled ?? undefined}
       onClick={() => {
         if (disabled === null && drag.state.phase !== 'pending') onAct({ kind, sprint });
@@ -671,7 +684,8 @@ function SprintPart({
             )}
             {planner && (
               <span className="ml-auto flex min-w-0 flex-wrap items-center gap-2" data-testid="backlog.sprint.acts">
-                {sprint.state === 'planned' && act('start', hasActive ? t('backlog.sprint.start.active') : null)}
+                {sprint.state === 'planned' &&
+                  act('start', hasActive ? t('backlog.sprint.start.active') : null, START_ACTIVE)}
                 {sprint.state === 'active' && act('complete')}
                 {sprint.state === 'planned' && act('archive')}
               </span>
@@ -1125,9 +1139,10 @@ function StartDialog({
 }) {
   const { org } = useTopicView();
   const { app } = useAppEnv();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const failureOf = useActFailure();
   const id = useId();
+  // the UTC day the fields take; the sentence shows it by the language
   const today = new Date(app.tasks.now()).toISOString().slice(0, 10);
   const [start, setStart] = useState(sprint.start ?? today);
   const [end, setEnd] = useState(sprint.end ?? dayAfter(sprint.start ?? today, 13));
@@ -1159,7 +1174,7 @@ function StartDialog({
       onSubmit={() => void save()}
     >
       <p className="text-sm text-theme-text-body" data-testid="backlog.start.utc">
-        {t('backlog.start.utc', { today })}
+        {t('backlog.start.utc', { today: formatDay(today, locale) })}
       </p>
       <Field id={`${id}-start`} label={t('backlog.start.first')}>
         <input

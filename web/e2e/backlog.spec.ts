@@ -18,6 +18,7 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Locator, Page, Route, TestInfo } from '@playwright/test';
+import { addDays, formatDay } from '../src/core/work/days';
 import { expect, test } from './fixtures/test.ts';
 import { addAuthenticator } from './helpers/authenticator.ts';
 import { axeViolations, layoutProblems } from './helpers/layout-checks.ts';
@@ -126,6 +127,10 @@ test('the backlog: its sprints and the backlog proper, and the full list of the 
   await expect(active).toHaveAttribute('data-state', 'active');
   await expect(active.getByTestId('backlog.sprint.name')).toHaveText('Checkout sprint');
   await expect(active.getByTestId('backlog.sprint.goal')).toContainText('Ship the new checkout');
+  // its days by the language, never raw (06-web.md §12.3c)
+  await expect(active.getByTestId('backlog.sprint.days')).toHaveText(
+    `${formatDay(seed.today, 'en')} to ${formatDay(addDays(seed.today, 13), 'en')}`,
+  );
   await expect(active.getByTestId('backlog.sprint.toggle')).toHaveAttribute('aria-expanded', 'true');
   // its first three tasks by rank - the story and its two sub-tasks -, the bug fourth on its full list
   await expect(active.getByTestId('backlog.task')).toHaveCount(3);
@@ -137,6 +142,12 @@ test('the backlog: its sprints and the backlog proper, and the full list of the 
   const planned = part(page, seed.planned);
   await expect(planned.getByTestId('backlog.sprint.name')).toHaveText('Fraud checks');
   await expect(planned.getByTestId('backlog.sprint.toggle')).toHaveAttribute('aria-expanded', 'false');
+  // "Start sprint" is off while a sprint is active, and the page says why in a sentence the button names
+  await expect(planned.getByTestId('backlog.sprint.start')).toHaveAttribute('aria-disabled', 'true');
+  await expect(page.getByTestId('backlog.start.active')).toHaveText(
+    'The board has an active sprint: complete it first.',
+  );
+  await expect(planned.getByTestId('backlog.sprint.start')).toHaveAttribute('aria-describedby', 'backlog-start-active');
   await expect(part(page, seed.unnamed)).toHaveCount(0);
   // the backlog proper: its first ten of eleven, and "Show all"
   const backlog = part(page, 'backlog');
@@ -276,7 +287,7 @@ test('the acts on a sprint: create, complete into the backlog and start, each sa
   const start = page.getByTestId('backlog.start.dialog');
   await expect(start.getByTestId('backlog.start.first')).toHaveValue(seed.today);
   // the hub's days are UTC days, and the dialog says so with the UTC day it proposes
-  await expect(start.getByTestId('backlog.start.utc')).toContainText(`today is ${seed.today} in UTC`);
+  await expect(start.getByTestId('backlog.start.utc')).toContainText(`today is ${formatDay(seed.today, 'en')} in UTC`);
   await checks(page);
   await picture(page, info, '08-start');
   await start.getByTestId('backlog.start.dialog.save').click();

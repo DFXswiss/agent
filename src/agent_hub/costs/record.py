@@ -3,11 +3,11 @@
 The counters of ADR-477 carry no time; the hour table does. Each writer of a counter adds the same delta to the hour
 it belongs to, in its own transaction, so the hour table and the totals always agree:
 
-- `tokens(...)`: the `usage` item (`agent_hub.usage.outbox.handle_usage`) - its tokens (input + output + cache read +
-  cache write) and its `cost_micro_usd` delta to the hour of the request (`request_time`: the item's `at`, never after
-  the hub's receive time nor before the session's start - the time `agent_hub.billing.outbox.book_tokens` books the
-  real token charge at, so a late outbox puts computed and real costs into the same hour), with the model of the item,
-  else the session's (`''` when neither is known);
+- `add(...)`: the `usage` items of a push (`agent_hub.usage.outbox.write`) - their tokens (`token_count`: input +
+  output + cache read + cache write) and their `cost_micro_usd` delta to the hour of the request (`request_time`: the
+  item's `at`, never after the hub's receive time nor before the session's start - the time
+  `agent_hub.billing.outbox.book_tokens` books the real token charge at, so a late outbox puts computed and real costs
+  into the same hour), with the model of the item, else the session's (`''` when neither is known);
 - `add_reserved(...)`: the `runtime` items of a push (`agent_hub.consumption.outbox.write`) - every quantity they add
   to `reservation_counter`, split over the UTC hours its interval covers in proportion to their length, largest
   remainder first (`hour_parts`, `agent_hub.consumption.prices.shares`), so the parts add up to the quantity; the base
@@ -86,10 +86,9 @@ def request_time(now: datetime, reported: str | None, created: datetime) -> date
     return max(moment, created)
 
 
-def tokens(connection: Connection, session: UUID | str, at: datetime, model: str | None, delta: Any) -> None:
-    """The token delta of a `usage` item to the hour of its request `at` (module docstring)."""
-    counted = sum(int(getattr(delta, name)) for name in TOKENS)
-    add(connection, session, hour_of(at), "tokens", counted, model=model or "", value=int(delta.cost_micro_usd))
+def token_count(delta: Any) -> int:
+    """The tokens of a `usage` item's delta that count (`TOKENS`)."""
+    return sum(int(getattr(delta, name)) for name in TOKENS)
 
 
 def hours(start: datetime, end: datetime) -> list[tuple[int, datetime, datetime]]:

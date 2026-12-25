@@ -479,7 +479,7 @@ POST /v1/device/operations,3.6,2026-12-25T13:04:17.255Z,
 
 POST /v1/device/orchestrator-pairings,7.4,2026-12-24T20:54:20.072Z,
 
-POST /v1/device/outbox,123.1,2026-12-25T00:06:15.712Z,
+POST /v1/device/outbox,110.9,2026-12-25T18:23:44.632Z,
 
 GET /v1/device/personal-rules/{owner},0,0,
 

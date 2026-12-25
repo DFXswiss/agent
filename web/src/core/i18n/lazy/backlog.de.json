@@ -74,7 +74,7 @@
   "act.capacity": "Das würde den Sprint über 50 Aufgaben füllen, die Unteraufgaben mitgezählt. Nichts wurde geändert.",
   "act.active": "Das Board hat schon einen aktiven Sprint. Schliesse ihn zuerst ab.",
   "act.state": "Der Sprint hat sich inzwischen geändert. Schliesse diesen Dialog und sieh dir den Backlog erneut an.",
-  "act.archived": "Der Sprint oder sein Board wurde inzwischen archiviert. Nichts wurde gestartet; schliesse diesen Dialog und sieh dir den Backlog erneut an.",
+  "act.archived": "Der Sprint oder sein Board wurde inzwischen archiviert. Nichts wurde geändert; schliesse diesen Dialog und sieh dir den Backlog erneut an.",
   "act.failed": "Das konnte nicht gespeichert werden: {reason}",
   "done.created": "{sprint} wurde angelegt.",
   "done.created-unnamed": "Der Sprint wurde ohne Namen angelegt.",
