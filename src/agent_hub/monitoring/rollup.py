@@ -105,12 +105,17 @@ PRUNE_CHUNK = 2_500
 ms."""
 PRUNE_ROLLUPS_CHUNK = 1_000
 """Rollups one statement deletes: the trigger copies each to `hub.metric_rollup_removed`."""
-PRUNE_SAMPLES, PRUNE_ROLLUPS = (
-    f"DELETE FROM hub.{table} WHERE ctid = ANY(ARRAY(SELECT ctid FROM hub.{table}"
+PRUNE_SAMPLES = (
+    "DELETE FROM hub.metric_sample WHERE ctid = ANY(ARRAY(SELECT ctid FROM hub.metric_sample"
     " WHERE ts >= %(low)s AND ts < %(before)s ORDER BY ts LIMIT %(rows)s)) RETURNING ts"
-    for table in ("metric_sample", "metric_rollup")
 )
-"""Delete the oldest `rows` rows from `low` on before `before` (by the index on `ts`)."""
+"""Delete the oldest `rows` rows from `low` on before `before` (by the index on `ts`). Each table is written out, so
+the guard of the deletes (`tests/platform/hub/storage/test_history.py`) sees which one a statement empties."""
+PRUNE_ROLLUPS = (
+    "DELETE FROM hub.metric_rollup WHERE ctid = ANY(ARRAY(SELECT ctid FROM hub.metric_rollup"
+    " WHERE ts >= %(low)s AND ts < %(before)s ORDER BY ts LIMIT %(rows)s)) RETURNING ts"
+)
+"""As `PRUNE_SAMPLES`, for the rollups."""
 LONG_AGO = datetime.min.replace(tzinfo=UTC)
 ROLLUP_RETENTION = timedelta(days=90)
 LATE_COMMIT_SECONDS = 300
