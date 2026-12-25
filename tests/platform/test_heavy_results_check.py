@@ -1072,13 +1072,38 @@ def named_modules(file: str, text: str) -> set[str]:
     return found
 
 
+SHARED = 5
+"""The most runs that import a source file with an entry of its own; a file of more is shared and central (ADR-2663)."""
+
+
+def without_topic(root: Path, definition: Any) -> list[str]:
+    """The central source files that have a test of the same path and name: it lies in a run by its directory alone."""
+    found = []
+    for top in (source for source in definition.code if source.endswith("/")):
+        for path in (root / top).rglob("*"):
+            file = path.relative_to(root).as_posix()
+            owner = max((other for other in definition.code if other[-1] == "/" and file.startswith(other)), key=len)
+            if path.suffix not in (".py", ".ts", ".tsx") or owner != top or file in definition.code:
+                continue
+            tests = [f"{tests}{heavy.mirrored(file.removeprefix(top))}" for tests in definition.code[top]]
+            if any((root / test).is_file() or (root / f"{test}x").is_file() for test in tests):
+                found.append(file)
+    central: list[str] = heavy.touched(definition, found).central
+    return central
+
+
 def misplaced(root: Path, definition: Any) -> list[str]:
-    """What the entries of `code` for single source files say other than the imports of the tests do.
+    """What the entries of `code` for single source files say other than the imports of the tests do, and the files that
+    lack an entry: those `without_topic` that at least one run imports and at most `SHARED` do.
 
     A test file imports a source file itself, through a file beside the tests that it imports, or through a
     `conftest.py` above it. That a source file imports another one does not count, as for a topic."""
     entries = {source: tests for source, tests in definition.code.items() if not source.endswith("/")}
-    sources = {source.removeprefix("src/").rpartition(".")[0]: source for source in entries}
+    bare = without_topic(root, definition)
+    sources = {
+        source.removeprefix("src/").rpartition(".")[0].removesuffix("/__init__").removesuffix("/index"): source
+        for source in (*entries, *bare)
+    }
     names: dict[str, set[str]] = {}
     for top in ("tests", "web/tests", "web/e2e"):
         for path in (root / top).rglob("*"):
@@ -1107,20 +1132,29 @@ def misplaced(root: Path, definition: Any) -> list[str]:
     tests = [file for file in names if any(file.startswith(top) and Path(file).match(name) for top, name in patterns)]
     imports = {test: found for test in tests if (found := imported(test))}
     wrong = [f"{source}: no such file" for source in entries if not (root / source).is_file()]
+    importers: dict[str, dict[str, str]] = {source: {} for source in (*entries, *bare)}
+    """By source file, the first test file of each run that imports it."""
+    for test in sorted(imports):
+        for source in imports[test]:
+            for name in heavy.runs_of_file(definition, test):
+                importers[source].setdefault(name, test)
     for source, listed in entries.items():
         wrong += [f"{source}: {test} does not import it" for test in listed if source not in imports.get(test, ())]
+        if len(importers[source]) > SHARED:
+            wrong.append(f"{source}: {len(importers[source])} runs import it, more than {SHARED}, so it has no entry")
+            continue
         runs = {name for test in listed for name in heavy.runs_of_file(definition, test)}
-        missing: dict[str, str] = {}
-        for test in sorted(test for test, found in imports.items() if source in found):
-            for name in heavy.runs_of_file(definition, test) - runs:
-                missing.setdefault(name, test)
+        missing = {name: test for name, test in importers[source].items() if name not in runs}
         wrong += [f"{source}: the run {name} is missing, its {test} imports it" for name, test in missing.items()]
+    for source in bare:
+        if 1 <= len(importers[source]) <= SHARED:
+            wrong.append(f"{source}: no entry, for example {sorted(set(importers[source].values()))}")
     return sorted(wrong)
 
 
 def test_a_source_file_with_an_entry_of_its_own_belongs_to_every_run_that_imports_it(committed: Any) -> None:
-    """A run that starts to import such a file gets one of its test files into the entry; a file that many runs share
-    has no entry and stays central."""
+    """A run that starts to import such a file gets one of its test files into the entry. A new source file whose test
+    lies in a run by its directory alone gets an entry; one that more than `SHARED` runs import has none."""
     assert misplaced(ROOT, committed) == []
 
 
@@ -1166,6 +1200,61 @@ def test_an_entry_other_than_the_imports_is_found(repository: Repository) -> Non
     deep = 'def test_deep(monkeypatch):\n    monkeypatch.setattr("agent_a.one.LIMIT", 1)\n'
     repository.write("tests/deep/test_deep.py", deep)
     assert wrong() == [f"src/agent_a/one.py: the run {ONE} is missing, its tests/deep/test_deep.py imports it"]
+
+
+def test_a_missing_entry_and_one_of_a_shared_file_are_found(repository: Repository) -> None:
+    names = ["c", "d", "e", "f"]
+    repository.definition["runs"] += [
+        {"name": f"unit/{name}", "kind": "pytest", "paths": [f"tests/{name}/"]} for name in names
+    ]
+    repository.definition["discovery"]["vitest"]["files"].append("*.test.tsx")
+    topics = {"src/agent_a/": ["tests/"], "src/agent_a/c/": ["tests/c/"], "web/src/": ["web/tests/"]}
+    files = {
+        "src/agent_a/one.py": "",
+        "src/agent_a/unused.py": "",
+        "src/agent_a/untested.py": "",
+        "src/agent_a/c/__init__.py": "",
+        "src/agent_a/c/three.py": "",
+        "web/src/TopRow.tsx": "",
+        "tests/test_one.py": "from agent_a import one, untested\n",
+        "tests/test_unused.py": "",
+        "tests/c/test_three.py": "from agent_a.c import three\n",
+        "web/tests/top-row.test.tsx": "import { TopRow } from '../src/TopRow';\n",
+    }
+    for file, text in files.items():
+        repository.write(file, text)
+
+    def wrong(entries: dict[str, list[str]]) -> list[str]:
+        repository.definition["code"] = topics | entries
+        repository.save()
+        return misplaced(repository.root, heavy.load(repository.root))
+
+    one, three, row = ("src/agent_a/one.py", "src/agent_a/c/three.py", "web/src/TopRow.tsx")
+    right = {
+        one: ["tests/test_one.py"],
+        three: ["tests/c/test_three.py"],
+        row: ["web/tests/top-row.test.tsx"],
+    }
+    # no run imports `unused`, and `untested` has no test of its own name: both stay central
+    assert wrong(right) == []
+    assert wrong({}) == [
+        f"{three}: no entry, for example ['tests/c/test_three.py']",
+        f"{one}: no entry, for example ['tests/test_one.py']",
+        f"{row}: no entry, for example ['web/tests/top-row.test.tsx']",
+    ]
+    # with the run of `tests/`, five runs import it, then six
+    for name in names:
+        repository.write(f"tests/{name}/test_{name}.py", "from agent_a import one\n")
+    five = [f"tests/{name}/test_{name}.py" for name in names]
+    assert wrong(right | {one: [*right[one], *five]}) == []
+    assert wrong({name: tests for name, tests in right.items() if name != one}) == [
+        f"{one}: no entry, for example {sorted([*right[one], *five])}"
+    ]
+    repository.write("tests/test_a.py", FILES["tests/test_a.py"] + "from agent_a import one\n")
+    assert wrong(right | {one: [*right[one], *five]}) == [
+        f"{one}: 6 runs import it, more than {SHARED}, so it has no entry"
+    ]
+    assert wrong({name: tests for name, tests in right.items() if name != one}) == []
 
 
 @pytest.mark.parametrize(

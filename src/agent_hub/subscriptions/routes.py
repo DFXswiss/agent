@@ -734,20 +734,36 @@ class TransferItemBody(BaseModel):
     failed: Annotated[str, Field(pattern="^[a-z0-9_]{1,64}$")] | None = None
 
 
+Epoch = Annotated[int, Field(strict=True, ge=1, le=2147483647)]
+
+
 class RotateBody(BaseModel):
-    """Body of `POST /v1/orgs/{org}/credentials/rotate` (ADR-1892 section 2): `records` holds every record the
-    organization can hold - its subscriptions, `records.MAX_SUBSCRIPTIONS` of each program (ADR-1882, the owner decision
-    of 2026-12-24), its `github` records and one primary record per kind of `records.ORG_SINGLE_KINDS` (ADR-1882 as
-    amended on 2026-12-21; its KAS login, ADR-418 as amended on 2026-12-23)."""
+    """Body of `POST /v1/orgs/{org}/credentials/rotate` (ADR-1892 section 2): `records` holds every record of an
+    organization with at most `orgowned.MAX_ROTATED` of them; more, up to every record an organization can hold
+    (`orgowned.MAX_FULL`), are refused there with the reason `rotation_in_parts` (`orgowned.rotate_org`), which says
+    what to do. A longer list is no rotation: the model refuses it at its first item too many and reads no further, so
+    a body of 4 MiB full of empty items costs no validation of each (ADR-1191)."""
 
     model_config = ConfigDict(extra="forbid")
-    epoch: Annotated[int, Field(strict=True, ge=1, le=2147483647)]
+    epoch: Epoch
     wraps: list[dict[str, Any]] = Field(min_length=1, max_length=1000)
-    records: list[dict[str, Any]] = Field(
-        max_length=len(records.SUBSCRIPTION_KINDS) * records.MAX_SUBSCRIPTIONS
-        + records.MAX_GITHUB_RECORDS
-        + len(records.ORG_SINGLE_KINDS)
-    )
+    records: list[dict[str, Any]] = Field(max_length=orgowned.MAX_FULL)
+
+
+class RotationRecordsBody(BaseModel):
+    """Body of `POST /v1/orgs/{org}/credentials/rotations/{id}/records` (ADR-1882): one part of the records."""
+
+    model_config = ConfigDict(extra="forbid")
+    epoch: Epoch
+    records: list[dict[str, Any]] = Field(min_length=1, max_length=orgowned.MAX_PART)
+
+
+class RotationFinishBody(BaseModel):
+    """Body of `POST /v1/orgs/{org}/credentials/rotations/{id}/finish` (ADR-1882)."""
+
+    model_config = ConfigDict(extra="forbid")
+    epoch: Epoch
+    wraps: list[dict[str, Any]] = Field(min_length=1, max_length=1000)
 
 
 @router.post(
@@ -909,3 +925,66 @@ async def post_org_rotate(context: Context, principal: CurrentPrincipal, org: st
     rotation = await _in_transaction(context, work)
     notices.hint_devices(rotation.devices, found)
     return {"epoch": body.epoch, "records": len(body.records)}
+
+
+@router.post(
+    "/v1/orgs/{org}/credentials/rotations/{id}/records",
+    auth="browser",
+    right="org:admin",
+    feature=ORG_SUBSCRIPTIONS,
+)
+async def post_org_rotation_records(
+    context: Context, principal: CurrentPrincipal, org: str, id: str, body: RotationRecordsBody
+) -> dict[str, Any]:
+    """Upload one part of the records of a rotation of the organization's credential key
+    (`orgowned.put_rotation_records`); the organization's key and records stay as they are."""
+    user, found, rotation, now = user_id(principal), path_id(org), path_id(id), context.clock()
+    session = session_paired(principal)
+
+    def work(connection: Any) -> int:
+        return orgowned.put_rotation_records(
+            connection,
+            org=found,
+            user=user,
+            author=user_author(connection, principal),
+            rotation=rotation,
+            epoch=body.epoch,
+            record_list=body.records,
+            now=now,
+            session=session,
+        )
+
+    return {"records": await _in_transaction(context, work)}
+
+
+@router.post(
+    "/v1/orgs/{org}/credentials/rotations/{id}/finish",
+    auth="browser",
+    right="org:admin",
+    feature=ORG_SUBSCRIPTIONS,
+)
+async def post_org_rotation_finish(
+    context: Context, principal: CurrentPrincipal, org: str, id: str, body: RotationFinishBody
+) -> dict[str, Any]:
+    """Rotate the organization's credential key with the records uploaded for the rotation
+    (`orgowned.finish_rotation`)."""
+    user, found, rotation, now = user_id(principal), path_id(org), path_id(id), context.clock()
+    session = session_paired(principal)
+
+    def work(connection: Any) -> tuple[records.Rotation, int]:
+        return orgowned.finish_rotation(
+            connection,
+            org=found,
+            user=user,
+            author=user_author(connection, principal),
+            rotation=rotation,
+            epoch=body.epoch,
+            wraps=body.wraps,
+            now=now,
+            root_key=context.config.platform_root_key,
+            session=session,
+        )
+
+    rotated, count = await _in_transaction(context, work)
+    notices.hint_devices(rotated.devices, found)
+    return {"epoch": body.epoch, "records": count}

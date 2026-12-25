@@ -56,6 +56,8 @@ class Hub:
         """The organization's records of the second program's subscription kind (ADR-1882 as amended)."""
         self.program_rows: list[Any] | None = None
         """`program_records` of the answer as the hub sends it (None: a hub before ADR-1882 as amended, no field)."""
+        self.parts: list[tuple[str, list[Json]]] = []
+        """The parts of a rotation as they came, each with the ID of its rotation."""
         self.gone: set[str] = set()
         """Records the list names that are gone when read (`404 not_found`)."""
         self.own_identity: Json | None = None
@@ -158,15 +160,30 @@ class Hub:
         if method == "GET" and path.startswith("/v1/github-identities/"):
             rid = path.rsplit("/", 1)[1]
             return {"owner_id": self.org, "owner_kind": "org", "primary": False, "record": self.company[rid]}
+        if method == "POST" and path.startswith(f"{base}/credentials/rotations/"):
+            _, rotation, step = path.rsplit("/", 2)
+            return self._rotation(rotation, step, body)
         if (method, path) == ("POST", f"{base}/credentials/rotate"):
-            assert body["epoch"] == self.org_epoch + 1
-            for record in body["records"]:
-                kind = record["header"]["kind"]
-                found = {"github": self.company, PROGRAM: self.program}.get(kind, self.records)
-                found[record["header"]["id"]] = record
-            self.org_epoch = body["epoch"]
-            return {"epoch": body["epoch"], "records": len(body["records"])}
+            return self._rotated(body["epoch"], body["records"])
         raise AssertionError((method, path))
+
+    def _rotated(self, epoch: int, records: list[Json]) -> Json:
+        assert epoch == self.org_epoch + 1
+        for record in records:
+            kind = record["header"]["kind"]
+            found = {"github": self.company, PROGRAM: self.program}.get(kind, self.records)
+            found[record["header"]["id"]] = record
+        self.org_epoch = epoch
+        return {"epoch": epoch, "records": len(records)}
+
+    def _rotation(self, rotation: str, step: str, body: Json) -> Json:
+        """A step of a rotation in parts (`orgowned.put_rotation_records`, `orgowned.finish_rotation`)."""
+        if step == "records":
+            assert body["epoch"] == self.org_epoch + 1
+            self.parts.append((rotation, body["records"]))
+            return {"records": len(body["records"])}
+        assert (step, {made for made, _part in self.parts}) == ("finish", {rotation})
+        return self._rotated(body["epoch"], [record for _made, part in self.parts for record in part])
 
     def _meta(self, rid: str) -> Json:
         header = self.records[rid]["header"]
@@ -481,6 +498,36 @@ def _gap(account: Account) -> Json:
     account.ok = {2: account.ok[1]}
     account.hub.org_epoch = 2
     return _program(account, epoch=1)
+
+
+def test_a_rotation_of_more_records_uploads_them_in_parts(account: Account, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Beyond `ROTATED_AT_ONCE` records the tool uploads them in parts and then switches the key once; every record is
+    sealed under the next epoch, none left out and none twice."""
+    ids = [account.own(f"{n}@example.com") for n in range(5)]
+    args = SimpleNamespace(org=account.org, domain="example.com", dry_run=False, job=None, back=False)
+    orgsubs.transfer(account, args, None)  # type: ignore[arg-type]
+    monkeypatch.setattr(orgsubs, "ROTATED_AT_ONCE", 4)
+    monkeypatch.setattr(orgsubs, "PART_RECORDS", 2)
+    account.hub.calls.clear()  # the transfer made the first epoch, a rotation in one request without a record
+    assert _rotate(account) == {"org_id": account.org, "epoch": 2, "records": 5}
+    assert [len(part) for _rotation, part in account.hub.parts] == [2, 2, 1]
+    assert sorted(record["header"]["id"] for _rotation, part in account.hub.parts for record in part) == sorted(ids)
+    base = f"/v1/orgs/{account.org}/credentials/"
+    sent = [path.removeprefix(base) for method, path in account.hub.calls if method == "POST" and path.startswith(base)]
+    rotation = account.hub.parts[0][0]
+    assert sent == [f"rotations/{rotation}/records"] * 3 + [f"rotations/{rotation}/finish"]
+    assert all(account.hub.records[rid]["header"]["epoch"] == 2 for rid in ids)
+
+
+def test_a_part_keeps_to_the_size_of_a_request() -> None:
+    records = [{"ct": "x" * size} for size in (10, 10, 25, 5, 40, 1)]
+    before, orgsubs.PART_BYTES = orgsubs.PART_BYTES, 30
+    try:
+        parts = [[len(record["ct"]) for record in part] for part in orgsubs._parts(records)]
+    finally:
+        orgsubs.PART_BYTES = before
+    assert parts == [[10, 10], [25, 5], [40], [1]]  # a record larger than the bound goes alone
+    assert list(orgsubs._parts([])) == []
 
 
 def _rotate(account: Account) -> Json:

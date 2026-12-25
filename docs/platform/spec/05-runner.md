@@ -644,6 +644,7 @@ Steps (each idempotent):
   A newly assigned device therefore starts at the events of its own epochs, and its cursor moves past
   the older ones with the first page.
   A workgroup scope the device gets for the first time (no cursor) begins at its present position (ADR-538 §6a): the device loads the state kinds (`settings.workgroup`, `task.meta`, `task.agent_name`, the whiteboard kinds) up to the position the hub names with them (`heads=true`), sets its cursor there and keeps it in `inbox_start`; it loads no history.
+  A begin keeps the position of each event it handled (`inbox_begin`), so one that fails or is cut off goes on behind it with the next pull; one pull reads at most 1000 pages of a begin and the next one, which starts at once, goes on, so no number of events is too many.
   What lies below the position is fetched only as something names it (`Inbox.fetch`, the same checks and consumers): a routed prompt by its `scope_seq`, a child's `operation.params` and an operation's `operation.result` by `ref`, a task's chat by `task` (`queries.refetch`).
   A fetch that fails never stands for "nothing there".
   The org scope holds only state and is pulled from its start; a scope with a cursor is never begun again.
@@ -3758,6 +3759,12 @@ Otherwise the runner provisions the direct form:
   is written with `renewal: true` (`PUT /v1/device/credentials/{owner}/openai_subscription`); after a
   `version_conflict` the new tokens are merged into the current record only while it still holds the replaced refresh
   token, else a newer login won and the row goes (`quota.program_renewal`, the steps of `quota.renewal`).
+- **An organization's records by ID (ADR-1882 as amended on 2026-12-24).**
+  The organization's primary record stays in `runner.credential_cache`; every further one is kept by its ID in `runner.subscription_cache` (`credentials.program_records`).
+  An order opens exactly the record it names, else `unreadable`, and a deleted record is withdrawn from the sessions that hold exactly it.
+  `program.login` for an organization takes `subscription_id`, `name` and `note`; without `subscription_id` it writes the primary record.
+  Towards a hub with `subscriptions.api >= 9` the device lists the organization's records on its change notice, and the elected device renews each further one with `PUT /v1/device/subscriptions/{id}` (its pending renewal in `runner.program_renewal`, one row per record) and reports per record ID what it needs (`quota.need` with `unavailable`, no reading of a quota).
+  The hub orders a further record only to a device that announced `model.program_records`, which this runner does.
 
 ### 10.3 Session environment (allow-list; nothing inherited)
 

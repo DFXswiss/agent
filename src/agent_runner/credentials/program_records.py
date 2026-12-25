@@ -1,0 +1,207 @@
+"""An organization's subscriptions of the second agent program by record ID (ADR-1882 as amended on 2026-12-24).
+
+An organization holds one primary `openai_subscription` record and further ones. This device keeps the primary one where
+it always was, in `runner.credential_cache` under the organization and the kind (`cache.py`; it is unique there), and
+every further one by its ID in `runner.subscription_cache` (`subscriptions.py`), as the first program's further
+subscriptions. No record takes the place of another, and a caller that names a record ID gets exactly that record:
+
+- `opened(context, org, kind, record_id)`: `(header, body)` of exactly the record `record_id` of the organization, for
+  one use, whichever of the two places holds it. A cached further record is opened from the cache; else the primary one
+  when it is that record (fetched when none is cached); else the record is read by its ID once, unless this device
+  already knows it as another owner's. At most three reads of the hub, none repeated. Anything else is
+  `CredentialUnavailable`: `missing` when the organization holds no primary record and the hub does not know the ID,
+  else the reason why it does not open - `invalid` also when the hub refuses a read or cannot be reached, so an order is
+  refused `unreadable` and the hub decides again. Never another record.
+- `held(conn, owner, kind, record_id)`: this device caches that record for that owner - a local read only.
+- `sync(context, owner, desired)`: the organization's further records follow the hub's list (`subscriptions.sync_owner`)
+  on its change notice; nothing towards a hub below `API`, which does not know the list of the kind, and nothing for a
+  person, who holds one record of it.
+- `store_login(...)`: the login of one record - by ID a further one or the primary one, without an ID the primary one.
+"""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator, Mapping, Sequence
+from contextlib import asynccontextmanager
+from typing import Any, cast
+
+from psycopg import AsyncConnection
+
+from agent_runner.credentials import cache, subscriptions
+from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused, Sleep
+from agent_runner.crypto.ids import uuid7
+from agent_runner.orgs.book import book_for
+from agent_runner.orgs.db import session
+from agent_runner.sync.http import HubRefusal, HubTransportError
+
+KIND = subscriptions.PROGRAM_KIND
+API = 9
+"""`subscriptions.api` from which the hub lists an organization's records of the second program by ID, answers and takes
+each by its ID and keeps the need of each (`agent_hub.subscriptions.device_state.API`)."""
+
+Opened = tuple[dict[str, Any], dict[str, Any]]
+
+
+def api(desired: Mapping[str, Any] | None) -> bool:
+    """The hub announces `subscriptions.api >= API` in its device state."""
+    found = None if desired is None else desired.get("subscriptions")
+    version = found.get("api") if isinstance(found, Mapping) else None
+    return isinstance(version, int) and not isinstance(version, bool) and version >= API
+
+
+async def is_org(context: Any, owner: str) -> bool:
+    """`owner` is an organization this device acts in, by its verified logs."""
+    book = book_for(context)
+    async with session(context.pool) as conn:
+        await book.ensure_loaded(conn)
+    return owner in book.acting_orgs()
+
+
+async def sync(context: Any, owner: str, desired: Mapping[str, Any] | None) -> bool:
+    """The organization's further records as the hub lists them (module docstring); False when nothing was read."""
+    if not api(desired) or not await is_org(context, owner):
+        return False
+    return await subscriptions.sync_owner(context, owner, KIND)
+
+
+def _id(record: Mapping[str, Any]) -> object:
+    header = record.get("header")
+    return header.get("id") if isinstance(header, Mapping) else None
+
+
+async def held(conn: AsyncConnection[Any], owner: str, kind: str, record_id: str) -> bool:
+    """This device caches the record `record_id` of `kind` for `owner`, as its primary or as a further one."""
+    primary = await cache.cached(conn, owner, kind)
+    if primary is not None and _id(primary[1]) == record_id:
+        return True
+    if kind != KIND:
+        return False
+    further = await subscriptions.cached(conn, record_id, kind)
+    return further is not None and further.owner == owner
+
+
+async def _known_elsewhere(conn: AsyncConnection[Any], org: str, kind: str, record_id: str) -> bool:
+    """This device caches the record for another owner."""
+    further = await subscriptions.cached(conn, record_id, kind)
+    if further is not None:
+        return further.owner != org
+    cur = await conn.execute(
+        "SELECT 1 FROM runner.credential_cache WHERE kind = %s AND owner_id <> %s AND record->'header'->>'id' = %s",
+        (kind, org, record_id),
+    )
+    return await cur.fetchone() is not None
+
+
+async def _primary(context: Any, org: str, kind: str, record_id: str) -> Opened | None:
+    """The organization's primary record when it is `record_id`, None when it is another one."""
+    async with cache.opened_header(context, org, kind) as (header, body):
+        return (header, dict(body)) if header.get("id") == record_id else None
+
+
+async def _further(context: Any, found: subscriptions.Subscription) -> Opened:
+    async with subscriptions.opened(context, found) as body:
+        return cast(dict[str, Any], found.record["header"]), dict(body)
+
+
+async def _open(context: Any, org: str, kind: str, record_id: str) -> Opened:
+    async with session(context.pool) as conn:
+        cached = await subscriptions.cached(conn, record_id, kind)
+    if cached is not None and cached.owner == org:
+        return await _further(context, cached)
+    failed = CredentialUnavailable("invalid")
+    try:
+        primary = await _primary(context, org, kind, record_id)
+    except CredentialUnavailable as exc:
+        failed, primary = exc, None
+    if primary is not None:
+        return primary
+    async with session(context.pool) as conn:
+        if await _known_elsewhere(conn, org, kind, record_id):
+            raise failed
+    found = await subscriptions.fetch(context, record_id, kind)
+    if found is None or found.owner != org:
+        raise failed
+    if not found.primary:
+        return await _further(context, found)
+    # the primary one after all: the cached one is another record or an older state of it
+    await cache.fetch(context, org, kind)
+    primary = await _primary(context, org, kind, record_id)
+    if primary is None:
+        raise CredentialUnavailable("invalid")
+    return primary
+
+
+@asynccontextmanager
+async def opened(context: Any, org: str, kind: str, record_id: str) -> AsyncIterator[Opened]:
+    """`(header, body)` of exactly the organization's record `record_id` for the duration of the block (module
+    docstring)."""
+    try:
+        header, body = await _open(context, org, kind, record_id)
+    except (RecordRefused, HubRefusal, HubTransportError):  # a read of the hub that gave no record
+        raise CredentialUnavailable("invalid") from None
+    try:
+        yield header, body
+    finally:
+        body.clear()
+
+
+async def _store_primary(
+    context: Any,
+    owner: str,
+    record_id: str | None,
+    fields: Mapping[str, object],
+    *,
+    request_id: str,
+    delays: Sequence[float],
+    sleep: Sleep | None,
+) -> int:
+    """The login of an organization's primary record; with `record_id` only while the primary record is that one."""
+
+    async def slot() -> tuple[int, str, Mapping[str, object]]:
+        kept: dict[str, object] = {}
+        try:
+            record = await cache.fetch(context, owner, KIND)
+            if record is None:
+                version, current = 0, uuid7()
+            else:
+                version, current = int(record["header"]["version"]), str(record["header"]["id"])
+                previous = await cache.open_record(context, owner, KIND, record)
+                try:
+                    kept = subscriptions.kept_fields(KIND, previous, fields)
+                finally:
+                    previous.clear()
+        except (CredentialUnavailable, RecordRefused):
+            # it does not verify or open here: the login replaces it, as before (`cache.current_slot`)
+            version, current = await cache.current_slot(context, owner, KIND)
+        if record_id is not None and current != record_id:
+            raise CredentialUnavailable("refused", "not_found")
+        return version, current, {**kept, **fields}
+
+    return await cache.put(context, owner, KIND, fields, request_id, delays=delays, sleep=sleep, slot=slot)
+
+
+async def store_login(
+    context: Any,
+    owner: str,
+    record_id: str | None,
+    fields: Mapping[str, object],
+    request_id: str,
+    *,
+    delays: Sequence[float] = (),
+    sleep: Sleep | None = None,
+) -> int:
+    """Store a login as the owner's record `record_id`, a further one or the primary one; without an ID as the primary
+    one (module docstring). The stored version. `name`, `note` and - for the same account - `email` of the record stay
+    unless `fields` names them."""
+    if record_id is not None:
+        try:
+            return await subscriptions.store_login(
+                context, owner, record_id, fields, request_id, kind=KIND, delays=delays, sleep=sleep
+            )
+        except CredentialUnavailable as unavailable:
+            if unavailable.code != "primary":
+                raise
+    elif not await is_org(context, owner):
+        # a person's one record: the write from before, which reads the current record for its version and ID only
+        return await cache.put(context, owner, KIND, fields, request_id, delays=delays, sleep=sleep)
+    return await _store_primary(context, owner, record_id, fields, request_id=request_id, delays=delays, sleep=sleep)
