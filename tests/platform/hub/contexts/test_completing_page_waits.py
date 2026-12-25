@@ -39,11 +39,12 @@ from tests.platform.hub.tasks.support import audit_rows
 
 TARGET = "/v1/device/pr-outcomes"
 MERGED_AT = "2026-11-30T09:15:00.000Z"
-WAITS = 21
-"""The waits of a completing page (two items per task), counted on this change's head: before it a page waited 28 times
-(the lock and each read under it, the attention derivation's reads one by one, a second lock of the tasks, the main
-sessions and the core repositories one after the other). A page whose rule books more than `CLOSE_IN_REQUEST` tasks
-waits once more: the `task` frames of the tasks it leaves `completing` are read together
+WAITS = 22
+"""The waits of a completing page (two items per task): 21 as counted on the head of #1633, before which a page waited
+28 times (the lock and each read under it, the attention derivation's reads one by one, a second lock of the tasks, the
+main sessions and the core repositories one after the other), and one since #2291: the candidates with an open to-do
+are read in one statement for the whole page (`completion._todos_open`). A page whose rule books more than
+`CLOSE_IN_REQUEST` tasks waits once more: the `task` frames of the tasks it leaves `completing` are read together
 (`contexts.store.mark_frames`)."""
 
 

@@ -448,8 +448,8 @@ def register(tree: Tree) -> None:
         "create or replace a rule (an admin); it acts with your rights",
         writes=True,
         example=(
-            "agent-platform automation save --org <org_id> --name Done --trigger pull_merged"
-            ' --action \'{"kind": "status", "status": "completed"}\''
+            "agent-platform automation save --org <org_id> --topic <topic_id> --trigger status_changed"
+            ' --action \'{"kind":"notify","to":"watchers"}\' --name "Tell the watchers"'
         ),
         words="automation save rule regel anlegen ändern create change",
         then="agent-platform automation list --org <org_id>",
