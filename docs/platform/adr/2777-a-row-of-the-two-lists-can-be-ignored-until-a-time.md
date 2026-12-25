@@ -24,6 +24,8 @@ insbesondere wenn agents sehen dass andere session bereits daran arbeiten besond
 
 1. `docs/platform/test-results.csv` and `docs/platform/measurements/response-times.csv` have the last column `ignored_until`: a time in UTC such as `2027-01-10T00:00:00Z`, or nothing.
    A file or a row without the column is read as well, so an open pull request and an older release branch stay readable.
+   While the header of a list lacks the column, the scripts write it only into a row that is ignored and leave every other line as it is.
+   `--column` of each script gives the header and every row the column; a pull request of its own does that for both lists right after this one, so this one conflicts with no other renewed row.
 2. A time is valid while it lies ahead of the moment a check reads it, by at most 30 days.
    One further ahead or in another form fails every check, also for a row that passes otherwise.
    A time that has come changes nothing any more: the row counts as every other one.

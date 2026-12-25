@@ -133,7 +133,7 @@ def judge(rows: Mapping[str, Any], routes: Iterable[str], now: datetime) -> Verd
     wanted = sorted(set(routes), key=lambda name: name.partition(" ")[::-1])
     for name in wanted:
         reason = reason_of(rows[name], now) if name in rows else "no_row"
-        row = rows.get(name)
+        row: Any = rows.get(name)
         until, wrong = times.ignored(row.ignored_until, now) if row is not None else (None, "")
         if wrong:
             problems[wrong].append(name)

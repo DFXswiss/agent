@@ -75,6 +75,16 @@ export function tokenAddress(token: unknown): string | null {
   }
 }
 
+/**
+ * The address of a login of the second program: the one its access token names (`tokenAddress`), else the one kept in
+ * the opened record (`email`, ADR-1882 as amended on 2026-12-24 - a logged-out record has no token any more). The twin
+ * of `agent_platform.subaddresses.program_address`.
+ */
+export function programEmail(body: unknown): string | null {
+  if (!isRecord(body)) return null;
+  return tokenAddress(body.token) ?? (isAddress(body.email) ? body.email : null);
+}
+
 /** The reasons the hub names for a row without an address (`agent_hub.subscriptions.addresses.MISSING`). */
 export const HUB_MISSING = ['admins', 'owner', 'admins_login', 'owner_login', 'outside', 'absent'] as const;
 export type HubMissing = (typeof HUB_MISSING)[number];
@@ -353,12 +363,12 @@ export const reloadAfter = (outcomes: readonly AddressOutcome[]): boolean =>
 /** The owner's own login of the second program as its opened record names it. */
 export interface ProgramAddress extends OpenedRecord {
   readonly id: string;
-  /** The address its access token names (`tokenAddress`), null when it names none. */
+  /** The address its record names (`programEmail`), null when it names none. */
   readonly email: string | null;
 }
 
 /** The address of the owner's own login of the second program, opened from its stored record at every call (its
- *  address from its access token, `tokenAddress`): null without a record, `unopened` when it could not be read or
+ *  address by `programEmail`): null without a record, `unopened` when it could not be read or
  *  opened (no session, a failed read, a record that does not open). */
 export async function ownProgramAddress(context: RequestsContext): Promise<ProgramAddress | 'unopened' | null> {
   const { userId, identity } = context.store.getState().me;
@@ -371,7 +381,7 @@ export async function ownProgramAddress(context: RequestsContext): Promise<Progr
       id: String(opened.header.id),
       version: opened.header.version as number,
       sig: recordSig(record),
-      email: tokenAddress(isRecord(opened.body) ? opened.body.token : null),
+      email: programEmail(opened.body),
     };
   } catch {
     return 'unopened';

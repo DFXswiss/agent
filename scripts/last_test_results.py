@@ -19,6 +19,9 @@ days ahead at every moment a check reads it (`ignored` of `scripts/response_time
 `images/harness/RULES.md`, "What a pull request tests and measures". A pass that is entered takes the time back by
 itself, a failure leaves it. Nothing here changes a result.
 
+A file whose header has no `ignored_until` yet keeps that form: only a row that is ignored gets the column, so a change
+of one row changes no other line. `--column` gives the header and every row the column.
+
     python3 scripts/last_test_results.py --resolve
 
 resolves the conflict markers a merge left in the file: each run gets the row of its newer run of the two sides, as if
@@ -594,16 +597,24 @@ def apart(text: str) -> bool:
     return "\n\n" in text or len(text.splitlines()) < 3
 
 
-def text_of(rows: Rows, blank: bool = True) -> str:
-    """The file's text of `rows`, with a blank line between two of them unless `blank` is false."""
+def text_of(rows: Rows, blank: bool = True, every: bool = True) -> str:
+    """The file's text of `rows`, with a blank line between two of them unless `blank` is false, and with the last
+    column in the header and in every row unless `every` is false: then only in a row that is ignored."""
     out = io.StringIO()
     writer = csv.writer(out, lineterminator="\n")
-    writer.writerow(HEADER)
+    writer.writerow(HEADER if every else HEADER[:-1])
     for number, name in enumerate(sorted(rows)):
         if number and blank:
             out.write("\n")
-        writer.writerow((name, *rows[name]))
+        writer.writerow(times.line_of((name, *rows[name]), every))
     return out.getvalue()
+
+
+def store(file: Path, rows: Rows, every: bool = False) -> None:
+    """Write the file in the form it has (`apart`, `full` of `scripts/response_times.py`); with `every` each row gets
+    the last column."""
+    text = file.read_text(encoding="utf-8") if file.exists() else ""
+    file.write_text(text_of(rows, apart(text), every or times.full(text, HEADER)), encoding="utf-8")
 
 
 def enter(file: Path, found: Rows, definition: Any, now: datetime) -> None:
@@ -613,8 +624,7 @@ def enter(file: Path, found: Rows, definition: Any, now: datetime) -> None:
     with times.alone(file):
         old = refillable(held(file), now) if file.exists() else {}
         new = merged(old, found, [run.name for run in definition.runs], now)
-        blank = not file.exists() or apart(file.read_text(encoding="utf-8"))
-        file.write_text(text_of(new, blank), encoding="utf-8")
+        store(file, new)
 
 
 def ignore(file: Path, name: str, until: str) -> None:
@@ -624,7 +634,7 @@ def ignore(file: Path, name: str, until: str) -> None:
         if name not in rows:
             raise ReportError(f"{file}: no row {name}")
         rows[name] = rows[name]._replace(ignored_until=until)
-        file.write_text(text_of(rows, apart(file.read_text(encoding="utf-8"))), encoding="utf-8")
+        store(file, rows)
 
 
 def main(argv: Sequence[str] | None = None, root: Path = ROOT, now: datetime | None = None) -> int:
@@ -638,9 +648,10 @@ def main(argv: Sequence[str] | None = None, root: Path = ROOT, now: datetime | N
     parts.add_argument("--ignore", nargs=2, metavar=("RUN", "TIME"), help="ignore this row until TIME (UTC)")
     parts.add_argument("--unignore", metavar="RUN", help="count the row of this run again")
     parts.add_argument("--resolve", action="store_true", help="resolve the conflict markers of a merge in the file")
+    parts.add_argument("--column", action="store_true", help="give every row the column ignored_until")
     parser.add_argument("reports", nargs="*", type=Path, help="reports and lists of tests")
     args = parser.parse_args(argv)
-    if args.reports and (args.ignore or args.unignore or args.resolve):
+    if args.reports and (args.ignore or args.unignore or args.resolve or args.column):
         parser.error("a report is entered by a call of its own")
     now = now or datetime.now(UTC)
     try:
@@ -651,11 +662,15 @@ def main(argv: Sequence[str] | None = None, root: Path = ROOT, now: datetime | N
             ignore(args.file, name, until)
             print(f"{name}: ignored until {until}" if until else f"{name}: counts again")
             return 0
+        if args.column:
+            with times.alone(args.file):
+                store(args.file, held(args.file), every=True)
+            return 0
         definition = heavy_tests.load(root)
         if args.resolve:
             with times.alone(args.file):
                 rows = resolved(args.file.read_text(encoding="utf-8"), [run.name for run in definition.runs], now)
-                args.file.write_text(text_of(rows), encoding="utf-8")
+                store(args.file, rows)
             return 0
         rows = rows_of(readable(args.reports, args, root, now), args.leave_out)
         inventory = heavy_tests.tests_of(root, definition) if rows else None

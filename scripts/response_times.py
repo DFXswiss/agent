@@ -42,6 +42,9 @@ set and take back `ignored_until`. Until that time the row holds nothing back, w
 `images/harness/RULES.md`, "What a pull request tests and measures". A measurement of at most `BOUND_MS` that is entered
 takes the time back by itself, a slower one leaves it. Nothing here changes a duration or its time.
 
+A file whose header has no `ignored_until` yet keeps that form: only a row that is ignored gets the column, so a change
+of one row changes no other line. `--column` gives the header and every row the column.
+
     python3 scripts/response_times.py --resolve
 
 resolves the conflict markers a merge left in the file: each endpoint gets its newer measurement of the two sides, and
@@ -352,16 +355,28 @@ def apart(text: str) -> bool:
     return "\n\n" in text or len(text.splitlines()) < 3
 
 
-def text_of(rows: Sequence[Row], blank: bool = True) -> str:
-    """The file's text of `rows`, with a blank line between two of them unless `blank` is false."""
+def full(text: str, header: Sequence[str] = HEADER) -> bool:
+    """Whether every row of a file of either list is written with its last column: its header has it (one of the two
+    headers in the conflict of a merge), or there is no file yet."""
+    return not text or ",".join(header) in text.splitlines()
+
+
+def line_of(values: Sequence[str], every: bool) -> Sequence[str]:
+    """The fields of a line of either list: without an empty last one, unless `every` row has it (`full`)."""
+    return values if every or values[-1] else values[:-1]
+
+
+def text_of(rows: Sequence[Row], blank: bool = True, every: bool = True) -> str:
+    """The file's text of `rows`, with a blank line between two of them unless `blank` is false, and with the last
+    column in the header and in every row unless `every` is false: then only in a row that is ignored."""
     out = io.StringIO()
     writer = csv.writer(out, lineterminator="\n")
-    writer.writerow(HEADER)
+    writer.writerow(HEADER if every else HEADER[:-1])
     for number, row in enumerate(rows):
         if number and blank:
             out.write("\n")
         at = written(row.measured_at) if row.measured_at else NEVER
-        writer.writerow((row.endpoint, row.duration_ms, at, row.ignored_until))
+        writer.writerow(line_of((row.endpoint, row.duration_ms, at, row.ignored_until), every))
     return out.getvalue()
 
 
@@ -383,12 +398,13 @@ def alone(path: Path) -> Iterator[None]:
         os.close(directory)
 
 
-def store(path: Path, rows: Sequence[Row]) -> None:
-    """Write the file at `path` (created when missing) in one replace, in the form it has (`apart`)."""
-    blank = not path.exists() or apart(path.read_text(encoding="utf-8"))
+def store(path: Path, rows: Sequence[Row], every: bool = False) -> None:
+    """Write the file at `path` (created when missing) in one replace, in the form it has (`apart`, `full`); with
+    `every` each row gets the last column."""
+    text = path.read_text(encoding="utf-8") if path.exists() else ""
     with tempfile.TemporaryDirectory(prefix=".response-times-", dir=path.parent) as directory:
         temporary = Path(directory, path.name)
-        temporary.write_text(text_of(rows, blank), encoding="utf-8")
+        temporary.write_text(text_of(rows, apart(text), every or full(text)), encoding="utf-8")
         os.replace(temporary, path)
 
 
@@ -439,6 +455,7 @@ def main(argv: Sequence[str] | None = None, stdin: TextIO | None = None, now: da
     parts.add_argument("--ignore", nargs=2, metavar=("ENDPOINT", "TIME"), help="ignore this row until TIME (UTC)")
     parts.add_argument("--unignore", metavar="ENDPOINT", help="count the row of this endpoint again")
     parts.add_argument("--resolve", action="store_true", help="resolve the conflict markers of a merge in the file")
+    parts.add_argument("--column", action="store_true", help="give every row the column ignored_until")
     args = parser.parse_args(argv)
     try:
         if args.ignore or args.unignore:
@@ -447,6 +464,10 @@ def main(argv: Sequence[str] | None = None, stdin: TextIO | None = None, now: da
                 settable(until, now or datetime.now(UTC))
             ignore(args.file, name, until)
             print(f"{name}: ignored until {until}" if until else f"{name}: counts again")
+            return 0
+        if args.column:
+            with alone(args.file):
+                store(args.file, list(held_in(args.file).values()), every=True)
             return 0
         if args.resolve:
             with alone(args.file):

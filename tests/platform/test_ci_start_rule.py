@@ -165,10 +165,10 @@ CONTROL_SCRIPTS = {
     "scripts/release-ancestry.sh": "4c4beee89914e9cf149ad5b603d83dfab8402876c178db0bc32a364779b54d6c",
     "scripts/heavy_results_check.py": "f428e1c086bb10f532e2b0fe213474fb89560df900159b0a2dd2f53ab0d3d1ba",
     "scripts/heavy_tests.py": "d74b82d9a50aa4b4917fe19ea4145044f6aa40dede17d17a6d3ef361e79f4b77",
-    "scripts/last_test_results.py": "5c882be3fbb69b0b657015286227ab24b895be78cd08998b081416bee4e2b808",
+    "scripts/last_test_results.py": "138a7eb941c4bb2b06f7af515e95a35bc11f64684774f7fe62c9b181a367beba",
     "scripts/measure_response_time.py": "bd08b83de15ae5a27ffaa29f7a080fe55f3eb39f481da0cdd39e0eb2cbbd5e37",
-    "scripts/response_times.py": "e8be9c3200ba84b06400c9e4af1fd03a457bdcdc290ce5253ffe97d83a8dff75",
-    "scripts/response_times_check.py": "72e4800ca5083bfd52825dd79a5b6f02a006c5a5bfa8199506f740089b5a65fe",
+    "scripts/response_times.py": "1719f541efdb12404e266417817904eb2a6e9d8f2a2ad9db3688a822df27a52d",
+    "scripts/response_times_check.py": "07fae9785472940f5a77958b3f8bfd75d176fbcf1a2b48cb0338cc63f016afa7",
     "scripts/response_times_recorder.py": "29c0dc827adfc8fdb1283a9217da2361bede03b558ce17805e19436963decbb2",
 }
 """SHA-256 of every repository script a control job runs, and of every script such a script names (Review 2 of #895):

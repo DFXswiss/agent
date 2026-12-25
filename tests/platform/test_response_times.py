@@ -329,10 +329,23 @@ def test_a_measurement_within_the_bound_takes_the_time_back(tmp_path: Path, ms: 
     assert text == held
 
 
-def test_a_file_from_before_the_last_column_is_read_and_gets_it(tmp_path: Path) -> None:
-    old = HEADER.replace(",ignored_until", "")
-    _, text, _ = run(tmp_path, old + f"GET /v1/a,0,0\nGET /v1/me,1.0,{AT}\n")
-    assert text == HEADER + f"GET /v1/a,0,0,\nGET /v1/me,1.0,{AT},\n"
+def test_a_file_from_before_the_last_column_keeps_every_other_line(tmp_path: Path) -> None:
+    old = HEADER.replace(",ignored_until", "") + f"GET /v1/a,0,0\nGET /v1/me,460.9,{AT}\n"
+    _, text, path = run(tmp_path, old)
+    assert text == old
+    assert option(path, "--ignore", "GET /v1/me", UNTIL) == 0
+    ignored = old.replace(f"460.9,{AT}", f"460.9,{AT},{UNTIL}")
+    assert path.read_text(encoding="utf-8") == ignored
+    assert option(path, "--unignore", "GET /v1/me") == 0
+    assert path.read_text(encoding="utf-8") == old
+    _, text, _ = run(tmp_path, ignored, line("2026-12-24T10:00:00Z", "GET", "/v1/me", "2.0"))
+    assert text == old.replace(f"460.9,{AT}", "2.0,2026-12-24T10:00:00.000Z")
+    path.write_text(ignored, encoding="utf-8")
+    assert option(path, "--column") == 0
+    assert path.read_text(encoding="utf-8") == HEADER + f"GET /v1/a,0,0,\nGET /v1/me,460.9,{AT},{UNTIL}\n"
+
+
+def test_a_row_without_the_last_column_gets_it_in_a_file_that_has_it(tmp_path: Path) -> None:
     _, text, _ = run(tmp_path, HEADER + f"GET /v1/a,0,0,{UNTIL}\nGET /v1/me,1.0,{AT}\n")
     assert text == HEADER + f"GET /v1/a,0,0,{UNTIL}\nGET /v1/me,1.0,{AT},\n"
 
@@ -432,4 +445,4 @@ def test_the_file_of_the_repository_reads_back_unchanged_when_it_exists() -> Non
     if not times.FILE.exists():
         pytest.skip("the response-time file is not on this branch yet")
     text = times.FILE.read_text(encoding="utf-8")
-    assert times.text_of(times.merged(times.read(text), {})) == text
+    assert times.text_of(times.merged(times.read(text), {}), every=times.full(text)) == text

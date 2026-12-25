@@ -770,15 +770,32 @@ def test_an_older_run_that_is_not_entered_leaves_the_time(root: Path) -> None:
     assert held(root) == {OLD: newer}
 
 
-def test_a_row_without_the_last_column_is_not_ignored_and_the_file_gets_it(root: Path) -> None:
+def test_a_row_without_the_last_column_is_not_ignored(root: Path) -> None:
     row = f"{OLD},{AT},1.000,4,pass\n"
     for head in (results.HEADER, results.HEADER[:-1]):
         assert results.table(f"{','.join(head)}\n{row}") == {OLD: Run(AT, "1.000", "4", "pass")}
-    (root / "results.csv").write_text(f"{','.join(results.HEADER[:-1])}\n{row}", encoding="utf-8")
-    assert enter(root) == 0
-    text = (root / "results.csv").read_text(encoding="utf-8")
-    assert text.startswith(",".join(results.HEADER) + "\n")
-    assert f"\n{OLD},{AT},1.000,4,pass,\n" in text
+
+
+def test_a_file_from_before_the_last_column_keeps_every_other_line(root: Path) -> None:
+    file = root / "results.csv"
+    text = results.text_of(dict.fromkeys(RUNS, Run(AT, "1.000", "4", "fail")), every=False)
+    file.write_text(text, encoding="utf-8")
+    assert text.startswith("test,last_run,duration_seconds,cpu_cores,result\n")
+    assert option(root, "--ignore", OLD, UNTIL) == 0
+    row = f"\n{OLD},{AT},1.000,4,fail"
+    assert file.read_text(encoding="utf-8") == text.replace(row, f"{row},{UNTIL}")
+    assert held(root)[OLD].ignored_until == UNTIL
+    assert option(root, "--unignore", OLD) == 0
+    assert file.read_text(encoding="utf-8") == text
+    assert option(root, "--ignore", OLD, UNTIL) == 0
+    later = case(start=LATER)
+    assert enter(root, later) == 0  # a pass takes the time and with it the column back
+    lines = zip(text.splitlines(), file.read_text(encoding="utf-8").splitlines(), strict=True)
+    assert [after for before, after in lines if before != after] == [f"{OLD},{LATER},1.000,4,pass"]
+    assert option(root, "--column") == 0
+    whole = file.read_text(encoding="utf-8")
+    assert whole == results.text_of(results.table(whole))
+    assert whole.startswith(",".join(results.HEADER) + "\n")
 
 
 def test_the_script_resolves_the_conflicts_of_a_change_from_before_the_last_column(root: Path) -> None:
@@ -795,7 +812,7 @@ def test_the_script_resolves_the_conflicts_of_a_change_from_before_the_last_colu
     for style in ([], ["--diff3"]):
         command = ["git", "merge-file", "-p", *style, "ours", "ancestor", "base"]
         done = subprocess.run(command, cwd=root, capture_output=True, text=True, check=False)
-        assert done.returncode == 4, done.stderr
+        assert done.returncode > 0, done.stderr
         (root / "results.csv").write_text(done.stdout, encoding="utf-8")
         assert option(root, "--resolve") == 0
         found = held(root)

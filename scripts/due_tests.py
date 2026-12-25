@@ -154,7 +154,8 @@ def renewed(root: Path, start: str, base: str) -> dict[str, Any]:
     and when `base` never held it: a row of develop is no run of the branch, however it came here."""
     name = results.RESULTS.relative_to(results.ROOT).as_posix()
     listed = git(root, "rev-list", "--full-history", f"{start}..HEAD", "--", name).splitlines()
-    changes = [(bare(results.held(root / name)), [rows_at(root, "HEAD")])]
+    here: Mapping[str, Any] = bare(results.held(root / name))
+    changes = [(here, [rows_at(root, "HEAD")])]
     for commit in listed:
         parents = git(root, "rev-parse", f"{commit}^@").split()
         changes.append((rows_at(root, commit), [rows_at(root, parent) for parent in parents]))

@@ -1800,6 +1800,8 @@ agent-platform program login           # the second agent program's subscription
 agent-platform program login --org <org_id>  # admins: the organization's subscription of that program, stored under
                                              # the organization's key by a device that holds it (as `claude login` of
                                              # the organization), for every session; only its quota is read centrally
+agent-platform program login --request <request_id> --wait 120  # until done; a login of an account the organization
+                                             # has already is taken back (`same_account_login`)
 agent-platform github status
 agent-platform github connect --from-gh    # the GitHub CLI login of this computer: no browser, every repository
 agent-platform github connect              # opens GitHub's device page for your user; returns request_id, user_code
@@ -2506,6 +2508,8 @@ agent-platform subscriptions use --id <subscription_id> --measure      # only me
 agent-platform subscriptions logout --id <subscription_id>       # drops the token; revoke it at the provider too
 agent-platform subscriptions remove --id <subscription_id>
 agent-platform subscriptions org --org <org_id>                  # an organization's subscriptions (its admins, ADR-1892)
+agent-platform subscriptions transfer --org <org_id> --id <subscription_id>   # move one of your own, of either program
+agent-platform subscriptions transfer --org <org_id> --back --id <subscription_id>   # move one you moved back to you
 agent-platform subscriptions transfer --org <org_id> --domain example.com --dry-run   # which own ones would move
 agent-platform subscriptions transfer --org <org_id> --domain example.com   # move them to the organization, no new login
 agent-platform subscriptions transfer --org <org_id> --job <job_id>   # go on with an interrupted transfer
@@ -2652,6 +2656,8 @@ login, its renewal, the check for humans and the subscription's own mailbox - an
 `@<domain>` to the organization without a new login: the tool seals each one again under the organization's key, one
 request per subscription, and the hub shows the job to every admin (`--dry-run` first; `--job` goes on after an
 interruption; `--back --job` moves them back to you).
+`subscriptions transfer --org <org> --id <subscription>` moves exactly one of your own subscriptions the same way, of
+either agent program, and `--back --id <subscription>` brings one back that you moved there, also from the web.
 `subscriptions transfer --org <org> --program` moves your own subscription login of the second agent program to the
 organization the same way (ADR-1882 as amended on 2026-12-23): one record, so never two copies of the login; a login
 whose renewal is due is not moved (`renewal_due` names when); one that became due during the move keeps its job
@@ -2660,6 +2666,10 @@ Every refusal after the job's start names its `transfer_id` (a lost answer to th
 it up with `--job`); a new transfer while an earlier job's item is pending is
 `transfer_pending` naming that job, until the item is an hour old, its starter is no admin any more or it moves the
 login to another organization - then a new transfer releases it.
+`not_compared` in the answer of `transfer --program` or of a `program login` of the organization names its
+subscriptions of that program whose records do not open here (`id`, and why in `unverifiable`): whether one of them is
+of the same account is unknown, so tell your user; an admin whose tool opens them sees it in `subscriptions org`
+(`same_account_as`).
 When `subscriptions org` answers `rotation_due` (an admin was removed or demoted), an admin runs
 `subscriptions org-rotate --org`.
 It seals every record of the organization again - its KAS login too, and then the answer counts them by kind

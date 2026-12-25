@@ -1076,7 +1076,9 @@ def test_the_committed_file_has_one_row_per_run(committed: Any) -> None:
     text = results.RESULTS.read_text(encoding="utf-8")
     rows = results.table(text)
     assert sorted(rows) == sorted(run.name for run in committed.runs)
-    assert results.text_of(rows) == text, "one blank line between two rows, none elsewhere"
+    assert results.text_of(rows, every=results.times.full(text, results.HEADER)) == text, (
+        "one blank line between two rows, none elsewhere"
+    )
 
 
 def test_every_test_file_belongs_to_a_run_of_its_kind_or_is_light(committed: Any) -> None:
