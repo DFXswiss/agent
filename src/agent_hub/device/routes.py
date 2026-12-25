@@ -86,12 +86,25 @@ def _path_id(value: str) -> UUID:
     return UUID(value)
 
 
-async def _read[T](context: HubContext, work: Callable[[Any], T]) -> T:
-    """`work(connection)` in a worker thread inside one repeatable-read transaction."""
+SNAPSHOT = "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"
+STATE_SNAPSHOT = f"{SNAPSHOT}; SET LOCAL jit = off; SET LOCAL plan_cache_mode = force_generic_plan"
+"""The first command of the device state's transaction (`agent_hub.device.state`), one round trip for all settings, each
+of which ends with the transaction:
+
+- no compilation (`jit`): its reads name the rows they want by ID and take a few milliseconds, compiling one takes 80 to
+  165 ms (`agent_hub.subscriptions.shared.released_in`, which so needs no savepoint and no setting of its own there);
+- one plan per statement for all values (`plan_cache_mode`): by itself PostgreSQL plans the first five uses of a
+  prepared statement for their values, a few that stay dearer in its estimate at every use, and planning these about
+  sixty statements takes longer than running them. No statement of the state reads worse with it
+  (`tests/platform/hub/device/test_state_plans.py`)."""
+
+
+async def _read[T](context: HubContext, work: Callable[[Any], T], begin: str = SNAPSHOT) -> T:
+    """`work(connection)` in a worker thread inside one repeatable-read transaction (`begin`)."""
 
     def run() -> T:
         with context.pool.connection() as connection, connection.transaction():
-            connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+            connection.execute(begin, prepare=False)  # `STATE_SNAPSHOT` holds two commands, which nothing prepares
             return work(connection)
 
     return await asyncio.to_thread(run)
@@ -200,6 +213,7 @@ def _start(
             found = await _read(
                 context,
                 lambda connection: state.active_state(connection, device, context.config, now, device_kind=kind),
+                STATE_SNAPSHOT,
             )
         except Exception as error:  # every failure reaches the requests of the batch alike
             batch.answer.set_exception(error)

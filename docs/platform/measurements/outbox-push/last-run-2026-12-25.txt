@@ -1,0 +1,70 @@
+Run tr-a38782310ece on dc562f27, 2 cores: the end of its output as it left the machine.
+
+(1) head dc562f2727320ebd313848653258cf49a1f4f0d8, develop bd4a06a7ab5326a766e82b77beb2016a836b0e31
+green: packages 6s, tree 9s, pip 16s, causes 1s, npm 0s, opaque 27s, database 2s, ruff 2s, format 2s, migrations 1s, markdown 2s, types 2s, hygiene 14s, endpoint 10s, touched 2s, row_1 98s, row_2 148s, row_3 102s, row_4 151s, row_5 172s, row_6 139s, row_7 69s, rows_check 1s, served 459s
+all steps: 1437 s
+data at /tmp/pg16/main on /dev/mapper/workvm-task, log at /var/lib/postgresql/16/wal on /dev/vda1, fsync on, full_page_writes on, synchronous_commit on; at start: / 1417 MB, /tmp 19794 MB free; after /opt was unmounted and its browsers and Rust deleted: / 2638 MB, /tmp 19794 MB free; before the database: / 2638 MB, /tmp 18485 MB free; lowest: / 1599 MB, /tmp 16392 MB free; at the end: / 2502 MB, /tmp 18371 MB free
+(2) heavy runs
+{"schema": "heavy-run/v1", "test": "hub/billing and costs", "last_run": "2026-12-25T18:23:59Z", "duration_seconds": "159.153", "cpu_cores": "2", "result": "pass", "sources": "efc1bbe15c412118691869c8102c8716dc981e37ad8e1582dd49bb0f27288188"}
+{"schema": "heavy-run/v1", "test": "hub/devices", "last_run": "2026-12-25T18:25:37Z", "duration_seconds": "186.440", "cpu_cores": "2", "result": "pass", "sources": "75f7c3417a0432ce8ee6ce08b6a8c27bd741a5cf82e236d0264d12f40c139568"}
+{"schema": "heavy-run/v1", "test": "hub/models", "last_run": "2026-12-25T18:28:06Z", "duration_seconds": "165.767", "cpu_cores": "2", "result": "pass", "sources": "2349b9ff71ed4a804bcfc7a10c20d828a414b5fbf112346175a9774b207c31d1"}
+{"schema": "heavy-run/v1", "test": "hub/outbox", "last_run": "2026-12-25T18:29:48Z", "duration_seconds": "200.633", "cpu_cores": "2", "result": "pass", "sources": "f8962f32bc0fb1b18200f5bb887de99ea63aba9c4ceb314a81a8512d36598c5a"}
+{"schema": "heavy-run/v1", "test": "hub/subscriptions", "last_run": "2026-12-25T18:32:19Z", "duration_seconds": "239.857", "cpu_cores": "2", "result": "pass", "sources": "6fa3139df15fe16ce133a83c7a9c9ce9e2af42fe1ab249393babe5485a30388f"}
+{"schema": "heavy-run/v1", "test": "hub/dates and events", "last_run": "2026-12-25T18:35:10Z", "duration_seconds": "217.419", "cpu_cores": "2", "result": "pass", "sources": "8169ccdd6e6e693504581e57f8b30ceef1fa1810295d3c296c802f0dad27a485"}
+{"schema": "heavy-run/v1", "test": "hub/usage", "last_run": "2026-12-25T18:37:28Z", "duration_seconds": "105.401", "cpu_cores": "2", "result": "pass", "sources": "f8da3c8d53dc13ef71d78398c16952355b7dbcbb7ba8054fe5b6ebf2a24428ee"}
+(S) served hub
+served hub: 12 devices x 72 rounds of 1.25 s after 16 quiet ones; slowest ms (over 100 ms/requests)
+turn 1, 5 ms; 116 s, 5 s of it to set up
+ quiet: pull 69.3 (0/192; client 72) | push 32.7 (0/192; client 35) | busy 2.3 %
+  hub CPU 3.9 s in 20 s, without the load 10.2 ms a request; switches 9824+76767; waited for a connection 64 (65 ms); statements over 0
+ bursts: pull 215.4 (57/864, met 161; client 220) | push 163.9 (23/864, met 143; client 179) | busy 13.9 % valid
+  hub CPU 27.3 s in 90 s, without the load 7.7 ms a request; switches 44713+371681; waited for a connection 170 (370 ms); statements over 8
+  slowest pull: 215 211 210 209 209 206
+  slowest push: 164 142 140 138 138 135
+a group of bursts about every 0.81 s in every turn
+turn 2, 0.2 ms; 114 s, 4 s of it to set up
+ quiet: pull 68.9 (0/192; client 71) | push 32.2 (0/192; client 35) | busy 2.6 %
+  hub CPU 3.9 s in 20 s, without the load 10.1 ms a request; switches 9763+78570; waited for a connection 13 (5 ms); statements over 0
+ bursts: pull 147.9 (74/864, met 225; client 159) | push 127.3 (14/864, met 183; client 129) | busy 14.5 % valid
+  hub CPU 27.7 s in 90 s, without the load 7.9 ms a request; switches 64861+616392; waited for a connection 62 (125 ms); statements over 0
+  slowest pull: 148 147 145 144 144 144
+  slowest push: 127 119 118 113 109 109
+turn 3, 0.2 ms; 114 s, 3 s of it to set up
+ quiet: pull 68.3 (0/192; client 72) | push 34.7 (0/192; client 37) | busy 1.0 %
+  hub CPU 3.6 s in 20 s, without the load 9.3 ms a request; switches 9218+78195; waited for a connection 3 (1 ms); statements over 0
+ bursts: pull 157.8 (75/864, met 214; client 160) | push 143.9 (17/864, met 177; client 146) | busy 14.1 % valid
+  hub CPU 27.7 s in 90 s, without the load 7.9 ms a request; switches 64807+621872; waited for a connection 45 (52 ms); statements over 0
+  slowest pull: 158 152 148 145 144 144
+  slowest push: 144 126 124 121 121 120
+turn 4, 5 ms; 114 s, 3 s of it to set up
+ quiet: pull 66.4 (0/192; client 67) | push 31.5 (0/192; client 34) | busy 1.5 %
+  hub CPU 3.5 s in 20 s, without the load 9.2 ms a request; switches 9507+74462; waited for a connection 22 (16 ms); statements over 0
+ bursts: pull 207.2 (55/864, met 122; client 212) | push 151.7 (23/864, met 146; client 201) | busy 13.9 % valid
+  hub CPU 27.4 s in 90 s, without the load 7.7 ms a request; switches 44643+374632; waited for a connection 150 (497 ms); statements over 4
+  slowest pull: 207 207 206 205 204 201
+  slowest push: 152 150 150 150 142 140
+in all 459 s; every turn valid or validly repeated: True
+  over 100 ms in turn 1, bursts: WARNING:  hub.statement owner="POST /v1/device/outbox" ms=101.9 statement=08894f6ebe6f sql="SELECT s.id, s.device_id, s.wg_id, EXISTS (SELECT ? FROM hub.pr_link l WHERE l.s"
+  over 100 ms in turn 1, bursts: WARNING:  hub.statement owner="POST /v1/device/outbox" ms=119.9 statement=e5e824094154 sql="PIPELINE WAIT"
+  over 100 ms in turn 1, bursts: WARNING:  hub.statement owner="thread pool" ms=116.0 statement=383a412048ad sql="RESET ALL; SET ROLE NONE; SET search_path = pg_catalog, hub, pg_temp; SET TIME Z"
+  over 100 ms in turn 1, bursts: WARNING:  hub.statement owner="thread pool" ms=114.4 statement=383a412048ad sql="RESET ALL; SET ROLE NONE; SET search_path = pg_catalog, hub, pg_temp; SET TIME Z"
+  over 100 ms in turn 1, bursts: WARNING:  hub.statement owner="signal notifications" ms=102.5 statement=7fb37f7c7a84 sql="SELECT id, task_id, org_id, wg_id, owner_id, device_id, vm_id, parent_session_id"
+  over 100 ms in turn 1, bursts: WARNING:  hub.statement owner="thread pool" ms=113.8 statement=383a412048ad sql="RESET ALL; SET ROLE NONE; SET search_path = pg_catalog, hub, pg_temp; SET TIME Z"
+  and 6 more statements
+(3) red steps: ci_plan exit=1
+failed tests: 1
+ci_plan | test_ci_plan.py::test_the_committed_tables_name_every_test_file_of_the_plan (call): tests/platform/hub/outbox/test_heads_last.py (shard_seconds)' / E         Use -v to get more diff / tests/platform/test_ci_plan.py:436: AssertionError
+(4) due_tests.py check
+7 heavy test runs touched since bd4a06a7ab53, 0 ignored
+- hub/billing and costs: pass (src/agent_hub/consumption/prices.py and 2 more)
+- hub/dates and events: pass (src/agent_hub/events/notify.py and 1 more)
+- hub/devices: pass (src/agent_hub/device/keys.py and 2 more)
+- hub/models: pass (src/agent_hub/models/outbox.py)
+- hub/outbox: pass (src/agent_hub/outbox/base.py and 12 more)
+- hub/subscriptions: pass (src/agent_hub/subscriptions/outbox.py and 1 more)
+- hub/usage: pass (src/agent_hub/usage/frames.py and 1 more)
+(5) response_times_touched.py
+Response times: 1 touched endpoints, 0 not measured again, 0 ignored
+- POST /v1/device/outbox: measured again, 110.9 ms, over 100 ms
+(6) endpoint: 2026-12-25T18:23:44.632474+00:00 hub.request method=POST route=/v1/device/outbox kind=plain status=200 ms=110.9 budget=over statements=41 db_ms=83.9
+POST /v1/device/outbox: 110.9 ms, over 100 ms, measured 2026-12-25T18:23:44.632Z in tests/platform/hub/outbox/test_early_items.py::test_the_hold_of_the_scope_head_by_concurrent_pushes_of_a_runner_mix

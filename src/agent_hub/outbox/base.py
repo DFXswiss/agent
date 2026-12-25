@@ -23,9 +23,9 @@ model access made again (`agent_hub.models.outbox`) - does not do it in the push
 of the audit chain already (its events, an earlier item), and every other writer of a session takes the task row first.
 It keeps an open row of `hub.access_pending` instead, which the notification worker decides right after the answer
 (`agent_hub.models.pending`). `item.later`, which the route runs after the commit
-(`agent_hub.outbox.process.Outcome.follow`), carries the log counts of `agent_hub.outbox.handlers_audit` and the
-`session` frames of a push's `usage` items, read once per push for all its sessions
-(`agent_hub.usage.outbox.frame_later`).
+(`agent_hub.outbox.process.Outcome.follow`), carries the log counts of `agent_hub.outbox.handlers_audit`. The
+`session` frames of a push's `usage` items are read once per push for all its sessions, after the commit and on the
+notification worker (`agent_hub.usage.outbox.frame_later`): the push only queues them.
 """
 
 from __future__ import annotations
@@ -56,6 +56,12 @@ Write = Callable[["PushContext", list[Any]], None]
 """A writer of rows the items of a push left for its end (`ItemContext.together`)."""
 PLATFORM_KIND = "platform"
 """The `kind` of a platform device in `hub.device`."""
+
+
+class HeadsFirst(Exception):
+    """A push that meant to take its scope heads last (`agent_hub.outbox.process`, rule 2a) cannot: an item wrote a row
+    shared with other pushes, an event is refused, or another call stored one of its events meanwhile. The caller rolls
+    the push back and runs it again with its events before its items."""
 
 
 @dataclass
@@ -96,8 +102,17 @@ class PushContext:
     item, each in its item's savepoint, after the database refused the rows of a push (`agent_hub.outbox.process`)."""
     batches: dict[Write, list[Any]] = field(default_factory=dict)
     """The rows of the stored items to write at the end of the push, by their writer (`ItemContext.together`)."""
+    heads_last: bool = False
+    """Whether the push takes its scope heads after its items (`agent_hub.outbox.process`, rule 2a)."""
     _device_row: DeviceRow | None = None
     _device_read: bool = False
+
+    def took_shared_row(self) -> None:
+        """A handler wrote a row that pushes of other devices write as well, before the end of the push: a push that
+        takes its scope heads last must not wait for them while it holds that row, so it ends here and runs again with
+        its events first (`HeadsFirst`). Nothing to do in a push that took its heads already."""
+        if self.heads_last:
+            raise HeadsFirst
 
     def view(self) -> DeviceView:
         """What the device may read (`agent_hub.device.access`), loaded once per push from the verified logs."""
@@ -112,6 +127,15 @@ class PushContext:
             self._device_row = device_rows.of(self.connection, self.device)
             self._device_read = True
         return self._device_row
+
+    def device_row_sent(self) -> Callable[[], None]:
+        """`device_row` with its answer read by the returned call, for a statement that goes out in a pipeline."""
+        asked = device_rows.sent(self.connection, self.device)
+
+        def read() -> None:
+            self._device_row, self._device_read = asked(), True
+
+        return read
 
     def platform_device(self) -> bool:
         """The pushing device is a platform device (`device_row`)."""
@@ -135,8 +159,8 @@ class ItemContext:
     later: list[Callable[[Any], None]] = field(default_factory=list)
     """Work the item leaves for after the commit of its push, on a connection of its own: each call gets the hub
     context of the route (its pool and configuration). For a write that must lock task rows after the push took the
-    lock of the audit chain (module docstring) - it cannot be made inside the push - and for reads that must not run
-    under the push's locks (the `session` frames of `usage` items, `agent_hub.usage.outbox.frame_later`)."""
+    lock of the audit chain (module docstring): it cannot be made inside the push. The answer waits for it, so reads
+    nobody waits for go to the notification worker instead (`agent_hub.usage.outbox.frame_later`)."""
     measuring: list[UUID] | None = None
     """The central executors that take the measurement (`agent_hub.central.store.measuring`), read once per item by
     the first handler of its chain that needs them (`agent_hub.usage.binding.measuring`); None until then. The usage
@@ -153,7 +177,8 @@ class ItemContext:
     def together(self, write: Write, rows: list[Any]) -> None:
         """Leave `rows` to be written by `write` with those of the push's other items, once, as the last writes of the
         push (`agent_hub.outbox.process`, ADR-1191): for additive rows no handler of the push reads. `write` sums the
-        rows of one key and writes in the order of the keys. At once when the push writes item by item."""
+        rows of one key, writes in the order of the keys and reads no answer: the statements go out in one pipeline
+        (`agent_hub.outbox.process`). At once when the push writes item by item."""
         if self.push.together:
             self.batches.setdefault(write, []).extend(rows)
         else:

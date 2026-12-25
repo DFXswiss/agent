@@ -38,7 +38,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from agent_hub.credentials.eligibility import is_eligible
+from agent_hub.credentials.eligibility import eligible_users
 from agent_hub.device import row as device_row
 from agent_hub.device.state import Section, StateRequest
 from agent_hub.features import ADMIN_PRIVATE_ACCESSES, MULTI_AGENT, Switches
@@ -70,14 +70,13 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     platform = None
     if row is not None and row.kind == "platform":
         platform = platform_state(request.connection, request.config.platform_root_key)
-    duplicates = [
-        str(owner)
-        for owner in duplicate_owners(request.connection)
-        if is_eligible(request.connection, request.device_id, owner)
-    ]
+    # the users of the device in the request's one read of them, not one read per duplicate of the whole hub (ADR-1191)
+    found = duplicate_owners(request.connection)
+    eligible = eligible_users(request.connection, request.device_id) if found else set()
+    duplicates = [str(owner) for owner in found if owner in eligible]
     section: dict[str, Any] = {
         "api": api_of(request.config.features),
-        "shared": shared_for(request.connection, request.device_id, orgs, platform),
+        "shared": shared_for(request.connection, request.device_id, orgs, platform, jit_off=True),
         "duplicates": duplicates,
     }
     if request.config.features.enabled(ADMIN_PRIVATE_ACCESSES):
