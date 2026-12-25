@@ -1836,6 +1836,7 @@
                 "not_open",
                 "not_the_head",
                 "review1_missing",
+                "ended",
                 "base_mismatch",
                 "stale_head",
                 "frozen",
