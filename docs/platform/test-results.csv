@@ -99,11 +99,11 @@ hub/credentials: program login,2026-12-24T14:22:44Z,231.924,4,fail
 
 hub/crypto and db,2026-12-25T01:36:54Z,113.730,4,pass
 
-hub/dates and events,2026-12-25T01:38:12Z,212.623,4,pass
+hub/dates and events,2026-12-25T02:21:38Z,210.969,4,fail
 
 hub/deploy and release,2026-12-25T00:47:36Z,488.142,4,pass
 
-hub/devices,2026-12-25T01:04:29Z,192.038,4,pass
+hub/devices,2026-12-25T02:25:55Z,169.870,4,pass
 
 hub/early stop,2026-12-24T17:58:40Z,218.122,8,pass
 
@@ -287,7 +287,7 @@ repository/images and migrations,2026-12-24T18:07:33Z,70.354,4,pass
 
 runner/assignments and catch-up,2026-12-24T13:54:04Z,66.618,4,pass
 
-runner/basics,2026-12-24T23:17:40Z,62.957,1,pass
+runner/basics,2026-12-25T02:23:53Z,56.961,4,fail
 
 runner/central,2026-12-24T13:40:12Z,112.806,4,pass
 
@@ -317,7 +317,7 @@ runner/github: quota and budgets,2026-12-24T13:40:12Z,151.402,4,fail
 
 runner/github: watch,2026-12-24T14:14:27Z,97.433,4,fail
 
-runner/guest link and inbox,0,0,,
+runner/guest link and inbox,2026-12-25T02:20:25Z,105.446,4,pass
 
 runner/install and metrics,0,0,,
 
@@ -337,7 +337,7 @@ runner/organizations,2026-12-24T13:40:37Z,91.103,4,pass
 
 runner/prompts,2026-12-24T13:34:30Z,212.640,4,fail
 
-runner/queries,2026-12-25T01:03:43Z,56.291,4,pass
+runner/queries,2026-12-25T02:28:13Z,43.654,4,pass
 
 runner/quota,2026-12-24T13:34:44Z,79.947,4,pass
 
@@ -351,7 +351,7 @@ runner/subagents,2026-12-24T13:59:03Z,169.591,4,pass
 
 runner/sync,2026-12-24T13:34:17Z,167.223,4,pass
 
-runner/task wipe and vault,2026-12-24T14:20:52Z,101.971,4,pass
+runner/task wipe and vault,2026-12-25T02:24:52Z,77.132,4,pass
 
 runner/telegram,2026-12-24T13:34:27Z,315.296,4,pass
 
