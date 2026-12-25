@@ -150,6 +150,8 @@ class Watch:
         self.running = threading.Event()
         self._open: dict[int, tuple[timing.Owner, list[Step]]] = {}
         self._mutex = threading.Lock()
+        self._sent: set[int] = set()
+        """The pushes that sent the statement of their scope heads in a pipeline and have no answer yet."""
         self._collections: list[tuple[float, float]] = []
         self._collecting = 0.0
         self.known = waits.Pushes([], [], [])
@@ -157,7 +159,15 @@ class Watch:
         self.where = "before the first turn"
         self.over: list[tuple[float, str]] = []
         """Every statement of the hub over the budget, of any owner: its ms and its line."""
+        self.load: bursts.Bursts | None = None
+        """The load that waits for the pushes of its rounds."""
         done, record, original = timing.statement_done, timing.TIMINGS.request, process.process
+        begin = timing.begin
+
+        def measured_begin(scope: Any, begun: float) -> timing.RequestClock:
+            if self.load is not None and scope["path"] == ROUTE:
+                self.load.push_began()
+            return begin(scope, begun)
 
         def measured_done(query: Any, seconds: float, **options: Any) -> None:
             ended = time.perf_counter()
@@ -174,7 +184,10 @@ class Watch:
             text = fixed.text if fixed is not None else timing.query_text(query)
             if options.get("command"):
                 text = timing.command_shape(query).text
-            if text.startswith(waits.HEAD):
+            if text.startswith(waits.HEAD[1]):  # its answer comes with the wait of its pipeline
+                self._sent.add(id(owner))
+            elif text.startswith(waits.HEAD[0]) or (text == timing.PIPELINE_WAIT and id(owner) in self._sent):
+                self._sent.discard(id(owner))
                 self.known.heads.append((time.time(), seconds * 1000))
             with self._mutex:
                 self._open.setdefault(id(owner), (owner, []))[1].append(Step(ended - seconds, ended, text))
@@ -202,6 +215,7 @@ class Watch:
             self.known.begun.append((time.time(), connection.info.backend_pid, str(device)))
             return original(connection, device, *args, **kwargs)
 
+        monkeypatch.setattr(timing, "begin", measured_begin)
         monkeypatch.setattr(timing, "statement_done", measured_done)
         monkeypatch.setattr(timing.TIMINGS, "request", measured_request)
         monkeypatch.setattr(routes, "process", measured_process)
@@ -385,9 +399,9 @@ class Found:
 
 
 def paced(load: bursts.Bursts, seconds: float, least: int, one: Callable[[], None]) -> None:
-    """Rounds of pushes at the moments of the load, for `seconds` and at least `least` of them."""
+    """The rounds of pushes the load names, for `seconds` and at least `least` of them."""
     until, rounds = time.perf_counter() + seconds, 0
-    for moment in load.moments():
+    for moment in load.rounds():
         if rounds >= least and moment > until:
             return
         time.sleep(max(0.0, moment - time.perf_counter()))
@@ -446,7 +460,8 @@ def measured(
 
         watch.where = f"{turn}, {PACED}, {name}"
         server.reset()
-        with real_decisions(context), bursts.Bursts(computing=False) as pace, bursts.Windows() as windows:
+        with real_decisions(context), bursts.Bursts(computing=False, pushed=True) as pace, bursts.Windows() as windows:
+            watch.load = pace
             paced(pace, PACED_SECONDS, 1, one)
         own = sum(window.full() for window in windows.found) / len(windows.found)
         every = bursts.group_every(own)
@@ -457,8 +472,10 @@ def measured(
         closed(name, PACED)
         watch.where = f"{turn}, {BURSTS}, {name}"
         server.reset()
-        with real_decisions(context), bursts.Bursts(every) as burst, bursts.Windows() as windows:
+        with real_decisions(context), bursts.Bursts(every, pushed=True) as burst, bursts.Windows() as windows:
+            watch.load = burst
             paced(burst, BURST_SECONDS, ROUNDS, one)
+        watch.load = None
         beside = bursts.summary(burst, windows.found, alone=False)
         found.lines += [f"== the bursts and the pushes together: {name}", *beside.lines]
         found.wrong += [f"{turn}, {name}: {text}" for text in beside.wrong]

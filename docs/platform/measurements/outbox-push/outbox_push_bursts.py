@@ -17,8 +17,10 @@ Single bursts of 30 to 44 ms alone could not give the 15 %: a window of 50 ms is
 
 Beside the pushes the sum counts: production's figures hold the hub's own work, its pushes included, so load and pushes
 together must fill about 15 % of the windows, not the load alone. So the pushes do not follow each other without a pause
-(`moments`), and the groups come as much more seldom as the pushes fill windows themselves (`group_every`). To meet the
-load all the same, every round begins at a chance moment shortly before or during a group.
+(`rounds`), and the groups come as much more seldom as the pushes fill windows themselves (`group_every`). To meet the
+load all the same, the group of a round waits until its first push has reached the hub (`push_began`) and begins up to
+`LATEST` later. A group that came by the clock met few pushes at an interval of 5 ms: it held up the client, which runs
+in the same process, so the push began only once the group was over.
 
 The proof (`Windows`, `summary`): a process of its own reads the CPU time of every thread of this process from
 /proc/<pid>/task/*/schedstat every 50 ms, as production was read, so it neither needs the interpreter lock nor disturbs
@@ -57,9 +59,8 @@ SECONDS = 32.0
 """How long production was read, and how long the load alone is checked."""
 PUSH_EVERY = 1.5
 """The least time between the groups two rounds of pushes meet (s)."""
-BEFORE, AFTER = 0.020, 0.110
-"""A round begins at a chance moment from `BEFORE` before to `AFTER` after the begin of its group (s): a push may begin
-in quiet and be caught by the group, or begin inside it."""
+LATEST = 0.020
+"""The group of a round begins at a chance moment up to this long after the round's first push reached the hub (s)."""
 
 
 def group_every(own: float) -> float:
@@ -90,9 +91,12 @@ def compute(seconds: float) -> float:
 class Bursts:
     """The threads of the load, running inside the `with` block."""
 
-    def __init__(self, every: float = GROUP_EVERY, *, computing: bool = True) -> None:
-        """`every`: how often a group comes (s). Without `computing` nothing computes, only `moments` are given."""
-        self.every, self.computing = every, computing
+    def __init__(self, every: float = GROUP_EVERY, *, computing: bool = True, pushed: bool = False) -> None:
+        """`every`: how often a group comes (s). `pushed`: pushes run beside the load, at its `rounds`. Without
+        `computing` nothing computes, only the `rounds` are given."""
+        self.every, self.computing, self.pushed = every, computing, pushed
+        self._turn = threading.Condition()
+        self._armed, self._called = False, 0
         self.done: list[Burst] = []
         self.threads: list[int] = []
         """The kernel's IDs of the threads, which /proc names."""
@@ -105,21 +109,31 @@ class Bursts:
             for member in members
         ]
 
-    def _starts(self, kind: str) -> Iterator[tuple[float, list[float]]]:
-        """When each burst of `kind` begins, and the length of each of its threads: the same for all of them."""
+    def _starts(self, kind: str) -> Iterator[tuple[float, list[float], int, float]]:
+        """When each burst of `kind` begins, the length of each of its threads, the round it belongs to (0: none) and
+        how long it begins after that round's first push: the same for all of them."""
         chance = random.Random(f"outbox-push-{kind}")  # noqa: S311 - a fixed sequence, not a secret
         every, spread, count = (RETURN_EVERY, 0.1, 1) if kind == "return" else (self.every, 0.5, GROUP)
-        at = 0.0
+        at, last, rounds = 0.0, 0.0, 0
         while True:
             at += every * chance.uniform(1 - spread, 1 + spread)
-            yield at, [chance.uniform(SHORTEST, LONGEST) for _ in range(count)]
+            lengths, later = [chance.uniform(SHORTEST, LONGEST) for _ in range(count)], chance.uniform(0, LATEST)
+            meets = self.pushed and kind == "group" and at - last >= PUSH_EVERY
+            if meets:
+                last, rounds = at, rounds + 1
+            yield at, lengths, rounds if meets else 0, later
 
     def _run(self, kind: str, number: int) -> None:
         self.threads.append(threading.get_native_id())
         self._ready.wait()
-        for at, lengths in self._starts(kind):
+        for at, lengths, turn, later in self._starts(kind):
             if self._stop.wait(max(0.0, self._began + at - time.perf_counter())):
                 return
+            if turn:
+                with self._turn:
+                    self._turn.wait_for(lambda turn=turn: self._called >= turn or self._stop.is_set())
+                if self._stop.wait(later):
+                    return
             if not self.computing:
                 continue
             begun = time.perf_counter()
@@ -137,19 +151,28 @@ class Bursts:
         self, kind: type[BaseException] | None, error: BaseException | None, trace: TracebackType | None
     ) -> None:
         self._stop.set()
+        with self._turn:
+            self._turn.notify_all()
         for thread in self._threads:
             thread.join(5)
 
-    def moments(self) -> Iterator[float]:
-        """When a round of pushes begins (`time.perf_counter`), without an end; one already past is left out."""
-        chance = random.Random("outbox-push-moments")  # noqa: S311 - a fixed sequence, not a secret
-        last = self._began
-        for at, _lengths in self._starts("group"):
-            begins = self._began + at
-            moment = begins + chance.uniform(-BEFORE, AFTER)
-            if begins - last >= PUSH_EVERY and moment > time.perf_counter():
-                last = begins
-                yield moment
+    def rounds(self) -> Iterator[float]:
+        """When each round of pushes is sent (`time.perf_counter`), without an end; the caller sends it before it asks
+        for the next."""
+        for at, _lengths, turn, _later in self._starts("group"):
+            if turn:
+                self._armed = True
+                yield self._began + at
+
+    def push_began(self) -> None:
+        """A push reached the hub: the first one of a round lets the group of that round begin."""
+        if not self._armed:
+            return
+        with self._turn:
+            if self._armed:
+                self._armed = False
+                self._called += 1
+                self._turn.notify_all()
 
     def met(self, begun: float, ended: float) -> bool:
         """Whether a burst ran at any time from `begun` to `ended` (`time.perf_counter`)."""
