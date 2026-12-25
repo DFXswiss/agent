@@ -23,10 +23,11 @@ The scenes follow each other on that database, each a pass as the job runs it, c
 - `standstill`: the pass finds the samples of 7 h at once.
 - `expired`: 5-minute rollups past their retention are pruned (`rollup.prune_rollups`, rolled back).
 
-Every statement is timed to its last row, printed by name with its slowest run, and held to 100 ms. Beside each scene
-stands the slowest read of a probe outside the database (`Disk`), so a stall of the machine's disk is visible beside a
-slow statement; it excuses none. At the end the derived tables must hold what the rollups say (`_assert_sums`):
-nothing is lost or counted twice where a statement's chunk, slice, hour or day ends.
+Every statement is timed to its last row, printed by name with its slowest run, and held to 100 ms, the `COMMIT` of each
+pass included. Beside each scene stands the slowest read of a probe outside the database (`Disk`), and beside each
+statement over the bound the slowest one during it, in the failure's message too, so a stall of the machine's disk is
+visible beside a slow statement; it excuses none. At the end the derived tables must hold what the rollups say
+(`_assert_sums`): nothing is lost or counted twice where a statement's chunk, slice, hour or day ends.
 """
 
 from __future__ import annotations
@@ -39,7 +40,7 @@ import time
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from collections.abc import Iterator
-from contextlib import AbstractContextManager
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
@@ -226,8 +227,13 @@ class Timed:
         self.took[NAMES.get(query) or " ".join(query.split())[:60]].append((started, ended))
         return found
 
-    def transaction(self) -> AbstractContextManager[Any]:
-        return self.connection.transaction()
+    @contextmanager
+    def transaction(self) -> Iterator[None]:
+        """The pass's transaction; its end, which writes the pass to the disk, is timed as `COMMIT`."""
+        with self.connection.transaction():
+            yield
+            begun = time.perf_counter()
+        self.took["COMMIT"].append((begun, time.perf_counter()))
 
 
 @pytest.fixture
@@ -324,11 +330,11 @@ EARLIER = ", k.net_tx_last"
 """`egress_deltas` continues from the counter of the fold before; over the whole history there is none."""
 
 
-def _report(took: dict[str, dict[str, list[tuple[float, float]]]], disk: Disk) -> dict[str, float]:
-    """Prints each scene with its slowest statements and the slowest disk probe, and every single run over the bound;
-    the slowest run in ms of each statement over it."""
+def _report(took: dict[str, dict[str, list[tuple[float, float]]]], disk: Disk) -> list[str]:
+    """Prints each scene with its slowest statements, its slowest `COMMIT` and the slowest disk probe; every single run
+    over the bound with the slowest probe during it, printed as well and returned for the failure's message."""
     lines: list[str] = []
-    over: dict[str, float] = {}
+    over: list[str] = []
     for scene, statements in took.items():
         slowest = sorted(
             ((max(ended - begun for begun, ended in runs), name, len(runs)) for name, runs in statements.items()),
@@ -338,18 +344,19 @@ def _report(took: dict[str, dict[str, list[tuple[float, float]]]], disk: Disk) -
         spans = [run for runs in statements.values() for run in runs]
         seconds = sum(ended - begun for begun, ended in spans)
         probe = max(disk.slowest_ms(begun, ended) for begun, ended in spans)
+        commits = [f"; slowest COMMIT {top * 1000:.1f} ms" for top, name, _ in slowest if name == "COMMIT"]
         lines.append(
             f"{scene}: {len(spans)} statements in {seconds:.2f} s; slowest disk probe meanwhile {probe:.1f} ms;"
-            f" slowest {shown}"
+            f" slowest {shown}{''.join(commits)}"
         )
-        over |= {f"{scene}: {name}": round(top * 1000, 1) for top, name, _ in slowest if top >= BOUND_SECONDS}
-        lines += [
+        over += [
             f"{scene}: {name} {(ended - begun) * 1000:.1f} ms is over the bound; slowest disk probe meanwhile"
             f" {disk.slowest_ms(begun, ended):.1f} ms"
             for name, runs in statements.items()
             for begun, ended in runs
             if ended - begun >= BOUND_SECONDS
         ]
+    lines += over
     print("\nmonitoring.rollup:\n" + "\n".join(lines))
     job_summary("`monitoring/test_rollup_pass_timing.py`: " + "; ".join(lines))
     return over
@@ -405,4 +412,4 @@ def test_every_statement_of_a_pass_stays_within_the_bound_at_production_volume(
 
     disk.close()
     over = _report(took, disk)
-    assert over == {}, over
+    assert over == [], "\n".join(over)
