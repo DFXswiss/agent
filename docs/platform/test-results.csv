@@ -211,7 +211,7 @@ hub/stream,2026-12-24T13:40:37Z,313.663,4,fail
 
 hub/stream: terminal,2026-12-24T14:42:43Z,22.872,4,fail
 
-hub/subscriptions,2026-12-25T03:16:42Z,172.605,2,pass
+hub/subscriptions,2026-12-25T04:46:50Z,189.288,2,pass
 
 hub/supervision,2026-12-24T14:04:40Z,254.508,4,fail
 
@@ -289,13 +289,13 @@ runner/assignments and catch-up,2026-12-24T13:54:04Z,66.618,4,pass
 
 runner/basics,2026-12-25T00:16:57Z,64.377,1,pass
 
-runner/central,2026-12-24T13:40:12Z,112.806,4,pass
+runner/central,2026-12-25T05:32:24Z,46.821,2,pass
 
 runner/ci,2026-12-24T21:50:06Z,80.644,4,pass
 
 runner/contexts,2026-12-24T13:38:41Z,210.420,4,pass
 
-runner/credentials,2026-12-24T20:33:09Z,153.227,1,pass
+runner/credentials,2026-12-25T05:31:22Z,94.717,2,pass
 
 runner/crypto,0,0,,
 
@@ -317,7 +317,7 @@ runner/github: quota and budgets,2026-12-24T13:40:12Z,151.402,4,fail
 
 runner/github: watch,2026-12-24T14:14:27Z,97.433,4,fail
 
-runner/guest link and inbox,2026-12-24T20:34:46Z,116.001,1,pass
+runner/guest link and inbox,2026-12-25T05:33:03Z,91.952,2,pass
 
 runner/install and metrics,0,0,,
 
@@ -339,7 +339,7 @@ runner/prompts,2026-12-24T13:34:30Z,212.640,4,fail
 
 runner/queries,2026-12-25T02:28:13Z,43.654,4,pass
 
-runner/quota,2026-12-24T20:43:11Z,79.074,1,pass
+runner/quota,2026-12-25T05:30:41Z,55.679,2,pass
 
 runner/requests and reviews,2026-12-24T21:13:40Z,42.011,1,pass
 

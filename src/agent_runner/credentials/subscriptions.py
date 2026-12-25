@@ -14,7 +14,12 @@ are created by this device's logins (`store_login`) and by the owner's clients.
 - `sync_owner(context, owner)`: `GET /v1/device/subscriptions?owner_id=` lists the owner's records; records the list
   names in a newer version than cached are fetched, cached ones it no longer names are purged. The list is a hint only
   (IDs and versions); an entry of another owner or out of form makes the whole answer unusable. No list (a refusal, a
-  transport error, a malformed answer) purges nothing (False).
+  transport error, a malformed answer) purges nothing (False). A list or a listed record that could not be read now is
+  read again with the next reconcile (`cache.read_failed`).
+- `held_at_hub(context, owner, id)`: the proof a pending renewal needs before it goes (`quota.renewal`,
+  `quota.program_renewal`). A refused write and a `404` by ID prove no deletion: the hub answers both also to a device
+  that lost the owner's key, for a record it still holds. A list does: the hub gives it only to a device that may read
+  the owner's records, and it names every one of them.
 - The `credentials` hint and the reconcile step `credentials` call `sync_owner` for every changed owner, so a changed
   use or a new login of a shared subscription reaches the pool (`model.operator`).
 - `opened(context, found)`: the decrypted body for one use (verified again); never written or logged.
@@ -40,6 +45,9 @@ record of the other. What differs:
 - A purged row calls the listeners of `cache.subscribe` with its record ID, so the gateways withdraw a deleted record
   from the sessions that hold exactly it (the first program's further records are released by the pool,
   `model.operator`).
+- An empty list proves nothing by itself: while its feature `multi_agent` is off, the hub answers one for this kind
+  whatever it holds. So before an empty list purges or proves anything, this device reads its state from the hub, which
+  names whether the kind is served (`_served`); otherwise it counts as no list.
 - A new login keeps `name` and `note`, and `email` only while the account is the same one (`kept_fields`).
 
 One record is read and written at the hub one after the other on this device (`cache._fetch_lock`, by record ID).
@@ -73,6 +81,11 @@ KIND = "claude_subscription"
 PROGRAM_KIND = "openai_subscription"
 """The second agent program's subscription kind (module docstring)."""
 LIST_TARGET = "/v1/device/subscriptions"
+STATE_TARGET = "/v1/device/state"
+NOT_HELD = ("forbidden", "not_found")
+"""The codes of a refused write that may mean that the hub does not hold the record (`held_at_hub` decides)."""
+STORED = "stored"
+UNPROVEN = "unproven"
 KEPT = {KIND: ("name", "note", "use", "mailbox"), PROGRAM_KIND: ("name", "note")}
 """Body fields a new login keeps from the record it replaces, by kind (`kept_fields`)."""
 
@@ -263,15 +276,51 @@ def _listed(owner: str, answer: Mapping[str, object]) -> tuple[dict[str, int], f
 
 async def sync_owner(context: Any, owner: str, kind: str = KIND) -> bool:
     """Fetch what the owner's list names anew, purge what it no longer names (module docstring)."""
+    return await sync_listed(context, owner, kind) is not None
+
+
+async def _served(context: Any, owner: str, kind: str) -> bool:
+    """The hub serves the second program's `kind`, by this device's state read now (module docstring). Otherwise the
+    reason is logged and the owner noted in `cache.unread`: the empty list cleared the change notice."""
+    from agent_runner.credentials import program_records  # noqa: PLC0415 - it imports this module
+
+    reason = "kind_off"
+    try:
+        if program_records.api(await cache._sync(context).client.request("GET", STATE_TARGET)):
+            return True
+    except (HubRefusal, HubTransportError) as exc:
+        reason = type(exc).__name__
+    _line(context, f"list_unproven owner={owner} kind={kind} reason={reason}")
+    cache.unread(context).add(owner)
+    return False
+
+
+async def held_at_hub(context: Any, owner: str, record_id: str, kind: str = KIND) -> str | None:
+    """None when the hub provably holds no record `record_id` of `owner` any more (module docstring); else why a pending
+    renewal of it stays: `STORED`, the list names it, or `UNPROVEN`, no list was read."""
+    found = await sync_listed(context, owner, kind, proof=True)
+    if found is None:
+        return UNPROVEN
+    return STORED if record_id in found[0] else None
+
+
+async def sync_listed(
+    context: Any, owner: str, kind: str, *, proof: bool = False
+) -> tuple[dict[str, int], frozenset[str]] | None:
+    """`sync_owner`, and what the list named (`_listed`); None when no list was read, or an empty one of a kind the hub
+    does not serve (`_served`), which is asked when the list would purge a record or is a `proof`."""
     query = f"{LIST_TARGET}?owner_id={owner}" + ("" if kind == KIND else f"&kind={kind}")
     try:
         answer = await cache._sync(context).client.request("GET", query)
         listed, primary = _listed(owner, answer)
     except (HubRefusal, HubTransportError, wire.ResponseInvalid) as exc:
         _line(context, f"list_failed owner={owner} error={type(exc).__name__}")
-        return False
+        cache.read_failed(context, owner, exc)
+        return None
     async with session(context.pool) as conn:
         held = {found.id: found.version for found in await cached_of(conn, owner, kind)}
+    if kind != KIND and not listed and (held or proof) and not await _served(context, owner, kind):
+        return None
     for record_id in sorted(set(held) - set(listed)):
         await purge(context, record_id, kind)
     for record_id, version in sorted(listed.items()):
@@ -286,7 +335,8 @@ async def sync_owner(context: Any, owner: str, kind: str = KIND) -> bool:
         except Exception as exc:
             detail = f" code={exc.code}" if isinstance(exc, (HubRefusal, RecordRefused)) else ""
             _line(context, f"fetch_failed id={record_id} error={type(exc).__name__}{detail}")
-    return True
+            cache.read_failed(context, owner, exc)
+    return listed, primary
 
 
 async def _open(context: Any, found: Subscription) -> dict[str, Any]:
