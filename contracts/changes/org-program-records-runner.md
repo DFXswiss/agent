@@ -36,6 +36,7 @@ Additive; no schema changes with this entry.
 - The hub answers a write without a request for a record it does not hold with `403` `forbidden`.
   It answers a device that lost the owner's key the same, and a read by ID with `404` in both cases, so neither proves a deletion.
   After `forbidden` or `not_found` the runner reads the owner's list (`GET /v1/device/subscriptions`) and drops its pending renewal only when a list it got does not name the record; a record the list names, or a list it did not get, keeps it.
+  Since #2780 (raise file `runner_raises/PR-2780.json` of both packages) this covers the primary record of an organization or a person too; towards a hub below `subscriptions.api` 9, which has no list of this kind, its pending renewal stays.
 - While the feature `multi_agent` is off, the hub answers the list of the kind `openai_subscription` empty, whatever it holds.
   So before an empty list of this kind purges a cached record or ends a pending renewal, the runner reads `GET /v1/device/state`, and without `subscriptions.api >= 9` there it takes the list for none.
 - No route, field or answer of the hub changes.

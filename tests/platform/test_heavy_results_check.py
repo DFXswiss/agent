@@ -157,7 +157,7 @@ def repository(tmp_path: Path) -> Repository:
 
 
 def test_everything_passed_and_fresh_is_green(repository: Repository, capsys: pytest.CaptureFixture[str]) -> None:
-    text = "All 5 heavy test runs passed within 72 h; valid until 2026-12-25T09:00:00Z"
+    text = "All 5 heavy test runs passed within 72 h, 0 ignored; valid until 2026-12-25T09:00:00Z"
     assert repository.verdict(0) == {
         "schema": "heavy-results-check/v1",
         "verdict": "passed",
@@ -167,6 +167,7 @@ def test_everything_passed_and_fresh_is_green(repository: Repository, capsys: py
         "runs": 5,
         "reasons": {},
         "to_run": [],
+        "ignored": {},
         "skipped": {SKIPPED: "needs a device"},
     }
     out = capsys.readouterr().out
@@ -201,11 +202,84 @@ def test_everything_passed_and_fresh_is_green(repository: Repository, capsys: py
 def test_a_row_that_is_no_fresh_pass_is_red(repository: Repository, run: str, reason: str, text: str) -> None:
     repository.rows[ONE] = run
     verdict = repository.verdict(1)
-    assert verdict["message"] == f"Heavy test runs: {text}: {ONE}"
+    assert verdict["message"] == f"Heavy test runs: 0 ignored, {text}: {ONE}"
     assert verdict["valid_until"] is None
     assert verdict["to_run"] == [ONE]
     words, remedy = check.REASONS[reason]
     assert verdict["reasons"] == {reason: {"count": 1, "text": words, "remedy": remedy, "first": [ONE]}}
+
+
+IN_30_DAYS = "2027-01-23T12:00:00Z"
+"""Exactly 30 days after `NOW`."""
+
+
+@pytest.mark.parametrize(
+    ("run", "result"),
+    [
+        (f"{FRESH},1.000,4,fail", "failed"),
+        (f"2026-12-20T12:00:00Z,{RUN}", "too old"),
+        (NEVER_RAN, "never ran"),
+        (f"{FRESH},{RUN}", "passed"),
+    ],
+)
+def test_an_ignored_row_holds_nothing_back_and_is_named(
+    repository: Repository, capsys: pytest.CaptureFixture[str], run: str, result: str
+) -> None:
+    repository.rows[ONE] = f"{run},{IN_30_DAYS}"
+    verdict = repository.verdict(0)
+    # the next run gets too old before the row counts again
+    text = "4 of 5 heavy test runs passed within 72 h, 1 ignored; valid until 2026-12-27T09:00:00Z"
+    assert (verdict["message"], verdict["valid_until"]) == (text, "2026-12-27T09:00:00Z")
+    assert verdict["ignored"] == {ONE: {"result": result, "until": IN_30_DAYS}}
+    assert verdict["to_run"] == []
+    assert f"\n## 1 ignored\n\n- `{ONE}`: {result}, ignored until {IN_30_DAYS}\n" in capsys.readouterr().out
+
+
+def test_a_green_verdict_ends_when_the_first_ignored_row_counts_again(repository: Repository) -> None:
+    repository.rows[ONE] = f"{FRESH},1.000,4,fail,2026-12-24T12:00:01Z"
+    assert repository.verdict(0)["valid_until"] == "2026-12-24T12:00:01Z"
+    repository.rows = dict.fromkeys(ROWS, f"{NEVER_RAN},{IN_30_DAYS}")
+    assert repository.verdict(0)["message"].startswith("0 of 5 heavy test runs passed within 72 h, 5 ignored; ")
+
+
+@pytest.mark.parametrize("until", ["", "2026-12-24T12:00:00Z", "2026-12-01T00:00:00Z"])
+def test_a_row_counts_again_once_its_time_has_come(repository: Repository, until: str) -> None:
+    repository.rows[ONE] = f"{FRESH},1.000,4,fail,{until}"
+    assert repository.verdict(1)["message"] == f"Heavy test runs: 0 ignored, 1 failed: {ONE}"
+    repository.rows[ONE] = f"{OLDEST},{RUN},{until}"
+    assert repository.verdict(0)["ignored"] == {}
+
+
+@pytest.mark.parametrize(
+    ("until", "reason", "words"),
+    [
+        ("2027-01-23T12:00:01Z", "ignored_too_far", "ignored for over 30 days"),
+        ("2027-01-10", "ignored_unreadable", "with an unreadable ignored_until"),
+        ("2027-02-30T00:00:00Z", "ignored_unreadable", "with an unreadable ignored_until"),
+        ("soon", "ignored_unreadable", "with an unreadable ignored_until"),
+    ],
+)
+def test_a_time_too_far_ahead_or_unreadable_is_red_also_for_a_pass(
+    repository: Repository, until: str, reason: str, words: str
+) -> None:
+    repository.rows[ONE] = f"{FRESH},{RUN},{until}"
+    verdict = repository.verdict(1)
+    assert verdict["message"] == f"Heavy test runs: 0 ignored, 1 {words}: {ONE}"
+    assert (list(verdict["reasons"]), verdict["to_run"]) == ([reason], [])
+    repository.rows[ONE] = f"{FRESH},1.000,4,fail,{until}"
+    verdict = repository.verdict(1)
+    assert (list(verdict["reasons"]), verdict["to_run"]) == (["failed", reason], [ONE])
+
+
+def test_a_file_from_before_the_last_column_is_judged_as_it_is(repository: Repository) -> None:
+    repository.save()
+    table = repository.root / RESULTS
+    lines = [",".join(results.HEADER[:-1]), *(f"{name},{run}" for name, run in sorted(ROWS.items()))]
+    for text in ("\n".join(lines) + "\n", "\n".join([",".join(results.HEADER), *lines[1:]]) + "\n"):
+        table.write_text(text, encoding="utf-8")
+        assert check.main([], repository.root, NOW) == 0
+        table.write_text(text.replace("\n", "\r\n"), encoding="utf-8", newline="")
+        assert check.main([], repository.root, NOW) == 2
 
 
 def test_a_run_a_second_younger_than_72_hours_is_green(repository: Repository) -> None:
@@ -219,7 +293,7 @@ def test_a_run_without_a_row_is_red(repository: Repository, name: str) -> None:
     del repository.rows[name]
     verdict = repository.verdict(1)
     assert verdict["reasons"]["no_row"]["first"] == verdict["to_run"] == [name]
-    assert verdict["message"] == f"Heavy test runs: 1 not in the file: {name}"
+    assert verdict["message"] == f"Heavy test runs: 0 ignored, 1 not in the file: {name}"
 
 
 def test_a_row_without_a_run_is_red_until_the_script_writes_the_file(
@@ -229,7 +303,7 @@ def test_a_row_without_a_run_is_red_until_the_script_writes_the_file(
     del repository.rows[GROUP]
     assert repository.check() == 1
     out = capsys.readouterr().out
-    assert out.startswith(f"Heavy test runs: 1 not in the file, 1 rows without a run: {GROUP}, unit/gone\n")
+    assert out.startswith(f"Heavy test runs: 0 ignored, 1 not in the file, 1 rows without a run: {GROUP}, unit/gone\n")
     assert "`python3 scripts/last_test_results.py`" in out
     table = repository.root / RESULTS
     assert results.main(["--file", str(table)], repository.root) == 0
@@ -270,11 +344,11 @@ def test_a_link_to_itself_is_not_judged(repository: Repository, capsys: pytest.C
 def test_a_listed_skip_without_a_test_is_red(repository: Repository) -> None:
     repository.definition["skipped"][0]["tests"].append("tests/test_a.py::test_old")
     verdict = repository.verdict(1)
-    assert verdict["message"] == "Heavy test runs: 1 listed skips without a test: tests/test_a.py::test_old"
+    assert verdict["message"] == "Heavy test runs: 0 ignored, 1 listed skips without a test: tests/test_a.py::test_old"
 
 
 def test_a_run_without_a_test_to_run_is_red(repository: Repository) -> None:
-    text = f"Heavy test runs: 1 runs without a test: {UNITS}"
+    text = f"Heavy test runs: 0 ignored, 1 runs without a test: {UNITS}"
     repository.write("web/tests/unit.test.ts", "")
     assert repository.verdict(1)["message"] == text
     repository.write("web/tests/unit.test.ts", "it('adds', () => {});\n")
@@ -297,7 +371,7 @@ def test_a_source_that_cannot_be_read_is_red_and_says_why(
     repository.write("tests/test_broken.py", "def test_(:\n")
     assert repository.check() == 1
     out = capsys.readouterr().out
-    assert out.startswith("Heavy test runs: 1 files not readable: tests/test_broken.py\n")
+    assert out.startswith("Heavy test runs: 0 ignored, 1 files not readable: tests/test_broken.py\n")
     assert "- `tests/test_broken.py` (SyntaxError: " in out
 
 
@@ -415,7 +489,7 @@ def test_the_message_fits_a_commit_status_and_the_summary_names_the_first_rows(
     for name in names:
         repository.rows[name] = f"{FRESH},{RUN}"
     verdict = repository.verdict(1)
-    assert verdict["message"] == f"Heavy test runs: 25 rows without a run: {', '.join(names[:3])}"
+    assert verdict["message"] == f"Heavy test runs: 0 ignored, 25 rows without a run: {', '.join(names[:3])}"
     assert len(verdict["message"]) <= 140
     assert verdict["reasons"]["no_run"]["count"] == 25
     assert len(verdict["reasons"]["no_run"]["first"]) == 20
@@ -430,7 +504,7 @@ def test_many_reasons_become_one_number(repository: Repository) -> None:
     verdict = check.judge({}, heavy.load(ROOT), inventory, NOW)
     crowded = verdict._replace(problems={reason: ["x"] for reason in check.REASONS})
     text = check.message(crowded)
-    assert text.startswith("Heavy test runs: 11 problems, 1 failed: x, x")
+    assert text.startswith(f"Heavy test runs: 0 ignored, {len(check.REASONS)} problems, 1 failed: x, x")
     assert len(text) <= 140
 
 
@@ -442,7 +516,7 @@ HEAD = ",".join(results.HEADER)
     [
         (f"run,result\n{ONE},pass\n", "the first line is not"),
         (f"{HEAD}\n{ONE},{FRESH},{RUN}\n{ONE},{FRESH},{RUN}\n", "a row twice"),
-        (f"{HEAD}\n{ONE},{FRESH},{RUN},more\n", "line 2: 6 columns instead of 5"),
+        (f"{HEAD}\n{ONE},{FRESH},{RUN},,more\n", "line 2: 7 columns instead of 6"),
         (f"{HEAD}\n{ONE},{FRESH},{RUN}\n\n", "the blank lines"),
         (f"{HEAD}\n{ONE},{FRESH},{RUN}\n\n\n{GROUP},{FRESH},{RUN}\n", "the blank lines"),
         (f"{HEAD}\r\n{ONE},{FRESH},{RUN}\r\n", "the line ends"),
@@ -1002,7 +1076,9 @@ def test_the_committed_file_has_one_row_per_run(committed: Any) -> None:
     text = results.RESULTS.read_text(encoding="utf-8")
     rows = results.table(text)
     assert sorted(rows) == sorted(run.name for run in committed.runs)
-    assert results.text_of(rows) == text, "one blank line between two rows, none elsewhere"
+    assert results.text_of(rows, every=results.times.full(text, results.HEADER)) == text, (
+        "one blank line between two rows, none elsewhere"
+    )
 
 
 def test_every_test_file_belongs_to_a_run_of_its_kind_or_is_light(committed: Any) -> None:
