@@ -842,7 +842,7 @@ def test_a_build_beside_a_running_writer_holds_one_position_less(watch: Watch) -
         assert routes.build_position(reader) == routes.wal_position(reader)
 
 
-def test_a_kept_answer_serves_only_its_position_its_second_and_its_starts() -> None:
+def test_a_kept_answer_serves_only_its_position_its_second_its_starts_and_its_cap() -> None:
     now = datetime(2026, 12, 25, 8, 0, tzinfo=UTC)
     starts = restarts.STATE.served(now)
     kept = routes.KeptFleet(10, now, starts, (b"{}", []))
@@ -851,6 +851,10 @@ def test_a_kept_answer_serves_only_its_position_its_second_and_its_starts() -> N
     assert not routes._fleet_serves(kept, 11, now)  # committed since
     assert not routes._fleet_serves(kept, 10, now + timedelta(seconds=routes.FLEET_KEPT_SECONDS + 0.001))
     assert not routes._fleet_serves(routes.KeptFleet(10, now, {"other": 1}, (b"{}", [])), 10, now)
+    assert not routes._fleet_serves(kept, 10, now, 1)  # the hub's cap was switched on since
+    capped = routes.KeptFleet(10, now, starts, (b"{}", []), cap=1)
+    assert routes._fleet_serves(capped, 10, now, 1)
+    assert not routes._fleet_serves(capped, 10, now)  # and off again
     assert not routes._fleet_serves(None, 0, now)
 
 

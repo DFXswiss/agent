@@ -315,13 +315,15 @@ stale, the hub's starts) were computed at its start."""
 class KeptFleet:
     """A fleet answer built outside the request (`_fleet_build`): the position whose changes it holds
     (`build_position`, read before its first statement), the hub's time it was computed for, the hub's starts it shows
-    (from the memory of the process, no table), the answer and the number of its build (`_FleetState.started`)."""
+    (from the memory of the process, no table), the answer, the number of its build (`_FleetState.started`) and the
+    hub's cap of the ordinary work VMs it was built with (from the hub's switches, no table)."""
 
     position: int
     at: datetime
     starts: Any
     answer: FleetAnswer
     number: int = 0
+    cap: int | None = None
 
 
 @dataclass
@@ -371,8 +373,9 @@ async def _fleet_build(context: HubContext, state: _FleetState, number: int) -> 
     before that position; the newest answer built is kept for the readers that come next."""
     now = context.clock()
     starts = restarts.STATE.served(now)
+    cap = _fleet_cap(context)
     position = await in_transaction(context, build_position)
-    built = KeptFleet(position, now, starts, await _fleet_answer(context, now), number)
+    built = KeptFleet(position, now, starts, await _fleet_answer(context, now, cap), number, cap)
     if state.kept is None or state.kept.number < built.number:
         state.kept = built
     return built
@@ -387,14 +390,21 @@ def _fleet_ended(state: _FleetState, task: asyncio.Task[KeptFleet]) -> None:
         task.exception()
 
 
-def _fleet_serves(kept: KeptFleet | None, position: int, now: datetime) -> bool:
+def _fleet_cap(context: HubContext) -> int | None:
+    """The hub's cap of the ordinary work VMs now (null while `work_vm_one_core` is off): the restriction a VM shows."""
+    return work_cap.work_max_cpus(context.config.features)
+
+
+def _fleet_serves(kept: KeptFleet | None, position: int, now: datetime, cap: int | None = None) -> bool:
     """A kept answer serves a reader that read `position` when it was read from that position or later (nothing was
-    committed between), is at most `FLEET_KEPT_SECONDS` old by the hub's clock and shows the hub's starts of now."""
+    committed between), is at most `FLEET_KEPT_SECONDS` old by the hub's clock, shows the hub's starts of now and was
+    built with the hub's cap of now (`cap`, `_fleet_cap`)."""
     return (
         kept is not None
         and kept.position >= position
         and abs((now - kept.at).total_seconds()) <= FLEET_KEPT_SECONDS
         and kept.starts == restarts.STATE.served(now)
+        and kept.cap == cap
     )
 
 
@@ -410,7 +420,9 @@ async def fleet_for(context: HubContext, position: int) -> FleetAnswer:
     came = state.started  # a build with a higher number started after this reader read its position
     while True:
         kept = state.kept
-        if kept is not None and (kept.number > came or _fleet_serves(kept, position, context.clock())):
+        if kept is not None and (
+            kept.number > came or _fleet_serves(kept, position, context.clock(), _fleet_cap(context))
+        ):
             return kept.answer
         running = state.running
         if running is None or running.done():
@@ -487,10 +499,9 @@ async def _fleet_overview(context: HubContext, now: datetime, online: int, cap: 
     return await asyncio.to_thread(answer)
 
 
-async def _fleet_answer(context: HubContext, now: datetime) -> FleetAnswer:
-    """The fleet's answer at `now` (`_fleet_overview`), with the hub's cap of the ordinary work VMs now (null while
-    `work_vm_one_core` is off): the restriction a VM shows."""
-    cap = work_cap.work_max_cpus(context.config.features)
+async def _fleet_answer(context: HubContext, now: datetime, cap: int | None) -> FleetAnswer:
+    """The fleet's answer at `now` (`_fleet_overview`), with the hub's cap of the ordinary work VMs `cap`
+    (`_fleet_cap`)."""
     return await _fleet_overview(context, now, context.config.device_online_seconds, cap)
 
 
