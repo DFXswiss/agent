@@ -26,6 +26,10 @@ It amends [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md) poi
    A light check fails for a test file in no run, for a path that names nothing, and for a test with the marker `linux` or `volume` in a run whose command leaves it out.
 3. The columns are `test` (the name of the run), `last_run` (UTC), `duration_seconds`, `cpu_cores` and `result`.
    A run that never ran has the time 0, the duration 0 and no result.
+   One blank line stands between two rows (amendment of 2026-12-25).
+   Git reports a conflict when two branches change adjacent lines, so without it two pull requests that renew neighbouring rows conflict.
+   The list stays one file, and `docs/platform/measurements/response-times.csv` has the same form.
+   The scripts read a list without these lines as well and write a list in the form it has, so the lists of other repositories stay valid.
 4. `scripts/last_test_results.py` writes exactly one row per run of the definition.
    A run is `pass` only when the reports of one call hold every test of it with every case, and all passed.
    A run with a failed test is `fail`; which test failed stands in the report of the run.
