@@ -774,7 +774,8 @@ describe('the address of a subscription sealed in its record', () => {
     }
     expect(written).toEqual([{ id, status: 'written' }]);
     const body = content as { email?: unknown; token?: unknown };
-    const address = program ? (typeof body.token === 'string' ? tokenAddress(body.token) : null) : body.email;
+    // the second program's token names the address first, else the record's own `email` (`programEmail`)
+    const address = (program ? tokenAddress(body.token) : null) ?? body.email;
     const put = hub.puts[0]!;
     expect([hub.puts.length, put.id, put.version, put.sig, put.addresses.length]).toEqual([1, id, 1, record.sig, 1]);
     expect([put.addresses[0]!.org_id, put.addresses[0]!.epoch]).toEqual([w.org, epoch]);
