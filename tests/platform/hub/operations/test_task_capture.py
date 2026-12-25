@@ -369,7 +369,8 @@ def test_a_member_reads_the_open_assignments_page_by_page(ops: Ops, repo: str, m
 
 
 def test_the_read_is_for_members_and_its_cursor_is_checked(ops: Ops, repo: str) -> None:
-    path = f"/v1/orgs/{ops.desk.org}/repairs/{REPO}"
+    owner, name = REPO.split("/")
+    path = f"/v1/orgs/{ops.desk.org}/repairs/{owner}/{name}"  # the address `measure_response_time.py` looks for
     _asking, session = ops.session()
     task = _capture(ops, session)[1]
     assert ops.scene.stranger.browser.get(path).status_code in {403, 404}
