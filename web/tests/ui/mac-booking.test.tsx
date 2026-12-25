@@ -260,7 +260,7 @@ describe('the booking of a dedicated Mac', () => {
     t.client.on(`GET /v1/workgroups/${t.wg}/mac-booking`, () => pending);
     page(t);
     await screen.findByTestId('wg-settings.mac.state');
-    expect(screen.getByTestId('wg-settings.mac.end.hint')).toHaveTextContent('once the agent’s request');
+    expect(screen.getByTestId('wg-settings.mac.end.hint')).toHaveTextContent("once the agent's request");
     const waiting = within(openActions()).getByTestId('wg-settings.mac.end');
     expect(waiting).toHaveTextContent('Cancel the booking');
     expect(waiting).toBeDisabled();
