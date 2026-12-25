@@ -31,6 +31,7 @@ from tests.platform.hub.monitoring.test_runner_usage import (
     folded,
     raw,
     rolled_to,
+    rollups,
     scene,
     sessions,
 )
@@ -270,21 +271,30 @@ def pass_scene(watch: Watch) -> None:
         )
 
 
+ROWS_BLOCKS = 25
+"""The blocks of a table one statement of `rows_of` reads: the scene's rollups in one statement took 108.6 ms on a test
+VM with 2 cores, and every statement on the hub's connection has 100 ms, the test's own as well."""
+
+
 def rows_of(connection: Any, tables: tuple[str, ...]) -> dict[str, list[str]]:
     """Every row of `tables` without `OF_THE_RUN`, in one order. The core-seconds of `metric_total` are a sum of floats
     whose last bits depend on the order of adding, so they are taken to a millionth."""
     rounded = " || jsonb_build_object('cpu_core_seconds', round(t.cpu_core_seconds::numeric, 6))"
-    return {
-        table: [
-            row[0]
-            for row in connection.execute(
+    found: dict[str, list[str]] = {}
+    for table in tables:
+        (blocks,) = connection.execute(
+            "SELECT pg_relation_size(%s::regclass) / current_setting('block_size')::int", (f"hub.{table}",)
+        ).fetchone()
+        rows: list[str] = []
+        for block in range(0, blocks, ROWS_BLOCKS):
+            part = connection.execute(
                 f"SELECT ((to_jsonb(t) - %s::text[]){rounded if table == 'metric_total' else ''})::text"
-                f" FROM hub.{table} t ORDER BY 1",
-                (OF_THE_RUN,),
+                f" FROM hub.{table} t WHERE t.ctid >= %s::tid AND t.ctid < %s::tid",
+                (OF_THE_RUN, f"({block},0)", f"({block + ROWS_BLOCKS},0)"),
             ).fetchall()
-        ]
-        for table in tables
-    }
+            rows += [row[0] for row in part]
+        found[table] = sorted(rows)
+    return found
 
 
 def test_a_pass_in_small_steps_writes_what_one_in_large_steps_writes(
@@ -343,6 +353,45 @@ def test_a_backlog_of_the_fold_goes_in_steps_and_the_raw_samples_wait_for_it(
     assert len(steps) > 3
     assert steps[0].samples_pruned == 0  # the oldest rollups come first, so these samples are not folded yet
     assert sum(step.samples_pruned for step in steps) == done[0].samples_pruned
+    assert [table for table in tables if step_rows[table] != rows[table]] == []
+
+
+def test_an_expired_rollup_stays_until_the_fold_took_it(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#2752: a pass prunes the rollups past `ROLLUP_RETENTION` only up to what it folded. Over a backlog of expired
+    ones each pass deletes no more than the passes took into the totals, so many passes leave the totals, the live
+    rollups and the archive one pass leaves; pruned by the retention alone, the rest would be missing in the totals."""
+    (session,) = sessions(watch, watch.mine.default_wg, watch.admin.id, [(2175, None)])
+    rollups(watch, "session", session, 2155, 2170, seed=5)  # the retention ends 2,160 hours back
+    expired = watch.desk.rows(
+        "SELECT count(*) FROM hub.metric_rollup WHERE ts < %s", watch.now() - rollup.ROLLUP_RETENTION
+    )[0][0]
+    assert expired > 100
+    tables = ("metric_total", "metric_rollup", "metric_rollup_removed")
+    not_folded = (
+        "SELECT count(*) FROM hub.metric_rollup_removed r JOIN hub.metric_rollup_cursor c ON r.ts >= c.folded_through"
+    )
+
+    def passes() -> tuple[list[rollup.RollupPass], dict[str, list[str]]]:
+        """The passes until the fold reached the raw retention's edge, and the rows they leave, rolled back."""
+        done: list[rollup.RollupPass] = []
+        edge = bucket_start(watch.now() - rollup.RAW_RETENTION)
+        through = None
+        with watch.hub.pool.connection() as connection, connection.transaction(force_rollback=True):
+            while through != (edge,):
+                done.append(roll_up(connection, watch.now()))
+                assert len(done) < 50, "the fold must end"
+                assert connection.execute(not_folded).fetchone() == (0,)
+                through = connection.execute("SELECT folded_through FROM hub.metric_rollup_cursor").fetchone()
+            return done, rows_of(connection, tables)
+
+    done, rows = passes()
+    assert [one.rollups_pruned for one in done] == [expired]
+    assert [table for table in tables if not rows[table]] == []  # nothing is compared empty
+    monkeypatch.setattr(rollup, "FOLD_ROWS", 20)
+    monkeypatch.setattr(rollup, "FOLD_BATCH", 40)
+    steps, step_rows = passes()
+    assert 0 < steps[0].rollups_pruned < expired
+    assert sum(step.rollups_pruned for step in steps) == expired
     assert [table for table in tables if step_rows[table] != rows[table]] == []
 
 
