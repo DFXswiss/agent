@@ -433,7 +433,7 @@ def test_a_measurement_older_than_the_row_is_not_said_to_be_entered(
     assert measure.main(["GET /a", "--file", str(file)]) == 2
     said = capsys.readouterr()
     assert (said.out, "holds a newer row" in said.err) == ("", True)
-    assert file.read_text("utf-8") == f"{HEADER}GET /a,1.0,{NEW}\n"
+    assert file.read_text("utf-8") == f"{HEADER}GET /a,1.0,{NEW},\n"
 
 
 def test_a_line_whose_call_fails_is_no_measurement(

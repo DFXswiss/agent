@@ -198,7 +198,9 @@ The review does not change files.
   The two lists are `docs/platform/test-results.csv` (written by `scripts/last_test_results.py`) and `docs/platform/measurements/response-times.csv` (written by `scripts/response_times.py` from the hub's own request lines).
   This repository makes one exception to that rule, for the values measured in production: ["Every hub call within 100 ms"](#every-hub-call-within-100-ms) states it.
   One blank line stands between two rows of a list, so changes of neighbouring rows merge without a conflict.
-  The scripts keep these lines; whoever resolves a conflict of a list by hand keeps them as well.
+  The scripts keep these lines.
+  A conflict of a list is resolved by its script: merge the base with `github.merge_base` or `git merge`, then run `python3 scripts/last_test_results.py --resolve` or `python3 scripts/response_times.py --resolve`.
+  It keeps the newer run or measurement of each row and takes rows from before the column `ignored_until` ([ADR-2777](docs/platform/adr/2777-a-row-of-the-two-lists-can-be-ignored-until-a-time.md)) as well.
   That the static script of the issue coordinator still runs the whole `pytest` before Ready for review is no instruction to a session ([docs/issue-coordinator.md](docs/issue-coordinator.md)).
   Model lanes never execute tests themselves.
   Tests need PostgreSQL (`AGENT_TEST_PG` or a local `initdb`).
@@ -527,6 +529,7 @@ This rule ([KONZEPT E-87](docs/platform/KONZEPT.md#e-87), [ADR-1191](docs/platfo
   - `python scripts/measure_response_time.py "<endpoint>"` measures one endpoint with a PostgreSQL of its own (`apt-get install -y postgresql`) and prints the line that `python3 scripts/response_times.py` enters.
     An endpoint that no test gets a successful answer from has one line in [`tests/platform/hub/calls/lines.py`](tests/platform/hub/calls/lines.py) with its role, path values, query and body, and no test of its own.
   - `python3 -I scripts/response_times_check.py` names every endpoint that is due.
+  - `python3 scripts/response_times.py --ignore "<endpoint>" <time>` ignores a row until then, `--unignore "<endpoint>"` takes that back.
   - A test's database is mostly smaller than production's, so a measured value can lie below production's.
   - The exception to the rule's sentence that in a conflict the newer run of each row stays: the list documents production, so a value measured there goes before one of a test VM.
     A test value is entered only where the row holds no production value, and in a conflict the production value stays although the test value is newer.
@@ -736,6 +739,7 @@ What exists only here:
 - `platform-pr-check` runs `python3 scripts/due_tests.py check`, which fails while a touched run is not renewed or did not pass.
 - `python3 scripts/due_tests.py run "<run>"` starts one run by itself, enters its row and prints a line; a checkout that did not run it itself enters that line with `python3 scripts/due_tests.py enter`.
 - `python3 -I scripts/heavy_results_check.py` names the runs that are due; `python3 scripts/heavy_tests.py` names all runs, and with the name of one it prints the commands that start it.
+- `python3 scripts/last_test_results.py --ignore "<run>" <time>` ignores a row until then, `--unignore "<run>"` takes that back.
 - `scripts/last_test_results.py` enters the reports of real runs; three runs are a job of `platform-web`, and their rows come from their commands or from the list of jobs of a run of `heavy-results`.
 - `gh workflow run heavy-results.yml`, started by a person, runs all heavy suites on the newest commit of develop, or with `-f commit=<full SHA>` on that one, and opens a draft pull request with their rows.
 - The release gate reads the rows for `staging` -> `main` as its item `heavy results`; it does not judge the response times yet.

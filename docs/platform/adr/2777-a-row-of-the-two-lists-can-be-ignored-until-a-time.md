@@ -1,0 +1,54 @@
+# ADR-2777: A row of the two lists can be ignored until a time
+
+Status: Accepted (2026-12-25), on the owner's order of that day.
+It amends [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md) points 9, 10 and 14 and [ADR-2663](2663-one-row-per-heavy-test-run.md) points 3 and 5.
+
+- [KONZEPT](../KONZEPT.md): [E-54](../KONZEPT.md#e-54), [E-59](../KONZEPT.md#e-59), [E-87](../KONZEPT.md#e-87)
+- Deviates from DESIGN.md: no
+- Summary: The lists of the test runs and of the response times get the last column `ignored_until`.
+  Until that time, at most 30 days ahead, the row holds no pull request and no release back, and every check names it.
+
+(Numbered after its pull request, `adr/README.md`.)
+
+## Context
+
+- A pull request into `develop` renews every run and endpoint it touches, and a red one held it back also when its change was not the cause.
+- Several sessions then repaired the same failure side by side, or waited for each other.
+- The owner's words: «ich will zu jedem endpunkt test und testdingsbums eine zusätzliche spalte mit der man den test ignorieren kann bis zu einem bestimmten timestamp.
+der gewählte timestamp darf maximal 30 tage in der Zukunft liegen.
+Agents sollen wenn es probleme mit tests oder Zeitüberschreitungen on Endpoints gibt die nicht mit ihrer eigentlichen Arbeit zu tun haben den Eintrag quitieren bzw ein Timestamp ins ignorefeld eintragen, den pr fertigstellen und mergen und für den offenen ignordingsbums einen task anlegen der das fixt, falls es nicht schon eine andere session oder bestehenden task gibt der das abdeckt.
+insbesondere wenn agents sehen dass andere session bereits daran arbeiten besonders dann sollen sie den test für sich ignorieren, ihren pr fertigstellen und möglichst schnell mergen, so dass die andere session dann rebasen und sauber fixen kann.»
+- And: «stell bitte sicher dass die repos gleich behandelt werden».
+
+## Decision
+
+1. `docs/platform/test-results.csv` and `docs/platform/measurements/response-times.csv` have the last column `ignored_until`: a time in UTC such as `2027-01-10T00:00:00Z`, or nothing.
+   A file or a row without the column is read as well, so an open pull request and an older release branch stay readable.
+2. A time is valid while it lies ahead of the moment a check reads it, by at most 30 days.
+   One further ahead or in another form fails every check, also for a row that passes otherwise.
+   A time that has come changes nothing any more: the row counts as every other one.
+3. While its time is valid, a row holds nothing back, whether it is red, too old, never ran or over 100 ms.
+   That holds for the light check of a pull request into `develop` (`scripts/due_tests.py check`, `scripts/response_times_touched.py`) and for the checks of the release (`scripts/heavy_results_check.py`, `scripts/response_times_check.py`).
+4. Nothing is ignored silently: each of these checks names the count in its first line and every ignored row with its result and its time.
+   A green verdict that names until when it holds ends at the latest when the first ignored row counts again.
+5. Only the script of a list writes the column: `--ignore "<name>" <time>` and `--unignore "<name>"`.
+   A passed run or a value of at most 100 ms that the script enters empties it, a red run or a slower value leaves it, and ignoring never changes a result or a value.
+6. When a row may be ignored, what the pull request says about it and who repairs it stands in ["What a pull request tests and measures"](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures) alone, for every core repository.
+   The reviews and the jobs of the coordinator follow it.
+7. `--resolve` of each script resolves the conflicts of a merge in its list.
+   Each row keeps its newer run or measurement.
+   A good result that replaces another one brings its own `ignored_until`; otherwise the side that changed the time decides, and the later time when both did.
+   So a pull request from before the column needs no change of its rows by hand.
+
+## Consequences
+
+- A release can pass with a red or missing result, for at most 30 days and named in its check.
+- A time can be set again after it has come; each time is a visible change of the list in a pull request.
+- The bound of 100 ms of every hub call stays ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md)): an ignored row is still a defect that somebody repairs.
+- The other core repositories get the same column, limit and options in their own scripts.
+
+## Alternatives considered
+
+- **A second file with the ignored names**: two files for one fact, and a row would not show that it is ignored.
+- **Ignoring without an end**: a forgotten entry would hide a failure for good.
+- **No verdict for a pull request whose failure is red on `develop` too**: the check would have to know the results of another commit, and nobody would see what is open.

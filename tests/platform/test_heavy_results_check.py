@@ -504,7 +504,7 @@ def test_many_reasons_become_one_number(repository: Repository) -> None:
     verdict = check.judge({}, heavy.load(ROOT), inventory, NOW)
     crowded = verdict._replace(problems={reason: ["x"] for reason in check.REASONS})
     text = check.message(crowded)
-    assert text.startswith("Heavy test runs: 0 ignored, 11 problems, 1 failed: x, x")
+    assert text.startswith(f"Heavy test runs: 0 ignored, {len(check.REASONS)} problems, 1 failed: x, x")
     assert len(text) <= 140
 
 
@@ -516,7 +516,7 @@ HEAD = ",".join(results.HEADER)
     [
         (f"run,result\n{ONE},pass\n", "the first line is not"),
         (f"{HEAD}\n{ONE},{FRESH},{RUN}\n{ONE},{FRESH},{RUN}\n", "a row twice"),
-        (f"{HEAD}\n{ONE},{FRESH},{RUN},more\n", "line 2: 6 columns instead of 5"),
+        (f"{HEAD}\n{ONE},{FRESH},{RUN},,more\n", "line 2: 7 columns instead of 6"),
         (f"{HEAD}\n{ONE},{FRESH},{RUN}\n\n", "the blank lines"),
         (f"{HEAD}\n{ONE},{FRESH},{RUN}\n\n\n{GROUP},{FRESH},{RUN}\n", "the blank lines"),
         (f"{HEAD}\r\n{ONE},{FRESH},{RUN}\r\n", "the line ends"),

@@ -163,9 +163,13 @@ CONTROL_PINS = {
 runner or job fails until the owner's rule covers it and the pin is updated here."""
 CONTROL_SCRIPTS = {
     "scripts/release-ancestry.sh": "4c4beee89914e9cf149ad5b603d83dfab8402876c178db0bc32a364779b54d6c",
-    "scripts/heavy_results_check.py": "3bcccd9b775a62b5832ef9df97d978a53a02d72b458e89936c30ad45002a34c2",
+    "scripts/heavy_results_check.py": "f428e1c086bb10f532e2b0fe213474fb89560df900159b0a2dd2f53ab0d3d1ba",
     "scripts/heavy_tests.py": "d74b82d9a50aa4b4917fe19ea4145044f6aa40dede17d17a6d3ef361e79f4b77",
-    "scripts/last_test_results.py": "aa5190f27d603342d044fed4f0d885208a68b6e1db664e8698469e742ce50359",
+    "scripts/last_test_results.py": "5c882be3fbb69b0b657015286227ab24b895be78cd08998b081416bee4e2b808",
+    "scripts/measure_response_time.py": "bd08b83de15ae5a27ffaa29f7a080fe55f3eb39f481da0cdd39e0eb2cbbd5e37",
+    "scripts/response_times.py": "e8be9c3200ba84b06400c9e4af1fd03a457bdcdc290ce5253ffe97d83a8dff75",
+    "scripts/response_times_check.py": "72e4800ca5083bfd52825dd79a5b6f02a006c5a5bfa8199506f740089b5a65fe",
+    "scripts/response_times_recorder.py": "29c0dc827adfc8fdb1283a9217da2361bede03b558ce17805e19436963decbb2",
 }
 """SHA-256 of every repository script a control job runs, and of every script such a script names (Review 2 of #895):
 the pin of `CONTROL_PINS` covers the workflow file, not the script a control job runs from the pull request's head, so
