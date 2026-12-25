@@ -1169,6 +1169,11 @@ The platform never writes an allowed-signers list: a retired key's line is remov
   - Request → Response: → `{todos:[task_todo],next_before}`: the to-dos the pull request left, newest first, 50 a page (`before` the ID of the last to-do of the page before), one range of `task_todo_item_pull`; members only, also for a public repository; read log `read.org.pull_todos`;
     a repository that is not a listed and coordinated core repository of the organization `404 not_found` (ADR-1516 section 2);
     while `pull_records_all_repositories` is on as well, a repository the organization does not list at all is read through the pull request's row of `hub.pull_record_pull` (one row by key, then one range of `task_todo_item_outside`); without a row `404 not_found` `repo`
+- Endpoint: `GET /v1/orgs/{org}/repairs/{owner}/{name}?after` **(new, [ADR-2778](../adr/2778-a-session-assigns-who-repairs-an-ignored-entry.md))**
+  - Right: org:member
+  - Request → Response: → `{repairs:[{list,entry,target,assigned_at}],next}`: who repairs the ignored entries of a core repository's lists, by list and entry (`target` as the result of `task.capture`, §9); only assignments whose target is open, so an entry without one is assigned to nobody;
+    one range of the key of `entry_repair` of at most 200 rows, of which the open ones are answered: a page may hold fewer rows, or none, and still name `next` (`<list>,<entry>`, the next `after`); a task of a workgroup the caller does not read has `task_id` null; read log `read.org.repairs`;
+    a repository that is not a listed and coordinated core repository of the organization `404 not_found` (`repo`)
 - Endpoint: `PUT /v1/tasks/{task}/pin` / `DELETE /v1/tasks/{task}/pin` **(new, ADR-715)**
   - Right: task:read
   - Request → Response: `{}` / – → `{task_id,pinned_at}`: the caller's pin of a task it reads (`404 not_found` otherwise), stored on the hub (`hub.task_pin`, rule E-50); a repeated pin keeps its time; removing a pin ends it (`unpinned_at`, the row stays, E-66) and removing a missing one changes nothing; audit `task.pin` / `task.unpin` on the task
@@ -7609,15 +7614,16 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
   - Dedupe fields: –
   - Window: –
   - Result: `{task_id}` – the hub captured the task for the person when it accepted (`request_task_id`), owned by the task owner; the person is notified, each answer on its whiteboard and its close ping the session (`whiteboard.entry`, level `task`, `ref` = entry or task)
-- Type: `task.capture` ([ADR-2778](../adr/2778-a-session-captures-the-task-of-an-ignored-entry.md))
-  - Params: `{repo,list,entry,title,text}`
-  - Formal checks (runner): `repo` as `github.get_pull_request`, `list` `test-results`/`response-times`, `entry` 1–200 printable ASCII without a space at either end, title 1–120 chars single line, text 1–4000 chars; class `ask`, also a subagent; the registration carries
-    `task_capture` `{task_id,entry:[{epoch,tag}],meta_event}`: a new task ID, the entry as one tag per epoch of the workgroup key the device holds (at most 64, 04-crypto.md §4.10) and the task's `task.meta` sealed by the device, whose description ends with a line that names the entry;
-    the hub refuses `params_invalid` without it or with two tags of one epoch, and `denied` `limit_exceeded` a new entry while 50 tasks the asking task captured this way are open
+- Type: `task.capture` ([ADR-2778](../adr/2778-a-session-assigns-who-repairs-an-ignored-entry.md))
+  - Params: `{repo,list,entry}` and exactly one of `{title,text}` (a new task), `{task_id}` (an existing task) and `{number}` (an existing pull request of `repo`)
+  - Formal checks (runner): `repo` as `github.get_pull_request`, `list` `test-results`/`response-times`, `entry` 1–200 printable ASCII without a space at either end, title 1–120 chars single line, text 1–4000 chars, one target; class `ask`, also a subagent; the registration carries
+    `task_capture` `{repo,list,entry}` in the clear with `task_id`, `number` or `new` `{task_id,meta_event}`: a new task ID and the task's `task.meta` sealed by the device, whose description ends with a line that names the entry;
+    the hub refuses `params_invalid` without it or without exactly one target, `not_found` for a repository that is no listed and coordinated core repository of the organization and for a named target that is not open or not of the asking task's workgroup (a pull request by its responsible task),
+    and `denied` `limit_exceeded` a new assignment while 50 the asking task made have an open target; an entry with an open target is answered in every one of these cases but the first two
   - Dedupe fields: –
   - Window: –
-  - Result: `{task_id, existing?}` – the task the hub named when it accepted (`request_task_id`): while a task for one of the tags is open that one (`existing` true, nothing captured), else the captured one, in the workgroup of the asking task, owned by its owner, without an assignee;
-    a repetition answers the entry's task as it stands; the asking task never waits for it
+  - Result: `{target, existing?}` – the hub's answer when it accepted (`capture`): while the entry's target is open that one (`existing` true, nothing written), else the one assigned; `target` `{kind: "task", task_id}` (`task_id` null for a task of a workgroup the task owner does not read) or `{kind: "pull", repo, number}`;
+    a new task is in the workgroup of the asking task, owned by its owner, without an assignee; a repetition answers what the operation assigned, else the entry's target as it stands; the asking task never waits for it
 - Type: `mail.find` (KOR-74, ADR-099 §4)
   - Params: `{mailbox, from?, subject?, since?, until?, folder?, limit?, body?, id?, wait_seconds?}`
   - Formal checks (runner): `mailbox` the name or ID of a mailbox released to the session's workgroup; `from`/`subject` 1–200 printable ASCII without `"` and `\`; `folder` `inbox`/`spam`/`all` (default); `limit` 1–20 (5); `id` `<folder>:<uid>`; `wait_seconds` 0–300 (0)

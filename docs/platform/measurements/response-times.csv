@@ -935,6 +935,8 @@ GET /v1/orgs/{org}/quotas,3.4,2026-12-24T20:35:36.832Z,
 
 GET /v1/orgs/{org}/records/{record}/findings,4.0,2026-12-24T19:16:06.431Z,
 
+GET /v1/orgs/{org}/repairs/{owner}/{name},0,0,
+
 GET /v1/orgs/{org}/repo-overview,4.4,2026-12-24T20:31:41.078Z,
 
 GET /v1/orgs/{org}/repo-watches,3.4,2026-12-24T20:35:44.647Z,

@@ -1,0 +1,29 @@
+{
+  "columns": [
+    ["org_id", "uuid"],
+    ["repo_id", "uuid"],
+    ["list", "text"],
+    ["entry", "text"],
+    ["task_id", "uuid"],
+    ["number", "integer"],
+    ["asking_task_id", "uuid"],
+    ["operation_id", "uuid"],
+    ["assigned_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["repo_id", "list", "entry"],
+  "indexes": [
+    "(asking_task_id)"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "ADR-2778, migration 20261225111114_entry_repair: who repairs an ignored entry of a repository's lists"
+    ],
+    "primary_key": [
+      "one target per entry of a core repository (ADR-2778)"
+    ],
+    "writer": [
+      "taken over by the entry's next target, never deleted (E-66, migration 20261225111114_entry_repair)"
+    ]
+  }
+}

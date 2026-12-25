@@ -21,7 +21,8 @@ booleans; the guest's `local_check:"passed"` is only a hint) and adds the rules 
    `state` (`reopened` with `open`, `completed`/`not_planned` with `closed`; `params_invalid`; the contract leaves
    this to the runner, KOR-25); `github.update_pull_request` names at least one of `title`, `body`, `draft`,
    `labels` (`params_invalid`, HOT-30; it has no field that merges, closes or approves); `github.get_job_logs` names
-   exactly one of `run_id`, `ref` and `number` (`params_invalid`, ADR-552); a type whose contract holds rules that
+   exactly one of `run_id`, `ref` and `number` (`params_invalid`, ADR-552); `task.capture` names a new task by `title`
+   and `text`, or `task_id`, or `number` (`params_invalid`, ADR-2778); a type whose contract holds rules that
    admit or refuse (`github.workflow_dispatch`: its allowlist, its hard deny and its ref rules, ADR-1259) is validated
    with that contract part itself (`contract.check`, a byte copy of `contracts/workflow-dispatch.json`,
    `params_invalid` with pointers; rule E-76: no rule of the runner admits a workflow); `loki.query`: the rules
@@ -1000,7 +1001,8 @@ TYPES: Mapping[str, TypeRules] = {
         {"todo_id": UUID, "repo": REPO, "number": _number, "head_sha": SHA}, ("todo_id", "repo", "number", "head_sha")
     ),
     "task.todo_drop": TypeRules({"todo_id": UUID}, ("todo_id",)),
-    # ADR-2778: the task that repairs an ignored entry of a repository's lists, captured by the hub
+    # ADR-2778: who repairs an ignored entry of a repository's lists, kept by the hub: a new task (title and text), an
+    # existing task or an existing pull request of the repository (`_capture_check`)
     "task.capture": TypeRules(
         {
             "repo": REPO,
@@ -1008,8 +1010,10 @@ TYPES: Mapping[str, TypeRules] = {
             "entry": _matches(_ENTRY_RE),
             "title": rules.title_valid,
             "text": QUESTION,
+            "task_id": UUID,
+            "number": _number,
         },
-        ("repo", "list", "entry", "title", "text"),
+        ("repo", "list", "entry"),
     ),
 }
 """Parameter rules per type (`contracts/ops/<type>.params.json`; a test compares the key sets with the contracts)."""
@@ -1184,6 +1188,18 @@ def _job_logs_check(params: Mapping[str, Any]) -> None:
         )
 
 
+def _capture_check(params: Mapping[str, Any]) -> None:
+    """`task.capture` names who repairs the entry: a new task by `title` and `text`, or exactly one of `task_id` and
+    `number` (ADR-2778)."""
+    named = {name for name in ("title", "text", "task_id", "number") if name in params}
+    if named not in ({"title", "text"}, {"task_id"}, {"number"}):
+        raise CheckFailed(
+            "params_invalid",
+            pointers=sorted(_pointer(name) for name in ("title", "text", "task_id", "number")),
+            message="Name title and text for a new task, or only task_id, or only number for an existing target.",
+        )
+
+
 def _host_file_check(params: Mapping[str, Any]) -> None:
     """`host.file` writes with `content` and reads without it (ADR-904 stage S4a)."""
     if ("content" in params) != (params["action"] == "write"):
@@ -1257,6 +1273,7 @@ BETWEEN: Mapping[str, Callable[[Mapping[str, Any]], None]] = {
     "github.update_issue": _update_check,
     "github.update_pull_request": _pull_update_check,
     "github.get_job_logs": _job_logs_check,
+    "task.capture": _capture_check,
     "web.request": web.check,
     "mail.draft": mail_rules.recipients_check,
     "mail.send": mail_rules.recipients_check,

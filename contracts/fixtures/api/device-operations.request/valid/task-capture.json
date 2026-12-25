@@ -31,39 +31,34 @@
     "sig": "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBA"
   },
   "task_capture": {
-    "task_id": "01930040-0000-7000-8000-000000000040",
-    "entry": [
-      {
-        "epoch": 2,
-        "tag": "CwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCws"
-      },
-      {
-        "epoch": 1,
-        "tag": "DAsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCws"
+    "repo": "example-org/example-repo",
+    "list": "test-results",
+    "entry": "hub/tasks",
+    "new": {
+      "task_id": "01930040-0000-7000-8000-000000000040",
+      "meta_event": {
+        "header": {
+          "v": 1,
+          "alg": "A256GCM-HKDF",
+          "id": "01930041-0000-7000-8000-000000000041",
+          "org": "01930001-0000-7000-8000-000000000001",
+          "scope": "wg",
+          "scope_id": "01930002-0000-7000-8000-000000000002",
+          "epoch": 2,
+          "wg": "01930002-0000-7000-8000-000000000002",
+          "task": "01930040-0000-7000-8000-000000000040",
+          "session": "",
+          "author": "01930014-0000-7000-8000-000000000014",
+          "kind": "task.meta",
+          "ref": "",
+          "ts": "2026-11-21T12:00:00.000Z",
+          "lh": 7,
+          "salt": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE",
+          "nonce": "AgICAgICAgICAgIC"
+        },
+        "ct": "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMD",
+        "sig": "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBA"
       }
-    ],
-    "meta_event": {
-      "header": {
-        "v": 1,
-        "alg": "A256GCM-HKDF",
-        "id": "01930041-0000-7000-8000-000000000041",
-        "org": "01930001-0000-7000-8000-000000000001",
-        "scope": "wg",
-        "scope_id": "01930002-0000-7000-8000-000000000002",
-        "epoch": 2,
-        "wg": "01930002-0000-7000-8000-000000000002",
-        "task": "01930040-0000-7000-8000-000000000040",
-        "session": "",
-        "author": "01930014-0000-7000-8000-000000000014",
-        "kind": "task.meta",
-        "ref": "",
-        "ts": "2026-11-21T12:00:00.000Z",
-        "lh": 7,
-        "salt": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE",
-        "nonce": "AgICAgICAgICAgIC"
-      },
-      "ct": "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMD",
-      "sig": "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBA"
     }
   }
 }

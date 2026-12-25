@@ -152,8 +152,9 @@ registration runs in one transaction:
    active member of the org, else of nobody; `device_id` the device, ADR-095 section 4; detail with the local check,
    `github_identity` and `triggered_by`). An accepted `person.request` captures the task for the person
    (`agent_hub.tasks.requests`, ADR-351; refused `params_invalid` before by H4a when its `person_request` is missing or
-   names nobody it may reach) and answers its ID (`request_task_id`). An accepted `task.capture` answers the open task
-   of its ignored entry the same way, else captures it (ADR-2778). A `subagent.request` of a task pinned to a
+   names nobody it may reach) and answers its ID (`request_task_id`). An accepted `task.capture` answers the open
+   target of its ignored entry (`capture`), else assigns the one it names or a task it captures
+   (`agent_hub.tasks.repairs`, ADR-2778). A `subagent.request` of a task pinned to a
    combination (ADR-1027) whose `child_model` lies outside it is `rejected` `params_invalid` by H4b
    (`_combination_refusal`): the child runs the task's program, family and access kind; one of a task pinned to a
    further program is `rejected` `combination_unavailable` (detail `subagents`, ADR-1027 section 13: these programs run
@@ -312,7 +313,7 @@ from agent_hub.scheduler import settings
 from agent_hub.sessions.derive import CLOSED, FINAL
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import TaskRow, lock_task, lock_tasks
-from agent_hub.tasks import requests
+from agent_hub.tasks import repairs, requests
 
 LOG = logging.getLogger("agent_hub.operations.register")
 Connection = psycopg.Connection[Any]
@@ -401,9 +402,9 @@ class RegistrationRequest(Strict):
     """For `subagent.request`: the model the request asked for (ADR-818 section 5); the hub decides the child's access
     for it as a required model."""
     person_request: requests.PersonRequest | None = None
-    task_capture: requests.TaskCapture | None = None
-    """For a `task.capture` that passed the local checks: the new task, its sealed title and text, and the ignored entry
-    as its tags (ADR-2778, `agent_hub.tasks.requests`)."""
+    task_capture: repairs.TaskCapture | None = None
+    """For a `task.capture` that passed the local checks: the ignored entry and who repairs it - a new task with its
+    sealed title and text, or an existing task or pull request (ADR-2778, `agent_hub.tasks.repairs`)."""
     milestone_query: milestone_ops.MilestoneQuery | None = None
     """For `milestone.list` and `milestone.show` (ADR-1049 section 8): the clear fields the hub answers from."""
     milestone_link: milestone_ops.MilestoneLink | None = None
@@ -531,6 +532,10 @@ class Outcome:
     effects: Effects = field(default_factory=Effects)
     notices: list[Notification] = field(default_factory=list)
     """Notification rows the registration wrote (a milestone's transition, ADR-1049), published after the commit."""
+
+
+CAPTURE = "capture"
+"""The field of the hub's answer to an accepted `task.capture` (`agent_hub.tasks.repairs`)."""
 
 
 @dataclass(frozen=True)
@@ -692,6 +697,21 @@ def _executor(connection: Connection, operation: UUID) -> UUID | None:
     return None if row is None else cast(UUID | None, row[0])
 
 
+def _captured_again(
+    connection: Connection, request: RegistrationRequest, session: _Session, *, accepted: bool
+) -> dict[str, Any]:
+    """`_replay`: the task a repeated `person.request` captured (`request_task_id`), or the target of a repeated
+    `task.capture` (`capture`, `agent_hub.tasks.repairs.replayed`); nothing for every other registration."""
+    operation = UUID(request.operation_id)
+    if request.type != TASK_CAPTURE:
+        captured = requests.request_task(connection, operation)
+        return {} if captured is None else {"request_task_id": str(captured)}
+    if not accepted or request.task_capture is None:
+        return {}
+    task = cast(TaskRow, lock_task(connection, session.task_id))
+    return {CAPTURE: repairs.replayed(connection, task, request.task_capture, operation=operation, owner=_asker(task))}
+
+
 def _one(connection: Connection, query: str, params: tuple[object, ...]) -> tuple[Any, ...]:
     """The one row of a query whose row exists (the registration that stored it committed as a whole)."""
     return cast(tuple[Any, ...], connection.execute(query, params).fetchone())
@@ -782,12 +802,7 @@ def _replay(
         request=request,
     )
     body.update(compat.refusal_field(decision[1], request, knows=knows))
-    captured = requests.request_task(connection, operation)
-    if captured is None and decision[0] == "accepted" and request.task_capture is not None:
-        # the entry had an open task: the repetition answers the entry's task as of now (ADR-2778)
-        captured = requests.captured_repair(connection, request.task_capture, session.wg_id)
-    if captured is not None:
-        body["request_task_id"] = str(captured)
+    body.update(_captured_again(connection, request, session, accepted=decision[0] == "accepted"))
     executor = _executor(connection, operation)
     if executor is not None:
         body["executor_id"] = str(executor)
@@ -992,7 +1007,8 @@ def _person_refusal(connection: Connection, request: RegistrationRequest, task: 
     `milestone.*` type without its clear field, or with one of another type, is `rejected` `params_invalid`
     (ADR-1049 section 8, `agent_hub.milestones.operations.refusal`); so is a `task.todo_*` type, and a `task.todo_drop`
     is `denied` `rights_denied` - only a person drops a to-do (`agent_hub.records.operations.refusal`); a `task.capture`
-    without its entry or beyond the bound of its task is refused by `agent_hub.tasks.requests.capture_refusal`."""
+    without its entry, for a target it may not name or beyond the bound of its task is refused by
+    `agent_hub.tasks.repairs.refusal`."""
     refused_milestone = milestone_ops.refusal(request.type, request.milestone_query, request.milestone_link)
     if refused_milestone is not None:
         return "rejected", refused_milestone
@@ -1000,7 +1016,7 @@ def _person_refusal(connection: Connection, request: RegistrationRequest, task: 
     if refused_todo is not None:
         return refused_todo
     if request.type == TASK_CAPTURE:
-        return requests.capture_refusal(connection, request.task_capture, task)
+        return repairs.refusal(connection, request.task_capture, task)
     if request.type != PERSON_REQUEST:
         return None
     refused = requests.refusal(connection, request.person_request, task, _asker(task))
@@ -1019,7 +1035,7 @@ def _answer_person_request(
     switches: Switches,
 ) -> None:
     """An accepted `person.request` captures its task for the person (ADR-351) and answers its ID; an accepted
-    `task.capture` answers the entry's open task, else the task it captures (ADR-2778)."""
+    `task.capture` answers the entry's open target, else the one it assigns (ADR-2778)."""
     if not accepted or request.type not in {PERSON_REQUEST, TASK_CAPTURE}:
         return
     by: dict[str, Any] = {
@@ -1035,9 +1051,10 @@ def _answer_person_request(
     # the refusal checks required the field of the type
     if request.type == PERSON_REQUEST:
         captured = requests.create(connection, task, cast(requests.PersonRequest, request.person_request), **by)
+        outcome.body["request_task_id"] = str(captured)
     else:
-        captured = requests.capture(connection, task, cast(requests.TaskCapture, request.task_capture), **by)
-    outcome.body["request_task_id"] = str(captured)
+        capture = cast(repairs.TaskCapture, request.task_capture)
+        outcome.body[CAPTURE] = repairs.assign(connection, task, capture, **by)
 
 
 def _answer_milestone(
@@ -1774,10 +1791,10 @@ def _answer_work(
     switches: Switches,
     origin: str | None = None,
 ) -> None:
-    """The work an accepted operation does in its registration: a `person.request` or `task.capture` captures its task,
-    a `milestone.*` answers its work, a `mac.request` or `mac.release` whose registration decides a booking (step 5c,
-    ADR-1106) answers its order (`mac_booking`), and a pull request write that named its repository answers the page
-    address (`pull_page`, PR-2279, with `origin` the hub's public address)."""
+    """The work an accepted operation does in its registration: a `person.request` captures its task, a `task.capture`
+    assigns its entry, a `milestone.*` answers its work, a `mac.request` or `mac.release` whose registration decides a
+    booking (step 5c, ADR-1106) answers its order (`mac_booking`), and a pull request write that named its repository
+    answers the page address (`pull_page`, PR-2279, with `origin` the hub's public address)."""
     _answer_person_request(
         connection,
         outcome,
@@ -2019,6 +2036,15 @@ def _audit_decision(
     return person, worked
 
 
+def _new_task(request: RegistrationRequest) -> requests.PersonRequest | requests.NewTask | None:
+    """The task the registration may capture, whose sealed `task.meta` it stores; None for every other one."""
+    if request.type == PERSON_REQUEST:
+        return request.person_request
+    if request.type == TASK_CAPTURE and request.task_capture is not None:
+        return request.task_capture.new
+    return None
+
+
 def _held_tasks(
     connection: Connection, request: RegistrationRequest, session: _Session, *, switches: Switches
 ) -> tuple[TaskRow, UUID | None]:
@@ -2060,7 +2086,7 @@ def register(
     session = _session(connection, UUID(request.session_id), device)
     events = [request.params_event]
     created: dict[str, str] = {}
-    asked = {PERSON_REQUEST: request.person_request, TASK_CAPTURE: request.task_capture}.get(request.type)
+    asked = _new_task(request)
     if asked is not None and request.local_check == "passed":
         requests.check_meta(asked, session.wg_id)
         events.append(asked.meta_event)

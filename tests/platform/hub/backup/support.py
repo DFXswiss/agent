@@ -522,6 +522,12 @@ class Estate:
                 " VALUES (%s, %s, 'dfxswiss/agent', %s, %s, 3)",
                 (core_repo, org, now, now),
             ),
+            # who repairs an ignored entry of the repository's lists (ADR-2778)
+            (
+                "INSERT INTO hub.entry_repair (org_id, repo_id, list, entry, task_id, asking_task_id, operation_id,"
+                " assigned_at) VALUES (%s, %s, 'test-results', 'hub/tasks', %s, %s, %s, %s)",
+                (org, core_repo, self.task, self.task, new_id(), now),
+            ),
             (
                 # the repositories its installation reaches as GitHub last answered (ADR-1316 D-2)
                 "INSERT INTO hub.installation_reach (org_id, repos, read_at) VALUES (%s, %s, %s)",
@@ -944,12 +950,6 @@ class Estate:
                 "INSERT INTO hub.dedupe_slot (wg_id, epoch, tag, operation_id, expires_at)"
                 " VALUES (%s, 1, 'tag-1', %s, %s)",
                 (wg, operation, now + timedelta(days=1)),
-            ),
-            # the task that repairs an ignored entry of a repository's lists (ADR-2778)
-            (
-                "INSERT INTO hub.repair_task (wg_id, epoch, tag, task_id, asking_task_id, taken_at)"
-                " VALUES (%s, 1, 'tag-1', %s, %s, %s)",
-                (wg, self.task, self.task, now),
             ),
             # the review comment the operation posts, claimed for its pull request and head (ADR-1145)
             (

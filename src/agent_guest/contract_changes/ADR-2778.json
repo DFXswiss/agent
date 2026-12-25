@@ -1,6 +1,9 @@
 {
-  "summary": "The result of task.capture: the captured task, or the open one that already repairs the entry (ADR-2778).",
+  "summary": "The result of task.capture: the open task or pull request that repairs the entry (ADR-2778).",
   "parts": [
+    "contracts/ops/objects.json#/$defs/ignored_entry",
+    "contracts/ops/objects.json#/$defs/ignored_list",
+    "contracts/ops/objects.json#/$defs/repair_target",
     "contracts/ops/objects.json#/$defs/result",
     "contracts/ops/objects.json#/$defs/result_task_capture"
   ]

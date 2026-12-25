@@ -1,0 +1,19 @@
+{
+  "description": "Who repairs the ignored entries of a core repository's lists (ADR-2778; 03-api.md section 4.6; contracts/changes/ADR-2778.md): the open assignments of a repository, with the membership of the organization.",
+  "rights": [
+    "org:member"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/repairs/{owner}/{name}",
+      "rights": [
+        "org:member"
+      ],
+      "section": "4.6"
+    }
+  ]
+}

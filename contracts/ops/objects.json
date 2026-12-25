@@ -4177,52 +4177,115 @@
     },
     "params_task_capture": {
       "type": "object",
-      "description": "task.capture (ADR-2778): a session captures the task that repairs one ignored entry of the list of test results or of response times of a repository, in the workgroup of its own task and on behalf of that task's owner; at most one open task per entry and workgroup: while one is open, the answer names it",
+      "description": "task.capture (ADR-2778): a session assigns who repairs one ignored entry of the list of test results or of response times of a listed and coordinated core repository of its organization: a new task by title and text (captured in the workgroup of its own task, on behalf of that task's owner), or an existing open task (task_id) or open pull request of the same repository (number) of its own workgroup - exactly one of the three, the runner checks it; an entry has at most one open target: while one is open, the answer names it and nothing is written",
       "properties": {
         "repo": {
           "$ref": "#/$defs/repo",
           "description": "the repository whose list holds the ignored entry"
         },
         "list": {
-          "type": "string",
-          "enum": [
-            "test-results",
-            "response-times"
-          ],
+          "$ref": "#/$defs/ignored_list",
           "description": "which of the two lists of the repository holds the entry"
         },
         "entry": {
-          "type": "string",
-          "description": "the entry's name exactly as in the first column of the list (the test run or the endpoint), 1-200 printable ASCII characters without a space at either end; the hub gets it only as keyed tags (04-crypto.md section 4.10)",
-          "pattern": "^[!-~]([ -~]{0,198}[!-~])?$"
+          "$ref": "#/$defs/ignored_entry",
+          "description": "the entry's name exactly as in the first column of the list (the test run or the endpoint); the hub keeps it in the clear"
         },
         "title": {
           "type": "string",
-          "description": "the task's title: 1-120 characters, single line (no control characters, no line or paragraph separator); sealed in operation.params and in the task.meta of the captured task",
+          "description": "of a new task: its title, 1-120 characters, single line (no control characters, no line or paragraph separator); sealed in operation.params and in the task.meta of the captured task",
           "pattern": "^[^\u0000-\u001f  ]{1,120}$"
         },
         "text": {
           "type": "string",
-          "description": "what is to be repaired, with the evidence, 1-4000 characters (line breaks allowed); sealed in operation.params and, followed by a line that names the entry, in the task.meta of the captured task",
+          "description": "of a new task: what is to be repaired, with the evidence, 1-4000 characters (line breaks allowed); sealed in operation.params and, followed by a line that names the entry, in the task.meta of the captured task",
           "minLength": 1,
           "maxLength": 4000
+        },
+        "task_id": {
+          "$ref": "../common.json#/$defs/uuid",
+          "description": "an existing open task of the own workgroup that repairs the entry"
+        },
+        "number": {
+          "$ref": "#/$defs/number",
+          "description": "an existing open pull request of repo that repairs the entry; its responsible task is one of the own workgroup"
         }
       },
       "required": [
         "repo",
         "list",
-        "entry",
-        "title",
-        "text"
+        "entry"
       ],
       "additionalProperties": false
     },
+    "ignored_list": {
+      "type": "string",
+      "enum": [
+        "test-results",
+        "response-times"
+      ]
+    },
+    "ignored_entry": {
+      "type": "string",
+      "description": "the name of a list entry: 1-200 printable ASCII characters without a space at either end",
+      "pattern": "^[!-~]([ -~]{0,198}[!-~])?$"
+    },
+    "repair_target": {
+      "description": "who repairs an ignored entry (ADR-2778): a task, its task_id null when it is one of a workgroup the reader does not read, or a pull request of the entry's repository",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "task"
+            },
+            "task_id": {
+              "anyOf": [
+                {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "task_id"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "pull"
+            },
+            "repo": {
+              "$ref": "#/$defs/repo"
+            },
+            "number": {
+              "$ref": "#/$defs/number"
+            }
+          },
+          "required": [
+            "kind",
+            "repo",
+            "number"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
     "result_task_capture": {
       "type": "object",
-      "description": "the task that repairs the entry: the captured one, or with existing the open one that already does (nothing was captured)",
+      "description": "the open target of the entry: the one this operation assigned, or with existing the one that was open already (nothing was written)",
       "properties": {
-        "task_id": {
-          "$ref": "../common.json#/$defs/uuid"
+        "target": {
+          "$ref": "#/$defs/repair_target"
         },
         "existing": {
           "type": "boolean",
@@ -4230,7 +4293,7 @@
         }
       },
       "required": [
-        "task_id"
+        "target"
       ],
       "additionalProperties": false
     },

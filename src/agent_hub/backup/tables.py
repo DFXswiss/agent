@@ -455,8 +455,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("child_prompt", SESSION_ROWS),
     TableRule("child_jobs", SESSION_ROWS),
     TableRule("dedupe_slot", WG_ROWS),
-    # the task that repairs an ignored entry of a repository's lists, one per entry (ADR-2778)
-    TableRule("repair_task", WG_ROWS),
+    # who repairs an ignored entry of a repository's lists, one target per entry of the org's repositories (ADR-2778)
+    TableRule("entry_repair", ORG_ROWS),
     # the review comments the org's workgroups' operations post or posted, one live claim per pull request, head, kind
     # and result (defects and, for Review 2, blocks_merge and model; ADR-1145, migrations
     # 20261214181503_review_claims and 20261219191839_review_claim_model); a released claim stays

@@ -826,40 +826,44 @@
         },
         "task_capture": {
           "type": "object",
-          "description": "for task.capture (ADR-2778), exactly then: the task the hub captures when it accepts and no open task of the workgroup repairs the entry - its ID, the entry as keyed tags (one per epoch of the workgroup key the device holds, each epoch once; 04-crypto.md section 4.10) and its title and text as a task.meta sealed and signed by the device (task = task_id, session and ref empty)",
+          "description": "for task.capture (ADR-2778), exactly then: the ignored entry in the clear and exactly one of new, task_id and number (the hub checks it) - new is the task the hub captures when the entry has no open target, its ID and its title and text as a task.meta sealed and signed by the device (task = task_id, session and ref empty)",
           "properties": {
+            "repo": {
+              "$ref": "../ops/objects.json#/$defs/repo"
+            },
+            "list": {
+              "$ref": "../ops/objects.json#/$defs/ignored_list"
+            },
+            "entry": {
+              "$ref": "../ops/objects.json#/$defs/ignored_entry"
+            },
+            "new": {
+              "type": "object",
+              "properties": {
+                "task_id": {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                "meta_event": {
+                  "$ref": "../events/objects.json#/$defs/event_device"
+                }
+              },
+              "required": [
+                "task_id",
+                "meta_event"
+              ],
+              "additionalProperties": false
+            },
             "task_id": {
               "$ref": "../common.json#/$defs/uuid"
             },
-            "entry": {
-              "type": "array",
-              "items": {
-                "type": "object",
-                "properties": {
-                  "epoch": {
-                    "$ref": "../common.json#/$defs/epoch"
-                  },
-                  "tag": {
-                    "$ref": "../common.json#/$defs/b64u_32"
-                  }
-                },
-                "required": [
-                  "epoch",
-                  "tag"
-                ],
-                "additionalProperties": false
-              },
-              "minItems": 1,
-              "maxItems": 64
-            },
-            "meta_event": {
-              "$ref": "../events/objects.json#/$defs/event_device"
+            "number": {
+              "$ref": "../ops/objects.json#/$defs/number"
             }
           },
           "required": [
-            "task_id",
-            "entry",
-            "meta_event"
+            "repo",
+            "list",
+            "entry"
           ],
           "additionalProperties": false
         }

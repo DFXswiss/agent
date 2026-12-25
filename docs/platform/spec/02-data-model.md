@@ -1532,11 +1532,11 @@ The backup exports none of them: a restored hub projects its audit again.
     The hub claims under an advisory lock of pull request, head and kind, and also refuses a claim of the same result next to a live row of an unknown model, or of an unknown model next to a live row of any model.
     A live row with `model_read` false holds every model while its operation is not `succeeded` and always holds a review of an unknown model; it stops holding a Review 2 of a known model once its operation succeeded at least `reviews.SETTLED` (15 minutes) ago, and the posted reviews then decide.
     A row is released when its operation fails or expires (`released_at`, set once, `agent_hub.operations.reviews.release`) and never deleted (E-66).
-- Table: `repair_task` (migration `20261225111114_repair_task`, [ADR-2778](../adr/2778-a-session-captures-the-task-of-an-ignored-entry.md))
-  - Columns: (`wg_id`,`epoch`,`tag`) PK, `task_id` uuid, `asking_task_id` uuid, `taken_at` timestamptz
-  - Notes: the task a session captured with `task.capture` for an ignored entry of a repository's list; `epoch` and `tag` name the entry as `dedupe_slot` does (04-crypto.md §4.10; the hub reads no name), one row per epoch of the workgroup key.
-    A row passes to another task only once its task is closed; `row_history` keeps the old row (E-66).
-    `asking_task_id` is the task whose session captured it (index `repair_task_asking` (`asking_task_id`,`task_id`)): at most 50 of its tasks are open.
+- Table: `entry_repair` (migration `20261225111114_entry_repair`, [ADR-2778](../adr/2778-a-session-assigns-who-repairs-an-ignored-entry.md))
+  - Columns: (`repo_id` uuid FK `core_repo`,`list` text `test-results`/`response-times`,`entry` text 1-200) PK, `org_id` uuid, `task_id` uuid NULL, `number` integer NULL, `asking_task_id` uuid, `operation_id` uuid, `assigned_at` timestamptz
+  - Notes: who repairs an ignored entry of a core repository's list, assigned by a session with `task.capture`, one target per entry for the whole organization: exactly one of `task_id` and `number` (a pull request of the same repository); the names are in the clear (04-crypto.md §7).
+    Whether the target is open is read from `task.state` and `core_pull.state` and never kept here; the row passes to another target only once its own is closed or merged; `row_history` keeps the old row (E-66).
+    `asking_task_id` is the task whose session assigned it (index `entry_repair_asking`): at most 50 of its assignments have an open target; `operation_id` is the operation, so its repetition answers the same.
 
 ### 2.6 Whiteboards and notifications
 

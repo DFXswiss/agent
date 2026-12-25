@@ -1,0 +1,11 @@
+{
+  "state": "accepted",
+  "capture": {
+    "target": {
+      "kind": "pull",
+      "repo": "example-org/example-repo",
+      "number": 42
+    },
+    "existing": true
+  }
+}
