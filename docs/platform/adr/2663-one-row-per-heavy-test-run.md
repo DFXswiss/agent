@@ -25,6 +25,7 @@ It amends [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md) poi
 2. A heavy test belongs to the run with the longest path that fits, so to exactly one.
    A light check fails for a test file in no run, for a path that names nothing, and for a test with the marker `linux` or `volume` in a run whose command leaves it out.
 3. The columns are `test` (the name of the run), `last_run` (UTC), `duration_seconds`, `cpu_cores` and `result`.
+   Changed by [ADR-2777](2777-a-row-of-the-two-lists-can-be-ignored-until-a-time.md): `ignored_until` is the last column.
    A run that never ran has the time 0, the duration 0 and no result.
    One blank line stands between two rows (amendment of 2026-12-25).
    Git reports a conflict when two branches change adjacent lines, so without it two pull requests that renew neighbouring rows conflict.

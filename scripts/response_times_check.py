@@ -9,8 +9,12 @@ check yet.
 
 It passes only when every route has a row whose measurement has a time that is not in the future and at most
 `MAX_AGE_HOURS` old. `0,0` is no measurement and never a fast one. Anything it cannot read does not pass (`REASONS`).
-There is no margin: `valid_until` is the time at which the oldest measurement of a passed check gets older than that,
-and whoever uses the verdict later compares that time with the clock.
+There is no margin: `valid_until` is the time at which the oldest measurement of a passed check gets older than that or
+the first ignored row counts again, and whoever uses the verdict later compares that time with the clock.
+
+A row whose `ignored_until` lies ahead, by at most 30 days, holds nothing back, whatever its measurement says
+(`scripts/response_times.py`, `ignored`). The first line has the count of these rows, and the report names each one with
+its result and its end. A time further ahead or one that cannot be read does not pass.
 
 A duration over `BUDGET_MS` (rule E-87) does not decide this check, but every report names each one with its count. A
 row without a route decides nothing either and is named as well; `tests/platform/test_response_times.py` refuses it.
@@ -40,18 +44,6 @@ MESSAGE = 140
 """The longest description GitHub takes for a commit status."""
 MAX_AGE_HOURS = 72
 """How old a measurement may be. The one place of this number for the response times."""
-BUDGET_MS = 100.0
-"""The bound of every hub call (rule E-87, ADR-1191). It is reported here, not judged."""
-
-MEASURE = 'measure each one alone: `python scripts/measure_response_time.py "<endpoint>"`'
-REASONS = {
-    "no_row": ("without row", "run `scripts/response_times.py --routes`, then measure the route"),
-    "not_measured": ("not measured", MEASURE),
-    "too_old": ("too old", MEASURE),
-    "future": ("in future", f"the clock of the measuring machine was wrong: {MEASURE}"),
-    "unreadable": ("unreadable", "restore the row as `scripts/response_times.py` wrote it"),
-}
-"""Why a route does not pass, in the order of the message: the words of the message and what to do."""
 
 
 def beside(name: str) -> ModuleType:
@@ -67,6 +59,19 @@ def beside(name: str) -> ModuleType:
 
 
 times = beside("response_times")
+BUDGET_MS: float = times.BOUND_MS
+"""The bound of every hub call. It is reported here, not judged."""
+
+MEASURE = 'measure each one alone: `python scripts/measure_response_time.py "<endpoint>"`'
+REASONS = {
+    "no_row": ("without row", "run `scripts/response_times.py --routes`, then measure the route"),
+    "not_measured": ("not measured", MEASURE),
+    "too_old": ("too old", MEASURE),
+    "future": ("in future", f"the clock of the measuring machine was wrong: {MEASURE}"),
+    "unreadable": ("unreadable", "restore the row as `scripts/response_times.py` wrote it"),
+    **times.IGNORE_REASONS,
+}
+"""Why a route does not pass, in the order of the message: the words of the message and what to do."""
 
 
 class Verdict(NamedTuple):
@@ -80,6 +85,10 @@ class Verdict(NamedTuple):
     """The routes whose measurement is over `BUDGET_MS`, with it."""
     others: list[str]
     """The rows without a route."""
+    ignored: dict[str, tuple[str, datetime]]
+    """The ignored routes, each with its result and the time it counts again."""
+    ends: datetime | None
+    """When the first row changes: its measurement gets too old, or it is no longer ignored."""
 
     @property
     def passed(self) -> bool:
@@ -88,14 +97,14 @@ class Verdict(NamedTuple):
     @property
     def valid_until(self) -> datetime | None:
         """Until when a passed check holds."""
-        return self.oldest + timedelta(hours=MAX_AGE_HOURS) if self.passed and self.oldest else None
+        return self.ends if self.passed else None
 
 
 def rows_of(text: str) -> dict[str, Any]:
     """The rows of the file by endpoint, None for a row that has another form or stands twice; blank lines between them
     count as nothing. ValueError when the header is another one."""
     reader = csv.reader(io.StringIO(text), strict=True)
-    if tuple(next(reader, ())) != times.HEADER:
+    if tuple(next(reader, ())) not in (times.HEADER, times.HEADER[:-1]):
         raise ValueError(f"the header of the response-time file is not {','.join(times.HEADER)}")
     rows: dict[str, Any] = {}
     for fields in filter(None, reader):
@@ -119,12 +128,22 @@ def judge(rows: Mapping[str, Any], routes: Iterable[str], now: datetime) -> Verd
     problems: dict[str, list[str]] = {reason: [] for reason in REASONS}
     measured: list[datetime] = []
     over: dict[str, str] = {}
+    ignored: dict[str, tuple[str, datetime]] = {}
+    ends: list[datetime] = []
     wanted = sorted(set(routes), key=lambda name: name.partition(" ")[::-1])
     for name in wanted:
         reason = reason_of(rows[name], now) if name in rows else "no_row"
-        if reason:
+        row: Any = rows.get(name)
+        until, wrong = times.ignored(row.ignored_until, now) if row is not None else (None, "")
+        if wrong:
+            problems[wrong].append(name)
+        if until:
+            ignored[name] = (REASONS[reason][0] if reason else f"{row.duration_ms} ms", until)
+            ends.append(until)
+        elif reason:
             problems[reason].append(name)
-        row = rows.get(name)
+        else:
+            ends.append(row.measured_at + timedelta(hours=MAX_AGE_HOURS))
         if row is not None and row.measured_at is not None:
             measured.append(row.measured_at)
             if float(row.duration_ms) > BUDGET_MS:
@@ -136,19 +155,23 @@ def judge(rows: Mapping[str, Any], routes: Iterable[str], now: datetime) -> Verd
         oldest=min(measured, default=None),
         over=over,
         others=sorted(rows.keys() - set(wanted)),
+        ignored=ignored,
+        ends=min(ends, default=None),
     )
 
 
 def message(verdict: Verdict) -> str:
-    """The verdict in one line of at most `MESSAGE` characters: the counts, the oldest measurement, until when a passed
-    check holds and how many measurements are over the bound."""
+    """The verdict in one line of at most `MESSAGE` characters: the counts, how many measurements are over the bound,
+    the oldest one while the check does not pass, and at the end until when a passed one holds."""
     over = f"{len(verdict.over)} over {BUDGET_MS:.0f} ms"
     oldest = f"oldest {verdict.oldest:%Y-%m-%dT%H:%MZ}" if verdict.oldest else "no measurement"
+    ignored = f"{len(verdict.ignored)} ignored"
     if verdict.valid_until:
-        text = f"All {verdict.routes} routes measured within {MAX_AGE_HOURS} h; {oldest}"
-        return f"{text}, valid until {verdict.valid_until:%Y-%m-%dT%H:%MZ}; {over}"
+        count = f"{verdict.routes - len(verdict.ignored)} of" if verdict.ignored else "All"
+        text = f"{count} {verdict.routes} routes measured within {MAX_AGE_HOURS} h, {ignored}; {over}"
+        return f"{text}; valid until {verdict.valid_until:%Y-%m-%dT%H:%M:%SZ}"
     counts = ", ".join(f"{len(names)} {REASONS[reason][0]}" for reason, names in verdict.problems.items())
-    return f"Response times: {counts}; {oldest}; {over}"[:MESSAGE]
+    return f"Response times: {ignored}, {counts}; {oldest}; {over}"[:MESSAGE]
 
 
 def summary(verdict: Verdict) -> str:
@@ -167,6 +190,11 @@ def summary(verdict: Verdict) -> str:
         words, remedy = REASONS[reason]
         lines += ["", f"## {len(names)} {words}", "", f"What to do: {remedy}.", ""]
         lines += [f"- `{name}`" for name in names]
+    lines += ["", f"## {len(verdict.ignored)} ignored", ""]
+    lines += [
+        f"- `{name}`: {result}, ignored until {until:{times.UNTIL}}"
+        for name, (result, until) in verdict.ignored.items()
+    ]
     lines += ["", f"## {len(verdict.over)} over {BUDGET_MS:.0f} ms", "", "They do not decide this check.", ""]
     lines += [f"- `{name}`: {ms} ms" for name, ms in verdict.over.items()]
     if verdict.others:
@@ -189,6 +217,10 @@ def document(verdict: Verdict) -> dict[str, Any]:
         "reasons": verdict.problems,
         "over_budget": verdict.over,
         "rows_without_route": verdict.others,
+        "ignored": {
+            name: {"result": result, "until": f"{until:{times.UNTIL}}"}
+            for name, (result, until) in verdict.ignored.items()
+        },
     }
 
 
