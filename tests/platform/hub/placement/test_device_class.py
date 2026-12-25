@@ -16,6 +16,7 @@ from agent_hub.features import VM_CLASSES, Switches
 from agent_hub.scheduler import load
 from agent_hub.scheduler.core import Decision, NoPlacement, Placement
 from tests.platform.hub.device.support import Fleet, org_device_scene
+from tests.platform.hub.fleet_beat import built
 from tests.platform.hub.orgs.support import Actor, World, new_id
 from tests.platform.hub.placement.test_placement import grant_operator
 from tests.platform.hub.tasks.support import Desk, audit_rows
@@ -52,6 +53,7 @@ def test_an_operator_chooses_the_class_of_a_device(desk: Desk, fleet: Fleet) -> 
     refused = _put(desk, desk.scene.writer, device, "M5")
     assert refused.status_code == 403
     grant_operator(desk, fleet, desk.scene.writer)
+    built()  # the fleet's answer holds the device
     overview = desk.scene.writer.browser.get("/v1/platform/fleet").json()
     assert {row["device_id"]: row["vm_class"] for row in overview["devices"]}[device] == "M6"
     answer = _put(desk, desk.scene.writer, device, "M5")
@@ -62,6 +64,7 @@ def test_an_operator_chooses_the_class_of_a_device(desk: Desk, fleet: Fleet) -> 
     assert [row[3] for row in audit_rows(desk, "device.vm_class")] == [{"vm_class": "M5", "previous": "M6"}]
     assert _put(desk, desk.scene.writer, device, "M4").status_code == 400
     assert _put(desk, desk.scene.writer, new_id(), "M6").status_code == 404
+    # the operator's own change at once, before any build of the beat (`fleet.marked`)
     overview = desk.scene.writer.browser.get("/v1/platform/fleet").json()
     assert {row["device_id"]: row["vm_class"] for row in overview["devices"]}[device] == "M5"
 

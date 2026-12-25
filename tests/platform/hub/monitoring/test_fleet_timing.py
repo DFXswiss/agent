@@ -12,7 +12,8 @@ Measured at the hub as ADR-1191 section 2 says (`HubTime`: from the request hand
 byte handed to the transport): the first request after the estate was written and analysed (`cold`), `TRIES`
 requests one after another (`warm`), `PARALLEL` clients at once, `ROUNDS` requests each (`concurrent`), and the same
 clients again while the devices' metrics items arrive at `LOAD_FACTOR` times the runners' rate (`mutation`, `Mutation`):
-the read after it shows the newest sample of every device and VM written, with the statements of a warm request. Each
+the read two beats of the fleet's builds after it (FLEET-BUILT-AT) shows the newest sample of every device and VM
+written, with the statements of a warm request. Each
 statement of the route is measured by the hub's own timing (`agent_hub.http.timing.TIMINGS`, per statement shape and
 owner); the statement budget of the test run (`tests/platform/hub/statement_budget.py`) fails the test on any one over
 100 ms as well. Printed: per phase the slowest request and the number over the bound, per statement shape its count
@@ -41,6 +42,7 @@ from agent_core.signing import format_time as signing_time
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.features import CENTRAL_HOST
 from agent_hub.http import timing
+from agent_hub.platform import routes
 from agent_hub.scheduler.load import OCCUPYING
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet, org_device_scene
@@ -513,8 +515,10 @@ class Phases:
 
 
 def _after_mutation(browser: Any, mutation: Mutation, per_warm: int) -> dict[str, Any]:
-    """The read after a mutation phase: the newest sample of every device and VM written, with the statements of a
-    warm request (no extra read)."""
+    """The read after a mutation phase, two beats of the fleet's builds after the writer stopped
+    (`routes.FLEET_TICK_SECONDS`, FLEET-BUILT-AT): the newest sample of every device and VM written, with the
+    statements of a warm request (no extra read)."""
+    time.sleep(2 * routes.FLEET_TICK_SECONDS)
     counted = _statement_count()
     answer = _get(browser)
     after = _statement_count() - counted

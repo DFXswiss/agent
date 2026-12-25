@@ -60,7 +60,7 @@ from agent_hub.auth.keys import AGENT_PREFIX, ANONYMOUS, DEVICE_PREFIX, SESSION_
 from agent_hub.clock import epoch_seconds
 from agent_hub.errors import INTERNAL_ERROR, HubError, error_bytes
 from agent_hub.features import OFF, STEP_CONFIRMATION, Switches
-from agent_hub.http import timing, writes
+from agent_hub.http import timing
 from agent_hub.http.context import PENDING_KEY, PRINCIPAL_KEY, ROUTE_AUTH_KEY, SIGNED_KEY, HubContext
 from agent_hub.http.forwarded import client_address
 from agent_hub.http.headers import json_response_messages
@@ -427,12 +427,8 @@ class HubPipeline:
     async def _settle(
         self, context: HubContext, scope: Scope, match: RouteMatch, noted: Recording, *, status: int, code: str
     ) -> None:
-        """Settle the audit of a write (module docstring step 8); a failure is logged, the answer still goes out. The
-        write is noted for its principal first (`agent_hub.http.writes`), so its next read of an answer built outside
-        the request waits for one built after it."""
+        """Settle the audit of a write (module docstring step 8); a failure is logged, the answer still goes out."""
         principal: Principal = scope[PRINCIPAL_KEY]
-        if principal.principal_id is not None:
-            writes.note(str(principal.principal_id))
         row = guard_row(
             principal,
             method=str(scope.get("method")),

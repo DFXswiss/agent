@@ -16,6 +16,7 @@ from agent_hub.health import restarts
 from agent_hub.monitoring import read
 from agent_hub.platform import fleet, routes
 from agent_hub.sessions import work_cap
+from tests.platform.hub.fleet_beat import built
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_fleet import CI_WVM, WVM, admin, scene
 from tests.platform.hub.monitoring.test_stream import MEMORY
@@ -252,23 +253,32 @@ def test_the_answer_is_the_same_bytes_as_the_hub_writes_it(watch: Watch, monkeyp
         return found
 
     monkeypatch.setattr(fleet, "sample_json", counted)
+
+    def one_build() -> list[dict[str, Any]]:
+        """The samples the hub wrote in exactly one build of the beat: in step with the beat first (the next build
+        begins a second after the one `built` saw began), then the next build alone."""
+        built()
+        computed.clear()
+        built()
+        return list(computed)
+
+    by_database = one_build()  # the samples the database writes
     fast = reader.browser.get("/v1/platform/fleet")
     assert fast.status_code == 200
-    by_database = list(computed)
     monkeypatch.setattr(fleet, "fragment_sql", lambda sample: "NULL::text")
-    routes._FLEET.clear()  # nothing changed in the database: without this the kept answer would serve the next read
-    computed.clear()
+    by_hub = one_build()  # every sample written by the hub
     slow = reader.browser.get("/v1/platform/fleet")
     assert slow.status_code == 200
     answer = slow.json()
     samples = sum(1 for item in (*answer["devices"], *answer["vms"]) if item["latest"] is not None)
-    assert len(computed) == samples
+    assert len(by_hub) == samples
     # only the samples with a figure below 1e-4 were left to the hub: the work VM's memory share, the CI VM's ratio
     assert [(found["mem_share"], found["cpu_busy_ratio"]) for found in by_database] == [
         (1000 / (8 * 2**30), None),
         (0.25, 0.00005),
     ]
-    assert fast.content == slow.content
+    # the same bytes up to the time each was built for (`built_at`, the last members)
+    assert fast.content.rsplit(b',"built_at":', 1)[0] == slow.content.rsplit(b',"built_at":', 1)[0]
     assert {vm["vm_id"] for vm in answer["vms"]} >= {CI_WVM, WVM}
 
 
@@ -319,6 +329,7 @@ def test_the_route_answers_what_overview_reads_in_one_transaction(watch: Watch) 
     reader = admin(watch)
     ids = scene(watch)
     watch.sample("workvm", CI_WVM, watch.own, age=2, session=ids["session"], cpus=4)
+    built()
     route = reader.browser.get("/v1/platform/fleet")
     assert route.status_code == 200
     with watch.hub.pool.connection() as connection:
@@ -327,7 +338,7 @@ def test_the_route_answers_what_overview_reads_in_one_transaction(watch: Watch) 
         pulls = body.pop(fleet.CI_PULLS)  # no check is listed here: nothing for any reader
     # the hub's own starts the route adds from the memory of the process, not from the database (FLEET-HUB-STARTS)
     body["hub_starts"] = restarts.STATE.served(watch.now())
-    assert route.content == routes._with_pulls(fleet.encode(body), pulls)
+    assert route.content == routes._finished(fleet.encode(body), pulls, watch.now(), False)
 
 
 def test_the_join_opens_a_connection_only_where_the_answer_needs_one(

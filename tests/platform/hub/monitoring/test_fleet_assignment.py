@@ -5,7 +5,6 @@ alone (contracts/changes/FLEET-ASSIGNMENT.md, `agent_hub.platform.fleet`)."""
 from __future__ import annotations
 
 import json
-import time
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -15,6 +14,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.monitoring.read import STALE_SECONDS
 from agent_hub.platform import fleet
 from agent_hub.sessions import work_cap
+from tests.platform.hub.fleet_beat import built
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_fleet import HeldOverview, admin, grant, in_thread, read, refused
 
@@ -255,20 +255,21 @@ def test_a_removed_membership_or_a_device_membership_names_no_pull_request(watch
 def test_readers_of_one_shared_computation_each_get_their_own_pull_requests(
     watch: Watch, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Review 1 of #1888: a member and a non-member who join the same computation of the fleet get the same shared
-    answer, each with its own `ci_pulls` - the member its org's check, the non-member none - both by the contract."""
+    """Review 1 of #1888: a member and a non-member who read the same answer of the fleet's beat at the same time get
+    the same shared answer, each with its own `ci_pulls` - the member its org's check, the non-member none - both by the
+    contract."""
     own_pull = ci_check(watch)
     grant(watch, watch.admin, "operator")
     stranger = admin(watch, "inviter")
+    built()  # the answer holds the check
     held = HeldOverview()
     held.install(monkeypatch)
+    assert held.started.wait(30)  # no build finishes while they read: both get the same answer
     one, member = in_thread(lambda: watch.admin.browser.get("/v1/platform/fleet", extensions={"contract": True}))
-    assert held.started.wait(30)
     two, other = in_thread(lambda: stranger.browser.get("/v1/platform/fleet", extensions={"contract": True}))
-    time.sleep(0.2)  # the second read waits for the running computation
-    held.released.set()
     for thread in (one, two):
         thread.join(30)
+    held.released.set()
     assert held.calls == 1
     mine, theirs = member[0].json(), other[0].json()
     assert (mine["ci_pulls"], theirs["ci_pulls"]) == (own_pull, [])

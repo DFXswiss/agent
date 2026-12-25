@@ -968,26 +968,85 @@ def ci_pulls_for(pulls: Iterable[dict[str, Any]], orgs: Iterable[str]) -> list[d
 
 
 ADMITTED_SQL = (
-    "SELECT EXISTS (SELECT 1 FROM hub.platform_role WHERE user_id = %s AND role = ANY(%s) AND revoked_seq IS NULL),"
-    " ARRAY(SELECT org_id::text FROM hub.org_member WHERE principal_id = %s AND kind = 'user' AND removed_seq IS NULL)"
+    "SELECT r.admin, r.orgs, d.id::text, d.state, d.placement_paused_at, d.placement_paused_by,"
+    f" d.placement_pause_reason, d.placement_paused_release, {vm_size.class_sql('d')}"
+    " FROM (SELECT EXISTS (SELECT 1 FROM hub.platform_role WHERE user_id = %s AND role = ANY(%s)"
+    " AND revoked_seq IS NULL) AS admin, ARRAY(SELECT org_id::text FROM hub.org_member WHERE principal_id = %s"
+    " AND kind = 'user' AND removed_seq IS NULL) AS orgs) r"
+    " LEFT JOIN hub.device d ON r.admin AND d.id = ANY(%s::uuid[])"
 )
-"""The right (`is_admin`) and the orgs the reader is an active member of (`reader_orgs`) in one statement."""
+"""The right (`is_admin`), the orgs the reader is an active member of (`reader_orgs`) and, only for a platform admin,
+what the listed devices hold now of what a platform operator changes through the hub (`Marks`), by their primary keys,
+in one statement: at least one row (the right and the orgs), one per listed device that still has a row."""
+
+Marks = dict[str, tuple[str, dict[str, Any] | None, str | None]]
+"""Per device ID what the database holds now of the fields an operator's change through the hub sets: its `state`
+(`removed` after a retirement, `agent_hub.platform.retire`), its `pause` (`pause_json`: `agent_hub.platform.pause`, also
+a release's) and its `vm_class` (`agent_hub.platform.vm_class`). The decisions of the devices (ADR-820) are no field of
+the answer."""
 
 
-def admitted_orgs(pool: Any, user: UUID) -> list[str]:
+def admitted(pool: Any, user: UUID, devices: list[str]) -> tuple[list[str], Marks]:
     """`403 forbidden` unless the user is a platform admin (`require_admin`), else the orgs the user is an active member
-    of (`reader_orgs`): one statement in autocommit on a pooled connection, handed back as it was lent - no `BEGIN`, no
-    `COMMIT` beside the request (as `agent_hub.http.nonces.insert_nonce`)."""
+    of (`reader_orgs`) and the `Marks` of the listed `devices` now (`ADMITTED_SQL`): one statement in autocommit on a
+    pooled connection, handed back as it was lent - no `BEGIN`, no `COMMIT` beside the request (as
+    `agent_hub.http.nonces.insert_nonce`)."""
     with pool.connection() as connection:
         connection.autocommit = True
         try:
-            row = connection.execute(ADMITTED_SQL, (user, list(ADMIN_ROLES), user)).fetchone()
+            rows = connection.execute(ADMITTED_SQL, (user, list(ADMIN_ROLES), user, devices)).fetchall()
         finally:
             if not connection.closed:  # a broken connection is closed, and the pool discards it
                 connection.autocommit = False
-    if row is None or not row[0]:
+    if not rows or not rows[0][0]:
         raise HubError("forbidden")
-    return [str(org) for org in row[1]]
+    marks: Marks = {
+        row[2]: (row[3], pause_json(row[4], row[5], row[6], row[7]), row[8]) for row in rows if row[2] is not None
+    }
+    return [str(org) for org in rows[0][1]], marks
+
+
+def _less(total: dict[str, Any], part: dict[str, Any]) -> dict[str, Any]:
+    """`total` less `part`, figure by figure (`summary_of`'s figures and their nested counts)."""
+    return {
+        key: _less(value, part[key]) if isinstance(value, dict) else value - part[key] for key, value in total.items()
+    }
+
+
+def marked(body: dict[str, Any], marks: Marks) -> dict[str, Any] | None:
+    """The answer `body` (`assemble`, without `CI_PULLS`) with what the database holds now of the `Marks` of its
+    devices; None when every listed device shows it already. A retired device (`removed`, or no row) leaves `devices`
+    with its VMs; a changed `state`, `pause` or `vm_class` takes the device's place. `summary`, `hardware_total` and
+    `work_state` follow: counted from the lists of an answer that cut none (`summary_of`), else the database's count
+    of the build less what the lists drop and with each changed device's own figures (a device or VM it does not list
+    is counted as the build counted it)."""
+    changed: dict[str, dict[str, Any]] = {}
+    dropped: dict[str, dict[str, Any]] = {}
+    for device in body["devices"]:
+        mark = marks.get(device["device_id"])
+        if mark is None or mark[0] == "removed":
+            dropped[device["device_id"]] = device
+        elif mark != (device["state"], device["pause"], device["vm_class"]):
+            changed[device["device_id"]] = {**device, "state": mark[0], "pause": mark[1], "vm_class": mark[2]}
+    if not changed and not dropped:
+        return None
+    devices = [changed.get(key, device) for device in body["devices"] if (key := device["device_id"]) not in dropped]
+    vms = [vm for vm in body["vms"] if vm["device_id"] not in dropped]
+    if body.get("devices_truncated") or body.get("vms_truncated"):
+        before = [device for device in body["devices"] if (key := device["device_id"]) in changed or key in dropped]
+        after = [changed[device["device_id"]] for device in before if device["device_id"] in changed]
+        left = [vm for vm in body["vms"] if vm["device_id"] in dropped]
+        summary = _less(body["summary"], _less(summary_of(before, left), summary_of(after, [])))
+    else:
+        summary = summary_of(devices, vms)
+    return {
+        **body,
+        "devices": devices,
+        "vms": vms,
+        "summary": summary,
+        "hardware_total": hardware_total(devices),
+        "work_state": work_state_of(devices, vms),
+    }
 
 
 def reader_orgs(connection: Connection, user: UUID) -> list[str]:

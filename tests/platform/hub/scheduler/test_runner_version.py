@@ -27,6 +27,7 @@ from agent_hub.stream import presence
 from agent_runner.sync import ws as runner_ws
 from tests.platform.hub.conftest import CURRENT_RUNNER_VERSION
 from tests.platform.hub.device.support import Fleet, org_device_scene
+from tests.platform.hub.fleet_beat import built
 from tests.platform.hub.orgs.support import World
 from tests.platform.hub.placement.test_placement import grant_operator
 from tests.platform.hub.scheduler.test_core import NOW, A, B, C, dev
@@ -301,6 +302,7 @@ def test_the_platform_overview_shows_the_runner_version(world: World, fleet: Fle
     desk = Desk(org_device_scene(world))
     grant_operator(desk, fleet, desk.scene.writer)
     _set(desk, desk.scene.other_device.id, None)
+    built()  # the next build of the fleet's beat
     answer = desk.scene.writer.browser.get("/v1/platform/fleet")
     assert answer.status_code == 200, answer.text
     shown = {row["device_id"]: row["runner_version"] for row in answer.json()["devices"]}

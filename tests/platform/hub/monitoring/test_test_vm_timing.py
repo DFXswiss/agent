@@ -26,10 +26,11 @@ import pytest
 
 from agent_hub.monitoring import capacity, rollup
 from agent_hub.monitoring.rollup import hour_start
-from agent_hub.platform import fleet, routes
+from agent_hub.platform import fleet
 from tests.platform.hub import statement_budget
 from tests.platform.hub.autofix.test_autofix_timing import Timer
 from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.fleet_beat import built
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_fleet import admin
 from tests.platform.hub.monitoring.test_runner_hours import ROUTE
@@ -169,8 +170,9 @@ def test_the_test_vm_designation_holds_the_bound(seeded: tuple[Watch, str], monk
     monkeypatch.setattr(watch.hub.app, "middleware_stack", timer)
 
     def read_fleet() -> dict[str, Any]:
-        # every call builds the answer in full (the kept answer would serve it unchanged, also across `KIND_SQL`)
-        routes._FLEET.clear()
+        # after the next build of the beat (`fleet_beat.built`), also across `KIND_SQL`; the build's statements are
+        # measured by the statement budget, the request by `_slowest`
+        built()
         response = reader.browser.get("/v1/platform/fleet")
         assert response.status_code == 200, response.text
         return dict(response.json())
