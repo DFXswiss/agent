@@ -9,6 +9,7 @@ from typing import Any
 from uuid import UUID
 
 import pytest
+from pydantic import ValidationError
 
 from agent_hub.credentials.records import MAX_CT_CHARS, ORG, lock_owner
 from agent_hub.crypto.encoding import b64u_decode
@@ -16,6 +17,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.http.routing import REQUEST_BODY_BYTES
 from agent_hub.subscriptions import jobs, orgowned, verdict
+from agent_hub.subscriptions.routes import RotateBody
 from agent_platform import orgsubs
 from agent_platform.errors import NEXT_FOR_REASON
 from tests.platform.hub.agents.test_own_identity_areas import admin_agent
@@ -228,10 +230,26 @@ def test_one_request_takes_222_records_and_names_the_way_for_more(desk: Any) -> 
     record = _again(studio, _created(studio))
     body = {"epoch": 2, "wraps": [studio.wrap(studio.scene.admin, 2, reader) for reader in readers]}
     url = f"/v1/orgs/{studio.org}/credentials/rotate"
-    more = studio.scene.admin.browser.post(url, json={**body, "records": [record] * 223}, extensions=UNCHECKED)
-    assert more.json() == {"error": "size_exceeded", "detail": {"reason": "rotation_in_parts"}}
+    for count in (223, 422):  # up to every record an organization can hold
+        more = studio.scene.admin.browser.post(url, json={**body, "records": [record] * count}, extensions=UNCHECKED)
+        assert more.json() == {"error": "size_exceeded", "detail": {"reason": "rotation_in_parts"}}
+    beyond = studio.scene.admin.browser.post(url, json={**body, "records": [{}] * 423}, extensions=UNCHECKED)
+    assert (beyond.status_code, beyond.json()) == (
+        400,
+        {"error": "request_invalid", "detail": {"pointers": ["/records"]}},
+    )
+    assert studio.org_epoch() == 1
     _refused(_key_epoch(studio, 2, readers, [record] * 222), 409, "version_conflict")  # judged, not counted out
     assert _key_epoch(studio, 2, readers, [record]).json() == {"epoch": 2, "records": 1}
+
+
+def test_a_longer_list_is_refused_before_its_items_are_read() -> None:
+    """The model ends at the first item too many: the wrong items behind it are not read, or each would be named."""
+    assert orgowned.MAX_FULL == 422
+    items: list[Any] = [*[{}] * 423, *[1] * 1000]
+    with pytest.raises(ValidationError) as refused:
+        RotateBody.model_validate({"epoch": 2, "wraps": [{}], "records": items})
+    assert [(error["type"], error["loc"]) for error in refused.value.errors()] == [("too_long", ("records",))]
 
 
 def test_an_upload_holds_at_most_its_bytes(desk: Any, monkeypatch: pytest.MonkeyPatch) -> None:
