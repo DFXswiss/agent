@@ -313,22 +313,25 @@ stale, the hub's starts) were computed at its start."""
 
 @dataclass(frozen=True)
 class KeptFleet:
-    """A fleet answer built outside the request (`_fleet_build`): the log position it read from (`WAL_POSITION_SQL`,
-    read before its first statement), the hub's time it was computed for, the hub's starts it shows (from the memory
-    of the process, no table) and the answer."""
+    """A fleet answer built outside the request (`_fleet_build`): the position whose changes it holds
+    (`build_position`, read before its first statement), the hub's time it was computed for, the hub's starts it shows
+    (from the memory of the process, no table), the answer and the number of its build (`_FleetState.started`)."""
 
     position: int
     at: datetime
     starts: Any
     answer: FleetAnswer
+    number: int = 0
 
 
 @dataclass
 class _FleetState:
-    """The fleet answers of one pool and event loop: the newest one built and the build that runs now."""
+    """The fleet answers of one pool and event loop: the newest one built, the build that runs now and how many builds
+    were started (the number of the newest)."""
 
     kept: KeptFleet | None = None
     running: asyncio.Task[KeptFleet] | None = None
+    started: int = 0
 
 
 _FLEET: weakref.WeakKeyDictionary[Any, dict[asyncio.AbstractEventLoop, _FleetState]] = weakref.WeakKeyDictionary()
@@ -340,21 +343,37 @@ def _fleet_state(context: HubContext, loop: asyncio.AbstractEventLoop) -> _Fleet
     return _FLEET.setdefault(context.pool, {}).setdefault(loop, _FleetState())
 
 
+BUILD_POSITION_SQL = (
+    "SELECT pg_current_wal_insert_lsn() - '0/0'::pg_lsn,"
+    " EXISTS (SELECT 1 FROM pg_snapshot_xip(pg_current_snapshot()))"
+)
+"""The log position a build starts from, and whether a writing transaction was still running when it was read: such a
+transaction may have written its commit before the position and still be invisible to the build's reads."""
+
+
 def wal_position(connection: Any) -> int:
     """The database's write-ahead log position now (`WAL_POSITION_SQL`)."""
     row = connection.execute(WAL_POSITION_SQL).fetchone()
     return int(row[0])
 
 
-async def _fleet_build(context: HubContext, state: _FleetState) -> KeptFleet:
-    """Build the fleet's answer outside any request (its statements count under `task fleet_answer`): first the log
-    position, then the answer (`_fleet_answer`), which therefore holds every change committed before that position; the
-    newest answer built is kept for the readers that come next."""
+def build_position(connection: Any) -> int:
+    """The position a build's answer holds every change before (`BUILD_POSITION_SQL`): the log position, or one below
+    it while a writing transaction was running, so a reader that read exactly that position (perhaps right after the
+    commit of that transaction) does not take an answer that may miss it."""
+    position, running = connection.execute(BUILD_POSITION_SQL).fetchone()
+    return int(position) - 1 if running else int(position)
+
+
+async def _fleet_build(context: HubContext, state: _FleetState, number: int) -> KeptFleet:
+    """Build `number` of the fleet's answer outside any request (its statements count under `task fleet_answer`): first
+    the position (`build_position`), then the answer (`_fleet_answer`), which therefore holds every change committed
+    before that position; the newest answer built is kept for the readers that come next."""
     now = context.clock()
     starts = restarts.STATE.served(now)
-    position = await in_transaction(context, wal_position)
-    built = KeptFleet(position, now, starts, await _fleet_answer(context, now))
-    if state.kept is None or state.kept.position <= built.position:
+    position = await in_transaction(context, build_position)
+    built = KeptFleet(position, now, starts, await _fleet_answer(context, now), number)
+    if state.kept is None or state.kept.number < built.number:
         state.kept = built
     return built
 
@@ -381,29 +400,32 @@ def _fleet_serves(kept: KeptFleet | None, position: int, now: datetime) -> bool:
 
 async def fleet_for(context: HubContext, position: int) -> FleetAnswer:
     """The fleet's answer for a reader that read the log position `position` after its right was checked: the kept
-    answer when it was read from that position or later; else the answer of the build that runs now when that build
-    started from it or later; else a new build, which every reader that comes meanwhile shares. A reader therefore never
-    gets an answer older than a change committed before its request (also its own change), and readers between two
-    changes share one finished answer instead of computing it each."""
+    answer when it holds that position; else the answer of the build that runs now when it holds that position or
+    started after the reader came (every change committed before the reader is visible to it); else a new build, which
+    every reader that comes meanwhile shares. A reader therefore never gets an answer older than a change committed
+    before its request (also its own change), and readers between two changes share one finished answer instead of
+    computing it each."""
     loop = asyncio.get_running_loop()
     state = _fleet_state(context, loop)
+    came = state.started  # a build with a higher number started after this reader read its position
     while True:
         kept = state.kept
-        if kept is not None and _fleet_serves(kept, position, context.clock()):
+        if kept is not None and (kept.number > came or _fleet_serves(kept, position, context.clock())):
             return kept.answer
         running = state.running
         if running is None or running.done():
+            state.started += 1
             running = state.running = loop.create_task(
-                _fleet_build(context, state),
+                _fleet_build(context, state, state.started),
                 name="agent-hub-fleet-answer",
                 context=timing.owned_context("task", "fleet_answer"),
             )
             running.add_done_callback(lambda task: _fleet_ended(state, task))
         # shielded: a reader that leaves does not cancel the build the others wait for
         built = await asyncio.shield(running)
-        if built.position >= position:
+        if built.number > came or built.position >= position:
             return built.answer
-        # the build started before a change this reader must see: the next one starts from it
+        # the build started before this reader and may miss a change it must see: the next one starts after it
 
 
 async def _fleet_overview(context: HubContext, now: datetime, online: int, cap: int | None = None) -> FleetAnswer:
