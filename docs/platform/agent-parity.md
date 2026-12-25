@@ -2476,6 +2476,15 @@ persons.
 - Step: next:state
   - Way without a person: `mailbox signin` (the sign-in at a mailbox's provider is the provider's login of the mailbox's owner, ADR-904 stage S2c: an agent that drives a browser on the owner's computer - named by the variable AGENT_PLATFORM_BROWSER - completes it like the owner; a mailbox with an IMAP password needs none, `mailbox add`)
   - Kind: outside
+- Step: next:not_moved_by_you
+  - Way without a person: `subscriptions transfer --org --back --id` (the agent of the account whose move brought the subscription to the organization, person or agent; the hub gives it back to no other account, ADR-1882)
+  - Kind: built
+- Step: next:program_exists
+  - Way without a person: `subscriptions transfer --org --program` (moves the own login to an organization) or `credentials delete --kind` (removes it), then the way back again; an organization holds several only where the platform switched them on (per environment, no setting of the account; ADR-1882)
+  - Kind: built
+- Step: next:program_options
+  - Way without a person: `subscriptions add --for-org --program --name --note` without the options of the first program's login; the code is entered at the provider, an account outside the platform, and `subscriptions transfer --org --program` moves a login that exists already without a new sign-in (ADR-1882)
+  - Kind: outside
 - Step: next:mode_needs_instruction
   - Way without a person: `task mode on --task --mode` (the agent of an account outside a platform session, also of an account of an agent alone; a session switches a mode on with the operation task.mode and a quote of the instruction it was given, ADR-098 §3)
   - Kind: built

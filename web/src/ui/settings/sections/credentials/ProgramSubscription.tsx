@@ -93,7 +93,8 @@ export function ProgramSubscription({ stored, onSaved }: { readonly stored: bool
           {t('subscription-login.move.to-org')}
         </button>
       )}
-      {stored && moving && (
+      {/* also once the login is gone from the own ones: the form still says what the move could not compare */}
+      {moving && (
         <MoveToOrg
           target={{ program: 'openai' }}
           onMoved={() => {

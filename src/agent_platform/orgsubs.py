@@ -28,7 +28,8 @@ subscriptions, the own mailbox included; the other `subscriptions` commands (`lo
 - `subscriptions transfer --org <org> --program [--dry-run]` (ADR-1882 amendment of 2026-12-23): the caller's own
   subscription login of the second agent program (`openai_subscription`, its one primary record) moves to the
   organization without a new login - as its primary record, or as a further one beside it (amendment of 2026-12-25) -,
-  by the same job; a login of an account the organization already holds is refused (`same_account`). It is opened
+  by the same job; a login of an account the organization already holds is refused (`same_account`), and the
+  organization's records that do not open here, so were not compared, are named (`not_compared`). It is opened
   with the caller's `CK` (a device entitled to it logged it in), sealed again under the organization's newest epoch
   with the same ID and the next version, one record - never two live copies of the login. A login whose access
   token is renewed within
@@ -292,42 +293,64 @@ def _same_account(one: tuple[str | None, object], other: tuple[str | None, objec
     return one[0] is not None and one[0] == other[0] and (None in (one[1], other[1]) or one[1] == other[1])
 
 
-def _held_account(account: Account, org: str, body: dict[str, Any]) -> str | None:
+def _held_account(account: Account, org: str, body: dict[str, Any]) -> tuple[str | None, list[dict[str, str]]]:
     """The ID of the organization's subscription of the second program that is a login of `body`'s account, None without
-    one; the hub cannot see it, so the client that opens both compares (`_same_account`)."""
+    one, and the ones that could not be compared because they do not open here (`_not_compared`; all of them for a
+    caller without the organization's key); the hub cannot see the account, so the client that opens both compares
+    (`_same_account`)."""
     ours = _account_of(body)
-    if ours[0] is None or not account.org_cred_keys(org):
-        return None
-    same = None
+    if ours[0] is None:
+        return None, []
+    same: str | None = None
+    skipped: list[dict[str, str]] = []
     rows = _program_rows(account.call("GET", f"{_base(org)}/subscriptions"))
     for record_id, _version, opened in _org_programs(account, org, rows):
         if isinstance(opened, str):
+            skipped.append(_not_compared(record_id, opened))
             continue
         if same is None and _same_account(ours, _account_of(opened)):
             same = record_id
         opened.clear()
-    return same
+    return same, skipped
 
 
-def refuse_same_account(account: Account, org: str, record_id: str) -> None:
+def _not_compared(record_id: str, code: str) -> dict[str, str]:
+    """An entry of `not_compared`: a subscription of the organization whose account is unknown here, since its record
+    does not open, and why (`unverifiable`, as `subscriptions org` names it). It may be of the compared account."""
+    return {"id": record_id, "unverifiable": code}
+
+
+def refuse_same_account(account: Account, org: str, record_id: str) -> list[dict[str, str]]:
     """The check of ADR-1882 point 8 ("One account, one record") after a login of the organization's subscription
     `record_id` of the second program ended, by the client of the admin who followed it: a login learns its account only
     at the provider, so it can be compared (`_same_account`) only now. When another logged-in one of the organization is
-    of the same account and is the older one (the time its writer signed), this login is taken back - the record it
-    created is removed, one that existed keeps its name and note and is logged out - and refused with
-    `same_account_login` and the other's ID. The older one is never touched, also when the follow-up of an earlier login
-    is repeated."""
+    of the same account and was written before this one (the time in its header), this login is taken back - the record
+    it created is removed, one that existed keeps its name and note and is logged out - and refused with
+    `same_account_login` and the other's ID.
+
+    A renewal or a change of the name signs that time again, so it tells which record was written last, not which login
+    is the older one: right after a login that is this login. When the other one was written since, both stay and
+    `subscriptions org` marks them (`same_account_as`); a follow-up repeated later, after such a write of its own
+    record, can take the earlier login back instead.
+
+    Returned are the subscriptions this login was not compared with because they do not open here (`_not_compared`). The
+    login's own record is among them when it does not open: then it was compared with none."""
     rows = _program_rows(account.call("GET", f"{_base(org)}/subscriptions"))
     written = {str(_header(item).get("id")): str(_header(item).get("ts")) for item in rows}
     found: dict[str, tuple[int, tuple[str | None, object]]] = {}
+    skipped: list[dict[str, str]] = []
+    ended = False  # the record holds no login (any more), so there is no account to compare
     for held, version, opened in _org_programs(account, org, rows):
         if isinstance(opened, str):
+            skipped.append(_not_compared(held, opened))
             continue
         if "token" in opened:
             found[held] = (version, _account_of(opened))
+        elif held == record_id:
+            ended = True
         opened.clear()
     if record_id not in found:
-        return
+        return [] if ended else skipped
     version, ours = found[record_id]
     others = (
         held
@@ -336,7 +359,7 @@ def refuse_same_account(account: Account, org: str, record_id: str) -> None:
     )
     same = next(others, None)
     if same is None:
-        return
+        return skipped
     if version == 1:
         subscriptions.discard(account, record_id)
     else:
@@ -368,7 +391,8 @@ def _program_transfer(account: Account, org: str, *, dry_run: bool) -> dict[str,
     program moves to the organization without a new login: its primary record of the kind, or a further one beside it.
     A login that does not open is `unverifiable` with its code, before any job (as `org-rotate` answers it); nothing of
     it is printed. One whose account the organization already holds is not moved (`same_account`; the dry run names the
-    organization's as `same_account_as`)."""
+    organization's as `same_account_as`). The organization's subscriptions whose records do not open here were not
+    compared: the dry run's entry, the answer and a failure of the job name them (`not_compared`)."""
     try:
         found = _own_program(account)
     except subscriptions.Unverifiable as error:
@@ -378,11 +402,13 @@ def _program_transfer(account: Account, org: str, *, dry_run: bool) -> dict[str,
     record_id, version, body = found
     try:
         entry = _program_entry(record_id, version, body, datetime.now(UTC).timestamp())
-        same = _held_account(account, org, body)
+        same, skipped = _held_account(account, org, body)
     finally:
         body.clear()
     if same is not None:
         entry["same_account_as"] = same
+    named = {"not_compared": skipped} if skipped else {}
+    entry.update(named)
     if dry_run:
         return {"org_id": org, "program": True, "dry_run": True, "subscriptions": [entry]}
     if same is not None:
@@ -392,7 +418,11 @@ def _program_transfer(account: Account, org: str, *, dry_run: bool) -> dict[str,
     ensure_key(account, org)
     job = uuid7()
     body_of_job = {"id": job, "direction": "to_org", "filter": f"program={PROGRAM_KIND}", "subscriptions": [record_id]}
-    return _started_job(account, org, body_of_job)
+    try:
+        return {**_started_job(account, org, body_of_job), **named}
+    except PlatformError as error:
+        error.fields.update(named)  # `--job` ends this move later without a comparison of its own
+        raise
 
 
 def _started_job(account: Account, org: str, body: dict[str, Any]) -> dict[str, Any]:

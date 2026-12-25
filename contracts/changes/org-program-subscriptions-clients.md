@@ -9,7 +9,8 @@ ADR-1882 as amended on 2026-12-25: the agent tool and the web add, list, name, l
 - The way back takes a further record as well as the primary one, only from the person who moved it there; at the person it is the primary record again.
   A person holds one login of the kind: a job back beside an own one, or with two of them, is `409 conflict` with the reason `exists`.
 - `objects.json#/$defs/shared_subscription_row`: optional `provider`, the provider family of the subscription's agent program, in every row of `shared` of `GET /v1/me/subscriptions`.
-- `api/subscription-delete.response.json`: optional `kind`, the kind of the removed record; the answer of a record that was gone already has none.
+- `api/subscription-delete.response.json`: optional `kind`, the kind of the removed record; an older hub sends none.
+  A record that is gone already is `404 not_found`, as before.
 - `api/requests-get.response.json`: optional `subscription_id`, the record a `program.login` wrote, null before its first stored write; no other request kind has it.
 - `owner_requests` of `GET /v1/orgs/{org}/subscriptions`, the tile "Needs a decision" and the count of `GET /v1/health/subscriptions` also name the organization's waiting `openai_subscription` records while `multi_agent` is on; their form is unchanged.
 
@@ -17,6 +18,7 @@ In the clients:
 
 - The agent tool: `subscriptions add --for-org <org> [--program]`, the commands by ID for records of the second program, `subscriptions transfer --id <subscription>` and `--back --id <subscription>`.
   Its new reasons are `same_account`, `first_program_full`, `second_program_full`, `program_exists`, `program_further_off`, `program_device_outdated`, `first_program_only`, `not_moved_by_you` and `same_account_login`.
+  `not_compared` in the answer of `program login` and `subscriptions transfer --program` names the organization's subscriptions whose records do not open there, so whose accounts were not compared.
 - The web: "Manage subscriptions" lists, adds, logs in, names, logs out, moves back and removes an organization's subscriptions of both programs, and moves an own one of either program to an organization.
 
 Roll-out: update the hub first, then the runners, then the agent tool and the web.

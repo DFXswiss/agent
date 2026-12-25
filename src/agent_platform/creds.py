@@ -661,14 +661,17 @@ def _ended(account: Account, prepared: dict[str, Any], found: dict[str, Any], or
     """The result of a step of a `program.login` (`finish`). Once an organization's login is `done`, the admin's client
     compares its account with those of the organization's other subscriptions of the program and refuses a second login
     of one account (ADR-1882 point 8, `orgsubs.refuse_same_account`); the hub names the record the login wrote
-    (`subscription_id` of the request; an older hub names none, and the list alone marks such a record)."""
+    (`subscription_id` of the request; an older hub names none, and the list alone marks such a record). The ones it
+    could not compare, because their records do not open here, are named in the result (`not_compared`)."""
     from agent_platform import orgsubs  # noqa: PLC0415 - orgsubs builds on modules that import this one
 
     result = finish(prepared, found)
     if org is not None and found["step"] == "done":
         written = account.call("GET", f"/v1/device-requests/{segment(prepared['id'])}").get("subscription_id")
         if isinstance(written, str):
-            orgsubs.refuse_same_account(account, org, written)
+            skipped = orgsubs.refuse_same_account(account, org, written)
+            if skipped:
+                result["not_compared"] = skipped
     return result
 
 

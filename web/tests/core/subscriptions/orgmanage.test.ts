@@ -260,16 +260,17 @@ describe('changing a managed subscription', () => {
 describe('a login that ended', () => {
   const EARLIER = '2026-01-01T00:00:00.000Z';
   const both = { program: true, primary: true } as const;
+  const STAYS = { refused: null, notCompared: [] };
 
   it('of an account the organization already has is taken back: a new record is removed', async () => {
     const w = await manageWorld();
     await w.put(P1, programBody({ email: 'one@example.com' }), { ...both, ts: EARLIER });
     await w.put(P2, programBody({ email: 'One@example.com', name: 'New' }), { program: true });
-    expect(await refuseSameAccount(w.t.context, w.t.org, P2)).toBe('one@example.com');
+    expect(await refuseSameAccount(w.t.context, w.t.org, P2)).toEqual({ refused: 'one@example.com', notCompared: [] });
     expect([...w.hub.rows.keys()]).toEqual([P1]);
-    // the follow-up of the older login never touches it
+    // the one written before the other stays, also when its own login is checked again
     await w.put(P3, programBody({ email: 'one@example.com' }), { program: true });
-    expect(await refuseSameAccount(w.t.context, w.t.org, P1)).toBeNull();
+    expect(await refuseSameAccount(w.t.context, w.t.org, P1)).toEqual(STAYS);
     expect(w.hub.rows.size).toBe(2);
   });
 
@@ -278,19 +279,32 @@ describe('a login that ended', () => {
     await w.put(P2, programBody({ email: 'one@example.com', name: 'Seat' }), { program: true, ts: EARLIER });
     await w.put(P1, programBody({ email: 'old@example.com', name: 'Main' }), both);
     await w.put(P1, programBody({ email: 'one@example.com', name: 'Main', note: 'reviews' }), both);
-    expect(await refuseSameAccount(w.t.context, w.t.org, null)).toBe('Seat');
+    expect(await refuseSameAccount(w.t.context, w.t.org, null)).toEqual({ refused: 'Seat', notCompared: [] });
     expect(await w.opened(P1)).toEqual({ name: 'Main', note: 'reviews', relogin: 'logged_out' });
-    // logged out it holds no account: nothing more to compare
-    expect(await refuseSameAccount(w.t.context, w.t.org, P1)).toBeNull();
+    // logged out it holds no account: nothing more to compare, also not with one that does not open
+    await w.put(P3, programBody(), { program: true, key: Secret.random() });
+    expect(await refuseSameAccount(w.t.context, w.t.org, P1)).toEqual(STAYS);
   });
 
-  it('stays when no other one is of its account, and a malformed answer is no verdict', async () => {
+  it('stays when no other one is of its account, and names the ones that do not open', async () => {
     const w = await manageWorld();
     await w.put(P1, programBody({ email: 'one@example.com' }), { ...both, ts: EARLIER });
-    await w.put(P3, programBody({ email: 'two@example.com' }), { program: true, key: Secret.random(), ts: EARLIER });
     await w.put(P2, programBody({ email: 'two@example.com' }), { program: true });
-    expect(await refuseSameAccount(w.t.context, w.t.org, P2)).toBeNull();
+    expect(await refuseSameAccount(w.t.context, w.t.org, P2)).toEqual(STAYS);
+    // this one is of the same account, which nobody can tell here
+    await w.put(P3, programBody({ email: 'two@example.com' }), { program: true, key: Secret.random(), ts: EARLIER });
+    const unknown = { refused: null, notCompared: [{ id: P3, code: 'decrypt_failed' }] };
+    expect(await refuseSameAccount(w.t.context, w.t.org, P2)).toEqual(unknown);
     expect(w.hub.rows.size).toBe(3);
+  });
+
+  it('is not checked while its own record does not open or the answer is malformed', async () => {
+    const w = await manageWorld();
+    await w.put(P2, programBody({ email: 'two@example.com' }), { program: true, key: Secret.random() });
+    await expect(refuseSameAccount(w.t.context, w.t.org, P2)).rejects.toMatchObject({ code: 'decrypt_failed' });
+    // a record removed meanwhile is no login any more
+    expect(await refuseSameAccount(w.t.context, w.t.org, P1)).toEqual(STAYS);
+    expect(w.hub.rows.size).toBe(1);
     for (const answer of [null, { subscriptions: [] }]) {
       w.t.client.on(list(w.t.org), () => answer);
       await expect(refuseSameAccount(w.t.context, w.t.org, P2)).rejects.toMatchObject({ code: 'unavailable' });

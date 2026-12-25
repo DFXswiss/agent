@@ -2666,6 +2666,10 @@ Every refusal after the job's start names its `transfer_id` (a lost answer to th
 it up with `--job`); a new transfer while an earlier job's item is pending is
 `transfer_pending` naming that job, until the item is an hour old, its starter is no admin any more or it moves the
 login to another organization - then a new transfer releases it.
+`not_compared` in the answer of `transfer --program` or of a `program login` of the organization names its
+subscriptions of that program whose records do not open here (`id`, and why in `unverifiable`): whether one of them is
+of the same account is unknown, so tell your user; an admin whose tool opens them sees it in `subscriptions org`
+(`same_account_as`).
 When `subscriptions org` answers `rotation_due` (an admin was removed or demoted), an admin runs
 `subscriptions org-rotate --org`.
 It seals every record of the organization again - its KAS login too, and then the answer counts them by kind

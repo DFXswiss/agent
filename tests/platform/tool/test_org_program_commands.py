@@ -208,19 +208,68 @@ def test_a_login_moves_beside_the_others_and_comes_back(routes: Routes) -> None:
 
 def test_a_login_of_an_account_the_organization_holds_is_not_moved(routes: Routes) -> None:
     held = routes.hold(_body("seat@example.com"))
-    broken = _program(routes.account, author="bob")  # one that does not open is compared with none
-    routes.hub.program[broken["header"]["id"]] = broken
     found = routes.account
     _own(routes, "Seat@example.com")
     [planned] = _run(found, "transfer", "--org", found.org, "--program", "--dry-run")["subscriptions"]
-    assert planned["same_account_as"] == held
+    assert (planned["same_account_as"], "not_compared" in planned) == (held, False)
     with pytest.raises(PlatformError) as refused:
         orgsubs.transfer(found, _program_args(found), CONTEXT)  # type: ignore[arg-type]
     assert (refused.value.fields["reason"], refused.value.fields["subscription_id"]) == ("same_account", held)
     assert routes.hub.jobs == {}
     # the same address in another account of the provider has a quota of its own
     _own(routes, "seat@example.com", account_id="another")
-    assert _run(found, "transfer", "--org", found.org, "--program")["moved"][0]["state"] == "done"
+    moved = _run(found, "transfer", "--org", found.org, "--program")
+    assert (moved["moved"][0]["state"], "not_compared" in moved) == ("done", False)
+
+
+def _unreadable(routes: Routes) -> tuple[str, Json]:
+    """A record of the organization that does not open here, and its entry in `not_compared`."""
+    record = _program(routes.account, author="bob")
+    rid = str(record["header"]["id"])
+    routes.hub.program[rid] = record
+    return rid, {"id": rid, "unverifiable": "author_not_writer"}
+
+
+def test_a_move_names_the_records_it_was_not_compared_with(routes: Routes) -> None:
+    """ADR-1882 point 8: a record that does not open here may be of the same account, so the dry run, the answer and a
+    failure of the job name it instead of passing over it."""
+    found = routes.account
+    held = routes.hold(_body("seat@example.com"))
+    _rid, skipped = _unreadable(routes)
+    argv = ("transfer", "--org", found.org, "--program")
+    _own(routes, "seat@example.com")
+    [planned] = _run(found, *argv, "--dry-run")["subscriptions"]
+    assert (planned["same_account_as"], planned["not_compared"]) == (held, [skipped])  # both are said
+    rid = _own(routes, "mine@example.com")
+    [planned] = _run(found, *argv, "--dry-run")["subscriptions"]
+    assert ("same_account_as" in planned, planned["not_compared"]) == (False, [skipped])
+    routes.hub.fail_item = rid
+    with pytest.raises(PlatformError) as stopped:
+        _run(found, *argv)
+    [job] = routes.hub.jobs
+    assert (stopped.value.fields["transfer_id"], stopped.value.fields["not_compared"]) == (job, [skipped])
+    assert _run(found, "transfer", "--org", found.org, "--job", job)["moved"][0]["state"] == "done"
+    routes.hub.program.pop(rid)
+    routes.hub.jobs.clear()
+    _own(routes, "mine@example.com")
+    moved = _run(found, *argv)
+    assert (moved["moved"][0]["state"], moved["not_compared"]) == ("done", [skipped])
+    # a login that names no address can be compared with none, so no record stands out
+    routes.hub.own_program = _own_program(found, _body(None))
+    [planned] = _run(found, *argv, "--dry-run")["subscriptions"]
+    assert "not_compared" not in planned
+
+
+def test_without_the_organizations_key_no_record_is_compared_and_each_is_named(routes: Routes) -> None:
+    held = {routes.hold(_body("seat@example.com")), routes.hold(_body("other@example.com"))}
+    _own(routes, "seat@example.com")
+    found = routes.account
+    found.ok = {}
+    [planned] = _run(found, "transfer", "--org", found.org, "--program", "--dry-run")["subscriptions"]
+    assert "same_account_as" not in planned
+    assert {(item["id"], item["unverifiable"]) for item in planned["not_compared"]} == {
+        (rid, "org_key_missing") for rid in held
+    }
 
 
 @pytest.mark.parametrize(
@@ -350,19 +399,48 @@ def _refused_twin(call: Any) -> tuple[object, object]:
 
 def test_a_login_of_an_account_the_organization_has_is_taken_back(routes: Routes, done: None) -> None:
     """ADR-1882 point 8: the account of a login is known once it ended, so the admin's client compares it then. A new
-    record is removed again; the older login of the account stays as it is, also when its own follow-up is repeated."""
+    record is removed again; the login of the account that was written before stays, also when its own follow-up is
+    repeated."""
     found = routes.account
     older = routes.hold(_body("seat@example.com"), primary=True, ts=EARLIER)
-    broken = _program(found, author="bob")  # one that does not open is compared with none
-    routes.hub.program[broken["header"]["id"]] = broken
+    broken, skipped = _unreadable(routes)
     new = routes.hold(_body("Seat@example.com", name="Twin"))
     routes.logins["r1"] = new
     assert _refused_twin(lambda: _followed(found)) == (older, subscriptions.PROGRAM_REVOKE_AT)
-    assert set(routes.hub.program) == {older, broken["header"]["id"]}
+    assert set(routes.hub.program) == {older, broken}
     routes.hold(_body("seat@example.com"))  # a later twin nobody followed to its end
     routes.logins["r1"] = older
-    assert _followed(found)["step"] == "done"
+    ended = _followed(found)
+    assert (ended["step"], ended["not_compared"]) == ("done", [skipped])
     assert routes.puts == []
+
+
+def test_a_login_names_the_records_it_was_not_compared_with(routes: Routes, done: None) -> None:
+    """The login stays and the result names the record that does not open here; a login whose own record does not open
+    was compared with none and is named itself."""
+    found = routes.account
+    routes.hold(_body("other@example.com"), primary=True, ts=EARLIER)
+    routes.logins["r1"] = routes.hold(_body("seat@example.com"))
+    assert "not_compared" not in _followed(found)
+    broken, skipped = _unreadable(routes)
+    ended = _run(found, "add", "--for-org", found.org, "--program", "--name", "Seat")
+    assert (ended["step"], ended["not_compared"]) == ("done", [skipped])
+    routes.logins["r1"] = broken
+    assert _followed(found)["not_compared"] == [skipped]
+    assert len(routes.hub.program) == 3
+
+
+def test_both_logins_stay_when_the_other_one_was_written_since(routes: Routes, done: None) -> None:
+    """A renewal or a new name signs the time of a record again: the check takes nothing back then, and the list marks
+    the second login of the account."""
+    found = routes.account
+    known = routes.hold(_body("seat@example.com"), primary=True, ts=EARLIER)
+    new = routes.hold(_body("seat@example.com"))
+    _run(found, "rename", "--id", known, "--name", "Main")
+    routes.logins["r1"] = new
+    assert _followed(found)["step"] == "done"
+    listed = {row["id"]: row for row in _run(found, "org", "--org", found.org)["program_subscriptions"]}
+    assert listed[new]["same_account_as"] == known
 
 
 def test_a_new_login_of_a_known_record_is_logged_out_again(routes: Routes, done: None) -> None:
@@ -373,7 +451,9 @@ def test_a_new_login_of_a_known_record_is_logged_out_again(routes: Routes, done:
     routes.logins["r1"] = known
     assert _refused_twin(lambda: _run(found, "login", "--id", known)) == (older, subscriptions.PROGRAM_REVOKE_AT)
     assert routes.opened(known) == {"name": "Main", "note": "reviews", "relogin": "logged_out"}
-    assert _followed(found)["step"] == "done"  # logged out, it holds no account to compare
+    _unreadable(routes)
+    ended = _followed(found)  # logged out, it holds no account to compare
+    assert (ended["step"], "not_compared" in ended) == ("done", False)
 
 
 def test_a_login_of_its_own_account_stays(routes: Routes, done: None) -> None:

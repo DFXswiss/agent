@@ -4,6 +4,7 @@
 // subscription of either program moves to the organization. Every failure says what to do; the full list is the page of
 // the own ones with the organization in its address. Nobody but an active admin sees anything of it.
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { useState } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { PlatformConfig } from '../../src/core/config/check';
 import { HubError } from '../../src/core/net/signedFetch';
@@ -156,7 +157,12 @@ describe('the list of the organization', () => {
     });
     setLog(w.t.store, SECOND_ORG, w.t.world.log!);
     mount(w.t, PAGES, '/subscriptions/manage');
-    const picker = await screen.findByTestId('orgmanage.pick');
+    // one closed line however many organizations there are (calm pages C2)
+    const toggle = await screen.findByTestId('orgmanage.choose.toggle');
+    expect(toggle).toHaveTextContent(/^Choose an organization$/);
+    expect(screen.queryByTestId('orgmanage.pick')).toBeNull();
+    fireEvent.click(toggle);
+    const picker = screen.getByTestId('orgmanage.pick');
     expect(picker).toHaveAttribute('data-chosen', '');
     expect(picker).toHaveTextContent('(private)');
     expect(w.t.client.of(`GET /v1/orgs/${w.t.org}/subscriptions`)).toHaveLength(0);
@@ -164,11 +170,49 @@ describe('the list of the organization', () => {
     expect(await screen.findByTestId('orgmanage.list')).toBeVisible();
     expect(screen.getByTestId('orgmanage.pick')).toHaveAttribute('data-chosen', w.t.org);
     expect(w.t.client.of(`GET /v1/orgs/${SECOND_ORG}/subscriptions`)).toHaveLength(0);
+    // the chosen one is named, also while the choice is closed again
+    fireEvent.click(toggle);
+    expect(screen.queryByTestId('orgmanage.pick')).toBeNull();
+    expect(screen.getByRole('heading', { name: /^Subscriptions of the organization – ./ })).toBeVisible();
     // the target of a move is chosen the same way
     const seat = await act(SEAT, 'move');
     expect(seat.getByTestId('submove.yes')).toBeDisabled();
     fireEvent.click(seat.getByTestId(`submove.org.${w.t.org}`));
     expect(seat.getByTestId('submove.yes')).toBeEnabled();
+  });
+});
+
+describe('the room both lists share on the landing page', () => {
+  const seats = (own: number, org: number) => async (w: ManageWorld) => {
+    for (let index = 0; index < own; index += 1)
+      await w.put(`0190f000-0000-7000-8000-0000000001${10 + index}`, body({ name: `Own ${index}` }), { own: true });
+    for (let index = 0; index < org; index += 1)
+      await w.put(`0190f000-0000-7000-8000-0000000002${10 + index}`, body({ name: `Seat ${index}` }));
+  };
+
+  it.each([
+    // own ones, the organization's, the rows shown of each, and whether each list has more
+    [2, 9, 2, 5, false, true],
+    [2, 5, 2, 5, false, false],
+    [7, 1, 7, 0, false, true],
+    [10, 10, 7, 0, true, true],
+  ])('with %i own and %i of the organization', async (own, org, ownRows, orgRows, moreOwn, moreOrg) => {
+    const { t } = await page({}, undefined, seats(own, org));
+    await waitFor(() => expect(rows('submanage.list')).toHaveLength(ownRows));
+    const section = await screen.findByTestId('orgmanage.overview');
+    await waitFor(() => expect(section.querySelectorAll('[data-calm-item]')).toHaveLength(orgRows));
+    if (orgRows === 0) expect(screen.queryByTestId('orgmanage.list')).toBeNull();
+    expect(screen.queryByTestId('submanage.overview.show-all') !== null).toBe(moreOwn);
+    const all = screen.queryByTestId('orgmanage.overview.show-all');
+    expect(all?.getAttribute('href') ?? null).toBe(moreOrg ? `/subscriptions/manage/all?org=${t.org}` : null);
+    if (all !== null) expect(all).toHaveTextContent(`Show all ${org}`);
+    // adding stays on the page
+    expect(screen.getByTestId('orgmanage.add')).toBeEnabled();
+  });
+
+  it('keeps ten own ones for a person who manages no organization', async () => {
+    await page({ on: false }, undefined, seats(11, 0));
+    await waitFor(() => expect(rows('submanage.list')).toHaveLength(10));
   });
 });
 
@@ -186,6 +230,11 @@ describe('the full list of the organization', () => {
     expect(router.state.location.search).toBe(`?org=${t.org}`);
     expect(screen.getByTestId('orgmanage.all.count')).toHaveTextContent(/^12 entries$/);
     expect(rows('orgmanage.all.rows')[0]).toBe(P2);
+    // a list of its own beside the one of the own subscriptions, whose filters differ
+    expect(screen.getByTestId('orgmanage.all').querySelector('[data-list]')).toHaveAttribute(
+      'data-list',
+      'subscriptions.manage.org',
+    );
     fireEvent.change(screen.getByLabelText('Program'), { target: { value: 'openai' } });
     expect(new Set(rows('orgmanage.all.rows'))).toEqual(new Set([P1, P2, P3]));
     fireEvent.change(screen.getByLabelText('State'), { target: { value: 'login_needed' } });
@@ -329,6 +378,31 @@ describe('adding a subscription to the organization', () => {
     const reads = w.t.client.of(list).length;
     fireEvent.click(screen.getByTestId('orgprogram.close'));
     await waitFor(() => expect(w.t.client.of(list).length).toBeGreaterThan(reads));
+    expect(screen.queryByTestId('orgprogram')).toBeNull();
+  });
+
+  it('names the ones that do not open here after a login, which were not compared with it', async () => {
+    const w = await page({}, undefined, async (world) => {
+      await fill(world);
+      await world.put(P3, programBody({ email: 'third@example.com' }), { program: true, key: world.t.credKey });
+    });
+    await start({ program: 'openai', name: 'Third' });
+    await waitFor(() => expect(w.d.sent).toHaveLength(1));
+    const sent = (await w.d.opened(0)) as { subscription_id: string };
+    await w.put(sent.subscription_id, programBody({ name: 'Third', email: 'third@example.com' }), { program: true });
+    await w.d.respond(0, { step: 'done' }, true);
+    const note = await screen.findByTestId('orgprogram.not-compared');
+    expect(note).toHaveTextContent('whether one of them is of the same account is unknown');
+    const [item, ...others] = within(note).getAllByRole('listitem');
+    expect([item!.dataset.code, others]).toEqual(['decrypt_failed', []]);
+    // the short ID; the whole one is its tooltip and its copy (calm pages C9)
+    expect(within(item!).getByTitle(P3)).toHaveTextContent(P3.slice(0, 8));
+    expect(note).not.toHaveTextContent(P3);
+    // the login stays, and closing the note reads the list with it
+    expect(w.hub.rows.has(sent.subscription_id)).toBe(true);
+    fireEvent.click(screen.getByTestId('orgprogram.close'));
+    const list = screen.getByTestId('orgmanage.list');
+    expect(await within(list).findByTestId(`subcard.${sent.subscription_id}`)).toBeVisible();
     expect(screen.queryByTestId('orgprogram')).toBeNull();
   });
 
@@ -550,5 +624,35 @@ describe('moving a subscription', () => {
     } as unknown as PlatformConfig);
     show(true);
     expect(screen.queryByTestId('openai-subscription.move')).toBeNull();
+  });
+
+  it('names the ones that do not open here after the move of a login, until the user closes that', async () => {
+    const w = await manageWorld();
+    await fill(w);
+    await w.put(P3, programBody(), { program: true, key: w.t.credKey });
+    let saved = 0;
+    // the caller's list may show already that the login is gone from the own ones
+    const Page = () => {
+      const [stored, setStored] = useState(true);
+      return (
+        <>
+          <button type="button" data-testid="reread" onClick={() => setStored(false)} />
+          <ProgramSubscription stored={stored} onSaved={() => (saved += 1)} />
+        </>
+      );
+    };
+    mount(w.t, [{ path: '/a', element: <Page /> }], '/a');
+    fireEvent.click(screen.getByTestId('openai-subscription.move'));
+    fireEvent.click(screen.getByTestId('submove.yes'));
+    const note = await screen.findByTestId('submove.not-compared');
+    expect(note).toHaveTextContent('The subscription was moved.');
+    expect(within(note).getByTitle(P3)).toBeVisible();
+    expect(within(note).getByRole('listitem')).toHaveAttribute('data-code', 'decrypt_failed');
+    expect([w.owner(MINE), saved]).toEqual(['org', 0]);
+    fireEvent.click(screen.getByTestId('reread'));
+    expect(screen.getByTestId('submove.not-compared')).toBeVisible();
+    fireEvent.click(screen.getByTestId('submove.close'));
+    expect(saved).toBe(1);
+    expect(screen.queryByTestId('submove')).toBeNull();
   });
 });

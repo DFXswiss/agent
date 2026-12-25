@@ -4,17 +4,19 @@
 // its plain primary one, the record's ID; then the address and the code to confirm (`ProgramLoginRequest`). The device
 // stores the record itself, the token never reaches this page. Once the login ended, `refuseSameAccount` compares its
 // account with the organization's others: a second login of one account is taken back and refused with the title of the
-// one that stays (ADR-1882, "One account, one record").
+// one that stays (ADR-1882, "One account, one record"), and the ones that do not open here are named
+// (`NotComparedNote`).
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { type ProgramLoginTarget, startProgramLogin } from '../../core/credentials/login';
 import { orgLoginDevices, PROGRAM_LOGIN } from '../../core/credentials/subscriptions';
 import { type PreparedRequest, requestErrorCode } from '../../core/requests/client';
-import { PROGRAM_REVOKE_URL, refuseSameAccount } from '../../core/subscriptions/orgmanage';
+import { type NotCompared, PROGRAM_REVOKE_URL, refuseSameAccount } from '../../core/subscriptions/orgmanage';
 import { programLoginRefusal } from '../../core/subscriptions/refusals';
 import { useI18n } from '../i18n';
 import { BUTTON } from '../settings/sections/credentials/DevicePicker';
 import { ProgramLoginRequest } from '../settings/sections/credentials/ProgramLogin';
 import { useAppEnv } from '../shell/context';
+import { NotComparedNote } from './NotComparedNote';
 import { useRefusal } from './refusal';
 import '../../core/i18n/lazy/subscription-login';
 
@@ -26,6 +28,8 @@ type Phase =
   /** The login is stored and its account is compared; `unchecked` when that failed, which is tried again alone. */
   | { readonly kind: 'checking' }
   | { readonly kind: 'unchecked'; readonly code: string }
+  /** The login stays; some of the organization's records do not open here and were not compared. */
+  | { readonly kind: 'partly'; readonly items: readonly NotCompared[] }
   | { readonly kind: 'refused'; readonly title: string };
 
 export function OrgProgramLogin({
@@ -69,10 +73,11 @@ export function OrgProgramLogin({
     if (phase.kind !== 'checking') return;
     let closed = false;
     refuseSameAccount(app.tasks, first.current.org, first.current.subscriptionId ?? null).then(
-      (title) => {
+      ({ refused, notCompared }) => {
         if (closed) return;
-        if (title === null) finished.current();
-        else setPhase({ kind: 'refused', title });
+        if (refused !== null) setPhase({ kind: 'refused', title: refused });
+        else if (notCompared.length > 0) setPhase({ kind: 'partly', items: notCompared });
+        else finished.current();
       },
       (error: unknown) => {
         if (!closed) setPhase({ kind: 'unchecked', code: requestErrorCode(error) });
@@ -85,7 +90,7 @@ export function OrgProgramLogin({
   const check = useCallback(() => setPhase({ kind: 'checking' }), []);
   const retry = () => setPhase({ kind: 'starting' });
   // a login that ended changed the list, whatever became of it: the caller reads it again
-  const ended = phase.kind === 'checking' || phase.kind === 'unchecked' || phase.kind === 'refused';
+  const ended = ['checking', 'unchecked', 'partly', 'refused'].includes(phase.kind);
   return (
     <section className="flex flex-col gap-4 rounded-lg border border-gray-300 p-4" data-testid="orgprogram">
       {phase.kind === 'starting' && (
@@ -125,6 +130,13 @@ export function OrgProgramLogin({
             {t('subscription-login.retry')}
           </button>
         </>
+      )}
+      {phase.kind === 'partly' && (
+        <NotComparedNote
+          text={t('subscription-login.org.not-compared.login')}
+          items={phase.items}
+          testId="orgprogram.not-compared"
+        />
       )}
       {phase.kind === 'refused' && (
         <p role="alert" data-testid="orgprogram.refused">

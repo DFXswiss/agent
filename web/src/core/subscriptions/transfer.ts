@@ -13,7 +13,8 @@
 //   the provider rotates the refresh token with every renewal, and one written to the former owner after the move would
 //   leave the moved record with a dead one. A newer version stored before the write is opened and sealed again, once.
 // - One account, one record: a login of the second program whose account the organization already holds is refused
-//   before any job (`same_account`), since both would share one quota.
+//   before any job (`same_account`), since both would share one quota. The organization's records that do not open here
+//   cannot be compared: the move goes on and names them (`NotCompared`).
 // - A move whose answer was lost, or that ended before its write, leaves the job's item pending. The same move started
 //   again finds it (`409 conflict` `duplicate` with its `transfer_id`) and goes on with exactly that job when the user
 //   started it in the same direction; any other pending move is `transfer_pending`.
@@ -28,9 +29,9 @@ import { currentKey, fetchRecord, openRecord, ownKeys } from '../credentials/rec
 import { fetchSubscription, KIND, openSubscription, type Program } from '../credentials/subscriptions';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
-import { RequestError, type RequestsContext } from '../requests/client';
+import { RequestError, type RequestsContext, requestErrorCode } from '../requests/client';
 import { PROGRAM_KIND } from './addresses';
-import { accountOf, sameAccount } from './orgmanage';
+import { accountOf, type NotCompared, programRows, sameAccount } from './orgmanage';
 import { openProgramRecord } from './orgs';
 import { detailOf, refusalOf } from './refusals';
 
@@ -102,23 +103,27 @@ function checkRenewal(context: RequestsContext, move: Move, login: OpenedLogin):
   if (context.now() >= expiry - RENEW_BEFORE_MS - MOVE_MARGIN_MS) throw new RequestError('renewal_due');
 }
 
-/** `same_account` when the organization already holds a login of the account (module comment). One of its records that
- *  does not open here is compared with none. */
-async function checkAccount(context: RequestsContext, org: string, login: OpenedLogin): Promise<void> {
+/** `same_account` when the organization already holds a login of the account (module comment); else its records that do
+ *  not open here, so were not compared. */
+async function checkAccount(context: RequestsContext, org: string, login: OpenedLogin): Promise<NotCompared[]> {
   const ours = accountOf(login.body);
-  if (ours.email === null) return;
+  if (ours.email === null) return [];
   const answer = await context.client.request('GET', `/v1/orgs/${encodeURIComponent(org)}/subscriptions`);
-  const listed = isRecord(answer) && Array.isArray(answer.program_records) ? answer.program_records : [];
-  const rows = listed.filter(isRecord).filter((row) => row.kind === PROGRAM_KIND);
-  if (rows.length === 0) return;
+  const rows = programRows(isRecord(answer) ? answer.program_records : null);
+  if (rows.length === 0) return [];
   const keys = await orgKeys(context, org);
+  const notCompared: NotCompared[] = [];
   for (const row of rows) {
-    const theirs = await openProgramRecord(context, org, row.record, keys).then(
-      (found) => accountOf(found.body),
-      () => null,
-    );
-    if (theirs !== null && sameAccount(ours, theirs)) throw new RequestError('same_account');
+    let theirs;
+    try {
+      theirs = accountOf((await openProgramRecord(context, org, row.record, keys)).body);
+    } catch (error) {
+      notCompared.push({ id: row.id, code: requestErrorCode(error) });
+      continue;
+    }
+    if (sameAccount(ours, theirs)) throw new RequestError('same_account');
   }
+  return notCompared;
 }
 
 /** The pending job of `id` a refused start names, when it is this very move of the user (module comment). */
@@ -209,18 +214,19 @@ async function run(context: RequestsContext, move: Move, login: OpenedLogin): Pr
 }
 
 /** Moves a further subscription of the first program (`id`), or the user's own login of the second program, to the
- *  organization (module comment). */
+ *  organization (module comment). The answer names the organization's records the login was not compared with. */
 export async function moveToOrg(
   context: RequestsContext,
   org: string,
   target: { readonly program: 'claude'; readonly id: string } | { readonly program: 'openai' },
-): Promise<void> {
+): Promise<readonly NotCompared[]> {
   const move = moveOf(context, org, target.program, 'to_org');
   const login =
     target.program === 'claude' ? await open(context, move, target.id) : await openOwnProgram(context, move);
   checkRenewal(context, move, login);
-  if (target.program === 'openai') await checkAccount(context, org, login);
+  const notCompared = target.program === 'openai' ? await checkAccount(context, org, login) : [];
   await run(context, move, login);
+  return notCompared;
 }
 
 /** Moves one of the organization's subscriptions back to the user who moved it there (module comment). */

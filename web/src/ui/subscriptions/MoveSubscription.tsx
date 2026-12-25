@@ -2,13 +2,17 @@
 // an organization" for an own one (`MoveToOrg`: which organization, what changes, then the move) and "Move back to me"
 // for one of an organization the user moved there (`MoveBack`). Both ask first: a move changes who manages and uses the
 // subscription. A move that ended half-way is started again with the same button, which goes on with it.
+// A login of the second program that could not be compared with some of the organization's records names them after the
+// move (`NotComparedNote`), until the user closes that.
 import { type ReactNode, useCallback, useState } from 'react';
 import type { Program } from '../../core/credentials/subscriptions';
+import type { NotCompared } from '../../core/subscriptions/orgmanage';
 import { moveBack, moveToOrg } from '../../core/subscriptions/transfer';
 import { useI18n } from '../i18n';
 import { BUTTON, PRIMARY } from '../settings/sections/credentials/DevicePicker';
 import { useAppEnv } from '../shell/context';
 import { useAdminOrgs } from './orgNames';
+import { NotComparedNote } from './NotComparedNote';
 import { OrgPicker } from './OrgPicker';
 import { failureCode, useRefusal } from './refusal';
 import '../../core/i18n/lazy/subscription-login';
@@ -26,7 +30,8 @@ function MoveForm({
   readonly text: string;
   readonly label: string;
   readonly ready: boolean;
-  readonly work: () => Promise<void>;
+  /** Moves it; the organization's records it could not be compared with. */
+  readonly work: () => Promise<readonly NotCompared[]>;
   readonly onMoved: () => void;
   readonly onClose: () => void;
   readonly children?: ReactNode;
@@ -35,18 +40,35 @@ function MoveForm({
   const refusal = useRefusal();
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  const [skipped, setSkipped] = useState<readonly NotCompared[]>([]);
   const move = async () => {
     setBusy(true);
     setFailure(null);
+    let notCompared;
     try {
-      await work();
+      notCompared = await work();
     } catch (error) {
       setFailure(failureCode(error));
       setBusy(false);
       return;
     }
-    onMoved();
+    if (notCompared.length > 0) setSkipped(notCompared);
+    else onMoved();
   };
+  // moved: the caller reads its list again once the user closed what could not be compared
+  if (skipped.length > 0)
+    return (
+      <div className="flex flex-col gap-2" role="group" aria-label={label} data-testid="submove">
+        <NotComparedNote
+          text={t('subscription-login.org.not-compared.move')}
+          items={skipped}
+          testId="submove.not-compared"
+        />
+        <button type="button" className={BUTTON} onClick={onMoved} data-testid="submove.close">
+          {t('subscription-login.close')}
+        </button>
+      </div>
+    );
   return (
     <div className="flex flex-col gap-2" role="group" aria-label={label} data-testid="submove">
       {children}
@@ -135,7 +157,8 @@ export function MoveBack({
       text={t('subscription-login.move.back.confirm')}
       label={t('subscription-login.move.back')}
       ready
-      work={() => moveBack(app.tasks, org, program, id)}
+      // a person holds one login of the second program, so there is nothing to compare
+      work={() => moveBack(app.tasks, org, program, id).then(() => [])}
       onMoved={onMoved}
       onClose={onClose}
     />

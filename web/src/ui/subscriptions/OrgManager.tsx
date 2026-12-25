@@ -1,13 +1,16 @@
 // The subscriptions of an organization of both agent programs on "Manage subscriptions" (ADR-1892, ADR-1882 as amended
 // on 2026-12-25; the twin of `agent-platform subscriptions org` with `add`, `login`, `rename`, `note`, `logout`,
-// `remove` and `transfer`): one list of the first ten that need attention, the primary one of the second program
-// among them, each the same row and actions as an own subscription (`SubscriptionCard`), "Add a subscription" for either
-// program and "Show all {n}" to the full list. Shown only to an active admin of an organization while the hub has
-// `org_subscriptions` on (`useAdminOrgs`); with several organizations one is chosen first, and only that one is read.
+// `remove` and `transfer`): one list of the first ones that need attention - as many as the own list leaves room for
+// (`rows`), so the page stays a calm one -, the primary one of the second program among them, each the same row and
+// actions as an own subscription (`SubscriptionCard`), "Add a subscription" for either program and "Show all {n}" to
+// the full list. Shown only to an active admin of an organization while the hub has `org_subscriptions` on
+// (`useAdminOrgs`); with several organizations one is chosen first, in a line that opens on request, and only that one
+// is read.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { loadOrgManaged, type OrgManaged } from '../../core/subscriptions/orgmanage';
 import { attention } from '../../core/subscriptions/manage-view';
 import { CopyButton } from '../calm/CopyButton';
+import { Disclosure } from '../calm/Disclosure';
 import { COPIED_MS } from '../calm/NameWithId';
 import { Overview, OverviewList } from '../calm/Overview';
 import { useI18n } from '../i18n';
@@ -68,11 +71,13 @@ function RotationDue({ org }: { readonly org: string }) {
 function OrgList({
   org,
   allTo,
+  limit,
   round,
   onMoved,
 }: {
   readonly org: string;
   readonly allTo: string;
+  readonly limit: number;
   readonly round: number;
   readonly onMoved: () => void;
 }) {
@@ -112,15 +117,18 @@ function OrgList({
       <LoadState state={state} reload={reload} testId="orgmanage" />
       {found !== null && rows.length === 0 && <p data-testid="orgmanage.empty">{t('subscription-login.org.empty')}</p>}
       {rows.length > 0 && (
-        <Overview total={rows.length} allTo={allTo} testId="orgmanage.overview">
-          <OverviewList
-            items={rows}
-            getKey={managedKey}
-            Row={ManagedRow}
-            label={t('subscription-login.org.list')}
-            rowAttributes={compactRow}
-            testId="orgmanage.list"
-          />
+        <Overview total={rows.length} limit={limit} allTo={allTo} testId="orgmanage.overview">
+          {limit > 0 && (
+            <OverviewList
+              items={rows}
+              limit={limit}
+              getKey={managedKey}
+              Row={ManagedRow}
+              label={t('subscription-login.org.list')}
+              rowAttributes={compactRow}
+              testId="orgmanage.list"
+            />
+          )}
         </Overview>
       )}
     </div>
@@ -129,11 +137,14 @@ function OrgList({
 
 export function OrgManager({
   allTo,
+  rows,
   round,
   onMoved,
 }: {
   /** The address of the full list of an organization. */
   readonly allTo: (org: string) => string;
+  /** The most rows the list shows here: none leaves "Add a subscription" and the way to the full list. */
+  readonly rows: number;
   /** Raised after a move of an own subscription: the list is read again. */
   readonly round: number;
   readonly onMoved: () => void;
@@ -147,26 +158,31 @@ export function OrgManager({
   const org = only ?? (chosen !== null && orgs.includes(chosen) ? chosen : null);
   return (
     <section className="flex min-w-0 flex-col gap-4 border-t border-gray-200 pt-4" data-testid="orgmanage">
-      <h3 className="font-semibold">
-        {t('subscription-login.org.manage')}
-        {only !== null && (
-          <>
-            {' – '}
-            <OrgName org={only} />
-          </>
+      <div className="flex min-w-0 flex-wrap items-center gap-x-4">
+        <h3 className="font-semibold">
+          {t('subscription-login.org.manage')}
+          {org !== null && (
+            <>
+              {' – '}
+              <OrgName org={org} />
+            </>
+          )}
+        </h3>
+        {/* one line however many there are; it stays open after a choice, so the arrow keys go on */}
+        {only === null && (
+          <Disclosure summary={t('subscription-login.org.choose')} inline testId="orgmanage.choose">
+            <OrgPicker
+              orgs={orgs}
+              value={org}
+              onChange={choose}
+              legend={t('subscription-login.org.pick')}
+              testId="orgmanage.pick"
+            />
+          </Disclosure>
         )}
-      </h3>
-      {only === null && (
-        <OrgPicker
-          orgs={orgs}
-          value={org}
-          onChange={choose}
-          legend={t('subscription-login.org.pick')}
-          testId="orgmanage.pick"
-        />
-      )}
+      </div>
       {/* another organization is another list: nothing of the one shown before stays */}
-      {org !== null && <OrgList key={org} org={org} allTo={allTo(org)} round={round} onMoved={onMoved} />}
+      {org !== null && <OrgList key={org} org={org} allTo={allTo(org)} limit={rows} round={round} onMoved={onMoved} />}
     </section>
   );
 }

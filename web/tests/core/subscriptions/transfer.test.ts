@@ -26,7 +26,7 @@ describe('a move to an organization', () => {
   it('moves a further subscription of the first program with everything its record holds', async () => {
     const w = await filled();
     const before = await w.opened(SEAT);
-    await moveToOrg(w.t.context, w.t.org, { program: 'claude', id: SEAT });
+    expect(await moveToOrg(w.t.context, w.t.org, { program: 'claude', id: SEAT })).toEqual([]);
     expect(w.owner(SEAT)).toBe('org');
     expect(await w.opened(SEAT)).toEqual(before);
     const { header } = w.hub.rows.get(SEAT)!.record as Sealed;
@@ -40,9 +40,9 @@ describe('a move to an organization', () => {
     const w = await filled();
     const content = programBody({ email: 'mine@example.com', expires_at: w.at(RENEW_BEFORE_MS + MOVE_MARGIN_MS + 1) });
     await w.put(MINE, content, { program: true, own: true, primary: true });
-    // one of the organization's records does not open here: it is compared with none
+    // one of the organization's records does not open here: it was not compared, and the answer names it
     await w.put(P3, programBody(), { program: true, key: w.t.credKey });
-    await moveToOrg(w.t.context, w.t.org, PROGRAM);
+    expect(await moveToOrg(w.t.context, w.t.org, PROGRAM)).toEqual([{ id: P3, code: 'decrypt_failed' }]);
     expect([w.owner(MINE), w.hub.rows.get(MINE)!.primary]).toEqual(['org', false]);
     expect(await w.opened(MINE)).toEqual(content);
     expect(starts(w)[0]!.body).toMatchObject({ filter: 'program=openai_subscription', subscriptions: [MINE] });
@@ -51,7 +51,7 @@ describe('a move to an organization', () => {
   it('moves one that names no address, and to an organization without one of the program', async () => {
     const w = await manageWorld();
     await w.put(MINE, programBody(), { program: true, own: true, primary: true });
-    await moveToOrg(w.t.context, w.t.org, PROGRAM);
+    expect(await moveToOrg(w.t.context, w.t.org, PROGRAM)).toEqual([]);
     expect(w.hub.rows.get(MINE)!.primary).toBe(true);
     // without an address there is nothing to compare: the organization's list is not read
     expect(w.t.client.of(`GET /v1/orgs/${w.t.org}/subscriptions`)).toEqual([]);

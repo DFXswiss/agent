@@ -9,11 +9,12 @@
 //   while a log it needs is missing. No token leaves this module.
 // - Two logins of the second program with one account share one quota, which the hub cannot see (`sameAccount`): the
 //   later row names the earlier one (`owned.sameAs`). A login learns its account only at the provider, so once it ended
-//   `refuseSameAccount` compares it and takes a second login of one account back (ADR-1882, "One account, one record").
+//   `refuseSameAccount` compares it and takes a second login of one account back (ADR-1882, "One account, one record");
+//   the records that do not open here were not compared, and it names them (`NotCompared`).
 // - A change of the sealed body: for the first program `changeSubscription` of `credentials/subscriptions.ts`, for the
 //   second one `changeProgram`, the same steps without a use (its primary record included, which is managed by its ID
-//   like a further one), one retry after a concurrent write. `renameManaged`, `noteManaged` and `logoutManaged` build on
-//   it for an own subscription and an organization's of either program alike.
+//   like a further one), one retry after a concurrent write. `renameManaged`, `noteManaged` and `logoutManaged` build
+//   on it for an own subscription and an organization's of either program alike.
 import { newHeader, sealCredential } from '../crypto/credential';
 import { bodyJson } from '../encoding/json';
 import { formatTime } from '../encoding/time';
@@ -111,6 +112,9 @@ function listed(body: Record<string, unknown>): Row[] {
   });
   return [...second, ...first];
 }
+
+/** The organization's subscriptions of the second program in an answer's `program_records`. */
+export const programRows = (records: unknown): Row[] => listed({ program_records: records });
 
 const textOr = (value: unknown): string | null => (typeof value === 'string' ? value : null);
 
@@ -264,33 +268,58 @@ const refusedLogin: Edit = (body) => {
   body.relogin = 'logged_out';
 };
 
+/** A subscription of the organization whose account is unknown here, since its record does not open, and why: it may be
+ *  of the compared account. */
+export interface NotCompared {
+  readonly id: string;
+  readonly code: string;
+}
+
+/** What the check after a login found: the title of the record this login was taken back for (null: the login stays),
+ *  and the records it was not compared with. */
+export interface AccountCheck {
+  readonly refused: string | null;
+  readonly notCompared: readonly NotCompared[];
+}
+
 /** The check after a login of the organization's subscription `id` of the second program ended (null: its primary one;
- *  the twin of `refuse_same_account` of the agent tool): when another logged-in one is of the same account and is the
- *  older one (the time its writer signed), this login is taken back - the record it created is removed, one that existed
- *  keeps its name and note and is logged out - and the title of the older one is returned; null when the login stays. */
+ *  the twin of `refuse_same_account` of the agent tool): when another logged-in one is of the same account and was
+ *  written before this one (the time in its header), this login is taken back - the record it created is removed, one
+ *  that existed keeps its name and note and is logged out. A renewal or a new name signs that time again: when the
+ *  other one was written since, both stay and the list marks them. A login whose own record does not open is compared
+ *  with none, so the check fails with its code. */
 export async function refuseSameAccount(
   context: RequestsContext,
   org: string,
   id: string | null,
-): Promise<string | null> {
+): Promise<AccountCheck> {
   const body = await context.client.request('GET', `/v1/orgs/${encodeURIComponent(org)}/subscriptions`);
   if (!isRecord(body) || !Array.isArray(body.program_records)) throw new HubError('unavailable', 200);
-  const rows = listed({ program_records: body.program_records });
+  const rows = programRows(body.program_records);
+  const own = rows.find((row) => (id === null ? row.primary : row.id === id));
   const keys = await orgKeys(context, org);
   const logins = [];
+  const notCompared: NotCompared[] = [];
   for (const row of rows) {
-    const opened = await openProgramRecord(context, org, row.record, keys).catch(() => null);
-    // one that does not open, or holds no login, is compared with none
-    if (opened === null || opened.body.token === undefined) continue;
+    let opened;
+    try {
+      opened = await openProgramRecord(context, org, row.record, keys);
+    } catch (error) {
+      if (row === own) throw error;
+      notCompared.push({ id: row.id, code: requestErrorCode(error) });
+      continue;
+    }
+    // one that holds no login has no account to compare
+    if (opened.body.token === undefined) continue;
     const account = accountOf(opened.body);
     const { version, ts } = opened.header as { version: number; ts: string };
     logins.push({ row, version, ts, account, title: opened.body.name ?? account.email });
   }
-  const mine = logins.find(({ row }) => (id === null ? row.primary : row.id === id));
-  if (mine === undefined) return null;
+  const mine = logins.find(({ row }) => row === own);
+  if (mine === undefined) return { refused: null, notCompared: [] };
   const other = logins.find((item) => item.ts < mine.ts && sameAccount(mine.account, item.account));
-  if (other === undefined) return null;
+  if (other === undefined) return { refused: null, notCompared };
   if (mine.version === 1) await removeSubscription(context, mine.row.id);
   else await changeProgram(context, org, mine.row.id, refusedLogin);
-  return other.title;
+  return { refused: other.title, notCompared };
 }

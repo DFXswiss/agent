@@ -8,7 +8,8 @@
 // list is the one of `loadSubscriptions`, read again after every change; the rows stay while it is read, so an open
 // dialog and its outcome stay visible. ADR-1882 as amended on 2026-12-25: an active admin of an organization manages its
 // subscriptions of both agent programs below the own ones (`OrgManager`), with the same rows; their full list is the
-// same sub-page with the organization in its address (`?org=`).
+// same sub-page with the organization in its address (`?org=`). The page keeps the height of a calm page with both
+// lists: beside that section they show at most `ROWS_TOGETHER` rows together, the own ones first.
 import { useCallback, useMemo, useState } from 'react';
 import { loadSubscriptions, PROGRAMS, type Subscription } from '../../core/credentials/subscriptions';
 import { formatNumber } from '../../core/i18n';
@@ -16,7 +17,7 @@ import { attention, MANAGE_STATUSES, manageCounts, USE_KINDS, kindOfUse } from '
 import { providerName } from '../../core/subscriptions/subscriptions';
 import type { FilterDef } from '../calm/FilterBar';
 import { FullListPage, type SortDef } from '../calm/FullListPage';
-import { type Figure, Overview, OverviewList } from '../calm/Overview';
+import { type Figure, Overview, OVERVIEW_LIMIT, OverviewList } from '../calm/Overview';
 import { useQueryParam } from '../calm/useQuery';
 import { useI18n } from '../i18n';
 import { BUTTON, PRIMARY } from '../settings/sections/credentials/DevicePicker';
@@ -52,6 +53,10 @@ function useManaged(): { readonly state: Loaded<readonly Subscription[]>; readon
 /** The full list of an organization's subscriptions: the page of the own ones with the organization in its address. */
 const allOfOrg = (org: string): string => `/subscriptions/manage/all?org=${org}`;
 
+/** The most rows the own list and an organization's show together: with the section of the organization below the own
+ *  list, more would take the page beyond the height of a calm page (ADR-796 C2). */
+const ROWS_TOGETHER = 7;
+
 export function SubscriptionManager() {
   const { t, locale } = useI18n();
   const { state, reload } = useManaged();
@@ -73,6 +78,9 @@ export function SubscriptionManager() {
     () => [...(items ?? [])].sort(attention).map((item): Managed => ({ item, onChanged: reload, onMoved: moved })),
     [items, reload, moved],
   );
+  const limit = useAdminOrgs().length > 0 ? ROWS_TOGETHER : OVERVIEW_LIMIT;
+  // what the own list leaves; none while it is not known yet, so no row goes away again
+  const left = state.kind === 'loading' && items === null ? 0 : Math.max(0, limit - rows.length);
   const counts = manageCounts(items ?? []);
   const count = (value: number) => formatNumber(value, locale);
   const figures: Figure[] = [
@@ -112,9 +120,16 @@ export function SubscriptionManager() {
         <p data-testid="submanage.empty">{t('subscription-login.empty')}</p>
       )}
       {rows.length > 0 && (
-        <Overview figures={figures} total={rows.length} allTo="/subscriptions/manage/all" testId="submanage.overview">
+        <Overview
+          figures={figures}
+          total={rows.length}
+          limit={limit}
+          allTo="/subscriptions/manage/all"
+          testId="submanage.overview"
+        >
           <OverviewList
             items={rows}
+            limit={limit}
             getKey={managedKey}
             Row={ManagedRow}
             label={t('subscription-login.list')}
@@ -123,7 +138,7 @@ export function SubscriptionManager() {
           />
         </Overview>
       )}
-      <OrgManager allTo={allOfOrg} round={round} onMoved={moved} />
+      <OrgManager allTo={allOfOrg} rows={left} round={round} onMoved={moved} />
     </section>
   );
 }
@@ -218,7 +233,7 @@ function OrgAll({ org }: { readonly org: string }) {
     <FullListPage<Managed>
       title={t('subscription-login.org.all.title')}
       back={{ to: '/subscriptions/manage', label: t('shell.page.manage') }}
-      listId="subscriptions.manage"
+      listId="subscriptions.manage.org"
       items={[]}
       getKey={managedKey}
       Row={ManagedRow}
@@ -268,7 +283,7 @@ function OrgAllList({ org }: { readonly org: string }) {
     <FullListPage<Managed>
       title={t('subscription-login.org.all.title')}
       back={{ to: '/subscriptions/manage', label: t('shell.page.manage') }}
-      listId="subscriptions.manage"
+      listId="subscriptions.manage.org"
       items={rows}
       getKey={managedKey}
       Row={ManagedRow}

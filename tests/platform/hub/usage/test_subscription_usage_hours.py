@@ -148,6 +148,27 @@ def test_the_answer_is_the_same_before_during_and_after_the_back_fill(meter: Met
     assert used.equal(end)
 
 
+def test_the_back_fill_sums_the_first_programs_subscriptions_alone(
+    meter: Meter, used: Used, migrated_db: HubDatabase
+) -> None:
+    """The one writer of the five-minute rows (`subscriptions.outbox`) stores them for `claude_subscription` alone, so
+    the back-fill looks up no other kind; every record of that kind is summed, also one nobody shares."""
+    used.history()
+    alone, other = _record(meter, used.writer, primary=False), _record(meter, used.writer, primary=False)
+    for record, tokens in ((alone, 21), (other, 22)):
+        values = (record, used.writer.id, used.writer.id, *used.values(used.writer, 3, tokens)[3:])
+        meter.execute(WRITE, *values)
+    meter.execute("DELETE FROM hub.subscription_usage_hour")
+    # a row of another kind, which no hub writes: the superuser makes one
+    with migrated_db.admin() as connection:
+        connection.execute(
+            "UPDATE hub.credential SET kind = 'openai_subscription', is_primary = true WHERE id = %s", (other,)
+        )
+    assert jobs.fill_usage_hours(_context(meter)) == 8 * 24
+    summed = {row[0]: row[6] for row in meter.rows(HOURS, EVER)}
+    assert (set(summed), summed[alone]) == ({used.record, alone}, 21)
+
+
 def test_an_hour_a_writer_holds_is_left_for_the_next_pass(meter: Meter, used: Used) -> None:
     """The back-fill waits for nobody: it ends its pass at the held hour, whose requests read the five-minute rows, and
     counts the held row once when it goes on."""
@@ -188,12 +209,57 @@ def test_a_restore_fills_the_hours_without_their_locks(meter: Meter, used: Used)
 def test_a_withdrawn_registration_leaves_no_hour(meter: Meter, used: Used) -> None:
     """`USER_ROWS`: the hours of the use of the person's records go with the five-minute rows they sum."""
     used.write(used.writer, 2, 5)
-    statements = [found for found in USER_ROWS if "subscription_usage" in found]
-    assert len(statements) == 2
-    for statement in statements:
-        with transaction(meter.hub.pool) as connection:
-            connection.execute(statement, {"user": UUID(used.reader.id)})
+    _withdraw(meter, used)
     assert meter.rows(HOURS, EVER) == meter.rows(RAW, EVER) == []
+
+
+@pytest.mark.parametrize("own_minutes", [(0, 5), (50, 55)])
+def test_a_withdrawn_registration_keeps_the_use_of_another_owner(
+    meter: Meter, used: Used, own_minutes: tuple[int, int]
+) -> None:
+    """A subscription that moved to an organization within an hour has five-minute rows of both owners in it: only the
+    person's go, the hour keeps the sum and the newest slot of the organization's, whichever came first."""
+    hour = usagehours.hour_of(meter.hub.clock()) - timedelta(hours=3)
+    values = used.values(used.writer, 3, 0)
+    for owner, minutes, tokens in (
+        (used.reader.id, own_minutes, 100),
+        (meter.desk.org, (20, 25), 7),
+    ):
+        for minute in minutes:
+            slot = hour + timedelta(minutes=minute)
+            meter.execute(WRITE, values[0], owner, *values[2:5], slot, tokens)
+    [before] = meter.rows(HOURS, EVER)
+    assert (before[5], before[6]) == (4, 214)
+    _withdraw(meter, used)
+    assert used.equal(EVER)
+    [after] = meter.rows(HOURS, EVER)
+    assert (after[4], after[5], after[6]) == (hour + timedelta(minutes=25), 2, 14)
+
+
+def test_a_withdrawn_registration_takes_no_more_than_an_unsummed_hour_holds(meter: Meter, used: Used) -> None:
+    """An hour the back-fill has not reached holds its late rows alone, less than the person's rows sum: it goes and
+    nothing is refused; the back-fill sums what stays."""
+    hour = usagehours.hour_of(meter.hub.clock()) - timedelta(hours=3)
+    values = used.values(used.writer, 3, 0)
+    for _ in range(2):
+        meter.execute(WRITE, *values[:5], hour, 100)
+    meter.execute("DELETE FROM hub.subscription_usage_hour")
+    meter.execute(WRITE, values[0], meter.desk.org, *values[2:5], hour + timedelta(minutes=30), 7)
+    assert [row[5:7] for row in meter.rows(HOURS, EVER)] == [(1, 7)]
+    _withdraw(meter, used)
+    assert meter.rows(HOURS, EVER) == []
+    assert jobs.fill_usage_hours(_context(meter)) == 8 * 24
+    assert [row[6] for row in meter.rows(HOURS, EVER)] == [7]
+    assert used.equal(EVER)
+
+
+def _withdraw(meter: Meter, used: Used) -> None:
+    """The statements of `USER_ROWS` about the use, for the owner of the subscription, in one transaction as there."""
+    statements = [found for found in USER_ROWS if "subscription_usage" in found]
+    assert len(statements) == 4
+    with transaction(meter.hub.pool) as connection:
+        for statement in statements:
+            connection.execute(statement, {"user": UUID(used.reader.id)})
 
 
 def test_the_back_fill_runs_before_the_hub_serves_a_request() -> None:

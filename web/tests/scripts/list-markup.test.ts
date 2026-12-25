@@ -817,6 +817,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'the organisations the user is an admin of (a handful) and, on the landing page, the first ten waiting ' +
       'subscriptions of one (OVERVIEW_LIMIT); the full list of all of them is a WindowedList (ADR-1892)',
   },
+  'src/ui/subscriptions/NotComparedNote.tsx': {
+    count: 1,
+    reason:
+      'the subscriptions of one organization and of the second program that do not open in this browser (at most 200, ' +
+      'as a rule none), named one by one in the note after a login or a move until it is closed (ADR-1882)',
+  },
   'src/ui/subscriptions/AddressOutcomes.tsx': {
     count: 1,
     reason:

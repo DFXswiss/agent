@@ -668,8 +668,13 @@ Build it complete in one go: add, move, move back, list, delete for both program
    The account ID alone decides nothing, because the members of a team share it, each with a quota of their own; a login without an address is compared with none.
    A move of such a login is refused before any job (`same_account`).
    A login learns its account only at the provider, and the device stores the record itself, so the client that started the login compares it once it is stored.
-   When an older record of the organization is a login of the same account, the client takes the new login back and says so with that record and the place to end the login at the provider (`same_account_login`): a record this login made is removed, and one that existed is logged out and keeps its name and note.
+   When another record of the organization, written before this one, is a login of the same account, the client takes the new login back and says so with that record and the place to end the login at the provider (`same_account_login`): a record this login made is removed, and one that existed is logged out and keeps its name and note.
+   "Written before" is the time in the signed headers, which every renewal and every change of a name signs again.
+   Right after a login that is the new login; when the other record was written since, both stay and are marked in the lists, and a check repeated after a later write of its own record can take the earlier login back instead.
    When the comparison itself fails, the command names the call that repeats it and the web offers to check again; neither says the login is fine.
+   A record of the organization that does not open at the client is not compared, and the client says so, for a move and for a login: the command names each with its reason (`not_compared`), and the web names them before it closes the form.
+   The move and the login stay, since the account of such a record is unknown and not known to be the same.
+   When the login's own record does not open, it was compared with none: the web says that the check failed, and the command names that record too.
    A client that is closed before the login ends compares nothing, and a hub that names no `subscription_id` in the answered request gives it nothing to compare; such a record stays marked in the lists of the agent tool and the web.
 3. **The commands.**
    `subscriptions add --for-org <org>` adds a subscription the organization owns, with `--program` one of the second program.
