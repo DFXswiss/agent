@@ -35,20 +35,20 @@ hub/capacity: work start,2026-12-24T13:50:16Z,744.555,4,fail
 hub/central,2026-12-24T14:01:39Z,379.939,4,fail
 hub/ci start,2026-12-24T15:21:19Z,144.407,4,fail
 hub/community and invites,2026-12-24T13:40:12Z,202.853,4,fail
-hub/contexts,2026-12-24T13:41:48Z,167.938,4,fail
+hub/contexts,2026-12-25T00:43:14Z,51.952,4,pass
 hub/contexts: core reads and reviews,2026-12-24T13:40:10Z,240.972,4,fail
 hub/contexts: device records and occupancy,2026-12-24T13:34:13Z,343.407,4,fail
 hub/contexts: hub bookings and outcomes,2026-12-24T15:22:22Z,111.695,4,fail
 hub/contexts: merge obligations,0,0,,
-hub/contexts: pull request links and people,2026-12-24T13:41:48Z,393.597,4,fail
-hub/contexts: pull request watch,2026-12-24T13:40:12Z,291.630,4,fail
+hub/contexts: pull request links and people,2026-12-25T00:43:55Z,342.494,4,pass
+hub/contexts: pull request watch,2026-12-25T00:37:49Z,342.275,4,pass
 hub/coordinator,2026-12-24T18:06:18Z,317.697,4,pass
 hub/core,2026-12-24T22:04:06Z,221.139,2,pass
 hub/credentials,2026-12-24T14:21:46Z,182.981,4,fail
 hub/credentials: device login occupancy,2026-12-24T20:47:36Z,180.399,4,pass
 hub/credentials: own login occupancy,2026-12-24T20:52:10Z,181.125,4,pass
 hub/credentials: program login,2026-12-24T14:22:44Z,231.924,4,fail
-hub/crypto and db,2026-12-24T22:27:33Z,98.356,4,pass
+hub/crypto and db,2026-12-25T00:48:25Z,110.848,4,pass
 hub/dates and events,2026-12-24T13:40:10Z,398.285,4,fail
 hub/deploy and release,2026-12-24T22:01:54Z,396.739,4,pass
 hub/devices,2026-12-24T13:34:30Z,338.427,4,fail
