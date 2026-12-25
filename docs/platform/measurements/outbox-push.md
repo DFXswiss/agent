@@ -90,26 +90,41 @@ What this shows:
   Six statements before the first write take 62.7 of its 91.1 ms, though PostgreSQL needs at most 2.3 ms for them.
   In that time the copy arrives and is checked in the same process, the test client works there too, and the collector pauses for 9.8 ms; the shares are not separated.
 
-## Proposed repair
+## The repair
 
-Not built.
-The savings are the measured times of what each step removes in the two slowest pushes; that they are really saved is assumed, because a later statement can meet the wait instead.
+Built in four steps, each a commit of its own; not measured yet.
+The savings are the measured times of what each step removes in the two slowest pushes of run 2; that they are really saved is assumed, because a later statement can meet the wait instead.
 
-| Step | 8 items, busy | 24 items, busy |
+| Step as built | 8 items, busy | 24 items, busy |
 |---|---|---|
-| 1. The six statements of the `session` frame, which run after the commit, leave the request | up to 29.7 | up to 40.9 |
-| 2. The 17 statements whose answers nobody uses (8 savepoint commands, 9 writes) go through a pipeline and are not waited for one by one | up to 45.3 | up to 46.0 |
-| 3. The lock of the stream position and the three reads after it are sent together and waited for once | up to 9.3 | up to 45.2 |
-| 4. The sign-in's read needs no `COMMIT` of its own | up to 10.2 | up to 0.1 |
-| All four | up to 94.5 | up to 132.2 |
-| What the push would then take, at least | 92.0 | 82.0 |
+| 1. The six statements of the `session` frame leave the request: the notification worker runs them after the answer | up to 29.7 | up to 40.9 |
+| 2. Seven writes of the end of a push (receipts, counters, hours, days, tokens) go out in one pipeline and are waited for once | up to 34.0 | up to 10.1 |
+| 3. The lock of the stream position and the three reads after it go out in one pipeline and are waited for once | up to 9.3 | up to 45.2 |
+| 4. The sign-in's read has no `COMMIT` of its own | up to 10.2 | up to 0.1 |
+| All four | up to 83.2 | up to 96.3 |
+| What these two pushes would then take, at least | 103.3 | 117.9 |
 
+- **By this estimate the four steps are not enough beside the busy thread.**
+  About 30 of the 46 waits stay (counted in the code; the next run counts them), and each can cost a turn of that thread.
 - Items, receipts and stream position stay in one transaction, committed before the push is answered.
-- Step 4 touches the sign-in of every device route, not only this one.
-- Steps 1 and 2 alone are not enough: 111.5 and 127.3 ms would be left at best.
-- After all four a push still waits 19 times in place of 46.
-  One wait beside the busy thread often took about 9 ms and up to 27.8 ms, so 100 ms for every push is likely closer, but not shown.
-- If the next measurement still shows a push over 100 ms, the reads of the event phase are the next to be sent together.
+- The stream row stays the first lock of a push, and the reads behind it take none.
+- A value the database refuses still rejects its item alone: the push is rolled back and runs once more, item by item.
+- Step 4 changes the sign-in of every device route.
+  The nonce does not rest on that `COMMIT`: it is recorded after the signature check in a transaction of its own.
+
+### What is left
+
+- **The cause itself.**
+  Fewer round trips mean fewer waits; what one wait costs beside a busy thread stays the same.
+  Which thread is busy in production is not known.
+  A shorter switch interval of the hub's interpreter (5 ms today, 0.2 ms in the guest and the runner, ADR-414) is the subject of #2708.
+- **Eight savepoint commands**, 1.5 ms in the slowest push of 8 items and 34.8 ms in that of 24.
+  psycopg's own savepoint waits at its begin and at its end also inside a pipeline, so a pipeline around it saves nothing.
+- **Two writes of a `metrics` item**: the answer of the first decides which work VMs count, and a later item of the same push reads the rows of the second.
+- **The reads of each `usage` item**, about two per item; they could be read once per push.
+- **The scope head.**
+  Its row stays locked until the commit, so that `scope_seq` has no gap and the key epoch is checked under the lock.
+  Two pushes into one scope therefore wait for each other; only a shorter time from that statement to the commit shortens the wait, and step 2 does that by six waits at most.
 
 ## Method
 
@@ -122,6 +137,9 @@ The savings are the measured times of what each step removes in the two slowest 
   A statement that is slow in the hub and fast in PostgreSQL waited in the hub's process, for its transport or for PostgreSQL to begin, not for the work of the database.
 - The served hub's pools (`open_served_pool`, 10 warmed connections for device calls) and its executor (`TimedExecutor`).
 - The test client runs in the hub's process and shares its interpreter, as in `scripts/measure_response_time.py`.
+- Since the repair the rounds run with the hub's real notification worker, so the frames a push leaves behind are built beside the next pushes, as in production.
+  Their statements belong to the worker, not to a push.
+- A statement sent in a pipeline shows only the time of its sending; the wait for all of them stands in its own line, `PIPELINE WAIT`.
 - Every push is reported, slowest first.
 
 ## Cases
