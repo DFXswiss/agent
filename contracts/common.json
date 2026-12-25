@@ -1834,6 +1834,8 @@
                 "no_orchestrator",
                 "no_grant",
                 "not_open",
+                "not_the_head",
+                "review1_missing",
                 "base_mismatch",
                 "stale_head",
                 "frozen",
