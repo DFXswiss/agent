@@ -523,9 +523,9 @@ GET /v1/device/sessions/{session}/orchestrator,5.0,2026-12-24T20:17:28.092Z
 
 GET /v1/device/state,486.5,2026-12-24T08:58:09.087Z
 
-GET /v1/device/subscriptions,3.0,2026-12-24T20:17:41.967Z
+GET /v1/device/subscriptions,3.4,2026-12-24T20:31:30.995Z
 
-GET /v1/device/subscriptions/{id},2.0,2026-12-24T20:19:12.994Z
+GET /v1/device/subscriptions/{id},2.8,2026-12-24T20:31:46.883Z
 
 PUT /v1/device/subscriptions/{id},14.3,2026-12-24T22:32:50.320Z
 
