@@ -387,7 +387,7 @@ tool/devices,2026-12-24T14:26:23Z,362.215,4,pass
 
 tool/github,2026-12-24T23:40:28Z,147.066,4,pass
 
-tool/identity and keys,2026-12-25T00:51:51Z,104.758,2,pass
+tool/identity and keys,2026-12-25T04:11:45Z,114.347,2,pass
 
 tool/pull requests,2026-12-24T14:04:18Z,378.028,4,pass
 
@@ -395,7 +395,7 @@ tool/sessions,2026-12-24T13:45:57Z,292.298,4,fail
 
 tool/setup,2026-12-24T13:40:12Z,337.397,4,fail
 
-tool/subscriptions,2026-12-25T02:14:05Z,361.106,1,pass
+tool/subscriptions,2026-12-25T04:08:37Z,344.692,2,pass
 
 tool/tasks,2026-12-24T13:50:17Z,337.920,4,fail
 
@@ -413,7 +413,7 @@ web core/basics,2026-12-24T15:57:08Z,7.447,4,fail
 
 web core/costs and subscriptions,2026-12-25T03:57:15Z,5.285,2,pass
 
-web core/crypto and log,0,0,,
+web core/crypto and log,2026-12-25T04:12:58Z,17.498,2,pass
 
 web core/monitoring and release,2026-12-25T03:58:06Z,1.211,2,pass
 
