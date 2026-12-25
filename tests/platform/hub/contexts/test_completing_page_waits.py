@@ -40,9 +40,9 @@ from tests.platform.hub.tasks.support import audit_rows
 TARGET = "/v1/device/pr-outcomes"
 MERGED_AT = "2026-11-30T09:15:00.000Z"
 WAITS = 16
-"""The waits of a completing page (two items per task): 28 before #1633, 21 after it, 22 since a task closes only without
-an open to-do (#2291), and 16 since #2764 sends together what the page reads of its obligations, core pull requests,
-main sessions and core repositories (`obligations.page_sent`), what its last item leaves to settle
+"""The waits of a completing page (two items per task): 28 before #1633, 21 after it, 22 since a task closes only
+without an open to-do (#2291), and 16 since #2764 sends together what the page reads of its obligations, core pull
+requests, main sessions and core repositories (`obligations.page_sent`), what its last item leaves to settle
 (`obligations.settle_page_sent`), the attention's lock with its inputs, and the open to-dos with the other reads before
 the closes (`completion._before_close`). The global audit lock before the task rows adds none: it goes out with
 the lock of the tasks and the reads under it (`taskstate.lock_tasks_sent`), and the reads that decide which tasks a

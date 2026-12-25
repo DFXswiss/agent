@@ -491,7 +491,7 @@ POST /v1/device/pr-links,243.9,2026-12-24T08:52:20.837Z
 
 GET /v1/device/pr-links/{wg}/{epoch}/{tag},299.5,2026-12-24T08:55:31.953Z
 
-POST /v1/device/pr-outcomes,888.8,2026-12-24T08:56:53.299Z
+POST /v1/device/pr-outcomes,5.4,2026-12-25T15:31:16.322Z
 
 GET /v1/device/pr-watch,4.8,2026-12-25T01:24:54.475Z
 

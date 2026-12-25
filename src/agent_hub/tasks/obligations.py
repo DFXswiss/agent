@@ -445,6 +445,7 @@ def _facts(
     source: str,
     facts: Facts,
     now: datetime,
+    *,
     page: Page | None = None,
 ) -> Obligation:
     """Append the facts of a source when they differ from its newest ones (module docstring, "Opened")."""
@@ -616,10 +617,9 @@ def page_sent(
             org_id, full_name, number = named[int(row[0]) - 1]
             page.repos[(org_id, full_name)] = row[1]
             page.bases[(row[1], number)] = row[2]
-        for position, runs in ({} if runs_sent is None else runs_sent()).items():
-            pull = page.pull(wanting[position])
-            if pull is not None:
-                page.runs[pull] = runs
+        runs = {} if runs_sent is None else runs_sent()
+        pulls = [(page.pull(wanting[position]), found) for position, found in runs.items()]
+        page.runs.update({pull: found for pull, found in pulls if pull is not None})
         return Known(obligations, reviews, page=page)
 
     return read
@@ -712,7 +712,7 @@ def _observed(
             found = _open(connection, owner, key, pull, now) or find(connection, link.wg_id, *key)
         if found is None:
             return None
-    return found if facts is None else _facts(connection, found, DEVICE, facts, now, page)
+    return found if facts is None else _facts(connection, found, DEVICE, facts, now, page=page)
 
 
 def _remember(link: Link, facts: Facts, now: datetime, kept: Known) -> None:

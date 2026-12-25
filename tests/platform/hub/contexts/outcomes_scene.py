@@ -77,7 +77,7 @@ class Rows:
         self.add("core_pull_task", id=self.id(), org_id=org, repo_id=repo, number=number, task_id=task, source="title",
                  at=NOW)  # fmt: skip
 
-    def task(self, org: UUID, wg: UUID, user: UUID, number: int, state: str = "idle", todos: int = 0) -> UUID:
+    def task(self, org: UUID, wg: UUID, user: UUID, number: int, *, state: str = "idle", todos: int = 0) -> UUID:
         ident, closed = self.id(), state == "closed"
         self.add("task", id=ident, org_id=org, wg_id=wg, owner_id=user, state=state, created_at=self.time(),
                  state_at=self.time(), last_activity_at=NOW, number=number, status_at=NOW, rank=f"a{number}z",
@@ -148,7 +148,7 @@ class Scene(Rows):
         wg = pick.choice([self.wgs[0], *self.wgs])
         org = self.orgs[1] if wg == self.wgs[1] else self.orgs[0]
         state = pick.choice(["idle", "idle", "idle", "working", "closed", "failed"])
-        task = self.task(org, wg, self.user, number, state, pick.choice([0, 0, 0, 1]))
+        task = self.task(org, wg, self.user, number, state=state, todos=pick.choice([0, 0, 0, 1]))
         for seq, moved in enumerate(["working", "idle", "closed", "idle"][: pick.randint(0, 4)], 1):
             self.add("task_transition", task_id=task, seq=seq, state=moved, at=self.time())
         if pick.random() < 0.6:
@@ -176,10 +176,10 @@ class Scene(Rows):
         found: list[UUID] = []
         for index in range(pick.randint(1, 3)):
             device = pick.choice([self.own] * 5 + [self.platform] * 2 + [self.foreign])
-            plain: list[tuple[str, str | None]] = [("idle", None)] * 5 + [("stopped", None)] * 3 + [("working", None)]
-            state, why = pick.choice(
-                [*plain, ("suspended", "model_quota_exhausted"), ("suspended", "credit_exhausted")]
-            )
+            plain = ["idle"] * 5 + ["stopped"] * 3 + ["working"]
+            states: list[tuple[str, str | None]] = [(name, None) for name in plain]
+            states += [("suspended", "model_quota_exhausted"), ("suspended", "credit_exhausted")]
+            state, why = pick.choice(states)
             values: dict[str, Any] = {"state": state, "state_reason": why}
             if found and pick.random() < 0.3:
                 values.update(depth=1, parent_session_id=found[0], agent_path=str(index + 1))
