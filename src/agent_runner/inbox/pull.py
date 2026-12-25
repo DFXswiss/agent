@@ -405,28 +405,9 @@ class Inbox:
             failed: set[str] = set()  # the blocked scopes whose consumer or begin failed (module docstring)
             workgroups = [scope_id for scope_id, (_org, kind) in book.pull_scopes().items() if kind == WG]
             present = set(workgroups)
-            for scope_id in sorted(await unpulled(conn, workgroups)):
-                failing = ("begin_failed", scope_id)
-                try:
-                    taken, ended = await self._begin(run, conn, scope_id, refreshed=keys_refreshed)
-                except (_Stopped, _Held):
-                    # no cursor: the scope waits for its key or its org as in `_page` (`key_waiting` said by
-                    # `_verify`); no failure - a stored key or a reconcile run wakes it (module docstring), so a
-                    # `begin_failed` said before ends here
-                    self.repeats.end(failing, f"begin_failed_ended scope={scope_id}")
-                    blocked.add(scope_id)
-                except Exception as exc:
-                    # no cursor: the scope waits and the next pull goes on with its begin (module docstring); said once
-                    # per scope, then counted (`logrepeat`)
-                    self.repeats.say(failing, f"begin_failed scope={scope_id} error={describe(exc)}")
-                    blocked.add(scope_id)
-                    failed.add(scope_id)
-                else:
-                    self.repeats.end(failing, f"begin_failed_ended scope={scope_id}")
-                    handled += taken
-                    if not ended:  # no cursor yet, so never pulled from 0: the next pull, at once, goes on
-                        blocked.add(scope_id)
-                        self.request()
+            handled += await self._begins(
+                run, conn, workgroups, refreshed=keys_refreshed, blocked=blocked, failed=failed
+            )
             for _ in range(MAX_ROUNDS):
                 # a blocked scope (failing consumer, missing key, stopped org) is left out of the next rounds, so it
                 # never fills the pages of the other scopes; a workgroup scope the device got during this pull (a log
@@ -501,6 +482,42 @@ class Inbox:
         return advanced
 
     # --- begin at the present position, fetch what is named ----------------------------------------------------
+
+    async def _begins(
+        self,
+        run: Run,
+        conn: AsyncConnection[Any],
+        workgroups: Sequence[str],
+        *,
+        refreshed: list[bool],
+        blocked: set[str],
+        failed: set[str],
+    ) -> int:
+        """Begin each scope of `workgroups` this device never pulled, or go on with its begin (`_begin`); the number of
+        events handled. A scope whose begin did not end has no cursor and is `blocked` for the rounds of this pull, so
+        it is never pulled from 0; it is `failed` as well when the begin failed (module docstring)."""
+        handled = 0
+        for scope_id in sorted(await unpulled(conn, workgroups)):
+            failing = ("begin_failed", scope_id)
+            try:
+                taken, ended = await self._begin(run, conn, scope_id, refreshed=refreshed)
+            except (_Stopped, _Held):
+                # the scope waits for its key or its org as in `_page` (`key_waiting` said by `_verify`); no failure -
+                # a stored key or a reconcile run wakes it (module docstring), so a `begin_failed` said before ends here
+                self.repeats.end(failing, f"begin_failed_ended scope={scope_id}")
+                blocked.add(scope_id)
+            except Exception as exc:
+                # the next pull goes on with the begin; said once per scope, then counted (`logrepeat`)
+                self.repeats.say(failing, f"begin_failed scope={scope_id} error={describe(exc)}")
+                blocked.add(scope_id)
+                failed.add(scope_id)
+            else:
+                self.repeats.end(failing, f"begin_failed_ended scope={scope_id}")
+                handled += taken
+                if not ended:  # the next pull, which starts at once, goes on
+                    blocked.add(scope_id)
+                    self.request()
+        return handled
 
     async def _begin(
         self, run: Run, conn: AsyncConnection[Any], scope_id: str, *, refreshed: list[bool]

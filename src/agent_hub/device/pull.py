@@ -50,8 +50,8 @@ present `scope_seq` of every requested scope (`hub.scope_head`, 0 without events
 page, so the events up to it and the head agree; `task` and `ref` narrow each scope to the events of one task (index
 `event_task_kind (task_id, scope_id, kind, scope_seq)`) or with one `ref` (index `event_kind_ref (kind, ref)`), so the
 runner fetches exactly the events a session start or a read names (a routed prompt, the `operation.params` of a child,
-the `operation.result` of an operation, the chat of one task) without walking the scope. None of the three changes what an
-event is returned for: the epochs, the kinds of the scope and the byte bound apply as above.
+the `operation.result` of an operation, the chat of one task) without walking the scope. None of the three changes what
+an event is returned for: the epochs, the kinds of the scope and the byte bound apply as above.
 
 Nothing new (ADR-1191): most pulls of a device find no event after their cursors. `pull_page` therefore reads the
 present `scope_seq` of every requested scope first, in one statement (`hub.scope_head`, the statement `heads=true`
