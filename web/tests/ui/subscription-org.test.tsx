@@ -148,7 +148,12 @@ describe('the list of the organization', () => {
     await fill(w);
     manageDevices(w);
     // a second organization with the same verified log: the user is an admin of it as well
-    setProfile(w.t.store, { orgs: [{ org_id: w.t.org, private: true }, { org_id: SECOND_ORG }] });
+    setProfile(w.t.store, {
+      orgs: [
+        { org_id: w.t.org, role: 'admin', private: true, default_wg: w.t.wg },
+        { org_id: SECOND_ORG, role: 'admin', private: false, default_wg: w.t.wg },
+      ],
+    });
     setLog(w.t.store, SECOND_ORG, w.t.world.log!);
     mount(w.t, PAGES, '/subscriptions/manage');
     const picker = await screen.findByTestId('orgmanage.pick');
@@ -175,10 +180,10 @@ describe('the full list of the organization', () => {
   };
 
   it('is reached by "Show all" and has search, order and the filters program and state', async () => {
-    const { router } = await page({}, '/subscriptions/manage', many);
+    const { t, router } = await page({}, '/subscriptions/manage', many);
     fireEvent.click(await screen.findByTestId('orgmanage.overview.show-all'));
     await screen.findByTestId('orgmanage.all.rows');
-    expect(router.state.location.search).toMatch(/^\?org=0190/);
+    expect(router.state.location.search).toBe(`?org=${t.org}`);
     expect(screen.getByTestId('orgmanage.all.count')).toHaveTextContent(/^12 entries$/);
     expect(rows('orgmanage.all.rows')[0]).toBe(P2);
     fireEvent.change(screen.getByLabelText('Program'), { target: { value: 'openai' } });

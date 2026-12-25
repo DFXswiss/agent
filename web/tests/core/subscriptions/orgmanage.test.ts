@@ -5,8 +5,12 @@
 // program's without a use; a concurrent write is read again once. Every address and token is invented.
 import { describe, expect, it } from 'vitest';
 import { Secret } from '../../../src/core/crypto/secret';
+import { formatTime } from '../../../src/core/encoding/time';
+import { buildBatch } from '../../../src/core/log/rotation';
+import { epochKey } from '../../../src/core/log/state';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { setIdentity } from '../../../src/core/store/slices/me';
+import { setLog } from '../../../src/core/store/slices/orgs';
 import {
   accountOf,
   changeProgram,
@@ -25,7 +29,7 @@ import { programLoginRefusal, refusalOf, REFUSALS, isRefusal } from '../../../sr
 import { REVOKE_URL } from '../../../src/core/credentials/subscriptions';
 import { fill, manageWorld, P1, P2, P3, programBody, PROGRAM_TOKEN, SEAT } from '../credentials/manage-hub';
 import { A, B, body, TOKEN } from '../credentials/sub-hub';
-import { actor } from '../log/world';
+import { actor, T0 } from '../log/world';
 
 const list = (org: string) => `GET /v1/orgs/${org}/subscriptions`;
 
@@ -92,16 +96,28 @@ describe("the organization's subscriptions of both programs", () => {
   });
 
   it('gives no verdict on an unknown author while a log is missing', async () => {
-    const stranger = await actor('stranger');
-    for (const noPlatform of [false, true]) {
-      const w = await manageWorld({ noPlatform });
-      await w.put(P1, programBody(), { program: true, primary: true, author: stranger });
-      const found = await loadOrgManaged(w.t.context, w.t.org);
-      expect([found.items[0]!.status, found.items[0]!.code]).toEqual([
-        noPlatform ? 'unchecked' : 'unverifiable',
-        'author_not_writer',
-      ]);
-    }
+    const w = await manageWorld();
+    const { t } = w;
+    // a platform device in the organization's log: its readers are judged only with the platform log
+    const [dev1] = t.devices;
+    const held = t.world.held.get(t.me.id)!;
+    const built = await buildBatch({
+      log: t.world.log!,
+      author: { id: t.me.id, identity: t.me.identity },
+      entries: [{ type: 'device_assign', device: dev1!.id, wg: t.wg, platform_seq: t.platform.seqs.get(dev1!.id)! }],
+      keys: (scope, scopeId, epoch) => held.get(epochKey(scope, scopeId, epoch)) ?? null,
+      platform: t.platform.state,
+      ts: formatTime(T0),
+    });
+    setLog(t.store, t.org, built.log);
+    await w.put(P1, programBody(), { program: true, primary: true, author: await actor('stranger') });
+    const verdict = async () => {
+      const [item] = (await loadOrgManaged(t.context, t.org)).items;
+      return [item!.status, item!.code];
+    };
+    expect(await verdict()).toEqual(['unverifiable', 'author_not_writer']);
+    t.store.update('orgs', (orgs) => ({ ...orgs, platform: null }));
+    expect(await verdict()).toEqual(['unchecked', 'author_not_writer']);
   });
 
   it('names why a record of the second program does not open', async () => {

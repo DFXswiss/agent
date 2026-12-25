@@ -47,7 +47,7 @@ const headerOf = (row: Row) => (row.record as Sealed).header as Record<string, u
 const isProgram = (row: Row) => headerOf(row).kind === 'openai_subscription';
 
 export async function manageWorld(
-  options: { member?: boolean; on?: boolean; noPlatform?: boolean; multiAgent?: boolean } = {},
+  options: { member?: boolean; on?: boolean; multiAgent?: boolean } = {},
 ) {
   const { t, hub, key, answer } = await orgWorld(options);
   setConfig(t.store, {

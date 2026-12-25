@@ -10,6 +10,7 @@ import { setIdentity } from '../../../src/core/store/slices/me';
 import { MOVE_MARGIN_MS, moveBack, moveToOrg, RENEW_BEFORE_MS } from '../../../src/core/subscriptions/transfer';
 import { fill, type ManageWorld, manageWorld, MINE, P1, P2, P3, programBody, SEAT } from '../credentials/manage-hub';
 import { A, body } from '../credentials/sub-hub';
+import { idOf } from '../log/world';
 
 const PROGRAM = { program: 'openai' } as const;
 const starts = (w: ManageWorld) => w.t.client.of(`POST /v1/orgs/${w.t.org}/subscription-transfers`);
@@ -125,7 +126,7 @@ describe('a move that did not end', () => {
     const [[id, job]] = [...w.jobs.entries()] as [[string, NonNullable<ReturnType<typeof w.jobs.get>>]];
     const again = () => moveToOrg(w.t.context, w.t.org, PROGRAM);
     const pending = { code: 'transfer_pending' };
-    w.jobs.set(id, { ...job, started_by: w.t.ada.id });
+    w.jobs.set(id, { ...job, started_by: await idOf('another admin') });
     await expect(again()).rejects.toMatchObject(pending);
     w.jobs.set(id, { ...job, direction: 'to_user' });
     await expect(again()).rejects.toMatchObject(pending);

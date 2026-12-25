@@ -617,7 +617,8 @@ Test run tr-097b6594947e (2026-12-25, commit 05893774) measured them three times
 
 ### Built: the transfer, the commands and the web (amendment of 2026-12-25)
 
-The owner's order of 2026-12-25: "good. Build it complete in one go: add, move, move back, list, delete for both programs, on the web and by command."
+The owner's order of 2026-12-25: "good.
+Build it complete in one go: add, move, move back, list, delete for both programs, on the web and by command."
 
 1. **The transfer.**
    A person's own login of the second program moves to an organization whether that holds one or not: it becomes the primary record while there is none, else a further one with the same ID.
