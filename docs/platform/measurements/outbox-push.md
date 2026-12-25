@@ -271,8 +271,9 @@ Each cell is the slowest request in ms by the hub's own time and how many of all
 **The seven touched heavy test runs are all green**, also the five that were red in the repeat.
 Two things changed since then, #2769 and [the place of the database](#where-the-databases-lay); which of them ended the errors without a pause of the collector is not measured.
 
-**One check is red:** `test_ci_plan.py` misses the measured seconds of new test files of this change in `tests/platform/shard_seconds/`.
-They have to be measured by a run.
+**One check was red in this run:** `test_ci_plan.py` missed the measured seconds of the three new test files in `tests/platform/shard_seconds/`.
+Run `tr-fe8e9456f8ad` on 4ae336c0 measured them alone: `test_heads_last.py` 30.4 s, `test_push_end.py` 8.8 s and `test_push_start.py` 3.2 s.
+With these entries `test_ci_plan.py` was green in the same run.
 No repeat of this run was made.
 
 ## Where the time goes
