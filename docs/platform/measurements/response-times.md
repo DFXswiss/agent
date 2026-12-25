@@ -1,6 +1,6 @@
 # Notes on the response times
 
-[response-times.csv](response-times.csv) holds one row per endpoint with the duration and the time of its newest measurement.
+[response-times.csv](response-times.csv) holds one row per endpoint with the duration and the time of its newest measurement, and until when the row is ignored.
 #2716 entered rows from runs that already existed, and for some of them the run's output did not keep everything.
 This page says what such a row means; it holds until the endpoint's next measurement replaces the row.
 

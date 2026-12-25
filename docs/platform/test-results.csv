@@ -35,7 +35,7 @@ hub/autofix,2026-12-25T00:18:56Z,111.126,4,pass
 
 hub/automation,2026-12-25T00:17:37Z,125.786,4,pass
 
-hub/automerge,2026-12-25T00:43:13Z,179.564,4,pass
+hub/automerge,2026-12-25T11:25:23Z,220.042,4,pass
 
 hub/automerge: decided and handover reports,2026-12-25T02:23:28Z,126.377,4,pass
 
@@ -85,9 +85,9 @@ hub/contexts: pull request links and people,2026-12-25T00:43:55Z,342.494,4,pass
 
 hub/contexts: pull request watch,2026-12-25T01:25:46Z,307.262,4,pass
 
-hub/coordinator,2026-12-24T18:06:18Z,317.697,4,pass
+hub/coordinator,2026-12-25T11:34:53Z,340.032,4,pass
 
-hub/core,2026-12-24T22:04:06Z,221.139,2,pass
+hub/core,2026-12-25T03:11:25Z,218.955,2,pass
 
 hub/credentials,2026-12-24T22:19:24Z,49.608,2,pass
 
@@ -215,7 +215,7 @@ hub/subscriptions,2026-12-25T06:25:09Z,281.531,2,pass
 
 hub/supervision,2026-12-25T03:54:23Z,134.678,4,pass
 
-hub/tasks,2026-12-25T09:20:38Z,219.095,2,pass
+hub/tasks,2026-12-25T11:10:12Z,214.285,2,pass
 
 hub/tasks: creation and prompts,2026-12-25T06:34:19Z,124.317,4,pass
 
@@ -277,9 +277,9 @@ realhub/work logs and workflows,2026-12-25T05:34:26Z,51.796,4,pass
 
 repository/attacks,2026-12-24T13:34:27Z,22.574,4,pass
 
-repository/basics,2026-12-25T00:51:20Z,68.853,4,pass
+repository/basics,2026-12-25T11:41:08Z,61.304,4,pass
 
-repository/ci rules,2026-12-25T01:32:51Z,267.837,4,pass
+repository/ci rules,2026-12-25T11:29:49Z,269.862,4,pass
 
 repository/contracts,2026-12-25T03:03:51Z,207.543,4,pass
 
@@ -329,7 +329,7 @@ runner/mac,2026-12-24T14:06:05Z,53.033,4,pass
 
 runner/model,2026-12-24T21:11:46Z,191.826,1,pass
 
-runner/modes and profiles,2026-12-25T02:50:14Z,71.972,4,fail
+runner/modes and profiles,2026-12-25T11:23:28Z,96.325,1,pass
 
 runner/operations,2026-12-24T23:20:44Z,132.340,1,pass
 
@@ -473,7 +473,7 @@ web e2e/account and passkeys,2026-12-19T07:28:53Z,110.829,4,pass
 
 web e2e/automation and boards,0,0,,
 
-web e2e/basics,2026-12-19T07:26:58Z,186.926,4,pass
+web e2e/basics,2026-12-25T11:16:01Z,195.472,2,pass
 
 web e2e/invites and admission,2026-12-19T07:26:57Z,94.525,4,pass
 
