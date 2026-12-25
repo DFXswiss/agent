@@ -1,10 +1,12 @@
 """Merge the hub's request lines into the response-time file: the newest measurement of every endpoint.
 
 `docs/platform/measurements/response-times.csv` holds one row per endpoint of the hub, with the duration of its newest
-measurement in ms and the time of that measurement (columns `endpoint,duration_ms,measured_at`, rows sorted by path,
-then method, and one blank line between two rows, so git merges changes of two neighbouring rows without a conflict; a
-file without these lines is read as well and stays without them). An endpoint that was never measured has the row
-`<endpoint>,0,0`: `0` in both columns says that there is no measurement, never that the endpoint took 0 ms. The hub
+measurement in ms, the time of that measurement and until when the row is ignored (columns
+`endpoint,duration_ms,measured_at,ignored_until`, rows sorted by path, then method, and one blank line between two
+rows, so git merges changes of two neighbouring rows without a conflict; a file without these lines is read as well and
+stays without them, and a row without the last column is read as one that is not ignored). An endpoint that was never
+measured has the row
+`<endpoint>,0,0,`: `0` in both columns says that there is no measurement, never that the endpoint took 0 ms. The hub
 writes one line `hub.request` per request (`agent_hub.http.timing`):
 
     hub.request method=GET route=/v1/tasks/{task} kind=plain status=200 ms=12.3 budget=ok statements=2 db_ms=1.0
@@ -31,6 +33,20 @@ of no route goes, named on standard error. The routes are those of the hub call 
 (`docs/platform/hub-call-inventory/routes/`). A pull request that adds or removes a route runs it; the light test
 `tests/platform/test_response_times.py` fails while a route has no row or a row has no route.
 `scripts/response_times_check.py` judges the values.
+
+    python3 scripts/response_times.py --ignore "<endpoint>" 2027-01-10T00:00:00Z
+    python3 scripts/response_times.py --unignore "<endpoint>"
+
+set and take back `ignored_until`. Until that time the row holds nothing back, whatever it says; it lies at most
+`IGNORE_DAYS` days ahead at every moment a check reads it (`ignored`). When it may be used says
+`images/harness/RULES.md`, "What a pull request tests and measures". A measurement of at most `BOUND_MS` that is entered
+takes the time back by itself, a slower one leaves it. Nothing here changes a duration or its time.
+
+    python3 scripts/response_times.py --resolve
+
+resolves the conflict markers a merge left in the file: each endpoint gets its newer measurement of the two sides, and
+`ignored_until` as `kept_until` says.
+`scripts/last_test_results.py` uses the functions about `ignored_until` and the markers for the list of the test runs.
 """
 
 from __future__ import annotations
@@ -47,10 +63,10 @@ import re
 import sys
 import tempfile
 from collections.abc import Iterable, Iterator, Mapping, Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import ModuleType
-from typing import NamedTuple, TextIO
+from typing import Any, NamedTuple, TextIO
 
 ROOT = Path(__file__).resolve().parents[1]
 FILE = ROOT / "docs" / "platform" / "measurements" / "response-times.csv"
@@ -59,8 +75,20 @@ ROUTES = Path("docs", "platform", "hub-call-inventory", "routes")
 """The route files of the hub call inventory, below the root of a checkout: one per route and method of the hub."""
 NEVER = "0"
 """Both values of an endpoint that was never measured; the hub writes a measured duration with a decimal (`0.0`)."""
-HEADER = ("endpoint", "duration_ms", "measured_at")
-"""Its columns, exactly these three."""
+HEADER = ("endpoint", "duration_ms", "measured_at", "ignored_until")
+"""Its columns; a file or a row from before the last one is read as well."""
+BOUND_MS = 100.0
+"""The bound of every hub call (rule E-87, ADR-1191)."""
+IGNORE_DAYS = 30
+"""How far ahead an `ignored_until` of one of the two lists may lie. The one place of this number."""
+UNTIL = "%Y-%m-%dT%H:%M:%SZ"
+UNTIL_FORM = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", re.ASCII)
+_AGAIN = 'set it again with the script of the list (`--ignore "<name>" <time>`) or take it back (`--unignore`)'
+IGNORE_REASONS = {
+    "ignored_unreadable": ("with an unreadable ignored_until", _AGAIN),
+    "ignored_too_far": (f"ignored for over {IGNORE_DAYS} days", _AGAIN),
+}
+"""Why an `ignored_until` does not pass, in either list: the words of a message and what to do."""
 LINE = re.compile(
     r"^(?P<at>\S+)\s.*?\bhub\.request\s+method=(?P<method>\S+)\s+route=(?P<route>\S+)\s.*?\bms=(?P<ms>\S+)"
 )
@@ -72,12 +100,83 @@ FRACTION = re.compile(r"\.(\d+)")
 
 
 class Row(NamedTuple):
-    """One row: the endpoint, the duration of its newest measurement in ms as written and the time of that measurement
-    (UTC); an endpoint that was never measured has the duration `NEVER` and no time."""
+    """One row: the endpoint, the duration of its newest measurement in ms as written, the time of that measurement
+    (UTC) and its `ignored_until` as written; an endpoint that was never measured has the duration `NEVER` and no
+    time."""
 
     endpoint: str
     duration_ms: str = NEVER
     measured_at: datetime | None = None
+    ignored_until: str = ""
+
+
+def ignored(until: str, now: datetime) -> tuple[datetime | None, str]:
+    """Until when a row with this `ignored_until` is ignored at the time `now`, None when it is not, and the reason of
+    `IGNORE_REASONS` for a value that is never valid. A time that has come is none: the row counts again."""
+    if not until:
+        return None, ""
+    try:
+        end = datetime.strptime(until, UNTIL).replace(tzinfo=UTC) if UNTIL_FORM.fullmatch(until) else None
+    except ValueError:
+        end = None
+    if end is None:
+        return None, "ignored_unreadable"
+    if end > now + timedelta(days=IGNORE_DAYS):
+        return None, "ignored_too_far"
+    return end if end > now else None, ""
+
+
+def settable(until: str, now: datetime) -> str:
+    """`until`, when a row may be ignored until then from `now` on; ValueError otherwise."""
+    if ignored(until, now)[0] is None:
+        raise ValueError(
+            f"{until}: not a time in the future, at most {IGNORE_DAYS} days ahead, such as"
+            f" {now + timedelta(days=7):{UNTIL}}"
+        )
+    return until
+
+
+def bare(row: Any) -> Any:
+    """A row of either list without its `ignored_until`, to compare the runs or measurements alone."""
+    return row._replace(ignored_until="")
+
+
+def kept_until(mine: Any, old: Any, base: Any, won: Any, good: bool) -> str:
+    """The `ignored_until` of the row a merge of `mine` and `base` gives, for either list; `old` is their common
+    ancestor. A good result (`good`) that replaces another one brings its own, so it takes an older time back; else the
+    side that changed the time since `old` decides, and the later time when both did."""
+    if good and bare(mine) != bare(base):
+        return str((mine if bare(won) == bare(mine) else base).ignored_until)
+    if mine.ignored_until == old.ignored_until:
+        return str(base.ignored_until)
+    if base.ignored_until == old.ignored_until:
+        return str(mine.ignored_until)
+    return str(max(mine.ignored_until, base.ignored_until))
+
+
+def sides(text: str) -> tuple[str, str, str]:
+    """The two sides of a file with the conflict markers of a merge and their common ancestor: `(mine, ancestor,
+    base)`. A line outside of a conflict belongs to all three. ValueError for a conflict without its end."""
+    mine: list[str] = []
+    old: list[str] = []
+    base: list[str] = []
+    everywhere = (mine, old, base)
+    here: tuple[list[str], ...] = everywhere
+    for line in text.splitlines(keepends=True):
+        if line.startswith("<<<<<<<"):
+            here = (mine,)
+        elif line.startswith("|||||||"):
+            here = (old,)
+        elif line.startswith("======="):
+            here = (base,)
+        elif line.startswith(">>>>>>>"):
+            here = everywhere
+        else:
+            for part in here:
+                part.append(line)
+    if here is not everywhere:
+        raise ValueError("a conflict has no end marker")
+    return "".join(mine), "".join(old), "".join(base)
 
 
 def newer(row: Row, held: Row | None) -> bool:
@@ -184,7 +283,7 @@ def read(text: str) -> dict[str, Row]:
     header = next(reader, None)
     if header is None:
         return {}
-    if tuple(header) != HEADER:
+    if tuple(header) not in (HEADER, HEADER[:-1]):
         raise ValueError(f"the header is {','.join(header)!r}, not {','.join(HEADER)!r}")
     rows: dict[str, Row] = {}
     for number, fields in enumerate(reader, start=2):
@@ -200,22 +299,46 @@ def read(text: str) -> dict[str, Row]:
 def row_of(fields: Sequence[str]) -> Row | None:
     """The row of the fields of one line of the file, None when they have another form; `NEVER` in only one of the two
     values is no row."""
-    if len(fields) != len(HEADER):
+    if len(fields) not in (len(HEADER), len(HEADER) - 1):
         return None
-    endpoint, ms, at = fields
+    endpoint, ms, at, until = *fields, *[""] * (len(HEADER) - len(fields))
     if NEVER in (ms, at):
-        return Row(endpoint) if ms == at else None
+        return Row(endpoint, ignored_until=until) if ms == at else None
     moment = timestamp(at)
-    return None if moment is None or duration(ms) is None else Row(endpoint, ms, moment)
+    return None if moment is None or duration(ms) is None else Row(endpoint, ms, moment, until)
 
 
 def merged(held: Mapping[str, Row], found: Mapping[str, Row]) -> list[Row]:
-    """The rows of the file after the newer measurements of `found`, sorted by path, then method."""
+    """The rows of the file after the newer measurements of `found`, sorted by path, then method. One within the bound
+    takes the `ignored_until` of its row back, a slower one keeps it."""
     rows = dict(held)
     for endpoint, row in found.items():
-        if newer(row, rows.get(endpoint)):
-            rows[endpoint] = row
+        before = rows.get(endpoint)
+        if newer(row, before):
+            until = "" if before is None or within(row) else before.ignored_until
+            rows[endpoint] = row._replace(ignored_until=until)
     return sorted(rows.values(), key=order)
+
+
+def within(row: Row) -> bool:
+    """Whether the row holds a measurement within the bound."""
+    return row.measured_at is not None and float(row.duration_ms) <= BOUND_MS
+
+
+def resolved(text: str, routes: Iterable[str]) -> list[Row]:
+    """The rows of a file with the conflict markers of a merge, one for each of `routes`: the newer measurement of the
+    two sides (module docstring)."""
+    mine, old, base = (read(side) for side in sides(text))
+    rows = []
+    for name in routes:
+        ours, theirs = mine.get(name), base.get(name)
+        if ours is None or theirs is None:
+            rows.append(ours or theirs or Row(name))
+            continue
+        won = ours if newer(ours, theirs) else theirs
+        until = kept_until(ours, old.get(name, Row(name)), theirs, won, within(won))
+        rows.append(won._replace(ignored_until=until))
+    return sorted(rows, key=order)
 
 
 def order(row: Row) -> tuple[str, str]:
@@ -237,7 +360,8 @@ def text_of(rows: Sequence[Row], blank: bool = True) -> str:
     for number, row in enumerate(rows):
         if number and blank:
             out.write("\n")
-        writer.writerow((row.endpoint, row.duration_ms, written(row.measured_at) if row.measured_at else NEVER))
+        at = written(row.measured_at) if row.measured_at else NEVER
+        writer.writerow((row.endpoint, row.duration_ms, at, row.ignored_until))
     return out.getvalue()
 
 
@@ -296,14 +420,38 @@ def complete(path: Path, routes: Iterable[str]) -> tuple[list[str], list[str]]:
     return missing, gone
 
 
-def main(argv: Sequence[str] | None = None, stdin: TextIO | None = None) -> int:
-    """Merge the `hub.request` lines of standard input into the response-time file, or give every route its row
-    (`--routes`); 2 for a file of another shape or one that cannot be read or written."""
+def ignore(path: Path, endpoint: str, until: str) -> None:
+    """Give the row of `endpoint` this `ignored_until`, empty to take it back; ValueError without such a row."""
+    with alone(path):
+        held = held_in(path)
+        if endpoint not in held:
+            raise ValueError(f"no row {endpoint}")
+        store(path, list((held | {endpoint: held[endpoint]._replace(ignored_until=until)}).values()))
+
+
+def main(argv: Sequence[str] | None = None, stdin: TextIO | None = None, now: datetime | None = None) -> int:
+    """Merge the `hub.request` lines of standard input into the response-time file, or do what one of the options says
+    (module docstring); 2 for a file of another shape, one that cannot be read or written, or a refused option."""
     parser = argparse.ArgumentParser(description="Merge the hub's request lines into the response-time file.")
     parser.add_argument("--file", type=Path, default=FILE, help="the response-time file (default: %(default)s)")
-    parser.add_argument("--routes", action="store_true", help="read no log; give every route of the hub its row")
+    parts = parser.add_mutually_exclusive_group()
+    parts.add_argument("--routes", action="store_true", help="read no log; give every route of the hub its row")
+    parts.add_argument("--ignore", nargs=2, metavar=("ENDPOINT", "TIME"), help="ignore this row until TIME (UTC)")
+    parts.add_argument("--unignore", metavar="ENDPOINT", help="count the row of this endpoint again")
+    parts.add_argument("--resolve", action="store_true", help="resolve the conflict markers of a merge in the file")
     args = parser.parse_args(argv)
     try:
+        if args.ignore or args.unignore:
+            name, until = args.ignore or (args.unignore, "")
+            if args.ignore:
+                settable(until, now or datetime.now(UTC))
+            ignore(args.file, name, until)
+            print(f"{name}: ignored until {until}" if until else f"{name}: counts again")
+            return 0
+        if args.resolve:
+            with alone(args.file):
+                store(args.file, resolved(args.file.read_text(encoding="utf-8"), endpoints()))
+            return 0
         if args.routes:
             missing, gone = complete(args.file, endpoints())
             print(

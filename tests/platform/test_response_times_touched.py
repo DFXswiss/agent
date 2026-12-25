@@ -9,13 +9,14 @@ import logging
 import subprocess
 import sys
 from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import ModuleType
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-HEADER = "endpoint,duration_ms,measured_at\n"
+HEADER = "endpoint,duration_ms,measured_at,ignored_until\n"
 OLD, NEW = "2026-12-24T08:00:00.000Z", "2026-12-24T12:00:00.000Z"
 
 
@@ -145,9 +146,9 @@ def test_shared_code_is_named_and_touches_nothing(tmp_path: Path) -> None:
     base = touched.Files(root, {STORE: TREE[STORE].replace("deep.inner(number)", "0")})
     report = touched.touched(served, touched.Files(root), base, [STORE])
     assert report == touched.Report([], {touched.Place(STORE, "read"): touched.SHARED + 1})
-    text = touched.written(report, [], {})
+    text = touched.written(report, touched.Rows([], {}, {}, {}))
     assert text.startswith(
-        "Response times: 0 touched endpoints, 0 not measured again\nChanged shared code (more than 10 "
+        "Response times: 0 touched endpoints, 0 not measured again, 0 ignored\nChanged shared code (more than 10 "
     )
     assert text.endswith(f"- {STORE} read: 11 endpoints")
 
@@ -207,6 +208,46 @@ def test_the_check_compares_with_the_base_commit(
     file.write_text(f"{HEADER}GET /four,100.1,{NEW}\nGET /one,1.0,{NEW}\nGET /three,0,0\nGET /two,0,0\n", "utf-8")
     assert touched.main(["--base", "HEAD"], root) == 0
     assert "- GET /four: measured again, 100.1 ms, over 100 ms" in capsys.readouterr().out
+
+
+def test_an_ignored_row_is_named_and_holds_nothing_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    file = tmp_path / touched.times.FILE.relative_to(touched.times.ROOT)
+    file.parent.mkdir(parents=True)
+    (tmp_path / touched.times.ROUTES).mkdir(parents=True)
+    (tmp_path / touched.times.ROUTES / "GET_a.md").write_text("", "utf-8")
+    file.write_text(f"{HEADER}GET /a,0,0\nGET /b,0,0\n", "utf-8")
+    git(tmp_path, "init", "-q")
+    git(tmp_path, "add", ".")
+    git(tmp_path, "commit", "-q", "-m", "base")
+    report = touched.Report(["GET /a"], {})
+    monkeypatch.setattr(touched, "handlers", dict)
+    monkeypatch.setattr(touched, "touched", lambda *_: report)
+    now = datetime.now(UTC)
+
+    def judged(until: datetime | str, name: str = "a", row: str = "0,0") -> tuple[int, str]:
+        until = until if isinstance(until, str) else f"{until:{touched.times.UNTIL}}"
+        rows = {"a": "0,0,", "b": "0,0,"} | {name: f"{row},{until}"}
+        file.write_text(HEADER + "".join(f"GET /{key},{value}\n" for key, value in rows.items()), "utf-8")
+        return touched.main(["--base", "HEAD"], tmp_path), capsys.readouterr().out
+
+    day = timedelta(days=1)
+    until = f"{now + 7 * day:{touched.times.UNTIL}}"
+    assert judged(until) == (
+        0,
+        "Response times: 1 touched endpoints, 1 not measured again, 1 ignored\n"
+        f"- GET /a: NOT MEASURED AGAIN, ignored until {until}\n",
+    )
+    assert (
+        f"- GET /a: measured again, 900.0 ms, over 100 ms, ignored until {until}\n"
+        in judged(until, row=f"900.0,{NEW}")[1]
+    )
+    assert judged("")[0] == judged(now - day)[0] == 1
+    for value, words in ((now + 31 * day, "ignored for over 30 days"), ("soon", "with an unreadable ignored_until")):
+        for name in ("a", "b"):  # of a row the change does not touch as well
+            code, text = judged(value, name, f"1.0,{NEW}")
+            assert (code, f"- GET /{name}: {words}\n" in text) == (1, True)
 
 
 HUB_TEST = """import pytest
@@ -325,7 +366,7 @@ def test_the_first_test_that_reaches_the_endpoint_decides_and_only_its_row_chang
     monkeypatch.setattr(measure.times, "endpoints", lambda: {"GET /a", "GET /b"})
     assert measure.main(["GET /a", "--file", str(file)]) == (1 if red else code)
     assert ran == ["first", "second"]
-    assert file.read_text("utf-8") == f"{HEADER}GET /a,{ms},{NEW}\nGET /b,0,0\n"
+    assert file.read_text("utf-8") == f"{HEADER}GET /a,{ms},{NEW},\nGET /b,0,0,\n"
     said = capsys.readouterr()
     assert said.err.splitlines() == [f"the test failed: {test}" for test in (["first"] * red + ["second"] * code)]
     assert said.out == (f"GET /a: {ms} ms{over}, measured {NEW} in second\n" + request(NEW, "/a", ms) + "\n")

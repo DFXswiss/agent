@@ -6,9 +6,23 @@
 `tests/platform/heavy-suites.json` names the runs and their tests (`scripts/heavy_tests.py`). Each call writes exactly
 one row per run of it: a run that is new gets an empty row, and the row of a run that is gone is dropped. A row holds
 the name of the run, the start of its last run in UTC, the seconds of all of its tests together, the cores of the
-machine (`--cores`) and the result. A run that never ran has the start 0, the duration 0 and no result. One blank line
-stands between two rows, so git merges changes of two neighbouring rows without a conflict; a file without these lines
-is read as well and stays without them.
+machine (`--cores`), the result and until when the row is ignored (`ignored_until`). A run that never ran has the start
+0, the duration 0 and no result. One blank line stands between two rows, so git merges changes of two neighbouring rows
+without a conflict; a file without these lines is read as well and stays without them, and a row without the last
+column is read as one that is not ignored.
+
+    python3 scripts/last_test_results.py --ignore "<run>" 2027-01-10T00:00:00Z
+    python3 scripts/last_test_results.py --unignore "<run>"
+
+set and take back `ignored_until`. Until that time the row holds nothing back, whatever it says; it lies at most 30
+days ahead at every moment a check reads it (`ignored` of `scripts/response_times.py`). When it may be used says
+`images/harness/RULES.md`, "What a pull request tests and measures". A pass that is entered takes the time back by
+itself, a failure leaves it. Nothing here changes a result.
+
+    python3 scripts/last_test_results.py --resolve
+
+resolves the conflict markers a merge left in the file: each run gets the row of its newer run of the two sides, as if
+it was entered (`merged`), and `ignored_until` as `kept_until` of `scripts/response_times.py` says.
 
 A `<report>` is what a runner wrote about its tests; the format is read from the content:
 
@@ -54,11 +68,9 @@ from __future__ import annotations
 
 import argparse
 import csv
-import fcntl
 import importlib.util
 import io
 import json
-import os
 import re
 import sys
 import xml.etree.ElementTree as ET
@@ -70,7 +82,8 @@ from typing import Any, NamedTuple
 
 ROOT = Path(__file__).resolve().parents[1]
 RESULTS = ROOT / "docs" / "platform" / "test-results.csv"
-HEADER = ("test", "last_run", "duration_seconds", "cpu_cores", "result")
+HEADER = ("test", "last_run", "duration_seconds", "cpu_cores", "result", "ignored_until")
+"""Its columns; a file or a row from before the last one is read as well."""
 PYTEST_ROOTS = ("", "tests/platform/")
 """Where the paths of a pytest report start: the repository (legacy suite) or the rootdir of the platform suite."""
 PLAYWRIGHT_ROOTS = ("web/e2e", "e2e/platform")
@@ -88,9 +101,9 @@ PLACEHOLDER = re.compile(r"%[a-zA-Z#$]|\$\{[^}]*\}|\$[A-Za-z_][\w.]*")
 """What stands for a value in the title of a Vitest test: of `it.each`, or of a template literal in the source."""
 
 
-def _heavy_tests() -> ModuleType:
-    """`scripts/heavy_tests.py` (`scripts/` is no package, and `python3 -I` leaves it out of the path)."""
-    spec = importlib.util.spec_from_file_location("last_test_results_heavy", Path(__file__).with_name("heavy_tests.py"))
+def beside(name: str) -> ModuleType:
+    """Another script of this directory (`scripts/` is no package, and `python3 -I` leaves it out of the path)."""
+    spec = importlib.util.spec_from_file_location(f"last_test_results_{name}", Path(__file__).with_name(f"{name}.py"))
     assert spec is not None
     assert spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -98,16 +111,19 @@ def _heavy_tests() -> ModuleType:
     return module
 
 
-heavy_tests = _heavy_tests()
+heavy_tests = beside("heavy_tests")
+times = beside("response_times")
 
 
 class Run(NamedTuple):
-    """The last run of a test or of a heavy run; every field is empty for a test that did not run."""
+    """The last run of a test or of a heavy run; every field is empty for a test that did not run. `ignored_until` is a
+    value of the row, never of a run."""
 
     last_run: str = ""
     seconds: str = ""
     cores: str = ""
     result: str = ""
+    ignored_until: str = ""
 
 
 NEVER = Run()
@@ -320,16 +336,25 @@ def workflow_jobs(report: Mapping[str, Any], cores: str, root: Path, commit: str
 def table(text: str) -> Rows:
     """The rows of the file's text, with or without blank lines between them."""
     rows = csv.reader(io.StringIO(text))
-    if tuple(next(rows, ())) != HEADER:
+    if tuple(next(rows, ())) not in (HEADER, HEADER[:-1]):
         raise ReportError(f"the first line is not {','.join(HEADER)}")
     found: Rows = {}
     for values in rows:
         if not values:
             continue
-        if len(values) != len(HEADER):
+        if len(values) not in (len(HEADER), len(HEADER) - 1):
             raise ReportError(f"line {rows.line_num}: {len(values)} columns instead of {len(HEADER)}")
         found[values[0]] = Run(*values[1:])
     return found
+
+
+def completed(text: str) -> str:
+    """The file's text with the last column in every line, also in one from before that column."""
+    lines = text.split("\n")
+    for number, line in enumerate(lines):
+        if len(next(csv.reader([line]), ())) == len(HEADER) - 1:
+            lines[number] = f"{line},{'' if number else HEADER[-1]}"
+    return "\n".join(lines)
 
 
 def held(file: Path) -> Rows:
@@ -458,7 +483,10 @@ def future(run: Run, now: datetime) -> bool:
 def refillable(rows: Rows, now: datetime) -> Rows:
     """`rows`, without the values of one whose start no real run could ever be newer than."""
     lost = {name for name, run in rows.items() if run.last_run != "0" and not TIME_FORM.fullmatch(run.last_run)}
-    return {name: EMPTY if name in lost or future(run, now) else run for name, run in rows.items()}
+    empty = {name for name, run in rows.items() if name in lost or future(run, now)}
+    return {
+        name: EMPTY._replace(ignored_until=run.ignored_until) if name in empty else run for name, run in rows.items()
+    }
 
 
 def by_test(rows: Iterable[str], inventory: Any) -> tuple[dict[str, list[str]], list[str]]:
@@ -513,14 +541,29 @@ def runs_of(rows: Rows, definition: Any, inventory: Any) -> tuple[Rows, dict[str
 def merged(old: Rows, found: Rows, names: Iterable[str], now: datetime) -> Rows:
     """The row of each run of `names`: a run replaces an older one, and one of the same start unless only the held one
     failed. It also replaces one that lies ahead of `now` and did not fail: no real run could be newer, so that one
-    would hide a failure."""
+    would hide a failure. A pass takes the `ignored_until` of its row back, any other run keeps it."""
     rows = {name: old.get(name, EMPTY) for name in names}
     for name, run in found.items():
         held = rows[name]
         stays = run.last_run == held.last_run and held.result == "fail" and run.result != "fail"
         ahead = held.last_run > now.strftime(TIME) and held.result != "fail"
         if (ahead or run.last_run >= held.last_run) and not stays:
-            rows[name] = run
+            rows[name] = run._replace(ignored_until="" if run.result == "pass" else held.ignored_until)
+    return rows
+
+
+def resolved(text: str, names: Iterable[str], now: datetime) -> Rows:
+    """The rows of a file with the conflict markers of a merge, one for each run of `names` (module docstring)."""
+    mine, old, base = (table(side) if side.strip() else {} for side in times.sides(text))
+    rows: Rows = {}
+    for name in names:
+        ours, theirs = mine.get(name), base.get(name)
+        if ours is None or theirs is None:
+            rows[name] = ours or theirs or EMPTY
+            continue
+        won = merged({name: times.bare(theirs)}, {name: times.bare(ours)}, [name], now)[name]
+        until = times.kept_until(ours, old.get(name, EMPTY), theirs, won, won.result == "pass")
+        rows[name] = won._replace(ignored_until=until)
     return rows
 
 
@@ -567,15 +610,21 @@ def enter(file: Path, found: Rows, definition: Any, now: datetime) -> None:
     """Write the file with these runs in it, one row per run of the definition, in the form it has (`apart`). The lock
     is held from reading to writing, so of two calls at the same time neither loses the row of the other."""
     in_time({(name, ""): run for name, run in found.items()}, now)
-    directory = os.open(file.parent, os.O_RDONLY)
-    try:
-        fcntl.flock(directory, fcntl.LOCK_EX)
+    with times.alone(file):
         old = refillable(held(file), now) if file.exists() else {}
         new = merged(old, found, [run.name for run in definition.runs], now)
         blank = not file.exists() or apart(file.read_text(encoding="utf-8"))
         file.write_text(text_of(new, blank), encoding="utf-8")
-    finally:
-        os.close(directory)
+
+
+def ignore(file: Path, name: str, until: str) -> None:
+    """Give the row of the run `name` this `ignored_until`, empty to take it back; a refusal without such a row."""
+    with times.alone(file):
+        rows = held(file)
+        if name not in rows:
+            raise ReportError(f"{file}: no row {name}")
+        rows[name] = rows[name]._replace(ignored_until=until)
+        file.write_text(text_of(rows, apart(file.read_text(encoding="utf-8"))), encoding="utf-8")
 
 
 def main(argv: Sequence[str] | None = None, root: Path = ROOT, now: datetime | None = None) -> int:
@@ -585,11 +634,29 @@ def main(argv: Sequence[str] | None = None, root: Path = ROOT, now: datetime | N
     parser.add_argument("--repository", default=REPOSITORY, help="refuse the jobs of a run of another repository")
     parser.add_argument("--leave-out", action="store_true", help="name a refused report and go on without it")
     parser.add_argument("--file", type=Path, default=RESULTS, help="the file to update")
+    parts = parser.add_mutually_exclusive_group()
+    parts.add_argument("--ignore", nargs=2, metavar=("RUN", "TIME"), help="ignore this row until TIME (UTC)")
+    parts.add_argument("--unignore", metavar="RUN", help="count the row of this run again")
+    parts.add_argument("--resolve", action="store_true", help="resolve the conflict markers of a merge in the file")
     parser.add_argument("reports", nargs="*", type=Path, help="reports and lists of tests")
     args = parser.parse_args(argv)
+    if args.reports and (args.ignore or args.unignore or args.resolve):
+        parser.error("a report is entered by a call of its own")
     now = now or datetime.now(UTC)
     try:
+        if args.ignore or args.unignore:
+            name, until = args.ignore or (args.unignore, "")
+            if args.ignore:
+                times.settable(until, now)
+            ignore(args.file, name, until)
+            print(f"{name}: ignored until {until}" if until else f"{name}: counts again")
+            return 0
         definition = heavy_tests.load(root)
+        if args.resolve:
+            with times.alone(args.file):
+                rows = resolved(args.file.read_text(encoding="utf-8"), [run.name for run in definition.runs], now)
+                args.file.write_text(text_of(rows), encoding="utf-8")
+            return 0
         rows = rows_of(readable(args.reports, args, root, now), args.leave_out)
         inventory = heavy_tests.tests_of(root, definition) if rows else None
         found, held_back = runs_of(rows, definition, inventory) if rows else ({}, {})

@@ -15,7 +15,9 @@ in `images/harness/RULES.md`, "What a pull request tests and measures".
 each touched run with the files that touch it: `not renewed` until the branch entered a row of it, else the result of
 the row. When develop entered a newer row of the same run meanwhile, that one stays and the run still counts as renewed.
 But a run of the branch that failed stays a failure then, and an older row in place of the one the branch entered is no
-pass. A central file touches no run; it is named as a hint.
+pass. A central file touches no run; it is named as a hint. A row whose `ignored_until` lies ahead, by at most 30 days,
+holds nothing back: it is counted in the first line and named with its state and that time. One further ahead or
+unreadable is refused, in any row (`scripts/last_test_results.py` sets and takes it back).
 
 `check` is the same comparison with `origin/develop` (`--base` names another commit) as the light check of every pull
 request (`scripts/light_consistency.py platform`): it fails while a touched run is not renewed or did not pass. It
@@ -126,10 +128,14 @@ def rows_at(root: Path, commit: str) -> Mapping[str, Any]:
         return {}
     text = git(root, "show", f"{commit}:{name}")
     try:
-        rows: Mapping[str, Any] = results.table(text)
+        return bare(results.table(text))
     except ValueError:
         return {}
-    return rows
+
+
+def bare(rows: Mapping[str, Any]) -> dict[str, Any]:
+    """The rows without `ignored_until`: a change of that column is no run."""
+    return {name: results.times.bare(row) for name, row in rows.items()}
 
 
 def known(root: Path, base: str, run: str, row: Any) -> bool:
@@ -137,7 +143,7 @@ def known(root: Path, base: str, run: str, row: Any) -> bool:
     run holds it, so only the later ones are read: the light check has the history without the contents of its files and
     fetches each one it reads."""
     name = results.RESULTS.relative_to(results.ROOT).as_posix()
-    line = results.text_of({run: row}).splitlines()[1]
+    line = results.text_of({run: row}).splitlines()[1].removesuffix(",")  # whatever its `ignored_until`, or without
     later = ("--full-history", "-m", f"--since={row.last_run}")
     return bool(git(root, "log", "-1", "--format=%H", *later, f"-S{line}", base, "--", name))
 
@@ -148,7 +154,7 @@ def renewed(root: Path, start: str, base: str) -> dict[str, Any]:
     and when `base` never held it: a row of develop is no run of the branch, however it came here."""
     name = results.RESULTS.relative_to(results.ROOT).as_posix()
     listed = git(root, "rev-list", "--full-history", f"{start}..HEAD", "--", name).splitlines()
-    changes = [(results.held(root / name), [rows_at(root, "HEAD")])]
+    changes = [(bare(results.held(root / name)), [rows_at(root, "HEAD")])]
     for commit in listed:
         parents = git(root, "rev-parse", f"{commit}^@").split()
         changes.append((rows_at(root, commit), [rows_at(root, parent) for parent in parents]))
@@ -172,49 +178,64 @@ def state_of(row: Any, own: Any | None) -> str:
     return "older than the run of the branch" if row.last_run < own.last_run else row.result or "no result"
 
 
-def touched_text(root: Path, base: str) -> tuple[str, list[str]]:
-    """What the change since `base` touches, and the touched runs that are not renewed or did not pass."""
+def touched_text(root: Path, base: str, now: datetime) -> tuple[str, list[str], bool]:
+    """What the change since `base` touches, the touched runs that are not renewed or did not pass and are not ignored
+    at the time `now`, and whether every `ignored_until` of the file is one that may stand there."""
     definition = heavy.load(root)
     start, files = changed(root, base)
     touched = heavy.touched(definition, files)
     held = results.held(root / results.RESULTS.relative_to(results.ROOT))
     own = renewed(root, start, base)
     states = {name: state_of(held.get(name, results.EMPTY), own.get(name)) for name in sorted(touched.runs)}
-    lines = [f"{len(states)} heavy test runs touched since {start[:12]}"]
+    marks = {name: results.times.ignored(row.ignored_until, now) for name, row in held.items()}
+    ignored = {name: held[name].ignored_until for name in states if name in held and marks[name][0]}
+    wrong = {name: check.REASONS[reason][0] for name, (_until, reason) in marks.items() if reason}
+    lines = [f"{len(states)} heavy test runs touched since {start[:12]}, {len(ignored)} ignored"]
     for name, state in states.items():
         by = touched.runs[name]
         more = f" and {len(by) - 1} more" if len(by) > 1 else ""
-        lines.append(f"- {name}: {state} ({by[0]}{more})")
+        until = f", ignored until {ignored[name]}" if name in ignored else ""
+        lines.append(f"- {name}: {state}{until} ({by[0]}{more})")
+    lines += [f"- {name}: {why}" for name, why in wrong.items()]
     if touched.central:
         lines += ["", f"{len(touched.central)} central files touch no run by themselves"]
         lines += [f"- {file}" for file in touched.central]
-    return "\n".join(lines), [name for name, state in states.items() if state != "pass"]
+    lacking = [name for name, state in states.items() if state != "pass" and name not in ignored]
+    return "\n".join(lines), lacking, not wrong
 
 
-def touched_check(root: Path, base: str) -> int:
-    text, lacking = touched_text(root, base)
+def touched_check(root: Path, base: str, now: datetime) -> int:
+    text, lacking, valid = touched_text(root, base, now)
     print(text)
     if lacking:
         print("\nStart each one alone, enter the line it prints, commit the row (a red run needs its repair first):")
         print("\n".join(f"  python3 scripts/due_tests.py run {shlex.quote(name)}" for name in lacking))
-    return int(bool(lacking))
+    return int(bool(lacking) or not valid)
 
 
 def due_text(root: Path, now: datetime) -> str:
     definition = heavy.load(root)
     rows = results.held(root / results.RESULTS.relative_to(results.ROOT))
     limit = timedelta(hours=definition.max_age_hours)
-    due = {
-        run.name: check.reason_of(rows[run.name], now, limit) if run.name in rows else "no_row"
-        for run in definition.runs
-    }
-    lines = [f"{sum(map(bool, due.values()))} of {len(due)} heavy test runs are due"]
-    lines += [f"- {name}: {check.REASONS[reason][0]}" for name, reason in due.items() if reason]
+    due: dict[str, str] = {}
+    ignored: dict[str, str] = {}
+    for name in (run.name for run in definition.runs):
+        until, wrong = results.times.ignored(rows[name].ignored_until, now) if name in rows else (None, "")
+        reason = wrong or (check.reason_of(rows[name], now, limit) if name in rows else "no_row")
+        if until:
+            ignored[name] = f"{check.REASONS[reason][0] if reason else 'passed'}, ignored until {until:{results.TIME}}"
+        elif reason:
+            due[name] = check.REASONS[reason][0]
+    lines = [f"{len(due)} of {len(definition.runs)} heavy test runs are due, {len(ignored)} ignored"]
+    lines += [f"- {name}: {why}" for name, why in (due | ignored).items()]
     text = (root / times.times.FILE.relative_to(times.times.ROOT)).read_text(encoding="utf-8")
     verdict = times.judge(times.rows_of(text), times.times.endpoints(root), now)
     endpoints = [(name, reason) for reason, names in verdict.problems.items() for name in names]
-    lines += ["", f"{len(endpoints)} of {verdict.routes} endpoints are due"]
+    lines += ["", f"{len(endpoints)} of {verdict.routes} endpoints are due, {len(verdict.ignored)} ignored"]
     lines += [f"- {name}: {times.REASONS[reason][0]}" for name, reason in endpoints]
+    lines += [
+        f"- {name}: {why}, ignored until {until:{results.TIME}}" for name, (why, until) in verdict.ignored.items()
+    ]
     return "\n".join(lines)
 
 
@@ -338,7 +359,7 @@ def started(checkout: Checkout, name: str) -> Any:
 
 
 def line_of(checkout: Checkout, name: str, run: Any) -> str:
-    values = (SCHEMA, name, *run, sources(checkout, name))
+    values = (SCHEMA, name, *run[: len(FIELDS) - 3], sources(checkout, name))  # `ignored_until` is no value of a run
     return json.dumps(dict(zip(FIELDS, values, strict=True)))
 
 
@@ -376,10 +397,11 @@ def main(
     args = parser.parse_args(argv)
     try:
         if args.part == "list":
-            print(touched_text(root, args.base)[0] if args.base else due_text(root, now or datetime.now(UTC)))
+            now = now or datetime.now(UTC)
+            print(touched_text(root, args.base, now)[0] if args.base else due_text(root, now))
             return 0
         if args.part == "check":
-            return touched_check(root, args.base)
+            return touched_check(root, args.base, now or datetime.now(UTC))
         checkout = opened(root)
         if args.part == "run":
             return run_all(checkout, args.runs, now)
@@ -406,7 +428,9 @@ def entered(checkout: Checkout, found: Iterable[tuple[str, Any]], now: datetime 
             print(error, file=sys.stderr)
             return 1
         row = results.held(checkout.file)[name]
-        kept = "" if row == run else f", not entered: the row of {row.last_run} ({row.result}) stays"
+        kept = (
+            "" if results.times.bare(row) == run else f", not entered: the row of {row.last_run} ({row.result}) stays"
+        )
         print(f"{name}: {run.result}{kept}", file=sys.stderr)
         code = max(code, int(bool(kept) or run.result != "pass"))
     return code
