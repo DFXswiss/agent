@@ -26,7 +26,7 @@ import pytest
 
 from agent_hub.monitoring import capacity, rollup
 from agent_hub.monitoring.rollup import hour_start
-from agent_hub.platform import fleet
+from agent_hub.platform import fleet, routes
 from tests.platform.hub import statement_budget
 from tests.platform.hub.autofix.test_autofix_timing import Timer
 from tests.platform.hub.conftest import HubDatabase
@@ -169,6 +169,8 @@ def test_the_test_vm_designation_holds_the_bound(seeded: tuple[Watch, str], monk
     monkeypatch.setattr(watch.hub.app, "middleware_stack", timer)
 
     def read_fleet() -> dict[str, Any]:
+        # every call builds the answer in full (the kept answer would serve it unchanged, also across `KIND_SQL`)
+        routes._FLEET.clear()
         response = reader.browser.get("/v1/platform/fleet")
         assert response.status_code == 200, response.text
         return dict(response.json())
