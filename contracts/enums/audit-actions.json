@@ -1182,6 +1182,10 @@
       "group": "read"
     },
     {
+      "action": "read.device.release_update",
+      "group": "read"
+    },
+    {
       "action": "read.device.guest_links",
       "group": "read"
     },

@@ -11,7 +11,8 @@ have a canary already (`created`). The hub never reads the task's instruction. I
 release commit, once the request's merge made exactly this commit and exactly this request closed the device, one of
 the platform's own (`rollout.FOREIGN`). A newer request that took the pause over holds it: the canary starts no more.
 The scheduler then places the task there, with the session, the commit path and the model access of every task. A
-repeated call answers the same canary; another device or commit is refused.
+repeated call answers the same canary; another device or commit is refused. The task stays with this device: when the
+device fails, the canary fails, and the hub gives the task to no other one (owner decision of 2026-12-25).
 
 **The head of the branch** (`read_heads`, the job `release.facts`): every pass reads the head of `BRANCH`, its parents
 and GitHub's state of its signature for the organizations with a waiting canary, whatever the canary does, and keeps
@@ -27,8 +28,10 @@ sealed), so the new head of the fixed branch after the push stands for it.
 merge was refused for a reason after which the request takes no approval again (`review.RENEWABLE`), the rollout opened
 a device of the request again (`stop`, called by `release reopen`), its session or task was ended, no rollout named a
 device within the longest validity of a release text (`text.MAX_VALIDITY`, section 3), or the named device took no
-session within `RUN_MAX` of the binding. The same transaction ends the hold, so the task is tied to a device at most
-until then (rule E-78).
+session within `RUN_MAX` of the binding.
+
+**Every end closes the task** in the same transaction, passed, failed or without a run: that ends the hold, so the task
+is tied to a device at most until then, and nothing is left the hub could move (rule E-78).
 
 **Lock order.** The global audit lock comes before the canary's row at every writer that appends an audit row (`run`,
 `_one`, `release reopen`), as before the task rows (`agent_hub.sessions.taskstate`, module docstring): no transaction
@@ -53,7 +56,7 @@ from agent_hub.billing import credit
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
 from agent_hub.merging.policy import TokenSource
-from agent_hub.release import approvals, facts, gate, review, rollout
+from agent_hub.release import approvals, facts, gate, review, rollout, update
 from agent_hub.release.rollout import Outcome
 from agent_hub.release.text import MAX_VALIDITY
 from agent_hub.scheduler import load, reach
@@ -287,12 +290,13 @@ def _refusal(
     row = connection.execute(_CLOSED_BY, (device,)).fetchone()
     if row is None:
         return rollout.UNKNOWN
+    runner = update.expected(connection, found.release, device, commit)
     serving = {item.device_id for item in load.candidates(connection, found.wg, now, online)}
     unread = found.read_at is None or found.read_at < now - facts.MAX_AGE
     checks = (
         (rollout.FOREIGN, row[2] != rollout.PLATFORM),
         (Outcome(False, "This release request did not close the device."), row[0] != found.request),
-        (Outcome(False, "The runner of the device does not run this release."), row[1] != commit),
+        (Outcome(False, "The runner of the device does not run this release."), row[1] != runner),
         (Outcome(False, "The device does not serve the workgroup of the canary task."), str(device) not in serving),
         (Outcome(False, "The hub has no current read of the canary branch yet.", running=True), unread),
     )
@@ -423,7 +427,7 @@ def _unplaced(found: Canary, newest: str | None, now: datetime) -> str | None:
 
 
 End = tuple[str, str | None]
-"""How a canary ends: `("passed", None)` or `("failed", <reason>)`."""
+"""How a canary ends: `("passed", None)`, `("failed", <reason>)` or, without a run, `("ended", <reason>)`."""
 
 
 def _made(found: Canary, pushed: datetime, late: bool) -> End | None:
@@ -472,8 +476,8 @@ def _finish(
     _audit(connection, cast(Canary, _locked(connection, found.task)), f"canary_{state}", now)
 
 
-def _end(connection: Connection, found: Canary, reason: str, now: datetime, effects: Effects) -> None:
-    """End a canary that never had a device: its task is closed and held no more, in one transaction."""
+def _end(connection: Connection, found: Canary, end: End, now: datetime, effects: Effects) -> None:
+    """End a canary: its task is closed and held no more, in one transaction (module docstring)."""
     from agent_hub.sessions import rows  # noqa: PLC0415 - as `agent_hub.tasks.completion`
     from agent_hub.tasks.service import stop_sessions  # noqa: PLC0415 - the service imports this module
 
@@ -483,7 +487,8 @@ def _end(connection: Connection, found: Canary, reason: str, now: datetime, effe
         stop_sessions(connection, closed, now, HUB, effects)
         audit(connection, HUB, "task.close", closed, now, detail={"by": "hub"})
         effects.org_frame(closed.org_id, "task", rows.task_json(connection, closed.id) or {})
-    _finish(connection, found, "ended", reason, now)
+    state, reason = end
+    _finish(connection, found, state, reason, now, head=found.seen if state == "passed" else None)
 
 
 def _one(pool: Any, task: UUID, now: datetime) -> None:
@@ -495,15 +500,15 @@ def _one(pool: Any, task: UUID, now: datetime) -> None:
         if found is None or found.state != "waiting":
             return
         ran, newest = _ran(connection, task)
+        end: End | None = None
         if ran is None:
             reason = _unplaced(found, newest, now)
             if reason is not None:
-                _end(connection, found, reason, now, effects)
+                end = "ended", reason
         else:
-            ended = judge(found, ran, now)
-            if ended is not None:
-                state, reason = ended
-                _finish(connection, found, state, reason, now, head=found.seen if state == "passed" else None)
+            end = judge(found, ran, now)
+        if end is not None:
+            _end(connection, found, end, now, effects)
     effects.flush()
 
 

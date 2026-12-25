@@ -28,6 +28,7 @@ answers of `agent-runner` per release. Every command the script runs goes throug
 | images before the switch | `not_switched`, nothing built |
 | a plan without a decision | `release.plan.output <cause>`, then `plan_failed`; 1 |
 | the caller's working directory | every command runs in `/` |
+| the update service of a Mac | installed once a release command names the approval keys, kept current without them |
 | usage | exit 64 |
 """
 
@@ -255,6 +256,14 @@ class FakeDevice:
         self.lock_text: str | None = None
         """What `git show <sha>:scripts/macos-package/lock.json` prints instead (None: `lock`; "": missing)."""
         self.fetched: list[str] = []
+        self.service = base.parent / "service"
+        """The directory of the update service (`System.update_base`), with its LaunchDaemon beside it."""
+        self.service_script = "# self_update.py\n"
+        """`scripts/release/self_update.py` of every commit, at GitHub and in the device's clone."""
+        self.service_loaded = False
+        self.service_calls: list[str] = []
+        """The `launchctl` actions on the update service that change something."""
+        self.python_foreign = True
 
     @property
     def pid(self) -> Path:
@@ -290,11 +299,19 @@ class FakeDevice:
             system_name=lambda: "Darwin",
             host_tools=self.tools,
             mounted=lambda path: path in self.mounts,
+            update_base=self.service,
+            update_plist=self.service.with_suffix(".plist"),
+            foreign_python=lambda _python, _home: self.python_foreign,
         )
 
     def fetch(self, url: str, limit: int) -> bytes:
-        assert limit == ru.MAX_TARBALL
         self.fetched.append(url)
+        if url.endswith("/" + ru.UPDATE_SCRIPT):
+            assert limit == ru.MAX_SCRIPT
+            if "download" in self.fail:
+                raise ru.Red("download")
+            return self.service_script.encode()
+        assert limit == ru.MAX_TARBALL
         return self.tarballs[url]
 
     def account(self, name: str) -> dict[str, str]:
@@ -353,6 +370,8 @@ class FakeDevice:
 
     def launchctl(self, args: list[str]) -> Any:
         action = args[0]
+        if any(ru.UPDATE_LABEL in arg or arg == str(self.service.with_suffix(".plist")) for arg in args[1:]):
+            return self.launch_service(action, args)
         failed = self.once(args)
         if failed is not None:
             return ru.Done(failed)
@@ -377,6 +396,20 @@ class FakeDevice:
             self.connect()
         return ru.Done(0)
 
+    def launch_service(self, action: str, args: list[str]) -> Any:
+        """`launchctl` on the update service, never on the runner's daemon."""
+        if action == "print":
+            return ru.Done(0 if self.service_loaded else 113)
+        self.service_calls.append(action)
+        if action == "bootstrap":
+            assert args[1:] == ["system", str(self.service.with_suffix(".plist"))]
+            assert not self.service_loaded  # launchd refuses a loaded one
+            self.service_loaded = "service_bootstrap" not in self.fail
+            return ru.Done(0 if self.service_loaded else 5)
+        assert args == ["bootout", f"system/{ru.UPDATE_LABEL}"]
+        was, self.service_loaded = self.service_loaded, False
+        return ru.Done(0 if was else 3)
+
     def as_user(self, argv: list[str]) -> Any:  # noqa: PLR0911, PLR0912, PLR0915 - one branch per command
         word = Path(argv[0]).name
         failed = self.once(argv)
@@ -394,6 +427,8 @@ class FakeDevice:
                 self.known.add(argv[-1])
             elif sub == "cat-file":
                 return ru.Done(0 if argv[-1].split("^")[0] in self.known else 128)
+            elif sub == "show" and argv[-1].endswith(":" + ru.UPDATE_SCRIPT):
+                return ru.Done(0, self.service_script)
             elif sub == "show" and argv[-1].endswith(":" + ru.PROGRAM_LOCK):
                 if self.lock_text == "":
                     return ru.Done(128, "", "path does not exist")
@@ -3359,3 +3394,138 @@ def test_a_new_release_on_the_hub_host_without_hub_connection_goes_back(hub_host
     assert (current(hub_host), hub_host.started) == (OLD, OLD)
     services = [call[1] for call in hub_host.calls if call[0] == "systemctl" and call[1] != "show"]
     assert services == ["stop", "daemon-reload", "start", "stop", "daemon-reload", "start"]
+
+
+# -- the update service of a Mac (ADR-1821 section 14) ------------------------------------------------------------
+
+KEY, SECOND_KEY = "SHA256:" + "A" * 43, "SHA256:" + "B" * 42 + "+"
+DEVICE_ID = "0193002d-0000-7000-8000-0000000000d1"
+
+
+def names(device: FakeDevice, *keys: str) -> None:
+    """The release command names the approval keys from now on."""
+    conf = device.base.parent / "release.conf"
+    kept = [found for found in conf.read_text(encoding="utf-8").splitlines() if "RELEASE_APPROVERS" not in found]
+    conf.write_text("\n".join([*kept, f"RELEASE_APPROVERS={','.join(keys)}"]) + "\n", encoding="utf-8")
+
+
+@pytest.fixture
+def mac(device: FakeDevice) -> FakeDevice:
+    """A device whose operator named one approval key."""
+    (device.home / "device.json").write_text(json.dumps({"device_id": DEVICE_ID}), encoding="utf-8")
+    names(device, KEY)
+    return device
+
+
+def test_the_first_release_command_that_names_the_keys_installs_the_update_service(mac: FakeDevice) -> None:
+    assert main(mac, "all", "--commit", NEW) == 0
+    assert "release.host update=installed" in mac.lines
+    url = f"https://raw.githubusercontent.com/DFXswiss/agent/{NEW}/scripts/release/self_update.py"
+    assert url in mac.fetched  # as root from GitHub, never from the runner account's clone
+    assert (mac.service / "self_update.py").read_text(encoding="utf-8") == mac.service_script
+    assert json.loads((mac.service / "config.json").read_bytes()) == {
+        "approvers": [KEY],
+        "device_id": DEVICE_ID,
+        "order": str(mac.home / "release" / "order.json"),
+        "current": str(mac.base / "current"),
+    }
+    plist = plistlib.loads(mac.service.with_suffix(".plist").read_bytes())
+    assert plist["Label"] == "swiss.dfx.agent-runner.update"
+    assert plist["ProgramArguments"] == ["/opt/python3.12", "-I", str(mac.service / "self_update.py")]
+    assert plist["EnvironmentVariables"] == {"PATH": "/usr/bin", "SUDO_USER": "admin"}
+    assert (plist["StartInterval"], plist["RunAtLoad"], "UserName" in plist) == (60, True, False)
+    assert mac.service_loaded
+    for path in (mac.service / "self_update.py", mac.service / "config.json", mac.service.with_suffix(".plist")):
+        assert stat.S_IMODE(path.stat().st_mode) == 0o644
+
+
+@pytest.mark.parametrize("value", [None, ""], ids=["no setting", "an empty one"])
+def test_without_named_keys_a_device_gets_no_update_service(device: FakeDevice, value: str | None) -> None:
+    if value is not None:
+        names(device)
+    assert main(device, "all", "--commit", NEW) == 0
+    assert not device.service.exists()
+    assert device.service_calls == []
+    assert not any("update=" in found for found in device.lines)
+
+
+def test_a_release_without_keys_keeps_whom_the_device_trusts_and_the_running_service(mac: FakeDevice) -> None:
+    """The service's own run names no key: it takes the new script along and never ends itself."""
+    assert main(mac, "all", "--commit", NEW) == 0
+    trusted = (mac.service / "config.json").read_bytes()
+    conf = mac.base.parent / "release.conf"
+    conf.write_text(conf.read_text(encoding="utf-8").replace(f"RELEASE_APPROVERS={KEY}\n", ""), encoding="utf-8")
+    mac.service_calls.clear()
+    mac.service_script = "# self_update.py of the next release\n"
+    assert main(mac, "all", "--commit", OTHER) == 0
+    assert (mac.service / "self_update.py").read_text(encoding="utf-8") == mac.service_script
+    assert (mac.service / "config.json").read_bytes() == trusted
+    assert mac.service_calls == []
+    assert mac.service_loaded
+
+
+def test_a_changed_key_list_alone_is_work_for_the_host(mac: FakeDevice) -> None:
+    """The release command skips a device whose plan has nothing to do, so the plan names a changed list."""
+    assert main(mac, "all", "--commit", NEW) == 0
+    mac.lines.clear()
+    assert main(mac, "plan", "--commit", NEW) == 0
+    assert "host=keep" in line(mac, "release.plan ")
+    names(mac, SECOND_KEY)
+    mac.lines.clear()
+    assert main(mac, "plan", "--commit", NEW) == 0
+    assert "host=do" in line(mac, "release.plan ")
+    assert main(mac, "images", "--commit", NEW) == 0
+    assert json.loads((mac.service / "config.json").read_bytes())["approvers"] == [SECOND_KEY]
+    assert mac.service_calls[-2:] == ["bootout", "bootstrap"]
+    assert mac.service_loaded
+
+
+def test_a_key_of_another_form_stops_the_release_command(mac: FakeDevice) -> None:
+    names(mac, KEY, "SHA256:short")
+    assert main(mac, "all", "--commit", NEW) == 1
+    assert "reason=conf_invalid" in line(mac, "release.red ")
+    assert current(mac) == OLD
+
+
+def _python_of_the_runner(mac: FakeDevice) -> None:
+    mac.python_foreign = False
+
+
+def _no_device(mac: FakeDevice) -> None:
+    (mac.home / "device.json").unlink()
+
+
+def _no_download(mac: FakeDevice) -> None:
+    mac.fail["download"] = 1
+
+
+def _no_bootstrap(mac: FakeDevice) -> None:
+    mac.fail["service_bootstrap"] = 1
+
+
+@pytest.mark.parametrize(
+    ("breaks", "reason", "loaded"),
+    [
+        (_python_of_the_runner, "update_python", False),
+        (_no_device, "update_device_unknown", False),
+        (_no_download, "update_download", False),
+        (_no_bootstrap, "update_bootstrap", False),
+    ],
+)
+def test_a_service_that_cannot_be_installed_is_red_and_the_new_runner_stays(
+    mac: FakeDevice, breaks: Callable[[FakeDevice], None], reason: str, loaded: bool
+) -> None:
+    breaks(mac)
+    assert main(mac, "all", "--commit", NEW) == 4
+    assert f"reason={reason}" in line(mac, "release.red ")
+    assert current(mac) == NEW
+    assert mac.service_loaded is loaded
+
+
+def test_root_starts_no_python_the_runner_account_can_change(tmp_path: Path) -> None:
+    home, python = tmp_path / "home", tmp_path / "bin" / "python3"
+    home.mkdir()
+    python.parent.mkdir()
+    python.touch()
+    assert ru.foreign_python(str(python), home) is False  # the same owner as the home
+    assert ru.foreign_python("/usr/bin/env", home) is (home.stat().st_uid != 0)

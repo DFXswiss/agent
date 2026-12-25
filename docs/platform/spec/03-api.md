@@ -5719,6 +5719,16 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
 - Endpoint: `POST /v1/device/run-placements/cancel` **(ADR-1776)**
   - Right: device, `device` (the attempt's source, else `404 not_found`); only while `placed_test_runs` is on
   - Request → Response: body `{placement_id, reason}` (`operation_ended`, `session_ended`, `task_closed`, `credit_exhausted`, `restart`) → `{state}`: a live attempt ends `cancelled` and its ticket closes; an ended one keeps its state.
+- Endpoint: `GET /v1/device/release-update` **(ADR-1821)**
+  - Right: device, `device` (platform devices only, else `403 forbidden`)
+  - Request → Response: no query → `{update}`: the open update a production rollout ordered for the calling device ([ADR-1821](../adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 14), or null.
+    An update is `{device_id, request, commit, text, signatures}`: the request ID, the release commit, the release text and at most 16 approvals exactly as the persons signed them; the device proves all of it itself.
+    The answer for one update stays the same while it is open; one not started within 15 minutes, or whose device a person took over before it started, is not answered any more (read resource `device.release_update`).
+- Endpoint: `POST /v1/device/release-update/report` **(ADR-1821)**
+  - Right: device, `device` (platform devices only, else `403 forbidden`)
+  - Request → Response: body `{request, state, reason, exit, runner}` (`state` `started`, `done` or `failed`; `reason` exactly with `failed`, `exit` the exit code of the update, `runner` the release the runner runs after a done one) → `{}`.
+    It moves the calling device's own update forward and writes `pr.release_approval` (`update_started`, `update_done`, `update_failed`, actor the device); a repeated report, or one after the end, changes nothing.
+    No update of that request for this device is `404 not_found`.
 - Endpoint: `GET /v1/device/launcher/orders` **(ML-03)**
   - Right: device, `device` (platform devices only, else `403 forbidden`); only while the feature `vm_launcher` is on, else no route (`404`)
   - Request → Response: no query → `{orders:[order], report_s}`: the minimal VM launcher of the calling runner device fetches the hub's queued orders whose `expires_at` has not passed, oldest first, at most 32 (`contracts/launcher/objects.json` `order`, [ADR-2020](../adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) section 4).

@@ -88,6 +88,9 @@ ML-05; `IMAGE_ROUTES`: `POST /v1/device/image-builds/{id}/report` and `POST /v1/
 widened in migration `20261223114500_vm_images`) wait the same way; the routes write no audit row of their own (their
 record is `hub.vm_image_build` and `hub.vm_image` with their history).
 
+So do the rows `pr.release_approval` of a device's update in a production rollout and the write log's first rows of its
+report (ADR-1821 section 14; `RELEASE_ROUTE`, migration `20261225105448_release_update`), ordered per release request.
+
 `status` is what `GET /v1/orgs/{org}/audit/verify` tells of these rows (`agent_hub.audit.verification`): how many wait
 and since when.
 """
@@ -135,8 +138,9 @@ ROUTE = ("PUT", "/v1/orgs/{org}/pull-overview")
 write log rows wait here (`deferrable_write`, module docstring)."""
 HEAD_READ_ROUTE = ("PUT", "/v1/github-identities/{id}/head-read-installation")
 """The route of `github.head_read_installation` (ADR-1778 section 9), which takes the same way as `ROUTE`."""
-TARGETED = ("device.launcher_order",)
-"""The actions whose rows are written with `record_targeted`, ordered per target (module docstring, ML-03)."""
+TARGETED = ("device.launcher_order", "pr.release_approval")
+"""The actions whose rows are written with `record_targeted`, ordered per target (module docstring, ML-03; of the
+release approvals only the rows of `agent_hub.release.update`, ADR-1821 section 14)."""
 LAUNCHER_ROUTES = (("POST", "/v1/device/launcher/orders/{id}/result"), ("POST", "/v1/device/launcher/report"))
 """The routes of the minimal VM launcher whose write log rows wait here (ADR-2020 section 4, ML-03)."""
 CI_PLACEMENT_ROUTES = tuple(
@@ -157,6 +161,9 @@ GUEST_LINK_ROUTES = (
 IMAGE_ROUTES = (("POST", "/v1/device/image-builds/{id}/report"), ("POST", "/v1/platform/image-builds"))
 """The routes of the images of the VMs whose write log rows wait here (ADR-2020 D-2020-8, ML-05; `agent_hub.images`,
 migration `20261223114500_vm_images`)."""
+RELEASE_ROUTE = ("POST", "/v1/device/release-update/report")
+"""The report of a device's own update, whose write log rows wait here (ADR-1821 section 14,
+`agent_hub.release.update`, migration `20261225105448_release_update`)."""
 ROUTES = (
     ROUTE,
     HEAD_READ_ROUTE,
@@ -165,6 +172,7 @@ ROUTES = (
     *WORK_PLACEMENT_ROUTES,
     *GUEST_LINK_ROUTES,
     *IMAGE_ROUTES,
+    RELEASE_ROUTE,
 )
 """Exactly the write routes whose write log rows wait here, method and route template each (their own rows: `ORDERED`
 and `TARGETED`; the routes of a placed CI check write none)."""

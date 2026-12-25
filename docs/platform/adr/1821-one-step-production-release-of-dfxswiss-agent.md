@@ -2,6 +2,7 @@
 
 Status: Proposed (2026-12-19), on the owner's order of 2026-12-19 for DFXswiss/agent only.
 Amended on 2026-12-24: one approval orders the release instead of two, as the correction of 2026-12-21 of ADR-758 decided for production.
+Amended on 2026-12-25 by two decisions of the owner: the platform's runner devices install the approved release by themselves (section 14), and the canary task stays on its device (section 13).
 Amends, for exactly the release pull request `staging` -> `main` of DFXswiss/agent, three rules.
 The rule of `CONTRIBUTING.md` that only a person merges into `main` ("Three environments" and "Release flow").
 [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md): "a release only a person merges".
@@ -400,10 +401,10 @@ The hub starts none by itself: without a person's counting approval of the reque
   Creating the canary is a step of its own after the approval: when it fails, the page says why and offers it again while the request is valid, and the approval stays as it is.
   An older hub answers no `canary`, and the page then creates none.
 - **It waits without a device.**
-  Until one of its sessions had a device or the canary ended, every device counts as offline for the task (`device_offline`), whatever is free.
+  Until the rollout names its device, every device counts as offline for the task (`device_offline`), whatever is free; afterwards every other one does, for the canary's whole life.
 - **Bound by the rollout.**
   `agent-hub release canary <device> <commit> <request>` on the hub's host names the device.
-  It does so only when the request is ordered, its merge request made exactly this commit, the device is one of the platform's own, closed by exactly this request, its runner names exactly this commit, and the kept head of the canary branch was read within the last 180 seconds.
+  It does so only when the request is ordered, its merge request made exactly this commit, the device is one of the platform's own, closed by exactly this request, its runner names the release it runs after its update (section 14), and the kept head of the canary branch was read within the last 180 seconds.
   That head is kept as the one before the run.
   From then on the scheduler may place exactly this task on exactly this device; the device stays closed for every other work.
   When a newer request takes the pause over before the canary started, the canary does not start any more.
@@ -419,17 +420,68 @@ The hub starts none by itself: without a person's counting approval of the reque
   A merge refused for a reason after which section 7 takes a new approval ends it not, because the same request may be approved again (section 7) and has one canary only.
   The 24 hours end with the naming: a device named late has its full hour.
   The 24 hours are the longest validity of a release text (section 3), one constant in the code.
-  The same step lifts the restriction to the named device: a task a person opens again is placed like every other, and the canary's record stays as it ended.
+  Every end of a canary, passed, failed or without a run, closes its task in the same transaction and lifts the restriction to the named device: a task a person opens again is placed like every other, and the canary's record stays as it ended.
 - **The rules on runner devices.**
   Nothing is stored or installed on the device for the canary (E-62).
   The canary checks a device after its update, so the check itself needs that device.
-  It binds no kind of work to a device (E-78 point 6): any runner device of the platform can be the canary, and it is one single piece of work, ordered by the approving person's click and placed by the rollout's command.
-  The restriction to the named device is bounded: it lasts only until the first placement or the canary's time limit, one hour after the device was named.
-  When the canary ends without a placement (`not_placed`), its command answers exit 1, so the rollout stops, and the same step closes the task and lifts the restriction; closing is what the hub does with every task that is over, so no second way is needed.
-  After the first placement the task is like every other: when the device fails, the hub gives it to another one, and the canary counts as failed (`moved`) unless the named device had made its verified commit before.
+  The task stays on that device from the naming to the canary's end: the owner's decision of 2026-12-25, the one exception of E-78 point 6.
+  Any runner device of the platform can be the canary, and it is one single piece of work, ordered by the approving person's click and placed by the rollout's command; no kind of work is bound to a device.
+  Its session runs in a Lima VM like every other, never on macOS.
+  When the device does not take the task within one hour (`not_placed`), or its session fails there (`session_failed`), the command answers exit 1 with the reason and the rollout stops; the hub gives the task to no other device.
+  The reason `moved` stays as a guard: a canary whose session ran elsewhere never passes.
 - **Audit.**
   Each step writes `pr.release_approval` with the event `canary_created` (the person), `canary_bound`, `canary_passed`, `canary_failed` or `canary_ended` (the hub), the task and the device.
 - Not chosen: a task the hub creates itself (it would need a key that opens or seals content); a fixed technical account (a standing right to write that nobody uses); the runner's health check as the proof (it makes no commit).
+
+### 14. The devices install the approved release
+
+Amended on 2026-12-25 by the owner's decision that the runner devices update themselves, a narrow exception of rule [E-96](../KONZEPT.md#e-96) ([ADR-2020](2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md), amendment of the same day).
+It is the pull [ADR-758](758-three-environments-each-follows-its-branch.md) section 6 asks for: no host holds a key to a device, and nobody runs a command on one.
+There is no feature switch.
+
+- **The order.**
+  `agent-hub release update <device> <commit> <request>` on the hub's host orders the update of one device.
+  It does so only when the request's merge made exactly this commit and exactly this request closed the device.
+  A device a person closed stays untouched: exit 76, also when the person takes it over before it starts.
+  One device gets one order per request (`hub.release_update`); a repeated call answers what became of it, and an order that ended is never given again.
+- **The runner carries it.**
+  The runner of a platform device asks `GET /v1/device/release-update` once a minute and writes the answer to `release/order.json` in its home: the commit, the release text and the approvals exactly as the persons signed them.
+  It decides nothing and installs nothing.
+- **A service of root checks it.**
+  The LaunchDaemon `swiss.dfx.agent-runner.update` (`scripts/release/self_update.py`) looks at that file once a minute and ends at once without a new order.
+  It trusts nothing in the file and nothing the hub says.
+  Its own root-owned configuration names the approval keys it accepts, the device's ID and the two paths it reads; an operator's release command wrote it.
+- **What it proves, all before anything is installed:**
+  - the order names this device, and this device did not try this request before;
+  - the text is a release text of section 3, issued in the past, and the present lies before its `not-after`;
+  - every signature verifies over exactly this text, in the form and the namespace of section 4, with the person present and verified, and its key is one the operators named;
+  - the commit GitHub serves is the merge of exactly the approved base and head, with exactly the approved tree;
+  - the commit contains the release installed now, and the last one this service installed: an old approval never brings an older release back.
+- **A refusal changes nothing.**
+  The first check that fails ends the order with its reason, the hub stores it, the command prints it in one sentence, and the rollout stops at that device.
+  The other devices stay as they are.
+- **What it runs.**
+  Exactly one command: `runner_update.py` of the proven commit with `all --commit <commit>`.
+  No field of the order becomes an argument, a path or an address, except that commit after its proof.
+  That script is the existing update: it waits for the operations, keeps the running VMs and their sessions, and goes back to the previous release by itself when the new one does not come up.
+- **The result.**
+  The service writes `started`, then `done` or `failed`, bound to the digest of the order; the runner posts it to `POST /v1/device/release-update/report`.
+  `done` is the device's claim: the command answers 0 only when the device is also connected with the release its runner must run now.
+  An order the device does not start within 15 minutes fails as `not_started`, and so does the rollout.
+  A run that was cut off ends as `interrupted` and is never resumed.
+- **The first device.**
+  The first device of the rollout updates, runs the canary task of section 13 and only then the next device is ordered.
+- **Installed once by an operator.**
+  A device gets the service with the first release command that names the approval keys (`RELEASE_APPROVERS`, [platform-release.md](../runbooks/platform-release.md) section 2.4); a device without it answers `service_missing`.
+  Every later release keeps the script current; whom a device trusts changes only with an operator's release command, never with a release the service installs.
+- **Speed.**
+  Both routes read or write rows by their key, wait for no lock of the audit log and answer within 100 ms.
+- **Limits, stated plainly:**
+  - the update runs as root and starts programs of the runner's environment, as the operator's command always did; the service adds no new reach, it only starts the same script without a person;
+  - a changed LaunchDaemon of the service counts from the next start of the Mac, because the service cannot replace the process it runs in;
+  - an operator who takes a device over in the minute after it fetched its order may still see that update run;
+  - the exception covers the runner's own software alone: no build, test or session runs on macOS because of it, and the CI controller of one device is not part of it.
+- Not chosen: an SSH key of the hub's host to the devices (one key that opens every device); a dispatcher of the runner account (the account that runs sessions could then install software as root); a signature of the hub as the proof (a hub that was taken over could then install anything).
 
 ## Settled points
 
@@ -445,6 +497,7 @@ The hub starts none by itself: without a person's counting approval of the reque
 - A release grant alone, an expired, stale or replayed approval, and any automatic path never merge `main`.
 - A merge that does not produce exactly the approved parents and tree never deploys.
 - An admin of the organization can release with checks that did not pass, but only with named ones GitHub does not require and never unnoticed: the names stay in the audit log.
+- A rollout reaches every device without a person's command on it; the device's own service decides whether a release is the approved one.
 - The target keeps its own trust: its allowlist, its own fetch of `main` and its own verification decide.
 
 ## Alternatives considered
