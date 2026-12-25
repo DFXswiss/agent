@@ -401,8 +401,8 @@ def test_upload_failures_are_retried_or_refused_and_a_missing_commit_is_resumed(
 def test_an_upload_begun_with_the_large_pieces_of_an_older_runner_goes_on(
     rig: Rig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The cache keeps the pieces as they were sealed: an upload an older runner began with pieces of 2 MiB goes on after
-    the update with the pieces that are missing, each at its old size, and the commit names them all."""
+    """The cache keeps the pieces as they were sealed: an upload an older runner began with pieces of 2 MiB goes on
+    after the update with the pieces that are missing, each at its old size, and the commit names them all."""
 
     async def body(env: Any) -> None:
         ck, sid = await prepared(env, data=bulky(random.Random(11).randbytes(3 * crypto.CHUNK_BYTES)))
