@@ -828,6 +828,13 @@ def test_the_one_who_changed_something_waits_for_its_own_build_also_beside_other
     assert not building()
 
 
+def test_the_answer_is_built_at_the_start_before_anyone_asks(watch: Watch) -> None:
+    """The lifespan builds the fleet's answer before the hub serves (`routes.warm_fleet`): a finished answer is there
+    before the first request."""
+    states = routes._FLEET.get(watch.hub.pool, {})
+    assert any(state.kept is not None for state in states.values())
+
+
 def test_a_kept_answer_is_current_only_within_its_second_with_its_starts_and_its_cap() -> None:
     now = datetime(2026, 12, 25, 8, 0, tzinfo=UTC)
     starts = restarts.STATE.served(now)
@@ -866,6 +873,7 @@ def test_a_failed_computation_reaches_every_reader_and_the_next_read_computes_ag
     watch: Watch, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     first, second = admin(watch), admin(watch, "inviter")
+    routes._FLEET.clear()  # no finished answer (not the one of the start): the second reader joins the build
     held = HeldOverview()
     held.fail = HubError("unavailable")
     held.install(monkeypatch)

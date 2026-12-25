@@ -95,6 +95,19 @@ write log's `request.write` and `request.refused` are appended as before, except
 `agent_hub.audit.readwait.ROUTES`, ADR-1191 V51, ML-20)."""
 
 
+NO_FLUSH_WAIT = "SELECT pg_catalog.set_config('synchronous_commit', 'off', true)"
+"""`synchronous_commit` off for the transaction of a repeat row only (`_no_flush_wait`)."""
+
+
+def _no_flush_wait(connection: Any) -> None:
+    """The transaction of the sweeper's repeat rows commits without waiting for PostgreSQL to flush the log to the disk
+    (as `agent_hub.audit.readwait._TRY`): under a load of synchronous commits that wait took over 100 ms (a `COMMIT` of
+    `task read_log` of 114.0 ms in the timing run `tr-77c2b05dbf41`, ADR-1191). A repeat count is lost already when the
+    process is killed (module docstring); a crash of the database within the next flush of the log writer loses at most
+    the repeat rows of that sweep, never a first row, and every later synchronous commit flushes them."""
+    connection.execute(NO_FLUSH_WAIT)
+
+
 def _result(status: int) -> str:
     if status < 300:
         return "ok"
@@ -469,6 +482,7 @@ class ReadLog:
         False, with nothing appended, while another transaction holds it."""
         rows = [self._repeat_row(window) for window in chunk]
         with transaction(self._pool) as connection:
+            _no_flush_wait(connection)
             return try_append_audits(connection, rows) is not None
 
     def _store_repeats(self, chunk: list[_Window]) -> None:
@@ -477,6 +491,7 @@ class ReadLog:
         waits too."""
         rows = [(self._repeat_row(window), window.waiting if window.first_seq is None else None) for window in chunk]
         with transaction(self._pool) as connection:
+            _no_flush_wait(connection)
             ids = readwait.store_repeats(connection, rows)
         with self._lock:
             self._stored_last = max(ids)

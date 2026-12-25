@@ -194,7 +194,17 @@ UNBOUNDED = 2**63 - 1
 """The `upto` of a single pass: every waiting row."""
 _WAITING: LiteralString = f"SELECT EXISTS (SELECT 1 FROM hub.audit_read_wait WHERE {_CHAINABLE})"
 _OPEN: LiteralString = f"SELECT id, {_COLUMNS} FROM hub.audit_read_wait WHERE {_CHAINABLE} ORDER BY id LIMIT %(batch)s"
-_TRY: LiteralString = "SELECT pg_catalog.pg_try_advisory_xact_lock(%s)"
+_TRY: LiteralString = (
+    "SELECT pg_catalog.pg_try_advisory_xact_lock(%s)"
+    " FROM (SELECT pg_catalog.set_config('synchronous_commit', 'off', true) OFFSET 0) s"
+)
+"""Tries the audit lock and sets `synchronous_commit` off for the pass's transaction only, in one statement (as
+`agent_hub.reports.projection._TRY_LOCK` and `agent_hub.http.nonces.INSERT` do): the pass's `COMMIT` does not wait for
+PostgreSQL to flush the log to the disk while it holds the audit lock. Under a load of synchronous commits that wait
+took over 100 ms (a `COMMIT` of `task read_log` of 114.0 ms in the timing run `tr-77c2b05dbf41`, ADR-1191). Nothing is
+lost that was durable: the rows a pass appends waited, committed, in `hub.audit_read_wait`, and a crash of the database
+before the flush undoes the whole pass, so they wait for the next one; every later synchronous commit flushes the log
+up to and past the pass."""
 _CHAINED: LiteralString = (
     "UPDATE hub.audit_read_wait w SET chained_seq = c.seq FROM unnest(%s::bigint[], %s::bigint[]) AS c(id, seq)"
     " WHERE w.id = c.id AND w.chained_seq IS NULL"

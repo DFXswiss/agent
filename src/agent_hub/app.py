@@ -60,6 +60,7 @@ from agent_hub.notifications import kinds as notification_kinds
 from agent_hub.notifications import preferences
 from agent_hub.operations import limits as operation_limits
 from agent_hub.orgs import logs as org_logs
+from agent_hub.platform.routes import warm_fleet
 from agent_hub.prflow import ready_writer
 from agent_hub.registry import (
     DECISION_FIELDS,
@@ -217,6 +218,14 @@ async def _shutdown_begun(context: HubContext, stream: StreamService) -> None:
     await stream.stop()
 
 
+async def _serving_started(context: HubContext, read_log: ReadLog, stream: StreamService) -> None:
+    """The read log's sweeper and the live streams start; then the fleet's answer is built, before the hub serves, so
+    the first readers find it finished (`agent_hub.platform.routes.warm_fleet`, ADR-1191)."""
+    await read_log.start()
+    await stream.start()
+    await warm_fleet(context)
+
+
 def _merging_stopped(*, installed: bool) -> None:
     if installed:
         merge_engine.uninstall()
@@ -287,8 +296,7 @@ def create_app(
             raise
         stream = StreamService(context)
         app.state.stream = stream
-        await read_log.start()
-        await stream.start()
+        await _serving_started(context, read_log, stream)
         installed = _merging_started(context, config, run_jobs=run_jobs)
         if run_jobs:
             runner.start()

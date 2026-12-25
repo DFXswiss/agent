@@ -420,6 +420,25 @@ def _fleet_start(context: HubContext, state: _FleetState, loop: asyncio.Abstract
     return task
 
 
+async def warm_fleet(context: HubContext) -> None:
+    """Build the first fleet answer at the hub's start (the lifespan, `agent_hub.app`, before the hub serves), outside
+    every request: the readers that come first share a finished answer, and the build's statements and caches are warm
+    before the first request. A failure is logged and is no failure of the start: the next reader builds again."""
+    loop = asyncio.get_running_loop()
+    try:
+        await _fleet_start(context, _fleet_state(context, loop), loop)
+    except Exception:
+        LOG.warning("fleet: the answer could not be built at the start; the first reader builds it", exc_info=True)
+
+
+def _fleet_kept(context: HubContext, state: _FleetState) -> KeptFleet | None:
+    """The newest finished answer of the pool, built on any event loop (the served hub's and a test client's): the
+    answer is bytes, so a loop that has built nothing yet shares the others'."""
+    loops = _FLEET.get(context.pool, {})
+    found = [kept for item in (state, *loops.values()) if (kept := item.kept) is not None]
+    return max(found, key=lambda kept: kept.began, default=None)
+
+
 async def fleet_for(context: HubContext, reader: str | None = None) -> FleetAnswer:
     """The fleet's answer for `reader` (its principal), after its right was checked:
 
@@ -434,7 +453,7 @@ async def fleet_for(context: HubContext, reader: str | None = None) -> FleetAnsw
     state = _fleet_state(context, loop)
     state.readers += 1
     try:
-        kept = state.kept
+        kept = _fleet_kept(context, state)
         running = state.running if state.running is not None and not state.running.done() else None
         if _fleet_shares(state, kept, reader, context.clock(), _fleet_cap(context)) and kept is not None:
             if running is None:
