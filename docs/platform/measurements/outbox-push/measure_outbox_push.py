@@ -2,9 +2,10 @@
 """ADR-1191 sections 2 and 6: where the time of every single push of `POST /v1/device/outbox` goes, at a volume like
 production's (`outbox_push_seed.py`).
 
-Copied with `outbox_push_seed.py` and `outbox_push_plans.py` into
-`tests/platform/hub/outbox/` to run (it needs the fixtures of that suite) and run alone with `-m timing -n 0 -s`;
-volume, cases, reading and commands: `docs/platform/measurements/outbox-push.md`.
+Copied as `test_measure_outbox_push.py`, with `outbox_push_seed.py` and `outbox_push_plans.py`, into
+`tests/platform/hub/outbox/` to run (it needs the fixtures of that suite, and `tests/platform/timing_guard.py` takes a
+test marked `timing` only from a file named `test_*.py`) and run alone with `-m timing -n 0 -s`; volume, cases, reading
+and commands: `docs/platform/measurements/outbox-push.md`.
 
 The hub records every request and statement itself (`agent_hub.http.timing`); this script keeps each of them with its
 begin and end under the request that owns it, so a push is split without a remainder: its statements, and the gaps

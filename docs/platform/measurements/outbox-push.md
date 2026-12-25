@@ -52,12 +52,14 @@ They are planner estimates (`reltuples`), not exact counts:
 - The largest single scope holds about 99.5 % of the events by production's statistics (`pg_stats`), so about 11.7 million.
   The scene gives this scope to the measured workgroup.
 - Every table but `hub.event` is seeded with exactly these counts; `hub.market_price` keeps the rows of the migrations.
-- The disk of a test VM does not hold all events: `BENCH_EVENT` lowers their number, and the report prints the number used.
-  A trial of the seed held 5,456,859 events with 5.8 GB free, 46 % of production's.
+- All events are seeded where the disk holds them; else `BENCH_EVENT` lowers their number.
+  The report prints the number used.
+- A trial of the seed in a work VM held 5,456,859 events with 5.8 GB free, 46 % of production's.
+  A test VM had 19.6 GB free (run `tr-5ec185b50345`, which ended before the seed), by that trial enough for all of them.
 
 How the scene differs from production:
 
-- Fewer events; each session that has events has as many as production has on average (278), so fewer sessions have some.
+- Fewer events where the disk does not hold all; each session that has events has as many as production has on average (278), so fewer sessions have some.
 - The sealed text and the header of the seeded events are minimal: about 0.75 kB an event with its indexes, against about 2.6 kB in production (31 GB over all rows; assumed to include the indexes).
 - So more of the table fits into memory than in production; what a read from the disk costs there is not shown.
 - The kinds of the events, the 100 devices, the 60 further scopes and the times of all rows are assumed.
@@ -66,7 +68,7 @@ How the scene differs from production:
 
 ## Plans of the statements on `hub.event`
 
-Because fewer events are seeded than production has, [outbox-push/outbox_push_plans.py](outbox-push/outbox_push_plans.py) shows for every statement of a push that reads or writes `hub.event` which plan it gets, seeded and at full size, side by side.
+Because fewer events may be seeded than production has, [outbox-push/outbox_push_plans.py](outbox-push/outbox_push_plans.py) shows for every statement of a push that reads or writes `hub.event` which plan it gets, seeded and at full size, side by side.
 
 1. **Run at three sizes** - a quarter, a half and all of the seeded events, `VACUUM (ANALYZE)` after each.
    Each statement runs under `EXPLAIN (ANALYZE, BUFFERS)` with its real parameters, on the push's own connection and in its transaction, and is undone before the push goes on.
@@ -93,11 +95,14 @@ What it does not prove:
 
 ## Run it
 
-Copy the three files into `tests/platform/hub/outbox/`, start PostgreSQL 16 with `shared_preload_libraries=pg_stat_statements` and `pg_stat_statements.track_planning=on`, then:
+Start PostgreSQL 16 with `shared_preload_libraries=pg_stat_statements` and `pg_stat_statements.track_planning=on`, then copy the three files and run the first one.
+Its copy must be named `test_*.py`: `tests/platform/timing_guard.py` stops a run whose tests marked `timing` lie in another file.
 
 ```bash
+cp docs/platform/measurements/outbox-push/outbox_push_*.py tests/platform/hub/outbox/
+cp docs/platform/measurements/outbox-push/measure_outbox_push.py tests/platform/hub/outbox/test_measure_outbox_push.py
 python -m pytest -c tests/platform/pytest.ini --confcutdir=tests/platform --import-mode=importlib \
-  -p no:cacheprovider -n 0 -s -m timing tests/platform/hub/outbox/measure_outbox_push.py
+  -p no:cacheprovider -n 0 -s -m timing tests/platform/hub/outbox/test_measure_outbox_push.py
 ```
 
 `BENCH_ROUNDS` sets the rounds, `BENCH_OUT` the file of the report and `BENCH_<TABLE>` the rows of a table.
