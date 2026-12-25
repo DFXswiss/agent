@@ -21,6 +21,7 @@ from agent_hub.http import timing
 from agent_hub.macbooking import store as bookings
 from agent_hub.orgs import logs
 from agent_hub.platformkey import store as platformkey
+from agent_hub.profiles import model
 from agent_hub.profiles import store as profiles
 from agent_hub.requests import store as requests
 from agent_hub.scheduler import load
@@ -77,7 +78,7 @@ def test_the_number_of_statements_is_the_same_for_one_organization_and_for_many(
         assert 0 < len(many[name]) <= MOST, (name, len(many[name]))
 
 
-def test_the_logs_no_request_read_yet_are_read_in_two_statements(
+def test_the_logs_no_request_read_yet_are_read_as_sets(
     varied: Varied, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     varied.grow(4)
@@ -86,7 +87,8 @@ def test_the_logs_no_request_read_yet_are_read_in_two_statements(
     logs.ORG_LOGS.clear()  # as after a start of the hub
     monkeypatch.setattr(Varied, "devices", {"runner device": varied.runner})
     cold = _statements(varied, monkeypatch)["runner device"]
-    assert len(cold) == len(warm) + 2
+    # two for the four organizations of the device, two for the one that only a notice names
+    assert len(cold) == len(warm) + 2 + 2
     with varied.connection() as connection:
         rows = logs.member_orgs(connection, varied.runner.id)
         platform = logs.platform_state(connection, varied.world.hub.config.platform_root_key)
@@ -202,11 +204,11 @@ def test_the_profiles_of_many_workgroups_are_those_of_each(varied: Varied) -> No
         expected = {}
         for org, wg in workgroups:
             named = {
-                name: profiles.Definition(profiles.SCOPE_BUILTIN, profile, None)
-                for name, profile in profiles.BUILTIN.items()
+                name: profiles.Definition(model.SCOPE_BUILTIN, profile, None)
+                for name, profile in model.BUILTIN.items()
             }
             for scope, name, operations, reads, at in connection.execute(FORMER_DEFINITIONS, (org, wg)).fetchall():
-                named[name] = profiles.Definition(scope, profiles.Profile(name, frozenset(operations), reads), at)
+                named[name] = profiles.Definition(scope, model.Profile(name, frozenset(operations), reads), at)
             expected[wg] = named
         assert profiles.definitions_many(connection, workgroups) == expected
         assert profiles.definitions(connection, *workgroups[0]) == expected[workgroups[0][1]]
@@ -248,7 +250,7 @@ def test_the_executors_are_those_of_the_reads_of_one_function(varied: Varied) ->
         f" WHERE device_id = '{second}'",
         f"UPDATE hub.device_presence SET disconnected_at = now() WHERE device_id = '{second}'",
         f"UPDATE hub.device SET features = array_remove(features, 'central.relay') WHERE id = '{second}'",
-        f"UPDATE hub.device SET features = NULL WHERE id = '{second}'",
+        f"UPDATE hub.device SET features = '{{}}' WHERE id = '{second}'",
         f"UPDATE hub.device SET runner_version = 1 WHERE id = '{second}'",
         f"UPDATE hub.device SET state = 'decertified' WHERE id = '{second}'",
     )
