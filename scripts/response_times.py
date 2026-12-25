@@ -2,9 +2,10 @@
 
 `docs/platform/measurements/response-times.csv` holds one row per endpoint of the hub, with the duration of its newest
 measurement in ms and the time of that measurement (columns `endpoint,duration_ms,measured_at`, rows sorted by path,
-then method). An endpoint that was never measured has the row `<endpoint>,0,0`: `0` in both columns says that there is
-no measurement, never that the endpoint took 0 ms. The hub writes one line `hub.request` per request
-(`agent_hub.http.timing`):
+then method, and one blank line between two rows, so git merges changes of two neighbouring rows without a conflict; a
+file without these lines is read as well and stays without them). An endpoint that was never measured has the row
+`<endpoint>,0,0`: `0` in both columns says that there is no measurement, never that the endpoint took 0 ms. The hub
+writes one line `hub.request` per request (`agent_hub.http.timing`):
 
     hub.request method=GET route=/v1/tasks/{task} kind=plain status=200 ms=12.3 budget=ok statements=2 db_ms=1.0
 
@@ -177,7 +178,8 @@ def newest(lines: Iterable[str]) -> tuple[dict[str, Row], int]:
 
 
 def read(text: str) -> dict[str, Row]:
-    """The rows of the file's text, by endpoint; ValueError for a file of another shape."""
+    """The rows of the file's text, by endpoint, with or without blank lines between them; ValueError for a file of
+    another shape."""
     reader = csv.reader(io.StringIO(text))
     header = next(reader, None)
     if header is None:
@@ -186,6 +188,8 @@ def read(text: str) -> dict[str, Row]:
         raise ValueError(f"the header is {','.join(header)!r}, not {','.join(HEADER)!r}")
     rows: dict[str, Row] = {}
     for number, fields in enumerate(reader, start=2):
+        if not fields:
+            continue
         row = row_of(fields)
         if row is None or row.endpoint in rows:
             raise ValueError(f"line {number} is no row of its own of {','.join(HEADER)}")
@@ -220,12 +224,19 @@ def order(row: Row) -> tuple[str, str]:
     return path, method
 
 
-def text_of(rows: Sequence[Row]) -> str:
-    """The file's text of `rows`."""
+def apart(text: str) -> bool:
+    """Whether the file has a blank line between its rows. One of fewer than two rows does not show it and gets them."""
+    return "\n\n" in text or len(text.splitlines()) < 3
+
+
+def text_of(rows: Sequence[Row], blank: bool = True) -> str:
+    """The file's text of `rows`, with a blank line between two of them unless `blank` is false."""
     out = io.StringIO()
     writer = csv.writer(out, lineterminator="\n")
     writer.writerow(HEADER)
-    for row in rows:
+    for number, row in enumerate(rows):
+        if number and blank:
+            out.write("\n")
         writer.writerow((row.endpoint, row.duration_ms, written(row.measured_at) if row.measured_at else NEVER))
     return out.getvalue()
 
@@ -249,10 +260,11 @@ def alone(path: Path) -> Iterator[None]:
 
 
 def store(path: Path, rows: Sequence[Row]) -> None:
-    """Write the file at `path` (created when missing) in one replace."""
+    """Write the file at `path` (created when missing) in one replace, in the form it has (`apart`)."""
+    blank = not path.exists() or apart(path.read_text(encoding="utf-8"))
     with tempfile.TemporaryDirectory(prefix=".response-times-", dir=path.parent) as directory:
         temporary = Path(directory, path.name)
-        temporary.write_text(text_of(rows), encoding="utf-8")
+        temporary.write_text(text_of(rows, blank), encoding="utf-8")
         os.replace(temporary, path)
 
 

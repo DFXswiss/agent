@@ -223,7 +223,8 @@ describe('approval requests', () => {
   it('reads the requests of the pull request', async () => {
     const { client, hub, context } = await world();
     hub.approvals.push(request(), request({ pull: 7 }));
-    const list = await listApprovals(context, WG, 2274);
+    const { requests: list, canary } = await listApprovals(context, WG, 2274);
+    expect(canary).toBeNull(); // an older hub says nothing of a canary
     expect(list).toHaveLength(1);
     expect(list[0]).toMatchObject({ requestId: 'c'.repeat(64), count: 1, state: 'open', mergeRequest: null });
     expect(client.calls.at(-1)!.target).toBe(
@@ -239,6 +240,20 @@ describe('approval requests', () => {
     expect(approvalOf(request()).reason).toBeNull();
     client.on(`GET /v1/workgroups/${WG}/release-approvals`, () => ({}));
     expect(await failure(() => listApprovals(context, WG, 2274))).toBe('unavailable');
+  });
+
+  it('reads what the hub says of the canary tasks, strictly', async () => {
+    const { hub, context } = await world();
+    const facts = { model_access: false, created: ['c'.repeat(64)] };
+    hub.canary = facts;
+    expect((await listApprovals(context, WG, 2274)).canary).toEqual({
+      modelAccess: false,
+      created: ['c'.repeat(64)],
+    });
+    for (const wrong of [null, {}, { ...facts, model_access: 'yes' }, { ...facts, created: ['x'] }, { created: [] }]) {
+      hub.canary = wrong;
+      expect(await failure(() => listApprovals(context, WG, 2274))).toBe('unavailable');
+    }
   });
 
   it.each([
