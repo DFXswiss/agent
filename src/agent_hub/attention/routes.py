@@ -128,9 +128,10 @@ def _summary_across(context: HubContext, user: UUID, since: datetime | None) -> 
         # with the switch `multi_agent` on also the caller's own subscription login of the second agent program
         programs = context.config.features.enabled(MULTI_AGENT)
         requests = owner_requests(connection, user, platform, now, programs=programs)
-        # with the switch `org_subscriptions` on also those of the organizations the caller is an admin of (ADR-1892)
+        # with the switch `org_subscriptions` on also those of the organizations the caller is an admin of (ADR-1892),
+        # of both programs by the same switch
         if context.config.features.enabled(ORG_SUBSCRIPTIONS):
-            requests += org_requests(connection, user, platform, now)
+            requests += org_requests(connection, user, platform, now, programs=programs)
         return {**found, "subscription_requests": requests}
 
 
