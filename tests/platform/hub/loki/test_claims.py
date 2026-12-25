@@ -229,10 +229,11 @@ def test_a_claim_never_waits_for_a_session_row_under_the_audit_lock(logs: Logs, 
     audit row. Before, the transition took the audit lock only there, while the claim held it and waited for the
     session row, and PostgreSQL broke the cycle (`DeadlockDetected`, the claim answered `500`). Now every writer of a
     task takes the audit lock right before its task row (`taskstate.lock_task`, the one lock order of
-    `agent_hub.sessions.taskstate`): the claim waits for the audit lock holding no row, as every writer of the hub
-    does, the transition's audit row takes the lock it holds already, and the claim is granted after the transition's
-    commit. The order of the steps never depends on timing: the transition appends only once the claim answered or
-    waits for a lock the transition holds, so a regression deadlocks (or ends at the lock timeout) on every run."""
+    `agent_hub.sessions.taskstate`, #2562): the claim waits for the audit lock holding no row, as every writer of the
+    hub does, the transition's audit row takes the lock it holds already, and the claim is granted after the
+    transition's commit. The order of the steps never depends on timing: the transition appends only once the claim
+    answered or waits for a lock the transition holds, so a regression deadlocks (or ends at the lock timeout) on every
+    run. A session row held by a writer outside that order answers `busy` (the next test)."""
     from agent_hub.audit.chain import AUDIT_LOCK  # noqa: PLC0415
     from agent_hub.sessions import taskstate  # noqa: PLC0415
 
@@ -257,6 +258,30 @@ def test_a_claim_never_waits_for_a_session_row_under_the_audit_lock(logs: Logs, 
                 pytest.fail(f"the claim held the audit lock while it waited for the session row: {exc!r}")
         answer = claiming.result(timeout=20)
     assert (answer.status_code, answer.json()) == (200, {"granted": True}), answer.text
+    assert claimed(logs, remote)[1] == 1
+
+
+def test_a_claim_answers_busy_while_a_writer_outside_the_lock_order_holds_the_session_row(
+    logs: Logs, store: LogStore
+) -> None:
+    """`claims`, "Locks": a session row held all the same - by a writer that took it without the audit lock, outside the
+    one order of `agent_hub.sessions.taskstate` - is never waited for under the audit lock: the claim takes it `SKIP
+    LOCKED` and answers `agent_hub.errors.busy` at once (`503`, `Retry-After: 1`), nothing changed, and the same claim
+    is granted once the row is free (the runner tries again, `agent_runner.loki.claims`, `UNANSWERED`)."""
+    from agent_hub.sessions import taskstate  # noqa: PLC0415
+
+    logs.released()
+    _task, session = logs.session()
+    other = logs.scene.other_device
+    remote = child(logs, session, other, state="working")
+    with logs.ops.hub.pool.connection() as writer, writer.transaction():
+        writer.execute(f"SELECT id FROM hub.session WHERE id = %s {taskstate.ROW_LOCK}", (remote,))
+        answer = claim(logs, remote, other, position=1)  # in this thread: a claim that waited would hang the test
+        assert answer.status_code == 503, answer.text
+        assert answer.headers["Retry-After"] == "1"
+        assert claimed(logs, remote) == (None, None)  # nothing changed
+    again = claim(logs, remote, other, position=1)
+    assert (again.status_code, again.json()) == (200, {"granted": True})
     assert claimed(logs, remote)[1] == 1
 
 
