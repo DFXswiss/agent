@@ -187,6 +187,7 @@ FEATURES = (
     "review.ended",
     "github.release_review",
     "wait.self_pull",
+    "mac.refusal",
 )
 """What this runner understands: `log.admit` - membership logs with `admit` entries and platform logs with
 `user_certify`/`user_decertify` (the copied verifier of `agent_runner.crypto.log`); `github.ways` - it announces the
@@ -262,7 +263,10 @@ session then reads the sentence that names `review.verdict` (`operations.failure
 announced it;
 `wait.self_pull` - it asks for its own pull wherever it waits for one (`subagents.remote`, `_settled` and `_late`,
 ADR-1191), so the hub leaves out the `events` hint of a kind no device consumes only for such a device
-(`agent_hub.device.features.SELF_PULL`)."""
+(`agent_hub.device.features.SELF_PULL`);
+`mac.refusal` - it reads `mac_booking_refused` of a registration answer (contracts/changes/MAC-BOOKING-REFUSED.md), so
+the hub names which of its two refusals `workvm_unavailable` of a `mac.request` it is only to such a device, whose
+session then reads the sentence of that refusal (`operations.failures.MAC_REFUSALS`)."""
 DEVICE_FLOW = "github.device_flow"
 OAUTH_APP = "github.oauth_app"
 OPERATOR_GITHUB = "github.operator"

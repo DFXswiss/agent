@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "the runner reads mac_booking_refused of a registration answer and announces mac.refusal, so the hub names which of its two refusals workvm_unavailable of a mac.request it is and the session asks again while the booking is pending instead of telling the person"}

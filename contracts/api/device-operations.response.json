@@ -693,6 +693,13 @@
           "const": true,
           "description": "github.comment or web.request rejected params_invalid by check H3b because the switch records_decide is on and the review record decides the pull request's review (docs/platform/pull-request-records.md, \"When the comments end\"), also on a repetition; only to a device whose runner announced review.ended, so the session reads the sentence that names review.verdict; absent for every other refusal with that code, which keeps its neutral reason (contracts/changes/PULL-RECORDS-REVIEW-ENDED.md)"
         },
+        "mac_booking_refused": {
+          "enum": [
+            "pending",
+            "elsewhere"
+          ],
+          "description": "mac.request rejected workvm_unavailable by step 5c while the hub decides bookings (ADR-1106): pending - the workgroup's booking waits for the mac.request that created it, ask again shortly; elsewhere - the booked Mac is in the stock of another device than the session's. Only to a device whose runner announced mac.refusal, not on a repetition; absent for every other refusal with that code, which keeps its neutral reason (contracts/changes/MAC-BOOKING-REFUSED.md)"
+        },
         "runner_outdated": {
           "type": "object",
           "description": "a refusal with the code runner_outdated, only to a device whose runner announced code.runner_outdated, also on a repetition: the registration field the hub needs and the device's runner does not send (contracts/changes/RUNNER-OUTDATED.md)",

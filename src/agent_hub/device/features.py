@@ -211,6 +211,11 @@ MAC_BOOKING = "mac.booking"
 """The runner carries out the hub's booking order of a dedicated Mac (`mac_booking` of the registration answer of
 `mac.request` and `mac.release`, the section `mac_bookings` of the device state, ADR-1106): the hub answers the order
 only to such a device, whose parser takes the field."""
+MAC_REFUSAL = "mac.refusal"
+"""The runner reads `mac_booking_refused` of a registration answer (contracts/changes/MAC-BOOKING-REFUSED.md): the hub
+names which of its two refusals `workvm_unavailable` of a `mac.request` it is (`pending` or `elsewhere`,
+`agent_hub.macbooking.registration.refused_field`) only to such a device, whose parser takes the field; an older
+runner's parser refuses it, so it reads the neutral reason of the code as before."""
 VM_CPUS = "vm.cpus"
 """The runner reads `child_vm_cpus` of the registration answer of `subagent.request` (ADR-1085): the hub answers the
 field only to such a device, whose parser takes it."""

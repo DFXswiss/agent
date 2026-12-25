@@ -220,8 +220,12 @@ a new booking; the other agent's running jobs end, and its files stay on the Mac
 `mac.release` gives it back to the workgroup; it neither ends the booking nor erases the Mac.
 The booking ends at its end time or when a member of the workgroup ends it after the 24 hours; only then is the Mac
 erased.
-A `mac.request` refused with `workvm_unavailable` while your workgroup holds a Mac means the Mac is steered by another
-device than your session's: tell the person.
+A `mac.request` refused with `workvm_unavailable` while your workgroup holds a Mac has one of two reasons, and the
+refusal's message names which.
+While the workgroup's booking still waits for the `mac.request` that booked it, ask again in a few minutes: nobody else
+takes the Mac until that request ended.
+When the Mac is steered by another device than your session's, ask again later, and tell the person if the refusal
+persists.
 
 ## The platform browser
 
