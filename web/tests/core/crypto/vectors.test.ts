@@ -61,7 +61,8 @@ describe('contracts/vectors', () => {
     }
   });
 
-  for (const check of [...positiveChecks(), ...negativeChecks()]) it(check.name, check.run);
+  // `it.each`, not a loop: `vitest list` reads the names from the source, and the heavy row needs each of them there
+  it.each([...positiveChecks(), ...negativeChecks()])('$name', ({ run }) => run());
 });
 
 describe('vector suite helpers', () => {
