@@ -37,7 +37,9 @@
     "(task_id, scope_id, scope_seq) WHERE (kind = 'task.meta'::text)",
     "(task_id, scope_seq DESC) WHERE (kind = 'task.agent_name'::text)",
     "(task_id, received_at) INCLUDE (id, scope_id, scope_seq, author_id) WHERE (kind = 'prompt'::text)",
-    "(task_id, scope_id, scope_seq) INCLUDE (received_at) WHERE (kind = 'prompt'::text)"
+    "(task_id, scope_id, scope_seq) INCLUDE (received_at) WHERE (kind = 'prompt'::text)",
+    "(scope_id, kind, scope_seq) INCLUDE (epoch)",
+    "(task_id, scope_id, kind, scope_seq) INCLUDE (epoch)"
   ],
   "writer": ["SELECT", "INSERT"],
   "append_only": true,
@@ -67,7 +69,8 @@
   },
   "notes": {
     "indexes": [
-      "the responsible person's first task.meta (ADR-1164, migration 20261214162345_event_task_meta_scope)"
+      "the responsible person's first task.meta (ADR-1164, migration 20261214162345_event_task_meta_scope)",
+      "the next events of a kind of a scope and of a task (ADR-1191, migration 20261224191918_event_kind_order)"
     ]
   }
 }

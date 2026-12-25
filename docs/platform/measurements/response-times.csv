@@ -497,7 +497,7 @@ GET /v1/device/pr-watch,4.8,2026-12-25T01:24:54.475Z
 
 POST /v1/device/pr-watch,482.6,2026-12-24T08:58:08.170Z
 
-GET /v1/device/pull,377.6,2026-12-24T08:58:09.225Z
+GET /v1/device/pull,4.4,2026-12-24T23:51:05.744Z
 
 POST /v1/device/relay-grants,0,0
 
@@ -531,7 +531,7 @@ PUT /v1/device/subscriptions/{id},14.3,2026-12-24T22:32:50.320Z
 
 GET /v1/device/tasks/{task},496.4,2026-12-24T08:57:43.509Z
 
-GET /v1/device/tasks/{task}/ci,342.0,2026-12-24T08:53:51.571Z
+GET /v1/device/tasks/{task}/ci,5.4,2026-12-24T23:51:57.408Z
 
 PUT /v1/device/tasks/{task}/modes/{mode},0,0
 
@@ -1129,7 +1129,7 @@ POST /v1/recovery/begin,8.4,2026-12-24T21:05:01.798Z
 
 POST /v1/recovery/finish,6.6,2026-12-24T21:00:05.138Z
 
-GET /v1/scopes/{scope_id}/events,49.2,2026-12-24T08:58:09.082Z
+GET /v1/scopes/{scope_id}/events,4.8,2026-12-24T23:51:47.014Z
 
 GET /v1/scopes/{scope_id}/removed-events,39.7,2026-12-24T08:57:58.991Z
 
