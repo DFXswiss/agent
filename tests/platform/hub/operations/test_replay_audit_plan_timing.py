@@ -53,8 +53,8 @@ SELECT s.base + k, date_trunc('milliseconds', now() - make_interval(secs => %(n)
 FROM (SELECT coalesce(max(seq), 1) AS base FROM hub.audit) s, generate_series(1, %(n)s) k
 """
 """`n` audit rows of one task, oldest first: of `target` when it is given, else of other operations, four rows each;
-the oldest row keeps `check` as its `local_check`, as the first audit row of a registration does. The hashes name `k` and
-the base apart (`-`), so no two seeds of one task share one."""
+the oldest row keeps `check` as its `local_check`, as the first audit row of a registration does. The hashes name `k`
+and the base apart (`-`), so no two seeds of one task share one."""
 
 
 def _publish(text: str) -> None:

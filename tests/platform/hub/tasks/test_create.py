@@ -8,6 +8,7 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.events.store import append_events
 from agent_hub.stream.publish import MemoryPublisher
 from agent_hub.tasks import service
 from tests.platform.hub.device.support import Fleet
@@ -300,7 +301,6 @@ def test_a_concurrent_create_of_the_same_task_id_is_a_conflict(desk: Desk, monke
     stores its events, whose locks the other's insert would wait for."""
     writer = desk.scene.writer
     task_id = new_id()
-    real = service.append_events
 
     def racing(*args: Any, **options: Any) -> Any:
         desk.execute(
@@ -311,7 +311,7 @@ def test_a_concurrent_create_of_the_same_task_id_is_a_conflict(desk: Desk, monke
             desk.wg,
             writer.id,
         )
-        return real(*args, **options)
+        return append_events(*args, **options)
 
     monkeypatch.setattr(service, "append_events", racing)
     response = desk.create(writer, task_id)

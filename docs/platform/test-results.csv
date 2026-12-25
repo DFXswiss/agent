@@ -167,7 +167,7 @@ hub/operations: child sessions,2026-12-24T13:45:13Z,313.123,4,fail
 
 hub/operations: records,2026-12-24T13:53:44Z,540.948,4,fail
 
-hub/operations: register and dispatch,2026-12-25T05:47:21Z,248.607,4,pass
+hub/operations: register and dispatch,2026-12-25T06:30:32Z,265.762,4,pass
 
 hub/organizations,2026-12-24T13:38:41Z,524.251,4,fail
 
@@ -217,7 +217,7 @@ hub/supervision,2026-12-24T14:04:40Z,254.508,4,fail
 
 hub/tasks,2026-12-25T00:14:27Z,180.758,4,pass
 
-hub/tasks: creation and prompts,2026-12-25T05:52:38Z,122.128,4,pass
+hub/tasks: creation and prompts,2026-12-25T06:34:19Z,124.317,4,pass
 
 hub/tasks: query,2026-12-24T13:54:23Z,343.275,4,fail
 
