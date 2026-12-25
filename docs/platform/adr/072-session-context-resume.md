@@ -93,6 +93,7 @@ A checkpoint is a tar archive produced by the guest (`POST /v1/sessions/{id}/con
 
 ### 3. Encryption (zero-knowledge, keys of the task's workgroup)
 - The archive is compressed (gzip, level 6) and split into chunks of at most **2 MiB** of compressed bytes.
+  Since #2766 the runner makes them of 256 KiB, so that the hub receives and stores each within 100 ms ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md)); the limit stays, and the sizes may be mixed.
 - Object key: `k_ctx = HKDF(ikm=WK_e, salt=salt (32 B random per object), info=P‖"context\0"‖object_id)` with the
   current workgroup epoch `e` (04-crypto.md §3; `WK_e` is held by members and by devices assigned to the workgroup -
   "keys like the other contents of the task").
