@@ -728,7 +728,8 @@ The platform never writes an allowed-signers list: a retired key's line is remov
     The merge request waits for that approval, or one given at GitHub by hand, `queued` with the reason `github_approval_pending` for at most 30 minutes (2 more once it is given, also while the hub's facts of the head are built anew); a conflict, a check that did not pass and is not excepted, or another protection refuses it at once.
     While the hub's facts of the release itself are missing (none, older than 180 seconds, or no merge GitHub computed yet) and nothing else refuses it, it waits within the same limit with the reason `facts_pending`.
     Facts that did not come in that time refuse it with `review_facts_missing`, and a rule of `main` whose type the hub does not know with `rule_` and the type.
-    The first approval that counts creates in the same transaction the one merge request of origin `release` (`ordered`), and an approval again after such a refusal the next one; audit `pr.release_approval {event, pull, state, reason, count}`; read audit `read.workgroup.release_approvals`
+    The first approval that counts creates in the same transaction the one merge request of origin `release` (`ordered`), and an approval again after such a refusal the next one; audit `pr.release_approval {event, pull, state, reason, count}`; read audit `read.workgroup.release_approvals`.
+    `GET` also answers `canary: {model_access, created}`: whether a canary task of the caller would have a model access to run on, and the answered requests that have their canary (ADR-1821 section 13; the task itself is `release_request` of `POST /v1/tasks`, §4.6)
 - Endpoint: `GET /v1/workgroups/{wg}/release-overview?repo=&number=` **(ADR-1821 section 12, only while the switch `merge_requests` is on)**
   - Right: wg:read
   - Request → Response: → `{pull, head, base, read_at, pulls, pulls_total, migrations, switches, checks, checks_state, open, exception, lock}`: what the release pull request `staging` -> `main` of `dfxswiss/agent` brings, from the hub's own tables only (another `repo` is `400 request_invalid` at `/repo`, a pull request that is not it `404 not_found`).
@@ -739,7 +740,8 @@ The platform never writes an allowed-signers list: a retired key's line is remov
     `exception` is null unless nothing but nameable checks holds the release; else `{reason, checks}`: `reason` null when the asking person may except them, or `exception_not_admin`, `github_rules_unread` or `github_requires_checks` with the names GitHub requires in `checks`.
     `lock` is the first reason that holds the release now, null for none: `not_open`, `frozen`, `facts_missing`, `not_mergeable` (a conflict),
     `github_unclear` (GitHub has not said whether it merges the head), `overview_missing`, `checks_unread`, `draft`, `changes_requested`, `migrations`,
-    `github_behind`, `github_blocked` (a rule of GitHub the hub cannot name), `release_blocked` (another rule), one of the workgroup's own merge constraints as the merge executor judges them
+    `github_behind`, `github_blocked` (a rule of GitHub the hub cannot name),
+    `release_reviews` (the approval policy asks for clean reviews of the head), `release_head` (the policy names another head of `main`), `fork`, `merge_method` (GitHub allows no merge method the hub orders), `release_blocked` (another rule), one of the workgroup's own merge constraints as the merge executor judges them
     (`merge_criteria`, `branch_protected`, `merge_verdicts_unread`, `separate_duties_unread`, `facts_unread`, `checks_not_green`; ADR-1316 D-7), `checks_running`, `checks_missing`, `checks_unclear` or `checks_red`; a missing approving review is none, since the approval gives it; read audit `read.workgroup.release_overview`
 - Endpoint: `GET /v1/orgs/{org}/merge-freeze` / `PUT /v1/orgs/{org}/merge-freeze` **(ADR-1660, only while the switch `merge_requests` is on)**
   - Right: org:member / org:member and a live merge manager
@@ -938,6 +940,10 @@ The platform never writes an allowed-signers list: a retired key's line is remov
     While the feature is on, the header `id` of every event and every text is a UUIDv7, checked before any lookup (`400 request_invalid` at `/events/<i>/header/id` or `/todos/<i>/header/id`); a repetition names the same to-dos with the same event IDs in the same order, the events the creation stored, else `409 id_conflict`.
     A list out of form is `400 request_invalid` with its pointer, a to-do ID that exists already `409 conflict` (`todo_exists`) with nothing written, and a repetition names the same list (`409 id_conflict`).
     While the feature is off the field is refused like every unknown field (`400 request_invalid` at the body), as before.
+    `release_request?` (ADR-1821 section 13): the ID of a release request of the workgroup (64 lower-case hex) whose canary the task is.
+    Only a person whose stored approval of that request counts now (`403 forbidden` reason `release_approval_required`; a session `403 mode_needs_instruction`); `404 not_found` for an unknown request, `409 conflict` reason `request_void` or `exists` (one canary per request).
+    Never with a captured task, `start`, `analysis` or `orchestrator` (`400 request_invalid` at `/release_request`), a device in `placement` (`/placement`) or the handling `orchestrator` (`/handling`); a repetition names the same (`409 id_conflict`).
+    The task waits `scheduling` with `device_offline` until the operator command `agent-hub release canary` names its device, and runs only there; a canary that cannot run any more is closed by the hub; audit `pr.release_approval` with the events `canary_created`, `canary_bound`, `canary_passed`, `canary_failed`, `canary_ended`.
 - Endpoint: `GET /v1/workgroups/{wg}/tasks`
   - Right: wg:read
   - Request → Response: `?state=&before=&order=` → tasks newest first (`order=created`, default) or by latest activity (`order=activity`, KOR-32) `{task_id,owner_id,state,created_at,last_activity_at,main_session_id,title_event_id,number,name_event_id}` (`number`: the task's number in its organization, the handle `#<number>` of its main agent;

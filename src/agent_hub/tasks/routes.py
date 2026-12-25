@@ -31,6 +31,8 @@ or is assigned to, the caller being the authenticated principal of the request (
 While the switch `task_todos` is on, `POST /v1/tasks` also takes `todos`, the sealed texts of the task's first to-dos
 of origin `order` (`CreateTaskWithTodos`, `agent_hub.tasks.service.create_task`); while it is off the body is the form
 without it, so the field is refused as every unknown field.
+It takes `release_request`: the task is the canary of that release request (ADR-1821 section 13,
+`agent_hub.release.canary`).
 """
 
 from __future__ import annotations
@@ -126,6 +128,8 @@ class CreateTaskRequest(BaseModel):
     access_kind: Any = None
     """The task's combination (ADR-1027, `agent_hub.agents.pinning`): all three or none, only while the feature
     `multi_agent` is on; checked by the service against the one table (`agent_hub.agents.combinations`)."""
+    release_request: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")] | None = None
+    """The release request whose canary the task is (ADR-1821 section 13). Null is no release request."""
 
     def combination(self) -> pinning.Requested:
         """The combination fields the request named."""
@@ -268,7 +272,7 @@ async def create_task(context: Context, principal: CurrentPrincipal, payload: di
             raise HubError("request_invalid", detail={"pointers": ["/placement/vm_id"]})
         requested = (body_id(body.placement.device_id, "/placement/device_id"), vm)
     identity = None if body.github_identity is None else body_id(body.github_identity, "/github_identity")
-    for name in ("model_id", "handling"):
+    for name in ("model_id", "handling", "release_request"):
         if name in body.model_fields_set and getattr(body, name) is None:
             raise HubError("request_invalid", detail={"pointers": [f"/{name}"]})
     combination = body.combination()
@@ -296,6 +300,7 @@ async def create_task(context: Context, principal: CurrentPrincipal, payload: di
         handling=body.handling,
         combination=combination,
         todos=body.order_todos(),
+        release_request=body.release_request,
     )
     return await asyncio.to_thread(_run, context, write, user, task_id, wg_id, body.events)
 
