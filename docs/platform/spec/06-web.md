@@ -5923,11 +5923,14 @@ Its part is `web/src/ui/screens/topic-settings/BoardsSection.tsx` and its reads 
   When the settings of "Name and mode" are stored and the name fails, the dialog says that the settings are saved and the name is not and keeps the typed name: it holds the board as the hub answered it, so saving again writes only the name, and a later change of the settings is sent at the version the hub answered.
   Closed then, the dialog reads the section again; a name refused there as not readable in this browser is said with the settings saved as well.
   A save that sends nothing while an earlier change of the dialog got no answer says that the earlier save may have arrived, with "Reload", never that the board is saved.
+  "Name and mode" closed with "Cancel" after a `PUT` whose answer was lost reads the section again as well, so the list never shows a board the hub may no longer hold.
   A name, column names and quick filters are written over the newest profile read at the save: a name or quick filters the newest profile already holds are not sealed again, so a write whose answer was lost is sealed once.
   Only the column names and quick filters changed in the dialog replace the newest ones, so another writer's since the dialog opened stay; quick filters of both that would pass ten are refused as a board changed meanwhile.
   A save of the columns that changed no column name neither reads nor seals the profile.
   "Name and mode" and the quick filters close without a notice when there is nothing to write; the columns' dialog sends its `PUT` with every save and says the columns saved.
   The column names and quick filters a dialog offers follow the profile as it opened, the same its save writes over.
+  The name of "Name and mode" counts as changed only against the name the dialog opened with, so a name another writer gave the board since stays when the field was kept.
+  Its notice names the board as the hub holds it: the typed name only when the dialog sealed it or found it sealed, else the newest name read at the notice, never a typed name the save did not seal.
   A name is counted in characters (code points), as the contract of `board.profile` counts them.
   While a save of "Name and mode" runs, its name, mode, swimlanes and unit take no change.
 - **The reads.**
@@ -5987,12 +5990,14 @@ a condition `web/src/core/work/rule-text.ts`.
   100 values each, a topic by its name, can pass 10,000 characters).
   Who saved the rule last, with the version and the time: the rule acts with that person's rights.
   The runs on the tasks of one workgroup the reader reads (a choice when there are several, kept in the address as
-  `workgroup`): the first ten, newest first, each with its task (its key and title where the store holds them, else
-  "Task", as the link to the task), its outcome in words, its step in a chain of rules and its time, and the way to the
-  full list, read page by page: the shared overview's "Show all {n}" (§12.3c) with the hub's total of the rule's runs in
-  that workgroup (`total`, #2407) when it is more than ten, "Show all, more than 10,000" when the hub counted past its
-  bound, and from a hub of before that total "Show all runs on the tasks of this workgroup" without a number when there
-  are more than ten; the page counts no total of its own, and a total out of the contract's range is a failed read.
+  `workgroup`): the first five, newest first, as many as the task page shows (`RUNS_SHOWN`; with ten, two lines each,
+  the page of a rule with a long description was 1,704 px of the desktop's 1,385, C2), each with its task (its key and
+  title where the store holds them, else "Task", as the link to the task), its outcome in words, its step in a chain of
+  rules and its time, and the way to the full list, read page by page: the shared overview's "Show all {n}" (§12.3c)
+  with the hub's total of the rule's runs in that workgroup (`total`, #2407) when it is more than five, "Show all, more
+  than 10,000" when the hub counted past its bound, and from a hub of before that total "Show all runs on the tasks of
+  this workgroup" without a number when there are more than five; the page counts no total of its own, and a total out
+  of the contract's range is a failed read.
 - **What an admin does.**
   "New rule" reads the catalog's ready rules and opens the one dialog (`Sheet`): a choice of the ready rules, each with
   its name and a sentence of what it does, the rule's name (the ready rule's name until the person types one), an
@@ -6084,7 +6089,7 @@ The board is the hub's (`core/work/board.ts`): the client counts nothing of its 
   It reads `GET /v1/orgs/{org}/topics/{topic}/boards` and the view of the chosen board, `GET /v1/orgs/{org}/boards/{board}/view`, at every visit with the reader's zone in `tz` (read again for the UTC day once the hub refused the zone).
   With several boards a choice names them (`?board=`, else the hub's first); the name of a board and of its columns is its sealed `board.profile`, else "Board" for the computed default board, "Unnamed board" for another one, and a column without a name is named by its statuses (invariant 16).
   The summary shows the hub's figures: the tasks, by category, and the estimate in the board's unit (story points or remaining time; a board that counts tasks shows no second figure).
-  A Scrum board says whether it has an active sprint; the sprint itself is the backlog's (WM-21).
+  A Scrum board says whether it has an active sprint; its sprint choice, its sprint health and the link to the backlog are those of §12.1j (WM-21).
 - **The columns.**
   Each column shows its name, the hub's count for the reader, its WIP limit ("Limit {n}") and, when the hub marks it, "Over its limit of {n}"; the hub's count of all tasks of the column is never shown, so no reader learns of tasks they cannot read.
   A column shows its first ten cards by rank, each with its key and title as the link to the task and the ticket parts of §5.1a; with more, "Show all {n}" leads to the column's full list.
@@ -6168,6 +6173,49 @@ The parts are `web/src/ui/screens/task/work/AutomationField.tsx` and `RuleRunsSc
 - **The switch** (invariants 10 and 11).
   Off, and on a hub from before it, the section is not shown, the address of the full list is the not-found page and nothing of them is read.
   Only the people of the task's workgroup read the section: a support person and a reader outside the organization get no section and no read (invariant 16).
+
+### 12.1j The backlog and the sprints of a topic (WM-21; [ADR-906](../adr/906-work-management.md) §§4, 10)
+
+Everything of this section exists only while the hub has the feature `work_management` on (`src/agent_hub/features.json`); off, and on a hub from before it, its routes are the not-found page, the view is not in the topic's navigation, the task page shows no sprint and "Create" asks for none, and nothing of it is read.
+The backlog and the sprints are the hub's (`core/work/sprints.ts`, [03-api.md](03-api.md) §4.6.14): the client counts nothing of its own, and every figure the page shows is an answer of the hub.
+
+- **The backlog.**
+  `/o/:org/topics/:topic/backlog` is the view `backlog` of a topic's shell (§12.1a), after the board.
+  It reads the topic's boards as the board does (§12.1h, `?board=`, the same choice) and `GET /v1/orgs/{org}/boards/{board}/backlog` at every visit, and again after each write.
+  A stored Scrum board shows the sprints that take tasks - the active one first, then the planned ones by number -, each with its name (its sealed `sprint.profile`, else "Sprint {n}"), its state, its days, the hub's count and estimate in the board's unit and its goal, and its first three tasks by rank; then the backlog proper with its first ten.
+  The first sprint stands open (the active one, else the first planned one); of the further sprints the page shows one at a time, chosen in "Further sprints ({n})" (the first of them by default), closed until opened or until a task is moved into it (C6).
+  A task is one line where the page is wide enough (on a phone its ticket parts and controls share a second line), and a sprint's name, state, days, figures, goal, acts and "Show all" share its heading line, so the fullest backlog - twenty open sprints, a full sprint, ten tasks of the backlog proper - stays within C2.
+  Every other board (Kanban, or the computed default board) shows the hub's tasks not yet begun and says that sprints belong to a Scrum board.
+  With more tasks, "Show all {n}" leads to the full list of the part.
+- **Planning** (a person of the organization, admin or member, as the hub's `org:member` of the sprint routes checks it; D-906-2).
+  "Create sprint" asks for a name (at most 60 characters) and a goal (at most 1000, only with a name), both optional: the hub numbers the sprint with `PUT /v1/orgs/{org}/sprints/{sprint}` (an ID of the client), and the name and goal are sealed as `sprint.profile` in the organization's events; with 20 open sprints, the hub's bound, it stays off and says why.
+  "Start sprint" asks for its first and last day (today and 13 days later by default, at most 366 days) while the board has no active sprint, else it stays off and says why (`POST …/sprints/{sprint}/start`); the days are UTC days, as the hub keeps them, so "today" is the UTC day, and the dialog says so.
+  "Complete sprint" asks where its open tasks go - a planned sprint or the backlog - and says how many the hub moved (`POST …/complete`).
+  "Archive" of a planned sprint moves its tasks to the backlog (`POST …/archive`); nothing is deleted (E-66).
+  An archive the hub answers unchanged (repeated after a lost answer, or another person archived first) says that the sprint is archived and its tasks are in the backlog, without a count; every failure that is no refusal of the hub (no `4xx`, a lost answer included) counts as one that may have arrived.
+  Each act opens a dialog that names the refusal of the hub in words: a full sprint, an active sprint already, a sprint in another state, a start of a sprint or a board archived meanwhile (`409 conflict` `archived`).
+  A dialog that saw a refusal or a lost answer has the backlog read again when it closes, also by "Cancel".
+- **Moving a task** (a writer of the task's workgroup).
+  The shared drag and drop of §12.3a with the sprints and the backlog proper as its places: the handle, by pointer, touch and keyboard, or "Move to …" plans a task into a sprint or the backlog with one `PUT /v1/tasks/{task}/fields` (`sprint_id`), the arrows "Move up" and "Move down" move it in its part (`POST /v1/tasks/rank`).
+  "Move down" of the last task shown of a part with more stays off and says why, as on the board.
+  The task waits at its drop place with the pending mark until the hub answered; then the backlog is read again, or the task stands at its old place with the refusal in words: a sprint of 50 tasks (`quota_exceeded`), a sub-task with a parent, which follows its parent, or a sprint that no longer takes tasks.
+  The hub answers the last two alike with `400` at `/sprint_id`, and the task tells them apart; a sprint completed or archived meanwhile is gone from the backlog read again, and its refusal still names it by the name the page showed.
+- **The full list of a part** `/o/:org/topics/:topic/backlog/sprints/:sprint` (list id `topic.backlog.sprint`) and `/o/:org/topics/:topic/backlog/tasks` (list id `topic.backlog.tasks`), the sub-page shell.
+  It shows every task of the sprint or of the backlog proper in the hub's order, read in pages of 50 (`GET …/boards/{board}/backlog/tasks`, "Load more", a task an earlier page holds already kept once), with a search over key and title.
+  The list names the sprint by its sealed name, else by its number, which comes from `GET /v1/orgs/{org}/sprints/{sprint}`; it shows no state of the sprint.
+- **The board's sprint** (§12.1h).
+  A stored Scrum board offers its sprint choice - the active sprint (the default, named once as "Active sprint") or a planned one, kept in `?sprint=` and sent with every read of the board, its column lists and its lanes.
+  It links its backlog, and shows the hub's sprint health of the sprint shown: its name and state, the days left, its goal and the tasks and estimate to do, in progress and completed.
+  A sprint the choice does not know is named "The sprint of the address"; a failed read of the sprints says so beside the choice and leaves the board as it is.
+- **The sprint and the points of a task.**
+  The task page shows, after its dates, the task's sprint (its name, read with `GET /v1/orgs/{org}/sprints/{sprint}`, or the backlog) and its story points (or none); a writer of the task's workgroup changes both in one form with one `PUT /v1/tasks/{task}/fields` (`sprint_id`, `points`).
+  The sprints offered are the active and planned ones of every stored Scrum board of the task's topic; an epic has points only, since it is in no sprint (D-906-4).
+  Where it offers none it says why: the task has no topic, its topic has no Scrum board, or its Scrum boards have no planned or active sprint; a refused sprint is said as the backlog says it (a sub-task with a parent, or a sprint that no longer takes tasks).
+  "Create" asks for the points of every task, and for the sprint of a task of the standard level where the topic has such a sprint (an epic takes none, a sub-task its parent's), sends them with the task's fields, and blocks while the points are no whole number from 0 to 999.
+  Another topic clears the sprint chosen: the form never sends a sprint of another topic, which the hub refuses with the whole write of the fields.
+- **The hub's routes and the 100 ms rule** ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md)).
+  The backlog, its parts, the sprints of a board, one sprint and the acts on a sprint are the violation V31; the board view stays V21, its column lists and lanes with `?sprint=` V32, and the fields route V39.
+  `POST /v1/tasks/rank`, `GET /v1/orgs/{org}/topics/{topic}/boards` and the read of the sealed names (`GET /v1/scopes/{scope}/events` with `kinds=sprint.profile`) are not measured.
 
 ### 12.2 Performance budget
 

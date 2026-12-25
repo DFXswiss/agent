@@ -42,6 +42,12 @@ read none of them. The statement budget of the test run
 The bound holds for every single request and statement, the cold one included; nothing is retried, averaged or
 skipped.
 
+The hub of this test has the pools of the served hub (`hub_pool`, `open_served_pool`), and before the first request it
+prepares the connections of the device calls with the function the served hub calls at its start, before it listens
+(`agent_hub.device.rehearsal.prepare`, `agent_hub.app`): here after the seed, since the served hub starts on a database
+that has its rows. So the first request is the first one after a start of the served hub. What the preparation did is
+printed with the figures (`agent_hub.device.rehearsal.Prepared`).
+
 In every scene the preferred Review 2 model is in effect and no task of the estate holds a record of its family, beside
 `CREDENTIALS` records of other owners: the device state names the base's model for every listed task
 (`review2_task_models`, ADR-1882 second amendment of 2026-12-23), and the test asserts that its live read ran inside the
@@ -49,13 +55,17 @@ statement of the fallbacks (`review2_fallback.OF_TASKS_LIVE`), so the route runs
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from typing import Any
 
 import psycopg
 import pytest
 
+from agent_core.record.connection import parse_connection_string
 from agent_hub.agents import acceptance
 from agent_hub.automerge.rules import policy
+from agent_hub.db.pool import HubPool, open_served_pool
+from agent_hub.device import rehearsal
 from agent_hub.http import timing
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet, org_device_scene
@@ -188,8 +198,9 @@ SELECT {V7}, {V7}, (ARRAY['github', 'openai_subscription', 'openai_api_key', 'cl
   '\\x00', decode(repeat('00', 64), 'hex'), now(), now(), true
 FROM generate_series(1, %(count)s) i
 """
-PREFERRED_READ = "SELECT t.id::text, f.reason, f.model, f.preferred, f.created_at, t.org_id::text, CASE WHEN"
-"""The start of `review2_fallback.OF_TASKS_LIVE` with the column of the preferred model in effect: the measurement
+PREFERRED_READ = "SELECT t.id::text, f.reason, f.model, f.preferred, f.created_at, t.org_id::text,"
+"""The start of `review2_fallback.OF_TASKS_LIVE` with the column of the preferred model in effect, as far as the hub's
+timing keeps a statement's text (`timing.SQL_SHOWN`); its last comma stands only before that column: the measurement
 asserts that it ran, in place of the statement of the fallbacks alone."""
 SEPARATE_READ = "SELECT t.id::text, t.org_id::text, EXISTS ("
 """The start of `review2_fallback.NO_ACCESS_OF_TASKS`, which the route never runs (no statement more, ADR-1191)."""
@@ -259,6 +270,17 @@ _RESTART_VALUES = {
     "moved_from": "NULL",
     "retry_of": "NULL",
 }
+
+
+@pytest.fixture
+def hub_pool(migrated_db: HubDatabase) -> Iterator[HubPool]:
+    """The served hub's pools as `agent_hub.app` opens them (`open_served_pool`), not the smaller pool of the other hub
+    tests: the device calls on their own connections, all of them open and warmed."""
+    pool = open_served_pool(parse_connection_string(migrated_db.writer_url))
+    try:
+        yield pool
+    finally:
+        pool.close()
 
 
 def _checkpoints(owner: psycopg.Connection[Any], desk: Desk) -> None:
@@ -346,6 +368,7 @@ def test_the_device_state_of_a_device_with_hundreds_of_sessions_answers_within_1
     world: World,
     fleet: Fleet,
     migrated_db: HubDatabase,
+    hub_pool: HubPool,
     owner: psycopg.Connection[Any],
     monkeypatch: pytest.MonkeyPatch,
     scene: str,
@@ -373,6 +396,7 @@ def test_the_device_state_of_a_device_with_hundreds_of_sessions_answers_within_1
     hub_time = HubTime(stack)
     monkeypatch.setattr(hub.app, "middleware_stack", hub_time)
     client = fleet.client(desk.scene.device)
+    prepared = rehearsal.prepare(hub_pool, hub.config, hub.clock)  # the start of the served hub (module docstring)
     before = _route_statements()
     for _ in range(1 + TRIES):  # the first one cold
         response = client.get(ROUTE)
@@ -391,6 +415,7 @@ def test_the_device_state_of_a_device_with_hundreds_of_sessions_answers_within_1
     }
     lines = [
         f"{scene}: {listed} sessions listed for the measured device, {restarts} ended main sessions added",
+        f"{scene} the start: {prepared}",
         f"{scene} device state at the hub: slowest {max(hub_time.seconds) * 1000:.1f} ms,"
         f" cold {hub_time.seconds[0] * 1000:.1f} ms, {sum(value > BOUND for value in hub_time.seconds)} over 100 ms,"
         f" every request ms {[round(value * 1000, 1) for value in hub_time.seconds]}",

@@ -158,7 +158,7 @@ ORIGIN_BRANCHES: dict[str, tuple[int, str]] = {
         " delivery of a monitor notice, ADR-940 section 7), no admission of an action",
     ),
     "agents/orchestrator.py": (
-        16,
+        17,
         "out of scope: pairing, handing over and taking over a session's agent (ADR-1750 section 2; the takeover by the"
         " next main session of the task and the deletion of a withdrawn one on its device, ADR-940 section 7)",
     ),
@@ -205,10 +205,16 @@ ORIGIN_BRANCHES: dict[str, tuple[int, str]] = {
         "password every agent alike, a local one and the hosted orchestrator; the tool's commands are G1 (`TOOL_GAPS`)",
     ),
     "subscriptions/routes.py": (
-        2,
+        4,
         "the organization's KAS login never reaches a session (ADR-418 as amended on 2026-12-23): the list of the "
-        "organization's subscriptions leaves it out for an agent paired to a session, and its rotation is refused to "
-        "such an agent while the organization holds it (`human_only`); G1 (`TOOL_GAPS`, `subscriptions org-rotate`)",
+        "organization's subscriptions leaves it out for an agent paired to a session, and its rotation - at once or in "
+        "parts, its records and its finish (ADR-1882) - is refused to such an agent while the organization holds it "
+        "(`human_only`); G1 (`TOOL_GAPS`, `subscriptions org-rotate`)",
+    ),
+    "tasks/service.py": (
+        1,
+        "a session rule (E-72): an agent that acts as a session never creates the canary of a production rollout "
+        "(`mode_needs_instruction`, #2545); the hosted orchestrator is its user, like a local agent",
     ),
 }
 """Every file of `src/agent_hub` that branches on the connection origin, with its number of such calls and the reason

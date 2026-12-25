@@ -1,0 +1,86 @@
+Run tr-6cac97bb2871 on 7e8ed977, 2026-12-25, 2 CPUs: the four steps and the scope head taken later.
+Only the last 8 KiB of a run's output leave its machine. The packed report was longer than its place, so its begin was cut
+off and it cannot be unpacked: the time of every single push, the full list of statements over 100 ms, the plans, the
+number of pushes that met a burst and the lines of the seven heavy test runs are lost. What follows is all plain text
+that left the run, unchanged; the remainder of the packed part is left out.
+
+green: packages 6s, tree 10s, pip 15s, npm 1s, opaque 27s, database 0s, ruff 2s, format 1s, migrations 1s, markdown 2s, types 3s, hygiene 14s, test_push_end 13s, test_usage_push_statements 11s, test_early_items 10s, test_keys 12s, test_nonce_commit 5s, test_pending 11s, test_heads_last 11s, test_scope_head_hold 11s, test_rules 19s, test_runtime_batch 13s, test_append 28s, test_parallel 14s, test_notify 3s, scene 0s, push_hold 12s, endpoint 11s, touched 2s, row_2 191s, row_3 193s
+test_push_start exit=1 seconds=8
+test_ci_check exit=1 seconds=11
+measure exit=1 seconds=1266
+row_1 exit=1 seconds=142
+row_4 exit=1 seconds=151
+row_5 exit=1 seconds=194
+row_6 exit=1 seconds=183
+row_7 exit=1 seconds=88
+rows_check exit=1 seconds=1
+endpoint: 2026-12-25T06:00:06.568242+00:00 hub.request method=POST route=/v1/device/outbox kind=plain status=200 ms=106.8 budget=over statements=41 db_ms=78.0
+touched: Response times: 1 touched endpoints, 0 not measured again - POST /v1/device/outbox: measured again, 106.8 ms, over 100 ms
+== red: test_push_start
+ERROR tests/platform/hub/outbox/test_push_start.py::test_the_stream_lock_and_the_reads_of_the_runtime_items_wait_once
+========================== 3 passed, 1 error in 7.77s ==========================
+== red: test_ci_check
+ERROR tests/platform/hub/events/test_ci_check.py::test_a_device_is_refused_for_a_run_that_is_not_its_own
+========================= 11 passed, 1 error in 10.96s =========================
+== red: measure
+E         Left contains 2 more items, first extra item: 'turn 2, 0.2 ms, 8 items, two devices at once: 18.0 % of the windows are busy, not about 15 %'
+E         Use -v to get more diff
+tests/platform/hub/outbox/test_measure_outbox_push.py:588: AssertionError
+FAILED tests/platform/hub/outbox/test_measure_outbox_push.py::test_every_push_at_volume
+ERROR tests/platform/hub/outbox/test_measure_outbox_push.py::test_every_push_at_volume
+=================== 1 failed, 1 error in 1264.69s (0:21:04) ====================
+== red: row_1
+  /root/pr/tests/platform/hub/statement_budget.py:820: SlowFixtureStatement: slow statement of fixture setup, reported (not failed): fixture long_history: hub.statement o
+ERROR tests/platform/hub/billing/test_reservations.py::test_the_operator_adds_and_shows_prices
+ERROR tests/platform/hub/costs/test_costs_read.py::test_an_unpriced_resource_and_the_rest_of_the_answer
+ERROR tests/platform/hub/costs/test_costs_record.py::test_sub_millisecond_parts_across_a_whole_hour_and_two_price_changes
+ERROR tests/platform/hub/costs/test_value_read.py::test_more_than_a_thousand_tasks_are_all_counted
+============= 301 passed, 1 warning, 4 errors in 125.24s (0:02:05) =============
+== red: row_4
+ERROR tests/platform/hub/model_credentials/test_store.py::test_a_write_out_of_form_is_refused
+ERROR tests/platform/hub/models/test_fallback.py::test_a_failed_session_keeps_the_continuation_it_owed
+ERROR tests/platform/hub/models/test_pinned.py::test_the_second_program_walks_its_own_record_under_ck_like_the_first[body1-subscription]
+================== 260 passed, 3 errors in 132.69s (0:02:12) ===================
+== red: row_5
+================== 260 passed, 2 errors in 105.65s (0:01:45) ===================
+  /root/pr/tests/platform/hub/statement_budget.py:820: SlowFixtureStatement: slow statement of fixture setup, reported (not failed): fixture seeded: hub.statement owner="
+  /root/pr/tests/platform/hub/statement_budget.py:820: SlowFixtureStatement: slow statement of fixture setup, reported (not failed): fixture seeded: hub.statement owner="
+  /root/pr/tests/platform/hub/statement_budget.py:820: SlowFixtureStatement: slow statement of fixture setup, reported (not failed): fixture attempts: hub.statement owner
+  /root/pr/tests/platform/hub/statement_budget.py:820: SlowFixtureStatement: slow statement of fixture setup, reported (not failed): fixture seeded: hub.statement owner="
+=========== 8 passed, 260 deselected, 4 warnings in 69.32s (0:01:09) ===========
+== red: row_6
+ERROR tests/platform/hub/subscriptions/test_org_program_subscription.py::test_a_later_move_to_another_organization_at_the_same_clock_value_refuses_the_way_back
+=================== 254 passed, 1 error in 116.43s (0:01:56) ===================
+====================== 8 passed, 254 deselected in 48.34s ======================
+== red: row_7
+ERROR tests/platform/hub/usage/test_subscription_shared.py::test_the_summary_counts_the_shared_subscriptions
+=================== 177 passed, 1 error in 73.07s (0:01:13) ====================
+== red: rows_check
+slowest ms (over 100 ms/pushes) in turn 1, 5 ms; turn 2, 0.2 ms; turn 3, 0.2 ms; turn 4, 5 ms
+bursts: 24 | 235.9 (47/47) | 168.0 (25/45) | 170.3 (26/44) | 221.4 (44/44)
+bursts: 24, copy | 44.0 (0/47) | 13.9 (0/45) | 16.4 (0/44) | 52.0 (0/44)
+bursts: 8 | 174.4 (72/100) | 133.3 (13/98) | 141.2 (14/98) | 172.8 (72/102)
+hard limit: 24 | 178.2 (20/20) | 83.1 (0/20) | 76.5 (0/20) | 165.8 (20/20)
+hard limit: 24, copy | 73.2 (0/20) | 24.0 (0/20) | 14.8 (0/20) | 65.9 (0/20)
+hard limit: 8 | 103.8 (2/40) | 48.3 (0/40) | 59.2 (0/40) | 109.4 (3/40)
+idle: 24 | 80.1 (0/20) | 49.7 (0/20) | 52.7 (0/20) | 84.6 (0/20)
+idle: 24, copy | 14.2 (0/20) | 5.6 (0/20) | 12.1 (0/20) | 18.0 (0/20)
+idle: 8 | 32.9 (0/40) | 31.5 (0/40) | 34.3 (0/40) | 33.9 (0/40)
+paced: 24 | 73.0 (0/10) | 48.6 (0/10) | 45.0 (0/10) | 77.4 (0/10)
+paced: 24, copy | 12.8 (0/10) | 5.1 (0/10) | 8.6 (0/10) | 14.0 (0/10)
+paced: 8 | 18.1 (0/20) | 19.6 (0/20) | 19.0 (0/20) | 20.3 (0/20)
+st.: 64
+169.1 ms, turn 4, 5 ms, bursts, 24, POST /v1/device/outbox: SELECT s.last_origin_seq, r.origin_seq, r.item_sha256 FROM hub.device_stream s LEFT JOIN h
+[more in the report]
+why the measurement is red: WRONG LOAD: turn 2, 0.2 ms, 8: 18.0 % of the windows are busy, not about 15 %
+WRONG LOAD: turn 4, 5 ms, 8: 18.1 % of the windows are busy, not about 15 %
+64 statements of the hub took over (tests/platform/statement_budget.py)
+proof: waits for a lock inside PostgreSQL of 5 ms and more
+insert of the scope heads: 33 waits, the longest 125.5 ms; 270 inserts took 5 ms or more in the hub, 41 of them hold such a wait; the longest without one 134.4 ms
+lock: ShareLock on transaction N for a row of scope_head 33
+holder: a push of the other device 33; seen in pg_locks with the transaction ID waited for: 24
+the holder at 283 looks during these waits: 56 % between two statements (it waits for the hub); idle after INSERT INTO hub.usage_daily 56 %, in INSERT INTO hub.scope_head 24 %, in INSERT INTO hub.outbox_receipt 12 %, in COMMIT 4 %, in INSERT INTO hub.cost_hour 4 %, idle after COMMIT 0 %
+other statements: 0 waits
+125.5 ms, turn 1, 5 ms, bursts, 8: backend 7993 in INSERT INTO hub.scope_head waits for ShareLock on transaction 19190, tuple (0,91) in relation "scope_head"; held by backend 7989, a push of the other device, its transaction open for about 17 ms when the wait began, its transaction ID in pg_locks; the holder meanwhile: idle after INSERT INTO hub.usage_daily
+124.2 ms, turn 1, 5 ms, bursts, 8: backend 7987 in INSERT INTO hub.scope_head waits for ShareLock on transaction 18814, tuple (0,72) in relation "scope_head"; held by backend 7995, a push of the other device, its transaction open for about 7 ms when the wait began, its transaction ID in pg_locks; the holder meanwhile: in INSERT INTO hub.scope_head
+93.7 ms, turn 4, 5 ms, bursts, 8: backend 7987 in INSERT INTO hub.scope_head waits for ShareLock on transaction 23896, tuple (0,67) in relation "scope_head"; held by backend 7988, a push of the other device, its transaction open for about 49 ms when the wait began, its transaction ID in pg_locks; the holder meanwhile: in INSERT INTO hub.outbox_receipt > in INSERT INTO hub.cost_hour > idle after INSERT INTO hub.usage_daily

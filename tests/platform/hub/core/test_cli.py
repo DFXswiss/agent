@@ -198,6 +198,8 @@ def test_serve_in_process(
     set_environ(clean_environ, hub_environ(migrated_db, AGENT_HUB_PORT=str(port)))
     servers: list[uvicorn.Server] = []
     monkeypatch.setattr(cli, "SERVER_OBSERVERS", [servers.append])
+    gc.unfreeze()  # what the run froze before this test (`tests/platform/heap.py`): only the hub's own freeze counts
+    assert gc.get_freeze_count() < 10_000
     interval = sys.getswitchinterval()
     thread, result = run_in_thread(["serve"])
     deadline = time.monotonic() + 15

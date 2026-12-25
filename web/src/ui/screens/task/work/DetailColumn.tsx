@@ -25,6 +25,7 @@ import { DatesSection } from './DatesField';
 import { EpicField, KeyField, TypeField } from './fields';
 import { ParentField } from './ParentField';
 import { DetailItem } from './parts';
+import { SprintSection } from './SprintField';
 import { TimeSection } from './TimeField';
 import { WatchersSection } from './WatchersField';
 import '../../../../core/i18n/lazy/tickets';
@@ -138,6 +139,8 @@ export const DETAIL_SECTIONS: readonly DetailSection[] = [
   { id: 'time', Component: TimeSection },
   // WM-22 (ADR-906 section 5): the start and the due date with the hub's overdue state
   { id: 'dates', Component: DatesSection },
+  // WM-21 (ADR-906 section 4): the sprint and the story points
+  { id: 'sprint', Component: SprintSection },
   // WM-15b (ADR-906 section 8): the offer of a rule to start an agent and the runs of the rules on the task
   { id: 'automation', Component: AutomationSection },
 ];

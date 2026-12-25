@@ -29,7 +29,7 @@ class Reads:
         self.started: list[int] = []
         self.gates: list[asyncio.Future[Any]] = []
 
-    async def __call__(self, _context: Any, _work: Any) -> dict[str, Any]:
+    async def __call__(self, _context: Any, _work: Any, _begin: str) -> dict[str, Any]:
         number = len(self.started)
         self.started.append(number)
         gate: asyncio.Future[Any] = asyncio.get_running_loop().create_future()

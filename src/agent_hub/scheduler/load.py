@@ -109,6 +109,7 @@ counts as online for this task alone (`held`, in `inputs` and in `agent_hub.sche
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any
@@ -120,6 +121,7 @@ from agent_hub import vm_size
 from agent_hub.agents.combinations import DEVICE_RUNTIME, RUNTIME_FEATURES, UNAVAILABLE
 from agent_hub.billing import credit
 from agent_hub.crypto.encoding import format_time
+from agent_hub.db.arrays import uuid_array
 from agent_hub.device import runner_version
 from agent_hub.device.features import TASK_MODEL, outdated_devices
 from agent_hub.features import (
@@ -1089,6 +1091,29 @@ def task_pin(connection: Connection, task_id: UUID | str) -> Pin | None:
     if row is None or row[0] is None or row[2] is None or not is_admin(connection, row[2], OPERATOR_ROLES):
         return None
     return Pin(str(row[0]), None if row[1] is None else str(row[1]))
+
+
+def pinned_tasks(connection: Connection, tasks: Iterable[UUID]) -> set[UUID]:
+    """The tasks among `tasks` with a `task_pin`, in one statement (ADR-1191: `GET /v1/device/state` read two per main
+    session with a stored VM)."""
+    from agent_hub.platform.pause import OPERATOR_ROLES  # noqa: PLC0415 - pause imports fleet
+
+    wanted = sorted(set(tasks))
+    if not wanted:
+        return set()
+    rows = connection.execute(PINNED_TASKS_SQL, (uuid_array(wanted), list(OPERATOR_ROLES))).fetchall()
+    return {row[0] for row in rows}
+
+
+PINNED_TASKS_SQL = (
+    "SELECT t.id FROM hub.task t CROSS JOIN LATERAL (SELECT a.actor_id FROM hub.audit a WHERE a.task_id = t.id"
+    " AND a.action = 'task.placement' AND a.result = 'ok' ORDER BY a.seq DESC LIMIT 1) a"
+    " WHERE t.id = ANY(%s::uuid[]) AND t.placement_device_id IS NOT NULL"
+    " AND EXISTS (SELECT 1 FROM hub.platform_role r WHERE r.user_id = a.actor_id AND r.role = ANY(%s)"
+    " AND r.revoked_seq IS NULL)"
+)
+"""`TASK_PIN_SQL` with the role of `task_pin` for many tasks (`pinned_tasks`): per task the same probe of
+`audit_task_action`."""
 
 
 def preference(

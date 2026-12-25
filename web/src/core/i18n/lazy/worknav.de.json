@@ -2,6 +2,7 @@
   "views.label": "Ansichten des Themas {topic}",
   "view.summary": "Übersicht",
   "view.board": "Board",
+  "view.backlog": "Backlog",
   "view.timeline": "Zeitleiste",
   "view.automation": "Automatisierung",
   "view.settings": "Einstellungen",

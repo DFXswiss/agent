@@ -8,6 +8,7 @@ import { bodyJson } from '../../src/core/encoding/json';
 import { uuid7 } from '../../src/core/encoding/ids';
 import { formatTime } from '../../src/core/encoding/time';
 import { unlockWithRecoveryCode } from '../../src/core/account/login';
+import { fail } from '../../src/core/crypto/errors';
 import { newHeader, sealEvent } from '../../src/core/crypto/event';
 import type { Identity } from '../../src/core/crypto/keys';
 import type { Secret } from '../../src/core/crypto/secret';
@@ -19,6 +20,13 @@ import { type PlatformState, verifyPlatformLog } from '../../src/core/log/platfo
 import { verifyLog, type VerifiedLog } from '../../src/core/log/verify';
 import { compiledRootKey } from '../../build/manifest.ts';
 import { deriveTitle } from '../../src/core/tasks/title';
+
+/** The founder key of the log's `genesis` (`pub.sig` of entry 0), as `founderOf` of `core/jobs/log-verify.ts`. */
+function founderOf(entries: readonly unknown[]): string {
+  const first = entries[0] as { body?: { pub?: { sig?: unknown } } } | undefined;
+  const sig = first?.body?.pub?.sig;
+  return typeof sig === 'string' ? sig : '';
+}
 
 interface PageAnswer {
   readonly status: number;
@@ -92,9 +100,12 @@ export class PageUser {
     return new PageUserRequests(this.page).request(method, target, body);
   }
 
-  /** The org's log, verified with the user as founder (the user's private org) and the verified platform log; reads
-   *  every page (`next_after`, 200 entries each), as the web client does - with one page only, the 201st entry of a
-   *  long log (about 100 workgroups with a device each, PERF-06) was appended with a stale `seq` (`seq_conflict`). */
+  /** The org's log, verified with the verified platform log as the web client verifies it on a first sign-in
+   *  (`core/jobs/log-verify.ts`): the user as founder in its private org; in an org it joined (the volume data set's)
+   *  the founder key of `genesis`, and the user's own signing key must then be a principal of the verified log
+   *  (`log_genesis` otherwise). It reads every page (`next_after`, 200 entries each), as the web client does - with one
+   *  page only, the 201st entry of a long log (about 100 workgroups with a device each, PERF-06) was appended with a
+   *  stale `seq` (`seq_conflict`). */
   async log(org: string): Promise<VerifiedLog> {
     const entries: unknown[] = [];
     let after: number | null = null;
@@ -107,7 +118,12 @@ export class PageUser {
       if (page.next_after === null) break;
       after = page.next_after;
     }
-    return verifyLog(entries, this.identity.public().sig, await this.platform());
+    const own = this.identity.public().sig;
+    const founder = founderOf(entries);
+    if (founder === own) return verifyLog(entries, own, await this.platform());
+    const log = await verifyLog(entries, founder, await this.platform());
+    if (log.state.principals.get(this.userId)?.sig !== own) fail('log_genesis');
+    return log;
   }
 
   /** The platform state of the verified platform log (certified and decertified platform devices); reads every page
