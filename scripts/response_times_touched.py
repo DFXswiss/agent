@@ -13,8 +13,10 @@ change of it touches no endpoint by itself; the report names it with its count a
 The change is what differs between the checkout and its merge base with `origin/develop` (`--base` names another
 commit). Each touched endpoint needs a row in `docs/platform/measurements/response-times.csv` with a newer measurement
 than the base has: `scripts/measure_response_time.py "<endpoint>"` makes and enters it. The value itself is not judged
-here; one over 100 ms is named. `--list` only prints the touched endpoints, one per line. Exit code: 0 every touched
-endpoint is measured again, 1 one is not, 2 not judged (no git history of the base, a file of another form).
+here; one over 100 ms is named. A row whose `ignored_until` lies ahead, by at most 30 days, holds nothing back and is
+named with that time; one further ahead or unreadable, in any row, is refused. `--list` only prints the touched
+endpoints, one per line. Exit code: 0 every touched endpoint is measured again or ignored, 1 one is not, 2 not judged
+(no git history of the base, a file of another form).
 
 The rule itself is in `images/harness/RULES.md`, section "What a pull request tests and measures". This script
 runs in the light check of every pull request (`scripts/light_consistency.py platform`) and imports the app for its
@@ -30,9 +32,10 @@ import importlib.util
 import sys
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 from types import ModuleType
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 SHARED = 10
 """Code that more endpoints than this use is shared code and touches none of them by itself."""
@@ -209,7 +212,7 @@ def touched(
     )
 
 
-def missing(report: Report, held: Mapping[str, times.Row], before: Mapping[str, times.Row]) -> list[str]:  # type: ignore[name-defined]
+def missing(report: Report, held: Mapping[str, Any], before: Mapping[str, Any]) -> list[str]:
     """The touched endpoints without a newer measurement than the base has."""
     return [
         name
@@ -228,9 +231,21 @@ def base_text(root: Path, base: str, paths: Sequence[str]) -> dict[str, str | No
     return {path: texts[blobs[path]] if path in blobs else None for path in paths}
 
 
-def compare(root: Path, base: str) -> tuple[Report, list[str], dict[str, str]]:
-    """The report of the checkout `root` against the commit `base`, the touched endpoints that are not measured again,
-    and the touched ones over the bound with their duration."""
+class Rows(NamedTuple):
+    """What the rows of the touched endpoints say."""
+
+    lacking: list[str]
+    """The endpoints that are not measured again."""
+    over: dict[str, str]
+    """The ones over the bound with their duration."""
+    ignored: dict[str, str]
+    """The ones that hold nothing back, with the time until then."""
+    wrong: dict[str, str]
+    """Every row of the file, touched or not, whose `ignored_until` is never valid, with the reason."""
+
+
+def compare(root: Path, base: str, now: datetime) -> tuple[Report, Rows]:
+    """The report of the checkout `root` against the commit `base`, and what the rows say at the time `now`."""
     differing = raises.git(root, "diff", "--name-only", "--no-renames", "-z", base, "--", SOURCE).decode().split("\0")
     paths = [path for path in differing if path.endswith(".py")]
     file = str(times.FILE.relative_to(times.ROOT))
@@ -250,17 +265,24 @@ def compare(root: Path, base: str) -> tuple[Report, list[str], dict[str, str]]:
     over = {
         name: held[name].duration_ms
         for name in report.touched
-        if name in held and float(held[name].duration_ms) > 100.0  # rule E-87: named here, not judged
+        if name in held and float(held[name].duration_ms) > times.BOUND_MS  # named here, not judged
     }
-    return report, missing(report, held, times.read(before[file] or "")), over
+    states = {name: times.ignored(row.ignored_until, now) for name, row in held.items()}
+    ignored = {name: held[name].ignored_until for name in report.touched if name in held and states[name][0]}
+    wrong = {name: times.IGNORE_REASONS[reason][0] for name, (_until, reason) in states.items() if reason}
+    return report, Rows(missing(report, held, times.read(before[file] or "")), over, ignored, wrong)
 
 
-def written(report: Report, lacking: Sequence[str], over: Mapping[str, str]) -> str:
+def written(report: Report, rows: Rows) -> str:
     """The report for a person."""
-    lines = [f"Response times: {len(report.touched)} touched endpoints, {len(lacking)} not measured again"]
+    lacking = [name for name in rows.lacking if name not in rows.ignored]
+    count = f"{len(report.touched)} touched endpoints, {len(rows.lacking)} not measured again"
+    lines = [f"Response times: {count}, {len(rows.ignored)} ignored"]
     for name in report.touched:
-        state = "NOT MEASURED AGAIN" if name in lacking else "measured again"
-        lines.append(f"- {name}: {state}{f', {over[name]} ms, over 100 ms' if name in over else ''}")
+        state = "NOT MEASURED AGAIN" if name in rows.lacking else "measured again"
+        state += f", {rows.over[name]} ms, over 100 ms" if name in rows.over else ""
+        lines.append(f"- {name}: {state}{f', ignored until {rows.ignored[name]}' if name in rows.ignored else ''}")
+    lines += [f"- {name}: {why}" for name, why in rows.wrong.items()]
     if report.shared:
         lines.append(f"Changed shared code (more than {SHARED} endpoints use it; it touches none by itself):")
         lines += [f"- {place.path} {place.name}: {count} endpoints" for place, count in report.shared.items()]
@@ -277,15 +299,15 @@ def main(argv: Sequence[str] | None = None, root: Path = times.ROOT) -> int:
     args = parser.parse_args(argv)
     try:
         base = args.base or raises.git(root, "merge-base", raises.BASE_REF, "HEAD").decode().strip()
-        report, lacking, over = compare(root, base)
+        report, rows = compare(root, base, datetime.now(UTC))
     except (raises.Missing, ValueError, SyntaxError) as error:
         print(f"Response times: not judged: {error}", file=sys.stderr)
         return 2
     if args.list:
         print("\n".join(report.touched))
         return 0
-    print(written(report, lacking, over))
-    return 1 if lacking else 0
+    print(written(report, rows))
+    return 1 if rows.wrong or set(rows.lacking) - rows.ignored.keys() else 0
 
 
 if __name__ == "__main__":
