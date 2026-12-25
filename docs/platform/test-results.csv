@@ -43,7 +43,7 @@ hub/contexts: merge obligations,0,0,,
 hub/contexts: pull request links and people,2026-12-24T13:41:48Z,393.597,4,fail
 hub/contexts: pull request watch,2026-12-24T13:40:12Z,291.630,4,fail
 hub/coordinator,2026-12-24T14:05:52Z,706.602,4,fail
-hub/core,2026-12-24T13:45:57Z,676.211,4,fail
+hub/core,2026-12-24T22:52:23Z,363.931,1,fail
 hub/credentials,2026-12-24T14:21:46Z,182.981,4,fail
 hub/credentials: device login occupancy,2026-12-24T20:47:36Z,180.399,4,pass
 hub/credentials: own login occupancy,2026-12-24T20:52:10Z,181.125,4,pass
@@ -207,11 +207,11 @@ web core/agents and chat,2026-12-24T15:57:09Z,8.775,4,pass
 web core/basics,2026-12-24T15:57:08Z,7.447,4,fail
 web core/costs and subscriptions,2026-12-24T15:57:09Z,10.546,4,pass
 web core/crypto and log,0,0,,
-web core/monitoring and release,2026-12-24T15:57:17Z,2.105,4,pass
+web core/monitoring and release,2026-12-24T22:44:12Z,0.889,1,pass
 web core/net and store,2026-12-24T15:57:12Z,2.294,4,pass
 web core/pulls and records,2026-12-24T15:57:07Z,7.300,4,pass
-web core/tasks,2026-12-24T15:57:06Z,10.711,4,pass
-web core/work management,2026-12-24T15:57:19Z,3.360,4,pass
+web core/tasks,2026-12-24T22:44:29Z,3.886,1,pass
+web core/work management,2026-12-24T22:44:49Z,1.514,1,pass
 web e2e devices/agents,2026-12-19T07:26:57Z,525.582,4,pass
 web e2e devices/attention,2026-12-24T16:05:51Z,77.250,4,pass
 web e2e devices/attention at volume,2026-12-19T07:27:27Z,349.957,4,pass
@@ -221,10 +221,10 @@ web e2e devices/dashboard and home,2026-12-19T07:27:46Z,153.474,4,pass
 web e2e devices/github and pulls,2026-12-24T16:07:05Z,270.741,4,fail
 web e2e devices/models and subscriptions,2026-12-24T16:09:31Z,339.423,4,fail
 web e2e devices/orchestrator,2026-12-19T07:28:29Z,81.572,4,pass
-web e2e devices/tasks,2026-12-24T16:11:08Z,246.794,4,pass
+web e2e devices/tasks,2026-12-24T23:30:56Z,199.338,4,pass
 web e2e devices/tickets,2026-12-24T16:11:54Z,142.595,4,fail
-web e2e volume/automation and boards,0,0,,
-web e2e volume/basics,2026-12-19T07:27:06Z,188.276,4,pass
+web e2e volume/automation and boards,2026-12-24T23:37:56Z,200.904,4,fail
+web e2e volume/basics,2026-12-25T00:20:08Z,266.475,4,pass
 web e2e volume/costs and subscriptions,2026-12-19T07:26:49Z,799.838,4,pass
 web e2e volume/devices and monitoring,2026-12-19T07:36:14Z,368.587,4,pass
 web e2e volume/github and pulls,2026-12-19T07:36:36Z,484.632,4,pass
@@ -232,29 +232,29 @@ web e2e volume/home and overview,2026-12-19T07:27:06Z,271.097,4,pass
 web e2e volume/organization,2026-12-19T07:27:46Z,668.631,4,pass
 web e2e volume/sessions and messages,2026-12-19T07:27:02Z,170.460,4,pass
 web e2e volume/task page,0,0,,
-web e2e volume/tasks,2026-12-19T07:40:23Z,66.345,4,pass
-web e2e volume/topics and timeline,2026-12-19T07:39:30Z,268.634,4,pass
+web e2e volume/tasks,2026-12-24T23:33:49Z,82.043,4,pass
+web e2e volume/topics and timeline,2026-12-24T23:41:09Z,534.281,4,pass
 web e2e/account and passkeys,2026-12-19T07:28:53Z,110.829,4,pass
-web e2e/automation and boards,0,0,,
-web e2e/basics,2026-12-19T07:26:58Z,186.926,4,pass
+web e2e/automation and boards,2026-12-24T23:03:22Z,298.959,2,pass
+web e2e/basics,2026-12-25T00:43:18Z,329.146,4,pass
 web e2e/invites and admission,2026-12-19T07:26:57Z,94.525,4,pass
 web e2e/pages of visitors,2026-12-19T07:26:53Z,213.139,4,pass
 web e2e/query and tables,0,0,,
 web e2e/release and devices,2026-12-19T07:27:54Z,32.647,4,pass
 web e2e/subscriptions costs and support,2026-12-19T07:27:02Z,185.231,4,pass
-web e2e/tasks,2026-12-19T07:26:54Z,461.149,4,pass
+web e2e/tasks,2026-12-24T23:10:12Z,866.576,2,fail
 web e2e/time to interactive,2026-12-19T07:27:01Z,27.463,4,pass
 web e2e/work management,2026-12-19T07:28:30Z,216.247,4,pass
 web ui/agents and chat,2026-12-24T15:58:45Z,31.184,4,pass
-web ui/basics,2026-12-24T15:58:19Z,142.509,4,pass
+web ui/basics,2026-12-24T22:45:08Z,86.111,1,fail
 web ui/calm pages and shell,2026-12-24T15:59:20Z,8.600,4,pass
 web ui/costs and subscriptions,2026-12-24T15:58:11Z,66.128,4,pass
 web ui/monitoring and devices,2026-12-24T15:58:10Z,22.450,4,pass
 web ui/organization and members,2026-12-24T15:58:51Z,39.139,4,pass
 web ui/pulls and release,2026-12-24T15:58:18Z,29.719,4,pass
-web ui/task page,2026-12-24T15:58:44Z,29.654,4,pass
-web ui/tasks,2026-12-24T15:58:28Z,60.151,4,pass
-web ui/work management,2026-12-24T15:58:10Z,55.655,4,pass
+web ui/task page,2026-12-24T22:47:41Z,18.472,1,pass
+web ui/tasks,2026-12-24T22:48:20Z,31.649,1,pass
+web ui/work management,2026-12-25T00:37:42Z,30.932,4,pass
 web/build lint and types,2026-12-24T15:56:44Z,148.000,4,pass
 web/static checks of the end-to-end tests,2026-12-24T15:56:46Z,130.000,4,pass
 web/unit test coverage,2026-12-24T15:56:44Z,338.000,4,fail

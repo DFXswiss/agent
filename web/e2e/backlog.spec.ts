@@ -127,8 +127,11 @@ test('the backlog: its sprints and the backlog proper, and the full list of the 
   await expect(active.getByTestId('backlog.sprint.name')).toHaveText('Checkout sprint');
   await expect(active.getByTestId('backlog.sprint.goal')).toContainText('Ship the new checkout');
   await expect(active.getByTestId('backlog.sprint.toggle')).toHaveAttribute('aria-expanded', 'true');
-  await expect(item(page, seed.bug)).toBeVisible();
-  await expect(item(page, seed.bug).getByTestId('backlog.task.points')).toHaveText('3 story points');
+  // its first three tasks by rank - the story and its two sub-tasks -, the bug fourth on its full list
+  await expect(active.getByTestId('backlog.task')).toHaveCount(3);
+  await expect(item(page, seed.story).getByTestId('backlog.task.points')).toHaveText('5 story points');
+  await expect(item(page, seed.bug)).toHaveCount(0);
+  await expect(active.getByTestId('backlog.part.all')).toHaveText('Show all 4');
   // the further sprints one at a time through their choice, the first of them shown closed
   expect(await further(page)).toEqual(['Fraud checks (Planned)', 'Sprint 3 (Planned)']);
   const planned = part(page, seed.planned);
@@ -151,7 +154,10 @@ test('the backlog: its sprints and the backlog proper, and the full list of the 
   await picture(page, info, '02-backlog-all');
   // the full list of a sprint, opened directly by its address: its name read
   await navigateInApp(page, `/o/${seed.org}/topics/${seed.topic}/backlog/sprints/${seed.active}`);
-  await expect(page.getByTestId('backlog.page.item').first()).toBeVisible();
+  await expect(page.getByTestId('backlog.page.item')).toHaveCount(4);
+  await expect(page.locator(`[data-testid="backlog.page.item"][data-task="${seed.bug}"]`)).toContainText(
+    '3 story points',
+  );
   await expect(page.getByTestId('backlog.page')).toContainText('Checkout sprint');
   await expect(page.getByTestId('backlog.page')).not.toContainText('backlog.');
   await checks(page);

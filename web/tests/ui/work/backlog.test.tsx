@@ -325,6 +325,11 @@ describe('the backlog of a topic', () => {
     await waitFor(() => expect(w.t.client.of(BACKLOG(w)).length).toBe(reads + 1));
     await waitFor(() => expect(tasks(S2)).toEqual([B]));
     expect(tasks('backlog')).toEqual([C]);
+    // the hub's answer said with the names of the task and of the sprint, never their IDs
+    const live = screen.getByTestId('backlog.live');
+    await waitFor(() => expect(live).toHaveTextContent(/ is now in /));
+    expect(live).not.toHaveTextContent(B);
+    expect(live).not.toHaveTextContent(S2);
   });
 
   it('says a full sprint in words beside the task at its old place', async () => {
@@ -342,6 +347,8 @@ describe('the backlog of a topic', () => {
     const refused = await screen.findByTestId('backlog.task.refused');
     expect(item(B)).toContainElement(refused);
     expect(refused).toHaveTextContent(/at most 50 tasks/);
+    expect(refused).not.toHaveTextContent(B);
+    expect(refused).not.toHaveTextContent(S1);
     expect(tasks('backlog')).toEqual([B, C]);
   });
 

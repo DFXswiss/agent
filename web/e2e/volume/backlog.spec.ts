@@ -2,9 +2,9 @@
 // state, which the volume user writes once per project before the views are measured (`seedFullestBacklog` of
 // `helpers/work.ts`: a topic of its own with a stored Scrum board holding the hub's twenty open sprints, six tasks in
 // the active sprint and eleven in the backlog proper). The backlog shows its first sprint, one further sprint through
-// its choice and the first three tasks of a sprint; the full list of the active sprint reads its every task. The full
-// list of the backlog proper is measured with the data set's tasks of the first topic on its default board, every task
-// not yet begun by rank in pages of 50.
+// its choice and the first three tasks of a sprint; the full lists of the active sprint and of the backlog proper read
+// their every task by rank in pages of 50. Both are measured on that topic: the data set's first topic holds only the
+// epics of its timeline, and an epic stands in no backlog (`agent_hub.workplan.view`).
 import { PageUser } from '../helpers/user.ts';
 import { type FullestBacklog, seedFullestBacklog } from '../helpers/work.ts';
 import { orgPath, test } from './fixtures.ts';
@@ -39,7 +39,7 @@ test('route:/o/:org/topics/:topic/backlog', async ({ volume }, info) => {
 test('route:/o/:org/topics/:topic/backlog/tasks', async ({ volume }, info) => {
   await openView(volume, info, {
     id: 'route:/o/:org/topics/:topic/backlog/tasks',
-    path: orgPath(volume.data, `/topics/${volume.data.topic}/backlog/tasks`),
+    path: orgPath(volume.data, `/topics/${fullest!.topic}/backlog/tasks`),
     ready: (page) =>
       page
         .getByTestId('backlog.page.rows')

@@ -420,14 +420,15 @@ function Planning({
           ? { reason: own, conditions: [] }
           : refusalOf(error);
       },
+      // the shared drag and drop hands the IDs of the task and of its target: the texts name them, as the timeline does
       text: (reason, conditions, item, target) =>
         reason === 'capacity' || reason === 'parent' || reason === 'closed'
-          ? t(`backlog.refused.${reason}`, { task: item, target })
-          : refusalText(t, reason, conditions, item, target),
+          ? t(`backlog.refused.${reason}`, { task: words(item), target: targetName(target) })
+          : refusalText(t, reason, conditions, words(item), targetName(target)),
     },
     words: {
-      pending: (item, to) => t('backlog.dnd.pending', { task: item, target: to }),
-      accepted: (item, to) => t('backlog.dnd.accepted', { task: item, target: to }),
+      pending: (item, to) => t('backlog.dnd.pending', { task: words(item), target: targetName(to) }),
+      accepted: (item, to) => t('backlog.dnd.accepted', { task: words(item), target: targetName(to) }),
     },
     focusFallback: () => box.current,
   });
