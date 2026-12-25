@@ -247,8 +247,8 @@ PASS_TABLES = (
     "ci_vm",
 )
 """Every table a rollup pass writes, but its cursor and the archive of the rollups (90 days)."""
-CLOCKS = ["received_through", "recorded_at", "removed_at"]
-"""The columns that hold the database's clock at the pass."""
+OF_THE_RUN = ["received_through", "recorded_at", "removed_at", "removed_seq"]
+"""The columns that hold the database's clock at the pass, or the archive's running number, which no rollback resets."""
 
 
 def pass_scene(watch: Watch) -> None:
@@ -271,7 +271,7 @@ def pass_scene(watch: Watch) -> None:
 
 
 def rows_of(connection: Any, tables: tuple[str, ...]) -> dict[str, list[str]]:
-    """Every row of `tables` without `CLOCKS`, in one order. The core-seconds of `metric_total` are a sum of floats
+    """Every row of `tables` without `OF_THE_RUN`, in one order. The core-seconds of `metric_total` are a sum of floats
     whose last bits depend on the order of adding, so they are taken to a millionth."""
     rounded = " || jsonb_build_object('cpu_core_seconds', round(t.cpu_core_seconds::numeric, 6))"
     return {
@@ -280,7 +280,7 @@ def rows_of(connection: Any, tables: tuple[str, ...]) -> dict[str, list[str]]:
             for row in connection.execute(
                 f"SELECT ((to_jsonb(t) - %s::text[]){rounded if table == 'metric_total' else ''})::text"
                 f" FROM hub.{table} t ORDER BY 1",
-                (CLOCKS,),
+                (OF_THE_RUN,),
             ).fetchall()
         ]
         for table in tables
@@ -313,8 +313,7 @@ def test_a_pass_in_small_steps_writes_what_one_in_large_steps_writes(
         monkeypatch.setattr(rollup, name, value)
     small, small_rows = passes()
     assert small == done
-    for table in PASS_TABLES:
-        assert small_rows[table] == rows[table], table
+    assert [table for table in PASS_TABLES if small_rows[table] != rows[table]] == []
 
 
 def test_a_backlog_of_the_fold_goes_in_steps_and_the_raw_samples_wait_for_it(
@@ -344,8 +343,7 @@ def test_a_backlog_of_the_fold_goes_in_steps_and_the_raw_samples_wait_for_it(
     assert len(steps) > 3
     assert steps[0].samples_pruned == 0  # the oldest rollups come first, so these samples are not folded yet
     assert sum(step.samples_pruned for step in steps) == done[0].samples_pruned
-    for table in tables:
-        assert step_rows[table] == rows[table], table
+    assert [table for table in tables if step_rows[table] != rows[table]] == []
 
 
 def test_the_back_fill_moves_a_ci_vm_known_since_and_counts_it_once(watch: Watch) -> None:
