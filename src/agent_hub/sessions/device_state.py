@@ -172,6 +172,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, cast
+from uuid import UUID
 
 from agent_hub import vm_size
 from agent_hub.agents import hosted, programs
@@ -255,17 +256,21 @@ class _Mains:
     offers: dict[str, start_failures.Offer]
     """`context` / `context_refused` by session (`start_failures.offered_many`: one read per session and question took
     13,944 statements in 21 requests of a device with 664 main sessions)."""
+    pinned: set[UUID]
+    """`vm_id_pref`: the tasks whose stored VM an operator chose (`load.pinned_tasks`)."""
 
 
 def _mains(request: StateRequest, rows: list[tuple[Any, ...]]) -> _Mains:
     mains = [(str(row[0]), str(row[1])) for row in rows if row[6] == 0]
     if not mains:  # no main session: every read below is of an empty list (ADR-1191, V1)
-        return _Mains(kept=set(), resumed={}, overflowed={}, offers={})
+        return _Mains(kept=set(), resumed={}, overflowed={}, offers={}, pinned=set())
     resumed = request.connection.execute(
         RESUME_FROM_SQL,
         (uuid_array(session for session, _task in mains), uuid_array(task for _session, task in mains)),
     ).fetchall()
     return _Mains(
+        # SESSIONS_SQL names a stored VM (`row[10]`) for a main session only; a dedicated VM (`row[18]`) needs none
+        pinned=load.pinned_tasks(request.connection, [row[1] for row in rows if row[10] is not None and not row[18]]),
         kept=hosted.kept_on_suspend(request.connection, [session for session, _task in mains]),
         resumed={str(row[0]): str(row[1]) for row in resumed if row[2]},
         overflowed=start_failures.overflowed_sessions_of(request.connection, sorted({task for _s, task in mains})),
@@ -396,8 +401,8 @@ def _entry(request: StateRequest, row: tuple[Any, ...], mains: _Mains) -> dict[s
     if row[18]:
         # a test workgroup (ADR-112): a fresh VM of the task's own, never a chosen one, outside the VM limit
         item["vm_dedicated"] = True
-    elif row[10] is not None and load.task_pin(request.connection, row[1]) is not None:
-        # only an operator's stored choice counts (rule E-78 point 6, `load.task_pin`)
+    elif row[10] is not None and row[1] in mains.pinned:
+        # only an operator's stored choice counts (rule E-78 point 6, `load.pinned_tasks`)
         item["vm_id_pref"] = row[10]
     if row[13]:
         item["task_closed"] = True
@@ -424,8 +429,6 @@ def _entry(request: StateRequest, row: tuple[Any, ...], mains: _Mains) -> dict[s
     return item
 
 
-LIVE_SQL = "SELECT s.id FROM hub.session s WHERE s.device_id = %s AND s.state NOT IN ('stopped', 'failed')"
-"""The device's sessions that have not ended (`provide`, first read), by the partial index `session_device_open`."""
 SESSIONS_SQL = (
     "SELECT s.id, s.task_id, s.org_id, s.wg_id, s.state, s.parent_session_id, s.depth, s.owner_id,"
     " COALESCE(u.model_access, 'auto'),"
@@ -454,7 +457,7 @@ SESSIONS_SQL = (
     " WHERE s.id = ANY(%s::uuid[]) AND s.device_id = %s AND s.state NOT IN ('stopped', 'failed')"
     " ORDER BY s.created_at, s.id"
 )
-"""The rows of the device's sessions (`provide`, second read), by the IDs of `LIVE_SQL` (ADR-1191, V1).
+"""The rows of the device's sessions (`provide`), by the IDs of `StateRequest.live_sessions` (ADR-1191, V1).
 
 Read in one statement over the device's sessions, the planner judged the device's live sessions by its whole history (a
 device that ran 300,000 sessions with one running: about 4,000 rows estimated), and this statement's per-row subqueries
@@ -477,7 +480,7 @@ def _pull_repos(request: StateRequest, mains: list[dict[str, Any]]) -> None:
 
 def provide(request: StateRequest) -> Mapping[str, Any]:
     """The five fields for the device of `request` (module docstring)."""
-    live = [row[0] for row in request.connection.execute(LIVE_SQL, (request.device_id,)).fetchall()]
+    live = [session for session, _wg in request.live_sessions()]
     rows = (
         request.connection.execute(SESSIONS_SQL, (LOGS_READ_OUTCOME, live, request.device_id)).fetchall()
         if live

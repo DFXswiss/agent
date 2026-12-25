@@ -69,7 +69,7 @@ expired unconfirmed open it anew, a pairing confirmed but not claimed by its dea
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from datetime import datetime, timedelta
 from typing import Any, cast
 from uuid import UUID
@@ -84,6 +84,7 @@ from agent_hub.audit.recorder import unchanged
 from agent_hub.crypto import agent as agent_format
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode, format_time
 from agent_hub.crypto.errors import CryptoError
+from agent_hub.db.arrays import uuid_array
 from agent_hub.errors import HubError
 from agent_hub.orgs import rights
 from agent_hub.stream.publish import hint as publish_hint
@@ -97,21 +98,28 @@ REASONS = ("not_main", "analysis", "program", "not_private", "not_platform", "no
 HINT = "session.orchestrator"
 _SERVED = ", ".join(f"'{program}'" for program in sorted(combinations.FULL_PROGRAMS))
 """The programs whose sessions may become the main orchestrator, as an SQL list of the module's own constants."""
-_FACTS = (
-    "SELECT s.id, s.owner_id, s.org_id, s.wg_id, s.task_id, s.device_id, s.depth, s.state, s.orchestrator_at,"
+_FACT_COLUMNS = (
+    "s.id, s.owner_id, s.org_id, s.wg_id, s.task_id, s.device_id, s.depth, s.state, s.orchestrator_at,"
     " o.private AND o.created_by = s.owner_id AND NOT EXISTS (SELECT 1 FROM hub.org_member m"
     " WHERE m.org_id = s.org_id AND m.kind = 'user' AND m.removed_seq IS NULL AND m.principal_id <> s.owner_id),"
     " COALESCE(d.kind = 'platform' AND d.state = 'active', false),"
     " EXISTS (SELECT 1 FROM hub.task t WHERE t.id = s.task_id AND t.analysis IS NOT NULL),"
     " EXISTS (SELECT 1 FROM hub.task_combination c WHERE c.task_id = s.task_id"
     f" AND c.agent_program NOT IN ({_SERVED}))"
-    " FROM hub.session s JOIN hub.org o ON o.id = s.org_id LEFT JOIN hub.device d ON d.id = s.device_id"
-    " WHERE s.id = %s"
 )
-_PAIRING = (
-    "SELECT id, kem_pub, sig_pub, state, expires_at, device_sig, handover_ct, handover_sig, created_at, vm_claim"
-    " FROM hub.agent WHERE session_id = %s ORDER BY created_at DESC, id DESC LIMIT 1"
+_FACT_TABLES = "hub.session s JOIN hub.org o ON o.id = s.org_id LEFT JOIN hub.device d ON d.id = s.device_id"
+_FACTS = f"SELECT {_FACT_COLUMNS} FROM {_FACT_TABLES} WHERE s.id = %s"
+_PAIRING_COLUMNS = (
+    "id, kem_pub, sig_pub, state, expires_at, device_sig, handover_ct, handover_sig, created_at, vm_claim"
 )
+_PAIRING = f"SELECT {_PAIRING_COLUMNS} FROM hub.agent WHERE session_id = %s ORDER BY created_at DESC, id DESC LIMIT 1"
+_NEWEST_COLUMNS = ", ".join(f"a.{name}" for name in _PAIRING_COLUMNS.split(", "))
+_FACTS_AND_NEWEST = (
+    f"SELECT {_FACT_COLUMNS}, {_NEWEST_COLUMNS} FROM {_FACT_TABLES} LEFT JOIN LATERAL"
+    f" (SELECT {_PAIRING_COLUMNS} FROM hub.agent WHERE session_id = s.id ORDER BY created_at DESC, id DESC LIMIT 1) a"
+    " ON true WHERE s.id = ANY(%s::uuid[])"
+)
+"""`_FACTS` and `_PAIRING` of many sessions in one statement (`_facts_and_newest`)."""
 CLAIMED = "claimed"
 MISSING = "missing"
 LOST = "lost"
@@ -159,6 +167,17 @@ def facts(connection: Connection, session_id: UUID, *, lock: bool = False) -> Se
     if row is None:
         raise HubError("not_found")
     return SessionFacts(*row)
+
+
+def _facts_and_newest(
+    connection: Connection, sessions: list[UUID]
+) -> dict[UUID, tuple[SessionFacts, tuple[Any, ...] | None]]:
+    """`facts` and `_newest` of many sessions in one statement (`pending`); none without a session."""
+    if not sessions:
+        return {}
+    rows = connection.execute(_FACTS_AND_NEWEST, (uuid_array(sessions),)).fetchall()
+    width = len(fields(SessionFacts))
+    return {row[0]: (SessionFacts(*row[:width]), None if row[width] is None else tuple(row[width:])) for row in rows}
 
 
 def reason(found: SessionFacts) -> str | None:
@@ -536,14 +555,15 @@ def pending(connection: Connection, device: UUID, now: datetime) -> list[dict[st
     again, a repeat of a done restore changes nothing in the guest)."""
     work: list[dict[str, Any]] = []
     listed: set[UUID] = set()
-    for session_id, withdrawn in connection.execute(_WORK, {"device": device}).fetchall():
+    rows = connection.execute(_WORK, {"device": device}).fetchall()
+    read = _facts_and_newest(connection, [session_id for session_id, withdrawn in rows if withdrawn is None])
+    for session_id, withdrawn in rows:
         if withdrawn is not None:
             # listed also when the session has asked anew or a newer pairing: the device may not have read it before
             work.append({"session_id": str(session_id), "step": "revoked", "pairing_id": str(withdrawn)})
             listed.add(withdrawn)
             continue
-        found = facts(connection, session_id)
-        newest = _newest(connection, session_id)
+        found, newest = read[session_id]
         live = _live(newest, now)
         if newest is not None and newest[3] == "revoked" and newest[0] not in listed:
             # pushed out of the newest `WITHDRAWN_LISTED` during a long pause: the guest has to be told all the same
