@@ -952,7 +952,8 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   With an older hub, which sends no `owner_requests`, both are the rows whose status asks their owner (`asksOwner`).
   ADR-1892 (switch `org_subscriptions`): an active admin of an organization also finds, on `/subscriptions` (the first ten, then "Show all {n}") and on `/subscriptions/all?waiting=1` (all of them), one section per organization "Waiting for your login or check as an admin of the organization" (`ui/subscriptions/OrgSubscriptions.tsx`).
   It holds exactly the organization's subscriptions the hub names in `owner_requests` of `GET /v1/orgs/{org}/subscriptions`, the cases the tile "Needs a decision" adds for the admin, each with its name and address opened with the organization's key, what it needs and since when.
-  Each has "Log in now" and "Own mailbox": the login goes to a device the hub names for the organization's key and its verified log confirms (`orgLoginDevices`), names the organization (`owner`, `org_id`), and its check for humans is shown and clicked here with the admin's own identity like an own one; the own mailbox is set, removed and checked under the organization's key.
+  Each has "Log in now", one of the first agent program also "Own mailbox": the login goes to a device the hub names for the organization's key and its verified log confirms (`orgLoginDevices`), names the organization (`owner`, `org_id`), and its check for humans is shown and clicked here with the admin's own identity like an own one; the own mailbox is set, removed and checked under the organization's key.
+  A subscription of the second agent program is logged in with its link and code, as on "Manage subscriptions" (`OrgProgramLogin`).
   A key whose rotation is due says so in words, with the command that rotates it only behind a copy control (C9); the logins go on meanwhile.
   A plain member, another organization and a hub with the switch off show nothing of it.
   The number "action needed: {n}" in the line of every category and provider of `/subscriptions/all` counts by the same rule (`ownerAsks`): the rows of that line whose key the hub names in `owner_requests`, with an older hub the rows whose status asks, never a status the browser derives for itself while the hub names the set.
@@ -4442,7 +4443,7 @@ German and English.
 ### 8.2 Model access
 
 The sections of this part are the page "Model access" (`/subscriptions/access`) of the category "AI subscriptions",
-the section "Claude subscriptions" is its page "Manage subscriptions" (`/subscriptions/manage`)
+the section "Claude and ChatGPT subscriptions" is its page "Manage subscriptions" (`/subscriptions/manage`)
 ([ADR-642](../adr/642-every-view-in-one-place.md); before, all were sections of `/settings`, whose former anchors lead
 there).
 
@@ -4646,9 +4647,9 @@ The card's explanation is a closed disclosure (ADR-796 C6), "What is the KAS log
 - The password lives only in the card's state (never a store, the address, a log or an error).
   The reveal is the shared hook `useReveal` (`ui/hooks/useReveal.ts`) with a time limit and the page's visibility; the vault's "Show a value" (§8.5) uses it without them.
 
-**Claude subscriptions (KOR-69, [ADR-090](../adr/090-every-subscription-logged-in-centrally.md)).**
+**Claude and ChatGPT subscriptions (KOR-69, [ADR-090](../adr/090-every-subscription-logged-in-centrally.md)).**
 Settings section
-"Claude subscriptions" (`settings/subscription-logins`, components `ui/subscriptions/`): every own subscription
+"Claude and ChatGPT subscriptions" (`settings/subscription-logins`, components `ui/subscriptions/`): every own subscription
 (`core/credentials/subscriptions.ts`: list, each record verified and opened in the browser; never the token) as a card
 with status, address and note; "Add a subscription" (name, note, optionally "sign in through my mailbox" with an
 address) and "Log in now"/"Log in again" start `claude.login` with the subscription's ID on the device the hub prefers
@@ -4681,6 +4682,8 @@ Below the own subscriptions, "Manage subscriptions" shows an active admin the se
   A subscription without a name is titled by its address; a second login of one account says whose quota it shares ("Same account as {title}").
 - "Add a subscription" asks for the program, a name (optional for the second program) and a note, and logs it in on an online device that holds the organization's key.
   The first subscription of the second program without a name and note is the primary one and takes a plain `program.login`; every other one is logged in by its new record ID.
+  After a login of the second program the page checks whether the organization already has that account.
+  If so it takes the login back and names the other subscription and the place to end the login; a check that failed is said, with "Try again" and never as a success (ADR-1882).
 - The actions are the same for both programs: "Log in now" or "Log in again", "Name and note", "Log out" (with the place to end the login at the provider), "Move back to me" and "Remove".
   "Mailbox" is there for the first program only, which logs in through a mailbox; "Use" for none, because an organization's subscription serves its sessions by its ownership.
   A record that does not verify offers only "Remove".

@@ -602,7 +602,10 @@ The owner's order of 2026-12-25: "good. Build it complete in one go: add, move, 
    The client that opens both records compares them, since the hub cannot: the same address, ignoring case, and no two different accounts.
    The account ID alone decides nothing, because the members of a team share it, each with a quota of their own; a login without an address is compared with none.
    A move of such a login is refused before any job (`same_account`).
-   A login learns its account only at the provider, so a second record of one account made by a login is stored and marked in the lists of the agent tool and the web.
+   A login learns its account only at the provider, and the device stores the record itself, so the client that started the login compares it once it is stored.
+   When an older record of the organization is a login of the same account, the client takes the new login back and says so with that record and the place to end the login at the provider (`same_account_login`): a record this login made is removed, and one that existed is logged out and keeps its name and note.
+   When the comparison itself fails, the command names the call that repeats it and the web offers to check again; neither says the login is fine.
+   A client that is closed before the login ends compares nothing, and a hub that names no `subscription_id` in the answered request gives it nothing to compare; such a record stays marked in the lists of the agent tool and the web.
 3. **The commands.**
    `subscriptions add --for-org <org>` adds a subscription the organization owns, with `--program` one of the second program.
    `subscriptions login`, `rename`, `note`, `logout` and `remove` take a record of either program by its ID, and `subscriptions org` lists both with name, note, state and need.
@@ -616,6 +619,12 @@ The owner's order of 2026-12-25: "good. Build it complete in one go: add, move, 
    Every other record is logged in by its ID, which only a device with `model.program_records` takes; another one is refused with its reason before anybody signs in.
 6. **The list of shared subscriptions.**
    A row of `shared` of `GET /v1/me/subscriptions` names its provider family (`provider`), so a page never shows a record of the second program under the first one's name.
+7. **The waiting logins.**
+   `owner_requests` of `GET /v1/orgs/{org}/subscriptions`, the tile "Needs a decision" and the count of `GET /v1/health/subscriptions` name the waiting records of both programs by one rule, those of the second one while `multi_agent` is on.
+   So "Waiting for your login or check" on "My subscriptions" lists them with their login.
+8. **The place to end a login.**
+   `DELETE /v1/subscriptions/{id}` answers the kind of the removed record, so `subscriptions remove` names the page of the right provider, also while `multi_agent` is off.
+   When neither the hub nor the list names the kind, the command names no page.
 
 ### Decisions of the orchestrator
 
@@ -650,8 +659,6 @@ The session that runs this task took these decisions under the owner's order; th
 ### Not built
 
 - The runner's records and renewals by ID, the report of a needed login and the announcement of the device feature (points 4 to 6); until a runner announces it, no login of a named subscription starts.
-- The waiting records of the second program in the section "Waiting for your login or check" of "My subscriptions": `owner_requests` names those of the first program only.
-  An admin sees them first in the list of "Manage subscriptions" and with their need in `subscriptions org`.
 - The reading of the quota per record and the precedence of the first program.
 
 Until the runner's part runs on every device that holds the organization's key, no further record may exist, because of the pending renewal of point 5.

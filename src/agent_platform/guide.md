@@ -1800,6 +1800,8 @@ agent-platform program login           # the second agent program's subscription
 agent-platform program login --org <org_id>  # admins: the organization's subscription of that program, stored under
                                              # the organization's key by a device that holds it (as `claude login` of
                                              # the organization), for every session; only its quota is read centrally
+agent-platform program login --request <request_id> --wait 120  # until done; a login of an account the organization
+                                             # has already is taken back (`same_account_login`)
 agent-platform github status
 agent-platform github connect --from-gh    # the GitHub CLI login of this computer: no browser, every repository
 agent-platform github connect              # opens GitHub's device page for your user; returns request_id, user_code

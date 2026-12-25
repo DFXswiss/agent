@@ -9,7 +9,8 @@ page per subscription instead of one table per subscription, the ID behind a cop
 amended by [ADR-896](896-workspace-members-see-the-use-of-the-workspace.md) (2026-12-10): §3 - every member of a
 workspace sees the whole use of the workspace's subscriptions by the sessions of its organizations, with the total and
 every person; §7 added on 2026-12-11 (the owner's decision): the page lists the people across subscriptions, the
-subscription is a detail
+subscription is a detail;
+section 6 added on 2026-12-25: sums per hour for the windows of a shared subscription
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-31](../KONZEPT.md#e-31), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
@@ -205,6 +206,33 @@ although `hub.subscription_usage` keeps every row per session.
   handed over after the session moved to another access counts for the access it moved to (before: for none).
 - `hub.subscription_usage` gains an index on `session_id` (hub migration `0078_subscription_usage_session`), so the
   session and task reads do not scan the table.
+
+### 6. Change 2026-12-25: sums per hour for the windows of a shared subscription
+
+`GET /v1/me/subscriptions` in its full form (the agent tool's `subscriptions list`) names the caller's use of every shared subscription in its running five hours and its running week, with the share of everybody's tokens.
+It summed everybody's five-minute rows of those windows on every request, so its time grew with the use of all people ([V10](../hub-call-inventory/V10.md), ADR-1191).
+
+- **What is kept.**
+  `hub.subscription_usage_hour` (hub migration `20261225001900_subscription_usage_hour`) holds per subscription, UTC hour, person and session the sums of the five-minute rows and the newest slot among them.
+  A trigger of `hub.subscription_usage` adds every insert and update in the same transaction, also those of the previous hub code, which runs on the new schema unchanged.
+- **What a request reads.**
+  A window is read in three parts that never overlap (`agent_hub.subscriptions.usagehours`): the five-minute rows from its start to the first whole hour, the sums from there to the hour of now, and the five-minute rows of that hour.
+  So the figures stay exact to five minutes, as before.
+- **The rows stored before.**
+  The migration sums nothing, because its statement would grow with the stored use.
+  The job `subscriptions.fill_usage_hours` sums one hour per transaction, backwards from the start of the release over eight days, a day more than the longest window.
+  It runs at the first start before the hub serves requests, never in a request.
+- **Correct at every moment.**
+  One row (`hub.subscription_usage_hour_fill`) holds from which hour on the sums are complete.
+  Every request reads that mark in the same statement as the figures and takes each hour before it from the five-minute rows.
+  An hour the job could not take, or another hub process still sums, is therefore read as before and never shown too small.
+  A mark per subscription was not needed: the job sums an hour for all subscriptions at once.
+- **A late row beside the back-fill.**
+  The trigger holds a shared lock of an hour the back-fill has not reached, the back-fill the exclusive one, which it only tries; it never waits for a writer.
+- **Why the session is in the key.**
+  One row per subscription and hour would be written by the push of every session on it, so unrelated pushes would wait for each other and could deadlock.
+- **After a restore.**
+  A backup carries neither table: the trigger sums the restored rows, and the job fills again.
 
 ### 7. Change 2026-12-11: one row per person, the subscription is a detail
 
