@@ -60,7 +60,8 @@
 # The
 # item `heavy results` comes from scripts/heavy_results_check.py `--commit <head>`, which fetches the files of the head
 # as data and runs nothing of them, and which finds each heavy test in the source of the head, so a run without a
-# fresh pass and a test that belongs to no run hold the release. The script itself is checked out from the commit of this workflow file
+# fresh pass and a test that belongs to no run hold the release. The script itself is checked out from the commit of
+# this workflow file
 # (`github.workflow_sha`), whichever head it judges; the end of this paragraph says which commit that is. The first
 # judgement after a result got too old (`max_age_hours` of tests/platform/heavy-suites.json) turns a green status to
 # `failure`, on every event listed below. Residual: between two of these events nothing ends a green status, and GitHub
@@ -126,7 +127,8 @@
 # fragment is compared, so a change of any detail - the counts of the heavy runs, a newer deciding run - moves the
 # link to the run whose summary shows it, while another evaluation of the same state posts nothing), so no run
 # re-posts an unchanged status; the texts of statuses and summary are built from fixed words, workflow and job names,
-# conclusions, attempt numbers, counts, times, the names of heavy runs and tests in the head and comment IDs only, never from a
+# conclusions, attempt numbers, counts, times, the names of heavy runs and tests in the head and comment IDs only,
+# never from a
 # comment, a title or a branch name. A judging run that breaks sets the overall `release gate` to `pending` ("could
 # not judge this head", or "not judged: the time limit ..."), which blocks the merge (fail closed). The status belongs
 # to the commit, so a newer head starts without one: a missing required status blocks the merge as well.
