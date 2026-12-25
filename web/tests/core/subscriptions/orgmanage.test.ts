@@ -25,7 +25,13 @@ import {
   sameAccount,
 } from '../../../src/core/subscriptions/orgmanage';
 import { openProgramRecord } from '../../../src/core/subscriptions/orgs';
-import { programLoginRefusal, refusalOf, REFUSALS, isRefusal } from '../../../src/core/subscriptions/refusals';
+import {
+  isRefusal,
+  moveBackRefusal,
+  programLoginRefusal,
+  refusalOf,
+  REFUSALS,
+} from '../../../src/core/subscriptions/refusals';
 import { REVOKE_URL } from '../../../src/core/credentials/subscriptions';
 import { fill, manageWorld, P1, P2, P3, programBody, PROGRAM_TOKEN, SEAT } from '../credentials/manage-hub';
 import { A, B, body, TOKEN } from '../credentials/sub-hub';
@@ -302,8 +308,9 @@ describe('a login that ended', () => {
     const w = await manageWorld();
     await w.put(P2, programBody({ email: 'two@example.com' }), { program: true, key: Secret.random() });
     await expect(refuseSameAccount(w.t.context, w.t.org, P2)).rejects.toMatchObject({ code: 'decrypt_failed' });
-    // a record removed meanwhile is no login any more
-    expect(await refuseSameAccount(w.t.context, w.t.org, P1)).toEqual(STAYS);
+    // its own record is not in the list (removed meanwhile): the one that does not open here is still named
+    const unknown = { refused: null, notCompared: [{ id: P2, code: 'decrypt_failed' }] };
+    for (const id of [P1, null]) expect(await refuseSameAccount(w.t.context, w.t.org, id)).toEqual(unknown);
     expect(w.hub.rows.size).toBe(1);
     for (const answer of [null, { subscriptions: [] }]) {
       w.t.client.on(list(w.t.org), () => answer);
@@ -323,7 +330,8 @@ describe('the refusals with words of their own', () => {
       [new HubError('conflict', 409, { reason: 'in_use' }), 'in_use'],
       [new HubError('conflict', 409, { reason: 'duplicate' }), 'transfer_pending'],
       [new HubError('conflict', 409, { reason: 'other' }), 'conflict'],
-      [new HubError('request_invalid', 400, { pointers: ['/subscriptions'] }), 'not_moved_by_you'],
+      // only the start of a move back has words for this one
+      [new HubError('request_invalid', 400, { pointers: ['/subscriptions'] }), 'request_invalid'],
       [new HubError('request_invalid', 400, { pointers: ['/slot'] }), 'request_invalid'],
       [new HubError('request_invalid', 400, 'x'), 'request_invalid'],
       [new HubError('peer_outdated', 409), 'peer_outdated'],
@@ -342,5 +350,14 @@ describe('the refusals with words of their own', () => {
     );
     expect(code(programLoginRefusal(new HubError('request_invalid', 400)))).toBe('request_invalid');
     expect(code(programLoginRefusal(new HubError('conflict', 409, { reason: 'in_use' })))).toBe('in_use');
+    const pointed = new HubError('request_invalid', 400, { pointers: ['/subscriptions'] });
+    expect(code(programLoginRefusal(pointed))).toBe('request_invalid');
+  });
+
+  it('add the one of a move back, which only the person who moved it may start', () => {
+    const pointed = (pointer: string) => new HubError('request_invalid', 400, { pointers: [pointer] });
+    expect(code(moveBackRefusal(pointed('/subscriptions')))).toBe('not_moved_by_you');
+    expect(code(moveBackRefusal(pointed('/filter')))).toBe('request_invalid');
+    expect(code(moveBackRefusal(new HubError('conflict', 409, { reason: 'in_use' })))).toBe('in_use');
   });
 });

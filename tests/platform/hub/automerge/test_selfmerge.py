@@ -195,6 +195,29 @@ def test_a_ready_that_ended_without_the_write_is_tried_again_without_a_device(
     assert events == ([(None,), (code,)] if again else [(None,)])
 
 
+def test_a_failed_ready_is_tried_again_only_while_the_head_still_wants_it(
+    checkpoints: Checkpoints, recorded: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A condition of Ready that went missing after the first attempt (changes requested) stops the second one until
+    it holds again (red on the old state: the retry asked for the Ready whatever the facts said)."""
+    switched(checkpoints, facts(**UNCLASSED, draft=True))
+    hub_pass(checkpoints)
+    assert len(recorded) == 1
+    before = state_of(checkpoints)[4]
+    monkeypatch.setattr(readying, "failed", lambda *_args, **_options: "failed")
+    monkeypatch.setattr(readying, "attempts", lambda *_args, **_options: 1)
+    finished(checkpoints, facts(**UNCLASSED, draft=True, changes_requested=True))
+    hubdecide.TRIED.clear()
+    assert hub_pass(checkpoints) == 0
+    assert hubdecide.TRIED != {}  # decided, and rolled back
+    assert len(recorded) == 1
+    assert state_of(checkpoints)[4] == before  # still marked: a later pass looks again
+    finished(checkpoints, facts(**UNCLASSED, draft=True))
+    hubdecide.TRIED.clear()
+    hub_pass(checkpoints)
+    assert len(recorded) == 2
+
+
 @pytest.mark.parametrize("state", selfmerge.BUSY)
 def test_a_draft_somebody_works_on_stays_a_draft(checkpoints: Checkpoints, recorded: list[str], state: str) -> None:
     """Both reviews are recorded, but a session of the task still works: the pull request is not finished. Once the

@@ -521,6 +521,8 @@ It supersedes the sentence "one record per organization, not a list" of the amen
    The hub answers the write of a record it does not hold with `forbidden` and its read by ID with `404`, and it answers a device that lost the owner's key exactly the same for a record it still holds.
    So the owner's list decides (`subscriptions.held_at_hub`, since #2756): the hub gives it only to a device that may read the records, and it names every one of them.
    A list that does not name the record ends the pending renewal; without a list it stays, and the log says why.
+   Since #2780 this holds for the second program's primary record as well, an organization's or a person's; before, one `404` of its read ended its pending renewal.
+   A hub below `subscriptions.api` 9 does not list the second program's records, so towards it the pending renewal of a primary record stays (`record=unproven reason=hub_api` in the log).
    While `multi_agent` is off the hub answers the second program's list empty, so an empty one counts, for a pending renewal and for the purge of cached records, only when the device state read after it announces `subscriptions.api` 9.
    A pending renewal wins over the mark `renewal_refused` that another device wrote meanwhile, as in the first program.
 6. **The withdrawal.**
