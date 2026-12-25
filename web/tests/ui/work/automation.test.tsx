@@ -2708,7 +2708,7 @@ describe('the prefixes, the read state and "New rule" after a write, a re-read o
 });
 
 describe('the runs of a rule', () => {
-  it('shows the first ten runs of the reader workgroup with their task, outcome and depth, and links the rest', async () => {
+  it('shows the first five runs of the reader workgroup with their task, outcome and depth, and links the rest', async () => {
     const t = await world({ member: true });
     const runs = Array.from({ length: 12 }, (_, index) =>
       run(index, index === 1 ? { outcome: 'loop', depth: 2 } : index === 2 ? { task_id: UNKNOWN } : {}),
@@ -2720,7 +2720,8 @@ describe('the runs of a rule', () => {
     mount(t, rulePage(t));
     await ready('automation.rule.page');
     const items = await screen.findAllByTestId('automation.runs.list.item');
-    expect(items).toHaveLength(10);
+    // as many as the task page shows, so the page stays within one screen height (calm page C2)
+    expect(items).toHaveLength(5);
     expect(within(items[1]!).getByTestId('automation.run.outcome')).toHaveTextContent(
       'the rule already ran in this chain',
     );
@@ -2728,7 +2729,7 @@ describe('the runs of a rule', () => {
     expect(within(items[0]!).getByTestId('automation.run.task')).toHaveTextContent('Ship the invoice');
     expect(within(items[2]!).getByTestId('automation.run.task')).toHaveTextContent('Task');
     expect(within(items[2]!).getByTestId('automation.run.task')).toHaveAttribute('href', `/o/${t.org}/t/${UNKNOWN}`);
-    expect(t.client.of(`GET /v1/orgs/${t.org}/rules/${RULE}/runs`)[0]!.target).toContain(`workgroup=${t.wg}&limit=10`);
+    expect(t.client.of(`GET /v1/orgs/${t.org}/rules/${RULE}/runs`)[0]!.target).toContain(`workgroup=${t.wg}&limit=5`);
     expect(screen.getByTestId('automation.runs.overview.remainder')).toHaveAttribute(
       'href',
       `/o/${t.org}/settings/automation/rules/${RULE}/runs?workgroup=${t.wg}`,
@@ -2741,18 +2742,18 @@ describe('the runs of a rule', () => {
 
   it('links "Show all {n}" with the hub\'s total of the runs, never a count of its own (C3)', async () => {
     const t = await world({ member: true });
-    // the hub's total (345) is neither the runs shown (10) nor the runs of the answer (12)
+    // the hub's total (345) is neither the runs shown (5) nor the runs it holds (12)
     hub(t, { runs: Array.from({ length: 12 }, (_, index) => run(index)), runsTotal: 345 });
     mount(t, rulePage(t));
     await ready('automation.rule.page');
-    expect(await screen.findAllByTestId('automation.runs.list.item')).toHaveLength(10);
+    expect(await screen.findAllByTestId('automation.runs.list.item')).toHaveLength(5);
     const all = screen.getByTestId('automation.runs.overview.show-all');
     expect(all).toHaveTextContent('Show all 345');
     expect(all).toHaveAttribute('href', `/o/${t.org}/settings/automation/rules/${RULE}/runs?workgroup=${t.wg}`);
     expect(screen.queryByTestId('automation.runs.overview.remainder')).toBeNull();
   });
 
-  it('says "more than" the hub\'s bound of the total, and no link for ten runs or fewer', async () => {
+  it('says "more than" the hub\'s bound of the total, and no link for five runs or fewer', async () => {
     const t = await world({ member: true });
     hub(t, { runs: Array.from({ length: 12 }, (_, index) => run(index)), runsTotal: 10_001 });
     mount(t, rulePage(t), 'de');
@@ -2763,6 +2764,14 @@ describe('the runs of a rule', () => {
     expect(more).not.toHaveTextContent('10.001');
     expect(more).toHaveAttribute('href', `/o/${t.org}/settings/automation/rules/${RULE}/runs?workgroup=${t.wg}`);
     expect(screen.queryByTestId('automation.runs.overview.show-all')).toBeNull();
+    cleanup();
+    // more than the five shown and fewer than the overview's ten: the link with the hub's total all the same
+    const s = await world({ member: true });
+    hub(s, { runs: Array.from({ length: 7 }, (_, index) => run(index)), runsTotal: 7 });
+    mount(s, rulePage(s));
+    await ready('automation.rule.page');
+    expect(await screen.findAllByTestId('automation.runs.list.item')).toHaveLength(5);
+    expect(screen.getByTestId('automation.runs.overview.show-all')).toHaveTextContent('Show all 7');
     cleanup();
     const u = await world({ member: true });
     hub(u, { runs: Array.from({ length: 4 }, (_, index) => run(index)), runsTotal: 4 });

@@ -709,6 +709,81 @@ describe('"Create"', () => {
     ]);
   });
 
+  it('sends a sprint only of the chosen topic: another topic clears it (WM-21)', async () => {
+    const { t } = await world();
+    capture(t);
+    const board = '0190f000-0000-7000-8000-00000000b0b1';
+    const sprint = '0190f000-0000-7000-8000-00000000f0f1';
+    t.client.on(`GET /v1/orgs/${t.org}/topics/${TOPIC}/boards`, () => ({
+      boards: [
+        {
+          board_id: board,
+          topic_id: TOPIC,
+          computed: false,
+          mode: 'scrum',
+          swimlane: 'none',
+          position: 1,
+          version: 1,
+          archived_at: null,
+          estimate_unit: 'points',
+          columns: [],
+          unmapped: [],
+        },
+      ],
+      live: 1,
+      archived: 0,
+    }));
+    t.client.on(`GET /v1/orgs/${t.org}/topics/${OTHER}/boards`, () => ({ boards: [], live: 0, archived: 0 }));
+    t.client.on(`GET /v1/orgs/${t.org}/boards/${board}/sprints`, (_body, target) => {
+      const state = new URLSearchParams(target.split('?')[1]).get('state');
+      const sprints =
+        state === 'planned'
+          ? [
+              {
+                sprint_id: sprint,
+                board_id: board,
+                number: 1,
+                state: 'planned',
+                start_date: null,
+                end_date: null,
+                started_at: null,
+                started_by: null,
+                completed_at: null,
+                completed_by: null,
+                created_at: null,
+                created_by: null,
+                archived_at: null,
+                archived_by: null,
+              },
+            ]
+          : [];
+      return { sprints, next_before: null, total: sprints.length };
+    });
+    mount(t, `/o/${t.org}/topics/${TOPIC}`);
+    await open();
+    await waitFor(() => expect(screen.getByTestId('tickets.capture.type')).toHaveValue('task '));
+    fireEvent.change(screen.getByTestId('tickets.capture.type'), { target: { value: 'bug ' } });
+    await waitFor(() => expect(screen.getByTestId('tickets.capture.sprint')).toBeEnabled());
+    fireEvent.change(screen.getByTestId('tickets.capture.sprint'), { target: { value: sprint } });
+    expect(screen.getByTestId('tickets.capture.sprint')).toHaveValue(sprint);
+    // the sprint belongs to the topic: another topic, and back, offers the backlog again
+    fireEvent.change(screen.getByTestId('tickets.capture.topic'), { target: { value: OTHER } });
+    fireEvent.change(screen.getByTestId('tickets.capture.topic'), { target: { value: TOPIC } });
+    await waitFor(() => expect(screen.getByTestId('tickets.capture.sprint')).toBeEnabled());
+    expect(screen.getByTestId('tickets.capture.sprint')).toHaveValue('');
+    fireEvent.change(screen.getByTestId('tickets.capture.sprint'), { target: { value: sprint } });
+    fireEvent.change(screen.getByTestId('tickets.capture.topic'), { target: { value: OTHER } });
+    await waitFor(() => expect(screen.getByTestId('tickets.capture.type')).toHaveValue('bug '));
+    fireEvent.change(screen.getByTestId('tickets.capture.title'), { target: { value: 'Signup mail' } });
+    fireEvent.submit(screen.getByTestId('tickets.capture'));
+    expect(await screen.findByTestId('work.create.done')).toBeInTheDocument();
+    expect(t.client.of('POST /v1/tasks')[0]!.body).toMatchObject({ topic_id: OTHER });
+    // the hub would refuse a sprint of another topic, and with it the type
+    expect(t.client.calls.filter((call) => call.method === 'PUT').map((call) => call.body)).toEqual([
+      { issue_type: 'bug' },
+    ]);
+  });
+
   it('needs a parent for a sub-task, takes its topic, and says a refusal of the hub that "Save" repairs', async () => {
     const { t } = await world();
     let refuse = true;
