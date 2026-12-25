@@ -454,9 +454,9 @@ There is no feature switch.
 - **What it proves, all before anything is installed:**
   - the order names this device, and this device did not try this request before;
   - the text is a release text of section 3, issued in the past, and the present lies before its `not-after`;
-  - every signature verifies over exactly this text, in the form and the namespace of section 4, with the person present and verified, and its key is one the operators named;
+  - at least one approval verifies over exactly this text, in the form and the namespace of section 4, with the person present and verified, by a key the operators named; any other signature neither helps nor harms;
   - the commit GitHub serves is the merge of exactly the approved base and head, with exactly the approved tree;
-  - the commit contains the release installed now, and the last one this service installed: an old approval never brings an older release back.
+  - the commit contains the release installed now, and the last one this service started to install, however that ended: an old approval never brings an older release back.
 - **A refusal changes nothing.**
   The first check that fails ends the order with its reason, the hub stores it, the command prints it in one sentence, and the rollout stops at that device.
   The other devices stay as they are.
@@ -465,14 +465,16 @@ There is no feature switch.
   No field of the order becomes an argument, a path or an address, except that commit after its proof.
   That script is the existing update: it waits for the operations, keeps the running VMs and their sessions, and goes back to the previous release by itself when the new one does not come up.
 - **The result.**
-  The service writes `started`, then `done` or `failed`, bound to the digest of the order; the runner posts it to `POST /v1/device/release-update/report`.
+  The service writes `started`, then `done` or `failed`, bound to the digest of the order and, once it started, to the request; the runner posts it to `POST /v1/device/release-update/report`.
   `done` is the device's claim: the command answers 0 only when the device is also connected with the release its runner must run now.
   An order the device does not start within 15 minutes fails as `not_started`, and so does the rollout.
+  The hub names it for 13 minutes, and the service starts only an order the runner confirmed with the hub within the last minute, so none starts after it failed.
+  An update that does not report its end within 70 minutes after its start fails as `not_ended`: its state is unknown, and the rollout stops.
   A run that was cut off ends as `interrupted` and is never resumed.
 - **The first device.**
   The first device of the rollout updates, runs the canary task of section 13 and only then the next device is ordered.
 - **Installed once by an operator.**
-  A device gets the service with the first release command that names the approval keys (`RELEASE_APPROVERS`, [platform-release.md](../runbooks/platform-release.md) section 2.4); a device without it answers `service_missing`.
+  A device gets the service with the first release command that names the approval keys (`RELEASE_APPROVERS`, [platform-release.md](../runbooks/platform-release.md) section 2.4); a device without it answers `service_missing`, and one whose service cannot read or trust its own files `service_not_ready`.
   Every later release keeps the script current; whom a device trusts changes only with an operator's release command, never with a release the service installs.
 - **Speed.**
   Both routes read or write rows by their key, wait for no lock of the audit log and answer within 100 ms.

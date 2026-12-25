@@ -208,6 +208,9 @@ UPDATE_URL = "https://raw.githubusercontent.com/DFXswiss/agent/{sha}/" + UPDATE_
 """Where the script comes from: this repository at the release commit, never the runner account's clone."""
 UPDATE_LOG = "/var/log/agent-runner-update.log"
 UPDATE_EVERY_S = 60
+ADMIN_GROUPS = (0, 80)
+"""`wheel` and `admin` of macOS: whoever is in them is root by `sudo` anyway (`foreign_python`)."""
+MAX_LINKS = 40
 MAX_SCRIPT = 1024 * 1024
 UPDATE_ORDER = Path("release/order.json")
 """Below the runner home: the order the runner wrote from the hub's answer (`agent_runner.install.release_order`)."""
@@ -427,14 +430,25 @@ def mounted(path: Path) -> bool:
         raise Red("workvm_volume_unreadable") from None
 
 
-def foreign_python(python: str, home: Path) -> bool:
-    """Whether root may start this Python: neither it nor a directory above it belongs to the runner account (the owner
-    of `home`) or is writable by everyone. The path itself is checked and the program it links to."""
-    account = home.stat().st_uid
-    for start in {Path(python), Path(os.path.realpath(python))}:
+def foreign_python(python: str, home: Path, admin: str | None) -> bool:
+    """Whether root may start this Python: it, every link on the way to it and every directory above them belongs to
+    root or to the administrator the release command names, and nobody else can write there. Homebrew's own directories
+    are writable by the group of the administrators; such a group is accepted only while the runner account (the owner
+    of `home`) is not in it."""
+    runner = pwd.getpwuid(home.stat().st_uid)
+    owners, groups = {0}, set(os.getgrouplist(runner.pw_name, runner.pw_gid))
+    with contextlib.suppress(KeyError):
+        owners |= {pwd.getpwnam(admin).pw_uid} if admin else set()
+    if runner.pw_uid in owners:
+        return False
+    steps = [Path(python)]
+    while steps[-1].is_symlink() and len(steps) < MAX_LINKS:
+        steps.append(Path(os.path.normpath(steps[-1].parent / os.readlink(steps[-1]))))
+    for start in (*steps, Path(os.path.realpath(python))):
         for path in (start, *start.parents):
             found = path.stat()
-            if found.st_uid == account or found.st_mode & 0o002:
+            shared = found.st_mode & 0o020 and (found.st_gid not in ADMIN_GROUPS or found.st_gid in groups)
+            if found.st_uid not in owners or found.st_mode & 0o002 or shared:
                 return False
     return True
 
@@ -465,7 +479,7 @@ class System:
     """Whether the volume of the slot homes hangs at `WORKVM_HOME` (`Device.workvms`)."""
     update_base: Path = UPDATE_BASE
     update_plist: Path = UPDATE_PLIST
-    foreign_python: Callable[[str, Path], bool] = foreign_python
+    foreign_python: Callable[[str, Path, str | None], bool] = foreign_python
     executable: Callable[[Path], bool] = lambda path: os.path.isfile(path) and os.access(path, os.X_OK)
     """Whether a program lies at `path` (`pg_ctl` on the hub host)."""
 
@@ -1867,7 +1881,8 @@ def update_service(device: Device, sha: str) -> str:
         return "not_configured"
     if not update_wanted(device, sha):
         return "current"
-    if not device.system.foreign_python(device.python, Path(device.env["AGENT_RUNNER_HOME"])):
+    home, admin = Path(device.env["AGENT_RUNNER_HOME"]), device.system.admin()
+    if not device.system.foreign_python(device.python, home, admin):
         raise Red("update_python", EXIT_IMAGES)
     try:
         script = device.system.fetch(UPDATE_URL.format(sha=sha), MAX_SCRIPT)

@@ -9,8 +9,9 @@ device a person closed is left untouched (`skipped`).
 **Fetched by the device.** `GET /v1/device/release-update` (`order`) answers the open update of the calling device: the
 commit, the release text and the approvals that count, exactly as the persons signed them. The hub proves nothing to the
 device: its root-owned update service checks the signatures against its own list of keys, the commit against the signed
-text and its own state, and installs only then (`scripts/release/self_update.py`). An update the device did not start
-within `START_MAX` is not answered any more and counts as failed.
+text and its own state, and installs only then (`scripts/release/self_update.py`). It is
+answered for `SERVE_MAX` until it started; one that did not start within `START_MAX` or did not end within `END_MAX`
+after its start counts as failed.
 
 **Reported by the device.** `POST /v1/device/release-update/report` (`report`): `started`, then `done` or `failed` with
 the service's reason and the exit code of the update. An order that ended keeps its end. `done` is a claim: the
@@ -42,6 +43,11 @@ from agent_hub.release.rollout import Outcome
 Connection = psycopg.Connection[Any]
 START_MAX = timedelta(minutes=15)
 """How long a device may take to start an ordered update: it asks the hub and its service looks once a minute."""
+SERVE_MAX = timedelta(minutes=13)
+"""How long the hub names an update that did not start: the device starts only an order confirmed within the last
+minute, so none starts after `START_MAX`."""
+END_MAX = timedelta(minutes=70)
+"""How long a started update may take: the waits for running operations, the switch, its way back and both images."""
 RETURN_MAX = timedelta(minutes=10)
 """How long after its report the runner of the device may take to be connected with the release, and how long one that
 was connected with it may be away."""
@@ -88,7 +94,9 @@ TAKEN = Outcome(False, "A platform operator closed the device before, so it stay
 
 SENTENCES = {
     "not_started": "The device did not start the update in time.",
+    "not_ended": "The device did not report the end of the update in time; its state is not known.",
     "service_missing": "The device has no update service yet; an operator installs it once.",
+    "service_not_ready": "The update service of the device cannot read or trust its own files.",
     "order_unreadable": "The device could not read the order.",
     "order_invalid": "The device refused the order: it does not have the form of a release.",
     "other_device": "The device refused the order: it names another device.",
@@ -106,6 +114,8 @@ SENTENCES = {
     "interrupted": "The update of the device was interrupted; its state is not known.",
 }
 """One sentence for each reason of the hub and of the update service; the reasons of `runner_update.py` are named."""
+UNKNOWN = ("not_started", "interrupted", "not_ended")
+"""The reasons after which the hub cannot say that nothing changed: a report may have been lost."""
 AFTER = {
     1: "The previous release still runs.",
     2: "The previous release runs again.",
@@ -142,9 +152,16 @@ class Request:
 
 
 def _audit(
-    connection: Connection, found: Request, device: UUID, event: str, *, now: datetime, reason: str | None = None
+    connection: Connection,
+    found: Request,
+    device: UUID,
+    event: str,
+    *,
+    now: datetime,
+    reported: bool = False,
+    reason: str | None = None,
 ) -> None:
-    reported = event != "update_ordered" and reason != "not_started"
+    """One row; `reported`: the device said so, else the hub decided it."""
     row = AuditRow(
         at=now,
         actor_kind="device" if reported else "hub",
@@ -181,7 +198,7 @@ def _row(connection: Connection, release: UUID, device: UUID) -> Update | None:
 def failure(reason: str, exit_code: int | None) -> str:
     """The one line of a failed update: what happened, and what runs on the device now."""
     text = SENTENCES.get(reason, f"The update of the device failed ({reason}).")
-    untouched = exit_code is None and reason in SENTENCES and reason != "interrupted"
+    untouched = exit_code is None and reason in SENTENCES and reason not in UNKNOWN
     after = "Nothing was changed." if untouched else AFTER.get(exit_code or 0, "")
     return f"{text} {after}".rstrip()
 
@@ -209,6 +226,14 @@ def _proven(connection: Connection, found: Update, device: UUID, now: datetime, 
     return Outcome(False, f"The device reported the update as done. {seen.text}")
 
 
+def _expire(connection: Connection, asked: Request, device: UUID, now: datetime, reason: str) -> Outcome:
+    """End an update by one of the command's time limits."""
+    values = {"release": asked.release, "device": device, "now": now, "runner": None, "exit": None}
+    connection.execute(_REPORTED, {**values, "state": "failed", "reason": reason})
+    _audit(connection, asked, device, "update_failed", now=now, reason=reason)
+    return Outcome(False, failure(reason, None))
+
+
 def _state(
     connection: Connection, asked: Request, found: Update, device: UUID, *, now: datetime, online: int
 ) -> Outcome:
@@ -216,10 +241,9 @@ def _state(
     if found.state == "ordered" and _taken(connection, device):
         return TAKEN
     if found.state == "ordered" and now >= found.ordered_at + START_MAX:
-        values = {"release": asked.release, "device": device, "now": now, "runner": None, "exit": None}
-        connection.execute(_REPORTED, {**values, "state": "failed", "reason": "not_started"})
-        _audit(connection, asked, device, "update_failed", now=now, reason="not_started")
-        return Outcome(False, failure("not_started", None))
+        return _expire(connection, asked, device, now, "not_started")
+    if found.state == "started" and now >= found.updated_at + END_MAX:
+        return _expire(connection, asked, device, now, "not_ended")
     if found.state == "failed":
         return Outcome(False, failure(str(found.reason), found.exit_code))
     if found.state == "done":
@@ -261,7 +285,7 @@ def order(connection: Connection, device: UUID, now: datetime) -> dict[str, Any]
     """The open update of the calling device (module docstring), None when it has none."""
     if not platform_device(connection, device):
         raise HubError("forbidden")
-    row = connection.execute(_OPEN, {"device": device, "after": now - START_MAX}).fetchone()
+    row = connection.execute(_OPEN, {"device": device, "after": now - SERVE_MAX}).fetchone()
     if row is None:
         return None
     release, request, commit, text, ordered_at = row
@@ -303,4 +327,4 @@ def report(
         return
     values = {"release": asked.release, "device": device, "now": now, "runner": runner, "exit": exit_code}
     connection.execute(_REPORTED, {**values, "state": state, "reason": reason})
-    _audit(connection, asked, device, f"update_{state}", now=now, reason=reason)
+    _audit(connection, asked, device, f"update_{state}", now=now, reported=True, reason=reason)

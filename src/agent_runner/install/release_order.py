@@ -5,9 +5,10 @@ Every `PERIOD_S` seconds the daemon task `release_update` asks the hub (`GET /v1
 answer byte for byte the same as `$AGENT_RUNNER_HOME/release/order.json`, or no file when the hub names no update. The
 root-owned service `swiss.dfx.agent-runner.update` (`scripts/release/self_update.py`) reads that file, trusts nothing in
 it and leaves its result as `result.json` beside its own configuration. The runner posts a result only when it belongs
-to exactly the order it wrote (`order`, the digest of the file), each state once
-(`POST /v1/device/release-update/report`). A device without the service reports `service_missing`, so the rollout stops
-with that reason instead of waiting. A hub that does not answer changes nothing.
+to exactly the order it wrote (`order`, the digest of the file, or once it started `request`), each state once
+(`POST /v1/device/release-update/report`). The time of the file says when the hub named the order last: the service
+leaves one the hub does not confirm any more. A device without the service reports `service_missing`, so the rollout
+stops with that reason instead of waiting. A hub that does not answer changes nothing.
 """
 
 from __future__ import annotations
@@ -35,12 +36,14 @@ SERVICE = Path("/Library/Application Support/DFXAgentRunner/update")
 ORDER = Path("release/order.json")
 """The order below the runner's home (`runner_update.UPDATE_ORDER`)."""
 MISSING = {"state": "failed", "reason": "service_missing", "exit": None, "runner": None}
+NOT_READY = {**MISSING, "reason": "service_not_ready"}
+"""The service cannot trust or read its own files (`not-ready` beside them)."""
 MAX_RESULT = 262_144
 
 
 @dataclass
 class Courier:
-    """The last report the hub took (the order's digest and the state) and the event that ends the pause."""
+    """The last report the hub took (the request and the state) and the event that ends the pause."""
 
     service: Path = SERVICE
     reported: tuple[str, str] | None = None
@@ -53,12 +56,13 @@ def _line(context: Any, text: str) -> None:
 
 
 def keep(path: Path, content: bytes | None) -> None:
-    """Make `path` hold exactly `content` in one step; None: no such file."""
+    """Make `path` hold exactly `content` in one step, with the time of this confirmation; None: no such file."""
     if content is None:
         path.unlink(missing_ok=True)
         return
     try:
         if path.read_bytes() == content:
+            os.utime(path)
             return
     except FileNotFoundError:
         pass
@@ -68,18 +72,19 @@ def keep(path: Path, content: bytes | None) -> None:
     os.replace(fresh, path)
 
 
-def result(service: Path, digest: str) -> Mapping[str, Any] | None:
-    """What the service says of the order with `digest`: None while it says nothing yet."""
+def result(service: Path, digest: str, request: Any) -> Mapping[str, Any] | None:
+    """What the service says of the order with `digest`, or of `request` once it started it (a passkey withdrawn
+    meanwhile changes the order, not the update): None while it says nothing yet."""
     if not (service / "config.json").exists():
         return MISSING
     try:
         with (service / "result.json").open("rb") as opened:
             found = json.loads(opened.read(MAX_RESULT))
     except (OSError, ValueError):
-        return None
-    if not isinstance(found, dict) or found.get("order") != digest:
-        return None
-    return {name: found.get(name) for name in MISSING}
+        found = None
+    if isinstance(found, dict) and (found.get("order") == digest or found.get("request") == request):
+        return {name: found.get(name) for name in MISSING}
+    return NOT_READY if (service / "not-ready").exists() else None
 
 
 async def deliver(context: Any, courier: Courier) -> float:
@@ -95,10 +100,10 @@ async def deliver(context: Any, courier: Courier) -> float:
     content = json.dumps(update, sort_keys=True).encode("utf-8")
     await asyncio.to_thread(keep, order, content)
     digest = hashlib.sha256(content).hexdigest()
-    found = await asyncio.to_thread(result, courier.service, digest)
-    if found is not None and courier.reported != (digest, found["state"]):
-        await sync.client.request("POST", REPORT, {"request": update.get("request"), **found})
-        courier.reported = (digest, found["state"])
+    found = await asyncio.to_thread(result, courier.service, digest, update["request"])
+    if found is not None and courier.reported != (update["request"], found["state"]):
+        await sync.client.request("POST", REPORT, {"request": update["request"], **found})
+        courier.reported = (update["request"], found["state"])
         _line(context, f"state={found['state']} reason={found['reason'] or '-'}")
     return OPEN_S
 
@@ -110,8 +115,8 @@ async def run(context: Any, courier: Courier | None = None) -> None:
         period = PERIOD_S
         try:
             period = await deliver(context, courier)
-        except HubRefusal as refused:  # an organization's own device, or a hub that does not have the route
-            period = events.REFUSED_S if refused.status in (403, 404) else PERIOD_S
+        except HubRefusal as refused:  # 403: an organization's own device
+            period = events.REFUSED_S if refused.status == 403 else PERIOD_S
             _line(context, f"refused status={refused.status}")
         except HubTransportError as failed:
             _line(context, f"failed reason={failed.reason}")

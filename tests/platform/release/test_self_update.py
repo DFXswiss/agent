@@ -14,6 +14,7 @@ stub that writes down how it was called; every refusal is proven by that it was 
 | an older release, by `current` and by the last one this service installed | refused |
 | an order for another device, a free argument, a changed request, a broken file | refused |
 | the same release again, one interrupted before | never run again |
+| an order the hub no longer names, before or during the checks | nothing runs, nothing is stored |
 | the release's update fails | its reason and exit code; nothing is tried again |
 """
 
@@ -21,6 +22,7 @@ from __future__ import annotations
 
 import dataclasses
 import functools
+import hashlib
 import importlib.util
 import json
 import os
@@ -168,7 +170,12 @@ class Bench:
 
     def run(self, order: dict[str, Any] | bytes) -> Any:
         self.order.write_bytes(order if isinstance(order, bytes) else json.dumps(order).encode())
+        self.confirm()
         return su.run(self.place)
+
+    def confirm(self) -> None:
+        """The runner heard from the hub right now that it still names the order."""
+        os.utime(self.order, (self.now.timestamp(),) * 2, follow_symlinks=False)
 
     def calls(self) -> list[Any]:
         """How `runner_update.py` was called."""
@@ -181,7 +188,7 @@ class Bench:
         assert reason in update.SENTENCES
         assert self.calls() == []
         assert not self.place.script.exists()
-        assert found["floor"] is None
+        assert (found["floor"], found["request"]) == (None, None)
         assert self.run(order) is None  # and it is not tried again
 
 
@@ -349,6 +356,30 @@ def test_a_runner_account_that_moves_current_back_opens_no_way_to_an_older_relea
     assert [arguments[-1] for arguments, _env, _isolated in bench.calls()] == [newer]
 
 
+@pytest.mark.parametrize("ending", ["red", "interrupted"])
+def test_an_update_that_did_not_end_well_opens_no_way_to_an_older_release(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch, ending: str
+) -> None:
+    """A was installed and B failed after its switch: A's approval is still valid and brings A back never."""
+    older = bench.ask()
+    assert bench.run(older)["state"] == "done"
+    line = "release.red commit=x phase=images reason=claude_install exit=4"
+    newer = bench.commit("newer", bench.merge, bench.commit("next", bench.head), code=4, line=line)
+    if ending == "interrupted":
+        with monkeypatch.context() as patched:
+            patched.setattr(su, "install", functools.partial(_raise, KeyboardInterrupt()))
+            with pytest.raises(KeyboardInterrupt):
+                bench.run(bench.ask(newer))
+        assert su.run(bench.place)["reason"] == "interrupted"
+    else:
+        assert bench.run(bench.ask(newer))["exit"] == 4
+    count = len(bench.calls())
+    bench.switch(bench.installed)
+    found = bench.run(older)
+    assert (found["state"], found["reason"], found["floor"]) == ("failed", "older_than_installed", newer)
+    assert len(bench.calls()) == count
+
+
 @pytest.mark.parametrize("target", [None, "releases/not-a-commit"])
 def test_an_unreadable_installed_release(bench: Bench, target: str | None) -> None:
     bench.current.unlink()
@@ -360,9 +391,69 @@ def test_an_unreadable_installed_release(bench: Bench, target: str | None) -> No
 def test_the_same_release_is_never_installed_twice(bench: Bench) -> None:
     order = bench.ask()
     assert bench.run(order)["state"] == "done"
-    again = bench.run({**order, "signatures": [bench.key.approve(order["text"].encode())]})
-    assert (again["state"], again["reason"]) == ("failed", "already_run")
+    stored = bench.place.result.read_bytes()
+    again = {**order, "signatures": [bench.key.approve(order["text"].encode())]}
+    assert bench.run(again) is None  # the same request with other approvals keeps its result
+    assert bench.place.result.read_bytes() == stored
+    assert json.loads(stored)["request"] == order["request"]
+    assert bench.run({**order, "device_id": OTHER_DEVICE})["request"] is None  # another order in between
+    found = bench.run(again)
+    assert (found["state"], found["reason"], found["request"]) == ("failed", "already_run", None)
     assert len(bench.calls()) == 1
+
+
+def test_an_order_the_hub_no_longer_names_is_left(bench: Bench) -> None:
+    """The runner lost the hub: the hub may have given the update up, so nothing starts until it names it again."""
+    order = bench.ask()
+    bench.order.write_text(json.dumps(order), encoding="utf-8")
+    bench.confirm()
+    bench.now += su.FRESH + timedelta(seconds=1)
+    assert su.run(bench.place) is None
+    assert not bench.place.result.exists()
+    bench.confirm()
+    assert su.run(bench.place)["state"] == "done"
+
+
+@pytest.mark.parametrize("change", ["gone", "stale", "other"])
+def test_an_order_given_up_during_the_checks_is_not_started(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    checked = su.check
+
+    def slow(*args: Any) -> Any:
+        found = checked(*args)
+        if change == "gone":
+            bench.order.unlink()
+        elif change == "stale":
+            bench.now += su.FRESH + timedelta(seconds=1)
+        else:
+            bench.order.write_text("{}", encoding="utf-8")
+            bench.confirm()
+        return found
+
+    monkeypatch.setattr(su, "check", slow)
+    assert bench.run(bench.ask()) is None
+    assert bench.calls() == []
+    assert not bench.place.result.exists()
+
+
+def test_every_try_of_a_fetch_ends_before_the_hub_gives_the_order_up() -> None:
+    longest = su.FETCH_TRIES * su.COMMAND_S + (su.FETCH_TRIES - 1) * su.FETCH_PAUSE_S
+    assert longest < update.SERVE_MAX.total_seconds()
+    assert update.SERVE_MAX + su.FRESH < update.START_MAX
+
+
+def test_a_clone_whose_making_or_fetch_failed_is_made_anew(bench: Bench) -> None:
+    broken = bench.place.git
+    bench.place.git = "/usr/bin/false"
+    assert bench.run(bench.ask())["reason"] == "fetch_failed"
+    assert [path.name for path in bench.place.base.iterdir() if "repo" in path.name] == []
+    bench.place.git = broken
+    assert bench.run({**bench.ask(), "commit": "d" * 40})["reason"] == "fetch_failed"
+    assert not bench.place.repo.exists()
+    assert bench.run(bench.ask())["state"] == "done"
+    kept = _git(bench.place.repo, "--git-dir", str(bench.place.repo), "rev-parse", su.KEPT)
+    assert kept == bench.merge
 
 
 # --------------------------------------------------------------------------------------------------- the order itself
@@ -423,8 +514,38 @@ def test_a_text_that_is_no_release_of_this_platform(bench: Bench, old: str, new:
 @pytest.mark.parametrize("make", [lambda path: path.mkdir(), lambda path: path.symlink_to("/etc/passwd"), os.mkfifo])
 def test_an_order_that_is_no_plain_file(bench: Bench, make: Callable[[Path], object]) -> None:
     make(bench.order)
+    bench.confirm()
     found = su.run(bench.place)
     assert (found["state"], found["reason"]) == ("failed", "order_unreadable")
+
+
+def test_an_order_below_a_linked_directory_is_not_read(bench: Bench) -> None:
+    """The runner account may not let root read for it: neither through a directory it links nor a file of others."""
+    elsewhere = bench.runner / "elsewhere"
+    bench.order.parent.rename(elsewhere)
+    bench.order.parent.symlink_to(elsewhere)
+    found = bench.run(bench.ask())
+    assert (found["reason"], found["order"]) == ("order_unreadable", hashlib.sha256(b"").hexdigest())
+    assert bench.calls() == []
+
+
+def test_an_order_another_account_wrote_is_not_read(bench: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
+    read = su.read_open
+    monkeypatch.setattr(su, "read_open", lambda handle, owner, shared: read(handle, owner + (shared == 0), shared))
+    found = bench.run(bench.ask())
+    assert (found["reason"], found["order"]) == ("order_unreadable", hashlib.sha256(b"").hexdigest())
+
+
+def test_a_service_that_is_not_ready_says_so_until_it_is(bench: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(su, "Place", lambda: bench.place)
+    assert su.main() == 0
+    assert not bench.place.not_ready.exists()
+    bench.place.config.chmod(0o666)
+    assert su.main() == 1
+    assert bench.place.not_ready.read_bytes() == b""
+    bench.place.config.chmod(0o644)
+    assert su.main() == 0
+    assert not bench.place.not_ready.exists()
 
 
 @pytest.mark.parametrize("name", ["config", "result"])
@@ -451,9 +572,15 @@ def test_a_failed_update_names_its_reason_and_what_the_exit_code_says(bench: Ben
     line = "release.red commit=x phase=switch reason=daemon_ready exit=2"
     merge = bench.commit("red", bench.base, bench.head, code=2, line=line)
     found = bench.run(bench.ask(merge))
-    assert (found["state"], found["reason"], found["exit"], found["floor"]) == ("failed", "daemon_ready", 2, None)
+    assert (found["state"], found["reason"], found["exit"], found["floor"]) == ("failed", "daemon_ready", 2, merge)
     assert su.run(bench.place) is None
     assert len(bench.calls()) == 1
+
+
+def test_a_reason_of_two_parts_reaches_the_hub_in_its_form(bench: Bench) -> None:
+    line = "release.red commit=x phase=switch reason=way_back_migrated+daemon_did_not_stop exit=3"
+    found = bench.run(bench.ask(bench.commit("stuck", bench.base, bench.head, code=3, line=line)))
+    assert (found["reason"], found["exit"]) == ("way_back_migrated_daemon_did_not_stop", 3)
 
 
 def test_a_run_the_service_did_not_survive_ends_interrupted_and_is_not_tried_again(
@@ -480,7 +607,7 @@ def test_a_fault_of_the_service_ends_the_order_by_name(bench: Bench, monkeypatch
     assert "secret" not in bench.place.result.read_text(encoding="utf-8")
 
 
-def _raise(error: Exception, *_args: object) -> None:
+def _raise(error: BaseException, *_args: object) -> None:
     raise error
 
 
@@ -489,7 +616,7 @@ def test_the_hub_has_a_sentence_for_every_reason_of_the_service() -> None:
     table = source.split("| Reason |", 1)[1].split("\n\n", 1)[0]
     reasons = {cell for row in table.splitlines()[2:] for cell in row.split("|")[1].replace("`", "").split(", ")}
     named = {reason.strip() for reason in reasons} | {"interrupted"}
-    assert named | {"not_started", "service_missing"} == set(update.SENTENCES)
+    assert named | {"not_started", "not_ended", "service_missing", "service_not_ready"} == set(update.SENTENCES)
 
 
 def test_the_release_text_reads_as_at_the_hub(bench: Bench) -> None:

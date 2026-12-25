@@ -2852,7 +2852,9 @@
    "MAX_BYTES": "size"
   },
   "src/agent_hub/release/update.py": {
+   "END_MAX": "time",
    "RETURN_MAX": "time",
+   "SERVE_MAX": "time",
    "START_MAX": "time"
   },
   "src/agent_hub/contexts/same.py": {

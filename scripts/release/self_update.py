@@ -17,7 +17,7 @@ own ID and where the runner keeps its order and its active release.
 |---|---|
 | `order_unreadable`, `order_invalid` | the file, its form or the release text (ADR-1821 section 3) |
 | `other_device` | the order names another device |
-| `already_run` | this request was installed or tried here before |
+| `already_run` | this request was installed or tried here before another order |
 | `approval_future`, `approval_expired` | now lies outside the approval's `issued` and `not-after` |
 | `signature_missing`, `signature_invalid` | no signature, or none that verifies over exactly this text |
 | `key_not_allowed` | a signature of a key the operators did not name |
@@ -28,16 +28,21 @@ own ID and where the runner keeps its order and its active release.
 
 Then `runner_update.py` of exactly that commit runs as `all --commit <commit>`, without any other argument: it waits for
 the operations, keeps the running VMs and sessions and goes back to the previous release by itself when the new one does
-not come up. **The result** (`result.json`, root-owned, readable) names the order by its digest, so the runner reports
-only what belongs to its own order: `started`, `done` or `failed` with the reason and the exit code, and the release the
-runner runs after a done update. An order that ended is never tried again; one the service did not survive ends
-`interrupted`.
+not come up. The commit is the floor of every later order from that moment on (`floor`), whatever becomes of the update.
+
+An order counts only while the runner confirms it with the hub (`FRESH`), looked at before the checks and again before
+the installation, so one the hub gave up changes nothing. **The result** (`result.json`, root-owned, readable) names
+the order by its digest and, once it started, by its request, so the runner reports only what belongs to its own order:
+`started`, `done` or `failed` with the reason and the exit code, and the release the runner runs after a done update. An
+order that ended is never tried again; one the service did not survive ends `interrupted`. A service that cannot trust
+or read its own files does nothing and leaves `not-ready` beside them; the runner reports it as `service_not_ready`.
 """
 
 from __future__ import annotations
 
 import base64
 import binascii
+import contextlib
 import hashlib
 import json
 import os
@@ -64,14 +69,20 @@ MAX_SIGNATURES = 20
 MAX_SIGNATURE = 16384
 FETCH_TRIES = 3
 FETCH_PAUSE_S = 20
-COMMAND_S = 900
-"""The longest one git or ssh-keygen command may take."""
+COMMAND_S = 240
+"""The longest one git or ssh-keygen command may take: every try of a fetch ends before the hub gives the order up
+(`agent_hub.release.update.SERVE_MAX`)."""
+FRESH = timedelta(minutes=1)
+"""How long ago the runner may have confirmed the order (its file's time); it does so every 15 seconds while the hub
+names the update."""
+KEPT = "refs/release/approved"
+"""The last fetched commit, so the next fetch loads only what is new."""
 SKEW = timedelta(minutes=5)
 SHA = re.compile(r"[0-9a-f]{40}")
 REQUEST = re.compile(r"[0-9a-f]{64}")
 FINGERPRINT = re.compile(r"SHA256:[A-Za-z0-9+/]{43}")
 DEVICE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
-RED = re.compile(r"^release\.red .*\breason=([A-Za-z0-9_]+) exit=[0-9]+$")
+RED = re.compile(r"^release\.red .*\breason=([A-Za-z0-9_+]+) exit=[0-9]+$")
 
 # the release text, as `agent_hub.release.text` parses it (the same vectors test both)
 FIRST_LINE = "dfx-agent-release-v1"
@@ -156,6 +167,10 @@ class Place:
         return self.base / "repo.git"
 
     @property
+    def not_ready(self) -> Path:
+        return self.base / "not-ready"
+
+    @property
     def script(self) -> Path:
         return self.base / "runner_update.py"
 
@@ -163,19 +178,26 @@ class Place:
 # --- files --------------------------------------------------------------------------------------------------------
 
 
-def read_file(path: Path, limit: int, owner: int | None) -> bytes:
-    """A regular file of at most `limit` bytes, never through a link; with `owner` one nobody else can write."""
-    handle = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+OPEN = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+
+
+def read_open(handle: int, owner: int, shared: int) -> bytes:
+    """The content of an opened regular file of `owner` with none of the `shared` modes, at most `MAX_ORDER` bytes."""
     with os.fdopen(handle, "rb") as opened:
         found = os.fstat(opened.fileno())
         if not stat.S_ISREG(found.st_mode):
             raise OSError("not a regular file")
-        if owner is not None and (found.st_uid != owner or found.st_mode & 0o022):
+        if found.st_uid != owner or found.st_mode & shared:
             raise OSError("not a trusted file")
-        content = opened.read(limit + 1)
-    if len(content) > limit:
+        content = opened.read(MAX_ORDER + 1)
+    if len(content) > MAX_ORDER:
         raise OSError("too large")
     return content
+
+
+def read_trusted(place: Place, path: Path) -> bytes:
+    """A file of the service itself: never through a link, and nobody else can write it."""
+    return read_open(os.open(path, OPEN), place.owner, 0o022)
 
 
 def write_file(path: Path, content: bytes, mode: int) -> None:
@@ -205,7 +227,7 @@ class Config:
 
 def load_config(place: Place) -> Config:
     """`config.json`; any other form is a `ValueError`: the service then does nothing at all."""
-    found = json.loads(read_file(place.config, MAX_ORDER, place.owner))
+    found = json.loads(read_trusted(place, place.config))
     device, approvers = found["device_id"], found["approvers"]
     paths = [Path(found[name]) for name in ("order", "current")]
     if not DEVICE.fullmatch(device) or not approvers or not all(FINGERPRINT.fullmatch(item) for item in approvers):
@@ -218,7 +240,7 @@ def load_config(place: Place) -> Config:
 def load_result(place: Place) -> dict[str, Any]:
     """The last result; empty when there is none."""
     try:
-        found = json.loads(read_file(place.result, MAX_ORDER, place.owner))
+        found = json.loads(read_trusted(place, place.result))
     except FileNotFoundError:
         return {}
     if not isinstance(found, dict):
@@ -431,19 +453,34 @@ def git(place: Place, *args: str) -> subprocess.CompletedProcess[bytes]:
     return command(place, [place.git, "-c", "core.hooksPath=/dev/null", "--git-dir", str(place.repo), *args])
 
 
+def make_repo(place: Place) -> None:
+    """The service's empty clone, there in one step: one whose making was cut off is never used."""
+    settings = {"url": place.repo_url, "promisor": "true", "partialclonefilter": "blob:none"}
+    with tempfile.TemporaryDirectory(dir=place.base, prefix=".repo.") as folder:
+        fresh = Path(folder) / "repo.git"
+        steps = [
+            ["init", "--quiet", "--bare"],
+            *(["config", f"remote.origin.{key}", settings[key]] for key in settings),
+        ]
+        for step in steps:
+            if command(place, [place.git, "--git-dir", str(fresh), *step]).returncode != 0:
+                raise Refused("fetch_failed")
+        fresh.rename(place.repo)
+
+
 def fetch(place: Place, commit: str) -> None:
     """The commit and its history (files only when asked for) from this repository at GitHub, in a clone of root's own;
     `fetch_failed` when it does not come."""
     if not place.repo.exists():
-        git(place, "init", "--quiet", "--bare")
-        for key, value in {"url": place.repo_url, "promisor": "true", "partialclonefilter": "blob:none"}.items():
-            git(place, "config", f"remote.origin.{key}", value)
+        make_repo(place)
     for attempt in range(FETCH_TRIES):
         if attempt:
             place.sleep(FETCH_PAUSE_S)
-        done = git(place, "fetch", "--quiet", "--no-tags", "--filter=blob:none", "origin", commit)
+        done = git(place, "fetch", "--quiet", "--no-tags", "--filter=blob:none", "origin", f"+{commit}:{KEPT}")
         if done.returncode == 0:
             return
+    with tempfile.TemporaryDirectory(dir=place.base, prefix=".repo.") as folder:  # the next order starts a new clone
+        place.repo.rename(Path(folder) / "repo.git")
     raise Refused("fetch_failed")
 
 
@@ -469,7 +506,8 @@ def running(config: Config) -> str | None:
 
 def check_commit(place: Place, config: Config, order: Order, release: Release, floor: str | None) -> bytes:
     """That the commit is the approved merge and contains what is installed: the commit `current` names, and the last
-    one this service installed (`floor`), which the runner account cannot change. The release's `runner_update.py`."""
+    one this service started to install (`floor`), which the runner account cannot change. The release's
+    `runner_update.py`."""
     fetch(place, order.commit)
     found = git(place, "show", "--no-patch", "--format=%T %P", order.commit)
     tree, *parents = found.stdout.decode("ascii", "replace").split() or [""]
@@ -513,8 +551,29 @@ def install(place: Place, commit: str, script: bytes) -> None:
     argv = [sys.executable, "-I", str(place.script), "all", "--commit", commit]
     done = subprocess.run(argv, env=env, cwd="/", stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False)
     if done.returncode != 0:
-        reasons = [found.group(1).lower()[:64] for found in map(RED.match, done.stdout.splitlines()) if found]
+        reasons = [
+            found.group(1).lower().replace("+", "_")[:64] for found in map(RED.match, done.stdout.splitlines()) if found
+        ]
         raise Refused(reasons[-1] if reasons else "update_failed", done.returncode & 0xFF)
+
+
+def confirmed(place: Place, path: Path) -> bytes | None:
+    """The order the runner confirmed within `FRESH`; None without one, empty when it is no plain file the runner
+    account wrote itself: neither the file nor its directory is a link, and the file belongs to the owner of the
+    directory, so root never reads for the runner account what that account may not read."""
+    try:
+        folder = os.open(path.parent, OPEN | os.O_DIRECTORY)
+        try:
+            written = os.stat(path.name, dir_fd=folder, follow_symlinks=False).st_mtime
+            if place.now() - datetime.fromtimestamp(written, UTC) > FRESH:
+                return None
+            return read_open(os.open(path.name, OPEN, dir_fd=folder), os.fstat(folder).st_uid, 0)
+        finally:
+            os.close(folder)
+    except FileNotFoundError:
+        return None
+    except OSError:
+        return b""
 
 
 def run(place: Place) -> dict[str, Any] | None:
@@ -525,25 +584,26 @@ def run(place: Place) -> dict[str, Any] | None:
         ended = {**last, "state": "failed", "reason": "interrupted", "exit": None}
         store_result(place, ended)
         return ended
-    try:
-        content = read_file(config.order, MAX_ORDER, None)
-    except FileNotFoundError:
+    content = confirmed(place, config.order)
+    if content is None:
         return None
-    except OSError:
-        content = b""
     digest = hashlib.sha256(content).hexdigest()
     if last.get("order") == digest:
         return None
-    result: dict[str, Any] = {**kept, "order": digest, "state": "failed", "reason": None, "exit": None}
+    result: dict[str, Any] = {**kept, "order": digest, "request": None, "state": "failed", "reason": None, "exit": None}
     try:
         if not content:
             raise Refused("order_unreadable")
         order, script = check(place, config, content, last)
-        result = {**result, "ran": order.request, "state": "started"}
+        if confirmed(place, config.order) != content:
+            return None  # the hub gave it up or changed it during the checks; the next run looks again
+        result = {**result, "ran": order.request, "request": order.request, "state": "started", "floor": order.commit}
         store_result(place, result)
         install(place, order.commit, script)
-        result = {**result, "state": "done", "exit": 0, "floor": order.commit, "runner": running(config)}
+        result = {**result, "state": "done", "exit": 0, "runner": running(config)}
     except Refused as refused:
+        if refused.reason == "already_run" and last.get("request") == last["ran"]:
+            return None  # the last result is this very request's, asked again with other approvals: it stays
         result = {**result, "state": "failed", "reason": refused.reason, "exit": refused.code}
     except Exception as error:  # a fault of this service ends the order as well, by name and without its text
         reason = f"unexpected_{type(error).__name__}".lower()[:64]
@@ -553,11 +613,15 @@ def run(place: Place) -> dict[str, Any] | None:
 
 
 def main() -> int:
+    place = Place()
     try:
-        found = run(Place())
+        found = run(place)
     except (OSError, ValueError, KeyError, TypeError) as error:
         print(f"release.self_update state=not_ready error={type(error).__name__}", file=sys.stderr)
+        with contextlib.suppress(OSError):
+            write_file(place.not_ready, b"", 0o644)
         return 1
+    place.not_ready.unlink(missing_ok=True)
     if found is not None:
         print(f"release.self_update state={found['state']} reason={found['reason'] or '-'}", file=sys.stderr)
     return 0

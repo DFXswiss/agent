@@ -5728,7 +5728,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
   - Right: device, `device` (platform devices only, else `403 forbidden`)
   - Request → Response: no query → `{update}`: the open update a production rollout ordered for the calling device ([ADR-1821](../adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 14), or null.
     An update is `{device_id, request, commit, text, signatures}`: the request ID, the release commit, the release text and at most 16 approvals exactly as the persons signed them; the device proves all of it itself.
-    The answer for one update stays the same while it is open; one not started within 15 minutes, or whose device a person took over before it started, is not answered any more (read resource `device.release_update`).
+    The answer for one update stays the same while it is open; one not started within 13 minutes, or whose device a person took over before it started, is not answered any more (read resource `device.release_update`).
 - Endpoint: `POST /v1/device/release-update/report` **(ADR-1821)**
   - Right: device, `device` (platform devices only, else `403 forbidden`)
   - Request → Response: body `{request, state, reason, exit, runner}` (`state` `started`, `done` or `failed`; `reason` exactly with `failed`, `exit` the exit code of the update, `runner` the release the runner runs after a done one) → `{}`.

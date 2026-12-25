@@ -101,7 +101,7 @@ hub/crypto and db,2026-12-25T12:45:53Z,162.362,4,pass,
 
 hub/dates and events,2026-12-25T05:54:05Z,205.955,4,pass,
 
-hub/deploy and release,2026-12-25T13:17:51Z,1085.039,4,fail,2027-01-01T00:00:00Z
+hub/deploy and release,2026-12-25T14:12:51Z,894.989,4,pass,
 
 hub/devices,2026-12-25T05:38:33Z,176.968,4,pass,
 
@@ -319,7 +319,7 @@ runner/github: watch,2026-12-25T04:32:20Z,69.892,4,pass,
 
 runner/guest link and inbox,2026-12-25T05:37:16Z,112.335,4,pass,
 
-runner/install and metrics,2026-12-25T12:51:46Z,47.711,4,pass,
+runner/install and metrics,2026-12-25T14:12:11Z,35.171,4,pass,
 
 runner/login,2026-12-25T02:58:33Z,215.116,2,pass,
 
@@ -415,7 +415,7 @@ web core/costs and subscriptions,2026-12-25T11:38:53Z,6.648,2,pass,
 
 web core/crypto and log,2026-12-25T04:12:58Z,17.498,2,pass,
 
-web core/monitoring and release,2026-12-25T03:58:06Z,1.211,2,pass,
+web core/monitoring and release,2026-12-25T14:11:53Z,1.341,4,pass,
 
 web core/net and store,2026-12-25T01:02:00Z,1.044,4,pass,
 

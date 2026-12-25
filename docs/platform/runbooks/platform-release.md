@@ -365,7 +365,7 @@ A device closed for new sessions keeps what runs on it (no drain, §2.2).
 | Exit code | `update` |
 |---|---|
 | 0 | the device installed the release and is connected with it |
-| 1 | it refused or failed, did not start within 15 minutes or did not come back; the sentence says why and what runs now |
+| 1 | it refused, failed, passed a time limit (§2.4) or did not come back; the sentence says why and what runs now |
 | 2 | an argument or the hub's configuration is wrong |
 | 3 | the database is not reachable or refused the work: repeat the call |
 | 70 | an unexpected error, a defect of the command: the outcome is unknown, stop the rollout and report it |
@@ -579,11 +579,15 @@ An empty `RELEASE_APPROVERS` names no key and changes nothing on a Mac: the serv
 - **Where to look.**
   The release page and the output of `agent-hub release update` name the reason.
   On the Mac `result.json` in the same directory holds the state, the reason and the exit code of the last order, and `/var/log/agent-runner-release.log` the lines of the update itself.
+  `/var/log/agent-runner-update.log` is the service's own log: one line per order, or why the service is not ready.
+  A report can get lost, so after `not_started` the state in `result.json` counts.
 
 | Reason | What to do |
 |---|---|
 | `service_missing` | set the service up (this section) |
-| `not_started` | the Mac did not start within 15 minutes: check that its runner is connected and the LaunchDaemon is loaded |
+| `service_not_ready` | its own files are damaged or writable by others: read the service's log, then set it up again |
+| `not_started` | no start within 15 minutes: check the runner's connection, the LaunchDaemon, the service's log and `result.json` |
+| `not_ended` | no end reported within 70 minutes after the start: it may still run, so read `result.json` and the release log first |
 | `key_not_allowed` | the list on this Mac does not hold the approving key: compare the fingerprint, then set the list |
 | `signature_missing`, `signature_invalid` | do not install by hand: find out where the approval was changed first |
 | `approval_expired`, `approval_future` | approve again; for `approval_future` check the clock of the Mac |
@@ -593,7 +597,7 @@ An empty `RELEASE_APPROVERS` names no key and changes nothing on a Mac: the serv
 | `already_run` | this Mac tried this request before: release again, or use the release command of §1 |
 | `fetch_failed` | the Mac did not reach GitHub: check its network, then use the release command of §1 |
 | `interrupted` | the Mac or the service ended during the update: look at the release log, then use the release command of §1 |
-| another reason | a line of `runner_update.py`, see §4 |
+| another reason | a line of `runner_update.py`, see §4 (a `+` in it reads `_` here) |
 
 ## 3. The hub's side
 
@@ -658,6 +662,12 @@ The daily backup and the organization exports
 - Line: `reason=claude_download` / `claude_digest` / `claude_archive` (phase `images`, exit 4, the hub host only)
   - Meaning: the native package `images/versions.json` pins could not be downloaded, is not the pinned one, or holds no program; the program that was there stays
   - Action: the new runner runs; check the host's way to the package's address, or the pin of the release, then release again
+- Line: `reason=update_python` (phase `images`, exit 4)
+  - Meaning: root does not start the Python of the release command for the update service (§2.4): it, a link to it or a directory above it belongs to someone else than root or the signed-in administrator, or others can write there
+  - Action: the new runner runs, the update service stays as it was; sign in as the administrator who owns the Python (Homebrew's owner), or correct owner and mode of the path, then release again
+- Line: `reason=update_download` (phase `images`, exit 4)
+  - Meaning: `self_update.py` of the release did not come from GitHub
+  - Action: the new runner runs, the update service stays as it was; check the device's way to `raw.githubusercontent.com`, then release again
 - Line: `reason=unexpected_<error>`
   - Meaning: a fault of the script or the device
   - Action: exit 1: nothing switched; exit 3 (during a switch): as exit 3 below; exit 4 (after a green switch, in `all` or in `images`/`cleanup` while `current` is the release): the new release runs - run `images` and `cleanup` again on their own

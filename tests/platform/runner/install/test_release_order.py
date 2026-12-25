@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
@@ -68,10 +69,12 @@ class Bench:
     def round(self) -> float:
         return asyncio.run(release_order.deliver(self.context, self.courier))
 
+    def digest(self) -> str:
+        return hashlib.sha256(self.order.read_bytes()).hexdigest()
+
     def says(self, **result: Any) -> None:
         """The service's result for the order the runner wrote."""
-        digest = hashlib.sha256(self.order.read_bytes()).hexdigest()
-        found = {"order": digest, "ran": UPDATE["request"], "floor": None, **STARTED, **result}
+        found = {"order": self.digest(), "ran": UPDATE["request"], "request": None, "floor": None, **STARTED, **result}
         (self.courier.service / "result.json").write_text(json.dumps(found), encoding="utf-8")
 
 
@@ -118,6 +121,32 @@ def test_a_refusal_reaches_the_hub_with_its_reason(bench: Bench) -> None:
     assert [(body["state"], body["reason"]) for body in bench.hub.posted] == [("failed", "signature_invalid")]
 
 
+def test_an_update_keeps_its_result_when_its_approvals_change(bench: Bench) -> None:
+    """A passkey withdrawn while the device installs changes the order, not the update that runs."""
+    bench.hub.update = UPDATE
+    bench.round()
+    bench.says(request=UPDATE["request"])
+    bench.round()
+    bench.says(request=UPDATE["request"], state="done", exit=0)
+    bench.hub.update = {**UPDATE, "signatures": []}
+    for _ in range(2):
+        bench.round()
+    assert [body["state"] for body in bench.hub.posted] == ["started", "done"]
+
+
+def test_the_order_carries_the_time_the_hub_named_it_last(bench: Bench) -> None:
+    bench.hub.update = UPDATE
+    bench.round()
+    os.utime(bench.order, (1, 1))
+    bench.round()
+    assert bench.order.stat().st_mtime > 1
+    os.utime(bench.order, (1, 1))
+    bench.hub.fails = HubTransportError("hub_unreachable")
+    with pytest.raises(HubTransportError):
+        bench.round()
+    assert bench.order.stat().st_mtime == 1  # no answer confirms nothing
+
+
 def test_a_result_of_another_order_is_not_reported(bench: Bench) -> None:
     bench.hub.update = UPDATE
     bench.round()
@@ -134,6 +163,20 @@ def test_a_device_without_the_service_says_so(bench: Bench) -> None:
     for _ in range(2):
         bench.round()
     assert [(body["state"], body["reason"]) for body in bench.hub.posted] == [("failed", "service_missing")]
+
+
+def test_a_service_that_is_not_ready_is_named_unless_it_said_something_of_the_order(bench: Bench) -> None:
+    (bench.courier.service / "not-ready").touch()
+    bench.hub.update = UPDATE
+    for _ in range(2):
+        bench.round()
+    assert [(body["state"], body["reason"]) for body in bench.hub.posted] == [("failed", "service_not_ready")]
+    bench.says(state="failed", reason="signature_invalid")
+    assert release_order.result(bench.courier.service, bench.digest(), None) == {
+        **STARTED,
+        "state": "failed",
+        "reason": "signature_invalid",
+    }
 
 
 def test_a_report_the_hub_did_not_take_is_sent_again(bench: Bench) -> None:
@@ -153,6 +196,7 @@ def test_a_report_the_hub_did_not_take_is_sent_again(bench: Bench) -> None:
     ("error", "pause"),
     [
         (HubRefusal(403, "forbidden", {}), events.REFUSED_S),
+        (HubRefusal(404, "not_found", {}), release_order.PERIOD_S),  # a hub from before the route
         (HubRefusal(503, "unavailable", {}), release_order.PERIOD_S),
         (HubTransportError("hub_unreachable"), release_order.PERIOD_S),
         (RuntimeError("secret"), release_order.PERIOD_S),

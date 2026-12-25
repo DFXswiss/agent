@@ -138,13 +138,13 @@ def test_a_release_that_changes_nothing_the_runner_loads_counts_with_the_runner_
     assert release.place() == ordered.device.id
 
 
-@pytest.mark.parametrize("reason", sorted(set(update.SENTENCES) - {"not_started"}))
+@pytest.mark.parametrize("reason", sorted(set(update.SENTENCES) - {"not_started", "not_ended"}))
 def test_every_refusal_of_the_device_is_visible_at_the_hub(ordered: Rollout, reason: str) -> None:
     assert ordered.report("failed", reason) == (200, {})
     code, line = ordered.update()
     assert code == RED
     assert line.startswith(update.SENTENCES[reason])
-    assert line.endswith("Nothing was changed.\n") is (reason != "interrupted")
+    assert line.endswith("Nothing was changed.\n") is (reason not in update.UNKNOWN)
     assert ordered.events()[-1] == ("device", "update_failed", reason)
     assert ordered.order() == (200, {"update": None})
     assert ordered.update() == (code, line)  # never ordered again for the same request
@@ -162,12 +162,40 @@ def test_an_update_the_device_does_not_start_in_time_fails_and_is_served_no_more
     ordered.hub.clock.advance(update.START_MAX.total_seconds() - 1)
     ordered.desk.online(ordered.device)
     assert ordered.update() == (RUNNING, "The device did not start yet.\n")
+    assert ordered.order() == (200, {"update": None})  # what the device could not start in time any more
     ordered.hub.clock.advance(1)
-    assert ordered.order() == (200, {"update": None})  # also before the command looks again
     assert ordered.update() == (RED, update.failure("not_started", None) + "\n")
     assert ordered.events()[-1] == ("hub", "update_failed", "not_started")
     assert ordered.report("started") == (200, {})  # too late: an ended update keeps its end
     assert ordered.stored() == [("failed", "not_started", None, None)]
+
+
+def test_the_hub_names_an_update_until_the_device_could_not_start_it_in_time(ordered: Rollout) -> None:
+    ordered.hub.clock.advance(update.SERVE_MAX.total_seconds() - 1)
+    ordered.desk.online(ordered.device)
+    assert ordered.order()[1]["update"] is not None
+    ordered.hub.clock.advance(1)
+    assert ordered.order() == (200, {"update": None})
+
+
+def test_a_started_update_that_never_ends_fails(ordered: Rollout) -> None:
+    ordered.report("started")
+    ordered.hub.clock.advance(update.END_MAX.total_seconds() - 1)
+    ordered.desk.online(ordered.device)
+    assert ordered.update() == (RUNNING, "The device installs the release.\n")
+    assert ordered.order()[1]["update"] is not None  # a started one stays the device's order
+    ordered.hub.clock.advance(1)
+    assert ordered.update() == (RED, update.SENTENCES["not_ended"] + "\n")  # nobody knows what runs there
+    assert ordered.events()[-1] == ("hub", "update_failed", "not_ended")
+    assert ordered.order() == (200, {"update": None})
+    assert ordered.report("done", exit=0, runner=COMMIT) == (200, {})  # too late: an ended update keeps its end
+    assert ordered.stored() == [("failed", "not_ended", None, None)]
+
+
+@pytest.mark.parametrize("reason", ["not_started", "not_ended"])
+def test_the_audit_names_the_device_for_what_the_device_said(ordered: Rollout, reason: str) -> None:
+    ordered.report("failed", reason)
+    assert ordered.events()[-1] == ("device", "update_failed", reason)
 
 
 def test_a_repeated_report_and_one_after_the_end_change_nothing(ordered: Rollout) -> None:

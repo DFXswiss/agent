@@ -52,7 +52,7 @@ import tarfile
 import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from typing import Any
 
 import pytest
@@ -301,7 +301,7 @@ class FakeDevice:
             mounted=lambda path: path in self.mounts,
             update_base=self.service,
             update_plist=self.service.with_suffix(".plist"),
-            foreign_python=lambda _python, _home: self.python_foreign,
+            foreign_python=lambda _python, _home, _admin: self.python_foreign,
         )
 
     def fetch(self, url: str, limit: int) -> bytes:
@@ -3522,10 +3522,71 @@ def test_a_service_that_cannot_be_installed_is_red_and_the_new_runner_stays(
     assert mac.service_loaded is loaded
 
 
-def test_root_starts_no_python_the_runner_account_can_change(tmp_path: Path) -> None:
-    home, python = tmp_path / "home", tmp_path / "bin" / "python3"
+RUNNER_UID, ADMIN_UID, OTHER_UID, OTHER_GID = 501, 502, 503, 20
+PYTHON = "/opt/homebrew/bin/python3"
+
+
+def _path_found(uid: int = 0, gid: int = 0, mode: int = 0o755) -> Any:
+    return SimpleNamespace(st_uid=uid, st_gid=gid, st_mode=mode)
+
+
+@pytest.mark.parametrize(
+    ("found", "groups", "admin", "trusted"),
+    [
+        ({}, [OTHER_GID], None, True),
+        ({"/opt/homebrew": _path_found(ADMIN_UID, 80, 0o775)}, [OTHER_GID], "operator", True),
+        ({"/opt/homebrew": _path_found(ADMIN_UID, 80, 0o775)}, [OTHER_GID], None, False),  # no administrator is named
+        ({"/opt/homebrew": _path_found(ADMIN_UID, 80, 0o775)}, [OTHER_GID, 80], "operator", False),
+        ({"/opt/homebrew": _path_found(ADMIN_UID, OTHER_GID, 0o775)}, [80], "operator", False),
+        ({"/opt/homebrew/bin": _path_found(OTHER_UID)}, [OTHER_GID], "operator", False),
+        ({"/opt/homebrew/bin": _path_found(RUNNER_UID)}, [OTHER_GID], "operator", False),
+        ({"/opt": _path_found(mode=0o1777)}, [OTHER_GID], "operator", False),
+        ({}, [OTHER_GID], "runner", False),  # the runner account is no administrator
+    ],
+)
+def test_root_starts_only_a_python_of_root_or_the_administrator(
+    monkeypatch: pytest.MonkeyPatch,
+    found: dict[str, Any],
+    groups: list[int],
+    admin: str | None,
+    trusted: bool,
+) -> None:
+    home = Path("/var/runner/agent-runner")
+    paths = {str(home): _path_found(RUNNER_UID), **found}
+    people = {"runner": RUNNER_UID, "operator": ADMIN_UID}
+    monkeypatch.setattr(ru.Path, "stat", lambda path, **_more: paths.get(str(path), _path_found()))
+    monkeypatch.setattr(ru.Path, "is_symlink", lambda _path: False)
+    monkeypatch.setattr(ru.os.path, "realpath", lambda path: path)
+    monkeypatch.setattr(ru.os, "getgrouplist", lambda _name, _gid: groups)
+    monkeypatch.setattr(ru.pwd, "getpwuid", lambda uid: SimpleNamespace(pw_uid=uid, pw_name="runner", pw_gid=OTHER_GID))
+    monkeypatch.setattr(ru.pwd, "getpwnam", lambda name: SimpleNamespace(pw_uid=people[name]))
+    result = ru.foreign_python(PYTHON, home, admin)
+    monkeypatch.undo()
+    assert result is trusted
+
+
+def test_every_link_on_the_way_to_the_python_counts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A link of the runner account between two trusted places could be pointed elsewhere later."""
+    first, middle, last = (tmp_path / name / "python3" for name in ("first", "middle", "last"))
+    for path in (first, middle, last):
+        path.parent.mkdir()
+    last.touch()
+    middle.symlink_to(last)
+    first.symlink_to(middle)
+    home, real = tmp_path / "home", Path.stat
     home.mkdir()
-    python.parent.mkdir()
-    python.touch()
-    assert ru.foreign_python(str(python), home) is False  # the same owner as the home
-    assert ru.foreign_python("/usr/bin/env", home) is (home.stat().st_uid != 0)
+    bad = {str(home)}
+
+    def stat_of(path: Path, **more: Any) -> Any:
+        mode = stat.S_IFMT(real(path, **more).st_mode) | 0o755  # a link stays one
+        return _path_found(RUNNER_UID if str(path) in bad else 0, mode=mode)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(ru.Path, "stat", stat_of)
+        patched.setattr(ru.os, "getgrouplist", lambda _name, _gid: [OTHER_GID])
+        person = SimpleNamespace(pw_uid=RUNNER_UID, pw_name="runner", pw_gid=OTHER_GID)
+        patched.setattr(ru.pwd, "getpwuid", lambda _uid: person)
+        before = ru.foreign_python(str(first), home, None)
+        bad.add(str(middle.parent))
+        after = ru.foreign_python(str(first), home, None)
+    assert (before, after) == (True, False)
