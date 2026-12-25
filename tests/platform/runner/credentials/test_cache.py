@@ -62,28 +62,28 @@ def test_opened_fetches_a_missing_record_on_demand(store_dsn: str) -> None:
 
 
 def test_a_deleted_record_is_purged_and_the_listeners_are_told(store_dsn: str) -> None:
-    told: list[tuple[str, str]] = []
+    told: list[tuple[str, str, str | None]] = []
 
-    async def listener(owner: str, kind: str) -> None:
-        told.append((owner, kind))
+    async def listener(owner: str, kind: str, record_id: str | None) -> None:
+        told.append((owner, kind, record_id))
 
-    async def broken(_owner: str, _kind: str) -> None:
+    async def broken(_owner: str, _kind: str, _record_id: str | None) -> None:
         raise RuntimeError("listener")
 
     async def body(env: Env) -> None:
-        env.hub.records[(ALICE, "github")] = make_record(github_body())
+        record = env.hub.records[(ALICE, "github")] = make_record(github_body())
         await cache.fetch(env.context, ALICE, "github")
         cache.subscribe(env.context, broken)
         cache.subscribe(env.context, listener)
         del env.hub.records[(ALICE, "github")]
         assert await cache.fetch(env.context, ALICE, "github") is None
         assert await env.cache_rows() == []
-        assert told == [(ALICE, "github")]
+        assert told == [(ALICE, "github", record["header"]["id"])]
         assert f"runner.credentials purged owner={ALICE} kind=github" in env.log()
         assert "listener_failed error=RuntimeError" in env.log()
         # nothing cached: a second 404 purges nothing and tells nobody
         assert await cache.purge(env.context, ALICE, "github") is False
-        assert told == [(ALICE, "github")]
+        assert told == [(ALICE, "github", record["header"]["id"])]
 
     run(store_dsn, body)
 

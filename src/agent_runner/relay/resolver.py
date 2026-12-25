@@ -9,9 +9,10 @@
   (`provision.owner_account`, which its injection sends as `chatgpt-account-id`; a login without it does not open);
   its organization's subscription comes as `shared` (below).
 - `shared` (`subscription`) of the second program's family (ADR-1882 as amended on 2026-12-21, like the organization's
-  first-program subscriptions): the organization's `openai_subscription` record `subscription_id`, opened through the
-  executor's credential cache with the organization's credential key - only while this executor holds that key and
-  only when the cached record is exactly the ordered one -, else `unreadable`; never another record and never the
+  first-program subscriptions): the organization's `openai_subscription` record `subscription_id`, its primary or a
+  further one, opened by that ID through the executor's credential cache with the organization's credential key
+  (`credentials.program_records`) - only while this executor holds that key -, else
+  `unreadable`; never another record and never the
   owner's own. For a session of an admin's private organization while the hub's switch `admin_private_accesses` is on,
   the record of an organization its owner is an active admin of by this executor's verified logs (`served`,
   `model.hosted.private_served`, ADR-1907) serves as well, opened the same way with that organization's credential key
@@ -46,7 +47,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
-from agent_runner.credentials import cache, subscriptions
+from agent_runner.credentials import cache, program_records, subscriptions
 from agent_runner.model import orders, provision
 from agent_runner.model.access import upstream_anthropic, upstream_of
 from agent_runner.orgs.db import session as store_session
@@ -55,7 +56,8 @@ from agent_runner.relay import families, program_families
 
 DEFAULT_UPSTREAM_OPENROUTER = "https://openrouter.ai/api"
 ORG_KIND = "openai_subscription"
-"""The second program's subscription kind, which an organization holds one record of (ADR-1882 as amended)."""
+"""The second program's subscription kind, of which an organization holds one or several records (ADR-1882 as
+amended)."""
 
 
 def _expired(value: object, now: datetime) -> bool:
@@ -169,13 +171,11 @@ class ExecutorResolver:
 
     async def _organization(self, org: str, record_id: str) -> families.Secret | str:
         """The organization's subscription of the second program (module docstring, ADR-1882 as amended on
-        2026-12-21): its `openai_subscription` record, opened with the organization's credential key only when this
-        executor holds it and only when the cached record is exactly the ordered one; anything else is `unreadable` -
+        2026-12-21 and 2026-12-24): its `openai_subscription` record `record_id`, opened by that ID with the
+        organization's credential key only when this executor holds it; anything else is `unreadable` -
         never another record, never the owner's own."""
         try:
-            async with cache.opened_header(self.context, org, ORG_KIND) as (header, body):
-                if header.get("id") != record_id:
-                    return orders.UNREADABLE
+            async with program_records.opened(self.context, org, ORG_KIND, record_id) as (_header, body):
                 # a login without its account carries no secret (`provision.owner_secret`): its injection needs both
                 secret = provision.owner_secret(ORG_KIND, body)
                 account = provision.owner_account(ORG_KIND, body)

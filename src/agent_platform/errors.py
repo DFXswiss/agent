@@ -574,6 +574,12 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "was stored. An admin who stays rotates the key first with `agent-platform subscriptions org-rotate --org "
         "<org_id>`, which seals the KAS login again under that admin's name; then run the command again."
     ),
+    ("hub_refused", "rotation_too_large"): (
+        "The records of the organization hold more than 4 MiB together, the most one rotation of its credential key "
+        "takes; nothing was changed, and the key is still the one of before. Remove subscriptions or company GitHub "
+        "accounts the organization no longer needs, or shorten long notes of its subscriptions, then run "
+        "`agent-platform subscriptions org-rotate --org <org_id>` again."
+    ),
     ("hub_refused", "kas_unverifiable"): (
         "Your own KAS login does not open on this computer (another agent of yours wrote it, or your credential key "
         "changed), so it was not moved. Rotate your credential key (`agent-platform credentials rotate`) and run the "

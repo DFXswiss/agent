@@ -395,11 +395,11 @@ POST /v1/device/contexts/{object}/commit,372.4,2026-12-24T08:58:05.907Z
 
 GET /v1/device/core-local-ci/{owner}/{name}/{number},6.9,2026-12-24T19:10:49.635Z
 
-GET /v1/device/core-pulls/{owner}/{name}/{number},423.9,2026-12-24T08:57:38.916Z
+GET /v1/device/core-pulls/{owner}/{name}/{number},6.3,2026-12-25T01:24:59.111Z
 
 GET /v1/device/core-repos,148.9,2026-12-24T08:58:09.199Z
 
-GET /v1/device/core-reviews/{owner}/{name}/{head},249.1,2026-12-24T08:58:00.464Z
+GET /v1/device/core-reviews/{owner}/{name}/{head},5.8,2026-12-25T01:25:02.999Z
 
 GET /v1/device/credentials/{owner}/{kind},175.3,2026-12-24T08:58:08.707Z
 
@@ -493,11 +493,11 @@ GET /v1/device/pr-links/{wg}/{epoch}/{tag},299.5,2026-12-24T08:55:31.953Z
 
 POST /v1/device/pr-outcomes,888.8,2026-12-24T08:56:53.299Z
 
-GET /v1/device/pr-watch,266.6,2026-12-24T08:58:06.748Z
+GET /v1/device/pr-watch,4.8,2026-12-25T01:24:54.475Z
 
 POST /v1/device/pr-watch,482.6,2026-12-24T08:58:08.170Z
 
-GET /v1/device/pull,377.6,2026-12-24T08:58:09.225Z
+GET /v1/device/pull,4.4,2026-12-24T23:51:05.744Z
 
 POST /v1/device/relay-grants,0,0
 
@@ -523,15 +523,15 @@ GET /v1/device/sessions/{session}/orchestrator,5.0,2026-12-24T20:17:28.092Z
 
 GET /v1/device/state,486.5,2026-12-24T08:58:09.087Z
 
-GET /v1/device/subscriptions,3.0,2026-12-24T20:17:41.967Z
+GET /v1/device/subscriptions,3.4,2026-12-24T20:31:30.995Z
 
-GET /v1/device/subscriptions/{id},2.0,2026-12-24T20:19:12.994Z
+GET /v1/device/subscriptions/{id},2.8,2026-12-24T20:31:46.883Z
 
 PUT /v1/device/subscriptions/{id},14.3,2026-12-24T22:32:50.320Z
 
 GET /v1/device/tasks/{task},496.4,2026-12-24T08:57:43.509Z
 
-GET /v1/device/tasks/{task}/ci,342.0,2026-12-24T08:53:51.571Z
+GET /v1/device/tasks/{task}/ci,5.4,2026-12-24T23:51:57.408Z
 
 PUT /v1/device/tasks/{task}/modes/{mode},0,0
 
@@ -809,7 +809,11 @@ GET /v1/orgs/{org}/costs/value/settings,0,0
 
 PUT /v1/orgs/{org}/costs/value/settings,0,0
 
-POST /v1/orgs/{org}/credentials/rotate,26.1,2026-12-24T22:33:00.824Z
+POST /v1/orgs/{org}/credentials/rotate,23.2,2026-12-25T03:15:33.021Z
+
+POST /v1/orgs/{org}/credentials/rotations/{id}/finish,4.8,2026-12-25T02:13:51.118Z
+
+POST /v1/orgs/{org}/credentials/rotations/{id}/records,2.2,2026-12-25T02:13:46.270Z
 
 GET /v1/orgs/{org}/deploy-attention,2.3,2026-12-24T20:27:47.727Z
 
@@ -989,7 +993,7 @@ GET /v1/orgs/{org}/subscription-transfers/{id},4.5,2026-12-24T20:32:03.158Z
 
 PUT /v1/orgs/{org}/subscription-transfers/{id}/items/{subscription},13.7,2026-12-24T22:33:17.347Z
 
-GET /v1/orgs/{org}/subscriptions,6.5,2026-12-24T20:36:12.876Z
+GET /v1/orgs/{org}/subscriptions,3.7,2026-12-25T01:07:38.732Z
 
 GET /v1/orgs/{org}/support,3.8,2026-12-24T17:54:47.861Z
 
@@ -1129,7 +1133,7 @@ POST /v1/recovery/begin,8.4,2026-12-24T21:05:01.798Z
 
 POST /v1/recovery/finish,6.6,2026-12-24T21:00:05.138Z
 
-GET /v1/scopes/{scope_id}/events,49.2,2026-12-24T08:58:09.082Z
+GET /v1/scopes/{scope_id}/events,4.8,2026-12-24T23:51:47.014Z
 
 GET /v1/scopes/{scope_id}/removed-events,39.7,2026-12-24T08:57:58.991Z
 

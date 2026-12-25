@@ -928,14 +928,16 @@ def test_the_checks_are_listed_by_name_with_their_worst_state() -> None:
     ]
 
 
-IGNORED: dict[str, Any] = {"runs": [21], "red_checks": False}
-"""What the build keeps of a workflow the lifecycle ignores: its check run; the rest is green."""
+IGNORED: dict[str, Any] = {"runs": [21], "suites": [31], "red_checks": False}
+"""What the build keeps of a workflow the lifecycle ignores: its check run and its check suite; the rest is green."""
 
 
 def _ignored_red(checkpoints: Checkpoints) -> None:
-    """A failed run of an ignored workflow, which the fact `red_checks` counts and `checks` not."""
+    """A failed run of an ignored workflow and its suite, which the hub keeps too; the fact `red_checks` counts the run
+    and `checks` not."""
     scene_release(checkpoints)
     check(checkpoints, "cancel", "failure", workflow="canceller", id=21)
+    check(checkpoints, "canceller", "failure", workflow="canceller", kind="check_suite", id=31)
 
 
 def _page(checkpoints: Checkpoints) -> dict[str, Any]:
@@ -979,6 +981,16 @@ def test_an_ignored_run_replaces_no_other_run_of_its_name() -> None:
     rows = [_row("a", "failure", id=4), _row("a", "success", id=5, workflow="")]
     assert [item.state for item in exception.listed(rows)] == ["passed"]  # a newer run without a workflow's name
     assert [item.state for item in exception.listed(rows, ignored={"runs": {5}})] == ["failed"]
+
+
+def test_the_suite_of_an_ignored_workflow_names_no_failure() -> None:
+    """Red without the change: with its runs left out, the suite of the workflow stood for a workflow that never
+    started. The suite of every other workflow still does, and facts built before that name no suite."""
+    suites = [_row(name, "failure", kind="check_suite", workflow=name, id=n) for name, n in (("a", 31), ("b", 32))]
+    rows = [_row("cancel", "failure", workflow="a", id=21), *suites]
+    assert [item.name for item in exception.listed(rows, ignored={"runs": {21}, "suites": {31}})] == ["b"]
+    assert [item.name for item in exception.listed(suites, ignored={"runs": set(), "suites": {31}})] == ["b"]
+    assert [item.name for item in exception.listed(rows, ignored={"runs": {21}})] == ["a", "b"]
 
 
 def test_many_checks_are_listed_in_linear_time() -> None:
