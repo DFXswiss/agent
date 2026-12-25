@@ -82,6 +82,9 @@ class Used:
 
 @pytest.fixture
 def used(meter: Meter) -> Used:
+    """The hub before the first start of the release with the hours: the test hub's own start ran the back-fill on empty
+    tables already (`at_start`), so its mark goes and no hour counts as summed."""
+    meter.execute("DELETE FROM hub.subscription_usage_hour_fill")
     return Used(meter)
 
 
