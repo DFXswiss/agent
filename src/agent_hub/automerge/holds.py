@@ -7,7 +7,7 @@
   and with the repository or the address of the pull request in front of the number (`after agent#N`) or the word
   itself (`after PR #N`); `not after`, `not necessarily after` and `before or after` name no order. The own number
   and a pull request of another repository hold nothing, an answer that starts with `none` names no order, and a comment
-  is never read.
+  is never read, nor is inline code (`rules.text.visible`).
 
 **Until when.** Both are read from the hub's own rows in the statement that decides (`FACTS`,
 `OUTSIDE`), never from a stored verdict, so a hold ends by itself: with the label, and once the named pull
@@ -70,7 +70,7 @@ def after_pulls(body: object, repo: str, number: int) -> list[int]:
     answer = text.answer_of(body, text.DEPENDS_ON, MERGE_ORDER) if isinstance(body, str) else None
     if answer is None or _NONE.match(answer):
         return []
-    line = _URL.sub(r"\1#\2", _LINK.sub(_linked, answer[:ANSWER_MAX].replace("`", "")))
+    line = _URL.sub(r"\1#\2", _LINK.sub(_linked, answer[:ANSWER_MAX]))
     found = [match.group(1) for pattern in (_AFTER, _FIRST) for match in pattern.finditer(line)]
     numbers = {int(ref) for names in found for named, ref in _NAMED.findall(names) if _here(named, repo)}
     return sorted(numbers - {number, 0})[:NUMBERS_MAX]

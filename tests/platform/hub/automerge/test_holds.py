@@ -90,10 +90,10 @@ def recorded(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         ("after pull request #12", [12]),
         ("after PRs #12 and #13", [12, 13]),
         ("PR #12 first", [12]),
-        ("after `#12`", [12]),
         # a pull request of another repository, the own number and a line that names no order
         ("after [#12](https://github.com/DFXswiss/api/pull/12)", []),
         ("before or after #12", []),
+        ("after `#12`", []),  # inline code is no text of the line
         ("not necessarily after #12", []),
         ("after DFXswiss/api#12", []),
         ("after api#12", []),
