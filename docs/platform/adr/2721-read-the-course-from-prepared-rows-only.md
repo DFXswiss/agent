@@ -7,7 +7,8 @@ Amends [ADR-2469](2469-page-the-course-of-the-subscription-summary.md) points 3 
 - Deviates from DESIGN.md: no
 - Summary: Every value of the course of `GET /v1/me/subscriptions/summary` comes from a row written with the sample, never from a sample read in the request: the step rows, and after the newest sample of a subscription the stretches of its figure in `hub.subscription_newest` and `hub.operator_newest`.
   A span the kept steps do not hold is answered on the one they hold, and `history` names it.
-  After every start of the database server the hub reads what the summary reads once before it lends a connection.
+  At its start the hub reads once what the summary reads, before it lends a connection.
+  After a restart of the database under a running hub the first one or two requests still take longer than 100 ms.
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -57,11 +58,15 @@ Neither the page size nor autovacuum caused it; the first reads of a server that
    It begins right after the hub's start.
    Until it is done a value may be missing, and the answer says so: `history_page.prepared` is false, the web and the agent tool name the course incomplete, and the card "Model availability" draws no past.
    The request never falls back to the samples.
-8. **The start of the database.**
-   The served pool runs the summary's reads once per start of the database server on the first connection it opens, for both lanes together and before any connection is lent (`pool.Rehearsed`, `subscriptions.rehearsal`).
-   It reads per person with a live browser session what a request without a course reads, then the prepared rows of every subscription and token file in the four lengths, in small statements of their own.
+8. **The hub's start.**
+   While the served pool opens its lanes it runs the summary's reads once, on the first connection it opens, for both lanes together and before any connection is lent (`pool.Rehearsed`, `subscriptions.rehearsal`).
+   It reads for at most 100 persons with a live browser session, and 10 sessions of each, what a request without a course reads, then the prepared rows of every subscription and token file in the four lengths, in small statements of their own.
    It ends after 10 seconds at the latest.
    An error of it is logged and never keeps the hub from opening.
+9. **A restart of the database under a running hub.**
+   Nothing is rehearsed then: every new connection is warmed (`pool.configure_warm`) and lent.
+   The pool checks a connection itself before it lends it and gives a broken one back at once (`HubPool.getconn`).
+   psycopg_pool's own check pauses the borrower one second after the first broken connection and twice as long after each further one, so the first borrower after a restart got no connection within 10 seconds, also before this change.
 
 Rejected:
 
@@ -69,12 +74,15 @@ Rejected:
 - A table of the samples' figures at now, renewed by a job: a second source for the value of the current step.
 - `pg_prewarm`: it reads whole tables of any size, needs an extension on every database and does not cover the catalog pages the statements need.
 - Refusing a span off the grid: clients asked for such spans and got an answer.
+- The rehearsal after every restart of the database with the borrowers waiting for it: the first request took 330 to 366 ms instead of 148 to 199 ms, 12 of 360 requests went over 100 ms instead of 11, and the wait may last up to 10 seconds.
+- The rehearsal beside the requests after such a restart: as many requests over 100 ms as without it (11 of 360) and a slower first one (244 to 322 ms instead of 148 to 199 ms) on one core.
 
 ## Consequences
 
 - An own record with a former owner has no value before the caller's first sample, where a value of the former owner stood for some spans.
 - A subscription keeps one row more per owner, a token file at most two per device.
-- After a restart of the database under a running hub a borrower waits for its connection until the rehearsal ends.
-  A request that comes while the database is down or restarts cannot be answered within 100 ms, with or without it.
+- After a restart of the database under a running hub the first one or two requests go over 100 ms (148 to 199 ms and 92 to 140 ms measured, [F-PR2721](../hub-call-inventory/F-PR2721.md)): the connections open again and the disk cache is empty.
+  That is a remaining violation of ADR-1191; this decision does not excuse it.
+  A request that comes while the database is down waits for it.
 - What the rehearsal does not reach within its 10 seconds, and the rows of a person without a live session, the first request reads from the disk.
 - The course needs no switch: the prepared rows are the only way it is read.

@@ -25,8 +25,10 @@ ms besides. With `AGENT_HUB_COLD_COMMAND` (the measurement of docs/platform/hub-
 in CI) the command runs before each timed request: it restarts the test's PostgreSQL server and drops the page cache
 of the operating system. The hub's pool then replaces its broken connections and prepares each new one with the served
 hub's own code before it is lent (`pool.Rehearsed` with `subscriptions.rehearsal.Rehearsal`: the catalog caches of each
-backend and, once per start of the server, the reads of the summary), as `open_served_pool` does at the hub's start and
-the served pool does after a restart of the database. The rehearsal's own statements are timed and bounded as well."""
+backend and, once, the reads of the summary), as `open_served_pool` does at the hub's start, before the hub serves. So
+a cold request here is one after a start of the database and the hub; a restart of the database under a running hub,
+after which nothing is rehearsed, is not what this test measures (F-PR2721 has its figures). The rehearsal's own
+statements are timed and bounded as well."""
 
 from __future__ import annotations
 

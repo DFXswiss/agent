@@ -1,9 +1,6 @@
-"""U-HUB-subscriptions (rehearsal after a start of the database, ADR-2721, ADR-1191;
-`agent_hub.subscriptions.rehearsal`): what `GET /v1/me/subscriptions/summary` reads is read
-once before the hub lends a connection, with the statements of the request. That it runs
-once per start of the server and before any connection is lent is
-`tests/platform/hub/db/test_pool.py`; what it saves a cold request is measured by
-`test_subscription_step_course_timing.py`."""
+"""U-HUB-subscriptions (rehearsal before the hub serves, ADR-2721, ADR-1191; `agent_hub.subscriptions.rehearsal`):
+what `GET /v1/me/subscriptions/summary` reads is read once at the hub's start, with the statements of the request.
+When it runs is `tests/platform/hub/db/test_pool.py`."""
 
 from __future__ import annotations
 
@@ -77,6 +74,15 @@ def test_it_reads_every_person_with_a_session_and_every_subscription_in_every_le
     assert sorted(records) == sorted((length, item) for length in steps.STEPS for item in known)
     pairs = keys.rows("SELECT DISTINCT device_id, label FROM hub.operator_newest")
     assert sorted(files) == sorted((length, *pair) for length in steps.STEPS for pair in pairs)
+
+
+def test_it_stops_at_its_bound_of_persons(keys: Keys, scene: _Scene, monkeypatch: pytest.MonkeyPatch) -> None:
+    del scene
+    people: list[UUID] = []
+    monkeypatch.setattr(rehearsal, "PEOPLE", 1)
+    monkeypatch.setattr(summary, "read", lambda _connection, user, *_args, **_kwargs: people.append(user))
+    _run(keys, rehearsal.Rehearsal(keys.hub.config, keys.hub.clock))
+    assert len(people) == 1
 
 
 def test_a_request_sends_no_read_the_rehearsal_did_not_send(

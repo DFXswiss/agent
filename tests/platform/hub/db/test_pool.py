@@ -306,10 +306,9 @@ def test_the_warm_up_leaves_a_locked_table_cold_instead_of_waiting(migrated_db: 
         holder.rollback()
 
 
-def test_the_served_pool_rehearses_once_per_start_of_the_database_for_both_lanes(migrated_db: HubDatabase) -> None:
+def test_the_served_pool_rehearses_once_for_both_lanes_before_it_serves(migrated_db: HubDatabase) -> None:
     """`open_served_pool` with `rehearse` (ADR-2721): of all connections of both lanes exactly one runs the work, idle
-    and with the hub's settings, before the pool is given to the hub; a server that started again (another
-    `pg_postmaster_start_time`) gets it again, once."""
+    and with the hub's settings, before the pool is given to the hub."""
     seen: list[tuple[str, ...]] = []
 
     def work(connection: psycopg.Connection[Any]) -> None:
@@ -319,23 +318,72 @@ def test_the_served_pool_rehearses_once_per_start_of_the_database_for_both_lanes
         assert row is not None
         seen.append(tuple(row))
 
-    dsn = parse_connection_string(migrated_db.writer_url)
-    pool = pool_module.open_served_pool(dsn, timeout=10, rehearse=work)
+    pool = pool_module.open_served_pool(parse_connection_string(migrated_db.writer_url), timeout=10, rehearse=work)
     try:
         assert seen == [(migrated_db.writer_role, "pg_catalog, hub, pg_temp")]
     finally:
         pool.close()
-    prepare = pool_module.Rehearsed(work)
-    with psycopg.connect(migrated_db.writer_url) as first, psycopg.connect(migrated_db.writer_url) as second:
-        prepare(first)
-        prepare(second)
-        assert len(seen) == 2
-        prepare.started = "an earlier start of the server"
-        prepare(second)
-        prepare(first)
-        assert len(seen) == 3
-        for connection in (first, second):
-            assert connection.info.transaction_status == psycopg.pq.TransactionStatus.IDLE
+
+
+def _restarted(migrated_db: HubDatabase) -> None:
+    """What the hub sees of a restart of the database: every connection of it broke."""
+    with migrated_db.admin() as admin:
+        admin.execute(
+            "SELECT pg_terminate_backend(pid, 10000) FROM pg_stat_activity WHERE usename = %s",
+            (migrated_db.writer_role,),
+        )  # each answer comes once the backend is gone
+
+
+def test_no_borrower_waits_for_the_rehearsal_after_a_restart_under_a_running_hub(
+    migrated_db: HubDatabase,
+) -> None:
+    """The connections of both lanes opened after the hub serves are lent without the work: it runs no second time."""
+    calls: list[int] = []
+    pool = pool_module.open_served_pool(
+        parse_connection_string(migrated_db.writer_url), timeout=10, rehearse=lambda _: calls.append(1)
+    )
+    try:
+        _restarted(migrated_db)
+        for owner in (timing.Owner("GET", "/v1/me"), timing.Owner("GET", "/v1/device/state")):
+            token = timing.CURRENT.set(owner)
+            try:
+                with pool.connection() as connection:
+                    assert connection.execute("SELECT 1").fetchone() == (1,)
+            finally:
+                timing.CURRENT.reset(token)
+        assert calls == [1]
+    finally:
+        pool.close()
+
+
+def test_a_borrower_that_meets_only_broken_connections_pauses_after_none_of_them(
+    migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """psycopg_pool's own check pauses the borrower one second after the first broken connection and twice as long
+    after each further one; the hub's pool gives every one back at once and lends the first new one."""
+    pool = pool_module.open_served_pool(parse_connection_string(migrated_db.writer_url), timeout=30)
+    assert isinstance(pool, HubPool)
+    checked: list[bool] = []
+    check = pool_module.check
+
+    def counted(connection: psycopg.Connection[Any]) -> None:
+        checked.append(False)
+        check(connection)
+        checked[-1] = True
+
+    try:
+        _restarted(migrated_db)
+        monkeypatch.setattr(pool_module, "check", counted)
+        begun = time.monotonic()
+        with pool.connection() as connection:
+            assert connection.execute("SELECT 1").fetchone() == (1,)
+        assert time.monotonic() - begun < 10  # the pauses of three broken connections alone take seven seconds
+        assert checked.count(False) >= 3
+        assert checked[-1]
+        assert pool.general is not None
+        assert pool.general.get_stats()["pool_size"] == GENERAL_POOL_MAX
+    finally:
+        pool.close()
 
 
 def test_a_rehearsal_that_fails_never_keeps_the_hub_from_opening(
@@ -352,7 +400,7 @@ def test_a_rehearsal_that_fails_never_keeps_the_hub_from_opening(
         prepare(connection)
         assert connection.info.transaction_status == psycopg.pq.TransactionStatus.IDLE
         assert connection.execute("SELECT 1").fetchone() == (1,)
-    assert "rehearsal of the reads after a database start failed" in caplog.text
+    assert "rehearsal of the reads before the hub serves failed" in caplog.text
     calls: list[int] = []
 
     def lose(connection: psycopg.Connection[Any]) -> None:
@@ -364,7 +412,7 @@ def test_a_rehearsal_that_fails_never_keeps_the_hub_from_opening(
     prepare = pool_module.Rehearsed(lose)
     with psycopg.connect(migrated_db.writer_url) as connection, pytest.raises(psycopg.OperationalError):
         prepare(connection)
-    assert prepare.started is None
+    assert not prepare.done
     with psycopg.connect(migrated_db.writer_url) as connection:
         prepare(connection)
     assert len(calls) == 2

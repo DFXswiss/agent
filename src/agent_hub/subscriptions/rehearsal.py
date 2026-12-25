@@ -1,15 +1,16 @@
-"""The reads of `GET /v1/me/subscriptions/summary` made once after a start of the database server, before the hub lends
-a connection (ADR-2721, ADR-1191; run by `agent_hub.db.pool.Rehearsed`).
+"""The reads of `GET /v1/me/subscriptions/summary` made once at the hub's start, before it lends a connection
+(ADR-2721, ADR-1191; run by `agent_hub.db.pool.Rehearsed`).
 
 A database server that just started holds no page of the hub's tables, and after a restart of the machine neither does
 its operating system: the first requests waited for the disk, some of them longer than 100 ms, also in statements that
 read four pages (docs/platform/hub-call-inventory/F-PR2469.md). `Rehearsal` reads what those requests read, with their
 own statements, each a transaction of its own and as small as a request's:
 
-1. per person with a live browser session, the newest session first: the session's key, the nonces of the key, the
-   verified platform state, the holds of the urgency rule and the rows of the summary (`summary.read` without a span);
-2. the head of the audit chain, which the record of a read extends, the records of reads that wait for their place in it
+1. the head of the audit chain, which the record of a read extends, the records of reads that wait for their place in it
    (`agent_hub.audit.readwait`) and the state of the backfill of the prepared rows;
+2. per person with a live browser session, `PEOPLE` of them at most: the keys of the sessions, the nonces of each key,
+   the verified platform state, the holds of the urgency rule and the rows of the summary (`summary.read` without a
+   span);
 3. the prepared rows of the course of every subscription and every token file, in the four step lengths the tables keep
    (`stepcourse.record_parts`, `stepcourse.file_parts`), `PAGE` of them per statement.
 
@@ -41,12 +42,20 @@ LIMIT_SECONDS = 10.0
 """The longest the rehearsal runs, checked between its transactions."""
 PAGE = 5
 """The subscriptions one statement of the course reads: half of a request's page, as every read is cold here."""
-SESSIONS = 100
-"""The live browser sessions it reads for."""
-LIVE = (
-    "SELECT s.key_id, s.user_id FROM hub.browser_session s WHERE s.ended_at IS NULL AND s.expires_at > %s"
-    " ORDER BY s.created_at DESC LIMIT %s"
+PEOPLE = 100
+"""The persons with a live browser session it reads for."""
+SESSIONS = 10
+"""The live browser sessions of one person it reads, the one that expires last first."""
+NEXT_PERSON = (
+    "SELECT s.user_id FROM hub.browser_session s WHERE s.ended_at IS NULL AND s.user_id > %s ORDER BY s.user_id LIMIT 1"
 )
+"""The next person with a session that was not ended: one probe of the index `browser_session_live`, however many
+expired sessions the table keeps (the hub deletes none, E-66)."""
+LIVE = (
+    "SELECT s.key_id FROM hub.browser_session s WHERE s.user_id = %s AND s.ended_at IS NULL AND s.expires_at > %s"
+    " ORDER BY s.expires_at DESC LIMIT %s"
+)
+"""The live sessions of one person, one range of the same index."""
 NONCES = "SELECT count(*) FROM hub.request_nonce WHERE key_id = %s"
 AUDIT_HEAD = "SELECT seq, hash FROM hub.audit ORDER BY seq DESC LIMIT 1"
 READ_WAIT = "SELECT max(id) FROM hub.audit_read_wait WHERE chained_seq IS NULL"
@@ -81,20 +90,25 @@ class Rehearsal:
 
     def _people(self, connection: Connection, now: datetime, left: Callable[[], bool]) -> bool:
         with connection.transaction():
-            sessions = connection.execute(LIVE, (now, SESSIONS)).fetchall()
             connection.execute(AUDIT_HEAD).fetchone()
             connection.execute(READ_WAIT).fetchone()
             connection.execute(steps.FILLED).fetchone()
-        seen: set[UUID] = set()
-        for key, user in sessions:
+        person, read = steps.NIL, 0
+        while read < PEOPLE:
             if not left():
                 return False
             with connection.transaction():
-                connection.execute(SESSION_KEY, (key,)).fetchone()
-                connection.execute(NONCES, (key,)).fetchone()
-                if user not in seen:
-                    seen.add(user)
-                    self._rows(connection, user, now)
+                found = connection.execute(NEXT_PERSON, (person,)).fetchone()
+                if found is None:
+                    break
+                person = found[0]
+                keys = connection.execute(LIVE, (person, now, SESSIONS)).fetchall()
+                for key in keys:
+                    connection.execute(SESSION_KEY, key).fetchone()
+                    connection.execute(NONCES, key).fetchone()
+                if keys:
+                    read += 1
+                    self._rows(connection, person, now)
         return True
 
     def _rows(self, connection: Connection, user: UUID, now: datetime) -> None:

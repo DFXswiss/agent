@@ -261,7 +261,7 @@ def create_app(
         own_pool = pool is None
         if pool is None:
             # the device calls and every other borrower each get their own connections (`agent_hub.db.pool.HubPool`)
-            # and a database server that just started is read once before a connection is lent (ADR-2721)
+            # and what the summary reads is read once before the hub serves (ADR-2721)
             active = await asyncio.to_thread(
                 open_served_pool,
                 config.database,
