@@ -897,6 +897,17 @@ const SUB_PAGES: Readonly<
     landing: '/o/:org/topics/:topic',
     module: 'src/ui/screens/board/BoardLanesScreen.tsx',
   },
+  // every task of one sprint of a topic's board, and every task of its backlog proper (WM-21): the backlog - the view
+  // `backlog` of the topic's shell (`screens/backlog/topic-views.ts`), a child of this route - shows the first three of a
+  // sprint and the first ten of the backlog proper
+  '/o/:org/topics/:topic/backlog/sprints/:sprint': {
+    landing: '/o/:org/topics/:topic',
+    module: 'src/ui/screens/backlog/BacklogPartScreen.tsx',
+  },
+  '/o/:org/topics/:topic/backlog/tasks': {
+    landing: '/o/:org/topics/:topic',
+    module: 'src/ui/screens/backlog/BacklogPartScreen.tsx',
+  },
   // every type a topic's list names, the hidden ones too (WM-19b): the settings - the view `settings` of the topic's
   // shell (`screens/topic-settings/topic-views.ts`), a child of this route - show the first ten
   '/o/:org/topics/:topic/settings/types': {
