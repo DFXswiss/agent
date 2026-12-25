@@ -47,6 +47,7 @@ It amends [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md) poi
    Many source files have such a test, but it lies in a run by its directory alone, for example `guest/basics`, so their path does not tell their topic.
    Such a file has an entry of its own when at most five runs import it; the entry names one test file of each of these runs, and the file touches all of them.
    A light test compares these entries with the imports of all tests: it fails for a test file that does not import the source file and for a run that imports it and is missing.
+   It also fails for such a file without an entry, and for an entry of a file that more than five runs import.
    A file that more runs import, such as the configuration or the database layer, has no entry and stays central.
    So does a file whose imports do not settle its runs.
 
