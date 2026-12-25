@@ -591,6 +591,25 @@ def test_a_build_held_for_good_is_built_again_only_once_the_row_changed(ops: Ops
     assert build(ops) == 1
 
 
+def test_a_build_held_for_an_earlier_pull_request_is_built_again_once_that_one_is_closed(
+    ops: Ops, builder: list[Any]
+) -> None:
+    """Red before: it was built every ten minutes for as long as the earlier one was open, out of 30 builds an hour."""
+    ready(ops, seen={**READ, "after_pulls": [OTHER]})
+    _second(ops)
+    ops.desk.execute("UPDATE hub.pull_record_pull SET merge_failure = 'held:earlier_open' WHERE number = %s", NUMBER)
+    ops.hub.clock.advance(hubfacts.MAX_AGE_S + 1)
+    ops.desk.execute("UPDATE hub.pull_record_pull SET merge_built_at = %s WHERE number = %s", ops.hub.clock(), OTHER)
+    assert build(ops) == 0
+    ops.desk.execute("UPDATE hub.pull_record_pull SET state = 'closed' WHERE number = %s", OTHER)
+    assert build(ops) == 1
+    # a build without a hold is built again for its age, also while the earlier one is open
+    ops.desk.execute("UPDATE hub.pull_record_pull SET state = 'open' WHERE number = %s", OTHER)
+    ops.hub.clock.advance(hubfacts.MAX_AGE_S + 1)
+    ops.desk.execute("UPDATE hub.pull_record_pull SET merge_built_at = %s WHERE number = %s", ops.hub.clock(), OTHER)
+    assert build(ops) == 1
+
+
 @pytest.mark.parametrize(
     ("guard_file", "source"), [(False, "approval"), (True, "status"), (None, "status")], ids=["none", "file", "unread"]
 )

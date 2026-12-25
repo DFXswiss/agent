@@ -108,6 +108,14 @@ def recorded(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         ("none - no order with #12", []),
         ("none - it does not come after #12", []),
         ("any order, not after #12", []),
+        ("never after #12", []),
+        ("it does not come after #12", []),
+        ("not #12 first", []),
+        ("not after #12, after #13", [13]),
+        ("after #12, not #13 first", [12]),
+        ("this one comes\n  after #12", [12]),  # GitHub shows a wrapped item as one answer
+        ("after #12,\n  #13", [12, 13]),
+        ("none, it stands on its own\n- PRs beside it: after #12", []),
         ("before #12", []),
         ("any, nothing it needs is still unmerged; DFXswiss/agent#12 comes after it.", []),
         ("none left; #12 is merged and taken in", []),
@@ -121,7 +129,25 @@ def test_the_line_merge_order_names_the_earlier_pull_requests(line: str, numbers
     assert holds.after_pulls(TEXT.format(line), REPO, NUMBER) == numbers
 
 
-@pytest.mark.parametrize("part", [", and#1", ", and #1", ", #1", " and#1", " + #1", " PR", "a/", "and#1, ", "after "])
+@pytest.mark.parametrize(
+    "part",
+    [
+        ", and#1",
+        ", and #1",
+        ", #1",
+        " and#1",
+        " + #1",
+        "&#1",
+        " #1",
+        " first #1",
+        " ",
+        " PR",
+        "a/",
+        "and#1, ",
+        "after ",
+        "\n  #1,",
+    ],
+)
 def test_no_line_takes_the_hubs_process_long(part: str) -> None:
     """Red before: `, and#1` had two readings, so 20 of them took a second and each further one twice as long. In a
     process of its own, which ends at its limit instead of holding the test run."""

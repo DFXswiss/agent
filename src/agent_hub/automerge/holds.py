@@ -4,11 +4,12 @@
   `agent_hub.openpulls.store`); a label without a login holds nothing.
 - `earlier_open`: the line `Merge order` of the section `Depends on` of its text names an earlier pull request that is
   open (`after_pulls`). The forms are `#N first` and `after #N`, each also with several numbers (`after #1, #2 and #3`)
-  and with the repository or the address of the pull request in front of the number (`after agent#N`) or the word
-  itself (`after PR #N`); `not after`, `not necessarily after`, `before or after` and `before/after` name no
-  order. The own number and a pull request of another repository hold nothing, an answer that starts with `none` names
-  no order, and a comment is never read, nor is inline code inside an answer (`rules.text.visible`); an answer that is
-  inline code as a whole is read without its backticks (`rules.text`).
+  and with the repository or the address of the pull request in front of the number (`after agent#N`) or the word itself
+  (`after PR #N`); `not after`, `never after`, `does not come after`, `not necessarily after`, `before or after`,
+  `before/after` and `not #N first` name no order. The answer may go on in the lines below its item. The own number and
+  a pull request of another repository hold nothing, an answer that starts with `none` names no order, and a comment is
+  never read, nor is inline code inside an answer (`rules.text.visible`); an answer that is inline code as a whole is
+  read without its backticks (`rules.text`).
 
 **Until when.** Both are read from the hub's own rows in the statement that decides (`FACTS`,
 `OUTSIDE`), never from a stored verdict, so a hold ends by itself: with the label, and once the named pull
@@ -50,8 +51,13 @@ _LIST = rf"{_REF}(?:\s*(?>,\s*and\b|,|\band\b|&|\+)\s*{_REF})*+"
 """Pull requests in a row. The separator (`?>`) and the row (`*+`) are read in one way only: `, and#1` could else be a
 separator and a number or a repository named `and`, and a line of many such parts would take the hub's process twice as
 long with each."""
-_AFTER = re.compile(rf"(?<!\bnot )(?<!\bnot necessarily )(?<!\bbefore or )(?<!/)\bafter\s+({_LIST})", re.IGNORECASE)
-_FIRST = re.compile(rf"(?<![\w./#-])({_LIST})\s+first\b", re.IGNORECASE)
+_ORDER = re.compile(
+    r"(?:(?P<after>(?<!\bnot )(?<!\bnever )(?<!\bnot come )(?<!\bnot necessarily )(?<!\bbefore or )(?<!/)\bafter\s+)"
+    rf"|(?P<no>\b(?:not|never)\s+))?(?<![\w./#-])(?P<row>{_LIST})(?P<first>\s+first\b)?",
+    re.IGNORECASE,
+)
+"""A row of pull requests with what stands around it, so each row of a line is read once: it names an order behind
+`after`, or before `first` without a `not` or `never` in front (`after_pulls`)."""
 _NAMED = re.compile(r"((?:[\w.-]+/)?[\w.-]+)?#(\d{1,9})")
 _NUMBER = re.compile(_REF, re.IGNORECASE)
 _NONE = re.compile(r"^\W*none\b", re.IGNORECASE)
@@ -73,11 +79,11 @@ def _linked(link: re.Match[str]) -> str:
 def after_pulls(body: object, repo: str, number: int) -> list[int]:
     """The numbers of the earlier pull requests of `repo` the text of the pull request `number` names (module
     docstring), sorted, at most `NUMBERS_MAX`; none without the line."""
-    answer = text.answer_of(body, text.DEPENDS_ON, MERGE_ORDER) if isinstance(body, str) else None
+    answer = text.answer_of(body, text.DEPENDS_ON, MERGE_ORDER, wrapped=True) if isinstance(body, str) else None
     if answer is None or _NONE.match(answer):
         return []
     line = _URL.sub(r"\1#\2", _LINK.sub(_linked, answer[:ANSWER_MAX]))
-    found = [match.group(1) for pattern in (_AFTER, _FIRST) for match in pattern.finditer(line)]
+    found = [m["row"] for m in _ORDER.finditer(line) if m["after"] or (m["first"] and not m["no"])]
     numbers = {int(ref) for names in found for named, ref in _NAMED.findall(names) if _here(named, repo)}
     return sorted(numbers - {number, 0})[:NUMBERS_MAX]
 

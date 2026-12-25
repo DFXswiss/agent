@@ -1211,14 +1211,17 @@ def _answer_at(lines: list[str], at: int, pattern: re.Pattern[str]) -> str | Non
     return answer if answer else _continuation(lines, at)
 
 
-def _answers(lines: list[str], items: list[str | None], name: str, kept: list[str]) -> tuple[str | None, bool]:
+def _answers(
+    lines: list[str], items: list[str | None], name: str, kept: list[str], *, wrapped: bool = False
+) -> tuple[str | None, bool]:
     """The answer of the shown line `name` in the first list item of a section's `lines` that holds it (`_answer_at`;
     `items`: `_bulleted` of each line), None when no item holds it, and whether a further item holds it too. The name
     may be in bold or in `_..._`. An answer that is only inline code (`without_code` made it the word `code`) is read
     from the same line of `kept`, the section read with its inline code kept, without its backticks. `unanswered`
     judges the first answer alone and refuses a line shown more than once, so only the first item's answer is read and
     its continuation built: a further item is only matched, and many required items with nothing after their colon,
-    nested or not, cost linear time."""
+    nested or not, cost linear time. `wrapped`: an answer behind the colon goes on in the item's continuation, as GitHub
+    shows a wrapped item; without it only its first line is read, which is all `unanswered` needs."""
     pattern = _name_pattern(name)
     found: str | None = None
     for at, text in enumerate(items):
@@ -1227,23 +1230,25 @@ def _answers(lines: list[str], items: list[str | None], name: str, kept: list[st
             continue
         if found is not None:
             return found, True
-        answer = matched.group(1).strip() or _continuation(lines, at)  # as `_answer_at`
+        behind = matched.group(1).strip()
+        answer = behind or _continuation(lines, at)  # as `_answer_at`
         if _CODE_ONLY.match(answer) and len(kept) == len(lines):
             # the raw line holds the same item; a raw line read otherwise (no answer there) keeps `code`
             answer = (_answer_at(kept, at, pattern) or answer).replace("`", "").strip()
-        found = answer
+        found = f"{answer} {_continuation(lines, at)}".strip() if wrapped and behind else answer
     return found, False
 
 
-def answer_of(body: str, section: str, name: str) -> str | None:
-    """The answer of the line `name` in the visible `section` of a pull request text (`_answers`, its first list item);
-    None without the section or the line, and for a text whose `<details>` do not close (`visible`)."""
+def answer_of(body: str, section: str, name: str, *, wrapped: bool = False) -> str | None:
+    """The answer of the line `name` in the visible `section` of a pull request text (`_answers` with `wrapped`, its
+    first list item); None without the section or the line, and for a text whose `<details>` do not close
+    (`visible`)."""
     shown, coded = visible(body, hidden=_HIDDEN), visible(body, hidden=_HIDDEN, inline=False)
     if shown is None:
         return None
     lines = _scan(shown.splitlines(), TEAM)[2].get(section, [])
     kept = _scan(coded.splitlines(), TEAM)[2].get(section, []) if coded is not None else []
-    return _answers(lines, [_bulleted(line) for line in lines], name, kept)[0]
+    return _answers(lines, [_bulleted(line) for line in lines], name, kept, wrapped=wrapped)[0]
 
 
 def _bare_negative(answer: str) -> bool:

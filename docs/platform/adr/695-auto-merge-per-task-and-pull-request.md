@@ -683,6 +683,8 @@ The hub neither sets an open pull request Ready nor merges it while one of two m
 - `earlier_open`: the line `Merge order` of the section `Depends on` of its text names an earlier pull request that is still open, as `#N first` or `after #N`.
   Several numbers may stand in one line (`after #1, #2 and #3`), and the repository or the address of the pull request may stand in front of the number, as may the words `PR` and `pull request`.
   Only the numbers in a row right after the word `after` or right before the word `first` count, so a second order in the same line repeats the word (`after #1, then after #2`).
+  The answer may go on in the lines below its item, as GitHub shows a wrapped item.
+  An order denied with `not`, `never`, `does not come` or `not necessarily` right before the word, or with `not` or `never` before `#N first`, holds nothing.
   At most 20 numbers count; the own number, a pull request of another repository and an answer that starts with `none` hold nothing.
 
 Both are conditions of section 3 for a pull request into a base the hub merges into, right after `closed` and before `draft`, so the card of a held draft names what it waits for.
@@ -702,6 +704,7 @@ The labels are those the hub's reader keeps, and the numbers are a kept fact of 
 Facts built before this change name no number; they are built again within ten minutes (`hubfacts.MAX_AGE_S`).
 While a hold stands, auto-merge starts no missing light checks of the head either; the start from a Review 1 record is unchanged.
 Outside the core repositories the same two marks count on the hub's own read of the pull request; there an earlier pull request holds only while the hub keeps a row of it, and a quiet pull request is read every half hour, so its hold may end that much later.
+For the same reason a new label may hold up to half an hour late there.
 There the hub asks for the merge of a head once: a hold that appears between that request and the write ends the request, and a person merges that head after the hold.
 
 ## Consequences

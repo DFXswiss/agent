@@ -159,7 +159,8 @@ BUILD_DUE: LiteralString = (
     " AND (p.facts ->> 'head_sha') = p.head_sha AND p.open_blockers = 0"
     " AND (p.merge_built_at IS NULL OR p.merge_built_at < p.updated_at OR (p.merge_built_at < %(stale)s"
     " AND NOT (p.merge_head IS NOT DISTINCT FROM p.head_sha AND (p.merge_asked IS NOT DISTINCT FROM p.head_sha"
-    " OR COALESCE(p.merge_failure, '') IN ('held:release_base', 'held:person', 'held:stage', 'held:waits_for')))))"
+    " OR COALESCE(p.merge_failure, '') IN ('held:release_base', 'held:person', 'held:stage', 'held:waits_for')"
+    " OR (COALESCE(p.merge_failure, '') = 'held:earlier_open' AND " + holds.OUTSIDE + ")))))"
     " AND " + _BLOCKERS_1 + " = 0 AND " + _BLOCKERS_2 + " = 0"
     " ORDER BY p.merge_built_at NULLS FIRST, p.id LIMIT %(limit)s"
 )
@@ -168,7 +169,8 @@ build: one range of `pull_record_pull_merge_due` (made anew on `merge_built_at` 
 `20261224160514_pull_record_pull_merge_built`), each record one probe of `pull_record_outside_review`. A build of the
 row's head that is held for good (`HELD_FOR_GOOD`: its head asked already, a release base, a merge only a person
 gives or a pair of branches off the profile's path) is not rebuilt for its age, only once the row changed (the review
-findings of #2558 and #2665)."""
+findings of #2558 and #2665). One held for an earlier pull request (`held:earlier_open`) is rebuilt for its age once
+that one is no longer open (`holds.OUTSIDE`), so a long wait spends none of the hour's builds."""
 HELD_FOR_GOOD = ("held:release_base", "held:person", "held:stage", "held:waits_for")
 """The holds of a build `BUILD_DUE` rebuilds only once the row changed: none changes while the head and the read stay
 (the base of the build, the verdict `person` of a head in no class, the stage of the profile the build's trusted state
