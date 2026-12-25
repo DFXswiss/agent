@@ -206,6 +206,7 @@ def test_session_order_heartbeat_and_hint_dispatch(
                 "code.runner_outdated,model.access_order,orchestrator.lookups,model.relay,profile.tools,"
                 "mac.booking,vm.cpus,capacity.move,review.once,subagent.retry,model.admin_private,"
                 "model.program_records,ready.hub,review.ended,github.release_review,wait.self_pull,"
+                "mac.refusal,mac.booking_runtime,"
                 "central.requests,central.measurement,central.revocation"
             ]
             assert "runner.sync hint_invalid\n" in log

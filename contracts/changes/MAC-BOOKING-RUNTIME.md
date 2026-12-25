@@ -34,3 +34,5 @@ From now on the runner names the booking on the items of the booked Mac, and the
 - An older runner with this hub: it announces no `mac.booking_runtime` and names no booking, so the hub matches its items by workgroup and device as before; its bookings are neither charged twice nor left uncharged.
 - This runner with an older hub: the hub's `billing.api` is 3, so the runner names no booking (an older hub refuses the field), and the hub matches as before.
 - While the switch `mac_booking` is off no booking exists, and nothing changes in any order of release.
+- The bound of the announcement: with this token and `mac.refusal` a fully configured central executor announces 57 tokens, one above the 56 of the hub before this change; this hub keeps up to 60 (contracts/changes/MAC-BOOKING-REFUSED.md, section Compatibility).
+  A hub still on 56 keeps `mac.booking_runtime`, which sorts in the middle, but does not read it, and cuts only `wait.self_pull`; its `billing.api` is 3, so the runner names no booking towards it and that hub matches the items by workgroup and device as before.

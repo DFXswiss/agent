@@ -94,7 +94,7 @@
   "mac.cancel": "Cancel the booking",
   "mac.cancel.hint": "The booking can be cancelled once the agent's request that made it has ended.",
   "mac.cancel.title": "Cancel the booking of the Mac?",
-  "mac.cancel.confirm": "The booking is cancelled now. No Mac was prepared for it yet, and nothing is charged.",
+  "mac.cancel.confirm": "The booking is cancelled now. It has not started yet, so nothing is charged for it.",
   "mac.booking_pending": "The booking still waits for the agent that made it; try again in a moment.",
   "mac.exists": "The workgroup has booked a Mac already.",
   "mac.no_mac": "The agent's device has no Mac that can be booked.",

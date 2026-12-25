@@ -94,7 +94,7 @@
   "mac.cancel": "Buchung stornieren",
   "mac.cancel.hint": "Die Buchung lässt sich stornieren, sobald die Anfrage des Agenten, der sie angelegt hat, beendet ist.",
   "mac.cancel.title": "Buchung des Macs stornieren?",
-  "mac.cancel.confirm": "Die Buchung wird jetzt storniert. Für sie wurde noch kein Mac vorbereitet, und nichts wird verrechnet.",
+  "mac.cancel.confirm": "Die Buchung wird jetzt storniert. Sie hat noch nicht begonnen, darum wird für sie nichts verrechnet.",
   "mac.booking_pending": "Die Buchung wartet noch auf den Agenten, der sie angelegt hat; bitte gleich noch einmal versuchen.",
   "mac.exists": "Die Arbeitsgruppe hat schon einen Mac gebucht.",
   "mac.no_mac": "Das Gerät des Agenten hat keinen buchbaren Mac.",

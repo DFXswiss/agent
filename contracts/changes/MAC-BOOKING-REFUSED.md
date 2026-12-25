@@ -36,3 +36,7 @@ The session acts differently on each: it asks again shortly while the booking is
 - An older runner with this hub: it announces no `mac.refusal`, so the hub names no reason and the runner keeps the neutral reason.
 - This runner with an older hub: the hub names no reason, so the runner keeps the neutral reason.
 - While the switch `mac_booking` is off nothing changes in any order of release.
+- The bound of the announcement: with `mac.refusal` and `mac.booking_runtime` a fully configured central executor announces 57 tokens, one above the 56 of the hub before this change.
+  This hub keeps up to 60 (`agent_hub.device.features.MAX_FEATURES`), and `devices[].features` of `api/me-devices.response.json` takes 60 (`maxItems`, before 56).
+  A hub still on 56 keeps both new tokens, which sort in the middle and which it does not read, and cuts only the last sorted token, `wait.self_pull`: it then sends that executor the `events` hints it does not consume, which the runner ignores.
+  Every announcement of 56 tokens or fewer stays whole there.

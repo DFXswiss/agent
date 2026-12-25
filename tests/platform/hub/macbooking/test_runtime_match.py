@@ -15,6 +15,7 @@ from pydantic import ValidationError
 from agent_hub.billing import mac
 from agent_hub.billing.device_state import API
 from agent_hub.device.features import MAC_BOOKING_RUNTIME
+from agent_hub.macbooking import store
 from agent_hub.outbox.bodies import RuntimeBody
 from tests.platform.hub.billing.support import Bill
 from tests.platform.hub.macbooking.test_booking import (
@@ -108,6 +109,31 @@ def test_a_cancelled_booking_is_not_started_by_a_late_item(bill: Bill) -> None:
     assert bill.scene.writer.browser.post(f"{path}/end", json={"booking_id": booking_id}).status_code == 200
     bill.hub.clock.advance(600)
     assert mac_item(bill, session, 600_000, booking_id=booking_id) == ("ok", None)
+    assert bookings(bill)[0][0] == "void"
+    assert all(not quantity.get("minimum") for _amount, quantity in mac_charges(bill))
+
+
+def test_a_booking_cancelled_between_the_two_reads_is_not_started(bill: Bill, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`outbox.mac_runtime` reads the booking without a lock, then takes the audit lock and reads it again with its row
+    lock: a member who cancels it in between leaves the item nothing to start (the second read finds no pending
+    booking), so no minimum is charged and the booking stays void."""
+    session, booking_id = booked_by_member(bill)
+    names_bookings(bill)
+    real = store.pending_booked
+    reads: list[bool] = []
+
+    def cancelled_meanwhile(connection: Any, wg_id: Any, device_id: Any, *, lock: bool = True) -> Any:
+        reads.append(lock)
+        if lock:  # the member's cancel commits between the unlocked read and the locked one
+            found = store.by_id(connection, UUID(booking_id))
+            assert found is not None
+            store.void(connection, found, bill.hub.clock())
+        return real(connection, wg_id, device_id, lock=lock)
+
+    monkeypatch.setattr(store, "pending_booked", cancelled_meanwhile)
+    bill.hub.clock.advance(600)
+    assert mac_item(bill, session, 600_000, booking_id=booking_id) == ("ok", None)
+    assert reads == [False, True]
     assert bookings(bill)[0][0] == "void"
     assert all(not quantity.get("minimum") for _amount, quantity in mac_charges(bill))
 

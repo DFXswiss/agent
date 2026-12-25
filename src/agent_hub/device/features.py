@@ -316,7 +316,7 @@ so it needs no `events` hint of a kind it does not consume (ADR-1191): the hub l
 connection that announced it, read from the socket in memory (`agent_hub.stream.service`, `UNCONSUMED` of
 `agent_hub.stream.publish`); every other runner still gets them. The name sorts after every other token, so a hub of an
 older, smaller `MAX_FEATURES`, which never reads it, cuts this token before any other."""
-MAX_FEATURES = 56
+MAX_FEATURES = 60
 """Room for every token a runner announces (its history: 44 with `central.revocation`, ADR-538 step P4,
 `code.runner_outdated` (`agent_hub.compat.KNOWS_CODE`), `subagent.retry`, the owner's order of 2026-12-15,
 `review.once`, ADR-1145, `capacity.move`, ADR-1284, `login.program`, `vm.cpus`, ADR-1085, `mac.booking`, ADR-1106,
@@ -366,7 +366,18 @@ executor: until that hub is updated it offers no screen of a login there.
 Since `model.program_records` (ADR-1882) `agent_runner.sync.ws.FEATURES` holds 39, so the largest valid announcement is
 55 tokens and 56 still leaves room for one. This token stays as well; a hub of 52 cuts `vm.cpus` too and a hub of 48
 `telegram` too, again only of a fully configured central executor: until that hub is updated it names no size of a
-child's VM there, and one of 48 refuses a Telegram request to it (`409 peer_outdated`)."""
+child's VM there, and one of 48 refuses a Telegram request to it (`409 peer_outdated`).
+
+60 since `mac.refusal` and `mac.booking_runtime` (ADR-1106, contracts/changes/MAC-BOOKING-REFUSED.md and
+MAC-BOOKING-RUNTIME.md): `agent_runner.sync.ws.FEATURES` holds 41, so the largest valid announcement is 57 tokens (869
+bytes of header value), one above 56; 60 leaves room for three, at most 1,979 bytes of header value, and
+`devices[].features` of `GET /v1/me/devices` takes as many (`maxItems` 60). Both tokens sort in the middle, so a hub of
+56 cuts only the last sorted token of a fully configured central executor, `wait.self_pull`: it then sends that executor
+the `events` hints it does not consume, which the runner ignores, as it does from a hub without the token. A hub of 52
+cuts the last five sorted tokens and a hub of 48 the last nine, `subscriptions.parallel` and `task.model` beside the
+seven of before (`tests/platform/hub/device/test_features.py` names them). Two tokens, not one: each names the runner's
+reading of one field of its own, as every token of this list does, and one token for both would leave no room under 56
+either."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 
