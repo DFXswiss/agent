@@ -26,8 +26,10 @@ The scenes follow each other on that database, each a pass as the job runs it, c
 Every statement is timed to its last row, printed by name with its slowest run, and held to 100 ms, the `COMMIT` of each
 pass included. Beside each scene stands the slowest read of a probe outside the database (`Disk`), and beside each
 statement over the bound the slowest one during it, in the failure's message too, so a stall of the machine's disk is
-visible beside a slow statement; it excuses none. At the end the derived tables must hold what the rollups say
-(`_assert_sums`): nothing is lost or counted twice where a statement's chunk, slice, hour or day ends.
+visible beside a slow statement; it excuses none. What the database's processes and the machine did during each
+statement over 50 ms is printed as well (`server_watch`), also for one the statement budget names. At the end the
+derived tables must hold what the rollups say (`_assert_sums`): nothing is lost or counted twice where a statement's
+chunk, slice, hour or day ends.
 """
 
 from __future__ import annotations
@@ -51,6 +53,7 @@ from psycopg import Connection
 from agent_hub.monitoring import rollup
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.monitoring.server_watch import FLUSH, RECORDED_SECONDS, ServerWatch, Used, difference, used
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.pulls.timing_links import job_summary
 from tests.platform.hub.quiet import quiet
@@ -212,19 +215,41 @@ def disk(tmp_path: Path) -> Iterator[Disk]:
     probe.close()
 
 
-class Timed:
-    """The pass's connection, each statement timed to its last row (`execute` reads the whole answer)."""
+@pytest.fixture
+def server(migrated_db: HubDatabase, seeded: datetime, disk: Disk) -> Iterator[ServerWatch]:
+    """The watch of the server (`server_watch`) once the estate is there; prints its lines whatever the test said."""
+    watch = ServerWatch({**migrated_db.admin_params, "dbname": migrated_db.name}, disk.slowest_ms)
+    yield watch
+    watch.close()
+    for line in watch.lines:
+        print(line)
+        job_summary(f"recorded: {line}")
 
-    def __init__(self, connection: Connection[Any]) -> None:
+
+class Timed:
+    """The pass's connection, each statement timed to its last row (`execute` reads the whole answer). One longer than
+    `RECORDED_SECONDS` is recorded by `server`, with what its process used read just outside the timed span."""
+
+    def __init__(self, connection: Connection[Any], server: ServerWatch, scene: str) -> None:
         self.connection = connection
+        self.server, self.scene, self.pid = server, scene, connection.info.backend_pid
+        self.recorded = 0
         self.took: dict[str, list[tuple[float, float]]] = defaultdict(list)
         """Start and end of each run of a statement, by its name."""
 
+    def _done(self, name: str, started: float, ended: float, before: Used | None) -> None:
+        self.took[name].append((started, ended))
+        if ended - started > RECORDED_SECONDS:
+            after = used(self.pid)
+            self.recorded += 1
+            line = self.server.line(f"{self.scene}: {name}", started, ended, (self.pid, before, after))
+            self.server.lines.append(line)
+
     def execute(self, query: str, params: Any = None) -> Any:
+        before = used(self.pid)
         started = time.perf_counter()
         found = self.connection.execute(query, params)
-        ended = time.perf_counter()
-        self.took[NAMES.get(query) or " ".join(query.split())[:60]].append((started, ended))
+        self._done(NAMES.get(query) or " ".join(query.split())[:60], started, time.perf_counter(), before)
         return found
 
     @contextmanager
@@ -232,8 +257,9 @@ class Timed:
         """The pass's transaction; its end, which writes the pass to the disk, is timed as `COMMIT`."""
         with self.connection.transaction():
             yield
+            before = used(self.pid)
             begun = time.perf_counter()
-        self.took["COMMIT"].append((begun, time.perf_counter()))
+        self._done("COMMIT", begun, time.perf_counter(), before)
 
 
 @pytest.fixture
@@ -252,13 +278,22 @@ def seeded(watch: Watch, migrated_db: HubDatabase) -> datetime:
 
 
 def _pass(
-    watch: Watch, now: datetime, name: str, took: dict[str, dict[str, list[tuple[float, float]]]]
+    watch: Watch,
+    server: ServerWatch,
+    now: datetime,
+    name: str,
+    took: dict[str, dict[str, list[tuple[float, float]]]],
 ) -> rollup.RollupPass:
     """One pass at `now`, its statements into `took[name]`. The cursor then stands at `now`, the scene's clock, and not
-    at the database's, so the next pass finds the samples received after `now`."""
+    at the database's, so the next pass finds the samples received after `now`. A pass with a recorded statement also
+    gets the server's counters over the whole pass."""
     with watch.hub.pool.connection() as connection:
-        timed = Timed(connection)
+        timed = Timed(connection, server, name)
+        before = server.totals()
         done = rollup.roll_up(cast(Any, timed), now)
+        connection.execute(FLUSH)
+        if timed.recorded:
+            server.lines.append(f"{name}: the server in that whole pass: {difference(before, server.totals())}")
         connection.execute("UPDATE hub.metric_rollup_cursor SET received_through = %s WHERE id = 1", (now,))
     for statement, runs in timed.took.items():
         took[name].setdefault(statement, []).extend(runs)
@@ -363,13 +398,13 @@ def _report(took: dict[str, dict[str, list[tuple[float, float]]]], disk: Disk) -
 
 
 def test_every_statement_of_a_pass_stays_within_the_bound_at_production_volume(
-    watch: Watch, migrated_db: HubDatabase, seeded: datetime, disk: Disk
+    watch: Watch, migrated_db: HubDatabase, seeded: datetime, disk: Disk, server: ServerWatch
 ) -> None:
     now = seeded
     took: dict[str, dict[str, list[tuple[float, float]]]] = defaultdict(dict)
     passes = 0
     while True:
-        done = _pass(watch, now, "history", took)
+        done = _pass(watch, server, now, "history", took)
         passes += 1
         left = done.backfilled, done.steps_backfilled, done.usage_backfilled, done.hours_backfilled, done.folded
         if not any(left):
@@ -390,7 +425,7 @@ def test_every_statement_of_a_pass_stays_within_the_bound_at_production_volume(
         with migrated_db.admin() as admin:
             admin.execute(cast(Any, SAMPLES), {"since": now, "until": now + gap})
         now += gap
-        return _pass(watch, now, name, took)
+        return _pass(watch, server, now, name, took)
 
     for _ in range(3):
         steady = step("steady", FIVE_MINUTES)
@@ -406,7 +441,7 @@ def test_every_statement_of_a_pass_stays_within_the_bound_at_production_volume(
     assert standstill.samples_pruned == rollup.PRUNE_BATCH
     _assert_sums(migrated_db, now)
     with watch.hub.pool.connection() as connection, connection.transaction(force_rollback=True):
-        timed = Timed(connection)
+        timed = Timed(connection, server, "expired")
         assert rollup.prune_rollups(cast(Any, timed), seeded - timedelta(days=DAYS, hours=-6)) > 10_000
         took["expired"] = timed.took
 
