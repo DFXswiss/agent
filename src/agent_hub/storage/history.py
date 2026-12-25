@@ -1064,6 +1064,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " by every such write and marked done by the scheduler's worker or the job scheduler.reschedule; the"
             " attempts are in session, its transitions and the audit chain (20261224160512_model_retry_due)",
         ),
+        "org_rotation_record": (
+            "3c",
+            "a record on its way into credential: the switch of the rotation copies it there, an upload no switch used"
+            " never was a record of the organization; the rotation is in the audit chain, and no kept row of credential"
+            " carries a ciphertext either (20261225014115_org_rotation_record)",
+        ),
         "task_count_job": (
             "3c",
             "the one row of the job tasks.counts: its watermark and failures (20261223094944_task_counts_kept)",

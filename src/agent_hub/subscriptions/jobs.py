@@ -10,11 +10,13 @@ hours of the token use stored before its trigger existed (`agent_hub.subscriptio
 transaction, at the first start of this release before the hub serves a request (`at_start`, as
 `orgs.fill_member_spans`: no request reads the five-minute rows of a whole week) - after that a pass reads only its row;
 `subscriptions.warm_signatures` makes the
-signature checks of the stored subscription records right after the hub's start and every hour after
-(`agent_hub.subscriptions.verdict.warm`, ADR-1191: the access decision finds them made). It is no job `at_start`: it
-only fills the kept checks, which every verdict makes itself when they are missing, so it never holds the start up or
-stops it (`agent_hub.jobs.runner.JobRunner.prepare`). Neither is `subscriptions.fill_steps`: no reader needs the steps
-yet."""
+signature checks of the stored subscription records before the hub serves its first request (`at_start`,
+`agent_hub.jobs.runner.JobRunner.prepare`), again right after the start and every hour after
+(`agent_hub.subscriptions.verdict.warm`, ADR-1191: the access decision and the lists of an organization with both agent
+programs full find them made, ADR-1882). It only fills the kept checks, so a failure of it is logged and never stops the
+start; `subscriptions.prune_rotations` removes, every 5 minutes, the uploaded records no rotation of an organization's
+key can use any more (`agent_hub.subscriptions.orgowned.prune_uploads`). `subscriptions.fill_steps` is no job
+`at_start`: no reader needs the steps yet."""
 
 from __future__ import annotations
 
@@ -25,7 +27,7 @@ from uuid import UUID
 
 from agent_hub.db.pool import transaction
 from agent_hub.jobs import Job
-from agent_hub.subscriptions import steps, usagehours, verdict
+from agent_hub.subscriptions import orgowned, steps, usagehours, verdict
 from agent_hub.subscriptions.history import SAMPLE_SECONDS, prune
 
 WARM_SECONDS = 3600.0
@@ -105,10 +107,23 @@ def warm_signatures(context: Any) -> int:
     return verdict.warm(lambda: transaction(context.pool), context.config.platform_root_key)
 
 
+def prune_rotations(context: Any) -> int:
+    """Remove the uploaded records of ended rotations (`orgowned.prune_uploads`), one bounded statement per
+    transaction until none is left but those of an organization a request holds; the number removed."""
+    removed = 0
+    while True:
+        with transaction(context.pool) as connection:
+            found = orgowned.prune_uploads(connection, context.clock())
+        removed += found
+        if found < orgowned.PRUNE_ROWS:
+            return removed
+
+
 JOBS = (
     Job("subscriptions.prune_history", float(SAMPLE_SECONDS), prune_history, initial_delay_seconds=60.0),
     Job("subscriptions.prune_steps", float(SAMPLE_SECONDS), StepSweep(), initial_delay_seconds=90.0),
     Job("subscriptions.fill_steps", FILL_SECONDS, fill_steps, initial_delay_seconds=120.0),
     Job("subscriptions.fill_usage_hours", FILL_SECONDS, fill_usage_hours, at_start=True),
-    Job("subscriptions.warm_signatures", WARM_SECONDS, warm_signatures, initial_delay_seconds=0.0),
+    Job("subscriptions.warm_signatures", WARM_SECONDS, warm_signatures, initial_delay_seconds=0.0, at_start=True),
+    Job("subscriptions.prune_rotations", float(SAMPLE_SECONDS), prune_rotations, initial_delay_seconds=150.0),
 )

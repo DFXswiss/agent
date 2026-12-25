@@ -27,7 +27,7 @@ hub/analysis and attachments,2026-12-24T20:54:30Z,85.124,1,pass
 
 hub/attention,2026-12-25T01:51:29Z,145.014,1,pass
 
-hub/audit,2026-12-24T23:46:58Z,85.280,4,pass
+hub/audit,2026-12-25T00:52:58Z,113.135,2,pass
 
 hub/auth,2026-12-25T01:54:40Z,187.583,1,pass
 
@@ -43,7 +43,7 @@ hub/automerge: decisions of the hub,2026-12-25T00:45:31Z,167.374,4,pass
 
 hub/automerge: read reasons,2026-12-24T13:57:34Z,276.242,4,fail
 
-hub/backup,2026-12-24T23:45:43Z,39.026,4,pass
+hub/backup,2026-12-25T00:54:38Z,47.444,2,pass
 
 hub/backup: restore,2026-12-24T13:34:27Z,1226.361,4,fail
 
@@ -97,7 +97,7 @@ hub/credentials: own login occupancy,2026-12-24T20:52:10Z,181.125,4,pass
 
 hub/credentials: program login,2026-12-24T14:22:44Z,231.924,4,fail
 
-hub/crypto and db,2026-12-25T01:36:54Z,113.730,4,pass
+hub/crypto and db,2026-12-25T01:02:40Z,96.342,2,pass
 
 hub/dates and events,2026-12-25T02:34:33Z,201.755,4,pass
 
@@ -133,7 +133,7 @@ hub/milestones and modes,2026-12-24T18:04:28Z,102.537,8,pass
 
 hub/models,2026-12-24T13:55:44Z,460.649,4,fail
 
-hub/models: access,2026-12-24T22:17:38Z,116.420,2,pass
+hub/models: access,2026-12-25T00:56:34Z,118.476,2,pass
 
 hub/models: organization programs,2026-12-24T21:59:56Z,303.119,2,pass
 
@@ -145,7 +145,7 @@ hub/models: replay and refusals,2026-12-24T13:34:43Z,77.167,4,fail
 
 hub/models: reviews,2026-12-24T13:47:39Z,433.392,4,fail
 
-hub/models: subscriptions,2026-12-24T13:43:49Z,382.759,4,fail
+hub/models: subscriptions,2026-12-25T00:58:22Z,275.977,2,pass
 
 hub/monitor operations,2026-12-24T13:34:17Z,241.932,4,fail
 
@@ -205,13 +205,13 @@ hub/sessions: routing,2026-12-24T13:34:17Z,376.495,4,pass
 
 hub/sprints,2026-12-24T13:40:10Z,173.951,4,fail
 
-hub/storage,2026-12-24T23:44:52Z,75.801,4,pass
+hub/storage,2026-12-25T00:55:15Z,130.719,2,pass
 
 hub/stream,2026-12-24T13:40:37Z,313.663,4,fail
 
 hub/stream: terminal,2026-12-24T14:42:43Z,22.872,4,fail
 
-hub/subscriptions,2026-12-24T22:26:09Z,152.610,2,pass
+hub/subscriptions,2026-12-25T02:54:34Z,172.272,2,pass
 
 hub/supervision,2026-12-24T14:04:40Z,254.508,4,fail
 
@@ -387,7 +387,7 @@ tool/devices,2026-12-24T14:26:23Z,362.215,4,pass
 
 tool/github,2026-12-24T23:40:28Z,147.066,4,pass
 
-tool/identity and keys,2026-12-24T13:50:31Z,249.798,4,pass
+tool/identity and keys,2026-12-25T00:51:51Z,104.758,2,pass
 
 tool/pull requests,2026-12-24T14:04:18Z,378.028,4,pass
 
