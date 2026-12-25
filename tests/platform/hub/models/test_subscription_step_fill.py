@@ -14,7 +14,6 @@ from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
-import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub.auth import jobs as auth_jobs
@@ -442,13 +441,11 @@ def test_two_readings_of_one_record_in_different_buckets_meet_on_the_callers_loc
     assert {at for at, _general, _fable in found.values()} == {summary.ms_of(first), summary.ms_of(second)}
 
 
-def test_the_backfill_of_the_newest_samples_goes_on_from_its_cursor(
-    keys: Keys, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The second phase of the backfill alone (the steps are done, as on a hub that ran the first one): a few samples
-    per step, records before token files, a file whose newest sample was never read with its newest read one too; a row
-    a live sample wrote meanwhile stays."""
-    monkeypatch.setattr(steps, "FILL_NEWEST", 2)
+def test_the_backfill_of_the_newest_samples_goes_on_from_its_cursor(keys: Keys) -> None:
+    """The second phase of the backfill alone (the steps are done, as on a hub that ran the first one): one record and
+    owner per step, so a step locks no row of another pair and cannot wait in a circle with a write of several samples;
+    records before token files, a file whose newest sample was never read with its newest read one too; a row a live
+    sample wrote meanwhile stays."""
     meter = keys.bill.meter
     writer = meter.scene.writer
     rng = random.Random(83)
@@ -465,9 +462,10 @@ def test_the_backfill_of_the_newest_samples_goes_on_from_its_cursor(
             meter.execute(INSERT_FILE, keys.issuer.id, label, bucket_start(moment), moment, Jsonb(entry))
     meter.execute("DELETE FROM hub.subscription_step_fill")
     meter.execute("INSERT INTO hub.subscription_step_fill (id, records_done, done) VALUES (1, true, true)")
-    with transaction(keys.hub.pool) as connection:
-        assert steps.fill(connection, now) == 2
-    assert len(_newest_table(meter)) == 2
+    for done in (1, 2):
+        with transaction(keys.hub.pool) as connection:
+            assert steps.fill(connection, now) == 1
+        assert len(_newest_table(meter)) == done
     live = now - timedelta(seconds=20)
     assert _store(keys, records[0], writer.id, live, _record_sample(rng, live, meter.low.id))
     assert _fill(keys, now, samples=100) >= 4

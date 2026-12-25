@@ -54,7 +54,8 @@ Neither the page size nor autovacuum caused it; the first reads of a server that
    A step cut by the end of the span is answered whole.
    No span is refused that was answered before.
 7. **The backfill.**
-   The job `subscriptions.fill_steps` writes the newest rows of the samples kept before, after the steps: `steps.FILL_NEWEST` samples per transaction, each found by one probe of an index, backwards through the pairs of record and owner and then of device and token file, with a cursor moved in the same transaction.
+   The job `subscriptions.fill_steps` writes the newest rows of the samples kept before, after the steps: one sample per transaction, found by one probe of an index, backwards through the pairs of record and owner and then of device and token file, with a cursor moved in the same transaction.
+   A transaction locks the row of one pair alone, so it never waits in a circle with a write that stores several samples.
    It begins right after the hub's start.
    Until it is done a value may be missing, and the answer says so: `history_page.prepared` is false, the web and the agent tool name the course incomplete, and the card "Model availability" draws no past.
    The request never falls back to the samples.

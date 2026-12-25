@@ -58,7 +58,8 @@ file's newest read row back to the read sample before it.
   at `now`), so the tables stay as flat as the write path keeps them. Once the steps are done, further steps write the
   rows of the newest samples kept before (`_fill_newest`): backwards through the owner index of the samples (the
   primary key of the token files' samples) from the last pair of record and owner (device and file) done, whose next
-  row is the newest sample of the pair before it - one probe of one row each, at most `FILL_NEWEST` per step.
+  row is the newest sample of the pair before it - one probe of one row, one pair per step: a step holds no row of
+  another pair, so it never waits in a circle with a write that stores several samples in its own order.
 
 Every length keeps its range and two lead steps (`KEPT`: 1 day of 300 s, 7 days of 1800 s, 30 days of 7200 s and 90
 days of 21600 s), so a subscription keeps at most 1 352 rows (a token file per device as many).
@@ -259,8 +260,6 @@ SWEEP_RECORDS = "DELETE FROM hub.subscription_step WHERE credential_id = ANY(%(i
 SWEEP_DEVICES = "DELETE FROM hub.operator_step WHERE device_id = ANY(%(ids)s::uuid[])" + EXPIRED
 FILL_SAMPLES = 100
 """The samples one step of the backfill reads (`fill`): one record's or token file's, in the order of their buckets."""
-FILL_NEWEST = 20
-"""The newest samples one step of the backfill reads (`_fill_newest`), each by one probe of one row."""
 FILLED = "SELECT done AND newest_done FROM hub.subscription_step_fill WHERE id = 1"
 """Whether every sample kept before the write path has its steps and its newest row (no row: not started)."""
 FILL_STATE = (
@@ -621,7 +620,7 @@ def fill(connection: Connection, now: datetime, *, samples: int = FILL_SAMPLES) 
     """One step of the backfill (module docstring) in the caller's transaction: the next `samples` samples of one
     record after the cursor (then of one token file, once every record is done) and the steps each of them writes
     through `record_rows` / `file_rows`, upserted by the rule of the write path, with the cursor moved in the same
-    transaction; once all of them are done, the rows of the next `FILL_NEWEST` newest samples (`_fill_newest`). The
+    transaction; once all of them are done, the rows of the next newest sample (`_fill_newest`). The
     rows written (0 for a step that only moves to the next record or file); None when nothing is left, the backfill has
     not started or another process holds its cursor."""
     state = connection.execute(FILL_STATE).fetchone()
@@ -637,38 +636,33 @@ def fill(connection: Connection, now: datetime, *, samples: int = FILL_SAMPLES) 
 
 
 def _fill_newest(connection: Connection, place: Sequence[Any]) -> int:
-    """One step of the newest samples' rows (module docstring): of the records and owners before the cursor, then,
-    once none is left, of the devices and token files. A token file whose newest sample was never read also gets the
+    """One step of the newest samples' rows (module docstring): of the record and owner before the cursor, then,
+    once none is left, of the device and token file. A token file whose newest sample was never read also gets the
     row of its newest read one (`FILE_BEFORE_READ`). The rows are those of the write path (`stretches`) and lose to
     every newer sample it wrote meanwhile."""
     record, owner, records_done, device, label = place
-    written = 0
     if not records_done:
-        for _ in range(FILL_NEWEST):
-            found = connection.execute(PREVIOUS_RECORD, {"id": record or LAST, "owner": owner or LAST}).fetchone()
-            if found is None:
-                connection.execute(FILL_NEWEST_RECORD, {"id": record, "owner": owner, "done": True})
-                return written
-            record, owner = found[0], found[1]
-            sample = _summary().record_sample(_ms(found[2]), *found[3:])
-            written += connection.execute(NEWEST_RECORD, {"id": record, "owner": owner, **stretches(sample)}).rowcount
-        connection.execute(FILL_NEWEST_RECORD, {"id": record, "owner": owner, "done": False})
-        return written
-    for _ in range(FILL_NEWEST):
-        found = connection.execute(PREVIOUS_FILE, {"device": device or LAST, "label": label or ""}).fetchone()
+        found = connection.execute(PREVIOUS_RECORD, {"id": record or LAST, "owner": owner or LAST}).fetchone()
         if found is None:
-            connection.execute(FILL_NEWEST_FILE, {"device": device, "label": label, "done": True})
-            return written
-        device, label = found[0], found[1]
-        file = {"device": device, "label": label}
-        written += _put_newest_file(connection, file, found[2:])
-        if found[3]["fetched_at"] is None:
-            read = connection.execute(
-                FILE_BEFORE_READ, {**file, "at": found[2], "bucket": bucket_start(found[2])}
-            ).fetchone()
-            if read is not None:
-                written += _put_newest_file(connection, file, read)
-    connection.execute(FILL_NEWEST_FILE, {"device": device, "label": label, "done": False})
+            connection.execute(FILL_NEWEST_RECORD, {"id": record, "owner": owner, "done": True})
+            return 0
+        pair = {"id": found[0], "owner": found[1]}
+        sample = _summary().record_sample(_ms(found[2]), *found[3:])
+        written = connection.execute(NEWEST_RECORD, {**pair, **stretches(sample)}).rowcount
+        connection.execute(FILL_NEWEST_RECORD, {**pair, "done": False})
+        return written
+    found = connection.execute(PREVIOUS_FILE, {"device": device or LAST, "label": label or ""}).fetchone()
+    if found is None:
+        connection.execute(FILL_NEWEST_FILE, {"device": device, "label": label, "done": True})
+        return 0
+    file = {"device": found[0], "label": found[1]}
+    written = _put_newest_file(connection, file, found[2:])
+    if found[3]["fetched_at"] is None:
+        newest = {**file, "at": found[2], "bucket": bucket_start(found[2])}
+        read = connection.execute(FILE_BEFORE_READ, newest).fetchone()
+        if read is not None:
+            written += _put_newest_file(connection, file, read)
+    connection.execute(FILL_NEWEST_FILE, {**file, "done": False})
     return written
 
 
