@@ -230,8 +230,8 @@ DEVICE_POOL_MAX = 10
 
 DEVICE_PREPARED_MAX = 500
 """The prepared statements a connection of the device lane keeps. psycopg keeps 100 per connection and drops the one
-unused for longest; the device state alone runs about sixty and the other device calls share the connection, so the
-state's were dropped between two of its requests and planned again inside the next one."""
+unused for longest; the device state alone runs about sixty and the other device calls share the connection, so with
+100 they could drop the state's between two of its requests, and the next one would plan them again."""
 
 
 def open_served_pool(
