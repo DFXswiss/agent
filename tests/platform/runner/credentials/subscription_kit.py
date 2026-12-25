@@ -48,6 +48,25 @@ class SubscriptionHub:
     put_refusals: list[tuple[int, Json]] = field(default_factory=list)
     puts: list[Json] = field(default_factory=list)
     asked: list[str] = field(default_factory=list)
+    keyless: set[str] = field(default_factory=set)
+    """Owners whose key this device lost: reads are `404` and writes `403`, as for a record the hub does not hold
+    (`agent_hub.credentials.eligibility.holds`, `writes_for`)."""
+    programs: bool = True
+    """The hub's feature `multi_agent`: off, the second program's records are unknown and their list is empty."""
+    state_api: int | None = None
+    """`subscriptions.api` of the device state while `programs` is on (off: 6); None leaves the state as it is."""
+    state_refusals: list[tuple[int, Json]] = field(default_factory=list)
+
+    def hidden(self, owner: str, kind: str) -> bool:
+        return owner in self.keyless or (kind == PROGRAM_KIND and not self.programs)
+
+    def state(self, answered: tuple[int, Json]) -> tuple[int, Json]:
+        if self.state_refusals:
+            return self.state_refusals.pop(0)
+        if self.state_api is None:
+            return answered
+        section = {"api": self.state_api if self.programs else 6, "shared": [], "duplicates": []}
+        return answered[0], {**answered[1], "subscriptions": section}
 
     def install(self) -> SubscriptionHub:
         original = self.hub.route
@@ -59,7 +78,11 @@ class SubscriptionHub:
                 return self.answer(parts[3]) if method == "GET" else self.put(parts[3], body)
             if method == "GET" and parts == ["v1", "device", "subscriptions"]:
                 return self.listing(parse_qs(split.query))
+            if parts[:3] == ["v1", "device", "credentials"] and len(parts) == 5 and self.hidden(parts[3], parts[4]):
+                return (404, {"error": "not_found"}) if method == "GET" else (403, {"error": "forbidden"})
             answer: tuple[int, dict[str, Any]] = original(method, target, body)
+            if method == "GET" and parts == ["v1", "device", "state"]:
+                return self.state(answer)
             self.primary_written(method, parts)
             return answer
 
@@ -79,7 +102,7 @@ class SubscriptionHub:
         if record_id in self.refusals:
             return self.refusals[record_id]
         found = self.served.get(record_id)
-        if found is None:
+        if found is None or self.hidden(found.owner_id, found.record["header"]["kind"]):
             return 404, {"error": "not_found"}
         answer = {"owner_id": found.owner_id, "primary": found.primary, "record": found.record}
         self.hub.check("api/device-subscription-get.response.json", answer)
@@ -93,6 +116,8 @@ class SubscriptionHub:
             return self.list_refusals[owner]
         if owner in self.raw_lists:
             return 200, self.raw_lists[owner]
+        if owner in self.keyless:
+            return 404, {"error": "not_found"}
         items = [
             {
                 "id": record_id,
@@ -104,7 +129,7 @@ class SubscriptionHub:
                 "updated_at": ms(WALL),
             }
             for record_id, found in sorted(self.served.items())
-            if found.owner_id == owner and found.record["header"]["kind"] == kind
+            if found.owner_id == owner and found.record["header"]["kind"] == kind and not self.hidden(owner, kind)
         ]
         answer = {"subscriptions": items}
         self.hub.check("api/device-subscriptions-list.response.json", answer)
@@ -118,11 +143,14 @@ class SubscriptionHub:
         record = body["record"]
         header = credential_format.verify_credential(record, self.hub.device_public)
         owner = body["owner_id"]
-        kind = header["kind"]
-        if kind == PROGRAM_KIND:
+        kind = str(header["kind"])
+        refused: tuple[int, Json] | None
+        if self.hidden(owner, kind):
+            refused = 403, {"error": "forbidden"}
+        elif kind == PROGRAM_KIND:
             refused = self.refused_program(record_id, owner, body.get("request_id"))
         else:
-            refused = self.refused_request(owner, body.get("request_id"))
+            refused = self.refused_request(record_id, owner, body.get("request_id"))
         if refused is not None:
             return refused
         if (header["id"], header["owner"], header["kind"]) != (record_id, owner, kind) or kind not in (
@@ -139,10 +167,17 @@ class SubscriptionHub:
         self.served[record_id] = Served(owner, False, record)
         return 200, {"version": version + 1}
 
-    def refused_request(self, owner: str, request_id: str | None) -> tuple[int, Json] | None:
-        """The hub's rule for a further record of the first program: a request it names is an open one of its owner."""
+    def stored(self, record_id: str, owner: str) -> bool:
+        """The hub holds the record for `owner`: a write without a request needs that, whatever device sends it
+        (`agent_hub.subscriptions.routes._device_write_allowed`)."""
+        found = self.served.get(record_id)
+        return found is not None and found.owner_id == owner
+
+    def refused_request(self, record_id: str, owner: str, request_id: str | None) -> tuple[int, Json] | None:
+        """The hub's rule for a further record of the first program: without a request it is a stored one, a request it
+        names is an open one of its owner."""
         if request_id is None:
-            return None
+            return None if self.stored(record_id, owner) else (403, {"error": "forbidden"})
         request = self.hub.stored_requests.get(request_id)
         if request is None or request.closed or request.envelope["header"]["user"] != owner:
             return 403, {"error": "forbidden"}
@@ -150,12 +185,13 @@ class SubscriptionHub:
 
     def refused_program(self, record_id: str, owner: str, request_id: str | None) -> tuple[int, Json] | None:
         """The hub's rule for a further record of the second program (ADR-1882): never the primary one; with a request
-        an open one, without one only the device that renews the organization's records."""
+        an open one, without one only a stored record and the device that renews the organization's records."""
         found = self.served.get(record_id)
         if found is not None and found.primary:
             return 403, {"error": "forbidden"}
         if request_id is None:
-            return None if owner in self.hub.renewers else (403, {"error": "forbidden"})
+            renews = owner in self.hub.renewers and self.stored(record_id, owner)
+            return None if renews else (403, {"error": "forbidden"})
         request = self.hub.stored_requests.get(request_id)
         return (403, {"error": "forbidden"}) if request is None or request.closed else None
 

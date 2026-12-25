@@ -516,9 +516,20 @@ It supersedes the sentence "one record per organization, not a list" of the amen
 5. **The renewal.**
    The elected device renews every record of the organization, the primary one as before and each further one by its ID, with the steps of the first program: store first, a write pinned to the replaced refresh token, a newer login wins.
    It reads the organization's list again on the change notice and at the interval of the first program's list, and seals a record again after a rotation of the organization's key.
+   A pending renewal goes with its record, but only on proof, for both programs: it is the only copy of the rotated refresh token.
+   The hub answers the write of a record it does not hold with `forbidden` and its read by ID with `404`, and it answers a device that lost the owner's key exactly the same for a record it still holds.
+   So the owner's list decides (`subscriptions.held_at_hub`, since #2756): the hub gives it only to a device that may read the records, and it names every one of them.
+   A list that does not name the record ends the pending renewal; without a list it stays, and the log says why.
+   While `multi_agent` is off the hub answers the second program's list empty, so an empty one counts, for a pending renewal and for the purge of cached records, only when the device state read after it announces `subscriptions.api` 9.
+   A pending renewal wins over the mark `renewal_refused` that another device wrote meanwhile, as in the first program.
 6. **The withdrawal.**
    A deleted record is purged by its ID and withdrawn from the sessions that hold exactly it.
    A session that holds another record of the organization keeps it while this device still caches that one; an unknown holder is withdrawn, as before.
+   The hub keeps one change notice for all records of the kind, and the read of the primary one clears it as the list does.
+   So a device reads the list first and the primary record only once the list was read (`program_records.reread`, since #2756 in place of the read in `identities.refresh`); a failed list leaves the notice to the next reconcile.
+   The list clears the notice before the listed records are read; when such a read then fails for the moment, the device remembers the owner in memory and reads its records again with the next reconcile (`cache.unread`).
+   Every device that holds the organization's key and does not renew its records also reads the list every 900 seconds, and the primary record when the list shows a change of it (`ProgramRenewer._follow`), so a change whose notice was cleared before the device read it reaches it within about 15 minutes.
+   The first program has no such read: a device the hub does not name for the owner reads its records again on the notice, or when a shared token it uses has expired.
 7. **The login.**
    `program.login` for an organization takes `subscription_id`, `name` and `note`; without `subscription_id` it writes the primary record, as before.
    The logins of different records run side by side.

@@ -1088,9 +1088,13 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: schedule, retry-policy, choose, local-state
-  - Where: `src/agent_runner/quota/renewal.py` `Renewer.renew` (220), `Renewer._exchange` (258), `flush` (155), `_rebase` (188), `Renewer._refused` (308), `_fields` (346); `src/agent_runner/quota/further.py` `FurtherPoller.renew_due` (147); `src/agent_runner/model/gateways.py` `hand_over` (766);
-    `src/agent_runner/quota/program_renewal.py` `ProgramRenewer` (`renew`, `_exchange`, `_flush`, `_rebase`, `_refused`), `renewed`, `accepted` (the second program's login)
-  - Decides: renews 1800 s before expiry or at once after a `401`; keeps the new refresh token in `runner.subscription_renewal` (second program: `runner.credential_renewal`, an organization's further login `runner.program_renewal`) until the hub confirmed it; on a conflict decides whose tokens win; marks a record "log in again"; gives its own sessions the new token before the hub has it.
+  - Where: `src/agent_runner/quota/renewal.py` `Renewer.renew` (254), `Renewer._exchange` (292), `flush` (181), `_failed` (204), `_rebase` (220), `Renewer._refused` (343), `_fields` (381); `src/agent_runner/quota/further.py` `FurtherPoller.renew_due` (147); `src/agent_runner/model/gateways.py` `hand_over` (766);
+    `src/agent_runner/quota/program_renewal.py` `ProgramRenewer` (`renew`, `_exchange`, `_flush`, `_kept`, `_rebase`, `_refused`, `_follow`), `renewed`, `accepted` (the second program's login);
+    `src/agent_runner/credentials/subscriptions.py` `held_at_hub`, `_served`; `src/agent_runner/credentials/cache.py` `unread`, `read_failed`; `src/agent_runner/credentials/reconcile.py` `step`
+  - Decides: renews 1800 s before expiry or at once after a `401`; keeps the new refresh token in `runner.subscription_renewal` (second program: `runner.credential_renewal`, an organization's further login `runner.program_renewal`) until the hub confirmed it, or until the owner's list proves the record gone;
+    on a conflict decides whose tokens win; marks a record "log in again"; gives its own sessions the new token before the hub has it;
+    on a device that holds an organization's key and does not renew its records, reads the organization's list of the second program every 900 s without a notice;
+    reads the records of an owner again with the next reconcile after a read that failed for the moment (`cache.unread`, in memory).
   - Package: WP-24
 - ID: RV-02
   - Risk: high
@@ -5314,7 +5318,7 @@ covers that.
 - Module: `src/agent_runner/credentials/identities.py`
   - Items: CR-08, CR-09, CR-10
 - Module: `src/agent_runner/credentials/program_records.py`
-  - Items: none - opens the ordered record
+  - Items: none - opens the ordered record, re-reads on the notice
 - Module: `src/agent_runner/credentials/reconcile.py`
   - Items: none - carries `credentials_changed`
 - Module: `src/agent_runner/credentials/released.py`
