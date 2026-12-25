@@ -31,6 +31,8 @@ Additive; no schema changes with this entry.
 - The hub keeps one change notice per owner and kind; the list and the read of the primary record both clear it.
   The runner reads the list first and the primary record only once the list was read, so a failed list leaves the notice to the next reconcile.
   A record it could not read after the list (the hub unreachable, `5xx` or `429`) it reads again with the next reconcile, without a notice.
+- Towards a hub with `subscriptions.api >= 9`, a runner that holds the organization's key and does not renew its records reads the list and then the primary record every 900 s, also without a notice.
+  Both are existing calls: `GET /v1/device/subscriptions` and `GET /v1/device/credentials/{owner}/{kind}`.
 - The hub answers a write without a request for a record it does not hold with `403` `forbidden`.
   The runner then reads the record by its ID once and drops its pending renewal when the hub holds no such record; a record that is still there, or a read that fails, keeps it.
 - No route, field or answer of the hub changes.

@@ -1089,7 +1089,7 @@ covers that.
   - Verdict: moves
   - Kind: schedule, retry-policy, choose, local-state
   - Where: `src/agent_runner/quota/renewal.py` `Renewer.renew` (220), `Renewer._exchange` (258), `flush` (155), `_gone` (202), `_rebase` (188), `Renewer._refused` (308), `_fields` (346); `src/agent_runner/quota/further.py` `FurtherPoller.renew_due` (147); `src/agent_runner/model/gateways.py` `hand_over` (766);
-    `src/agent_runner/quota/program_renewal.py` `ProgramRenewer` (`renew`, `_exchange`, `_flush`, `_gone`, `_rebase`, `_refused`), `renewed`, `accepted` (the second program's login)
+    `src/agent_runner/quota/program_renewal.py` `ProgramRenewer` (`renew`, `_exchange`, `_flush`, `_gone`, `_rebase`, `_refused`, `_follow`), `renewed`, `accepted` (the second program's login)
   - Decides: renews 1800 s before expiry or at once after a `401`; keeps the new refresh token in `runner.subscription_renewal` (second program: `runner.credential_renewal`, an organization's further login `runner.program_renewal`) until the hub confirmed it; on a conflict decides whose tokens win; marks a record "log in again"; gives its own sessions the new token before the hub has it.
   - Package: WP-24
 - ID: RV-02

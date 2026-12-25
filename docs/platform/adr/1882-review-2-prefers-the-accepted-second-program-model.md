@@ -524,6 +524,8 @@ It supersedes the sentence "one record per organization, not a list" of the amen
    The hub keeps one change notice for all records of the kind, and the read of the primary one clears it as the list does.
    So a device reads the list first and the primary record only once the list was read (`program_records.reread`, since #2756 in place of the read in `identities.refresh`); a failed list leaves the notice to the next reconcile.
    The list clears the notice before the listed records are read; when such a read then fails for the moment, the device remembers the owner in memory and reads its records again with the next reconcile (`cache.unread`).
+   Every device that holds the organization's key and does not renew its records also reads the list and the primary record every 900 seconds (`ProgramRenewer._follow`), so a change whose notice was cleared before the device read it reaches it within about 15 minutes.
+   The first program has no such read: a device the hub does not name for the owner reads its records again on the notice, or when a shared token it uses has expired.
 7. **The login.**
    `program.login` for an organization takes `subscription_id`, `name` and `note`; without `subscription_id` it writes the primary record, as before.
    The logins of different records run side by side.

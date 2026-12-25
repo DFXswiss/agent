@@ -3769,6 +3769,8 @@ Otherwise the runner provisions the direct form:
   So the device reads the list first and the primary record only once the list was read; a list that failed, or a hub whose level the device does not know yet, leaves the notice to the next reconcile (`program_records.reread`).
   The list clears the notice before the listed records and the primary one are read.
   So when one of these reads finds the hub unreachable, `5xx` or `429`, the device remembers the owner in memory (`cache.unread`) and the next reconcile reads its records again, for both programs.
+  A change can still be missed: another read of the primary record cleared the notice first, or the runner restarted before it repeated a failed read.
+  So every device that holds the organization's key and does not renew its records reads the list and then the primary record every 900 s as well, and at once after a start (task `quota`, `quota.program_renewal`); the elected device reads both for the renewal.
   A pending renewal of a deleted further record goes as one of the first program does (§10.6, `quota/renewal.py`): with `404`, or with `403` once a read by its ID finds no record.
   The hub orders a further record only to a device that announced `model.program_records`, which this runner does.
 

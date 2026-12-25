@@ -24,7 +24,7 @@ import httpx
 import pytest
 
 from agent_runner.config import PROGRAM_OAUTH_CLIENT_ID, PROGRAM_TOKEN_URL
-from agent_runner.credentials import program_records
+from agent_runner.credentials import cache, program_records
 from agent_runner.crypto import credential as credential_format
 from agent_runner.crypto.encoding import parse_json
 from agent_runner.login.program_login import KIND, PROGRAM_REFRESH_AGE
@@ -879,6 +879,87 @@ def test_a_newer_login_or_a_logout_wins_over_a_pending_renewal_of_a_further_reco
         assert [json.loads(request.content)["refresh_token"] for request in endpoint.seen] == ["refresh-b", "refresh-c"]
 
     run_org(store_dsn, body)
+
+
+FOLLOWS = desired(api=program_records.API)  # the hub names this device for no owner
+LIST = f"/v1/device/subscriptions?owner_id={ORG_A}&kind={KIND}"
+PRIMARY = f"/v1/device/credentials/{ORG_A}/{KIND}"
+
+
+def by_id(record_id: str) -> str:
+    return f"/v1/device/subscriptions/{record_id}"
+
+
+async def org_token(env: Env, record_id: str) -> str:
+    async with program_records.opened(env.context, ORG_A, KIND, record_id) as (_header, body):
+        return str(body["token"])
+
+
+def test_a_device_that_does_not_renew_reads_a_missed_change_with_its_next_regular_list(store_dsn: str) -> None:
+    """The hub's notice of a change was cleared before this device read it. A device that holds the organization's key
+    and renews nothing reads the list and the primary record every `POLL_S`: both changes and a deletion reach it. When
+    nothing changed these two reads are all; it never asks the provider and writes nothing."""
+
+    async def body(env: Env, endpoint: Endpoint, hub: SubscriptionHub) -> None:
+        primary = hub.add(org_login("a"), owner=ORG_A, kind=KIND, primary=True)
+        second = hub.add(org_login("b"), owner=ORG_A, kind=KIND)
+        third = hub.add(org_login("c"), owner=ORG_A, kind=KIND)
+        found = renewer(env, endpoint)
+
+        async def asked(at: float) -> list[str]:
+            before = len(env.hub.requests)
+            await found.tick(FOLLOWS, at)
+            return [item.target for item in env.hub.requests[before:]]
+
+        assert await asked(NOW) == [LIST, *sorted([by_id(second), by_id(third)]), PRIMARY]
+        assert await asked(NOW + POLL_S - 1) == []
+        assert await asked(NOW + POLL_S) == [LIST, PRIMARY]
+        hub.add(org_login("a2"), owner=ORG_A, kind=KIND, primary=True, version=2, record_id=primary)
+        hub.add(org_login("b2"), owner=ORG_A, kind=KIND, version=2, record_id=second)
+        del hub.served[third]
+        assert await asked(NOW + 2 * POLL_S - 1) == []
+        assert [await org_token(env, record_id) for record_id in (primary, second)] == ["access-a", "access-b"]
+        assert await asked(NOW + 2 * POLL_S) == [LIST, by_id(second), PRIMARY]
+        assert [await org_token(env, record_id) for record_id in (primary, second)] == ["access-a2", "access-b2"]
+        async with env.pool.connection() as conn:
+            assert not await program_records.held(conn, ORG_A, KIND, third)
+        assert (endpoint.seen, hub.puts, await rows(env), await needs(env)) == ([], [], [], [])
+        found = renewer(env, endpoint)  # another start of the daemon
+        assert await asked(NOW + 2 * POLL_S + 1) == [LIST, PRIMARY]
+
+    run_org(store_dsn, body)
+
+
+def test_a_regular_list_that_fails_leaves_the_primary_record_unread(store_dsn: str) -> None:
+    """The read of the primary record would clear a notice of the further ones; the next reconcile reads both."""
+
+    async def body(env: Env, endpoint: Endpoint, hub: SubscriptionHub) -> None:
+        hub.add(org_login("a"), owner=ORG_A, kind=KIND, primary=True)
+        hub.list_refusals[ORG_A] = (503, {"error": "unavailable"})
+        before = len(env.hub.requests)
+        await renewer(env, endpoint).tick(FOLLOWS, NOW)
+        assert [item.target for item in env.hub.requests[before:]] == [LIST]
+        assert cache.unread(env.context) == {ORG_A}
+
+    run_org(store_dsn, body)
+
+
+def test_nothing_is_read_regularly_from_an_older_hub_or_without_the_organizations_key(store_dsn: str) -> None:
+    async def older(env: Env, endpoint: Endpoint, hub: SubscriptionHub) -> None:
+        hub.add(org_login("a"), owner=ORG_A, kind=KIND, primary=True)
+        before = len(env.hub.requests)
+        await renewer(env, endpoint).tick(desired(api=program_records.API - 1), NOW)
+        assert env.hub.requests[before:] == []
+
+    async def without_key(env: Env, endpoint: Endpoint) -> None:
+        SubscriptionHub(env.hub).install().add(org_login("a"), owner=ORG_A, kind=KIND, primary=True)
+        assert await program_records.is_org(env.context, ORG_A)
+        before = len(env.hub.requests)
+        await renewer(env, endpoint).tick(FOLLOWS, NOW)
+        assert env.hub.requests[before:] == []
+
+    run_org(store_dsn, older)
+    run(store_dsn, without_key)
 
 
 @pytest.mark.parametrize("step", ["further", "need"])

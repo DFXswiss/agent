@@ -56,7 +56,10 @@ record's. For the further ones (`Slot.record`), only towards a hub of `program_r
   request, `PUT /v1/device/subscriptions/{id}`);
 - the organization's list is read every `POLL_S` (and on its change notice, `credentials.reconcile`); between two lists
   the cached version decides whether a renewal is due, so a record costs no call of the hub until then; a record under
-  an older key epoch is sealed again (`subscriptions.reseal`, one try per `POLL_S`).
+  an older key epoch is sealed again (`subscriptions.reseal`, one try per `POLL_S`);
+- a device that holds the organization's key but does not renew its records reads the list and then the primary record
+  every `POLL_S` as well, and at once after a start of the daemon (`_follow`, `program_records.reread_regularly`): its
+  sessions open the cached records, and a change whose notice it missed reaches it no other way. It only reads.
 
 **What a record needs** (`quota.need`, design point 4 of the amendment): this device reads no quota of these records,
 but it opens them, so it reports for each record of an organization by its ID when it needs a login - the renewal was
@@ -283,7 +286,16 @@ class ProgramRenewer:
                 if not self._waits(report, now):
                     await self._guarded(report, now, self._report(owner, records, now))
                 seen.update(records)
-        self._forget(set(named), seen)
+        others = [org for org in await program_records.holding(self.context) if org not in named] if by_id else []
+        for org in others:
+            await self._guarded(Step(org, "records"), now, self._follow(org, desired, now))
+        self._forget(set(named), seen, set(others))
+
+    async def _follow(self, org: str, desired: Mapping[str, Any] | None, now: float) -> None:
+        """The records of an organization this device does not renew, read again every `POLL_S` (module docstring)."""
+        if now - self.listed.get(org, float("-inf")) >= POLL_S:
+            self.listed[org] = now
+            await program_records.reread_regularly(self.context, org, desired)
 
     async def _guarded(self, slot: Slot | Step, now: float, step: Awaitable[Any]) -> None:
         """One record, step or owner never stops the others."""
@@ -293,9 +305,12 @@ class ProgramRenewer:
             _line(self.context, f"program_renew_failed {slot} error={type(exc).__name__}")
             self.retry_at[slot.key] = now + renewal.RETRY_S
 
-    def _forget(self, named: set[str], seen: set[str]) -> None:
-        """Drop what is kept for owners this device no longer renews for and for records that are gone."""
-        per_owners: tuple[dict[str, Any], ...] = (self.listed, self.primary, self.further)
+    def _forget(self, named: set[str], seen: set[str], others: set[str]) -> None:
+        """Drop what is kept for owners this device no longer renews for and for records that are gone; the time of the
+        last list stays for the organizations it only follows (`others`)."""
+        for org in [name for name in self.listed if name not in named | others]:
+            del self.listed[org]
+        per_owners: tuple[dict[str, Any], ...] = (self.primary, self.further)
         for per_owner in per_owners:
             for owner in [name for name in per_owner if name not in named]:
                 del per_owner[owner]

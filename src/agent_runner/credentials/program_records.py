@@ -23,6 +23,9 @@ subscriptions. No record takes the place of another, and a caller that names a r
   reconcile reads both again - as the first program's list, the only read that clears its notice for an organization.
   A record whose own read fails after the list cleared the notice is read again as well: this device remembers the
   owner (`cache.unread`) until a round read everything.
+- `reread_regularly(context, owner, desired)`: the same list and the same read of the primary record without a notice,
+  on every device that holds the organization's key (`holding`) and does not renew its records
+  (`quota.program_renewal`): it heals a change whose notice was cleared before the device read it.
 - `store_login(...)`: the login of one record - by ID a further one or the primary one, without an ID the primary one.
 """
 
@@ -37,8 +40,10 @@ from psycopg import AsyncConnection
 from agent_runner.credentials import cache, identities, subscriptions
 from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused, Sleep
 from agent_runner.crypto.ids import uuid7
+from agent_runner.crypto.log.wraps import CRED
 from agent_runner.orgs.book import book_for
 from agent_runner.orgs.db import session
+from agent_runner.orgs.keys import newest_held
 from agent_runner.sync.http import HubRefusal, HubTransportError
 
 KIND = subscriptions.PROGRAM_KIND
@@ -64,6 +69,15 @@ async def is_org(context: Any, owner: str) -> bool:
     return owner in book.acting_orgs()
 
 
+async def holding(context: Any) -> list[str]:
+    """The organizations this device acts in whose credential key it holds itself (`orgs.keys.newest_held`)."""
+    book = book_for(context)
+    async with session(context.pool) as conn:
+        await book.ensure_loaded(conn)
+        held = await newest_held(conn, CRED)
+    return [org for org in book.acting_orgs() if org in held]
+
+
 async def sync(context: Any, owner: str, desired: Mapping[str, Any] | None) -> bool:
     """The organization's further records as the hub lists them (module docstring); False when nothing was read."""
     if not api(desired) or not await is_org(context, owner):
@@ -82,6 +96,12 @@ async def reread(context: Any, owner: str, desired: Mapping[str, Any] | None) ->
     if api(desired) and not await sync(context, owner, desired):
         return
     await cache.refresh_owner(context, owner, cache.ORG_KINDS)
+
+
+async def reread_regularly(context: Any, owner: str, desired: Mapping[str, Any] | None) -> None:
+    """The organization's records of the second program without a notice (module docstring)."""
+    if await sync(context, owner, desired):
+        await cache.refresh_owner(context, owner, cache.ORG_KINDS)
 
 
 def _id(record: Mapping[str, Any]) -> object:
