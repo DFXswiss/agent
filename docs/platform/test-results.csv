@@ -83,7 +83,7 @@ hub/contexts: merge obligations,2026-12-25T04:21:26Z,352.789,4,pass
 
 hub/contexts: pull request links and people,2026-12-25T00:43:55Z,342.494,4,pass
 
-hub/contexts: pull request watch,2026-12-25T01:25:46Z,307.262,4,pass
+hub/contexts: pull request watch,2026-12-25T09:48:16Z,294.421,2,fail
 
 hub/coordinator,2026-12-24T18:06:18Z,317.697,4,pass
 
@@ -215,7 +215,7 @@ hub/subscriptions,2026-12-25T04:46:50Z,189.288,2,pass
 
 hub/supervision,2026-12-25T03:54:23Z,134.678,4,pass
 
-hub/tasks,2026-12-25T09:20:38Z,219.095,2,pass
+hub/tasks,2026-12-25T09:53:53Z,185.065,2,fail
 
 hub/tasks: creation and prompts,2026-12-25T09:00:18Z,96.535,2,pass
 
