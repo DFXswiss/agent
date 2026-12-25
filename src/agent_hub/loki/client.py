@@ -26,8 +26,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+import ssl
 from collections.abc import Mapping
 from dataclasses import dataclass
+from functools import cache
 from typing import Any
 
 import httpx
@@ -42,6 +44,14 @@ MAX_MESSAGE_BYTES = 4096
 """The part of a refusal's body read as its message (`_message`); the hub shows at most `routes.MAX_MESSAGE` of it."""
 transport: httpx.AsyncBaseTransport | None = None
 """Tests replace the transport (None: the network)."""
+
+
+@cache
+def tls_context() -> ssl.SSLContext:
+    """The process's TLS context of these requests, with httpx's own trust (`SSL_CERT_FILE` and `SSL_CERT_DIR` count as
+    they are at the first query). A client without `verify=` loads the whole certificate bundle again, on the event
+    loop: about 7 ms of every query (ADR-1191; the runner's `agent_runner.httpshare.tls_context` does the same)."""
+    return httpx.create_ssl_context()
 
 
 class Refused(Exception):
@@ -93,6 +103,7 @@ async def _fetch(login: LokiLogin, params: Mapping[str, str]) -> tuple[int, byte
         httpx.AsyncClient(
             timeout=TIMEOUT_SECONDS,
             transport=transport,
+            verify=tls_context(),
             follow_redirects=False,
             headers=_headers(login),
             auth=httpx.BasicAuth(login.user, login.password),

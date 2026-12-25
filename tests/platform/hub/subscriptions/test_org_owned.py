@@ -27,8 +27,7 @@ from agent_hub.health import subscriptions as health_subscriptions
 from agent_hub.orgs.logs import platform_state
 from agent_hub.requests import purposes
 from agent_hub.requests import store as requests_store
-from agent_hub.subscriptions import routes as subscription_routes
-from agent_hub.subscriptions import store
+from agent_hub.subscriptions import orgowned, store
 from agent_hub.usage import polling
 from agent_hub.vnc import routes as vnc_routes
 from tests.platform.hub.central.test_central import root_public
@@ -701,7 +700,9 @@ def test_the_health_check_counts_the_organizations_own_waiting_subscription(
 
     states = health_subscriptions.StateStore()
     monkeypatch.setattr(health_subscriptions, "STATES", states)
-    config = SimpleNamespace(health_subscription_org=studio.org, platform_root_key=root_public())
+    config = SimpleNamespace(
+        health_subscription_org=studio.org, platform_root_key=root_public(), features=studio.hub.config.features
+    )
     context = SimpleNamespace(config=config, pool=studio.hub.pool, clock=studio.hub.clock)
     assert health_jobs.refresh_subscription_state(context) is True
     body = states.served(studio.org, studio.hub.clock()).state.body()
@@ -982,15 +983,9 @@ def test_a_refused_part_of_the_organizations_rotation_changes_nothing(
     assert _rotation_state(studio) == before
 
 
-ROTATION_RECORDS = 2 * records.MAX_SUBSCRIPTIONS + records.MAX_GITHUB_RECORDS + len(records.ORG_SINGLE_KINDS)
-"""Every record an organization can hold: the further subscriptions of both agent programs, its `github` records and
-one primary record per kind of `records.ORG_SINGLE_KINDS` (its KAS login included), which every rotation must carry."""
-
-
-def test_the_organizations_rotation_takes_every_record_the_organization_can_hold(desk: Any) -> None:
-    """`RotateBody.records` and the contract admit `ROTATION_RECORDS` records (validation lets them through to
-    `rotate_org`, which refuses the repeated record as `version_conflict`); one more is `request_invalid` at
-    `/records`, and nothing changes."""
+def test_the_organizations_rotation_in_one_request_takes_as_many_records_as_its_contract(desk: Any) -> None:
+    """`rotate_org` judges `MAX_ROTATED` records (the repeated one is a `version_conflict`); one more is `size_exceeded`
+    with the reason `rotation_in_parts` (`test_org_rotation_parts.py`), and nothing changes."""
     studio = _studio(desk)
     scene = studio.scene
     _first_key(studio)
@@ -999,25 +994,25 @@ def test_the_organizations_rotation_takes_every_record_the_organization_can_hold
     wraps = [studio.wrap(scene.admin, 2, recipient) for recipient in (scene.device, scene.other_device, scene.admin)]
     sealed = _resealed(studio, record_id)
     url = f"/v1/orgs/{studio.org}/credentials/rotate"
-    at_bound = scene.admin.browser.post(url, json={"epoch": 2, "wraps": wraps, "records": [sealed] * ROTATION_RECORDS})
+    body = {"epoch": 2, "wraps": wraps, "records": [sealed] * orgowned.MAX_ROTATED}
+    at_bound = scene.admin.browser.post(url, json=body)
     assert (at_bound.status_code, at_bound.json()) == (409, {"error": "version_conflict"})
-    beyond = scene.admin.browser.post(
-        url,
-        json={"epoch": 2, "wraps": wraps, "records": [sealed] * (ROTATION_RECORDS + 1)},
-        extensions=NOT_CONTRACT,
-    )
+    body["records"] = [sealed] * (orgowned.MAX_ROTATED + 1)
+    beyond = scene.admin.browser.post(url, json=body, extensions=NOT_CONTRACT)
     assert (beyond.status_code, beyond.json()) == (
         400,
-        {"error": "request_invalid", "detail": {"pointers": ["/records"]}},
+        {"error": "size_exceeded", "detail": {"reason": "rotation_in_parts"}},
     )
     assert _rotation_state(studio) == before
 
 
-def test_the_contract_bounds_the_organizations_rotation_like_the_hub() -> None:
-    contract = json.loads((ROOT / "contracts" / "api" / "org-credentials-rotate.request.json").read_text("utf-8"))
-    bound = subscription_routes.RotateBody.model_fields["records"].metadata
-    assert contract["properties"]["records"]["maxItems"] == ROTATION_RECORDS
-    assert [item.max_length for item in bound if hasattr(item, "max_length")] == [ROTATION_RECORDS]
+@pytest.mark.parametrize(
+    ("request_of", "bound"),
+    [("org-credentials-rotate", orgowned.MAX_ROTATED), ("org-credentials-rotation-records", orgowned.MAX_PART)],
+)
+def test_the_contract_bounds_the_organizations_rotation_like_the_hub(request_of: str, bound: int) -> None:
+    contract = json.loads((ROOT / "contracts" / "api" / f"{request_of}.request.json").read_text("utf-8"))
+    assert contract["properties"]["records"]["maxItems"] == bound
 
 
 @switched_off

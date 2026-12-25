@@ -148,15 +148,40 @@ export function loginProgress(original: RequestView, followUp: RequestView | nul
 /** Seals and posts `program.login {kind: "openai_subscription"}` to `device` (the owner decision of 2026-12-14): the
  * device runs the program's device-code login, answers `authorize` with the address and, where the program shows one,
  * the code to confirm there, then stores the owner's `openai_subscription` record under `CK` itself and answers `done`
- * - the token never reaches the browser. No follow-up: the person confirms at the provider, not here. */
-export async function startProgramLogin(context: RequestsContext, device: string): Promise<PreparedRequest> {
+ * - the token never reaches the browser. No follow-up: the person confirms at the provider, not here. With `target` the
+ * login of an organization's subscription by an active admin (ADR-1882 as amended): without `subscriptionId` its primary
+ * record, which every device takes; with it that record - a stored one or a new further one -, named as the request's
+ * `slot` too, and only then with a label and a note. */
+export async function startProgramLogin(
+  context: RequestsContext,
+  device: string,
+  target?: ProgramLoginTarget,
+): Promise<PreparedRequest> {
+  const id = target?.subscriptionId;
   const prepared = await prepareRequest(context, {
     device,
     kind: 'program.login',
-    body: { kind: 'openai_subscription' },
+    body: {
+      kind: 'openai_subscription',
+      ...(id !== undefined && {
+        subscription_id: id,
+        ...(target?.name !== undefined && { name: target.name }),
+        ...(target?.note !== undefined && { note: target.note }),
+      }),
+    },
+    ...(target !== undefined && { org: target.org }),
+    ...(id !== undefined && { slot: id }),
   });
   await submitRequest(context, prepared);
   return prepared;
+}
+
+/** The organization's subscription a `program.login` fills (`startProgramLogin`). */
+export interface ProgramLoginTarget {
+  readonly org: string;
+  readonly subscriptionId?: string;
+  readonly name?: string;
+  readonly note?: string;
 }
 
 export type ProgramLoginProgress =

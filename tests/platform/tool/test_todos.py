@@ -160,7 +160,7 @@ def test_the_refusals_of_the_hub(code: str, detail: dict[str, Any], reason: str 
 
 
 def test_an_error_without_a_code_of_the_hub_comes_as_it_is() -> None:
-    error = PlatformError("network_error")
+    error = PlatformError("hub_unreachable")
     hub = Hub(error)
     with pytest.raises(PlatformError) as caught:
         todos.todo_drop(hub, TASK, TODO)  # type: ignore[arg-type]

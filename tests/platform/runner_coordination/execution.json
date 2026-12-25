@@ -168,6 +168,7 @@
       "/v1/device/github-identities/{}": "credential"
     },
     "agent_runner.credentials.subscriptions": {
+      "/v1/device/state": "credential",
       "/v1/device/subscriptions": "credential"
     },
     "agent_runner.doctor.checks": {
