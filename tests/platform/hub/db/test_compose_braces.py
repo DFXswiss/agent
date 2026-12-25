@@ -115,6 +115,8 @@ OTHER_BRACES = {
     "20261224120548_org_kas": "`POST /v1/orgs/{org}/kas/move`",
     # the list of a person's open deploy requests named in a comment (ADR-849 section 7, #2212)
     "20261221150000_deploy_attention": "`GET /v1/orgs/{org}/deploy-attention`",
+    # the route whose pages the two indexes serve, named in their comment (ADR-1191, #2704)
+    "20261224191918_event_kind_order": "`GET /v1/scopes/{scope_id}/events`",
 }
 """Later migrations with a brace the old way read as a placeholder as well, and the text `compose` keeps."""
 REFUSED_THE_OLD_WAY = (*QUANTIFIED, *OTHER_BRACES)

@@ -129,9 +129,11 @@ def test_every_pull_holds_the_bound_at_volume(
     estate: Estate, fleet: Fleet, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     caplog.set_level(logging.INFO, logger=timing.LOGGER)
+    # the comparison first: `scripts/measure_response_time.py` enters the newest answer, which must be the pull as it is
+    with monkeypatch.context() as patched:
+        patched.setattr(pull, "pull_page", pull_before)
+        for name, news in (("nothing new", 0), ("news", NEWS)):
+            _case(estate, fleet, caplog, f"{name} (reads per scope, before)", news)
     now = {name: _case(estate, fleet, caplog, name, news) for name, news in (("nothing new", 0), ("news", NEWS))}
-    monkeypatch.setattr(pull, "pull_page", pull_before)
-    for name, news in (("nothing new", 0), ("news", NEWS)):
-        _case(estate, fleet, caplog, f"{name} (reads per scope, before)", news)
     for name, found in now.items():
         assert max(item[0] for item in found) <= BOUND_MS, name

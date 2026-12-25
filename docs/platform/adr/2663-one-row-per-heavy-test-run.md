@@ -42,6 +42,13 @@ It amends [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md) poi
    Their rows come from their own commands, or from the list of jobs of a run of `heavy-results`.
 8. The jobs `pytest`, `combine` and `e2e merge` have no row any more.
    They judge the coverage and the inventory of a whole suite, which no single run has; they still run and fail with their suite.
+9. `code` of the definition says which runs a source file touches (amendment of 2026-12-25).
+   For a directory of the source it names the directories of its tests, and a source file belongs to the run that would hold a test of the same path and name there.
+   Many source files have such a test, but it lies in a run by its directory alone, for example `guest/basics`, so their path does not tell their topic.
+   Such a file has an entry of its own when at most five runs import it; the entry names one test file of each of these runs, and the file touches all of them.
+   A light test compares these entries with the imports of all tests: it fails for a test file that does not import the source file and for a run that imports it and is missing.
+   A file that more runs import, such as the configuration or the database layer, has no entry and stays central.
+   So does a file whose imports do not settle its runs.
 
 ## What each job of a suite is now
 

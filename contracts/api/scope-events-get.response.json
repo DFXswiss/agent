@@ -22,6 +22,10 @@
     "next_before": {
       "$ref": "../common.json#/$defs/next_after",
       "description": "only with before (KOR-44): the smallest returned scope_seq while older matching events exist, else null"
+    },
+    "short": {
+      "const": true,
+      "description": "only when the page ended before limit events although further matching events exist (its bytes or its time, ADR-1191): the reader goes on behind it"
     }
   },
   "required": [
