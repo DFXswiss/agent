@@ -1169,7 +1169,7 @@ POST /v1/tasks,13.4,2026-12-25T09:22:58.198Z
 
 POST /v1/tasks/rank,0,0
 
-GET /v1/tasks/{task},285.4,2026-12-24T08:58:09.290Z
+GET /v1/tasks/{task},3.9,2026-12-25T09:02:05.547Z
 
 PUT /v1/tasks/{task}/agent-profile,0,0
 
