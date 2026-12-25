@@ -995,11 +995,36 @@ def start_hub(
     _LIVE_IMAGES.append(scheduler_occupancy.counting_images())
     try:
         with TestClient(app, base_url=config.public.origin) as base, inline_decisions(app.state.hub):
-            base.event_hooks = {"request": [check_contract_request], "response": [check_contract_response]}
+            base.event_hooks = {
+                "request": [check_contract_request],
+                "response": [check_contract_response, placed_after_the_answer],
+            }
             yield HubHarness(app=app, config=config, clock=clock, keys=keys, pool=pool, base=base)
     finally:
         _LIVE_BINDINGS.pop()
         _LIVE_IMAGES.pop()
+
+
+PLACING_ROUTES = re.compile(r"/v1/tasks(/[^/]+/prompts)?")
+"""The paths of `POST /v1/tasks` and `POST /v1/tasks/{task}/prompts`: each leaves the main session it creates for the
+scheduler's worker right after its answer (ADR-2431 decision 9 as amended, `agent_hub.scheduler.core.AFTER_ANSWER`)."""
+SCHEDULER_HELD = threading.Event()
+"""Set while a test holds the scheduler's worker on purpose to see what a request left for it
+(`tests/platform/hub/scheduler/test_after_answer.held`): `placed_after_the_answer` then does not wait for it."""
+
+
+def placed_after_the_answer(response: httpx.Response) -> None:
+    """After the answer of a route that leaves its new main session for the scheduler's worker (`PLACING_ROUTES`):
+    wait until the worker ran (`agent_hub.scheduler.signals.wait`), so the caller reads the placement when the call
+    returned, as `inline_decisions` does for the access worker. The worker runs on its own thread as in production, and
+    its statements count under `signal scheduler`, never under the route. Not while a test holds the worker
+    (`SCHEDULER_HELD`). Only these routes: each takes the global audit lock itself, so a test that holds that lock calls
+    neither, and the wait never meets a placement that waits for the test."""
+    from agent_hub.scheduler import signals as scheduler_signals  # noqa: PLC0415 - imported with the app's areas
+
+    request = response.request
+    if request.method == "POST" and PLACING_ROUTES.fullmatch(request.url.path) and not SCHEDULER_HELD.is_set():
+        scheduler_signals.wait()
 
 
 class _Inline:

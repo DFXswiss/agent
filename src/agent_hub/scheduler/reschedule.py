@@ -55,12 +55,17 @@ section 5), then its task's pin (`load.pinned`).
 No request runs it, whether the switch `child_anywhere` is on or off (ADR-2431; with the switch on rule E-92 asks the
 same, Review 2 of #2046 at 0420519e, finding 4): a request that would place a number of sessions -
 `PUT /v1/tasks/{task}/placement`, the attempts after a stored model credential (`agent_hub.sessions.model_retry`), the
-starts of `POST /v1/device/pr-watch` (`agent_hub.contexts.watch`) - creates them waiting (`core.AFTER_ANSWER`) or leaves
-the waiting ones as they are and records the signal `core.WAITING_SIGNAL` of their workgroup (`core.after_answer`);
-after its commit the subscriber queues this function for that workgroup on the scheduler's worker
-(`agent_hub.scheduler.signals.on_waiting`, which hands it to `on_workgroup`), which places them right after the answer,
-and the job `scheduler.reschedule` places them within 15 s when no context was bound. The callers are that worker
-(`agent_hub.scheduler.signals`) and the job (`agent_hub.scheduler.jobs`).
+starts of `POST /v1/device/pr-watch` (`agent_hub.contexts.watch`) - and, since ADR-2431 decision 9 was amended, a
+request that creates one main session - `POST /v1/tasks` and a follow-up prompt (`agent_hub.tasks.service`) - creates
+them waiting (`core.AFTER_ANSWER`) or leaves the waiting ones as they are and records the signal `core.WAITING_SIGNAL` of
+their workgroup (`core.after_answer`); after its commit the subscriber queues this function for that workgroup on the
+scheduler's worker (`agent_hub.scheduler.signals.on_waiting`, which hands it to `on_workgroup`), which places them right
+after the answer, and the job `scheduler.reschedule` places them within 15 s when no context was bound or the hub
+process ended before the worker ran (its queue lives in memory; the waiting session is the durable mark). The callers
+are that worker (`agent_hub.scheduler.signals`) and the job (`agent_hub.scheduler.jobs`). A main session is preferred,
+without a chosen device, on the device of the workgroup's booked Mac, as `load.decide` prefers it
+(`load.mac_preference`, ADR-1106). A follow-up's new main session that this pass leaves waiting for a device tells the
+authors of its prompts, as the follow-up's request did before (`_told_waiting`).
 """
 
 from __future__ import annotations
@@ -78,7 +83,7 @@ import psycopg
 from agent_hub.audit.chain import AuditHeld, try_audit_lock
 from agent_hub.db.pool import transaction
 from agent_hub.scheduler import health, load, occupancy
-from agent_hub.scheduler.core import Candidate, Decision, NoPlacement, Placement
+from agent_hub.scheduler.core import CATEGORIES, WAITING_FOR_DEVICE, Candidate, Decision, NoPlacement, Placement
 from agent_hub.sessions import child_retry
 from agent_hub.sessions import jobs as sessions_jobs
 from agent_hub.sessions.derive import STOPPED
@@ -354,8 +359,10 @@ def _one(
     # ADR-1452: the occupancy of now, after the placement lock (the task and session rows are held; for a child with the
     # switch on `_waiting` took it already, so this waits for nothing; else the wait of `develop`)
     occupancy.lock(connection)
-    found = load.candidates(connection, wg, now, online_seconds)
-    owned = load.with_owner(connection, load.refreshed(connection, found), task.owner_id)
+    # the disk reservations are read once, after the lock (`load.refreshed`): the read of `candidates` was always
+    # replaced unread (V7 of the hub call inventory, as `load.decide`)
+    found = load.candidates(connection, wg, now, online_seconds, reserved_now=False)
+    owned =load.with_owner(connection, load.refreshed(connection, found), task.owner_id)
     # a canary task goes only to the device its rollout named (ADR-1821 section 13, `load.held`)
     owned = load.held(connection, owned, task_id, now, online_seconds)
     # only the devices that run the task's program (ADR-1027, `load.with_runtime`)
@@ -392,7 +399,8 @@ def _one(
     # main session (ADR-2431: the sessions a request leaves for this worker keep its rule)
     keyed = load.with_monitor_keys(connection, running, wg, task_id)
     pin = load.preference(connection, task_id, load.task_pin(connection, task_id), task.owner_id, now)
-    pick, preferred = load.pinned(keyed, pin)
+    # without a chosen device the device of the workgroup's booked Mac, as `load.decide` prefers it (ADR-1106)
+    pick, preferred = load.pinned(keyed, load.mac_preference(connection, wg, pin, now))
     # the platform's attempt after a failed start, or after a resume the watchdog ended, avoids the device it failed on
     # (rule E-78 point 6, `health.avoided`)
     avoid = health.avoided(connection, session_id)
@@ -407,4 +415,36 @@ def _one(
     if isinstance(decision, NoPlacement) and decision.reason == task.state_reason:
         return 0
     place(connection, task, session_id, decision, now, actor=HUB, effects=effects)
+    if isinstance(decision, NoPlacement) and task.state_reason is None:
+        _told_waiting(connection, session_id, decision, now, effects)
     return 1 if isinstance(decision, Placement) else 0
+
+
+FOLLOW_UP_SQL = (
+    "SELECT s.created_at > t.created_at AND f.reason IS NULL FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
+    " JOIN hub.session_transition f ON f.session_id = s.id AND f.seq = 1 WHERE s.id = %s AND s.depth = 0"
+)
+"""Whether a waiting session is the main session a follow-up prompt created (`agent_hub.tasks.service.add_prompt`):
+a main session created after its task - the main session of a new task is created with it, at the task's own time -
+whose first transition has no reason (the other routes that leave a main session for this worker name theirs: the
+attempt after a model credential, after a refusal for capacity and the start of a conflict report)."""
+
+
+def _told_waiting(connection: Any, session_id: UUID, decision: NoPlacement, now: datetime, effects: Effects) -> None:
+    """The notice the request of a follow-up gave before ADR-2431 decision 9 was amended: a follow-up's new main
+    session that this worker leaves waiting for a device (a reason of the category `waiting_for_device`) - it waited
+    without a reason since the request (`core.AFTER_ANSWER`) - tells the authors of its prompts once
+    (`prompt.waiting_for_device`, `notifications.rules.waiting_rule`, KOR-46). The rows go out after the commit through
+    the notification worker (`rules.WRITTEN`). The main session of a new task notifies nobody, as before (its creator
+    sees the reason with the task); a session with another reason is told nothing here."""
+    from agent_hub.notifications import rules  # noqa: PLC0415 - the notifications area reads the sessions modules
+    from agent_hub.sessions import prompts  # noqa: PLC0415 - the routing imports the scheduler
+
+    if CATEGORIES.get(decision.reason) != WAITING_FOR_DEVICE:
+        return
+    found = connection.execute(FOLLOW_UP_SQL, (session_id,)).fetchone()
+    if found is None or not found[0]:
+        return
+    pending = [prompt.event_id for prompt in prompts.routing_of(connection, [session_id])[str(session_id)].pending]
+    for row in rules.waiting_rule(connection, pending, now):
+        effects.signal(rules.WRITTEN, notification_id=row.id)

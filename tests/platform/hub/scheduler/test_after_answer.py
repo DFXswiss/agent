@@ -11,9 +11,16 @@ and the scheduler's worker places them right after the answer, by the rule of `s
   worker never did (a process that ended before it ran, a task whose transaction raised there) from the open marks
   (`model_retry.catch_up`); a credential change that is no such write (a rotation, a transfer) starts nothing.
 
+- `POST /v1/tasks` and a follow-up prompt that creates a main session (ADR-2431 decision 9 as amended) create it
+  waiting and answer it so; the worker places it right after the answer by the rule of every waiting session (the
+  chosen device of an operator first), a follow-up's session that waits for a device tells the prompt's author once
+  (`prompt.waiting_for_device`, as the request did) while a new task notifies nobody, and the job
+  `scheduler.reschedule` places a session whose worker never ran (the hub process ended between the answer and it).
+
 While the worker is held (`held`) the answer and the database show the state before the placement; once it ran, the
 sessions are where the in-request path put them, with the same `session.start` hints, and a placement that fails
-shows its reason as before. The starts of `POST /v1/device/pr-watch` are tested in
+shows its reason as before. Outside `held` the test client waits for the worker after the two routes above
+(`tests/platform/hub/conftest.placed_after_the_answer`). The starts of `POST /v1/device/pr-watch` are tested in
 `tests/platform/hub/contexts/test_pr_watch.py`."""
 
 from __future__ import annotations
@@ -34,8 +41,10 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.scheduler import jobs, load
 from agent_hub.scheduler import signals as scheduler_signals
+from agent_hub.scheduler.core import CATEGORIES, WAITING_FOR_DEVICE
 from agent_hub.sessions import model_retry, taskstate
 from agent_hub.stream.publish import MemoryPublisher
+from tests.platform.hub.conftest import SCHEDULER_HELD
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.placement.test_placement import grant_operator
 from tests.platform.hub.scheduler.test_capacity_refusal import mains
@@ -49,12 +58,14 @@ MODEL_KIND = "anthropic_api_key"
 @contextmanager
 def held() -> Iterator[None]:
     """The scheduler's worker held until the block ends: what a request leaves for it is not done yet; then it runs
-    and is drained (`signals.wait`)."""
+    and is drained (`signals.wait`). The test client does not wait for it meanwhile (`SCHEDULER_HELD`)."""
     gate = threading.Event()
     blocker = scheduler_signals._worker.submit(gate.wait)
+    SCHEDULER_HELD.set()
     try:
         yield
     finally:
+        SCHEDULER_HELD.clear()
         gate.set()
         blocker.result()
         scheduler_signals.wait()
@@ -851,6 +862,136 @@ def test_the_reads_of_the_owners_failed_tasks_take_the_partial_index(desk: Desk)
     assert any("Index Cond" in line and "state_at" in line for line in plans[1].splitlines()), plans[1]
     assert "model_retry_due_open" in marks_plan, marks_plan
     assert "task_pkey" in raised_plan, raised_plan
+
+
+def waiting_notices(desk: Desk) -> list[tuple[str, str]]:
+    """`(recipient, prompt event)` of every `prompt.waiting_for_device` row, oldest first."""
+    found = desk.rows(
+        "SELECT recipient_id::text, ref FROM hub.notification WHERE kind = 'prompt.waiting_for_device'"
+        " ORDER BY created_at, ref"
+    )
+    return [(str(recipient), str(ref)) for recipient, ref in found]
+
+
+def ended(desk: Desk, session: str) -> None:
+    """The placed main session `session` ended by its device before it delivered a prompt: the next prompt creates a
+    new main session (no session is carried over)."""
+    on = desk.scene.device if device_of(desk, session) == desk.scene.device.id else desk.scene.other_device
+    desk.walk(session, "vm_assigning", device=on)
+    desk.hub.clock.advance(1)
+    desk.transition(session, "stopped", device=on)
+
+
+def test_a_new_task_leaves_its_main_session_for_the_worker(desk: Desk, published: MemoryPublisher) -> None:
+    """ADR-2431 decision 9 as amended: the request answers the task `scheduling` without a reason and its main session
+    without a device; nothing is placed and no device is told before the worker ran; then the session is placed, its
+    device gets `session.start` and the task is `starting`, as the request did before."""
+    published.clear()
+    with held():
+        response = desk.create(desk.scene.writer)
+        assert response.status_code == 200, response.text
+        body = response.json()
+        task, session = body["task"]["task_id"], body["session"]["session_id"]
+        assert (body["task"]["state"], body["task"]["state_reason"]) == ("scheduling", None)
+        assert (body["session"]["state"], body["session"]["device_id"]) == ("requested", None)
+        assert device_of(desk, session) is None
+        assert hints(published, kind="session.start") == []
+    assert device_of(desk, session) in {desk.scene.device.id, desk.scene.other_device.id}
+    assert [hint["session_id"] for hint in hints(published, kind="session.start")] == [session]
+    assert desk.task(task)["state"] == "starting"
+
+
+def test_a_follow_up_leaves_its_new_main_session_for_the_worker(desk: Desk, published: MemoryPublisher) -> None:
+    """A follow-up after the main session ended: the request routes the prompt to a new main session that waits without
+    a device; the worker places it right after the answer."""
+    task, first = desk.started()
+    ended(desk, first)
+    published.clear()
+    with held():
+        response = desk.prompt(desk.scene.writer, task)
+        assert response.status_code == 200, response.text
+        session = response.json()["session_id"]
+        assert session != first
+        assert device_of(desk, session) is None
+        assert (desk.task(task)["state"], desk.task(task)["state_reason"]) == ("scheduling", None)
+        assert hints(published, kind="session.start") == []
+    assert device_of(desk, session) in {desk.scene.device.id, desk.scene.other_device.id}
+    assert [hint["session_id"] for hint in hints(published, kind="session.start")] == [session]
+    assert desk.task(task)["state"] == "starting"
+
+
+def test_the_worker_places_a_new_task_on_the_operators_chosen_device(desk: Desk, fleet: Fleet) -> None:
+    """The chosen device of a `POST /v1/tasks` (an operator's preference, rule E-78 point 6) is checked in the request
+    and stored with the task; the worker places the session there, as the request's own placement did."""
+    grant_operator(desk, fleet, desk.scene.writer)
+    scheduler_signals.wait()
+    writer = desk.scene.writer
+    for device in (desk.scene.other_device, desk.scene.device):
+        task = str(uuid7())
+        body = {
+            "task_id": task,
+            "wg_id": desk.wg,
+            "events": desk.task_events(writer, task, None),
+            "placement": {"device_id": device.id, "vm_id": None},
+        }
+        response = writer.browser.post("/v1/tasks", json=body)
+        assert response.status_code == 200, response.text
+        assert device_of(desk, response.json()["session"]["session_id"]) == device.id
+
+
+def test_a_follow_up_that_waits_for_a_device_tells_its_author(desk: Desk) -> None:
+    """The failure the request reported stays visible from the worker: no device is online, so the follow-up's new
+    main session waits with a reason of the category `waiting_for_device`, and the prompt's author gets
+    `prompt.waiting_for_device` once, as the request gave it before; a new task in the same state notifies nobody (its
+    creator sees the reason with the task), as before."""
+    writer = desk.scene.writer
+    task, first = desk.started()
+    ended(desk, first)
+    all_offline(desk)
+    created, _session = desk.started()
+    expected = desk.task(created)["state_reason"]
+    assert CATEGORIES.get(expected) == WAITING_FOR_DEVICE
+    assert waiting_notices(desk) == []
+    event = desk.prompt_event(writer, task)
+    with held():
+        response = desk.prompt(writer, task, event)
+        assert response.status_code == 200, response.text
+        assert (desk.task(task)["state"], desk.task(task)["state_reason"]) == ("scheduling", None)
+        assert waiting_notices(desk) == []
+    assert (desk.task(task)["state"], desk.task(task)["state_reason"]) == ("scheduling", expected)
+    assert device_of(desk, response.json()["session_id"]) is None
+    assert waiting_notices(desk) == [(writer.id, event["header"]["id"])]
+    # a later pass of the job finds the same reason and tells nobody again
+    jobs.sweep(desk.hub.app.state.hub)
+    scheduler_signals.wait()
+    assert waiting_notices(desk) == [(writer.id, event["header"]["id"])]
+
+
+def test_a_main_session_whose_worker_never_ran_is_placed_by_the_job(desk: Desk, published: MemoryPublisher) -> None:
+    """The hub process ends between the answer and the worker (its queue lives in memory, so the queued placement is
+    lost): the new task's main session and a follow-up's stay waiting without a reason; the job `scheduler.reschedule`
+    (every 15 s, also right after a start) places both, from the waiting sessions themselves."""
+    task, first = desk.started()
+    ended(desk, first)
+    with pytest.MonkeyPatch.context() as lost:
+        lost.setattr(scheduler_signals, "_queue", lambda *_args: None)  # nothing reaches the worker any more
+        created, session = desk.started()
+        response = desk.prompt(desk.scene.writer, task)
+        assert response.status_code == 200, response.text
+        follow_up = response.json()["session_id"]
+        scheduler_signals.wait()
+        assert (device_of(desk, session), device_of(desk, follow_up)) == (None, None)
+        for waiting in (created, task):
+            assert (desk.task(waiting)["state"], desk.task(waiting)["state_reason"]) == ("scheduling", None)
+    # a new hub process: its job runs
+    published.clear()
+    assert jobs.sweep(desk.hub.app.state.hub) >= 2
+    scheduler_signals.wait()
+    assert device_of(desk, session) is not None
+    assert device_of(desk, follow_up) is not None
+    assert {hint["session_id"] for hint in hints(published, kind="session.start")} == {session, follow_up}
+    assert desk.task(created)["state"] == "starting"
+    assert desk.task(task)["state"] == "starting"
 
 
 def test_a_model_credential_without_a_device_shows_the_reason(desk: Desk) -> None:
