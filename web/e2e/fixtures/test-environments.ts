@@ -295,9 +295,13 @@ export interface EnvironmentRun {
   readonly outputDir: string;
   /** How long a request may stay without a sign of an answer. */
   readonly timeoutMs: number;
+  /** The most anonymous API requests the run sends in any `windowMs`; null: no pace (`environment-pace.ts`). */
+  readonly pace: { readonly requests: number; readonly windowMs: number } | null;
 }
 
 const TIMEOUT_MS = 30_000;
+/** Two thirds of what the hub allows a source: 30 a minute (`agent_hub/http/limits.py`). */
+const PACE = { requests: 20, windowMs: 60_000 };
 
 /** The run named by E2E_RUN_ENVIRONMENT; a missing or unknown name stops it before anything is sent. */
 export function resolveEnvironmentRun(env: NodeJS.ProcessEnv): EnvironmentRun {
@@ -314,6 +318,7 @@ export function resolveEnvironmentRun(env: NodeJS.ProcessEnv): EnvironmentRun {
       allowed: loadAllowedRequests(),
       outputDir: join(WEB_DIR, 'environment-results', name),
       timeoutMs: TIMEOUT_MS,
+      pace: PACE,
     };
   }
   if (name === '' || name === 'ci' || !testConfig)
@@ -329,7 +334,7 @@ export function resolveEnvironmentRun(env: NodeJS.ProcessEnv): EnvironmentRun {
  * proves the run mode against a local server: a loopback origin only, and `allowed` is the versioned list when absent.
  */
 function testOnlyRun(name: string, config: unknown): EnvironmentRun {
-  const { origin, specsDir, specs, outputDir, allowed, timeoutMs } = config as Partial<EnvironmentRun>;
+  const { origin, specsDir, specs, outputDir, allowed, timeoutMs, pace } = config as Partial<EnvironmentRun>;
   const errors = allowed === undefined ? [] : allowedListErrors(allowed);
   if (!/^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(origin ?? '')) errors.push('origin must be a loopback origin');
   if (!isAbsolute(specsDir ?? '') || !existsSync(specsDir!)) errors.push('specsDir must be an existing directory');
@@ -344,5 +349,6 @@ function testOnlyRun(name: string, config: unknown): EnvironmentRun {
     outputDir: outputDir!,
     allowed: allowed ?? loadAllowedRequests(),
     timeoutMs: timeoutMs ?? TIMEOUT_MS,
+    pace: pace ?? null,
   };
 }
