@@ -500,10 +500,14 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: 'the views of a topic as its page bar (a registry of a handful, each package adds one)',
   },
+  'src/ui/screens/board/parts.tsx': {
+    count: 1,
+    reason: 'native <option>s of the boards of a topic (a handful), shared by the board and the backlog',
+  },
   'src/ui/screens/board/BoardScreen.tsx': {
-    count: 7,
+    count: 6,
     reason:
-      'the status board of a topic, each list bounded: the boards of the topic as choices (a handful), the figures of ' +
+      'the status board of a topic, each list bounded: the figures of ' +
       'the summary (at most five), its columns (a handful) and their heads beside the lanes (from md and on a phone), ' +
       'the first ten cards of each column (the hub page of CARDS_SHOWN; every other one is on ' +
       'the full list /o/:org/topics/:topic/board/columns/:column) and the first ten lanes (every other one is on ' +
@@ -519,8 +523,29 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'as drop targets while a handle is lifted (at most 364, never shown as a list)',
   },
   'src/ui/screens/tasks/CaptureWork.tsx': {
+    count: 2,
+    reason:
+      'native <option>s of the types a topic offers (at most 105, the hub bound of a topic list) and of the open ' +
+      'sprints of its Scrum boards (at most 20 per board, the hub bound)',
+  },
+  // the backlog and the sprints of a topic (ADR-906 sections 4 and 10, WM-21)
+  'src/ui/screens/backlog/BacklogScreen.tsx': {
+    count: 3,
+    reason:
+      'the backlog of a topic, each list bounded: native <option>s of its further open sprints (at most 19 of the hub ' +
+      'bound of 20; the page shows two sprints), the first tasks of a part (three of a sprint, ten of the backlog ' +
+      'proper; every other one is on the full list /o/:org/topics/:topic/backlog/sprints/:sprint or /backlog/tasks), ' +
+      'and native <option>s of the planned sprints a completed sprint hands its tasks to (at most 19)',
+  },
+  'src/ui/screens/backlog/parts.tsx': {
+    count: 2,
+    reason:
+      "the three figures of a sprint's health (to do, in progress, completed) and native <option>s of a board's open " +
+      'sprints (at most 20, the hub bound)',
+  },
+  'src/ui/screens/task/work/SprintField.tsx': {
     count: 1,
-    reason: 'native <option>s of the types a topic offers (at most 105, the hub bound of a topic list)',
+    reason: "native <option>s of the open sprints of the Scrum boards of a task's topic (at most 20 per board)",
   },
   'src/ui/work/icons.tsx': { count: 1, reason: 'the paths of one icon (at most eight)' },
   // the organization's configuration of work management (ADR-906 sections 2 and 10, WM-19a)

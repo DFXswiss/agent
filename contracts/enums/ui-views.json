@@ -194,6 +194,8 @@
       "/o/:org/topics/:topic/timeline/all",
       "/o/:org/topics/:topic/board/columns/:column",
       "/o/:org/topics/:topic/board/lanes",
+      "/o/:org/topics/:topic/backlog/sprints/:sprint",
+      "/o/:org/topics/:topic/backlog/tasks",
       "/o/:org/topics/:topic/settings/types",
       "/o/:org/settings/issue-types",
       "/o/:org/settings/issue-types/all",

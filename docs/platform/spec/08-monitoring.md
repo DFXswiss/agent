@@ -648,6 +648,11 @@ The hub measures it itself (`agent_hub.http.timing`); how an operator reads it i
     Kept as parsed JSON, they take about two to four times `etag_mib` of the resident memory (the more, the smaller the answers).
   - `read_windows` and `read_ended` are the read log's open windows (at most `MAX_KEYS`, 50,000) and its ended windows whose repeat rows wait to be written (no bound while the writes fail; a sweep that writes them empties it); one window takes about 2 KiB.
   - The line carries only these figures, read from the process's own files and counters; where the C library is no glibc the job writes none.
+- **The connections prepared at the start** (`agent_hub.device.rehearsal`): one line per start, before the hub listens, on the logger `agent_hub.device_connections`, not passed on to the root logger.
+  - `hub.device_connections prepared= unprepared= failed= devices= ms= error=`
+  - `prepared` and `unprepared` count the connections of the device lane (10 together) with and without the statements of `GET /v1/device/state` prepared, `failed` those of the unprepared that met an error, `devices` the devices whose state was read (at most one per kind), `ms` the time the preparation held the start up, `error` the class and the SQLSTATE of the first error or `-`.
+  - WARNING when `error` is set, the limit of 5 s was reached, or a connection stayed unprepared although there was a device to read; else INFO.
+  - A connection the pool opens later is not prepared and not counted.
 - **The hub's own starts** (`agent_hub.health.restarts`, the job `health.restarts`, first pass right after the start): one line per start on the logger `agent_hub.restarts`, not passed on to the root logger.
   - `hub.start oom_kill= starts_1h= starts_24h= unclean_24h= clean=yes|no|first`
   - WARNING when `oom_kill` is above 0, `clean` is `no` or `starts_1h` is 3 or more; else INFO.
@@ -736,6 +741,8 @@ There is one hub process per database ([hub-operation.md §1](../runbooks/hub-op
   samples stay raw samples and never reach a rollup, so they add no runtime, CPU or memory to a task
   (`rollup.WORKVM_RAN`).
 - Every statement of the pass stays within the 100 ms of [ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) (#2752): the pass reads the buckets of the received samples once (`rollup.read_touched`) and gives them to each recompute as keys, a chunk, an hour, a two-hour bucket or a day per statement; the fold, the back-fills and the prunes go in such steps as well.
+  Limit: this is not proven for the passes that fold a history not folded yet, where one statement took over 100 ms in three of five runs on a test VM ([F-PR2752](../hub-call-inventory/F-PR2752.md)); production has folded its history.
+  Nor is it proven for the pass after hours of standstill, where `rollup.PRUNE_SAMPLES` took 136.4 ms once on a test VM with 2 cores.
   The pass stays one transaction; it folds about 25,000 rollups at most (`rollup.FOLD_BATCH`), and the next pass goes on from there.
 - Works for user-owned devices that have no DFX monitoring stack.
 - Usage, cost, context and quota values are not resource metrics; they arrive as `usage`/`quota` items
