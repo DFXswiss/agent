@@ -64,10 +64,10 @@ function moveOf(context: RequestsContext, org: string, program: Program, directi
   return { org, program, direction, userId, identity };
 }
 
-/** The user's own login of the second program, null without one. */
-async function ownProgram(context: RequestsContext, move: Move): Promise<OpenedLogin | null> {
+/** The user's own login of the second program (`program_missing` without one). */
+async function openOwnProgram(context: RequestsContext, move: Move): Promise<OpenedLogin> {
   const record = await fetchRecord(context, PROGRAM_KIND);
-  if (record === null) return null;
+  if (record === null) throw new RequestError('program_missing');
   const found = await openRecord(context, PROGRAM_KIND, record, await ownKeys(context, move.userId, move.identity));
   return {
     id: found.header.id as string,
@@ -76,15 +76,14 @@ async function ownProgram(context: RequestsContext, move: Move): Promise<OpenedL
   };
 }
 
-/** Opens the record at its present owner (module comment); `id` null: the user's own login of the second program. */
-async function open(context: RequestsContext, move: Move, id: string | null): Promise<OpenedLogin> {
+/** Opens the record `id` at its present owner (module comment). */
+async function open(context: RequestsContext, move: Move, id: string): Promise<OpenedLogin> {
   const toOrg = move.direction === 'to_org';
   if (toOrg && move.program === 'openai') {
-    const found = await ownProgram(context, move);
-    if (found === null || (id !== null && found.id !== id)) throw new RequestError('program_missing');
+    const found = await openOwnProgram(context, move);
+    if (found.id !== id) throw new RequestError('program_missing');
     return found;
   }
-  if (id === null) throw new RequestError('invalid_argument');
   const answer = await fetchSubscription(context, id);
   if (answer === null) throw new RequestError('not_found');
   const keys = toOrg ? await ownKeys(context, move.userId, move.identity) : await orgKeys(context, move.org);
@@ -100,8 +99,7 @@ async function open(context: RequestsContext, move: Move, id: string | null): Pr
 function checkRenewal(context: RequestsContext, move: Move, login: OpenedLogin): void {
   if (move.program !== 'openai' || typeof login.body.expires_at !== 'string') return;
   const expiry = Date.parse(login.body.expires_at);
-  if (Number.isFinite(expiry) && context.now() >= expiry - RENEW_BEFORE_MS - MOVE_MARGIN_MS)
-    throw new RequestError('renewal_due');
+  if (context.now() >= expiry - RENEW_BEFORE_MS - MOVE_MARGIN_MS) throw new RequestError('renewal_due');
 }
 
 /** `same_account` when the organization already holds a login of the account (module comment). One of its records that
@@ -218,7 +216,8 @@ export async function moveToOrg(
   target: { readonly program: 'claude'; readonly id: string } | { readonly program: 'openai' },
 ): Promise<void> {
   const move = moveOf(context, org, target.program, 'to_org');
-  const login = await open(context, move, target.program === 'claude' ? target.id : null);
+  const login =
+    target.program === 'claude' ? await open(context, move, target.id) : await openOwnProgram(context, move);
   checkRenewal(context, move, login);
   if (target.program === 'openai') await checkAccount(context, org, login);
   await run(context, move, login);
