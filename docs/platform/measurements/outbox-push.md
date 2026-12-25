@@ -6,7 +6,12 @@ That push ran beside a busy interpreter, by the code that measured it: `scripts/
 
 ## Figures before the repair
 
-Run `tr-30a8840f9091` on 2026-12-25, 2 cores, hub code of `develop`, all 11,765,396 events seeded.
+Two runs on 2026-12-25, both on 2 cores with the hub code of `develop` and all 11,765,396 events seeded.
+Both stand; neither replaces the other.
+
+### Run 1
+
+Run `tr-30a8840f9091`.
 Every push of it, slowest first in each case: [outbox-push/before-2026-12-25.txt](outbox-push/before-2026-12-25.txt).
 
 | Case | Pushes | Over 100 ms | Slowest (ms) | In statements | Outside | Wait for a connection | Wait for a thread | Collector | Largest statement |
@@ -26,15 +31,85 @@ Every push of it, slowest first in each case: [outbox-push/before-2026-12-25.txt
 - On an idle hub none of the 60 pushes took over 100 ms at this volume.
 - Both statements on `hub.event` keep one plan at 2.9, 5.9 and 11.8 million rows; the last is the full number, so no estimate is needed for it.
 
-What this run does not show:
+This run does not show which statement and which gap took the time, nor PostgreSQL's own times.
+The script took every push for a copy, because it looked for the receipts' insert at the start of a statement that begins with `WITH`.
+So its file calls all pushes `copy`; a push with 46 statements is an original, one with 6 a copy.
+The script was corrected for run 2.
 
-- **Which statement and which gap took the time.**
-  The script took every push for a copy, because it looked for the receipts' insert at the start of a statement that begins with `WITH`.
-  So the file calls all pushes `copy` and holds no statement by statement part; a push with 46 statements is an original, one with 6 a copy.
-  The script is corrected.
-- **Whether a statement waited in PostgreSQL or in the hub's process.**
-  PostgreSQL's own times belong to the missing part.
-- That the hub waits for the interpreter after each statement is therefore an assumption: the same statements take far longer beside the busy thread, which also occupies one of the two cores.
+### Run 2
+
+Run `tr-22da173c8498`, the same script corrected.
+Every push of it, and every statement of the slowest original of each case: [outbox-push/before-2026-12-25-run-2.txt](outbox-push/before-2026-12-25-run-2.txt).
+
+| Case | Pushes | Over 100 ms | Slowest (ms) | In statements | Outside | Wait for a connection | Wait for a thread | Collector | Largest statement |
+|---|---|---|---|---|---|---|---|---|---|
+| 8 items, idle | 40 | 0 | 38.4 | 30.5 | 7.9 | 0.1 | 1.2 | 0.3 | 9.3 |
+| 8 items, busy interpreter | 40 | 36 | 186.5 | 153.9 | 32.6 | 0.1 | 0.6 | 0.3 | 20.1 |
+| 24 items, idle | 20 | 0 | 91.1 | 81.6 | 9.5 | 0.1 | 0.7 | 9.8 | 17.4 |
+| 24 items, busy interpreter | 20 | 20 | 214.2 | 192.3 | 22.0 | 0.1 | 6.1 | 18.3 | 27.8 |
+| Copy of 24 items, idle | 20 | 0 | 19.7 | 2.7 | 17.1 | 0.1 | 1.6 | 0.1 | 0.7 |
+| Copy of 24 items, busy interpreter | 20 | 0 | 91.4 | 19.3 | 72.1 | 0.1 | 0.6 | 0.1 | 8.9 |
+
+- No single statement took over 100 ms; the largest of all pushes took 51.0 ms.
+- Beside the busy interpreter the statements alone take over 100 ms in 19 of the 40 pushes of 8 items and in all 20 of 24 items.
+  The time outside them reaches at most 64.4 ms.
+
+## Where the time goes
+
+From the slowest original of each case in run 2 (ms):
+
+| | 8 items, idle | 8 items, busy | 24 items, idle | 24 items, busy |
+|---|---|---|---|---|
+| The push | 38.4 | 186.5 | 91.1 | 214.2 |
+| Its 46 statements, as the hub waited for them | 30.5 | 153.8 | 81.6 | 192.5 |
+| Of these, the statements of 5 ms and more | 2 with 14.4 | 14 with 135.6 | 6 with 62.7 | 14 with 171.7 |
+| PostgreSQL's own time, at most | 17.6 | 41.0 | 8.4 | 10.0 |
+| The same without the scope heads' `INSERT` | 6.5 | 10.1 | 8.3 | 9.9 |
+| Spent outside PostgreSQL's planning and execution, at least | 8.8 | 114.3 | 72.2 | 175.0 |
+
+- "At most" adds PostgreSQL's largest time of each statement in the whole case.
+  "At least" adds, for each statement, the hub's time beyond that largest one.
+  Both leave out the commits, whose flush PostgreSQL does not report, and the two statements of the first column without a figure.
+- The sums come from the rounded lines of the report, so they can differ from its first row by 0.2 ms.
+
+What this shows:
+
+- **The database is not what is slow beside the busy interpreter.**
+  Of the 153.8 and 192.5 ms, at least 114.3 and 175.0 ms passed outside PostgreSQL's planning and execution.
+- **The assumption of run 1 holds: the extra time is the hub's wait after a statement.**
+  Of the 28 statements of 5 ms and more, 16 took between 8.6 and 10.2 ms where PostgreSQL needed at most 1.5 ms: about one turn of the busy thread (8.5 ms).
+  The same happens to statements that do next to nothing: `SAVEPOINT` took 14.3 ms, and a `COMMIT` after reads only, which flushes nothing, 10.1 and 10.2 ms.
+  That the hub waits for the interpreter, and not for a core or the transport, is read from these lengths, not measured by itself.
+- **The core the busy thread takes costs PostgreSQL little while it executes.**
+  Without the scope heads its own time grows from at most 6.5 to 10.1 ms with 8 items and from 8.3 to 9.9 ms with 24.
+  What a missing core delays before PostgreSQL begins a statement is not in its figures and stays unseparated.
+- **One statement really waits in PostgreSQL: the `INSERT` of the scope heads**, 20.1 ms in the slowest push of 8 items, at most 30.9 ms in PostgreSQL itself.
+  Two devices push into the same scope there; with one device it takes at most 0.07 ms.
+  So it most likely waits for the row the other push holds until its commit, and that push is slow for the reason above (assumed, the wait's kind is not recorded).
+- **The idle case of 24 items has the same cause.**
+  Six statements before the first write take 62.7 of its 91.1 ms, though PostgreSQL needs at most 2.3 ms for them.
+  In that time the copy arrives and is checked in the same process, the test client works there too, and the collector pauses for 9.8 ms; the shares are not separated.
+
+## Proposed repair
+
+Not built.
+The savings are the measured times of what each step removes in the two slowest pushes; that they are really saved is assumed, because a later statement can meet the wait instead.
+
+| Step | 8 items, busy | 24 items, busy |
+|---|---|---|
+| 1. The six statements of the `session` frame, which run after the commit, leave the request | up to 29.7 | up to 40.9 |
+| 2. The 17 statements whose answers nobody uses (8 savepoint commands, 9 writes) go through a pipeline and are not waited for one by one | up to 45.3 | up to 46.0 |
+| 3. The lock of the stream position and the three reads after it are sent together and waited for once | up to 9.3 | up to 45.2 |
+| 4. The sign-in's read needs no `COMMIT` of its own | up to 10.2 | up to 0.1 |
+| All four | up to 94.5 | up to 132.2 |
+| What the push would then take, at least | 92.0 | 82.0 |
+
+- Items, receipts and stream position stay in one transaction, committed before the push is answered.
+- Step 4 touches the sign-in of every device route, not only this one.
+- Steps 1 and 2 alone are not enough: 111.5 and 127.3 ms would be left at best.
+- After all four a push still waits 19 times in place of 46.
+  One wait beside the busy thread often took about 9 ms and up to 27.8 ms, so 100 ms for every push is likely closer, but not shown.
+- If the next measurement still shows a push over 100 ms, the reads of the event phase are the next to be sent together.
 
 ## Method
 
@@ -44,7 +119,7 @@ What this run does not show:
 - So each push splits without a remainder into its statements and the gaps before, between and after them; the gaps are the hub's process.
 - Also per push: its wait for a connection, its wait for a worker thread and the pauses of the garbage collector inside it.
 - Beside the hub's time of a statement stands PostgreSQL's own largest time for that statement in the same case (`pg_stat_statements`, planning included; the flush of a commit is not in it).
-  A statement that is slow in the hub and fast in PostgreSQL waited in the hub's process or for its transport, not for the database.
+  A statement that is slow in the hub and fast in PostgreSQL waited in the hub's process, for its transport or for PostgreSQL to begin, not for the work of the database.
 - The served hub's pools (`open_served_pool`, 10 warmed connections for device calls) and its executor (`TimedExecutor`).
 - The test client runs in the hub's process and shares its interpreter, as in `scripts/measure_response_time.py`.
 - Every push is reported, slowest first.
@@ -56,7 +131,7 @@ Each case runs on an idle hub and beside a thread that holds the interpreter 85 
 | Case | Items of a push | Why |
 |---|---|---|
 | Two devices at once | 2 events, 4 `runtime`, 1 `metrics`, 1 `usage` | The push `scripts/measure_response_time.py` measures |
-| One device and its copy | The same and 16 `runtime` items | The slowest so far: 205.8 ms beside a busy interpreter |
+| One device and its copy | The same and 16 `runtime` items | The slowest before these runs: 205.8 ms beside a busy interpreter |
 
 ## Volume
 
@@ -83,7 +158,7 @@ They are planner estimates (`reltuples`), not exact counts:
 - The largest single scope holds about 99.5 % of the events by production's statistics (`pg_stats`), so about 11.7 million.
   The scene gives this scope to the measured workgroup.
 - Every table but `hub.event` is seeded with exactly these counts; `hub.market_price` keeps the rows of the migrations.
-- All events are seeded where the disk holds them, as in the run above; else `BENCH_EVENT` lowers their number.
+- All events are seeded where the disk holds them, as in both runs above; else `BENCH_EVENT` lowers their number.
   The report prints the number used.
 
 How the scene differs from production:

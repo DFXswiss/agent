@@ -1,0 +1,384 @@
+machine 2 CPUs 3.8 GiB, Python 3.12.3, {'server_version': '16.16 (Ubuntu 16.16-0ubuntu0.24.04.1)', 'shared_buffers': '128MB', 'fsync': 'on', 'synchronous_commit': 'on', 'max_wal_size': '512MB'}
+events seeded 11765396 of production's 11765396, 99.5 % in one scope
+rows {'task': 3006, 'session': 42194, 'usage_counter': 39712, 'session_access': 22550, 'reservation_counter': 475814, 'cost_hour': 617351, 'token_usage': 242187, 'usage_daily': 33, 'metric_sample': 404188, 'metric_latest': 29595, 'outbox_receipt': 72685, 'device_stream': 102, 'request_nonce': 22561, 'event': 11765456, 'scope_head': 63}, database 9.5 GB, disk free 9.5 GB
+seeded in 242 s; PostgreSQL's own times: True
+push: ms total/statements/outside, pool wait, thread wait, collector, largest statement, statements
+statement: gap before, ms, largest ms of the shape in the case, largest ms in PostgreSQL itself, text
+== 8 items, two devices at once, idle interpreter, original: 40 pushes, 0 over 100 ms, 0 statements over 100 ms
+38.4/30.5/7.9 0.1 1.2 0.3 9.3 46
+34.3/22.4/11.9 0.0 0.6 5.8 6.8 46
+33.6/27.6/6.0 0.0 0.6 0.1 10.5 46
+33.1/26.6/6.5 0.1 0.8 0.1 7.7 46
+32.0/25.8/6.1 0.1 0.5 0.1 11.7 46
+31.1/11.7/19.3 0.1 0.3 5.8 1.0 46
+28.9/21.1/7.7 0.1 0.8 0.1 10.5 46
+27.4/19.7/7.8 0.0 1.3 0.3 5.9 46
+26.9/20.6/6.3 0.1 0.3 0.3 5.7 46
+26.5/12.9/13.6 0.1 0.5 0.1 1.1 46
+26.3/19.8/6.5 0.0 0.7 0.3 5.6 46
+26.2/21.3/4.9 0.1 0.3 0.1 4.1 46
+25.5/19.1/6.4 0.1 0.6 0.3 3.8 46
+25.3/20.0/5.3 0.1 0.7 0.1 7.5 46
+25.1/18.0/7.1 0.1 0.9 0.1 4.6 46
+25.1/18.6/6.4 0.1 0.6 0.1 3.5 46
+24.8/18.7/6.1 0.1 0.7 0.3 3.7 46
+24.1/17.0/7.1 0.1 1.0 0.2 4.4 46
+24.0/18.2/5.8 0.0 0.5 0.1 3.8 46
+24.0/17.0/7.0 0.0 0.3 1.5 4.5 46
+23.4/14.8/8.6 0.1 1.1 0.3 0.9 46
+23.4/18.2/5.2 0.1 0.4 0.2 4.3 46
+23.3/16.0/7.3 0.1 1.6 0.1 4.3 46
+22.9/16.8/6.1 0.1 0.5 0.2 4.0 46
+22.4/17.8/4.6 0.0 0.4 0.2 3.4 46
+21.8/14.3/7.5 0.1 0.5 0.3 1.1 46
+21.5/13.4/8.1 0.1 0.3 0.3 1.4 46
+21.4/13.9/7.5 0.1 0.8 0.3 1.5 46
+20.3/12.4/7.9 0.0 0.7 1.5 0.9 46
+20.0/13.1/6.9 0.0 0.6 0.3 1.0 46
+19.8/11.8/8.0 0.1 0.8 0.2 0.8 46
+19.8/12.8/7.0 0.1 0.5 0.2 0.8 46
+18.9/11.8/7.2 0.0 1.0 0.2 0.9 46
+18.8/12.2/6.6 0.1 0.5 0.1 1.0 46
+18.7/12.9/5.8 0.1 0.3 0.2 1.4 46
+18.6/11.9/6.7 0.0 0.7 0.1 0.9 46
+18.6/11.9/6.6 0.0 0.3 0.1 1.2 46
+18.1/11.4/6.7 0.1 0.3 0.2 0.8 46
+18.1/11.7/6.4 0.1 0.6 0.2 1.2 46
+17.6/11.4/6.1 0.1 0.7 0.1 0.8 46
+== 8 items, two devices at once, busy interpreter, original: 40 pushes, 36 over 100 ms, 0 statements over 100 ms
+186.5/153.9/32.6 0.1 0.6 0.3 20.1 46
+162.2/131.9/30.3 0.1 8.9 1.6 35.4 46
+154.7/125.5/29.2 0.1 11.1 0.2 21.4 46
+153.4/132.0/21.4 0.1 0.8 0.3 18.8 46
+151.5/111.8/39.7 0.0 9.3 0.3 20.8 46
+148.0/115.8/32.2 0.1 0.5 0.2 32.9 46
+145.4/130.3/15.1 0.1 0.8 0.3 30.8 46
+145.1/114.3/30.7 0.1 7.5 0.2 22.3 46
+144.3/120.0/24.3 0.1 9.8 0.1 22.0 46
+143.9/120.8/23.1 0.1 0.4 0.3 32.3 46
+143.0/121.9/21.2 0.0 0.9 0.1 29.7 46
+141.7/109.2/32.6 0.1 9.2 0.2 20.8 46
+137.6/107.8/29.8 0.1 10.4 1.4 21.1 46
+135.3/116.0/19.3 3.5 6.3 0.3 20.8 46
+135.0/70.6/64.4 8.7 8.9 0.3 9.1 46
+133.9/117.1/16.8 0.1 0.5 0.2 19.9 46
+131.8/110.1/21.7 0.0 16.1 1.5 28.8 46
+130.8/104.7/26.1 0.1 1.0 1.8 9.7 46
+130.2/97.8/32.4 0.0 7.5 0.1 20.2 46
+124.2/109.5/14.7 0.2 0.2 0.3 29.4 46
+123.8/93.8/30.0 0.1 3.2 0.2 20.3 46
+122.6/106.3/16.3 0.0 0.7 0.3 27.7 46
+122.4/82.7/39.7 0.5 0.9 0.2 9.5 46
+119.5/79.3/40.2 0.0 13.1 0.3 9.2 46
+116.3/91.2/25.1 0.1 0.5 0.3 12.2 46
+114.6/80.3/34.3 0.1 0.9 0.1 10.2 46
+114.6/82.7/31.9 0.1 4.8 1.4 13.0 46
+114.3/75.0/39.2 0.1 9.0 0.3 10.2 46
+112.4/80.6/31.8 0.1 6.3 0.1 9.1 46
+109.6/65.9/43.6 0.1 6.4 0.2 9.2 46
+105.6/84.6/21.0 0.1 1.0 0.3 10.4 46
+105.6/74.0/31.6 0.1 6.2 0.1 12.9 46
+104.7/68.8/35.9 0.1 14.7 0.1 10.7 46
+102.6/72.4/30.1 0.1 0.5 0.3 9.9 46
+102.1/77.0/25.1 0.0 0.3 0.3 9.3 46
+101.8/77.8/24.0 0.0 1.0 1.5 8.8 46
+99.0/71.1/27.9 0.1 0.5 0.1 9.2 46
+96.6/79.9/16.7 0.1 1.5 0.3 10.1 46
+93.5/78.0/15.5 0.1 0.4 0.3 8.9 46
+92.4/68.5/23.9 0.2 8.9 0.2 9.0 46
+== 24 items and their copy, idle interpreter, original: 20 pushes, 0 over 100 ms, 0 statements over 100 ms
+91.1/81.6/9.5 0.1 0.7 9.8 17.4 46
+87.8/80.7/7.1 0.1 0.6 15.8 18.2 46
+85.7/78.0/7.7 0.1 0.7 14.0 25.7 46
+84.7/77.6/7.1 0.1 0.5 16.0 24.2 46
+84.5/77.3/7.2 0.1 0.8 14.9 19.0 46
+82.6/75.8/6.9 0.1 0.4 14.7 26.7 46
+82.4/76.0/6.5 0.1 0.4 13.4 19.8 46
+81.2/72.9/8.3 0.1 0.5 8.9 17.9 46
+81.0/71.8/9.2 0.1 0.6 7.9 16.4 46
+80.7/74.4/6.3 0.1 0.7 13.4 17.1 46
+80.0/73.2/6.8 0.1 0.5 13.9 17.8 46
+79.6/73.4/6.3 0.1 0.4 8.1 14.6 46
+79.2/71.8/7.4 0.1 0.7 8.8 21.6 46
+78.9/69.9/9.0 0.1 0.4 8.4 12.9 46
+78.3/71.7/6.6 0.1 0.3 12.5 18.7 46
+77.2/67.1/10.1 0.1 2.0 8.8 18.6 46
+76.6/67.5/9.1 0.1 0.5 9.1 27.4 46
+75.4/68.4/7.0 0.1 0.3 7.4 17.0 46
+73.8/66.8/6.9 0.1 0.4 8.3 19.1 46
+68.8/63.3/5.5 0.1 0.5 7.2 19.4 46
+== 24 items and their copy, idle interpreter, copy: 20 pushes, 0 over 100 ms, 0 statements over 100 ms
+19.7/2.7/17.1 0.1 1.6 0.1 0.7 6
+17.3/1.2/16.1 0.1 1.9 0.1 0.3 6
+16.5/2.7/13.7 0.0 0.4 0.1 1.4 6
+16.3/2.4/13.9 0.1 0.5 0.2 0.8 6
+15.0/3.0/12.0 0.1 0.7 0.1 0.7 6
+14.4/2.6/11.8 0.1 0.8 0.1 1.2 6
+13.9/1.3/12.6 0.1 1.3 0.1 0.3 6
+13.7/2.8/10.9 0.1 0.5 0.1 1.0 6
+13.5/2.2/11.2 0.0 0.3 0.2 0.8 6
+12.9/2.5/10.4 0.0 0.4 0.1 1.3 6
+12.7/2.2/10.5 0.1 0.4 0.2 0.9 6
+12.6/2.4/10.2 0.3 0.4 0.1 0.8 6
+12.4/2.2/10.1 0.1 0.4 0.1 0.6 6
+12.3/2.0/10.3 0.0 0.7 0.1 0.8 6
+11.9/2.6/9.3 0.1 0.3 0.2 0.7 6
+11.6/2.4/9.2 0.1 0.4 0.1 1.0 6
+11.4/1.7/9.7 0.0 0.4 0.1 0.6 6
+11.4/1.5/9.9 0.0 0.8 0.2 0.5 6
+10.8/1.4/9.4 0.0 0.8 0.2 0.5 6
+10.2/1.2/9.0 0.1 0.4 0.1 0.4 6
+== 24 items and their copy, busy interpreter, original: 20 pushes, 20 over 100 ms, 0 statements over 100 ms
+214.2/192.3/22.0 0.1 6.1 18.3 27.8 46
+212.6/170.4/42.2 0.1 0.7 8.1 27.5 46
+203.0/191.2/11.7 0.1 0.5 19.1 27.2 46
+201.9/168.0/34.0 0.1 9.0 12.9 42.3 46
+197.5/171.8/25.7 0.1 9.2 8.2 35.2 46
+194.7/185.6/9.1 0.1 0.5 20.0 32.9 46
+190.9/164.7/26.2 0.1 0.8 12.4 33.9 46
+190.4/148.2/42.2 0.1 9.0 14.2 25.0 46
+190.1/163.6/26.5 0.1 0.8 13.4 51.0 46
+189.1/164.2/24.9 0.1 14.8 8.7 20.9 46
+189.0/172.5/16.5 0.1 1.9 13.8 30.9 46
+187.3/159.7/27.6 0.1 0.5 23.1 27.9 46
+186.8/168.1/18.8 0.1 0.5 8.4 27.8 46
+186.2/164.2/22.0 0.1 5.5 22.5 28.0 46
+180.3/165.1/15.2 0.1 0.4 8.8 30.7 46
+179.7/146.5/33.2 0.2 0.7 8.7 24.2 46
+178.4/161.6/16.8 0.1 8.9 7.2 22.3 46
+172.0/144.9/27.1 0.1 0.3 7.9 23.9 46
+166.5/153.7/12.8 0.2 0.5 13.9 34.9 46
+161.6/138.7/22.9 0.1 0.4 12.9 39.0 46
+== 24 items and their copy, busy interpreter, copy: 20 pushes, 0 over 100 ms, 0 statements over 100 ms
+91.4/19.3/72.1 0.1 0.6 0.1 8.9 6
+90.9/12.0/78.9 0.1 7.2 0.2 9.2 6
+89.0/10.2/78.8 0.1 16.4 0.1 9.0 6
+82.7/18.7/64.0 0.1 1.1 0.1 8.8 6
+82.0/3.8/78.2 0.1 10.2 0.1 2.9 6
+81.2/25.9/55.4 0.1 2.6 0.1 9.3 6
+77.3/15.6/61.7 0.1 0.9 0.2 9.2 6
+73.2/15.0/58.2 0.1 9.8 0.2 6.1 6
+72.7/13.8/58.9 0.3 6.2 0.1 8.6 6
+72.6/18.9/53.8 0.1 0.7 0.2 8.7 6
+72.4/19.5/52.8 0.1 0.8 0.2 9.9 6
+72.3/18.3/54.1 0.1 0.8 0.1 8.9 6
+67.7/19.1/48.6 0.1 0.3 0.1 9.2 6
+62.9/18.8/44.1 0.1 0.4 0.1 9.2 6
+62.3/16.1/46.2 0.1 0.8 0.2 9.1 6
+62.1/18.7/43.4 0.1 0.4 0.2 8.9 6
+61.9/18.3/43.6 0.1 6.8 0.1 8.9 6
+61.8/4.9/57.0 0.1 5.8 0.2 3.6 6
+61.4/13.3/48.1 0.1 0.7 0.1 6.3 6
+58.1/5.9/52.2 0.1 5.7 0.1 3.6 6
+== plans on hub.event
+2941349 rows, pages/levels of each index: id_key 11327/3, kind_ref 2340/3, pkey 26209/3, received 8067/3, scope_epoch 32234/4, session_kind 31900/3, session_seq 23656/3, task 24630/3, task_agent_name 75/2, task_meta 75/2, task_meta_scope 94/2, task_prompt 273/2, task_prompt_route 694/3, task_prompt_seq 460/3, wg_settings 1/1
+5882698 rows, pages/levels of each index: id_key 22653/3, kind_ref 4671/3, pkey 52461/4, received 16131/3, scope_epoch 64564/4, session_kind 63824/4, session_seq 47402/3, task 50808/4, task_agent_name 148/2, task_meta 148/2, task_meta_scope 185/2, task_prompt 533/3, task_prompt_route 1293/3, task_prompt_seq 943/3, wg_settings 1/1
+11765396 rows, pages/levels of each index: id_key 63423/4, kind_ref 9338/3, pkey 104973/4, received 32261/3, scope_epoch 129181/4, session_kind 127568/4, session_seq 94871/4, task 102512/4, task_agent_name 296/3, task_meta 296/3, task_meta_scope 360/3, task_prompt 1010/3, task_prompt_route 3020/3, task_prompt_seq 1746/3, wg_settings 1/1
+-- 1: SELECT id, header_text, ct, sig, scope_id, scope_seq FROM hub.event WHERE id = ANY(%s::uuid[])
+2941349 rows, run: plan A, cost 12.89, buffers 9 (read 0), 0.02 ms
+5882698 rows, run: plan A, cost 12.90, buffers 6 (read 0), 0.01 ms
+11765396 rows, run: plan A, cost 13.15, buffers 8 (read 0), 0.02 ms
+11765396 rows, statistics times 1.00: plan A, cost 13.15, without an index 482483
+without parameter values: seeded plan A, cost 49.78; full plan A, cost 49.78
+A: Index Scan event_id_key event
+seeded and full size: SAME PLAN
+-- 2: WITH stored AS (INSERT INTO hub.event (scope_id, scope_seq, id, scope, org_id, wg_id, task_id, session_id, aut
+2941349 rows, run: plan A, cost 0.12, buffers 55 (read 0), 0.20 ms
+5882698 rows, run: plan A, cost 0.12, buffers 66 (read 0), 0.23 ms
+11765396 rows, run: plan A, cost 0.12, buffers 58 (read 0), 0.19 ms
+11765396 rows, statistics times 1.00: plan A, cost 0.12, without an index 0
+without parameter values: seeded plan A, cost 0.47; full plan A, cost 0.47
+A: Function Scan > ModifyTable event > Sort > Function Scan
+seeded and full size: SAME PLAN
+== the slowest: 8 items, two devices at once, idle interpreter, original, 38.4 ms
+0.6 1.1 1.2 0.16 SELECT d.state, d.sig_pub, p.disabled_at IS NOT NULL, d.kind, d.
+0.0 0.2 9.3 0.00 COMMIT
+1.6 0.4 6.8 - INSERT INTO hub.request_nonce (key_id, nonce, seen_at) SELECT ~,
+1.4 0.1 0.7 0.00 BEGIN
+0.0 0.4 0.8 0.20 SELECT s.last_origin_seq, r.origin_seq, r.item_sha256 FROM hub.d
+0.0 0.2 0.4 0.12 SELECT last_origin_seq FROM hub.device_stream WHERE device_id = 
+0.1 0.2 0.4 0.03 SELECT d.id, d.kind, d.features, d.runner_version, d.vm_class, d
+0.1 0.3 0.5 0.12 SELECT org_id, wg_id, task_id, id FROM hub.session WHERE id = AN
+0.0 0.2 0.8 0.20 SELECT p.resource, p.id, p.valid_from FROM hub.market_price p WH
+0.1 0.2 0.7 0.00 SAVEPOINT
+0.0 0.1 0.7 0.00 SAVEPOINT
+0.0 0.2 0.8 0.30 SELECT s.id, s.device_id, s.wg_id, EXISTS (SELECT ~ FROM hub.pr_
+0.1 0.6 0.9 0.16 INSERT INTO hub.metric_latest AS l (entity_kind, entity_id, ts, 
+0.2 0.7 10.5 0.63 INSERT INTO hub.metric_sample (entity_kind, entity_id, ts, devic
+0.0 0.1 1.0 0.00 RELEASE
+0.0 0.3 0.7 0.00 SAVEPOINT
+0.1 0.3 7.7 0.25 SELECT id, header_text, ct, sig, scope_id, scope_seq FROM hub.ev
+0.0 0.2 0.6 0.06 SELECT id, private, platform_access, default_wg, created_by, cre
+0.0 0.1 0.6 0.02 SELECT seq, entry_hash FROM hub.platform_entry ORDER BY seq DESC
+0.0 0.5 0.8 0.09 SELECT id, task_id, wg_id, device_id, state = ~ AND state_reason
+0.0 0.4 0.6 0.04 SELECT s.scope, s.scope_id, (SELECT e.created_at FROM hub.scope_
+0.7 5.1 11.7 11.14 INSERT INTO hub.scope_head AS h (scope_id, scope, seq) SELECT sc
+0.0 0.4 7.7 0.25 SELECT id, header_text, ct, sig, scope_id, scope_seq FROM hub.ev
+0.1 0.5 1.2 0.51 WITH stored AS (INSERT INTO hub.event (scope_id, scope_seq, id, 
+0.1 0.1 1.0 0.00 RELEASE
+0.0 0.8 1.0 0.00 RELEASE
+0.0 0.2 0.6 0.02 SELECT seq, entry_hash FROM hub.platform_entry ORDER BY seq DESC
+0.0 0.3 0.8 0.08 SELECT o.id, o.private, o.platform_access, o.default_wg, o.creat
+0.2 0.2 0.7 0.00 SAVEPOINT
+0.0 0.4 0.9 0.09 SELECT org_id, wg_id, task_id, id, device_id, owner_id, model_ac
+0.0 0.3 0.9 0.16 INSERT INTO hub.usage_counter (session_id, requests, input_token
+0.0 0.6 0.9 0.13 INSERT INTO hub.cost_hour (hour, session_id, task_id, org_id, wg
+0.0 0.3 7.5 0.21 INSERT INTO hub.usage_daily (org_id, day, device_id, cost_micro_
+0.0 1.1 1.1 0.26 SELECT a.seq, s.org_id, s.device_id, CASE WHEN a.key IS NOT NULL
+0.0 0.7 0.8 0.06 INSERT INTO hub.token_usage (slot, session_id, org_id, user_id, 
+0.0 0.1 1.0 0.00 RELEASE
+0.0 0.4 0.6 0.25 WITH receipts AS (INSERT INTO hub.outbox_receipt (device_id, ori
+0.1 0.2 1.3 0.23 INSERT INTO hub.reservation_counter (session_id, vm_id, resource
+0.0 0.3 0.9 0.13 INSERT INTO hub.cost_hour (hour, session_id, org_id, wg_id, task
+0.0 0.5 9.3 0.00 COMMIT
+0.6 1.0 1.5 0.67 SELECT id, task_id, org_id, wg_id, owner_id, device_id, vm_id, p
+0.0 0.2 0.7 0.56 SELECT DISTINCT ON (session_id) session_id, seq, state, reason, 
+0.0 0.3 0.9 - SELECT s.id, s.parent_session_id::text, s.agent_profile, t.agent
+0.1 0.1 0.6 0.11 SELECT session_id, requests, input_tokens, output_tokens, cache_
+0.0 0.3 0.6 0.36 SELECT s.task_id, s.depth, u.input_tokens, u.output_tokens, u.ca
+0.0 9.3 9.3 0.00 COMMIT
+1.3 after the last statement
+== the slowest: 8 items, two devices at once, busy interpreter, original, 186.5 ms
+0.6 9.4 13.0 0.15 SELECT d.state, d.sig_pub, p.disabled_at IS NOT NULL, d.kind, d.
+0.0 10.2 12.2 0.00 COMMIT
+0.4 0.5 9.9 0.22 INSERT INTO hub.request_nonce (key_id, nonce, seen_at) SELECT ~,
+9.9 0.3 9.1 0.00 BEGIN
+0.0 0.2 9.1 0.21 SELECT s.last_origin_seq, r.origin_seq, r.item_sha256 FROM hub.d
+0.0 0.3 8.7 0.11 SELECT last_origin_seq FROM hub.device_stream WHERE device_id = 
+0.1 8.7 9.0 0.05 SELECT d.id, d.kind, d.features, d.runner_version, d.vm_class, d
+0.0 0.3 9.8 0.13 SELECT org_id, wg_id, task_id, id FROM hub.session WHERE id = AN
+0.0 9.5 9.5 0.09 SELECT p.resource, p.id, p.valid_from FROM hub.market_price p WH
+0.1 0.2 8.8 0.00 SAVEPOINT
+0.0 0.3 8.8 0.00 SAVEPOINT
+0.0 0.4 10.9 0.16 SELECT s.id, s.device_id, s.wg_id, EXISTS (SELECT ~ FROM hub.pr_
+0.0 0.7 8.9 0.13 INSERT INTO hub.metric_latest AS l (entity_kind, entity_id, ts, 
+0.0 9.1 9.2 0.37 INSERT INTO hub.metric_sample (entity_kind, entity_id, ts, devic
+0.1 0.1 12.9 0.01 RELEASE
+0.0 0.2 8.8 0.00 SAVEPOINT
+0.1 0.1 11.7 0.17 SELECT id, header_text, ct, sig, scope_id, scope_seq FROM hub.ev
+0.0 0.3 8.9 0.10 SELECT id, private, platform_access, default_wg, created_by, cre
+0.0 0.1 10.4 0.01 SELECT seq, entry_hash FROM hub.platform_entry ORDER BY seq DESC
+0.0 5.7 9.1 0.11 SELECT id, task_id, wg_id, device_id, state = ~ AND state_reason
+0.0 3.1 8.9 0.07 SELECT s.scope, s.scope_id, (SELECT e.created_at FROM hub.scope_
+0.5 20.1 35.4 30.92 INSERT INTO hub.scope_head AS h (scope_id, scope, seq) SELECT sc
+0.1 0.4 11.7 0.17 SELECT id, header_text, ct, sig, scope_id, scope_seq FROM hub.ev
+0.1 9.3 9.3 0.60 WITH stored AS (INSERT INTO hub.event (scope_id, scope_seq, id, 
+0.1 0.4 12.9 0.01 RELEASE
+0.0 0.1 12.9 0.01 RELEASE
+0.0 0.5 10.4 0.01 SELECT seq, entry_hash FROM hub.platform_entry ORDER BY seq DESC
+0.0 9.1 10.2 0.66 SELECT o.id, o.private, o.platform_access, o.default_wg, o.creat
+0.2 0.1 8.8 0.00 SAVEPOINT
+0.0 6.1 9.2 0.15 SELECT org_id, wg_id, task_id, id, device_id, owner_id, model_ac
+0.0 16.8 16.8 0.41 INSERT INTO hub.usage_counter (session_id, requests, input_token
+0.0 1.6 9.1 0.36 INSERT INTO hub.cost_hour (hour, session_id, task_id, org_id, wg
+0.0 5.9 8.6 0.06 INSERT INTO hub.usage_daily (org_id, day, device_id, cost_micro_
+0.1 3.1 9.2 0.40 SELECT a.seq, s.org_id, s.device_id, CASE WHEN a.key IS NOT NULL
+0.0 0.3 10.1 1.36 INSERT INTO hub.token_usage (slot, session_id, org_id, user_id, 
+0.0 0.1 12.9 0.01 RELEASE
+0.0 0.4 9.8 0.21 WITH receipts AS (INSERT INTO hub.outbox_receipt (device_id, ori
+0.1 6.9 9.6 0.19 INSERT INTO hub.reservation_counter (session_id, vm_id, resource
+0.0 2.1 10.7 1.73 INSERT INTO hub.cost_hour (hour, session_id, org_id, wg_id, task
+0.1 0.5 12.2 0.00 COMMIT
+9.5 0.8 9.6 0.54 SELECT id, task_id, org_id, wg_id, owner_id, device_id, vm_id, p
+0.0 0.1 8.8 0.41 SELECT DISTINCT ON (session_id) session_id, seq, state, reason, 
+0.0 8.8 8.8 0.33 SELECT s.id, s.parent_session_id::text, s.agent_profile, t.agent
+0.1 0.2 9.0 0.16 SELECT session_id, requests, input_tokens, output_tokens, cache_
+0.0 0.3 8.9 0.20 SELECT s.task_id, s.depth, u.input_tokens, u.output_tokens, u.ca
+0.0 0.1 12.2 0.00 COMMIT
+9.8 after the last statement
+== the slowest: 24 items and their copy, idle interpreter, original, 91.1 ms
+0.6 0.4 0.5 0.15 SELECT d.state, d.sig_pub, p.disabled_at IS NOT NULL, d.kind, d.
+0.0 0.1 1.6 0.00 COMMIT
+0.4 0.2 2.5 0.18 INSERT INTO hub.request_nonce (key_id, nonce, seen_at) SELECT ~,
+1.3 0.1 0.1 0.00 BEGIN
+0.0 11.8 20.3 1.79 SELECT s.last_origin_seq, r.origin_seq, r.item_sha256 FROM hub.d
+0.0 11.3 25.7 0.08 SELECT last_origin_seq FROM hub.device_stream WHERE device_id = 
+0.4 6.7 27.4 0.08 SELECT d.id, d.kind, d.features, d.runner_version, d.vm_class, d
+0.1 5.7 26.7 0.19 SELECT org_id, wg_id, task_id, id FROM hub.session WHERE id = AN
+0.1 17.4 17.4 0.14 SELECT p.resource, p.id, p.valid_from FROM hub.market_price p WH
+0.1 9.8 9.8 0.00 SAVEPOINT
+0.1 0.4 9.8 0.00 SAVEPOINT
+0.0 0.5 1.1 0.20 SELECT s.id, s.device_id, s.wg_id, EXISTS (SELECT ~ FROM hub.pr_
+0.1 1.3 2.3 0.30 INSERT INTO hub.metric_latest AS l (entity_kind, entity_id, ts, 
+0.0 1.1 1.4 0.62 INSERT INTO hub.metric_sample (entity_kind, entity_id, ts, devic
+0.1 0.2 1.3 0.01 RELEASE
+0.1 1.2 9.8 0.00 SAVEPOINT
+0.1 0.2 0.7 0.12 SELECT id, header_text, ct, sig, scope_id, scope_seq FROM hub.ev
+0.0 0.4 1.1 0.55 SELECT id, private, platform_access, default_wg, created_by, cre
+0.1 0.1 0.8 0.01 SELECT seq, entry_hash FROM hub.platform_entry ORDER BY seq DESC
+0.0 0.3 1.2 0.13 SELECT id, task_id, wg_id, device_id, state = ~ AND state_reason
+0.1 0.3 0.6 0.06 SELECT s.scope, s.scope_id, (SELECT e.created_at FROM hub.scope_
+0.5 0.3 1.8 0.07 INSERT INTO hub.scope_head AS h (scope_id, scope, seq) SELECT sc
+0.1 0.2 0.7 0.12 SELECT id, header_text, ct, sig, scope_id, scope_seq FROM hub.ev
+0.1 0.5 0.5 0.26 WITH stored AS (INSERT INTO hub.event (scope_id, scope_seq, id, 
+0.1 0.1 1.3 0.01 RELEASE
+0.1 0.1 1.3 0.01 RELEASE
+0.0 0.2 0.8 0.01 SELECT seq, entry_hash FROM hub.platform_entry ORDER BY seq DESC
+0.1 0.3 0.3 0.11 SELECT o.id, o.private, o.platform_access, o.default_wg, o.creat
+0.2 0.1 9.8 0.00 SAVEPOINT
+0.0 0.3 0.3 0.11 SELECT org_id, wg_id, task_id, id, device_id, owner_id, model_ac
+0.0 0.3 0.3 0.15 INSERT INTO hub.usage_counter (session_id, requests, input_token
+0.0 0.4 0.4 0.22 INSERT INTO hub.cost_hour (hour, session_id, task_id, org_id, wg
+0.0 0.2 0.3 0.05 INSERT INTO hub.usage_daily (org_id, day, device_id, cost_micro_
+0.0 0.5 0.5 0.24 SELECT a.seq, s.org_id, s.device_id, CASE WHEN a.key IS NOT NULL
+0.1 0.2 3.1 0.08 INSERT INTO hub.token_usage (slot, session_id, org_id, user_id, 
+0.1 0.1 1.3 0.01 RELEASE
+0.5 0.6 3.7 0.26 WITH receipts AS (INSERT INTO hub.outbox_receipt (device_id, ori
+0.5 0.8 0.8 0.33 INSERT INTO hub.reservation_counter (session_id, vm_id, resource
+0.1 0.4 0.4 0.13 INSERT INTO hub.cost_hour (hour, session_id, org_id, wg_id, task
+0.1 1.0 1.6 0.00 COMMIT
+1.5 1.5 2.0 0.51 SELECT id, task_id, org_id, wg_id, owner_id, device_id, vm_id, p
+0.0 0.8 2.6 0.35 SELECT DISTINCT ON (session_id) session_id, seq, state, reason, 
+0.0 0.6 1.6 0.34 SELECT s.id, s.parent_session_id::text, s.agent_profile, t.agent
+0.1 0.3 1.8 0.11 SELECT session_id, requests, input_tokens, output_tokens, cache_
+0.0 2.2 2.2 0.31 SELECT s.task_id, s.depth, u.input_tokens, u.output_tokens, u.ca
+0.1 0.1 1.6 0.00 COMMIT
+1.4 after the last statement
+== the slowest: 24 items and their copy, busy interpreter, original, 214.2 ms
+0.6 0.3 9.7 0.03 SELECT d.state, d.sig_pub, p.disabled_at IS NOT NULL, d.kind, d.
+0.0 0.1 10.1 0.00 COMMIT
+5.8 3.1 8.7 0.14 INSERT INTO hub.request_nonce (key_id, nonce, seen_at) SELECT ~,
+1.0 0.1 8.6 0.00 BEGIN
+0.0 8.9 42.3 0.12 SELECT s.last_origin_seq, r.origin_seq, r.item_sha256 FROM hub.d
+0.0 25.3 51.0 0.09 SELECT last_origin_seq FROM hub.device_stream WHERE device_id = 
+0.3 27.8 39.0 0.07 SELECT d.id, d.kind, d.features, d.runner_version, d.vm_class, d
+0.1 16.5 27.5 0.16 SELECT org_id, wg_id, task_id, id FROM hub.session WHERE id = AN
+0.1 3.4 34.9 0.09 SELECT p.resource, p.id, p.valid_from FROM hub.market_price p WH
+0.1 14.3 18.4 0.00 SAVEPOINT
+0.1 9.4 18.4 0.00 SAVEPOINT
+0.0 2.8 12.1 0.30 SELECT s.id, s.device_id, s.wg_id, EXISTS (SELECT ~ FROM hub.pr_
+0.1 0.6 10.2 0.18 INSERT INTO hub.metric_latest AS l (entity_kind, entity_id, ts, 
+0.0 0.5 8.9 1.78 INSERT INTO hub.metric_sample (entity_kind, entity_id, ts, devic
+0.0 9.3 10.2 0.00 RELEASE
+0.1 0.1 18.4 0.00 SAVEPOINT
+0.1 0.3 9.3 0.26 SELECT id, header_text, ct, sig, scope_id, scope_seq FROM hub.ev
+0.1 0.2 8.6 0.06 SELECT id, private, platform_access, default_wg, created_by, cre
+0.0 0.3 6.9 0.01 SELECT seq, entry_hash FROM hub.platform_entry ORDER BY seq DESC
+0.0 9.8 9.8 0.12 SELECT id, task_id, wg_id, device_id, state = ~ AND state_reason
+0.0 0.4 9.2 0.07 SELECT s.scope, s.scope_id, (SELECT e.created_at FROM hub.scope_
+0.8 0.2 8.7 0.07 INSERT INTO hub.scope_head AS h (scope_id, scope, seq) SELECT sc
+0.0 0.2 9.3 0.26 SELECT id, header_text, ct, sig, scope_id, scope_seq FROM hub.ev
+0.1 7.1 8.8 0.24 WITH stored AS (INSERT INTO hub.event (scope_id, scope_seq, id, 
+0.1 1.4 10.2 0.00 RELEASE
+0.0 0.1 10.2 0.00 RELEASE
+0.0 0.1 6.9 0.01 SELECT seq, entry_hash FROM hub.platform_entry ORDER BY seq DESC
+0.0 0.1 0.2 0.03 SELECT o.id, o.private, o.platform_access, o.default_wg, o.creat
+0.2 0.1 18.4 0.00 SAVEPOINT
+0.0 0.1 8.7 0.01 SELECT org_id, wg_id, task_id, id, device_id, owner_id, model_ac
+0.0 0.3 8.7 0.16 INSERT INTO hub.usage_counter (session_id, requests, input_token
+0.0 0.2 10.3 0.08 INSERT INTO hub.cost_hour (hour, session_id, task_id, org_id, wg
+0.0 0.1 10.2 0.03 INSERT INTO hub.usage_daily (org_id, day, device_id, cost_micro_
+0.0 8.6 8.6 0.01 SELECT a.seq, s.org_id, s.device_id, CASE WHEN a.key IS NOT NULL
+0.1 0.2 3.1 0.06 INSERT INTO hub.token_usage (slot, session_id, org_id, user_id, 
+0.0 0.1 10.2 0.00 RELEASE
+0.4 0.5 8.8 0.19 WITH receipts AS (INSERT INTO hub.outbox_receipt (device_id, ori
+0.4 5.7 8.8 0.30 INSERT INTO hub.reservation_counter (session_id, vm_id, resource
+0.1 3.1 3.4 0.10 INSERT INTO hub.cost_hour (hour, session_id, org_id, wg_id, task
+0.1 0.7 10.1 0.00 COMMIT
+0.8 9.7 18.8 0.69 SELECT id, task_id, org_id, wg_id, owner_id, device_id, vm_id, p
+0.0 9.2 9.2 1.45 SELECT DISTINCT ON (session_id) session_id, seq, state, reason, 
+0.0 0.4 8.9 2.44 SELECT s.id, s.parent_session_id::text, s.agent_profile, t.agent
+0.1 0.3 9.2 0.10 SELECT session_id, requests, input_tokens, output_tokens, cache_
+0.0 0.4 10.4 0.26 SELECT s.task_id, s.depth, u.input_tokens, u.output_tokens, u.ca
+0.0 10.1 10.1 0.00 COMMIT
+9.9 after the last statement
