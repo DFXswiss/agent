@@ -604,7 +604,8 @@ The owner decision of 2026-12-24 in point 1 of "Design", built before the switch
    Now the hub waits for that job before it serves its first request (`at_start`), for both programs and for the uploaded records of an open rotation.
    A failure in it is logged and never stops the start; a verdict that finds no kept check still makes it, so no record counts as verified without one.
 
-The condition for the switch is point 2 of "Built: the records are managed by ID" above; no run has measured points 5 and 6 yet.
+The condition for the switch is point 2 of "Built: the records are managed by ID" above.
+Test run tr-08a29fa158fa (2026-12-24, commit dac6882a) measured points 5 and 6 with 422 records, three times: the end of a rotation at most 20.1 ms, the list at most 56.1 ms, its first call right after a restart included ([M73](../hub-call-inventory/M73.md)).
 
 ### Decisions of the orchestrator
 

@@ -13,7 +13,7 @@ hub volume/tasks and topics,2026-12-24T13:32:14Z,2213.124,4,fail
 hub/agents,2026-12-24T22:50:13Z,117.949,2,pass
 hub/analysis and attachments,2026-12-24T20:54:30Z,85.124,1,pass
 hub/attention,2026-12-24T14:29:04Z,397.616,4,fail
-hub/audit,2026-12-24T21:14:58Z,161.169,4,pass
+hub/audit,2026-12-25T00:05:45Z,109.549,2,pass
 hub/auth,2026-12-24T13:57:43Z,373.636,4,fail
 hub/autofix,2026-12-24T14:13:59Z,185.440,4,fail
 hub/automation,2026-12-24T13:50:46Z,508.169,4,fail
@@ -21,7 +21,7 @@ hub/automerge,2026-12-24T21:46:03Z,234.329,4,pass
 hub/automerge: decided and handover reports,0,0,,
 hub/automerge: decisions of the hub,2026-12-24T20:53:55Z,229.670,4,pass
 hub/automerge: read reasons,2026-12-24T13:57:34Z,276.242,4,fail
-hub/backup,2026-12-24T21:10:13Z,87.229,4,pass
+hub/backup,2026-12-25T00:25:32Z,46.391,2,pass
 hub/backup: restore,2026-12-24T13:34:27Z,1226.361,4,fail
 hub/backup: split and memory,2026-12-24T13:40:10Z,503.864,4,fail
 hub/basics,2026-12-24T22:23:53Z,207.031,2,pass
@@ -48,7 +48,7 @@ hub/credentials,2026-12-24T22:19:24Z,49.608,2,pass
 hub/credentials: device login occupancy,2026-12-24T20:47:36Z,180.399,4,pass
 hub/credentials: own login occupancy,2026-12-24T20:52:10Z,181.125,4,pass
 hub/credentials: program login,2026-12-24T14:22:44Z,231.924,4,fail
-hub/crypto and db,2026-12-24T22:22:48Z,95.047,2,pass
+hub/crypto and db,2026-12-25T00:34:20Z,93.733,2,pass
 hub/dates and events,2026-12-24T13:40:10Z,398.285,4,fail
 hub/deploy and release,2026-12-24T22:01:54Z,396.739,4,pass
 hub/devices,2026-12-24T13:34:30Z,338.427,4,fail
@@ -66,13 +66,13 @@ hub/merging: merge managers,2026-12-24T14:01:21Z,49.466,4,fail
 hub/messages,2026-12-24T13:34:17Z,207.281,4,fail
 hub/milestones and modes,2026-12-24T18:04:28Z,102.537,8,pass
 hub/models,2026-12-24T13:55:44Z,460.649,4,fail
-hub/models: access,2026-12-24T22:17:38Z,116.420,2,pass
+hub/models: access,2026-12-25T00:27:24Z,109.857,2,pass
 hub/models: organization programs,2026-12-24T21:59:56Z,303.119,2,pass
 hub/models: private admin access,2026-12-24T19:40:08Z,213.038,1,pass
 hub/models: program limits and quotas,2026-12-24T13:49:48Z,441.396,4,fail
 hub/models: replay and refusals,2026-12-24T13:34:43Z,77.167,4,fail
 hub/models: reviews,2026-12-24T13:47:39Z,433.392,4,fail
-hub/models: subscriptions,2026-12-24T13:43:49Z,382.759,4,fail
+hub/models: subscriptions,2026-12-25T00:30:02Z,277.560,2,pass
 hub/monitor operations,2026-12-24T13:34:17Z,241.932,4,fail
 hub/monitoring,2026-12-24T13:59:03Z,349.647,4,fail
 hub/monitoring: capacity and delivery,2026-12-24T13:43:49Z,657.608,4,fail
@@ -102,10 +102,10 @@ hub/sessions,2026-12-24T22:30:19Z,48.416,2,pass
 hub/sessions: device state and recovery,2026-12-24T13:40:37Z,224.754,4,fail
 hub/sessions: routing,2026-12-24T13:34:17Z,376.495,4,pass
 hub/sprints,2026-12-24T13:40:10Z,173.951,4,fail
-hub/storage,2026-12-24T21:07:17Z,200.816,4,pass
+hub/storage,2026-12-25T00:26:09Z,121.261,2,pass
 hub/stream,2026-12-24T13:40:37Z,313.663,4,fail
 hub/stream: terminal,2026-12-24T14:42:43Z,22.872,4,fail
-hub/subscriptions,2026-12-24T22:26:09Z,152.610,2,pass
+hub/subscriptions,2026-12-25T00:02:36Z,169.696,2,pass
 hub/supervision,2026-12-24T14:04:40Z,254.508,4,fail
 hub/tasks,2026-12-24T22:31:54Z,221.447,2,pass
 hub/tasks: creation and prompts,2026-12-24T13:45:13Z,261.120,4,fail
@@ -193,7 +193,7 @@ tool/billing and costs,2026-12-24T13:57:43Z,150.343,4,pass
 tool/community and mail,2026-12-24T14:13:59Z,364.138,4,pass
 tool/devices,2026-12-24T14:26:23Z,362.215,4,pass
 tool/github,2026-12-24T21:03:11Z,144.885,4,pass
-tool/identity and keys,2026-12-24T13:50:31Z,249.798,4,pass
+tool/identity and keys,2026-12-25T00:04:38Z,105.360,2,pass
 tool/pull requests,2026-12-24T14:04:18Z,378.028,4,pass
 tool/sessions,2026-12-24T13:45:57Z,292.298,4,fail
 tool/setup,2026-12-24T13:40:12Z,337.397,4,fail
