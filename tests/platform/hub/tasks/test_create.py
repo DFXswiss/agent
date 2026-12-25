@@ -8,8 +8,8 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.scheduler import load
 from agent_hub.stream.publish import MemoryPublisher
+from agent_hub.tasks import service
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.orgs.support import World, new_id
 from tests.platform.hub.tasks.support import Desk, audit_rows, frames, hints
@@ -296,10 +296,11 @@ def test_events_stored_before_without_task_are_a_conflict(desk: Desk) -> None:
 
 
 def test_a_concurrent_create_of_the_same_task_id_is_a_conflict(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Another request with the same `task_id` (other events) commits between the check and the insert."""
+    """Another request with the same `task_id` (other events) commits between the check and the insert: before this one
+    stores its events, whose locks the other's insert would wait for."""
     writer = desk.scene.writer
     task_id = new_id()
-    real = load.decide
+    real = service.append_events
 
     def racing(*args: Any, **options: Any) -> Any:
         desk.execute(
@@ -312,7 +313,7 @@ def test_a_concurrent_create_of_the_same_task_id_is_a_conflict(desk: Desk, monke
         )
         return real(*args, **options)
 
-    monkeypatch.setattr(load, "decide", racing)
+    monkeypatch.setattr(service, "append_events", racing)
     response = desk.create(writer, task_id)
     assert (response.status_code, response.json()) == (409, {"error": "id_conflict"})
     assert desk.rows("SELECT count(*) FROM hub.event WHERE task_id = %s", task_id) == [(0,)]

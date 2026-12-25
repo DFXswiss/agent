@@ -48,12 +48,13 @@ INSERT INTO hub.audit (seq, at, actor_kind, action, result, org_id, task_id, tar
 SELECT s.base + k, date_trunc('milliseconds', now() - make_interval(secs => %(n)s - k)), 'hub', 'operation.transition',
   'ok', %(org)s::uuid, %(task)s::uuid, 'operation', coalesce(%(target)s, %(task)s || '-' || (k / 4)),
   CASE WHEN k = 1 THEN jsonb_build_object('local_check', %(check)s::text) ELSE '{}'::jsonb END,
-  md5(%(task)s || 'p' || k || s.base) || md5(%(task)s || 'q' || k || s.base),
-  md5(%(task)s || 'h' || k || s.base) || md5(%(task)s || 'j' || k || s.base)
+  md5(%(task)s || 'p' || k || '-' || s.base) || md5(%(task)s || 'q' || k || '-' || s.base),
+  md5(%(task)s || 'h' || k || '-' || s.base) || md5(%(task)s || 'j' || k || '-' || s.base)
 FROM (SELECT coalesce(max(seq), 1) AS base FROM hub.audit) s, generate_series(1, %(n)s) k
 """
 """`n` audit rows of one task, oldest first: of `target` when it is given, else of other operations, four rows each;
-the oldest row keeps `check` as its `local_check`, as the first audit row of a registration does."""
+the oldest row keeps `check` as its `local_check`, as the first audit row of a registration does. The hashes name `k` and
+the base apart (`-`), so no two seeds of one task share one."""
 
 
 def _publish(text: str) -> None:
