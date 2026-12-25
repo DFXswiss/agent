@@ -16,7 +16,10 @@ from agent_platform import cli, credentials, creds, orgsubs, subscriptions
 from agent_platform.errors import NEXT_FOR_REASON, PlatformError
 from agent_runner.crypto.credential import open_credential
 from agent_runner.crypto.encoding import body_json, format_time
+from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
+from agent_runner.crypto.log import vectors as v
+from agent_runner.crypto.request import open_request
 
 from .test_orgsubs import (  # noqa: F401 - `account` is the fixture
     PROGRAM,
@@ -479,6 +482,70 @@ def test_a_new_first_program_subscription_belongs_to_the_organization(
     _run(routes.account, "add", "--for-org", routes.account.org, "--name", "Team")
     _run(routes.account, "add", "--name", "Mine")
     assert started == [("Team", routes.account.org), ("Mine", None)]
+
+
+def test_a_new_first_program_subscription_is_sealed_for_the_organization_and_its_login_sent(
+    routes: Routes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The way of `add --for-org` with a mailbox of its own to the hub: the record is stored for the organization, opens
+    with the organization's key and not with the admin's own one, and its login is sealed to the device and names the
+    organization. Replaced are only the choice of the device and the wait for its answer."""
+    found, inner = routes.account, routes.call
+    device, device_id = v.identity("device"), v.pid("device")
+    writes: list[Json] = []
+    logins: list[Json] = []
+
+    def call(method: str, path: str, body: Any = None) -> Json:
+        if (method, path) == ("POST", "/v1/device-requests"):
+            logins.append(body)
+            return {"request_id": body["envelope"]["header"]["id"], "state": "queued"}
+        if method == "PUT" and path.startswith("/v1/subscriptions/"):  # a new record, as the hub's `_write_owner`
+            rid = path.rsplit("/", 1)[1]
+            header, owner = body["record"]["header"], body.get("org_id", found.user_id)
+            assert (header["id"], header["owner"], body["expected_version"]) == (rid, owner, 0)
+            writes.append(body)
+            found.hub.records[rid], found.hub.owners[rid] = body["record"], owner
+            return {"version": 1}
+        return inner(method, path, body)
+
+    def serving(_account: Any, org: str, _device: Any, purpose: str) -> tuple[str, tuple[bytes, bytes], list[str]]:
+        assert org == found.org
+        return device_id, (device.kem_public(), device.sig_public()), [purpose, subscriptions.PARALLEL_LOGIN]
+
+    def sent() -> tuple[Json, Json]:
+        login = logins.pop()
+        return login, dict(json.loads(open_request(device.kem, login["envelope"], found.signer.sig_public())))
+
+    monkeypatch.setattr(found.hub, "call", call)
+    monkeypatch.setattr(subscriptions.devicereq, "org_serving_device", serving)
+    monkeypatch.setattr(subscriptions, "wait", lambda *_args: {"step": "waiting"})
+    context: Any = SimpleNamespace(environ={}, read_stdin=lambda: "mail-password\n")
+    argv = ["subscriptions", "add", "--for-org", found.org, "--name", "Team", "--note", "reviews"]
+    box = ["--mailbox-host", "imap.example.com", "--mailbox-user", "team", "--mailbox-email", "team@example.com"]
+    args = cli.build_parser().parse_args([*argv, *box, "--mailbox-password-stdin"])
+    rid = subscriptions.add(found, args, context)["subscription_id"]  # type: ignore[arg-type]
+
+    [write] = writes
+    assert write["org_id"] == found.org
+    assert write["use"] == {"pool": False, "orgs": []}
+    assert found.hub.owners == {rid: found.org}
+    record = found.hub.records[rid]
+    assert (record["header"]["kind"], record["header"]["epoch"]) == ("claude_subscription", 1)
+    kept = json.loads(open_credential(found.ok[1], record, found.signer.sig_public()))
+    assert (kept["name"], kept["note"], "token" in kept) == ("Team", "reviews", False)
+    assert (kept["mailbox"]["email"], kept["mailbox"]["imap_password"]) == ("team@example.com", "mail-password")
+    with pytest.raises(CryptoError) as closed:
+        open_credential(found.ck[1], record, found.signer.sig_public())
+    assert closed.value.code == "decrypt_failed"
+    login, body = sent()
+    assert (login["org_id"], login["slot"]) == (found.org, rid)
+    assert body == {"mode": "automatic", "subscription_id": rid, "owner": found.org, "extended": True}
+
+    # without options of its own the device writes the record: only the login goes out, with the words of the record
+    plain = subscriptions.add(found, cli.build_parser().parse_args(argv), context)  # type: ignore[arg-type]
+    login, body = sent()
+    assert (login["org_id"], body["owner"], body["subscription_id"]) == (found.org, found.org, plain["subscription_id"])
+    assert (body["name"], body["note"], len(writes)) == ("Team", "reviews", 1)
 
 
 @pytest.mark.parametrize(

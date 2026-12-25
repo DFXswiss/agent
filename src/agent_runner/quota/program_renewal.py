@@ -40,11 +40,11 @@ openai_subscription`:
    current record decides, as in `quota.renewal`: does it still hold the refresh token the renewal replaced (the
    owner or a renewal changed another field), or was it refused meanwhile (`relogin: "renewal_refused"`, a renewal of
    another device that lost the race), the new tokens are merged into it (its other fields win), sealed for its version
-   and kept for the next try; otherwise a newer login won and the row goes. A gone record drops the row, for a further
-   record only on proof, as in `quota.renewal`: after `forbidden` or `not_found` the organization's list decides
-   (`_kept`, `subscriptions.held_at_hub`), and an empty list only from a hub that serves the kind. A record the list
-   names, a list that was not read, a transport error, any other refusal or a missing key keep the row for the next
-   tick, logged with the reason.
+   and kept for the next try; otherwise a newer login won and the row goes. A gone record drops the row, a primary one
+   as a further one only on proof, as in `quota.renewal`: after `forbidden` or `not_found` (for a primary
+   one also `REPLACED`) the owner's list decides (`_kept`, `subscriptions.held_at_hub`), and an empty list only from a hub that serves the kind. A record the list
+   names, a list that was not read, a hub below `program_records.API` (it lists no records of this kind), a transport
+   error, any other refusal or a missing key keep the row for the next tick, logged with the reason.
 5. **`invalid_grant`.** A `400`/`401` whose JSON names `error: "invalid_grant"`: the login is dead. The record is
    written as its next version without `token` and `refresh_token`, with `relogin: "renewal_refused"`, but only while
    the current record still holds the refused refresh token. Any other answer is tried again after `renewal.RETRY_S`.
@@ -102,6 +102,8 @@ RENEWAL_API = 7
 """`subscriptions.api` from which the hub accepts the renewal write of an owner's subscription login without a request
 (`contracts/api/device-state.response.json`, `contracts/changes/second-program-direct-access.md`)."""
 TOKEN_FIELDS = ("token", "refresh_token", "expires_at")
+REPLACED = "request_invalid"
+"""The hub's refusal of a primary record's write whose ID is not the stored one (`agent_hub.credentials.records`)."""
 
 
 @dataclass(frozen=True)
@@ -268,11 +270,14 @@ class ProgramRenewer:
     """Organization -> the IDs of its further records as last read."""
     sent: dict[str, tuple[int, need.Need | None]] = field(default_factory=dict)
     """Record ID -> (version, the need last reported for it)."""
+    by_id: bool = False
+    """The hub of the last tick lists the records of this kind (`program_records.API`), so its list can prove one gone
+    (`_kept`)."""
 
     async def tick(self, desired: Mapping[str, Any] | None, now: float) -> None:
         if not accepted(desired):
             return  # no write path: never rotate at the provider (module docstring)
-        by_id = program_records.api(desired)
+        by_id = self.by_id = program_records.api(desired)
         if by_id:
             for waiting in await pending_further(self.context):
                 await self._guarded(waiting.slot, now, self._flush_due(waiting, now))
@@ -509,7 +514,7 @@ class ProgramRenewer:
                     return True
                 rebased = await self._rebase(item)
             except (cache.CredentialUnavailable, cache.RecordRefused, HubRefusal, HubTransportError) as exc:
-                detail = await self._kept(slot, exc)
+                detail = await self._kept(item, exc)
                 if detail is None:
                     await _drop(self.context, slot, "gone")
                     self.retry_at.pop(slot.key, None)
@@ -524,25 +529,28 @@ class ProgramRenewer:
         _line(self.context, f"program_pending_kept {slot} error=attempts")
         return False
 
-    async def _kept(self, slot: Slot, exc: Exception) -> str | None:
-        """None when the further record a write failed for is provably gone (module docstring, step 4), else what the
-        log line of the kept row says about it."""
-        if slot.record is None or getattr(exc, "code", None) not in subscriptions.NOT_HELD:
+    async def _kept(self, item: Pending, exc: Exception) -> str | None:
+        """None when the record a write failed for is provably gone (module docstring, step 4), else what the log line
+        of the kept row says about it. A hub below `program_records.API` lists no records of this kind, so its list is
+        not asked: it would prove nothing. The write of a primary record names no ID: when another record took its
+        place, the hub refuses it as `REPLACED`."""
+        asked = subscriptions.NOT_HELD if item.slot.record is not None else (*subscriptions.NOT_HELD, REPLACED)
+        if getattr(exc, "code", None) not in asked:
             return ""
-        held = await subscriptions.held_at_hub(self.context, slot.owner, slot.record, KIND)
+        if not self.by_id:
+            return f" record={subscriptions.UNPROVEN} reason=hub_api"
+        held = await subscriptions.held_at_hub(self.context, item.slot.owner, item.id, KIND)
         return None if held is None else f" record={held}"
 
     async def _rebase(self, item: Pending) -> Pending | None:
         """After a `version_conflict`: the row merged into the current record (kept), or None (dropped) when the
-        current record no longer holds the refresh token the renewal replaced - a newer login won - or is gone. A record
-        another device marked `renewal_refused` meanwhile holds none: that device lost the race, the renewal wins."""
+        current record no longer holds the refresh token the renewal replaced: a newer login won. A record another
+        device marked `renewal_refused` meanwhile holds none: that device lost the race, the renewal wins. A record the
+        hub does not answer is no proof that it is gone: `_kept` decides."""
         slot = item.slot
         current = await self._fetch(slot)
         if current is None:
-            if slot.record is not None:
-                raise cache.CredentialUnavailable("refused", "not_found")  # no proof yet: `_kept` decides
-            await _drop(self.context, slot, "gone")
-            return None
+            raise cache.CredentialUnavailable("refused", "not_found")
         base = await cache.open_record(self.context, slot.owner, KIND, item.base_record)
         now_body = await cache.open_record(self.context, slot.owner, KIND, current)
         new = await cache.open_record(self.context, slot.owner, KIND, item.record)
