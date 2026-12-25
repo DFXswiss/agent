@@ -35,11 +35,11 @@ hub/autofix,2026-12-24T14:13:59Z,185.440,4,fail
 
 hub/automation,2026-12-24T13:50:46Z,508.169,4,fail
 
-hub/automerge,2026-12-24T23:35:04Z,144.071,4,pass
+hub/automerge,2026-12-25T00:43:13Z,179.564,4,pass
 
 hub/automerge: decided and handover reports,0,0,,
 
-hub/automerge: decisions of the hub,2026-12-24T23:36:55Z,133.571,4,pass
+hub/automerge: decisions of the hub,2026-12-25T00:45:31Z,167.374,4,pass
 
 hub/automerge: read reasons,2026-12-24T13:57:34Z,276.242,4,fail
 
@@ -101,7 +101,7 @@ hub/crypto and db,2026-12-25T00:48:25Z,110.848,4,pass
 
 hub/dates and events,2026-12-24T13:40:10Z,398.285,4,fail
 
-hub/deploy and release,2026-12-24T23:27:15Z,396.676,4,pass
+hub/deploy and release,2026-12-25T00:47:36Z,488.142,4,pass
 
 hub/devices,2026-12-24T13:34:30Z,338.427,4,fail
 
