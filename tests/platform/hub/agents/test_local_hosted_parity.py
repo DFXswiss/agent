@@ -158,7 +158,7 @@ ORIGIN_BRANCHES: dict[str, tuple[int, str]] = {
         " delivery of a monitor notice, ADR-940 section 7), no admission of an action",
     ),
     "agents/orchestrator.py": (
-        16,
+        17,
         "out of scope: pairing, handing over and taking over a session's agent (ADR-1750 section 2; the takeover by the"
         " next main session of the task and the deletion of a withdrawn one on its device, ADR-940 section 7)",
     ),
