@@ -6,6 +6,8 @@ Red on the old state: the hub took such a finished draft out of draft and merged
 
 from __future__ import annotations
 
+import subprocess
+import sys
 from collections.abc import Iterator
 from typing import Any
 from uuid import UUID
@@ -92,8 +94,12 @@ def recorded(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         ("PR #12 first", [12]),
         # a pull request of another repository, the own number and a line that names no order
         ("after [#12](https://github.com/DFXswiss/api/pull/12)", []),
+        ("after [PR #12](https://github.com/DFXswiss/api/pull/12)", []),
+        ("after [PR #12](https://github.com/DFXswiss/agent/pull/12)", [12]),
         ("before or after #12", []),
-        ("after `#12`", []),  # inline code is no text of the line
+        ("before/after #12", []),
+        ("after `#12`", []),  # inline code inside an answer is no text of the line
+        ("`after #12`", [12]),  # an answer that is inline code as a whole is read (`rules.text`)
         ("not necessarily after #12", []),
         ("after DFXswiss/api#12", []),
         ("after api#12", []),
@@ -113,6 +119,20 @@ def recorded(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 )
 def test_the_line_merge_order_names_the_earlier_pull_requests(line: str, numbers: list[int]) -> None:
     assert holds.after_pulls(TEXT.format(line), REPO, NUMBER) == numbers
+
+
+@pytest.mark.parametrize("part", [", and#1", ", and #1", ", #1", " and#1", " + #1", " PR", "a/", "and#1, ", "after "])
+def test_no_line_takes_the_hubs_process_long(part: str) -> None:
+    """Red before: `, and#1` had two readings, so 20 of them took a second and each further one twice as long. In a
+    process of its own, which ends at its limit instead of holding the test run."""
+    code = (
+        "import sys, time\nfrom agent_hub.automerge import holds\n"
+        "body = '## Depends on\\n\\n- Merge order: #1' + sys.argv[1] * (3000 // len(sys.argv[1])) + '\\n'\n"
+        "started = time.perf_counter()\nholds.after_pulls(body, 'DFXswiss/agent', 7)\n"
+        "print(time.perf_counter() - started)"
+    )
+    done = subprocess.run([sys.executable, "-c", code, part], capture_output=True, text=True, timeout=30, check=True)
+    assert float(done.stdout) < 0.1
 
 
 def test_only_the_visible_line_of_the_section_names_an_order() -> None:

@@ -682,6 +682,7 @@ The hub neither sets an open pull request Ready nor merges it while one of two m
 - `waits_for`: it carries a label `waits-for:<login>`; a label without a login holds nothing.
 - `earlier_open`: the line `Merge order` of the section `Depends on` of its text names an earlier pull request that is still open, as `#N first` or `after #N`.
   Several numbers may stand in one line (`after #1, #2 and #3`), and the repository or the address of the pull request may stand in front of the number, as may the words `PR` and `pull request`.
+  Only the numbers in a row right after the word `after` or right before the word `first` count, so a second order in the same line repeats the word (`after #1, then after #2`).
   At most 20 numbers count; the own number, a pull request of another repository and an answer that starts with `none` hold nothing.
 
 Both are conditions of section 3 for a pull request into a base the hub merges into, right after `closed` and before `draft`, so the card of a held draft names what it waits for.

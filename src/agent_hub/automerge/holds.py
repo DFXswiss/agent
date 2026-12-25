@@ -5,9 +5,10 @@
 - `earlier_open`: the line `Merge order` of the section `Depends on` of its text names an earlier pull request that is
   open (`after_pulls`). The forms are `#N first` and `after #N`, each also with several numbers (`after #1, #2 and #3`)
   and with the repository or the address of the pull request in front of the number (`after agent#N`) or the word
-  itself (`after PR #N`); `not after`, `not necessarily after` and `before or after` name no order. The own number
-  and a pull request of another repository hold nothing, an answer that starts with `none` names no order, and a comment
-  is never read, nor is inline code (`rules.text.visible`).
+  itself (`after PR #N`); `not after`, `not necessarily after`, `before or after` and `before/after` name no
+  order. The own number and a pull request of another repository hold nothing, an answer that starts with `none` names
+  no order, and a comment is never read, nor is inline code inside an answer (`rules.text.visible`); an answer that is
+  inline code as a whole is read without its backticks (`rules.text`).
 
 **Until when.** Both are read from the hub's own rows in the statement that decides (`FACTS`,
 `OUTSIDE`), never from a stored verdict, so a hold ends by itself: with the label, and once the named pull
@@ -43,11 +44,16 @@ ANSWER_MAX = 2000
 """The most characters of the line that are read."""
 _URL = re.compile(r"https?://github\.com/([\w.-]+/[\w.-]+)/pull/(\d{1,9})(?:[/?#][^\s,;)]*)?", re.IGNORECASE)
 _LINK = re.compile(r"\[([^\]\[]*)\]\(([^()\s]*)\)")
-_REF = r"(?:(?:PR|pull request)s?\s+)?(?:[\w.-]+/)?(?:[\w.-]+)?#\d{1,9}\b"
-_LIST = rf"{_REF}(?:\s*(?:,\s*and\b|,|\band\b|&|\+)\s*{_REF})*"
-_AFTER = re.compile(rf"(?<!\bnot )(?<!\bnot necessarily )(?<!\bbefore or )\bafter\s+({_LIST})", re.IGNORECASE)
+_WORD = r"(?:(?:PR|pull request)s?\s+)?"
+_REF = _WORD + r"(?:[\w.-]+/)?(?:[\w.-]+)?#\d{1,9}\b"
+_LIST = rf"{_REF}(?:\s*(?>,\s*and\b|,|\band\b|&|\+)\s*{_REF})*+"
+"""Pull requests in a row. The separator (`?>`) and the row (`*+`) are read in one way only: `, and#1` could else be a
+separator and a number or a repository named `and`, and a line of many such parts would take the hub's process twice as
+long with each."""
+_AFTER = re.compile(rf"(?<!\bnot )(?<!\bnot necessarily )(?<!\bbefore or )(?<!/)\bafter\s+({_LIST})", re.IGNORECASE)
 _FIRST = re.compile(rf"(?<![\w./#-])({_LIST})\s+first\b", re.IGNORECASE)
 _NAMED = re.compile(r"((?:[\w.-]+/)?[\w.-]+)?#(\d{1,9})")
+_NUMBER = re.compile(_REF, re.IGNORECASE)
 _NONE = re.compile(r"^\W*none\b", re.IGNORECASE)
 
 
@@ -58,10 +64,10 @@ def _here(named: str, repo: str) -> bool:
 
 
 def _linked(link: re.Match[str]) -> str:
-    """A link as the pull request its address names when its words are a number, else its words: `[#12](…/api/pull/12)`
-    is the pull request of the other repository."""
+    """A link as the pull request its address names when its words are a number, also with `PR` in front, else its
+    words: `[#12](…/api/pull/12)` is the pull request of the other repository."""
     words, address = link.groups()
-    return address if _NAMED.fullmatch(words) and _URL.fullmatch(address) else words
+    return address if _NUMBER.fullmatch(words) and _URL.fullmatch(address) else words
 
 
 def after_pulls(body: object, repo: str, number: int) -> list[int]:

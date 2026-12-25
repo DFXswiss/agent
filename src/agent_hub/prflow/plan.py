@@ -181,7 +181,8 @@ class Assessment:
     waits: str | None = None
     """What the pull request waits for, `waits_for` or `earlier_open` (`agent_hub.automerge.holds`): the hub sets no
     Ready on any path while it lasts (`agent_hub.operations.readying.refusal_of`). It is none of `holds`, which send a
-    pull request that left draft back to it."""
+    pull request that left draft back to it; only a Ready of the hub that raced with a new head is taken back while it
+    lasts (`agent_hub.prflow.ready._reviewed`)."""
 
 
 @dataclass(frozen=True)

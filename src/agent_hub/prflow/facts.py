@@ -23,7 +23,8 @@ The mapping:
   `pending`) keeps the merge and Ready from being allowed but never sends a pull request back to draft.
 - `waits`: the label `waits-for:<login>` or an earlier pull request of the line `Merge order` that is still open
   (`agent_hub.automerge.holds`, `conditions.waits`), read with the facts as they are now; it keeps Ready and the merge
-  from being allowed and never sends a pull request back to draft either.
+  from being allowed and never sends a pull request back to draft either. One exception for both: a Ready of the hub
+  that raced with a new head is taken back while the new head may not be ready (`prflow.ready._reviewed`).
 - `ready_allowed`, `merge_allowed`: `conditions.ready_wanted` and `conditions.first_missing` with the link's default
   conditions (no extra approvals, checks or quiet time; no class while the switch `hub_self_merge` is on,
   `agent_hub.automerge.selfmerge`), the switch and the merge account taken as given. A person's
