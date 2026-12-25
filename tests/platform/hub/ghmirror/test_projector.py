@@ -893,11 +893,12 @@ def test_the_job_reads_a_review_2_by_the_switch_finding_classes(
     hub_pool: ConnectionPool[Any], writer: Connection, classes: bool
 ) -> None:
     """Review 1 of #2294 (D2): the job takes the switch `finding_classes` from its features, so a Review 2 that names
-    `merge_blockers` is a review record with the switch on and none with it off, as the core's reader keeps it."""
+    `merge_blockers` is a valid review record with the switch on and an invalid one with it off, as the
+    core's reader keeps it."""
     body = review_text("blockers-second-two.txt")
     stored(writer, Sent("issue_comment", gh.issue_comment(double(), 12, "created", 3500, comment=41, body=body)), NOW)
     switches = Switches("local", frozenset({GITHUB_MIRROR, FINDING_CLASSES} if classes else {GITHUB_MIRROR}))
     context = SimpleNamespace(pool=hub_pool, clock=FixedClock(NOW), config=SimpleNamespace(features=switches))
     assert projector.drain(context) == 1
     found = writer.execute("SELECT outcome, defects, blocks_merge FROM hub.gh_a38_review WHERE id = 41").fetchall()
-    assert found == ([("defects", 2, True)] if classes else [])
+    assert found == ([("defects", 2, True)] if classes else [("invalid", None, None)])
