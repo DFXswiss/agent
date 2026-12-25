@@ -39,7 +39,7 @@ import psycopg
 
 from agent_hub.config import HubConfig
 from agent_hub.crypto.encoding import format_time
-from agent_hub.db import kept
+from agent_hub.db import ahead, kept
 from agent_hub.device import decisions
 from agent_hub.device import row as device_row
 from agent_hub.device.access import DeviceView, device_view_read
@@ -225,8 +225,12 @@ def active_state(
     read once and kept for every section (`agent_hub.device.row`: about twelve probes of it per request before,
     #2290), and so is what several sections read alike (`agent_hub.db.kept`). The transaction is a repeatable-read one
     without JIT compilation (`agent_hub.device.routes.STATE_SNAPSHOT`)."""
-    with kept.snapshot(connection), device_row.kept(device_row.read(connection, device)):
-        return _active_state(connection, device, config, now, device_kind=device_kind)
+    with (
+        ahead.reading(connection, device, now) as reads,
+        kept.snapshot(reads),
+        device_row.kept(device_row.read(reads, device)),
+    ):
+        return _active_state(reads, device, config, now, device_kind=device_kind)
 
 
 def _active_state(
