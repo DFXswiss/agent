@@ -62,6 +62,7 @@ from agent_platform import (
     prsame,
     prwho,
     pulls,
+    release_overview,
     release_rollout,
     reports,
     repos,
@@ -111,6 +112,7 @@ MODULES: tuple[Callable[[Any], None], ...] = (
     release_rollout.register,
     creds.register,
     identities.register,
+    release_overview.register,  # after `deploy`: the group `release`
     githubhooks.register,
     githubcapacity.register,  # after `githubhooks`: `github capacity` joins the group `github`
     keywraps.register,

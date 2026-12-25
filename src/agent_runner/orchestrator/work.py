@@ -30,8 +30,14 @@ verified log** over `orchestrator_handover_text(ct, pairing, session)`; anything
 reaches the guest. The handover goes into the VM unopened with the owner's public keys from the log; the row is
 `handed_over`.
 
-`revoked(env, session_id, pairing_id)` - the hub revoked this device's pairing while the session goes on (replaced, or
-revoked by its user): the row ends (`ended`: no relay, still no checkpoint) and the guest ends its orchestrator.
+`revoked(env, session_id, pairing_id)` - the hub revoked this device's pairing. While the session goes on (replaced, or
+revoked by its user) the row ends (`ended`: no relay, still no checkpoint), the state kept for it is deleted and the
+guest ends its orchestrator. A parked one (its session ended: revoked by its user, a person's stop, a closed task, a new
+pairing) is forgotten at once with its kept state (`orchestrator_forgotten`), never kept until the end of
+`TAKEOVER_SECONDS`; it is found by the pairing, so also when the hub names a new session that never took it over here.
+While its session is paused or its VM does not run nothing changes (`not_running`): the guest must be told, else it
+keeps the claim and refuses new keys after the resume. The hub lists a revoked pairing again at every step; `due` leaves
+out those this device holds no more.
 
 `sweep(env)` - at every step: the rows of sessions that ended (or are unknown) are deleted with a checkpoint still due
 for them; the guest of a VM that still runs ends the orchestrator first. A parked row stays `TAKEOVER_SECONDS`: the
@@ -71,7 +77,7 @@ HUB_KEY_ID = "pinned"
 REGISTER = "/v1/device/orchestrator-pairings"
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 FAILURES = (GuestError, HubRefusal, HubTransportError, RunnerError)
-TAKEOVER_SECONDS = 86400
+TAKEOVER_SECONDS = 30 * 86400
 """How long the row and the kept state of a main session that ended stay for the next main session of its task
 (`moves.adopt`; the hub's `agent_hub.agents.orchestrator.TAKEOVER_BOUND_SECONDS`, ADR-940 section 7)."""
 
@@ -299,13 +305,42 @@ async def _end_in_guest(env: OrchestratorEnv, session: LocalSession | None, pair
     return "ended"
 
 
+async def _waits(env: OrchestratorEnv, session_id: str, pairing_id: str) -> bool:
+    """Whether the session of this pairing goes on, but no guest can be told now (paused, or its VM does not run)."""
+    session, row = await _session(env, session_id)
+    if session is None or row is None or row.pairing_id != pairing_id or session.state in ("stopped", "failed"):
+        return False
+    if _shape(session) == "not_running":
+        return True
+    vm = None if session.vm_id is None else await vm_records.get(env.db, session.vm_id)
+    return vm is None or vm.state != "running"
+
+
 async def revoked(env: OrchestratorEnv, session_id: str, pairing_id: str) -> str:
+    if await _waits(env, session_id, pairing_id):
+        return _skipped(env, session_id, "not_running")
     async with env.sessions.transaction() as conn:
+        parked = await store.parked_of(conn, pairing_id)
+        if parked is not None:
+            session_id = parked.session_id
+            await store.forget(conn, session_id)  # the kept state goes with the row
         session = await records.get(conn, session_id)
-        changed = await store.ended(conn, session_id, pairing_id)
+        changed = parked is not None or await store.ended(conn, session_id, pairing_id)
+    if parked is not None:
+        env.line(f"orchestrator_forgotten session_id={session_id}")
     if not changed:
         return "not_ours"
     return _done(env, session_id, await _end_in_guest(env, session, pairing_id))
+
+
+async def due(env: OrchestratorEnv, items: list[Item]) -> list[Item]:
+    """`items` without the revoked pairings that have no row here any more (carried out before, or never this device's),
+    read once instead of a transaction for each."""
+    if all(item.step != "revoked" for item in items):
+        return items
+    async with env.sessions.transaction() as conn:
+        held = await store.held(conn)
+    return [item for item in items if item.step != "revoked" or item.pairing_id in held]
 
 
 async def sweep(env: OrchestratorEnv) -> int:

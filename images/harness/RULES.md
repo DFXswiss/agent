@@ -942,6 +942,15 @@ rule yet, it holds all the same.
   Each run is complete in itself: it names its tests by file or test ID and needs no other run.
   A whole test directory that is no run of the list, `agent a38 run`, `agent a38 job`, the command of a job of the A38
   manifest and a CI script that runs them, under any file name, are a whole suite.
+- **At most one heavy run at a time per pull request.**
+  A heavy run is every test run of the list, every suite and every other test that is no light check.
+  A pull request has at most one going at any moment, on at most one GitHub runner or in one test VM, whoever starts it
+  and however: a person, a session, its subagents, one start of several suites, the shards of one suite.
+  The next one starts when the one before it has ended.
+  Different pull requests are independent of each other: each may have its own heavy run at the same time.
+  A heavy start without a pull request, for example on `develop`, takes at most one runner or test VM as well.
+  Never spread work over several pull requests, branches or tasks to get around this.
+  Not counted are the light checks and the measurement of a single endpoint or page.
 - **The release `staging` -> `main`.**
   It needs every row of both lists renewed within the last 72 hours, without a margin, and every run green.
   It starts nothing itself: rows no pull request renewed are run and measured one by one.
@@ -977,7 +986,8 @@ rule yet, it holds all the same.
   gate reads the fresh results of the heavy tests instead (ADR-2559 of DFXswiss/agent).
   ADR-1929 of DFXswiss/agent makes one exception for the checks of the platform CI controller: on the head of a
   release pull request `staging` -> `main` of a repository whose controller entry names `release=staging>main`, that
-  is no draft or carries `ci`, the controller starts every heavy check of `.agent/ci.json` by itself, once per head.
+  is no draft or carries `ci`, the controller starts every heavy check of `.agent/ci.json` by itself, one after the
+  other, once per head.
   That is a start of the platform itself, which no session asks for, and DFXswiss/agent never has such an entry (its
   ADR-2559).
   Do not start them there by hand again, except a re-run a person asks for (a check that ended `error`, or any after
@@ -1311,8 +1321,8 @@ with this rule.
 In the working mode `coordinator` such a turn is counted and shown but not answered: the hub's next job continues your
 work (section "Working mode: coordinator").
 After a job `hand_back`, while the hub drives no other pull request of your task, such a turn is answered as without the
-mode (section "Working mode: coordinator", point 4); so it is while every open pull request the hub drives for your task
-has no change yet, or the hub drives it for another task (point 2 there).
+mode (section "Working mode: coordinator", point 4); so it is while the hub drives no open pull request with a change for
+your task (point 2 there).
 
 ## Migrations and references in parallel branches
 
@@ -1452,7 +1462,7 @@ When it finds one, the platform continues the session with an instruction of the
 That never applies to:
 
 - a subagent, or a session of the working mode `monitor`, of a hosted orchestrator or of a process analysis;
-- a session of the working mode `coordinator` while the hub drives a pull request of its task: the hub's next job continues it; after the task was handed back and the hub drives no open pull request of it, its turn ends are treated like those of any other task, and so they are while each of its open pull requests has no change yet or is driven for another task;
+- a session of the working mode `coordinator` that got a job of the hub since the person's last instruction, while the hub drives an open pull request with a change for its task: the hub's next job continues it; before that job, and while the hub drives no such pull request (also after a hand-back), its turn ends are treated like those of any other task;
 - an instruction of a person that asks only for an answer, a plan or a stop;
 - a legitimate wait: an operation of the session that has not ended (one that answered `pending`, checks you wait for with `wait_seconds`), a running `test.run`, a subagent at work (section "Waiting for work you started"), a `human.question`, `human.approval` or `person.request` since the person's
   instruction, a task of `person.request` that is not closed, or a `task.complete` or `review.verdict` booked in that turn;
@@ -1673,8 +1683,10 @@ the reviews, the CI, the conflicts, the closing comment and Ready - and you writ
    you see them with your next prompt.
    After a job `hand_back` (point 4), while the hub drives no other pull request of this task, the platform answers
    your turn ends and wakes you on those ends again, as for a task without this mode.
-   It does the same while each open pull request of this task has no change yet - no job comes before your first push -
-   or is driven for another task: the hub gives the jobs of a pull request to one task alone.
+   It does the same while this task has no open pull request with a change - no job comes before your first push - or
+   only ones driven for another task: the hub gives the jobs of a pull request to one task alone.
+   Finish the instruction before you end your turn: until the first job after it, a turn that stops early is continued
+   as in section "Work your task through to the end".
 3. Never close or replace the pull request, never open a second one for the same change, and request no
    `github.merge` unless a job names it: in this mode the hub decides the merge.
 4. A job `hand_back` hands one pull request back to you: the hub gives no job for it and names why (for example

@@ -1,7 +1,8 @@
 // The first use of the one-step production release in jsdom against the simulated hub (`ui/release`): the one
-// key step of a release and the two of a deploy request from zero, the reasons a step did not add a key (a cancelled gesture, an authenticator that holds the other key,
-// a refusal of the hub), a list that does not load and its retry, the operator's details, and the card that shows only
-// with a live release grant of DFXswiss/agent into `main` while the hub serves merge requests.
+// key step of a release and the two of a deploy request from zero, the reasons a step did not add a key (a cancelled
+// gesture, an authenticator that holds the other key, a refusal of the hub), a list that does not load and its retry,
+// the operator's details, and the card that shows only with a live release grant of DFXswiss/agent into
+// `main` while the hub serves merge requests.
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';

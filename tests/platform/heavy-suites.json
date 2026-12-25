@@ -154,7 +154,8 @@
       "commands": [
         "make platform-static-e2e-js",
         "make platform-static-e2e-py",
-        "make launcher-check"
+        "make launcher-check",
+        "python3 -I scripts/light_consistency.py launcher"
       ],
       "needs": [
         "web/node_modules/",
@@ -453,6 +454,13 @@
       "paths": [
         "tests/platform/hub/boards/test_room*",
         "tests/platform/hub/boards/test_unseen*"
+      ]
+    },
+    {
+      "name": "hub/calls",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/calls/"
       ]
     },
     {

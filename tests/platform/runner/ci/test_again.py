@@ -32,7 +32,6 @@ from agent_runner.ci.repos import Repository
 from .kit import REPO, SHA
 from .test_controller import (
     DEFINITION,
-    HEAVY_DEFINITION,
     NEW,
     ROOM_4,
     SINCE,
@@ -44,8 +43,10 @@ from .test_controller import (
     _tick,
 )
 
-HEAVY_VERSION = hashlib.sha256(HEAVY_DEFINITION).hexdigest()[:12]
-"""The digest of the heavy definition in the keys of its checks (`definition.version_of`)."""
+ONE_HEAVY = DEFINITION.replace(b'"light"', b'"heavy"', 1)
+"""`unit` heavy, `lint` light: they run side by side (of two heavy checks of a pull request one runs at a time)."""
+HEAVY_VERSION = hashlib.sha256(ONE_HEAVY).hexdigest()[:12]
+"""The digest of `ONE_HEAVY` in the keys of its checks (`definition.version_of`)."""
 SCHEDULE = {
     "attempts": 3,
     "backoff_s": [60, 300],
@@ -601,7 +602,7 @@ def test_after_a_restart_a_new_command_runs_a_heavy_error_check_anew(tmp_path: P
     _tick(control)
     assert _statuses(github, "agent/unit")[-1] == ("error", "error (vm_lost)")
     restarted, _link2, github2, clock2, _logs2 = _scene(tmp_path, None)
-    github2.files["develop"] = HEAVY_DEFINITION
+    github2.files["develop"] = ONE_HEAVY
     link2 = JoinLink(None, keys, link0.results)
     link2.next_check = 10
     restarted.link = link2
@@ -637,7 +638,7 @@ def test_after_a_restart_a_new_command_runs_a_heavy_check_again_whatever_its_end
     _tick(control)
     assert _statuses(github, "agent/unit")[-1][0] in {"success", "failure"}
     restarted, _link2, github2, clock2, _logs2 = _scene(tmp_path, SCHEDULE)
-    github2.files["develop"] = HEAVY_DEFINITION
+    github2.files["develop"] = ONE_HEAVY
     link2 = JoinLink(SCHEDULE, keys, link0.results)  # the runner still keeps the old key
     link2.next_check = 10
     restarted.link = link2
@@ -660,9 +661,10 @@ def test_after_a_restart_a_new_command_runs_a_heavy_check_again_whatever_its_end
 
 
 def _ordered(tmp_path: Path) -> tuple[Controller, FakeLink, FakeGitHub, list[float], list[Order]]:
-    """Both checks heavy, started by a person's command (comment 1); no schedule, so only a command runs one again."""
+    """`unit` heavy and `lint` light, both started by a person's command (comment 1); no schedule, so only a command
+    runs one again."""
     control, link, github, clock, _logs = _controller(tmp_path)
-    github.files["develop"] = HEAVY_DEFINITION
+    github.files["develop"] = ONE_HEAVY
     orders = [Order(1, 7, SHA, ("unit", "lint"), 2_000_000.0)]
 
     async def commands(repository: Repository) -> Commands:
