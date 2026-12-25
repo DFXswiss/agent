@@ -1,14 +1,20 @@
 """`GET /v1/tasks/{task}` reads the usage and the transitions of a task's sessions as sets (ADR-1191, V60): the answer
-is the one the reads per session gave, and its number of statements does not grow with the sessions."""
+is the one the reads per session gave, its number of statements does not grow with the sessions, and the statement of the
+transitions reads no session it is not asked for."""
 
 from __future__ import annotations
 
+import json
+from collections.abc import Iterator
 from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
+from psycopg import sql
 
+from agent_hub.db.arrays import uuid_array
 from agent_hub.http import timing
 from agent_hub.sessions import rows
 from agent_hub.tasks import read
@@ -106,3 +112,51 @@ def test_the_number_of_statements_does_not_grow_with_the_sessions(desk: Desk) ->
         counted[len(found["sessions"])] = owner.statements
     assert list(counted) == [1, 5, 25, read.SESSIONS_MAX]
     assert len(set(counted.values())) == 1, counted
+
+
+def nodes(plan: dict[str, Any]) -> Iterator[dict[str, Any]]:
+    """The node of a plan and every node below it."""
+    yield plan
+    for below in plan.get("Plans", []):
+        yield from nodes(below)
+
+
+@pytest.mark.parametrize("mode", ["auto", "force_generic_plan"])
+def test_the_transitions_are_read_by_the_key_of_each_session(
+    desk: Desk, owner: psycopg.Connection[Any], mode: str
+) -> None:
+    """The plan of `TRANSITIONS_OF` prepared, for its values (`auto`, its first execution) and the generic one: the
+    primary key once per session and no scan of the table, so no other session's transitions are read. The generic plan
+    walks the key backwards and stops at the limit; the one for the values may read a session's whole history and sort
+    it (V60)."""
+    named, others, each, limit = 20, 180, 130, read.TASK_TRANSITIONS
+    sessions = [new_id() for _ in range(named + others)]
+    owner.execute(
+        "INSERT INTO hub.session_transition (session_id, seq, state, at, received_at)"
+        " SELECT s, n, 'working', now(), now() FROM unnest(%s::uuid[]) s CROSS JOIN generate_series(1, %s) n",
+        (sessions, each),
+    )
+    owner.execute("ANALYZE hub.session_transition")
+    statement = rows.TRANSITIONS_OF.replace("%s", "$1", 1).replace("%s", "$2", 1)
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(sql.SQL("SET LOCAL plan_cache_mode = {}").format(sql.Literal(mode)))
+        connection.execute(f"PREPARE transitions_of (uuid[], int) AS {statement}")
+        values = sql.SQL("{}::uuid[], {}").format(sql.Literal(uuid_array(sessions[:named])), sql.Literal(limit))
+        explain = sql.SQL("EXPLAIN (ANALYZE, VERBOSE, FORMAT JSON) EXECUTE transitions_of ({})").format(values)
+        found = connection.execute(explain).fetchone()
+        connection.execute("DEALLOCATE transitions_of")
+    assert found is not None
+    plan = found[0][0]["Plan"]
+    text = json.dumps(plan, indent=1)
+    assert ("$1" in text) == (mode == "force_generic_plan"), text
+    [table] = [node for node in nodes(plan) if node.get("Relation Name") == "session_transition"]
+    [key] = [node for node in nodes(plan) if "Index Name" in node]
+    assert key["Index Name"] == "session_transition_pkey", text
+    assert "session_id = " in key["Index Cond"], text
+    assert "Filter" not in table, text
+    assert key["Actual Loops"] == named, text
+    if mode == "force_generic_plan":
+        assert (key["Node Type"], key["Scan Direction"], key["Actual Rows"]) == ("Index Scan", "Backward", limit), text
+    else:
+        assert table["Node Type"] in ("Index Scan", "Bitmap Heap Scan"), text
+        assert limit <= key["Actual Rows"] <= each, text
