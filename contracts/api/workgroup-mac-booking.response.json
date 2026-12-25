@@ -125,7 +125,10 @@
                         "enum": [
                           "moved",
                           "released",
-                          "ended"
+                          "ended",
+                          "session_ended",
+                          "task_closed",
+                          "request_failed"
                         ]
                       },
                       {

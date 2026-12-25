@@ -7,7 +7,8 @@ list is in force, the gating of every charge (`agent_hub.billing.outbox`); other
 
 - `operation_transition` (after the base handler stored the transition): the item ends the `mac.request` that created
   a `pending` booking - `succeeded`: the booking starts at this push's time, with the request's session and task;
-  `failed` or `expired`: no Mac was booked, the booking is `void`.
+  `failed` or `expired`: no Mac was booked, the booking is `void`. A failed or expired `mac.request` that took a live
+  booking (no booking of its own) ends the hold it took (`store.end_hold_of_request`, reason `request_failed`).
 - `runtime` (after the base handler checked and charged the item): a member's booking (`booked_by`, no operation) has
   no operation that reports its start; the first runtime item of a dedicated Mac (`vm_kind` `mac`) of a session of the
   workgroup from the booking's device starts it, at the item's `from` (never before the booking was made), with the
@@ -77,6 +78,9 @@ def operation_ended(item: ItemContext, body: OperationTransitionBody) -> None:
         return
     booking = store.by_operation(item.connection, UUID(body.operation_id))
     if booking is None or booking.state != "pending":
+        if body.state != "succeeded":
+            # a request that took a live booking and failed: the box never reached its session, the hold ends
+            store.end_hold_of_request(item.connection, UUID(body.operation_id), item.now)
         return
     if body.state != "succeeded":
         store.void(item.connection, booking, item.now)

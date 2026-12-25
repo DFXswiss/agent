@@ -18,6 +18,10 @@
   (`OtherWorkgroup`): the booking is looked up by the session's own workgroup, and `take` checks it once more.
 - **Release** (`release`): the holder's `mac.release` ends its row with reason `released`; the booking goes on
   without a holder until it ends.
+- **A hold that holds nothing** (`end_holds`, `end_hold_of_request`, migration
+  `20261225070813_mac_booking_holder_end_reasons`): the hub ends the open row when the holding session ends
+  (`session_ended`), when the holder's task closes (`task_closed`) and when the `mac.request` that took it fails or
+  expires (`request_failed`); the booking goes on without a holder, as after a release.
 - **End** (`end`): a member ends the booking early, never before its minimum period passed (`MinimumNotPassed`).
 - **Agents** (`agents`): the live sessions of the workgroup a member may give the Mac to, each with whether its device
   can carry a booking (it announced `mac.booking` and reports a stock of Macs) and whether it is the booking's device.
@@ -222,6 +226,48 @@ def _unassign(
         "UPDATE hub.mac_booking_holder SET unassigned_at = %s, reason = %s, release_operation_id = %s"
         " WHERE booking_id = %s AND unassigned_at IS NULL",
         (at, reason, operation, booking_id),
+    )
+
+
+SESSION_ENDED = "session_ended"
+TASK_CLOSED = "task_closed"
+REQUEST_FAILED = "request_failed"
+
+
+def end_holds(
+    connection: Connection,
+    *,
+    sessions: list[UUID] | None = None,
+    tasks: list[UUID] | None = None,
+    reason: str,
+    at: datetime,
+) -> None:
+    """End the open holds of the sessions, or of the tasks when `tasks` is given (module docstring): the holding session
+    ended (`SESSION_ENDED`, `agent_hub.sessions.transitions.record_all`) or its task closed (`TASK_CLOSED`,
+    `agent_hub.sessions.taskstate.close_tasks`); the booking goes on without a holder, like after a `mac.release`. One
+    statement, which only the open holds match (at most one per booking, the partial index `mac_booking_holder_open`),
+    and no answer is read, so a caller that sends its statements in a pipeline waits for none of it. Called under the
+    audit lock ("Lock order")."""
+    column, ids = ("session_id", sessions) if tasks is None else ("task_id", tasks)
+    if ids:
+        connection.execute(
+            f"UPDATE hub.mac_booking_holder SET unassigned_at = %s, reason = %s WHERE {column} = ANY(%s::uuid[])"
+            " AND unassigned_at IS NULL",
+            (at, reason, ids),
+        )
+
+
+def end_hold_of_request(connection: Connection, operation_id: UUID, at: datetime) -> bool:
+    """End the open hold the `mac.request` `operation_id` took when that request failed or expired (`REQUEST_FAILED`,
+    `agent_hub.macbooking.outbox.operation_ended`, `agent_hub.operations.jobs.void_bookings`): the box never reached
+    the session. True when a hold ended."""
+    return (
+        connection.execute(
+            "UPDATE hub.mac_booking_holder SET unassigned_at = %s, reason = %s WHERE operation_id = %s"
+            " AND unassigned_at IS NULL",
+            (at, REQUEST_FAILED, operation_id),
+        ).rowcount
+        > 0
     )
 
 

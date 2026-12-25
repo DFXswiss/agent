@@ -78,7 +78,8 @@ Inside the booking the Mac is held by exactly one session of the workgroup at a 
   The box is **not** erased: its account, its files and `/workspace` stay.
   Reason: the booking and its data belong to the workgroup, so passing the Mac on inside the workgroup is no change of customer; clause (iii) concerns the lessee, which is the workgroup's organization.
 - **Release:** `mac.release` of the holder ends its hold; the booking goes on without a holder until its end, and the next `mac.request` of the workgroup takes it.
-  The end of the holder's session or the close of its task lets the Mac go the same way.
+  The end of the holder's session or the close of its task lets the Mac go the same way, and so does the failure or the hub's expiry of the `mac.request` that took it: the hub ends the open hold itself with the reason `session_ended`, `task_closed` or `request_failed` (the row stays, KONZEPT E-66).
+  Reason: a hold that holds nothing would otherwise keep showing an agent that no longer reaches the Mac.
 - **Erase:** the box is erased and set up again, as ADR-325 §6 and §7 describe, only when the booking ends.
 
 ### 4. Charging
