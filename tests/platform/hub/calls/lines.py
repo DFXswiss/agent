@@ -185,7 +185,9 @@ CALLS: dict[str, Call] = {
         answer={"replayed": False},
     ),
     "PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee": Call("writer", "link", body={"assignee_id": "{user}"}),
-    # what the tests that name it call with the hub's largest body, and not with what the runner sends
+    # what the tests that name it call with the hub's largest body, 2 MiB, and not with what the runner sends, 256 KiB:
+    # the row measures the latter. The largest body the hub takes is still over the bound; it stays accepted until the
+    # runners that send it are updated (P-PR2766 of the inventory)
     "PUT /v1/device/contexts/{object}/chunks/{index}": Call(
         "device", "piece", body={"session_id": "{session}", "ct": "{ct}", "size": "{size}"}, answer={"replayed": False}
     ),
