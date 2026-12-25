@@ -11,7 +11,8 @@
 - `POST /v1/platform/invites`, `GET /v1/platform/invites` (optional `before`/`limit`), `POST
   /v1/platform/invites/{id}/revoke` (browser, `platform:inviter`): platform invitations (`agent_hub.platform.invites`);
 - `GET /v1/platform/fleet` (browser, `platform:admin`): every device and VM of the platform with operational data
-  only (`agent_hub.platform.fleet`), and the hub's own starts (`hub_starts`, `agent_hub.health.restarts`);
+  only (`agent_hub.platform.fleet`), and the hub's own starts (`hub_starts`, `agent_hub.health.restarts`); the answer
+  is built outside the request and kept until the next committed change (`fleet_for`), the right checked per request;
 - `PUT /v1/platform/devices/{device}/pause` (browser, `platform:operator`): close a device for new sessions or open it
   again (`agent_hub.platform.pause`); after an opening that changed the device the signal `device.pause`, which
   re-runs the scheduler for its workgroups' waiting sessions (`agent_hub.scheduler.signals`);
