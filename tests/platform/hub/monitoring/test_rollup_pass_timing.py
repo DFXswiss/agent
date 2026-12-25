@@ -105,8 +105,8 @@ WHERE e.kind = 'workvm' AND right(e.id, 1) IN ('2', '7', 'c') AND e.born < %(now
 INSERT INTO hub.metric_rollup_cursor (id, received_through) VALUES (1, %(raw)s)
   ON CONFLICT (id) DO UPDATE SET received_through = EXCLUDED.received_through
 """
-"""Written as the superuser without triggers. The rollups lie in the order of time, as the passes write them, so those of
-one entity are spread over the table. `entity` also holds the entities born within the day after `now`, so the
+"""Written as the superuser without triggers. The rollups lie in the order of time, as the passes write them, so those
+of one entity are spread over the table. `entity` also holds the entities born within the day after `now`, so the
 later scenes meet new ones. A work VM without raw samples has the session its total names (`rollup.owned`), so each of
 the history has a total without any time."""
 SAMPLES = f"""
