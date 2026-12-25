@@ -206,7 +206,7 @@ def test_delete_removes_a_further_or_the_primary_record_and_notices_the_devices(
     client = desk.client(device)
     client.get("/v1/device/subscriptions", params={"owner_id": writer.id})
     assert _changed(client) == []
-    assert writer.browser.delete(f"/v1/subscriptions/{further['header']['id']}").json() == {}
+    assert writer.browser.delete(f"/v1/subscriptions/{further['header']['id']}").json() == {"kind": KIND}
     assert _changed(client) == [writer.id]
     assert writer.browser.delete(f"/v1/subscriptions/{legacy['header']['id']}").status_code == 200
     assert writer.browser.get(f"/v1/me/credentials/{KIND}").status_code == 404

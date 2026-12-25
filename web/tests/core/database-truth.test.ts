@@ -112,10 +112,14 @@ describe('the frontend shows what the database holds', () => {
       'core/subscriptions/addresses.ts',
       'core/subscriptions/subscriptions.ts',
       'core/subscriptions/orgs.ts',
+      'core/subscriptions/orgmanage.ts',
+      'core/subscriptions/transfer.ts',
       'core/crypto/subaddress.ts',
       'ui/subscriptions/texts.ts',
       'ui/subscriptions/useSubscriptions.ts',
       'ui/subscriptions/OrgSubscriptions.tsx',
+      'ui/subscriptions/OrgManager.tsx',
+      'ui/subscriptions/managed.tsx',
     ]) {
       const text = readFileSync(join(ROOT, name), 'utf8');
       expect(
