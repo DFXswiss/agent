@@ -23,13 +23,14 @@ from agent_hub import cli
 from agent_hub.app import create_app
 from agent_hub.db.pool import DEVICE_POOL_MAX, HubPool, open_served_pool
 from agent_hub.device import rehearsal, state
-from agent_hub.device.rehearsal import DEVICES, RUNS, prepare
+from agent_hub.device.rehearsal import DEVICES, prepare
+from agent_hub.device.routes import STATE_SNAPSHOT
 from agent_hub.http import timing
 from tests.platform.hub.conftest import HubDatabase, hub_environ
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.orgs.support import Actor
 
-PREPARED = "SELECT statement, generic_plans + custom_plans FROM pg_prepared_statements"
+PREPARED = "SELECT statement, generic_plans, custom_plans FROM pg_prepared_statements"
 STATEMENTS = 20
 """More statements than any other work at the start prepares, fewer than the device state runs."""
 
@@ -89,15 +90,15 @@ def connected(fleet: Fleet) -> Actor:
     return device
 
 
-def planned(connection: psycopg.Connection[Any]) -> dict[str, int]:
-    """The prepared statements of the connection and how often each was planned. It commits its read: psycopg drops
-    every prepared statement of a connection with a rollback."""
-    found = {str(text): int(runs) for text, runs in connection.execute(PREPARED, prepare=False).fetchall()}
+def planned(connection: psycopg.Connection[Any]) -> dict[str, tuple[int, int]]:
+    """The prepared statements of the connection and how often each ran with its one plan for all values and with a plan
+    made for its values. It commits its read: psycopg drops every prepared statement of a connection with a rollback."""
+    found = {str(text): (int(one), int(own)) for text, one, own in connection.execute(PREPARED, prepare=False)}
     connection.commit()
     return found
 
 
-def lane_plans(pool: HubPool) -> dict[int, dict[str, int]]:
+def lane_plans(pool: HubPool) -> dict[int, dict[str, tuple[int, int]]]:
     """`planned` of every connection of the device lane, by the process ID of its backend."""
     with pool.lane(10) as connections:
         return {connection.info.backend_pid: planned(connection) for connection in connections}
@@ -110,13 +111,13 @@ def lent_as_before(connection: psycopg.Connection[Any]) -> None:
     assert connection.cursor_factory is timing.TimedCursor
     row = connection.execute(
         "SELECT current_setting('lock_timeout'), current_setting('statement_timeout'), current_setting('jit'),"
-        " current_setting('transaction_read_only')",
+        " current_setting('transaction_read_only'), current_setting('plan_cache_mode')",
         prepare=False,
     ).fetchone()
     default = connection.execute("SELECT reset_val FROM pg_settings WHERE name = 'jit'", prepare=False).fetchone()
     connection.commit()
     assert default is not None
-    assert row == ("0", "0", default[0], "off")
+    assert row == ("0", "0", default[0], "off", "auto")
 
 
 # --- before the hub listens ------------------------------------------------------------------------------------------
@@ -124,8 +125,9 @@ def lent_as_before(connection: psycopg.Connection[Any]) -> None:
 
 def test_the_connections_are_prepared_before_the_hub_listens(fleet: Fleet, lines: pytest.LogCaptureFixture) -> None:
     """uvicorn opens its socket after the start of the app: when the start has ended, before any request, every
-    connection of the device lane has the statements of the device state prepared and past PostgreSQL's five custom
-    plans; the general lane has none. A request then prepares nothing new."""
+    connection of the device lane has the statements of the device state prepared, each with its one plan for all values
+    and none planned for its values; the general lane has none. A request then prepares nothing new and plans nothing
+    either: its transaction uses those plans."""
     device = connected(fleet)
     config, clock = fleet.hub.config, fleet.hub.clock
     app = create_app(config, clock=clock, jobs=[], run_jobs=False)
@@ -139,8 +141,7 @@ def test_the_connections_are_prepared_before_the_hub_listens(fleet: Fleet, lines
         assert len(plans) == DEVICE_POOL_MAX
         for found in plans.values():
             assert len(found) > STATEMENTS
-        # the first connection also verifies what the process keeps, such as a log, once: those statements ran once
-        assert sum(min(found.values()) >= RUNS for found in plans.values()) >= DEVICE_POOL_MAX - 1
+            assert all(one > 0 and own == 0 for one, own in found.values()), found
         assert pool.general is not None
         assert all(len(found) < STATEMENTS for found in lane_plans(pool.general).values())
         with pool.lane(10) as connections:
@@ -149,10 +150,42 @@ def test_the_connections_are_prepared_before_the_hub_listens(fleet: Fleet, lines
             last = connections[-1]
             before = set(planned(last))
             with last.transaction():
+                last.execute(STATE_SNAPSHOT, prepare=False)  # as the route begins
                 answer = state.active_state(last, UUID(device.id), config, clock(), device_kind="platform")
             assert answer["state"] == "active"
-            assert set(planned(last)) == before
+            after = planned(last)
+            assert set(after) == before
+            assert all(own == 0 for _one, own in after.values()), after
+            lent_as_before(last)
         assert client.get("/v1/health").status_code == 200
+
+
+def test_each_connection_reads_one_device_per_kind_once(
+    fleet: Fleet, lane: HubPool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The work of the preparation is fixed: with several devices of both kinds, one read per kind and connection."""
+    platform = {connected(fleet).id for _ in range(3)}
+    own = fleet.org_device(fleet.world.public_org(), {})
+    seen(fleet, own)
+    read = state.active_state
+    reads: list[tuple[int, str, str]] = []
+
+    def noted(connection: psycopg.Connection[Any], device: UUID, *args: Any, device_kind: str) -> Any:
+        reads.append((connection.info.backend_pid, device_kind, str(device)))
+        return read(connection, device, *args, device_kind=device_kind)
+
+    monkeypatch.setattr(state, "active_state", noted)
+    done = prepare(lane, fleet.hub.config, fleet.hub.clock)
+    assert (done.prepared, done.devices, done.error) == (DEVICE_POOL_MAX, 2, None)
+    with lane.lane(10) as connections:
+        backends = {connection.info.backend_pid for connection in connections}
+    assert len(reads) == 2 * DEVICE_POOL_MAX
+    assert {(backend, kind) for backend, kind, _device in reads} == {
+        (backend, kind) for backend in backends for kind in ("platform", "org")
+    }
+    [chosen] = {device for _backend, kind, device in reads if kind == "platform"}
+    assert chosen in platform
+    assert {device for _backend, kind, device in reads if kind == "org"} == {own.id}
 
 
 def test_a_hub_with_a_pool_of_its_caller_prepares_nothing(fleet: Fleet, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -180,7 +213,7 @@ def test_the_limit_lends_the_rest_unprepared_and_counts_them_and_the_hub_starts(
 
     def slow(*args: Any, **kwargs: Any) -> Any:
         reads[0] += 1
-        if reads[0] == 3 * RUNS + 2:  # the second read of the fourth connection takes longer than the limit
+        if reads[0] == 4:  # the read of the fourth connection takes longer than the limit
             passed[0] = rehearsal.LIMIT_SECONDS
         return read(*args, **kwargs)
 
@@ -193,7 +226,7 @@ def test_the_limit_lends_the_rest_unprepared_and_counts_them_and_the_hub_starts(
         assert fields == {
             "prepared": "3", "unprepared": "7", "failed": "0", "devices": "1", "ms": "5000", "error": "-"
         }  # fmt: skip
-        assert reads[0] == 3 * RUNS + 2  # no read after the limit
+        assert reads[0] == 4  # no read after the limit
         plans = lane_plans(app.state.hub.pool)
         assert len(plans) == DEVICE_POOL_MAX  # all of them are lent
         assert sorted(len(found) > STATEMENTS for found in plans.values()) == [False] * 7 + [True] * 3
@@ -236,7 +269,8 @@ def test_every_statement_is_bounded_and_reads_only(
         found.append(
             connection.execute(
                 "SELECT current_setting('statement_timeout'), current_setting('lock_timeout'), current_setting('jit'),"
-                " current_setting('transaction_read_only'), current_setting('transaction_isolation')"
+                " current_setting('transaction_read_only'), current_setting('transaction_isolation'),"
+                " current_setting('plan_cache_mode')"
             ).fetchone()
         )
         connection.execute("SELECT pg_sleep(60)")
@@ -247,7 +281,7 @@ def test_every_statement_is_bounded_and_reads_only(
     monkeypatch.setattr(rehearsal, "BEGIN", short)
     done = prepare(lane, fleet.hub.config, fleet.hub.clock)
     assert (done.prepared, done.failed, done.error) == (0, DEVICE_POOL_MAX, "QueryCanceled:57014")
-    assert set(found) == {("20ms", rehearsal.LOCK_TIMEOUT, "off", "on", "repeatable read")}
+    assert set(found) == {("20ms", rehearsal.LOCK_TIMEOUT, "off", "on", "repeatable read", "force_generic_plan")}
 
 
 def test_a_rollback_drops_what_was_prepared(fleet: Fleet, lane: HubPool) -> None:

@@ -87,10 +87,16 @@ def _path_id(value: str) -> UUID:
 
 
 SNAPSHOT = "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"
-STATE_SNAPSHOT = f"{SNAPSHOT}; SET LOCAL jit = off"
-"""The first command of the device state's transaction (`agent_hub.device.state`), one round trip for both settings:
-its reads name the rows they want by ID and take a few milliseconds, compiling one takes 80 to 165 ms
-(`agent_hub.subscriptions.shared.released_in`, which so needs no savepoint and no setting of its own there)."""
+STATE_SNAPSHOT = f"{SNAPSHOT}; SET LOCAL jit = off; SET LOCAL plan_cache_mode = force_generic_plan"
+"""The first command of the device state's transaction (`agent_hub.device.state`), one round trip for all settings, each
+of which ends with the transaction:
+
+- no compilation (`jit`): its reads name the rows they want by ID and take a few milliseconds, compiling one takes 80 to
+  165 ms (`agent_hub.subscriptions.shared.released_in`, which so needs no savepoint and no setting of its own there);
+- one plan per statement for all values (`plan_cache_mode`): by itself PostgreSQL plans the first five uses of a
+  prepared statement for their values, a few that stay dearer in its estimate at every use, and planning these about
+  sixty statements takes longer than running them. No statement of the state reads worse with it
+  (`tests/platform/hub/device/test_state_plans.py`)."""
 
 
 async def _read[T](context: HubContext, work: Callable[[Any], T], begin: str = SNAPSHOT) -> T:
