@@ -106,17 +106,18 @@ _FACT_COLUMNS = (
     " EXISTS (SELECT 1 FROM hub.task t WHERE t.id = s.task_id AND t.analysis IS NOT NULL),"
     " EXISTS (SELECT 1 FROM hub.task_combination c WHERE c.task_id = s.task_id"
     f" AND c.agent_program NOT IN ({_SERVED}))"
-    " FROM hub.session s JOIN hub.org o ON o.id = s.org_id LEFT JOIN hub.device d ON d.id = s.device_id"
 )
-_FACTS = f"SELECT {_FACT_COLUMNS} WHERE s.id = %s"
+_FACT_TABLES = "hub.session s JOIN hub.org o ON o.id = s.org_id LEFT JOIN hub.device d ON d.id = s.device_id"
+_FACTS = f"SELECT {_FACT_COLUMNS} FROM {_FACT_TABLES} WHERE s.id = %s"
 _PAIRING_COLUMNS = (
     "id, kem_pub, sig_pub, state, expires_at, device_sig, handover_ct, handover_sig, created_at, vm_claim"
 )
 _PAIRING = f"SELECT {_PAIRING_COLUMNS} FROM hub.agent WHERE session_id = %s ORDER BY created_at DESC, id DESC LIMIT 1"
+_NEWEST_COLUMNS = ", ".join(f"a.{name}" for name in _PAIRING_COLUMNS.split(", "))
 _FACTS_AND_NEWEST = (
-    f"SELECT f.*, a.* FROM (SELECT {_FACT_COLUMNS} WHERE s.id = ANY(%s::uuid[])) f LEFT JOIN LATERAL"
-    f" (SELECT {_PAIRING_COLUMNS} FROM hub.agent WHERE session_id = f.id ORDER BY created_at DESC, id DESC LIMIT 1) a"
-    " ON true"
+    f"SELECT {_FACT_COLUMNS}, {_NEWEST_COLUMNS} FROM {_FACT_TABLES} LEFT JOIN LATERAL"
+    f" (SELECT {_PAIRING_COLUMNS} FROM hub.agent WHERE session_id = s.id ORDER BY created_at DESC, id DESC LIMIT 1) a"
+    " ON true WHERE s.id = ANY(%s::uuid[])"
 )
 """`_FACTS` and `_PAIRING` of many sessions in one statement (`_facts_and_newest`)."""
 CLAIMED = "claimed"

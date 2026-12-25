@@ -21,7 +21,7 @@ hub volume/calls,2026-12-24T13:32:14Z,2289.544,4,fail,
 
 hub volume/tasks and topics,2026-12-24T13:32:14Z,2213.124,4,fail,
 
-hub/agents,2026-12-25T17:44:29Z,132.532,2,pass,
+hub/agents,2026-12-25T19:00:24Z,142.230,2,pass,
 
 hub/analysis and attachments,2026-12-24T20:54:30Z,85.124,1,pass,
 
@@ -103,7 +103,7 @@ hub/dates and events,2026-12-25T05:54:05Z,205.955,4,pass,
 
 hub/deploy and release,2026-12-25T00:47:36Z,488.142,4,pass,
 
-hub/devices,2026-12-25T18:10:14Z,176.448,2,pass,
+hub/devices,2026-12-25T19:01:51Z,178.455,2,pass,
 
 hub/early stop,2026-12-24T17:58:40Z,218.122,8,pass,
 

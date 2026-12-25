@@ -2532,7 +2532,7 @@ def test_the_sweep_never_waits_for_the_audit_lock_of_a_registration_that_waits_f
             tries the lock."""
             registering.start()
             registering.join(timeout=30)
-            assert not registering.is_alive(), "the registration waits for the task row the sweep holds"
+            assert not registering.is_alive(), "the sweep took the task row before the audit lock and holds it"
             real(connection)
 
         with holder.transaction():
