@@ -149,7 +149,7 @@ hub/models: subscriptions,2026-12-25T07:49:52Z,344.017,2,pass,
 
 hub/monitor operations,2026-12-25T04:52:06Z,205.222,4,pass,
 
-hub/monitoring,2026-12-25T06:05:53Z,229.836,4,pass,
+hub/monitoring,2026-12-25T16:30:56Z,192.542,2,fail,
 
 hub/monitoring: capacity and delivery,2026-12-25T06:13:06Z,249.981,4,fail,
 
