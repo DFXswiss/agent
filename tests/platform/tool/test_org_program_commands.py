@@ -6,6 +6,7 @@ keys are real, so a written record opens with the organization's key only."""
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
@@ -14,7 +15,7 @@ import pytest
 from agent_platform import cli, credentials, creds, orgsubs, subscriptions
 from agent_platform.errors import NEXT_FOR_REASON, PlatformError
 from agent_runner.crypto.credential import open_credential
-from agent_runner.crypto.encoding import body_json
+from agent_runner.crypto.encoding import body_json, format_time
 from agent_runner.crypto.ids import uuid7
 
 from .test_orgsubs import (  # noqa: F401 - `account` is the fixture
@@ -22,7 +23,6 @@ from .test_orgsubs import (  # noqa: F401 - `account` is the fixture
     TS,
     Account,
     Json,
-    _expiry,
     _held,
     _jwt,
     _own_program,
@@ -38,7 +38,7 @@ CONTEXT: Any = SimpleNamespace(environ={}, read_stdin=lambda: "")
 def _body(email: str | None, *, account_id: str = "acc", **words: str) -> Json:
     token = "pasted-token" if email is None else _jwt({"email": email})
     login = {"token": token, "refresh_token": "r", "account_id": account_id, "kind": "oauth_login"}
-    return {**login, "expires_at": _expiry(6 * 3600), **words}
+    return {**login, "expires_at": format_time(datetime.now(UTC) + timedelta(hours=6)), **words}
 
 
 class Routes:

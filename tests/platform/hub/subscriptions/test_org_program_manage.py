@@ -38,6 +38,7 @@ from tests.platform.hub.subscriptions.test_org_owned import _first_key, _key_epo
 from tests.platform.hub.subscriptions.test_org_program_subscription import (
     OWNER_RELATIONS,
     _concurrent,
+    _expire,
     _own,
     _put_item,
     _store,
@@ -811,6 +812,8 @@ def test_the_switch_guards_the_further_record_of_a_move(desk: Any) -> None:
     job, started = _transfer(studio, admin, "to_org", own)
     assert started.status_code == 200, started.text
     primary = _primary(studio)
+    # an open login request of the organization holds every way back (`in_use`), whatever the switch says
+    assert _expire(studio, admin) == 1
     further = _to_org(studio, other)
     with _without(desk, ORG_PROGRAM_SUBSCRIPTIONS):
         _exists(_item(studio, admin, job, _sealed(studio, admin, own, 2), 1))
