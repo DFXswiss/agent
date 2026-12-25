@@ -1,0 +1,7 @@
+{
+  "summary": "The reasons of a test run without its result files are described in full: also files that did not arrive from the device that ran it, and a device that holds the most it may keep; nothing a guest accepts changes.",
+  "parts": [],
+  "covers": [
+    "d2f3d2e4a37cb4e5757333e6ec0ece330234ee74"
+  ]
+}

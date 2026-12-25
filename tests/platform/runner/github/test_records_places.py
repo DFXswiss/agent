@@ -31,16 +31,18 @@ from agent_runner.github.a38 import Transient
 from agent_runner.github.client import GitHubError
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from tests.platform.runner.ci.kit import SHA
+from tests.platform.runner.ci.test_again import ONE_HEAVY
 from tests.platform.runner.ci.test_controller import (
+    HEAVY_DEFINITION,
     NEW,
     SINCE,
-    _by_hand,
     _controller,
     _head,
     _release_controller,
     _statuses,
     _tick,
 )
+from tests.platform.runner.ci.test_controller import _by_hand as _both_by_hand
 from tests.platform.runner.github.test_approval_gate import POLICY, FakeClient, comment, round_context, routes_of
 from tests.platform.runner.github.test_approval_gate import pull as gate_pull
 from tests.platform.runner.github.test_approval_gate import run as gate_run
@@ -553,6 +555,15 @@ def answer(link: Any, github: Any, source: str, found: str, sha: str) -> None:
     if source == COMMENT and found == UNREADABLE:
         link.fail["review"] = [LinkDown("x")] * 4
         github.fail["first_review"] = ["x"] * 4
+
+
+def _by_hand(control: Controller, github: Any) -> None:
+    """A person's manual command as in the controller's tests, with `unit` heavy and `lint` light (`ONE_HEAVY`): of two
+    heavy checks of a pull request one runs at a time, and here both start on the head's Review 1 alone."""
+    _both_by_hand(control, github)
+    for ref, raw in list(github.files.items()):
+        if raw == HEAVY_DEFINITION:
+            github.files[ref] = ONE_HEAVY
 
 
 def started(link: Any) -> list[str]:
