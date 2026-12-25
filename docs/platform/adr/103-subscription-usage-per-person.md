@@ -233,6 +233,13 @@ It summed everybody's five-minute rows of those windows on every request, so its
   One row per subscription and hour would be written by the push of every session on it, so unrelated pushes would wait for each other and could deadlock.
 - **After a restore.**
   A backup carries neither table: the trigger sums the restored rows, and the job fills again.
+- **Open: the number of hour rows is the limit to watch.**
+  The sums have one row per subscription, hour and session, so the time of the request grows with the hour rows of its windows: with the subscriptions, and with the sessions each of them serves in an hour.
+  Short sessions only make more of these rows.
+  In a test VM the request stayed within 100 ms (at most 87.9 ms) with 342,656 hour rows of eight days, about 300,000 of them in the running week ([V10](../hub-call-inventory/V10.md)).
+  Production, 2026-12-25 06:30 CET, the last seven days of all owners together: 82 subscriptions and 75,073 five-minute rows, which make 25,672 hour rows, about a twelfth of that.
+  So the sums hold about 3 times fewer rows than the five-minute rows in production (2.92), because its sessions are short.
+  The repair, not built and not due at these figures: a second table with the totals per subscription and finished hour for everybody's tokens; this table then serves only the caller's own rows.
 
 ### 7. Change 2026-12-11: one row per person, the subscription is a detail
 

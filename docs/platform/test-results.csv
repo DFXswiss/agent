@@ -29,7 +29,7 @@ hub/attention,2026-12-25T01:51:29Z,145.014,1,pass
 
 hub/audit,2026-12-25T00:52:58Z,113.135,2,pass
 
-hub/auth,2026-12-25T01:54:40Z,187.583,1,pass
+hub/auth,2026-12-25T06:06:39Z,138.923,2,pass
 
 hub/autofix,2026-12-24T14:13:59Z,185.440,4,fail
 
@@ -43,13 +43,13 @@ hub/automerge: decisions of the hub,2026-12-25T00:45:31Z,167.374,4,pass
 
 hub/automerge: read reasons,2026-12-24T13:57:34Z,276.242,4,fail
 
-hub/backup,2026-12-25T00:54:38Z,47.444,2,pass
+hub/backup,2026-12-25T06:21:03Z,66.038,2,pass
 
-hub/backup: restore,2026-12-24T13:34:27Z,1226.361,4,fail
+hub/backup: restore,2026-12-25T08:38:53Z,375.253,2,pass
 
 hub/backup: split and memory,2026-12-24T13:40:10Z,503.864,4,fail
 
-hub/basics,2026-12-24T22:23:53Z,207.031,2,pass
+hub/basics,2026-12-25T06:18:19Z,252.015,2,pass
 
 hub/billing and costs,2026-12-24T19:56:57Z,111.983,4,pass
 
@@ -97,7 +97,7 @@ hub/credentials: own login occupancy,2026-12-24T20:52:10Z,181.125,4,pass
 
 hub/credentials: program login,2026-12-24T14:22:44Z,231.924,4,fail
 
-hub/crypto and db,2026-12-25T01:02:40Z,96.342,2,pass
+hub/crypto and db,2026-12-25T06:17:04Z,117.244,2,pass
 
 hub/dates and events,2026-12-25T02:34:33Z,201.755,4,pass
 
@@ -145,7 +145,7 @@ hub/models: replay and refusals,2026-12-24T13:34:43Z,77.167,4,fail
 
 hub/models: reviews,2026-12-24T13:47:39Z,433.392,4,fail
 
-hub/models: subscriptions,2026-12-25T00:58:22Z,275.977,2,pass
+hub/models: subscriptions,2026-12-25T07:49:52Z,344.017,2,pass
 
 hub/monitor operations,2026-12-24T13:34:17Z,241.932,4,fail
 
@@ -189,7 +189,7 @@ hub/pulls: routes,2026-12-24T13:54:04Z,484.821,4,fail
 
 hub/records,2026-12-24T13:50:46Z,150.900,4,fail
 
-hub/requests,2026-12-24T22:20:02Z,47.193,2,pass
+hub/requests,2026-12-25T06:16:16Z,68.423,2,pass
 
 hub/scheduler,2026-12-24T23:48:19Z,156.894,4,pass
 
@@ -205,13 +205,13 @@ hub/sessions: routing,2026-12-24T13:34:17Z,376.495,4,pass
 
 hub/sprints,2026-12-24T13:40:10Z,173.951,4,fail
 
-hub/storage,2026-12-25T00:55:15Z,130.719,2,pass
+hub/storage,2026-12-25T06:14:29Z,184.514,2,pass
 
 hub/stream,2026-12-24T13:40:37Z,313.663,4,fail
 
 hub/stream: terminal,2026-12-24T14:42:43Z,22.872,4,fail
 
-hub/subscriptions,2026-12-25T03:16:42Z,172.605,2,pass
+hub/subscriptions,2026-12-25T06:25:09Z,281.531,2,pass
 
 hub/supervision,2026-12-24T14:04:40Z,254.508,4,fail
 
@@ -225,7 +225,7 @@ hub/telegram and telemetry,2026-12-24T13:50:17Z,215.552,4,fail
 
 hub/urgency,2026-12-24T13:34:43Z,377.208,4,fail
 
-hub/usage,2026-12-24T21:21:06Z,151.813,1,pass
+hub/usage,2026-12-25T06:28:17Z,122.641,2,pass
 
 hub/watchers and whiteboards,2026-12-24T13:54:23Z,191.942,4,fail
 
@@ -493,7 +493,7 @@ web e2e/work management,2026-12-19T07:28:30Z,216.247,4,pass
 
 web ui/agents and chat,2026-12-24T15:58:45Z,31.184,4,pass
 
-web ui/basics,2026-12-24T15:58:19Z,142.509,4,pass
+web ui/basics,2026-12-25T06:35:15Z,76.153,2,pass
 
 web ui/calm pages and shell,2026-12-24T15:59:20Z,8.600,4,pass
 

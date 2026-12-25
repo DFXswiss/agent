@@ -73,10 +73,12 @@ USER_ROWS = (
     " WHERE u.owner_id = %(user)s GROUP BY 1, 2, 3, 4) d"
     " WHERE h.credential_id = d.credential_id AND h.hour = d.hour AND h.user_id = d.user_id"
     " AND h.session_id = d.session_id",
-    # an hour without a request left had only these rows
+    # an hour of which no five-minute row remains had only these rows
     "DELETE FROM hub.subscription_usage_hour h USING hub.subscription_usage u WHERE u.owner_id = %(user)s"
     " AND h.credential_id = u.credential_id AND h.user_id = u.user_id AND h.session_id = u.session_id"
-    " AND h.hour = date_trunc('hour', u.slot, 'UTC') AND h.requests = 0",
+    " AND h.hour = date_trunc('hour', u.slot, 'UTC') AND NOT EXISTS (SELECT 1 FROM hub.subscription_usage r"
+    " WHERE r.credential_id = h.credential_id AND r.slot >= h.hour AND r.slot < h.hour + interval '1 hour'"
+    " AND r.user_id = h.user_id AND r.session_id = h.session_id AND r.owner_id <> %(user)s)",
     "DELETE FROM hub.subscription_usage WHERE owner_id = %(user)s",
     "DELETE FROM hub.credential WHERE owner_id = %(user)s",
     "DELETE FROM hub.quota_snapshot WHERE owner_id = %(user)s",

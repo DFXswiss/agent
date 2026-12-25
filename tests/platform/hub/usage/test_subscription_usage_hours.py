@@ -237,8 +237,8 @@ def test_a_withdrawn_registration_keeps_the_use_of_another_owner(
 
 
 def test_a_withdrawn_registration_takes_no_more_than_an_unsummed_hour_holds(meter: Meter, used: Used) -> None:
-    """An hour the back-fill has not reached holds its late rows alone, less than the person's rows sum: it goes and
-    nothing is refused; the back-fill sums what stays."""
+    """An hour the back-fill has not reached holds its late rows alone, less than the person's rows sum: no figure falls
+    below zero and nothing is refused; the back-fill sums what stays."""
     hour = usagehours.hour_of(meter.hub.clock()) - timedelta(hours=3)
     values = used.values(used.writer, 3, 0)
     for _ in range(2):
@@ -247,9 +247,21 @@ def test_a_withdrawn_registration_takes_no_more_than_an_unsummed_hour_holds(mete
     meter.execute(WRITE, values[0], meter.desk.org, *values[2:5], hour + timedelta(minutes=30), 7)
     assert [row[5:7] for row in meter.rows(HOURS, EVER)] == [(1, 7)]
     _withdraw(meter, used)
-    assert meter.rows(HOURS, EVER) == []
+    assert [row[5:7] for row in meter.rows(HOURS, EVER)] == [(0, 0)]
     assert jobs.fill_usage_hours(_context(meter)) == 8 * 24
     assert [row[6] for row in meter.rows(HOURS, EVER)] == [7]
+    assert used.equal(EVER)
+
+
+def test_a_withdrawn_registration_keeps_an_hour_whose_rest_counts_no_request(meter: Meter, used: Used) -> None:
+    """What decides whether an hour goes is whether a five-minute row of it stays, not its figure of requests."""
+    hour = usagehours.hour_of(meter.hub.clock()) - timedelta(hours=3)
+    values = used.values(used.writer, 3, 0)
+    meter.execute(WRITE, *values[:5], hour, 100)
+    meter.execute(WRITE, values[0], meter.desk.org, *values[2:5], hour + timedelta(minutes=30), 7)
+    meter.execute("UPDATE hub.subscription_usage SET requests = 0 WHERE owner_id = %s", meter.desk.org)
+    _withdraw(meter, used)
+    assert [row[5:7] for row in meter.rows(HOURS, EVER)] == [(0, 7)]
     assert used.equal(EVER)
 
 

@@ -9,10 +9,12 @@ The primary record is made by a login on a device as before (`_primary`), a furt
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import timedelta
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
@@ -414,6 +416,15 @@ def test_a_record_that_waits_for_a_login_is_listed_to_every_admin(desk: Any) -> 
         assert _waits(studio, admin, programs=False) == ([mine], 1, 1)
     studio.execute("DELETE FROM hub.subscription_need WHERE owner_id = %s", studio.org)
     assert _waits(studio, admin) == ([], 0, 0)
+
+
+def test_the_contract_takes_every_record_that_can_wait() -> None:
+    """`owner_requests` can name every subscription an organization holds: the further ones of both programs up to their
+    limit and the primary one of the second program."""
+    contract = Path(__file__).resolve().parents[4] / "contracts" / "api" / "org-subscriptions.response.json"
+    found = json.loads(contract.read_text(encoding="utf-8"))["properties"]["owner_requests"]["properties"]
+    most = 2 * records.MAX_SUBSCRIPTIONS + 1
+    assert (found["count"]["maximum"], found["subscriptions"]["maxItems"]) == (most, most)
 
 
 def test_the_request_names_the_record_its_login_wrote(desk: Any) -> None:

@@ -753,7 +753,7 @@ The session that runs this task took these decisions under the owner's order; th
 - The reading of the quota per record and the precedence of the first program.
 
 Until the runner's part runs on every device that holds the organization's key, no further record may exist, because of the pending renewal of point 5.
-The switch `org_program_subscriptions`, which stays off in staging and production until then, keeps a login and a move alike from creating one.
+While the switch `org_program_subscriptions` is off, neither a login nor a move creates one.
 
 ## What remains before the preferred model applies
 
