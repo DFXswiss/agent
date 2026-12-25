@@ -26,6 +26,7 @@ import {
   ownProgramAddress,
   PROFILE_CLAIM,
   programAddress,
+  programEmail,
   reloadAfter,
   tokenAddress,
   writeAddresses,
@@ -170,6 +171,15 @@ describe('the address of a subscription sealed in its record', () => {
     // a payload that is JSON but no object
     expect(tokenAddress(`a.${btoa('1')}.c`)).toBeNull();
     expect(tokenAddress(undefined)).toBeNull();
+  });
+
+  it('takes the address kept in the record of the second program where its token names none', () => {
+    const token = jwt({ email: 'token@example.com' });
+    expect(programEmail({ token, email: 'kept@example.com' })).toBe('token@example.com');
+    expect(programEmail({ token: 'sk-not-a-jwt', email: 'kept@example.com' })).toBe('kept@example.com');
+    expect(programEmail({ relogin: 'logged_out', email: 'kept@example.com' })).toBe('kept@example.com');
+    expect(programEmail({ relogin: 'logged_out' })).toBeNull();
+    expect(programEmail(null)).toBeNull();
   });
 
   it('takes only an address in the form of the record', () => {
@@ -764,7 +774,8 @@ describe('the address of a subscription sealed in its record', () => {
     }
     expect(written).toEqual([{ id, status: 'written' }]);
     const body = content as { email?: unknown; token?: unknown };
-    const address = program ? (typeof body.token === 'string' ? tokenAddress(body.token) : null) : body.email;
+    // the second program's token names the address first, else the record's own `email` (`programEmail`)
+    const address = (program ? tokenAddress(body.token) : null) ?? body.email;
     const put = hub.puts[0]!;
     expect([hub.puts.length, put.id, put.version, put.sig, put.addresses.length]).toEqual([1, id, 1, record.sig, 1]);
     expect([put.addresses[0]!.org_id, put.addresses[0]!.epoch]).toEqual([w.org, epoch]);
