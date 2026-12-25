@@ -465,6 +465,20 @@ def test_a_result_file_out_of_its_form_is_not_judged(
     assert len(verdict["message"]) <= 140
 
 
+@pytest.mark.parametrize(("run", "code"), [(f"{FRESH},{RUN}", 0), (NEVER_RAN, 1)])
+def test_a_file_with_a_blank_line_between_its_rows_is_judged_as_one_without(
+    repository: Repository, capsys: pytest.CaptureFixture[str], run: str, code: int
+) -> None:
+    repository.rows[ONE] = run
+    assert repository.check() == code
+    dense = capsys.readouterr().out
+    head, *rows = (repository.root / RESULTS).read_text(encoding="utf-8").splitlines(keepends=True)
+    assert len(rows) == len(ROWS)
+    repository.write(RESULTS, head + "\n".join(rows))
+    assert check.main([], repository.root, NOW) == code
+    assert capsys.readouterr().out == dense
+
+
 def test_a_file_the_system_refuses_is_not_judged(repository: Repository, capsys: pytest.CaptureFixture[str]) -> None:
     (repository.out / "directory").mkdir()
     assert repository.check("--json", str(repository.out / "directory")) == 2
