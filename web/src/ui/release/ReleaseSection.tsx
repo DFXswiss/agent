@@ -26,8 +26,11 @@
 // - An ordered request stays approved, whatever its key's state or the count is later: its sentence follows the merge
 //   request (merging, merged, ended without a merge), or says that the hub will not merge with an approval that counts
 //   no more.
+// - Once the hub stored the person's approval, the page creates the canary task of the release (`CanaryStep.tsx`,
+//   section 13), a step of its own that never touches the approval; before the approval it warns when the person has
+//   no model access the canary could run on.
 // - Once a request is ordered, the steps of its rollout as the target reports them (`RolloutSteps`, section 11).
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CeremonyCancelled } from '../../core/account/ceremony';
 import { listTargets } from '../../core/deploy/targets';
 import { mergeErrorReason } from '../../core/merges/api';
@@ -37,6 +40,7 @@ import { type ApprovalKey, loadApprovalKeys, releaseKeyCount, REQUIRED_KEYS } fr
 import {
   againKey,
   type ApprovalRequest,
+  type CanaryFacts,
   counted,
   findProposal,
   isReleasePull,
@@ -79,6 +83,7 @@ import { PersonName } from '../merges/parts';
 import { BUTTON as KIT_BUTTON, PRIMARY as KIT_PRIMARY } from '../screens/members/ActionDialog';
 import { useAppEnv } from '../shell/context';
 import { ApprovalKeys, QUIET } from './ApprovalKeys';
+import { CanaryStep, useCanary } from './CanaryStep';
 import { useReleaseGrant } from './ReleaseCard';
 import {
   LockedApproval,
@@ -137,6 +142,10 @@ const LOCKS: readonly string[] = [
   'github_blocked',
   'changes_requested',
   'migrations',
+  'release_reviews',
+  'release_head',
+  'fork',
+  'merge_method',
   'release_blocked',
   // the workgroup's own merge constraints, as the hub's merge executor judges them
   'merge_criteria',
@@ -265,6 +274,8 @@ type View =
       readonly rpId: string;
       readonly proposal: Proposal;
       readonly approval: ApprovalRequest | null;
+      /** What the hub says of the canary tasks; null from an older hub. */
+      readonly canary: CanaryFacts | null;
     };
 
 /** Whether a failed send may have reached the hub (a lost or malformed answer, an outage): then the hub's own state
@@ -358,9 +369,9 @@ function Flow({
       if (finding.kind === 'none') return { kind: 'none', cut: finding.cut };
       if (finding.kind === 'refused') return { kind: 'refused', reason: finding.reason };
       const { proposal } = finding;
-      const approvals = await listApprovals(app.tasks, wg, number);
-      const approval = approvals.find((item) => item.requestId === proposal.request.requestId) ?? null;
-      return { kind: 'ready', keys: keys.keys, rpId: keys.rpId, proposal, approval };
+      const { requests, canary } = await listApprovals(app.tasks, wg, number);
+      const approval = requests.find((item) => item.requestId === proposal.request.requestId) ?? null;
+      return { kind: 'ready', keys: keys.keys, rpId: keys.rpId, proposal, approval, canary };
     };
     read().then(settle, (caught: unknown) => settle({ kind: 'failed', code: requestErrorCode(caught) }));
     return () => {
@@ -383,6 +394,13 @@ function Flow({
   // the approval signed by the person's gesture and not yet taken by the hub: kept in memory, sent again unchanged
   const [kept, setKept] = useState<Signed | null>(null);
 
+  const { made, create } = useCanary(org, wg);
+  /** The approval is stored: the canary task follows by itself, unless the request has one or the hub takes none. */
+  const follow = (ready: Extract<View, { kind: 'ready' }>, canary = ready.canary) => {
+    const { requestId } = ready.proposal.request;
+    if (canary !== null && !canary.created.includes(requestId)) void create(requestId);
+  };
+
   /** Sends a kept approval; after an unclear answer the hub's own state decides what the page shows. */
   const deliver = async (ready: Extract<View, { kind: 'ready' }>, signed: Signed) => {
     let sealed = true;
@@ -399,6 +417,7 @@ function Flow({
       show({ ...ready, approval });
       // only the approval that orders the merge gives the GitHub approval: before it nothing is missing
       setNotice({ kind: sealed || approval.state !== 'ordered' ? 'done' : 'unsealed' });
+      follow(ready);
     } catch (caught) {
       const failed = caught as SendFailed;
       const cause = failed.failure;
@@ -421,12 +440,13 @@ function Flow({
       setKept(failed.signed);
       setNotice({ kind: 'unclear' });
       try {
-        const approvals = await listApprovals(app.tasks, wg, number);
-        const approval = approvals.find((item) => item.requestId === ready.proposal.request.requestId) ?? null;
-        show({ ...ready, approval });
+        const { requests, canary } = await listApprovals(app.tasks, wg, number);
+        const approval = requests.find((item) => item.requestId === ready.proposal.request.requestId) ?? null;
+        show({ ...ready, approval, canary });
         if (counted(failed.signed, approval)) {
           setKept(null);
           setNotice({ kind: 'done' });
+          follow(ready, canary);
         }
       } catch {
         // the hub's state is unknown as well: the kept approval waits for "Send again"
@@ -520,6 +540,17 @@ function Flow({
           busy={busy}
           passed={passed}
           kept={kept !== null && kept.proposal.request.requestId === view.proposal.request.requestId ? kept : null}
+          canary={
+            <CanaryStep
+              requestId={view.proposal.request.requestId}
+              facts={view.canary}
+              approval={view.approval}
+              wanted={gateOf(view, state.overview, exception, open).wanted}
+              expired={view.proposal.expired}
+              made={made}
+              onCreate={() => void create(view.proposal.request.requestId)}
+            />
+          }
           onApprove={(key) => void give(view, key)}
           onPassOver={(key) => {
             setNotice(null);
@@ -691,6 +722,7 @@ function Ready({
   busy,
   passed,
   kept,
+  canary,
   onApprove,
   onPassOver,
   onResend,
@@ -704,6 +736,8 @@ function Ready({
   readonly busy: boolean;
   readonly passed: readonly string[];
   readonly kept: Signed | null;
+  /** The canary task of the release, right above the approval's button (`CanaryStep`). */
+  readonly canary: ReactNode;
   readonly onApprove: (key: ApprovalKey) => void;
   readonly onPassOver: (key: ApprovalKey) => void;
   readonly onResend: (signed: Signed) => void;
@@ -812,6 +846,7 @@ function Ready({
           />
         )}
       </div>
+      {canary}
       {lock === 'github_requires_checks' && <RequiredChecks names={overview?.exception?.checks ?? []} />}
       {wanted && lock !== null && <LockedApproval code={lock} />}
       {kept !== null && (offered || again !== null) && (
