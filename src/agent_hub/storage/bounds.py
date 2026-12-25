@@ -800,6 +800,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one per approval given again after its merge was refused, append-only (ADR-1821 section 7)",
         ),
         "release_fact": ("latest", "one per open release pull request: GitHub's merge and main's head (ADR-1821)"),
+        "release_canary": ("entity", "at most one per release request: its canary task (ADR-1821 section 13)"),
         "release_overview": ("latest", "one per release pull request: what it brings, what GitHub requires (ADR-1821)"),
         "release_exception": (
             "record",

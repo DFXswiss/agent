@@ -10,6 +10,7 @@ missing or running one."""
 from __future__ import annotations
 
 import json
+import time
 from collections.abc import Mapping, Sequence
 from datetime import timedelta
 from typing import Any
@@ -547,6 +548,34 @@ def test_the_exception_is_judged_again_right_before_the_write(
     assert judged == [True]
 
 
+def test_a_check_that_passed_between_the_two_looks_sends_the_release_back_to_the_queue(
+    release: Release, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first look refuses for a check nobody excepted; it passes before the write's own transaction. Nothing holds
+    the release then, so nothing refuses it and nothing is written on that look: the next claim merges it. Red without
+    the change: `refused` with `assessment_failed`, although every check passed or was excepted."""
+    release.order()
+    keep(release.checkpoints)
+    check(release.checkpoints, "e2e", "failure", id=9)
+    judged: list[bool] = []
+    first = executor._with_exception
+
+    def then_passed(*args: Any) -> Assessment:
+        found = first(*args)
+        if not judged:
+            check(release.checkpoints, "e2e", "success", id=9)
+        judged.append(found.passes)
+        return found
+
+    monkeypatch.setattr(executor, "_with_exception", then_passed)
+    writer, rows = release.run()
+    assert (writer.calls, rows) == ([], [("queued", FACTS_PENDING, None)])
+    assert owner.execute("SELECT attempts, claim_id FROM hub.merge_request").fetchone() == (0, None)
+    release.checkpoints.outbox.hub.clock.advance(executor.FACTS_RECHECK_SECONDS + 1)
+    writer, rows = release.run()
+    assert (len(writer.calls), [row[0] for row in rows], judged) == (1, ["merged"], [False, True])
+
+
 def test_an_excepted_check_that_runs_again_stays_excepted(release: Release) -> None:
     """GitHub would let the merge through whether the check it does not require failed or runs."""
     release.order()
@@ -897,6 +926,72 @@ def test_the_checks_are_listed_by_name_with_their_worst_state() -> None:
         ("ci / d", "passed", 5),
         ("done", "passed", None),
     ]
+
+
+IGNORED: dict[str, Any] = {"runs": [21], "red_checks": False}
+"""What the build keeps of a workflow the lifecycle ignores: its check run; the rest is green."""
+
+
+def _ignored_red(checkpoints: Checkpoints) -> None:
+    """A failed run of an ignored workflow, which the fact `red_checks` counts and `checks` not."""
+    scene_release(checkpoints)
+    check(checkpoints, "cancel", "failure", workflow="canceller", id=21)
+
+
+def _page(checkpoints: Checkpoints) -> dict[str, Any]:
+    asked = {"repo": "DFXswiss/agent", "number": NUMBER}
+    url = f"/v1/workgroups/{checkpoints.scene.wg}/release-overview"
+    status, body = error(checkpoints.scene.writer.browser.get(url, params=asked))
+    assert status == 200, body
+    return dict(body)
+
+
+def test_a_red_run_of_an_ignored_workflow_holds_nothing_as_it_holds_no_merge(checkpoints: Checkpoints) -> None:
+    """Red without the change: `checks_red` with checks the merge never asks for."""
+    _ignored_red(checkpoints)
+    pull_facts(checkpoints, red_checks=True, ignored=IGNORED)
+    body = _page(checkpoints)
+    assert (body["checks_state"], body["open"], body["checks"], body["lock"]) == ("green", [], [], None)
+
+
+def test_an_ignored_run_never_hides_another_failure(checkpoints: Checkpoints) -> None:
+    """Another red check stays red, and a red fact that is not the ignored one's stays without a name."""
+    _ignored_red(checkpoints)
+    check(checkpoints, "unit", "failure")
+    red = {**IGNORED, "red_checks": True}
+    pull_facts(checkpoints, checks="failure", red_checks=True, ignored=red)
+    assert (_page(checkpoints)["checks_state"], _page(checkpoints)["open"]) == ("red", ["platform / unit"])
+    check(checkpoints, "unit", "neutral")  # nothing failed that has a name, and the facts still say so
+    assert _page(checkpoints)["lock"] == "checks_unclear"
+
+
+def test_an_ignored_check_github_requires_still_counts(checkpoints: Checkpoints) -> None:
+    """GitHub would refuse the merge for it, whatever the lifecycle ignores."""
+    _ignored_red(checkpoints)
+    overview_row(checkpoints, required=("cancel",))
+    pull_facts(checkpoints, red_checks=True, ignored=IGNORED)
+    body = _page(checkpoints)
+    assert "canceller / cancel" in body["open"]
+    assert body["lock"] == "checks_red"
+
+
+def test_an_ignored_run_replaces_no_other_run_of_its_name() -> None:
+    rows = [_row("a", "failure", id=4), _row("a", "success", id=5, workflow="")]
+    assert [item.state for item in exception.listed(rows)] == ["passed"]  # a newer run without a workflow's name
+    assert [item.state for item in exception.listed(rows, ignored={"runs": {5}})] == ["failed"]
+
+
+def test_many_checks_are_listed_in_linear_time() -> None:
+    """20,000 runs of 100 names on 200 commits. Red without the change: every run was compared with every other one,
+    400 million steps, minutes instead of a fraction of a second."""
+    rows = [_row(f"job {n % 100}", "failure", sha=f"{n // 100:040x}", id=n + 1) for n in range(20_000)]
+    rows += [_row(f"job {n}", "success", sha=f"{199:040x}", id=30_000 + n) for n in range(100)]
+    before = time.process_time()
+    found = exception.listed(rows)
+    assert time.process_time() - before < 2
+    assert (len(found), {item.state for item in found}) == (100, {"failed"})
+    last = [row for row in rows if row[0] == f"{199:040x}"]
+    assert {item.state for item in exception.listed(last)} == {"passed"}  # the newer runs replaced the failed ones
 
 
 def test_the_audited_names_fit_the_audit_in_parts() -> None:
