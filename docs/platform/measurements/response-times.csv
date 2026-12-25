@@ -1365,7 +1365,7 @@ POST /v1/workgroups/{wg}/pr-involvement,0,0
 
 GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag},5.4,2026-12-24T20:41:40.925Z
 
-GET /v1/workgroups/{wg}/pr-links,31.1,2026-12-24T08:57:44.270Z
+GET /v1/workgroups/{wg}/pr-links,18.5,2026-12-25T00:37:35.105Z
 
 POST /v1/workgroups/{wg}/pr-links,3.6,2026-12-24T21:08:15.601Z
 
