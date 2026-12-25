@@ -496,10 +496,7 @@ async def build(
             models=review_models,
         )
         body.update(reviews if review_facts else {})
-        if op.type == PERSON_REQUEST:
-            body["person_request"] = await person_request(conn, sealer, op, at=at, params=params)
-        if op.type == TASK_CAPTURE:
-            body["task_capture"] = await task_capture(conn, sealer, op, at=at, params=params, storage_key=storage_key)
+        body.update(await capture_field(conn, sealer, op, at=at, params=params, storage_key=storage_key))
         body.update(mac_field(op.type, params) if mac_facts else {})
         body.update(
             milestone_fields(op.type, params, workgroup_key=key, epoch=epoch)
@@ -599,6 +596,17 @@ def described(params: Mapping[str, Any]) -> str:
     """The description of the task captured for the person: the request's text, then its reason when it names one."""
     text, reason = str(params["text"]), params.get("reason")
     return text if not isinstance(reason, str) else text + REASON_LINE.format(reason=reason)
+
+
+async def capture_field(
+    conn: AsyncConnection[Any], sealer: Sealer, op: Operation, *, at: str, params: Mapping[str, Any], storage_key: bytes
+) -> dict[str, Any]:
+    """The task an accepted registration captures, as the field of its type; empty for every other type."""
+    if op.type == PERSON_REQUEST:
+        return {"person_request": await person_request(conn, sealer, op, at=at, params=params)}
+    if op.type == TASK_CAPTURE:
+        return {"task_capture": await task_capture(conn, sealer, op, at=at, params=params, storage_key=storage_key)}
+    return {}
 
 
 async def person_request(

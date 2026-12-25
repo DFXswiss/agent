@@ -215,9 +215,7 @@ def create(
 def open_repair(connection: Connection, request: TaskCapture, wg_id: UUID) -> tuple[UUID, UUID, datetime] | None:
     """`(task, asking task, taken at)` of the open task of the entry, None without one; by the primary key of
     `hub.repair_task`, one probe per tag."""
-    return cast(
-        tuple[UUID, UUID, datetime] | None, connection.execute(_OPEN_REPAIR, request.keys(wg_id)).fetchone()
-    )
+    return cast(tuple[UUID, UUID, datetime] | None, connection.execute(_OPEN_REPAIR, request.keys(wg_id)).fetchone())
 
 
 def capture_refusal(connection: Connection, request: TaskCapture | None, task: TaskRow) -> tuple[str, str] | None:
@@ -262,9 +260,7 @@ def capture(
             depth=depth,
         )
         found = (captured, task.id, now)
-    connection.execute(
-        _TAKE_REPAIR, {**request.keys(task.wg_id), "task": found[0], "asking": found[1], "at": found[2]}
-    )
+    connection.execute(_TAKE_REPAIR, {**request.keys(task.wg_id), "task": found[0], "asking": found[1], "at": found[2]})
     return found[0]
 
 

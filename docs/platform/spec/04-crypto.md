@@ -458,7 +458,7 @@ Event kinds, scopes and allowed authors (hub and readers enforce; bodies in `03-
 - Kind: `task.meta`
   - Scope: wg
   - Author: user or device
-  - Right required at `lh` and at receipt: user: wg write; device: assigned to wg (only as result of `task.set_title`, or of `person.request` or `task.capture` for the task it captures, ADR-351, ADR-2778); at the hub also: `task` names a task of the event's workgroup, for a task created in the same request the workgroup it is created in, while no stored event of another workgroup names that task ID (`header_invalid`)
+  - Right required at `lh` and at receipt: user: wg write; device: assigned to wg (only as result of `task.set_title`, or of `person.request` or `task.capture` for its task, ADR-351); at the hub also: `task` names a task of the event's workgroup, for a task created in the same request the workgroup it is created in, while no stored event of another workgroup names that task ID (`header_invalid`)
 - Kind: `task.fields` (`task` set, `session` and `ref` empty; the custom field values and labels of a task, ADR-455 §2)
   - Scope: wg
   - Author: user

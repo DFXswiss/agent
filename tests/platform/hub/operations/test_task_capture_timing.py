@@ -11,6 +11,8 @@ Marked `timing`: CI runs it without the coverage tracer (CONTRIBUTING, "Tests ma
 
 from __future__ import annotations
 
+from functools import partial
+
 import pytest
 
 from agent_hub.http import timing
@@ -28,9 +30,10 @@ TASKS = 50_000
 EPOCHS = 8
 OPEN = MAX_OPEN_REPAIRS - RUNS - 1
 _TASKS = (
-    "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at, number)"
-    f" SELECT {V7}, %(org)s, %(wg)s, %(owner)s, CASE WHEN i %% 2 = 0 THEN 'closed' ELSE 'idle' END, %(t0)s, %(t0)s,"
-    " %(t0)s, (SELECT coalesce(max(number), 0) FROM hub.task WHERE org_id = %(org)s) + i"
+    "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, closed_at, created_at, state_at, last_activity_at,"
+    f" number) SELECT {V7}, %(org)s, %(wg)s, %(owner)s, CASE WHEN i %% 2 = 0 THEN 'closed' ELSE 'idle' END,"
+    " CASE WHEN i %% 2 = 0 THEN %(t0)s::timestamptz END, %(t0)s, %(t0)s, %(t0)s,"
+    " (SELECT coalesce(max(number), 0) FROM hub.task WHERE org_id = %(org)s) + i"
     " FROM generate_series(1, %(count)s) i"
 )
 _ROWS = (
@@ -81,7 +84,7 @@ def test_a_capture_answers_within_100_ms_at_volume(
         first, task = _body(ops, asking, entry)
         second, _other = _body(ops, asking, entry)
         for name, body in (("captured", first), ("open", second), ("captured again", first), ("open again", second)):
-            answer = clock(f"{REGISTER} task.capture {name}", lambda body=body: ops.register(body))
+            answer = clock(f"{REGISTER} task.capture {name}", partial(ops.register, body))
             assert (answer["state"], answer["request_task_id"]) == ("accepted", task), name
     statements = [kept for kept in figures.snapshot().statements if kept.owner == REGISTER]
     longest = max(statements, key=lambda kept: kept.largest)
