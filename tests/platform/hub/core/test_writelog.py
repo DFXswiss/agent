@@ -153,7 +153,7 @@ def test_guard_rows_name_the_request_never_its_values() -> None:
     }
     # a refused piece names its object as the target and its position in the detail, whatever text it is; one no audit
     # row can hold is left out
-    pieces = {"route": "/v1/device/contexts/{object}/chunks/{index}", "query": {}, "at": FIXED_NOW}
+    pieces: dict[str, Any] = {"route": "/v1/device/contexts/{object}/chunks/{index}", "query": {}, "at": FIXED_NOW}
     for index, expected in (("3", "3"), ("x", "x"), ("\x00", None), ("9" * 129, None)):
         refused = guard_row(
             device,
