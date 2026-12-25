@@ -5,7 +5,7 @@ central executor too).
 A double of the program's device-code login (a script in a real PTY) prints the prompt of the pinned version and
 stores its tokens in `$CODEX_HOME/auth.json`, as `codex login --device-auth` does (openai/codex tag `rust-v0.166.0`,
 `codex-rs/login/src/device_code_auth.rs`, `codex-rs/login/src/server.rs`). The flow is a fake of the request service;
-the write of the owner's record (`credentials.cache.put`) is recorded.
+the write of the owner's record (`credentials.program_records.store_login`) is recorded.
 """
 
 from __future__ import annotations
@@ -20,6 +20,7 @@ from typing import Any
 
 import pytest
 
+from agent_runner.credentials import program_records
 from agent_runner.credentials.cache import CredentialUnavailable
 from agent_runner.login import program_login
 from agent_runner.login.relay import LoginOptions
@@ -131,15 +132,23 @@ class Flow:
         self.answers.append((dict(body), final))
 
 
+named: list[str | None] = []
+"""The record ID of each stored login (`stored`), None for the primary record."""
+
+
 @pytest.fixture
 def stored(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str, dict[str, Any], str]]:
     found: list[tuple[str, str, dict[str, Any], str]] = []
 
-    async def put(_context: Any, owner: str, kind: str, body: dict[str, Any], request_id: str, **_: Any) -> int:
-        found.append((owner, kind, dict(body), request_id))
+    async def store(
+        _context: Any, owner: str, record_id: str | None, body: dict[str, Any], request_id: str, **_: Any
+    ) -> int:
+        named.append(record_id)
+        found.append((owner, program_records.KIND, dict(body), request_id))
         return 1
 
-    monkeypatch.setattr(program_login, "put", put)
+    named.clear()
+    monkeypatch.setattr(program_records, "store_login", store)
     return found
 
 
@@ -271,7 +280,7 @@ def test_a_failed_write_is_answered_with_its_code(
     async def put(*_args: Any, **_kwargs: Any) -> int:
         raise error
 
-    monkeypatch.setattr(program_login, "put", put)
+    monkeypatch.setattr(program_records, "store_login", put)
     flow = Flow(tmp_path, program(tmp_path, tokens=tokens()))
     run(flow)
     assert flow.answers[-1] == ({"step": "failed", "code": code}, True)
@@ -303,11 +312,67 @@ def test_a_central_executor_runs_the_login_itself_and_stores_under_ck(
     assert (owner, kind, request_id) == ("user-1", "openai_subscription", "request-1")
 
 
+FURTHER = "01a269d0-0000-7000-8000-0000000000f1"
+
+
+def of_organization(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def is_org(_context: Any, _owner: str) -> bool:
+        return True
+
+    monkeypatch.setattr(program_records, "is_org", is_org)
+
+
+@pytest.mark.parametrize(
+    ("extra", "expected"),
+    [
+        ({"subscription_id": FURTHER, "name": "Two", "note": "Second"}, (FURTHER, {"name": "Two", "note": "Second"})),
+        ({"subscription_id": FURTHER}, (FURTHER, {})),
+        ({"name": "Team"}, (None, {"name": "Team"})),
+        ({}, (None, {})),
+    ],
+)
+def test_an_organizations_login_is_stored_as_the_named_record(
+    tmp_path: Path,
+    stored: list[Any],
+    monkeypatch: pytest.MonkeyPatch,
+    extra: dict[str, Any],
+    expected: tuple[str | None, dict[str, Any]],
+) -> None:
+    """ADR-1882 as amended on 2026-12-24: `subscription_id`, `name` and `note` of an organization's request; without
+    `subscription_id` the login is the primary record's, as before. `expected`: the record and its fields."""
+    of_organization(monkeypatch)
+    flow = Flow(tmp_path, program(tmp_path, tokens=tokens()), {"kind": "openai_subscription", **extra})
+    run(flow)
+    assert flow.answers[-1] == ({"step": "done"}, True)
+    [(_owner, _kind, body, _request_id)] = stored
+    assert (named, {name: body[name] for name in ("name", "note") if name in body}) == ([expected[0]], expected[1])
+    assert body["account_id"]
+
+
 @pytest.mark.parametrize(
     "body",
-    [{"kind": "google_subscription"}, {"kind": "openai_api_key"}, {"kind": "openai_subscription", "x": 1}, {}],
+    [
+        {"kind": "google_subscription"},
+        {"kind": "openai_api_key"},
+        {"kind": "openai_subscription", "x": 1},
+        {},
+        {"kind": "openai_subscription", "subscription_id": "not-a-uuid"},
+        {"kind": "openai_subscription", "subscription_id": None},
+        {"kind": "openai_subscription", "name": ""},
+        {"kind": "openai_subscription", "name": "x" * 65},
+        {"kind": "openai_subscription", "name": "two\nlines"},
+        {"kind": "openai_subscription", "note": "x" * 501},
+        {"kind": "openai_subscription", "note": 5},
+        {"kind": "openai_subscription", "subscription_id": FURTHER},  # a person holds one record
+    ],
 )
-def test_any_other_body_fails_before_the_program_starts(tmp_path: Path, stored: list[Any], body: Any) -> None:
+def test_any_other_body_fails_before_the_program_starts(
+    tmp_path: Path, stored: list[Any], monkeypatch: pytest.MonkeyPatch, body: Any
+) -> None:
+    async def person(_context: Any, _owner: str) -> bool:
+        return False
+
+    monkeypatch.setattr(program_records, "is_org", person)
     flow = Flow(tmp_path, program(tmp_path, tokens=tokens()), body)
     run(flow)
     assert flow.answers == [({"step": "failed", "code": "upstream_error"}, True)]

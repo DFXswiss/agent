@@ -72,6 +72,8 @@ Nothing summed a task, and nothing survived the retention.
   sample its bucket's rollup took in is deleted without a copy; only the others move into the archive.
   The first pass
   after the update folds every rollup still kept (up to 90 days back); older history is gone and stays not measured.
+  Amended 2026-12-25 (#2752): a pass folds about 25,000 rollups at most (`rollup.FOLD_BATCH`), the oldest first, and
+  the next pass goes on from `folded_through`; the raw samples wait for it.
 - **Live.**
   A read adds the rollups after the cursor (the last hours) to the folded totals - cursor, totals and
   rollups in one statement, so one snapshot: a pass that commits meanwhile is wholly in one part - and the figures
