@@ -92,15 +92,13 @@ class Verdict(NamedTuple):
 
 
 def rows_of(text: str) -> dict[str, Any]:
-    """The rows of the file by endpoint, None for a row that has another form or stands twice; ValueError when the
-    header is another one or a line is empty."""
+    """The rows of the file by endpoint, None for a row that has another form or stands twice; blank lines between them
+    count as nothing. ValueError when the header is another one."""
     reader = csv.reader(io.StringIO(text), strict=True)
     if tuple(next(reader, ())) != times.HEADER:
         raise ValueError(f"the header of the response-time file is not {','.join(times.HEADER)}")
     rows: dict[str, Any] = {}
-    for number, fields in enumerate(reader, start=2):
-        if not fields:
-            raise ValueError(f"line {number} of the response-time file is empty")
+    for fields in filter(None, reader):
         rows[fields[0]] = None if fields[0] in rows else times.row_of(fields)
     return rows
 

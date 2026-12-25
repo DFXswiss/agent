@@ -21,7 +21,7 @@ import { AppEnvProvider } from '../../src/ui/shell/context';
 import { releaseOverview, TargetsHub } from '../core/deploy/targets-hub';
 import { approvalAuthenticator, device, NOW, proposal, releaseText, requestIdOf } from '../core/deploy/world';
 import { actor, T0 } from '../core/log/world';
-import { taskWorld, type TaskWorld } from '../core/tasks/world';
+import { sessionRow, taskRow, taskWorld, type TaskWorld } from '../core/tasks/world';
 import { appStandIn } from './app-stand-in';
 
 // the registration itself is covered by release-keys.test.tsx; here one test stands in for it
@@ -1207,6 +1207,140 @@ describe('where the action shows', () => {
   });
 });
 
+describe('the canary task of the release', () => {
+  const FACTS = { model_access: true, created: [] as string[] };
+  const step = () => screen.getByTestId('release.canary');
+
+  /** The page with a hub that takes a canary; `post` answers or refuses `POST /v1/tasks`. */
+  async function shown(options: { facts?: unknown; given?: boolean; post?: () => void } = {}) {
+    const made = await setup();
+    await made.propose();
+    const requestId = await requestIdOf(releaseText());
+    const print = await fingerprint(skKeyBlob(b64uDecode(made.keys[0]!.point), RP));
+    const approved = (person = made.t.me.id) =>
+      answer(requestId, [{ fingerprint: print, person_id: person }], 'ordered');
+    made.hub.canary = 'facts' in options ? options.facts : FACTS;
+    made.hub.approve = () => {
+      made.hub.approvals[0] = approved();
+      return made.hub.approvals[0];
+    };
+    if (options.given) made.hub.approvals.push(approved());
+    const tasks: { task_id: string; release_request?: string }[] = [];
+    made.t.client.on(`GET /v1/workgroups/${made.t.wg}`, () => ({ devices: [{}] }));
+    made.t.client.on('POST /v1/tasks', (body) => {
+      const sent = body as { task_id: string; release_request?: string };
+      tasks.push(sent);
+      options.post?.();
+      return {
+        task: taskRow(made.t, { task_id: sent.task_id }),
+        session: sessionRow(made.t, { task_id: sent.task_id }),
+        events: [],
+      };
+    });
+    inApp(made.t, made.auth.credentials, null);
+    await waitFor(() => expect(flow()).toHaveAttribute('data-view', 'ready'));
+    return { ...made, requestId, tasks, approved };
+  }
+  const give = async () => {
+    fireEvent.click(await screen.findByTestId('release.approve.give'));
+    await waitFor(() => expect(screen.getByTestId('release.approve.count')).toHaveAttribute('data-state', 'ordered'));
+  };
+
+  it('is created by itself after the approval, once', async () => {
+    const { tasks, requestId } = await shown();
+    expect(screen.queryByTestId('release.canary')).toBeNull();
+    expect(screen.queryByTestId('release.canary.model_access')).toBeNull();
+    await give();
+    await waitFor(() => expect(step()).toHaveAttribute('data-state', 'created'));
+    expect(tasks.map((task) => task.release_request)).toEqual([requestId]);
+    expect(screen.queryByTestId('release.canary.create')).toBeNull();
+  });
+
+  it('warns before the approval that no model access is there, and still takes the approval', async () => {
+    const { tasks } = await shown({ facts: { ...FACTS, model_access: false } });
+    expect(screen.getByTestId('release.canary.model_access')).toHaveTextContent('no AI model access');
+    await give();
+    await waitFor(() => expect(step()).toHaveAttribute('data-state', 'created'));
+    expect(tasks).toHaveLength(1);
+    expect(screen.queryByTestId('release.canary.model_access')).toBeNull();
+  });
+
+  it('says why it was not created, keeps the approval and tries again', async () => {
+    let refuse = true;
+    const { tasks, hub } = await shown({
+      post: () => {
+        if (refuse) throw new HubError('forbidden', 403, { reason: 'release_approval_required' });
+      },
+    });
+    await give();
+    await waitFor(() => expect(step()).toHaveAttribute('data-state', 'failed'));
+    expect(step()).toHaveTextContent('Your approval stays as it is.');
+    expect(screen.getByTestId('release.canary.reason')).toHaveTextContent('No approval of yours counts');
+    expect(screen.getByTestId('release.approve.notice')).toHaveTextContent('Your approval is stored.');
+    refuse = false;
+    fireEvent.click(screen.getByTestId('release.canary.create'));
+    await waitFor(() => expect(step()).toHaveAttribute('data-state', 'created'));
+    expect(tasks).toHaveLength(2);
+    expect(hub.signatures).toHaveLength(1); // no second approval
+  });
+
+  it('says the text of the catalog for another failure', async () => {
+    await shown({
+      post: () => {
+        throw new HubError('unavailable', 503);
+      },
+    });
+    await give();
+    await waitFor(() =>
+      expect(screen.getByTestId('release.canary.reason')).toHaveAttribute('data-code', 'unavailable'),
+    );
+    expect(screen.getByTestId('release.canary.reason')).not.toBeEmptyDOMElement();
+  });
+
+  it('creates none on a reload: it says the one that is there, or offers the missing one', async () => {
+    const requestId = await requestIdOf(releaseText());
+    const there = await shown({ given: true, facts: { ...FACTS, created: [requestId] } });
+    expect(step()).toHaveAttribute('data-state', 'created');
+    expect(there.tasks).toHaveLength(0);
+    cleanup();
+    const missing = await shown({ given: true });
+    expect(step()).toHaveAttribute('data-state', 'none');
+    expect(missing.tasks).toHaveLength(0);
+    fireEvent.click(screen.getByTestId('release.canary.create'));
+    await waitFor(() => expect(step()).toHaveAttribute('data-state', 'created'));
+    expect(missing.tasks).toHaveLength(1);
+  });
+
+  it("offers nothing for another person's approval, a void request or an older hub", async () => {
+    const made = await shown({ given: true });
+    const reload = async (change: () => void) => {
+      change();
+      fireEvent.click(screen.getByTestId('release.approve.reload'));
+      await waitFor(() => expect(screen.queryByTestId('release.canary')).toBeNull());
+      await waitFor(() => expect(flow()).toHaveAttribute('data-view', 'ready'));
+      expect(screen.queryByTestId('release.canary')).toBeNull();
+    };
+    await reload(() => (made.hub.approvals[0] = made.approved('0193002d-0000-7000-8000-0000000000d9')));
+    await reload(() => (made.hub.approvals[0] = { ...made.approved(), state: 'void', count: 0 }));
+    await reload(() => {
+      made.hub.approvals[0] = made.approved();
+      made.hub.canary = undefined;
+    });
+    expect(made.tasks).toHaveLength(0);
+  });
+
+  it('follows an approval whose answer was lost once the hub shows it', async () => {
+    const made = await shown();
+    made.hub.approve = () => {
+      made.hub.approvals[0] = made.approved();
+      throw new HubError('unavailable', 503);
+    };
+    await give();
+    await waitFor(() => expect(step()).toHaveAttribute('data-state', 'created'));
+    expect(made.tasks).toHaveLength(1);
+  });
+});
+
 describe('what the release brings and what locks the click', () => {
   const RED = ['platform / unit', 'release gate'];
   const FAILED = RED.map((name) => ({ name, state: 'failed' }));
@@ -1269,6 +1403,10 @@ describe('what the release brings and what locks the click', () => {
       [{ lock: 'github_blocked' }, 'github_blocked', 'A rule of GitHub blocks the merge'],
       [{ lock: 'frozen' }, 'frozen', 'Merges are frozen in this organization.'],
       [{ lock: 'facts_missing' }, 'facts_missing', 'has not read'],
+      [{ lock: 'release_reviews' }, 'release_reviews', 'missing or not clean'],
+      [{ lock: 'release_head' }, 'release_head', 'no release into main from this branch'],
+      [{ lock: 'fork' }, 'fork', 'comes from a fork'],
+      [{ lock: 'merge_method' }, 'merge_method', 'no merge method'],
       [{ lock: 'release_blocked' }, 'release_blocked', 'no exception lifts it'],
       [{ lock: 'merge_criteria' }, 'merge_criteria', "no valid copy of this workgroup's merge criteria"],
       [{ lock: 'branch_protected' }, 'branch_protected', 'This workgroup protects main'],

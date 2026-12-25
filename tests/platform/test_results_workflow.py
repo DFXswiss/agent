@@ -619,7 +619,7 @@ COLUMNS = "line 3 has not the 5 columns of the header"
         ),
         *(
             (f"{HEADER}\n{ROW}\n{row}\n".encode(), COLUMNS)
-            for row in ("", "a,,,", "a,,,,,", '"a"b,,,,', '"a,,,,', '"a\nb",,,,')
+            for row in ("a,,,", "a,,,,,", '"a"b,,,,', '"a,,,,', '"a\nb",,,,')
         ),
     ],
 )
@@ -660,6 +660,13 @@ def test_the_check_takes_the_file_of_the_repository_and_any_other_columns(tmp_pa
         hand_over(cwd, content)
         done = check(cwd)
         assert done.returncode == 0, done.stdout + done.stderr
+
+
+@pytest.mark.parametrize("between", ["", "\n"])
+def test_the_check_takes_rows_with_and_without_a_blank_line_between_them(tmp_path: Path, between: str) -> None:
+    hand_over(tmp_path, f"{HEADER}\n{ROW}\n{between}{ROW}\n".encode())
+    done = check(tmp_path)
+    assert done.returncode == 0, done.stdout + done.stderr
 
 
 @pytest.mark.parametrize(
