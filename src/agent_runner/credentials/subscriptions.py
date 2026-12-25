@@ -1,4 +1,4 @@
-"""Claude subscription records on the device (KOR-69, ADR-090 sections 1 and 2; 03-api.md section 6.1
+"""Subscription records by ID on the device (KOR-69, ADR-090 sections 1 and 2; 03-api.md section 6.1
 `/v1/device/subscriptions`; 04-crypto.md section 4.4; 02-data-model.md section 4 `subscription_cache`).
 
 A subscription is one `claude_subscription` record of a user, named by its record ID, sealed in the user's `cred`
@@ -14,7 +14,12 @@ are created by this device's logins (`store_login`) and by the owner's clients.
 - `sync_owner(context, owner)`: `GET /v1/device/subscriptions?owner_id=` lists the owner's records; records the list
   names in a newer version than cached are fetched, cached ones it no longer names are purged. The list is a hint only
   (IDs and versions); an entry of another owner or out of form makes the whole answer unusable. No list (a refusal, a
-  transport error, a malformed answer) purges nothing (False).
+  transport error, a malformed answer) purges nothing (False). A list or a listed record that could not be read now is
+  read again with the next reconcile (`cache.read_failed`).
+- `held_at_hub(context, owner, id)`: the proof a pending renewal needs before it goes (`quota.renewal`,
+  `quota.program_renewal`). A refused write and a `404` by ID prove no deletion: the hub answers both also to a device
+  that lost the owner's key, for a record it still holds. A list does: the hub gives it only to a device that may read
+  the owner's records, and it names every one of them.
 - The `credentials` hint and the reconcile step `credentials` call `sync_owner` for every changed owner, so a changed
   use or a new login of a shared subscription reaches the pool (`model.operator`).
 - `opened(context, found)`: the decrypted body for one use (verified again); never written or logged.
@@ -28,6 +33,24 @@ are created by this device's logins (`store_login`) and by the owner's clients.
 - `reseal(context, found)`: a further subscription under an older epoch than the newest one this device holds is
   sealed again under it (same body, version + 1, without a request; ADR-090 section 1); a concurrent write leaves it
   for the next round.
+
+**The second agent program (`PROGRAM_KIND`, ADR-1882 as amended on 2026-12-24).** An organization's further
+`openai_subscription` records are kept here by record ID as well, by the same steps: every function takes the record
+`kind` (the first program's by default) and sees only rows of that kind, so no reader of one program ever meets a
+record of the other. What differs:
+
+- The organization's **primary** record of the kind stays where it is, in `runner.credential_cache` under its owner
+  and kind (`cache.py`): it is never cached here (`fetch` answers it uncached, `sync_owner` skips it). A row whose
+  record became the primary one goes without a purge: the record still exists.
+- A purged row calls the listeners of `cache.subscribe` with its record ID, so the gateways withdraw a deleted record
+  from the sessions that hold exactly it (the first program's further records are released by the pool,
+  `model.operator`).
+- An empty list proves nothing by itself: while its feature `multi_agent` is off, the hub answers one for this kind
+  whatever it holds. So before an empty list purges or proves anything, this device reads its state from the hub, which
+  names whether the kind is served (`_served`); otherwise it counts as no list.
+- A new login keeps `name` and `note`, and `email` only while the account is the same one (`kept_fields`).
+
+One record is read and written at the hub one after the other on this device (`cache._fetch_lock`, by record ID).
 
 `CredentialUnavailable` reasons: `key_missing` (no `CK` epoch held), `invalid` (a record that does not verify or open),
 `refused <code>` (the hub refused the write).
@@ -55,9 +78,26 @@ from agent_runner.reconcile import wire
 from agent_runner.sync.http import HubRefusal, HubTransportError
 
 KIND = "claude_subscription"
+PROGRAM_KIND = "openai_subscription"
+"""The second agent program's subscription kind (module docstring)."""
 LIST_TARGET = "/v1/device/subscriptions"
-KEPT = ("name", "note", "use", "mailbox")
-"""Body fields a new login keeps from the record it replaces."""
+STATE_TARGET = "/v1/device/state"
+NOT_HELD = ("forbidden", "not_found")
+"""The codes of a refused write that may mean that the hub does not hold the record (`held_at_hub` decides)."""
+STORED = "stored"
+UNPROVEN = "unproven"
+KEPT = {KIND: ("name", "note", "use", "mailbox"), PROGRAM_KIND: ("name", "note")}
+"""Body fields a new login keeps from the record it replaces, by kind (`kept_fields`)."""
+
+
+def kept_fields(kind: str, previous: Mapping[str, object], fields: Mapping[str, object]) -> dict[str, object]:
+    """What a login with `fields` keeps from the body it replaces: `KEPT`, and for the second program the account's
+    address while the login is of the same account."""
+    kept = {name: previous[name] for name in KEPT[kind] if name in previous}
+    account = previous.get("account_id")
+    if kind == PROGRAM_KIND and "email" in previous and account is not None and account == fields.get("account_id"):
+        kept["email"] = previous["email"]
+    return kept
 
 
 @dataclass(frozen=True)
@@ -74,8 +114,13 @@ class Subscription:
     def epoch(self) -> int:
         return int(cast(Mapping[str, Any], self.record["header"])["epoch"])
 
+    @property
+    def kind(self) -> str:
+        return str(cast(Mapping[str, Any], self.record.get("header") or {}).get("kind", KIND))
+
 
 COLUMNS = "id::text, owner_id::text, is_primary, version, record"
+OF_KIND = "record->'header'->>'kind' = %s"
 
 
 def _row(row: tuple[Any, ...]) -> Subscription:
@@ -91,16 +136,20 @@ def _line(context: Any, text: str) -> None:
     context.log.flush()
 
 
-async def cached(conn: AsyncConnection[Any], record_id: str) -> Subscription | None:
-    cur = await conn.execute(f"SELECT {COLUMNS} FROM runner.subscription_cache WHERE id = %s", (record_id,))
+async def cached(conn: AsyncConnection[Any], record_id: str, kind: str = KIND) -> Subscription | None:
+    """The cached record `record_id` of `kind`; None also for a record of another kind."""
+    cur = await conn.execute(
+        f"SELECT {COLUMNS} FROM runner.subscription_cache WHERE id = %s AND {OF_KIND}", (record_id, kind)
+    )
     row = await cur.fetchone()
     return None if row is None else _row(row)
 
 
-async def cached_of(conn: AsyncConnection[Any], owner: str) -> list[Subscription]:
-    """Every cached subscription record of `owner`, by ID."""
+async def cached_of(conn: AsyncConnection[Any], owner: str, kind: str = KIND) -> list[Subscription]:
+    """Every cached subscription record of `owner` of `kind`, by ID."""
     cur = await conn.execute(
-        f"SELECT {COLUMNS} FROM runner.subscription_cache WHERE owner_id = %s ORDER BY id", (owner,)
+        f"SELECT {COLUMNS} FROM runner.subscription_cache WHERE owner_id = %s AND {OF_KIND} ORDER BY id",
+        (owner, kind),
     )
     return [_row(row) for row in await cur.fetchall()]
 
@@ -115,19 +164,38 @@ async def _store(conn: AsyncConnection[Any], found: Subscription) -> None:
     )
 
 
-async def purge(context: Any, record_id: str) -> bool:
-    """Delete a cached record; True when one was cached."""
+async def _delete(context: Any, record_id: str, kind: str) -> str | None:
+    """Delete the cached record of `kind`: its owner, None when none was cached. No listener is called."""
     async with session(context.pool) as conn:
-        cur = await conn.execute("DELETE FROM runner.subscription_cache WHERE id = %s", (record_id,))
-    if cur.rowcount == 0:
-        return False
+        cur = await conn.execute(
+            f"DELETE FROM runner.subscription_cache WHERE id = %s AND {OF_KIND} RETURNING owner_id::text",
+            (record_id, kind),
+        )
+        row = await cur.fetchone()
+    return None if row is None else str(row[0])
+
+
+async def _purged(context: Any, owner: str, record_id: str, kind: str) -> None:
+    """After a purge: the fact line, and for the second program the listeners with the record ID (module docstring)."""
     _line(context, f"purged id={record_id}")
+    if kind != KIND:
+        await cache._purged(context, owner, kind, record_id)
+
+
+async def purge(context: Any, record_id: str, kind: str = KIND) -> bool:
+    """Delete a cached record; True when one was cached."""
+    owner = await _delete(context, record_id, kind)
+    if owner is None:
+        return False
+    await _purged(context, owner, record_id, kind)
     return True
 
 
-async def verify(context: Any, record_id: str, owner: str, record: object) -> tuple[dict[str, object], bytes]:
+async def verify(
+    context: Any, record_id: str, owner: str, record: object, kind: str = KIND
+) -> tuple[dict[str, object], bytes]:
     """The checked header and the author's key (`RecordRefused` otherwise)."""
-    header, key = await cache.verify_record(context, owner, KIND, record)
+    header, key = await cache.verify_record(context, owner, kind, record)
     if header["id"] != record_id:
         raise RecordRefused("header_invalid")
     return header, key
@@ -144,22 +212,34 @@ def _answer(answer: Mapping[str, object]) -> tuple[str, bool, object]:
     return owner, primary, answer.get("record")
 
 
-async def fetch(context: Any, record_id: str) -> Subscription | None:
-    """Fetch, verify and cache one record; None after a `404` (purged)."""
-    sync = cache._sync(context)
-    try:
-        answer = await sync.client.request("GET", _target(record_id))
-    except HubRefusal as refusal:
-        if refusal.status != 404:
-            raise
-        await purge(context, record_id)
-        return None
+async def fetch(context: Any, record_id: str, kind: str = KIND) -> Subscription | None:
+    """Fetch, verify and cache one record; None after a `404` (purged). A primary record of the second program is
+    answered uncached (module docstring)."""
+    async with cache._fetch_lock(context, record_id, kind):
+        try:
+            answer = await cache._sync(context).client.request("GET", _target(record_id))
+        except HubRefusal as refusal:
+            if refusal.status != 404:
+                raise
+            owner = await _delete(context, record_id, kind)
+        else:
+            return await _fetched(context, record_id, kind, answer)
+    if owner is not None:
+        await _purged(context, owner, record_id, kind)
+    return None
+
+
+async def _fetched(context: Any, record_id: str, kind: str, answer: Mapping[str, object]) -> Subscription:
+    """Verify and cache a fetched record (`fetch`); `RecordRefused` (logged and audited) when it is refused."""
     try:
         owner, primary, record = _answer(answer)
-        header, _key = await verify(context, record_id, owner, record)
+        header, _key = await verify(context, record_id, owner, record, kind)
         found = Subscription(record_id, owner, primary, cast(int, header["version"]), cast(dict[str, Any], record))
+        if primary and kind != KIND:
+            await _delete(context, record_id, kind)  # no purge: the record exists, as the primary one
+            return found
         async with session(context.pool) as conn:
-            current = await cached(conn, record_id)
+            current = await cached(conn, record_id, kind)
             if current is not None and current.version > found.version:
                 raise RecordRefused("version_conflict")
             await _store(conn, found)
@@ -168,7 +248,7 @@ async def fetch(context: Any, record_id: str) -> Subscription | None:
         async with session(context.pool) as conn, conn.transaction():
             await audit.reject(
                 context,
-                sync,
+                cache._sync(context),
                 conn,
                 source="credential",
                 code=refused.code,
@@ -179,42 +259,89 @@ async def fetch(context: Any, record_id: str) -> Subscription | None:
     return found
 
 
-def _listed(owner: str, answer: Mapping[str, object]) -> dict[str, int]:
+def _listed(owner: str, answer: Mapping[str, object]) -> tuple[dict[str, int], frozenset[str]]:
+    """The versions of the listed records by ID, and the IDs of those the list marks as primary."""
     found: dict[str, int] = {}
+    primary: set[str] = set()
     for item in wire.array(answer.get("subscriptions"), "subscriptions"):
         data = wire.obj(item, "subscriptions")
         if wire.uuid_text(data.get("owner_id"), "subscriptions") != owner:
             raise wire.ResponseInvalid("subscriptions")
-        found[wire.uuid_text(data.get("id"), "subscriptions")] = wire.seq(data.get("version"), "subscriptions", 1)
-    return found
+        record_id = wire.uuid_text(data.get("id"), "subscriptions")
+        found[record_id] = wire.seq(data.get("version"), "subscriptions", 1)
+        if data.get("primary") is True:
+            primary.add(record_id)
+    return found, frozenset(primary)
 
 
-async def sync_owner(context: Any, owner: str) -> bool:
+async def sync_owner(context: Any, owner: str, kind: str = KIND) -> bool:
     """Fetch what the owner's list names anew, purge what it no longer names (module docstring)."""
+    return await sync_listed(context, owner, kind) is not None
+
+
+async def _served(context: Any, owner: str, kind: str) -> bool:
+    """The hub serves the second program's `kind`, by this device's state read now (module docstring). Otherwise the
+    reason is logged and the owner noted in `cache.unread`: the empty list cleared the change notice."""
+    from agent_runner.credentials import program_records  # noqa: PLC0415 - it imports this module
+
+    reason = "kind_off"
     try:
-        answer = await cache._sync(context).client.request("GET", f"{LIST_TARGET}?owner_id={owner}")
-        listed = _listed(owner, answer)
+        if program_records.api(await cache._sync(context).client.request("GET", STATE_TARGET)):
+            return True
+    except (HubRefusal, HubTransportError) as exc:
+        reason = type(exc).__name__
+    _line(context, f"list_unproven owner={owner} kind={kind} reason={reason}")
+    cache.unread(context).add(owner)
+    return False
+
+
+async def held_at_hub(context: Any, owner: str, record_id: str, kind: str = KIND) -> str | None:
+    """None when the hub provably holds no record `record_id` of `owner` any more (module docstring); else why a pending
+    renewal of it stays: `STORED`, the list names it, or `UNPROVEN`, no list was read."""
+    found = await sync_listed(context, owner, kind, proof=True)
+    if found is None:
+        return UNPROVEN
+    return STORED if record_id in found[0] else None
+
+
+async def sync_listed(
+    context: Any, owner: str, kind: str, *, proof: bool = False
+) -> tuple[dict[str, int], frozenset[str]] | None:
+    """`sync_owner`, and what the list named (`_listed`); None when no list was read, or an empty one of a kind the hub
+    does not serve (`_served`), which is asked when the list would purge a record or is a `proof`."""
+    query = f"{LIST_TARGET}?owner_id={owner}" + ("" if kind == KIND else f"&kind={kind}")
+    try:
+        answer = await cache._sync(context).client.request("GET", query)
+        listed, primary = _listed(owner, answer)
     except (HubRefusal, HubTransportError, wire.ResponseInvalid) as exc:
         _line(context, f"list_failed owner={owner} error={type(exc).__name__}")
-        return False
+        cache.read_failed(context, owner, exc)
+        return None
     async with session(context.pool) as conn:
-        held = {found.id: found.version for found in await cached_of(conn, owner)}
+        held = {found.id: found.version for found in await cached_of(conn, owner, kind)}
+    if kind != KIND and not listed and (held or proof) and not await _served(context, owner, kind):
+        return None
     for record_id in sorted(set(held) - set(listed)):
-        await purge(context, record_id)
+        await purge(context, record_id, kind)
     for record_id, version in sorted(listed.items()):
+        if kind != KIND and record_id in primary:
+            if record_id in held:
+                await _delete(context, record_id, kind)  # no purge: the record exists, as the primary one
+            continue
         if held.get(record_id, 0) >= version:
             continue
         try:
-            await fetch(context, record_id)
+            await fetch(context, record_id, kind)
         except Exception as exc:
             detail = f" code={exc.code}" if isinstance(exc, (HubRefusal, RecordRefused)) else ""
             _line(context, f"fetch_failed id={record_id} error={type(exc).__name__}{detail}")
-    return True
+            cache.read_failed(context, owner, exc)
+    return listed, primary
 
 
 async def _open(context: Any, found: Subscription) -> dict[str, Any]:
     try:
-        header, author = await verify(context, found.id, found.owner, found.record)
+        header, author = await verify(context, found.id, found.owner, found.record, found.kind)
     except RecordRefused:
         raise CredentialUnavailable("invalid") from None
     key = await cache._key(context, found.owner, cast(int, header["epoch"]))
@@ -237,9 +364,46 @@ async def opened(context: Any, found: Subscription) -> AsyncIterator[dict[str, A
         body.clear()
 
 
-async def seal(context: Any, owner: str, record_id: str, version: int, body: Mapping[str, object]) -> dict[str, Any]:
+async def seal(
+    context: Any, owner: str, record_id: str, version: int, body: Mapping[str, object], *, kind: str = KIND
+) -> dict[str, Any]:
     """`body` sealed as version `version + 1` under the newest `CK` epoch this device holds (author this device)."""
-    return await cache.seal(context, owner, KIND, record_id, version=version, body=body)
+    return await cache.seal(context, owner, kind, record_id, version=version, body=body)
+
+
+async def put_sealed(
+    context: Any,
+    owner: str,
+    record_id: str,
+    version: int,
+    record: Mapping[str, Any],
+    *,
+    kind: str = KIND,
+    request_id: str | None = None,
+    delays: Sequence[float] = (),
+    sleep: Sleep | None = None,
+) -> int | None:
+    """Write `record`, sealed as version `version + 1`, and cache it: the stored version, None after a
+    `version_conflict`; any other refusal is `CredentialUnavailable("refused", code)`, transport errors propagate."""
+    out: dict[str, object] = {"owner_id": owner, "record": dict(record), "expected_version": version}
+    if request_id is not None:
+        out["request_id"] = request_id
+    call = functools.partial(cache._sync(context).client.request, "PUT", _target(record_id), out)
+    # the write and its caching under the record's lock, as a fetch: the answer of an earlier read never replaces it
+    async with cache._fetch_lock(context, record_id, kind):
+        try:
+            answer = await cache._transient(context, call, delays, sleep, "write")
+        except HubRefusal as refusal:
+            if refusal.code == "version_conflict":
+                return None
+            raise CredentialUnavailable("refused", refusal.code) from None
+        stored = answer.get("version")
+        if not isinstance(stored, int) or isinstance(stored, bool) or stored < 1:
+            raise CredentialUnavailable("refused", "response_invalid")
+        async with session(context.pool) as conn:
+            await _store(conn, Subscription(record_id, owner, False, stored, record))
+    _line(context, f"stored owner={owner} id={record_id} version={stored}")
+    return stored
 
 
 async def _put(
@@ -250,29 +414,15 @@ async def _put(
     body: Mapping[str, object],
     *,
     request_id: str | None,
+    kind: str = KIND,
     delays: Sequence[float] = (),
     sleep: Sleep | None = None,
 ) -> int | None:
     """Seal `body` as version `version + 1` under the newest epoch and write it; None after a `version_conflict`."""
-    sync = cache._sync(context)
-    record = await seal(context, owner, record_id, version, body)
-    out: dict[str, object] = {"owner_id": owner, "record": record, "expected_version": version}
-    if request_id is not None:
-        out["request_id"] = request_id
-    call = functools.partial(sync.client.request, "PUT", _target(record_id), out)
-    try:
-        answer = await cache._transient(context, call, delays, sleep, "write")
-    except HubRefusal as refusal:
-        if refusal.code == "version_conflict":
-            return None
-        raise CredentialUnavailable("refused", refusal.code) from None
-    stored = answer.get("version")
-    if not isinstance(stored, int) or isinstance(stored, bool) or stored < 1:
-        raise CredentialUnavailable("refused", "response_invalid")
-    async with session(context.pool) as conn:
-        await _store(conn, Subscription(record_id, owner, False, stored, record))
-    _line(context, f"stored owner={owner} id={record_id} version={stored}")
-    return stored
+    record = await seal(context, owner, record_id, version, body, kind=kind)
+    return await put_sealed(
+        context, owner, record_id, version, record, kind=kind, request_id=request_id, delays=delays, sleep=sleep
+    )
 
 
 async def store_login(
@@ -282,25 +432,26 @@ async def store_login(
     fields: Mapping[str, object],
     request_id: str | None,
     *,
+    kind: str = KIND,
     delays: Sequence[float] = (),
     sleep: Sleep | None = None,
 ) -> int:
     """Write the login of a further subscription (module docstring); the stored version. Without `request_id` the
     platform's own login of the measuring device (`login.unattended`)."""
     for _attempt in range(cache.PUT_ATTEMPTS):
-        current = await cache._transient(context, lambda: fetch(context, record_id), delays, sleep, "read")
+        current = await cache._transient(context, lambda: fetch(context, record_id, kind), delays, sleep, "read")
         kept: dict[str, object] = {}
         version = 0
         if current is not None:
             if current.primary or current.owner != owner:
                 raise CredentialUnavailable("refused", "primary" if current.primary else "owner")
             async with opened(context, current) as previous:
-                kept = {name: previous[name] for name in KEPT if name in previous}
+                kept = kept_fields(kind, previous, fields)
             version = current.version
         body = {**kept, **fields}
         try:
             stored = await _put(
-                context, owner, record_id, version, body, request_id=request_id, delays=delays, sleep=sleep
+                context, owner, record_id, version, body, request_id=request_id, kind=kind, delays=delays, sleep=sleep
             )
         finally:
             body.clear()
@@ -316,7 +467,7 @@ async def reseal(context: Any, found: Subscription) -> bool:
         return False
     try:
         async with opened(context, found) as body:
-            stored = await _put(context, found.owner, found.id, found.version, body, request_id=None)
+            stored = await _put(context, found.owner, found.id, found.version, body, request_id=None, kind=found.kind)
     except (CredentialUnavailable, HubRefusal, HubTransportError) as exc:
         reason = exc.reason if isinstance(exc, CredentialUnavailable) else type(exc).__name__
         _line(context, f"reseal_failed id={found.id} reason={reason}")

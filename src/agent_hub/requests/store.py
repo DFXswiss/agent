@@ -100,10 +100,13 @@ from agent_hub.credentials.eligibility import eligible_device_ids, holds, is_eli
 from agent_hub.credentials.records import (
     MAX_SUBSCRIPTIONS,
     ORG_PRIMARY_KINDS,
+    PROGRAM_SUBSCRIPTION,
     device_key,
     held_subscriptions,
     identity_key,
     load_subscription,
+    program_full,
+    removed,
 )
 from agent_hub.crypto import request as request_format
 from agent_hub.crypto.encoding import canonical, format_time
@@ -636,10 +639,11 @@ def _program_login_device(connection: Connection, device_id: UUID) -> None:
 def _program_slot(connection: Connection, device_id: UUID, owner: UUID, slot: UUID, *, org: bool, create: bool) -> None:
     """The subscription a `program.login` names (`slot`, ADR-1882 amendment of 2026-12-24): a stored one of `owner` - of
     the organization the request names, else the sender's own primary one - or, for an organization, a new further one
-    while `create`, the switch `org_program_subscriptions`, is on. Any other ID is `request_invalid` (pointer `/slot`);
-    a new one beyond `MAX_SUBSCRIPTIONS` is `size_exceeded` before anybody signs in. The device must keep the program's
-    subscriptions by their ID (`model.program_records`): an older runner would write the login into the primary record,
-    so it is `409 peer_outdated` with that device."""
+    while `create`, the switch `org_program_subscriptions`, is on. Any other ID is `request_invalid` (pointer `/slot`),
+    also the one of a further one an admin removed (`records.removed`): a login never brings it back;
+    a new one beyond the program's `MAX_SUBSCRIPTIONS` is `size_exceeded` (`program_full`) before anybody signs in. The
+    device must keep the program's subscriptions by their ID (`model.program_records`): an older runner would write the
+    login into the primary record, so it is `409 peer_outdated` with that device."""
     outdated = outdated_devices(connection, [str(device_id)], PROGRAM_RECORDS)
     if outdated:
         raise HubError("peer_outdated", detail={"devices": outdated})
@@ -647,8 +651,10 @@ def _program_slot(connection: Connection, device_id: UUID, owner: UUID, slot: UU
     named = found is not None and found.kind in ORG_PRIMARY_KINDS and found.owner.id == owner
     if not named and (found is not None or not org or not create):
         raise HubError("request_invalid", detail={"pointers": ["/slot"]})
-    if found is None and held_subscriptions(connection, owner) >= MAX_SUBSCRIPTIONS:
-        raise HubError("size_exceeded")
+    if found is None and removed(connection, owner, slot):
+        raise HubError("request_invalid", detail={"pointers": ["/slot"]})
+    if found is None and held_subscriptions(connection, owner, PROGRAM_SUBSCRIPTION) >= MAX_SUBSCRIPTIONS:
+        raise program_full(PROGRAM_SUBSCRIPTION)
 
 
 def _device_rule(connection: Connection, kind: str, user_id: UUID, device_id: UUID, slot: UUID | None) -> UUID | None:
@@ -844,11 +850,14 @@ def responses(connection: Connection, request_id: UUID) -> list[dict[str, Any]]:
 def user_view(connection: Connection, user_id: UUID, request_id: UUID, now: datetime) -> dict[str, Any]:
     """`GET /v1/device-requests/{id}` for its user (`404 not_found` for anybody else); `org_id` the organization the
     request names (a company identity, or ADR-1892 the organization's subscription), null for a user's own, so a client
-    follows such a request, its follow-ups and its screen with the device of the organization's key."""
+    follows such a request, its follow-ups and its screen with the device of the organization's key. A `program.login`
+    also names the record it wrote (`subscription_id`, `bound_record`; null before its first stored write), so the
+    admin's client that followed it compares exactly that one with the organization's others (ADR-1882 point 8)."""
     row = load(connection, request_id)
     if row is None or row.user_id != user_id:
         raise HubError("not_found")
     org = request_org(connection, row.id)
+    bound = bound_record(connection, row.id) if row.kind == PROGRAM_LOGIN else None
     return {
         "request_id": str(row.id),
         "kind": row.kind,
@@ -859,6 +868,7 @@ def user_view(connection: Connection, user_id: UUID, request_id: UUID, now: date
         "expires_at": format_time(row.expires_at),
         "responses": responses(connection, row.id),
         "picture": picture(connection, row, now),
+        **({"subscription_id": None if bound is None else str(bound)} if row.kind == PROGRAM_LOGIN else {}),
     }
 
 

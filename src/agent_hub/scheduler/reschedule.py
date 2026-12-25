@@ -356,6 +356,8 @@ def _one(
     occupancy.lock(connection)
     found = load.candidates(connection, wg, now, online_seconds)
     owned = load.with_owner(connection, load.refreshed(connection, found), task.owner_id)
+    # a canary task goes only to the device its rollout named (ADR-1821 section 13, `load.held`)
+    owned = load.held(connection, owned, task_id, now, online_seconds)
     # only the devices that run the task's program (ADR-1027, `load.with_runtime`)
     runtime = load.runtime_of(connection, task_id)
     running = load.with_runtime(connection, owned, runtime)
@@ -389,7 +391,8 @@ def _one(
     # ADR-940 section 5: a monitor's session only where its check's key epochs are held, as `load.decide` judges a new
     # main session (ADR-2431: the sessions a request leaves for this worker keep its rule)
     keyed = load.with_monitor_keys(connection, running, wg, task_id)
-    pick, preferred = load.pinned(keyed, load.task_pin(connection, task_id))
+    pin = load.preference(connection, task_id, load.task_pin(connection, task_id), task.owner_id, now)
+    pick, preferred = load.pinned(keyed, pin)
     # the platform's attempt after a failed start, or after a resume the watchdog ended, avoids the device it failed on
     # (rule E-78 point 6, `health.avoided`)
     avoid = health.avoided(connection, session_id)

@@ -56,6 +56,43 @@
     },
     "urgency_holds": {
       "$ref": "#/$defs/urgency_holds"
+    },
+    "history_page": {
+      "description": "SUB-COURSE-PAGED (ADR-2469): with a course, how far its pages reach. Where the step tables hold the span the hub reads the course of at most a page of subscriptions per request and sums it with the pages before (the hub computes every figure): `history` of both variants is the course of the `counted` subscriptions of the pages so far, of `total`; `next` the `cursor` of the next page, null when the course is complete; `restarted` true when the cursor asked for was not continued (an unknown or expired pass, or the subscriptions changed) and this is the first page of a new pass. A client never shows a course with `next` set as complete. Absent without a course and from an older hub, whose course is complete.",
+      "type": "object",
+      "properties": {
+        "next": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{22}\\.(0|[1-9][0-9]{0,6})$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "counted": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
+        },
+        "restarted": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "next",
+        "counted",
+        "total",
+        "restarted"
+      ],
+      "additionalProperties": false
     }
   },
   "required": [

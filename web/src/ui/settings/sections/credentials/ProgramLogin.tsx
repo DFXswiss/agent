@@ -25,8 +25,9 @@ type Phase =
   | { readonly kind: 'request'; readonly prepared: PreparedRequest }
   | { readonly kind: 'error'; readonly code: string };
 
-/** One `program.login` request: waiting, the address and the code, the outcome. */
-function ProgramLoginRequest({
+/** One `program.login` request: waiting, the address and the code, the outcome (also of an organization's login,
+ *  `ui/subscriptions/OrgProgramLogin.tsx`). */
+export function ProgramLoginRequest({
   prepared,
   onDone,
   onRetry,

@@ -163,7 +163,9 @@ async def _export(env: OrchestratorEnv, vm: Any, session_id: str, pairing_id: st
 async def _keep(
     env: OrchestratorEnv, session: LocalSession, row: store.Pairing, vm: Any, state: Mapping[str, Any]
 ) -> str:
-    """Seal `state` under the owner's newest credential key and keep it with its VM and digest; the outcome."""
+    """Seal `state` under the owner's newest credential key and keep it with its VM and digest; the outcome. Only while
+    the session's row is still `handed_over` with this pairing (`withdrawn` else): a state read just before the pairing
+    was revoked is never written back after `store.ended` or `store.forget` deleted it."""
     owner = str(session.owner_id)
     cred = await _newest_cred(env, owner)
     if cred is None:
@@ -171,6 +173,8 @@ async def _keep(
     epoch, key = cred
     ct = seal_state(key, state, session_id=session.id, owner_id=owner, epoch=epoch)
     async with env.sessions.transaction() as conn:
+        if not await store.hold(conn, session.id, row.pairing_id):
+            return "withdrawn"
         await conn.execute(
             "INSERT INTO runner.orchestrator_state (session_id, pairing_id, owner_id, epoch, ct, vm_id, saved_at,"
             " state_sha256) VALUES (%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (session_id) DO UPDATE SET"

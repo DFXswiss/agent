@@ -13,7 +13,7 @@ the conflict watch of ADR-608 tells every session of a conflict (`watch.NOTICE`)
 Amended 2026-12-19 by the owner's correction (pull request #1785, [amendment below](#amendment-2026-12-19-the-merge-restriction-is-deleted)): the restriction that a session merges its base into its own branch only on a conflict, a migration number or the owner's order is deleted; the rest of this decision stands.
 Amended 2026-12-21 by [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) (addendum "fewer GitHub reads and no turn that only holds a job back"): tests or reviews named as undone count only next to a moved target branch, as decided here (the check had taken "the checks have not run yet" alone for the excuse).
 The same addendum leaves the answer to the hub's next job where the turn rules the hub sends with a mode say so (`answer_turn_end` false, the working mode `coordinator`); such a case is still counted and reported - since ADR-1316 P9b the hub decides it `final` `unanswered` ([amendment below](#amendment-2026-12-21-the-check-runs-on-the-hub-its-text-rule-in-the-guest-adr-1316-p9b)).
-Amended by the ADR-1417 addendum "The hand-back": a task in that mode that keeps a hand-back while the hub drives no open pull request of it gets no turn rules, so its case is answered again (the hub's decision reads `coordinator.store.normal_turns`).
+Amended by the ADR-1417 addenda "The hand-back" and "An early stop no job continues": a task in that mode for which the hub drives no open pull request with a change gets no turn rules, so its case is answered again (the hub's decision reads `coordinator.store.normal_turns`).
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-25](../KONZEPT.md#e-25)
 - Deviates from DESIGN.md: no

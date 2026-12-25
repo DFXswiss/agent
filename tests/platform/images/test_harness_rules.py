@@ -410,6 +410,14 @@ MANDATORY = [
     "On the finished state of your change and before Review 1: run, enter the rows, push,",
     "In a test VM with `test.run`, never on a GitHub runner, one run at a time.",
     "Each run is complete in itself:",
+    # one heavy run at a time per pull request, on one runner or in one test VM
+    "**At most one heavy run at a time per pull request.**",
+    "A pull request has at most one going at any moment, on at most one GitHub runner or in one test VM, whoever starts"
+    " it and however:",
+    "Different pull requests are independent of each other: each may have its own heavy run at the same time.",
+    "A heavy start without a pull request, for example on `develop`, takes at most one runner or test VM as well.",
+    "Never spread work over several pull requests, branches or tasks to get around this.",
+    "Not counted are the light checks and the measurement of a single endpoint or page.",
     "It needs every row of both lists renewed within the last 72 hours, without a margin, and every run green.",
     "Do not run the suite and look for no way around the check:",
     # ADR-655: what the platform and the guard still enforce
@@ -826,10 +834,10 @@ WORK_THROUGH = [
     "at most two times per instruction of a person, and not again after a continuation in which the session started"
     " no operation; the next instruction of a person starts the count anew.",
     "- a subagent, or a session of the working mode `monitor`, of a hosted orchestrator or of a process analysis;",
-    "- a session of the working mode `coordinator` while the hub drives a pull request of its task: the hub's next"
-    " job continues it; after the task was handed back and the hub drives no open pull request of it, its turn ends"
-    " are treated like those of any other task, and so they are while each of its open pull requests has no change yet"
-    " or is driven for another task;",
+    "- a session of the working mode `coordinator` that got a job of the hub since the person's last instruction, while"
+    " the hub drives an open pull request with a change for its task: the hub's next job continues it; before that job,"
+    " and while the hub drives no such pull request (also after a hand-back), its turn ends are treated like those of"
+    " any other task;",
     "- an instruction of a person that asks only for an answer, a plan or a stop;",
     "a task of `person.request` that is not closed",
     "a turn that failed or was cut, a turn after which an instruction already waits",

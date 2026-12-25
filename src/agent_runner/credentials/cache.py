@@ -41,8 +41,10 @@ transfer moves between owners (`ORG_KINDS`), a fetched or written record of anot
 its place under the cached row's lock (`fetch`, `_written`; ADR-1882 amendment): another record of the owner's kind, not
 an older version of the same one.
 
-Purges call the listeners registered with `subscribe(context, listener)` (`listener(owner, kind)`), so the model
-gateways (RUN-12) can withdraw a deleted credential from running sessions (05 section 2.6). Before the cached record
+Purges call the listeners registered with `subscribe(context, listener)` (`listener(owner, kind, record_id)`, the ID of
+the purged record, None when its header names none), so the model gateways (RUN-12) can withdraw a deleted credential
+from the sessions that hold exactly it (05 section 2.6); a purged further record of the second program calls them too
+(`subscriptions.purge`). Before the cached record
 is deleted, the listeners of `subscribe_before_purge(context, listener)` get its decrypted body for one use
 (`listener(owner, kind, body)`), so the GitHub area can revoke a token the platform minted (`github.revoke`, KOR-40);
 a record that does not open is skipped with a fact line, and a failing listener changes nothing. Every record cached
@@ -82,6 +84,7 @@ PUT_ATTEMPTS = 3
 ATTRIBUTE = "credential_listeners"
 
 Listener = Callable[[str, str], Awaitable[None]]
+PurgeListener = Callable[[str, str, str | None], Awaitable[None]]
 Sleep = Callable[[float], Awaitable[None]]
 Slot = Callable[[], Awaitable[tuple[int, str, Mapping[str, object]]]]
 
@@ -111,7 +114,7 @@ BeforePurge = Callable[[str, str, dict[str, Any]], Awaitable[None]]
 
 @dataclass
 class Listeners:
-    items: list[Listener] = field(default_factory=list)
+    items: list[PurgeListener] = field(default_factory=list)
     before: list[tuple[frozenset[str], BeforePurge]] = field(default_factory=list)
     stored: list[Listener] = field(default_factory=list)
 
@@ -125,8 +128,8 @@ def _listeners(context: Any) -> Listeners:
     return created
 
 
-def subscribe(context: Any, listener: Listener) -> None:
-    """Call `listener(owner, kind)` after every purge of a cached record."""
+def subscribe(context: Any, listener: PurgeListener) -> None:
+    """Call `listener(owner, kind, record_id)` after every purge of a cached record."""
     _listeners(context).items.append(listener)
 
 
@@ -204,29 +207,41 @@ async def _before_purge(context: Any, owner: str, kind: str, listeners: list[Bef
 
 async def purge(context: Any, owner: str, kind: str) -> bool:
     """Delete a cached record; True when one was cached (the listeners are called then)."""
-    if not await _delete(context, owner, kind):
+    gone = await _delete(context, owner, kind)
+    if gone is None:
         return False
-    await _purged(context, owner, kind)
+    await _purged(context, owner, kind, gone.record_id)
     return True
 
 
-async def _delete(context: Any, owner: str, kind: str) -> bool:
+@dataclass(frozen=True)
+class Gone:
+    """A deleted cached record: its ID, None when its header names none."""
+
+    record_id: str | None
+
+
+async def _delete(context: Any, owner: str, kind: str) -> Gone | None:
     """The deletion of `purge` without its listeners: the listeners of `subscribe_before_purge` first, then the row;
-    True when one was cached."""
+    None when none was cached."""
     before = [listener for kinds, listener in _listeners(context).before if kind in kinds]
     if before:
         await _before_purge(context, owner, kind, before)
     async with session(context.pool) as conn:
-        cur = await conn.execute("DELETE FROM runner.credential_cache WHERE owner_id = %s AND kind = %s", (owner, kind))
-    return bool(cur.rowcount)
+        cur = await conn.execute(
+            "DELETE FROM runner.credential_cache WHERE owner_id = %s AND kind = %s RETURNING record->'header'->>'id'",
+            (owner, kind),
+        )
+        row = await cur.fetchone()
+    return None if row is None else Gone(row[0])
 
 
-async def _purged(context: Any, owner: str, kind: str) -> None:
-    """The listeners of `subscribe` after a purge of the owner's record of `kind`."""
+async def _purged(context: Any, owner: str, kind: str, record_id: str | None) -> None:
+    """The listeners of `subscribe` after a purge of the owner's record `record_id` of `kind`."""
     _line(context, f"purged owner={owner} kind={kind}")
     for listener in list(_listeners(context).items):
         try:
-            await listener(owner, kind)
+            await listener(owner, kind, record_id)
         except Exception as exc:
             _line(context, f"listener_failed error={type(exc).__name__}")
 
@@ -365,7 +380,8 @@ async def fetch(context: Any, owner: str, kind: str) -> dict[str, Any] | None:
     the other on this device (`_fetch_lock`: the read of the hub and the change of the cache under one lock), so the
     answer of an earlier read never replaces that of a later one; the purge of a `404` is decided under it as well, its
     listeners run after it."""
-    sync, purged = _sync(context), False
+    sync = _sync(context)
+    purged: Gone | None = None
     record: dict[str, Any] | None = None
     async with _fetch_lock(context, owner, kind):
         try:
@@ -378,8 +394,8 @@ async def fetch(context: Any, owner: str, kind: str) -> dict[str, Any] | None:
             record = cast(dict[str, Any], answer.get("record"))
             await _fetched(context, sync, owner, kind, record)
     if record is None:
-        if purged:
-            await _purged(context, owner, kind)
+        if purged is not None:
+            await _purged(context, owner, kind, purged.record_id)
         return None
     await _stored(context, owner, kind)
     return record
@@ -422,18 +438,41 @@ async def _fetched(context: Any, sync: SyncRuntime, owner: str, kind: str, recor
 ORG_KINDS = ("openai_subscription",)
 """The kinds an organization holds one primary record of (ADR-1882 as amended on 2026-12-21, the hub's
 `records.ORG_PRIMARY_KINDS`): the organization's subscription of the second agent program, read like an owner's record
-under the organization's credential key."""
+under the organization's credential key. Its further records of the kind are kept by record ID
+(`subscriptions.PROGRAM_KIND`, `program_records`)."""
+
+
+UNREAD = "credentials_unread"
+
+
+def unread(context: Any) -> set[str]:
+    """The owners of whose records a read failed that may succeed later. The hub clears its change notice with a list,
+    before the listed records are read, so this device itself reads them again: the reconcile step `credentials` takes
+    these owners like those the hub names. Kept in memory: a restart of the runner forgets them."""
+    found = getattr(context, UNREAD, None)
+    if not isinstance(found, set):
+        found = set()
+        setattr(context, UNREAD, found)
+    return cast(set[str], found)
+
+
+def read_failed(context: Any, owner: str, exc: Exception) -> None:
+    """Note the owner in `unread` when the hub was not reached or could not answer now; any other refusal, and a record
+    that does not verify, would fail again."""
+    if isinstance(exc, HubTransportError) or (isinstance(exc, HubRefusal) and (exc.status >= 500 or exc.status == 429)):
+        unread(context).add(owner)
 
 
 async def refresh_owner(context: Any, owner: str, kinds: tuple[str, ...] = KINDS) -> None:
     """Re-read every kind of the owner (`kinds`: those of an organization, `ORG_KINDS`); a failing kind is logged and
-    the others are still read."""
+    noted (`read_failed`), and the others are still read."""
     for kind in kinds:
         try:
             await fetch(context, owner, kind)
         except Exception as exc:
             detail = f" code={exc.code}" if isinstance(exc, (HubRefusal, RecordRefused)) else ""
             _line(context, f"refresh_failed owner={owner} kind={kind} error={type(exc).__name__}{detail}")
+            read_failed(context, owner, exc)
 
 
 async def _key(context: Any, owner: str, epoch: int) -> bytes:
@@ -560,7 +599,7 @@ async def current_slot(context: Any, owner: str, kind: str) -> tuple[int, str]:
     # the read and the purge of a `404` under the record's fetch lock, like a fetch: a record a fetch or write cached
     # after this read is never deleted by it; the purge's listeners run after the lock
     answer: Mapping[str, Any] | None = None
-    purged = False
+    purged: Gone | None = None
     async with _fetch_lock(context, owner, kind):
         try:
             answer = await _sync(context).client.request("GET", _target(owner, kind))
@@ -569,8 +608,8 @@ async def current_slot(context: Any, owner: str, kind: str) -> tuple[int, str]:
                 raise
             purged = await _delete(context, owner, kind)
     if answer is None:
-        if purged:
-            await _purged(context, owner, kind)
+        if purged is not None:
+            await _purged(context, owner, kind, purged.record_id)
         return 0, uuid7()
     record = answer.get("record")
     try:

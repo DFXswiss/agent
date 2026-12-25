@@ -2,7 +2,8 @@
 // `core/release/rollout.ts`), below the approval on the page of the release pull request. Nothing is shown before a
 // request is ordered. Then one sentence says how the flow stands - also that no target is bound, what the target says
 // without a step, that it stopped, that it is incomplete, that a record is not readable or that the report is too old -,
-// with the target's own reason, the time of its last report, and each step with its state, device, times and cause.
+// with the target's own reason, the time of its last report, that this report is older than the newest approval, and
+// each step with its state, device, times and cause. A release the target only waits with is no fault.
 // While the page is visible and the target has not said its last word (`isOver`), it is read again every `FRESH_MS`;
 // the steps shown stay while it reads. The newest ten steps are shown; the earlier ones are folded, ten to a fold, so
 // no list of this landing page holds more than ten rows (ADR-796).
@@ -110,7 +111,9 @@ const rangeOf = (fold: readonly Row[]): string =>
 
 function Reported({ rollout }: { readonly rollout: Rollout }) {
   const { t } = useI18n();
-  const { status, records, flow, cut } = rollout;
+  const { status, records, flow, cut, beforeApproval } = rollout;
+  // the target's own mark for steps it cannot tell of is no record this page fails to read: the flow says it
+  const lost = records.lost - (flow.kind === 'stuck' ? 1 : 0);
   return (
     <>
       <FlowLine flow={flow} />
@@ -125,14 +128,19 @@ function Reported({ rollout }: { readonly rollout: Rollout }) {
           <TimeLabel at={status.status.time} testId="release.rollout.reported" />
         </span>
       )}
+      {beforeApproval && (
+        <p className="m-0 text-sm text-gray-800" data-testid="release.rollout.before_approval">
+          {t('release.rollout.before_approval')}
+        </p>
+      )}
       {cut && (
         <p className="m-0 text-sm text-amber-900" data-testid="release.rollout.cut">
           {t('release.rollout.cut')}
         </p>
       )}
-      {records.lost > 0 && (
-        <p className="m-0 text-sm text-amber-900" data-testid="release.rollout.lost" data-count={records.lost}>
-          {t('release.rollout.lost', { count: records.lost })}
+      {lost > 0 && (
+        <p className="m-0 text-sm text-amber-900" data-testid="release.rollout.lost" data-count={lost}>
+          {t('release.rollout.lost', { count: lost })}
         </p>
       )}
       {foldsOf(records.rows).map((fold) => (
@@ -171,6 +179,7 @@ const FAULTY: readonly FlowState['kind'][] = [
   'running_faulty',
   'failed',
   'rejected',
+  'stuck',
   'stale',
 ];
 

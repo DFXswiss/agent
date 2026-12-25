@@ -35,7 +35,8 @@ Additive contract change (ADR-027 section 3); the hub is released before the run
 ## Data
 
 - Migration `20261222135500_pr_link_same`: `hub.pr_link.same_epoch integer NULL` and `same_tag text NULL` (both set or both null), and the partial index `pr_link_same (wg_id, same_epoch, same_tag) WHERE same_tag IS NOT NULL`.
-- The condition and the age are probes of the primary key and of that index per open link (ADR-1191).
+- Migration `20261224232700_pr_link_root`: the index `pr_link_root (wg_id, coalesce(same_epoch, epoch), coalesce(same_tag, tag))`, one key for all links of a pull request.
+- The condition and the age are probes of `pr_link_root` per open link (ADR-1191).
 
 ## Clients
 

@@ -6,9 +6,11 @@ reader keeps it, its background facts, and the route."""
 from __future__ import annotations
 
 import hashlib
+import json
 import secrets
 import struct
-from dataclasses import dataclass, field
+from collections.abc import Mapping, Sequence
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -21,12 +23,18 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from psycopg.types.json import Jsonb
 
 from agent_core.signing import b64url_encode
+from agent_hub.automerge import release_hold
+from agent_hub.automerge.hubfacts import GITHUB_MERGE
+from agent_hub.automerge.rules.checks import IGNORED, LIFECYCLE_OPEN
+from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.crypto.keys import ed25519_public_raw
 from agent_hub.deploy import sshsig
 from agent_hub.errors import HubError
+from agent_hub.mergepolicy.inputs import KEY, config_subset
 from agent_hub.release import text, trust
 from tests.platform.hub.contexts.support import Checkpoints, error
+from tests.platform.hub.mergepolicy import corpus
 from tests.platform.hub.merging.support import repo_id
 
 NUMBER = 1830
@@ -290,6 +298,24 @@ def release_pull(
         branch,
         head,
     )
+    kept_constraints(checkpoints)
+
+
+def kept_constraints(checkpoints: Checkpoints) -> None:
+    """The default merge constraints of the scene's workgroup, as its writer publishes them for the newest settings
+    event, unless some are kept already: without any the hub merges nothing for it (`merge_criteria`)."""
+    desk = checkpoints.outbox.desk
+    desk.execute(
+        "INSERT INTO hub.wg_merge_constraints (wg_id, org_id, scope_seq, event_id, passed_verdicts, verdict_profile,"
+        " checks_green, github_approvals, separate_duties, protected_branches, published_kind, published_by,"
+        " published_at) SELECT %s, %s, COALESCE(e.scope_seq, 0), e.id, 0, 'review', false, 0, false, '{}', 'user', %s,"
+        " now() FROM (SELECT 1) one LEFT JOIN LATERAL (SELECT scope_seq, id FROM hub.event WHERE scope_id = %s"
+        " AND kind = 'settings.workgroup' ORDER BY scope_seq DESC LIMIT 1) e ON true ON CONFLICT (wg_id) DO NOTHING",
+        desk.wg,
+        desk.org,
+        checkpoints.scene.writer.id,
+        desk.wg,
+    )
 
 
 def facts(
@@ -345,10 +371,131 @@ def github_facts(checkpoints: Checkpoints, kept: dict[str, Any] | None = None, *
     )
 
 
+def pull_facts(
+    checkpoints: Checkpoints,
+    *,
+    head: str = HEAD,
+    gate: str | None = "success",
+    lifecycle: dict[str, Any] | None = None,
+    ignored: dict[str, Any] | None = None,
+    github: tuple[bool | None, str] | None = None,
+    approvals: int = 1,
+    hold: str | None = None,
+    **changes: Any,
+) -> None:
+    """The facts of the merge assessment the hub's reader keeps of the release pull request, green unless `changes`
+    (`conditions.Facts`), `gate` (the commit status `release gate`), `lifecycle` (`rules.checks.lifecycle_open`) or
+    `ignored` (`rules.checks.ignored_checks`) say otherwise. `github`: GitHub's own two answers `mergeable` and
+    `mergeable_state`; without it what GitHub answers where it requires nothing on `main` (`draft`, `unstable` with an
+    open check, else `clean`). Both facts are built from them as the reader builds them (`hubfacts.build`,
+    `hubfacts.GITHUB_MERGE`). `approvals`: the approving reviews of the head; `hold`: what the reader keeps of a
+    missing one (`release_hold.KEY`)."""
+    if github is None:
+        waits = gate in ("failure", "pending") or changes.get("red_checks") is True
+        github = (True, "draft" if changes.get("draft") else "unstable" if waits else "clean")
+    repo = corpus.REPOS[0]
+    found = replace(
+        corpus.release_facts(repo), **{**changes, "approvals": approvals, "mergeable": github == (True, "clean")}
+    )
+    data = {key: value for key, value in asdict(found).items() if key not in _UNSTORED}
+    data["head_at"] = format_time(found.head_at)
+    data["merge_methods"] = list(found.merge_methods or ())
+    data[KEY] = {"config": config_subset(repo.config()), "release_gate": gate}
+    if lifecycle is not None:
+        data[LIFECYCLE_OPEN] = lifecycle
+    if ignored is not None:
+        data[IGNORED] = ignored
+    data[GITHUB_MERGE] = {"mergeable": github[0], "state": github[1]}
+    if hold is not None:
+        data[release_hold.KEY] = hold
+    now = checkpoints.outbox.hub.clock()
+    checkpoints.outbox.desk.execute(
+        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
+        " source_read_at) VALUES (%s, %s, %s, %s, 'main', %s::jsonb, true, %s, GREATEST(%s, now() + interval '1 day'))"
+        " ON CONFLICT (repo_id, number) DO UPDATE SET head_sha = EXCLUDED.head_sha, facts = EXCLUDED.facts,"
+        " built_at = EXCLUDED.built_at, source_read_at = EXCLUDED.source_read_at",
+        repo_id(checkpoints),
+        NUMBER,
+        checkpoints.outbox.desk.org,
+        head,
+        json.dumps(data),
+        now,
+        now,
+    )
+
+
+_UNSTORED = ("head_key", "facts_key", "head_sha", "named_checks")
+RED = ("platform / unit", "release gate")
+"""The checks `red_checks` leaves red, as the page and an exception name them."""
+
+
+def check(checkpoints: Checkpoints, name: str, conclusion: str | None, **row: Any) -> None:
+    """One check run of the release head as the reader keeps it (`workflow` `platform`, completed), or another kind."""
+    values = {"kind": "check_run", "workflow": "platform", "status": "completed", "head": HEAD, "id": 7, **row}
+    checkpoints.outbox.desk.execute(
+        "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion,"
+        " github_id, read_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, now()) ON CONFLICT (repo_id, head_sha,"
+        " kind, workflow, name) DO UPDATE SET status = EXCLUDED.status, conclusion = EXCLUDED.conclusion",
+        uuid7(),
+        checkpoints.outbox.desk.org,
+        repo_id(checkpoints),
+        values["head"],
+        values["kind"],
+        values["workflow"],
+        name,
+        values["status"],
+        conclusion,
+        values["id"],
+    )
+
+
+def red_checks(checkpoints: Checkpoints) -> None:
+    """One failed check of the head, one that passed, and the commit status that sums them up, with their facts."""
+    check(checkpoints, "unit", "failure")
+    check(checkpoints, "lint", "success", id=8)
+    check(checkpoints, "release gate", "failure", kind="status", workflow="", status="failure")
+    pull_facts(checkpoints, gate="failure", checks="failure", red_checks=True)
+
+
+def overview_row(
+    checkpoints: Checkpoints,
+    *,
+    head: str = HEAD,
+    base: str = BASE,
+    required: tuple[str, ...] = (),
+) -> None:
+    """What the job `release.overview` kept of the release pull request for exactly `head` and `base`, and just now of
+    the checks GitHub requires on `main` (`required`)."""
+    desk, now = checkpoints.outbox.desk, checkpoints.outbox.hub.clock()
+    desk.execute(
+        "INSERT INTO hub.release_overview (org_id, number, head_sha, base_sha, contained, contained_total,"
+        " migrations, switches, read_at, required, rules_read_at) VALUES (%s, %s, %s, %s,"
+        ' ARRAY[1829, 1828], 2, \'{"hub": ["20261224111936_release_page"], "runner": []}\', ARRAY[\'merge_requests\'],'
+        " %s, %s::text[], %s)"
+        " ON CONFLICT (org_id, number) DO UPDATE SET head_sha = EXCLUDED.head_sha, base_sha = EXCLUDED.base_sha,"
+        " required = EXCLUDED.required, rules_read_at = EXCLUDED.rules_read_at",
+        desk.org,
+        NUMBER,
+        head,
+        base,
+        now,
+        list(required),
+        now,
+    )
+
+
+def org_role(checkpoints: Checkpoints, user: str, role: str) -> None:
+    """The role of `user` in the scene's organization as its signed membership log projects it."""
+    desk = checkpoints.outbox.desk
+    desk.execute("UPDATE hub.org_member SET role = %s WHERE org_id = %s AND principal_id = %s", role, desk.org, user)
+
+
 def scene_release(checkpoints: Checkpoints) -> None:
-    """The open release pull request with current facts."""
+    """The open release pull request with current facts, green checks, no approving review and its overview read."""
     release_pull(checkpoints)
     facts(checkpoints)
+    pull_facts(checkpoints, approvals=0)
+    overview_row(checkpoints)
 
 
 def approve(
@@ -363,12 +510,15 @@ def approve(
     signature: str | None = None,
     wg: Any = None,
     deliver: bool = True,
+    exception: Mapping[str, str] | Sequence[str] | None = None,
+    extensions: dict[str, Any] | None = None,
     review: Any = None,
 ) -> tuple[int, Any]:
     """`POST .../release-approvals` by `actor` (an actor of the scene or an agent client): the device proposes
     `release` first unless `seq` and `proposal_sig` are given, and the key's sealed signature entry goes into the
     device's mailbox first unless `deliver` is false (the order of the web client, device first), stored by the
-    approving person (an agent client: the scene's writer, whose agent it is in these suites). `review` is the sealed
+    approving person (an agent client: the scene's writer, whose agent it is in these suites). `exception`: the excepted
+    checks with the states the page showed, or only names, each of which it showed as `failed`. `review` is the sealed
     `github.release_review` handed in with it."""
     if seq is None or proposal_sig is None:
         seq, proposal_sig = device.propose(release)
@@ -382,10 +532,18 @@ def approve(
         "credential_id": authenticator.credential_id,
         "signature": signature or authenticator.approve(release),
     }
+    if exception is not None:
+        body["exception"] = named(exception)
     if review is not None:
         body["review"] = review
     client = getattr(actor, "browser", actor)
-    return error(client.post(path(checkpoints, wg), json=body))
+    return error(client.post(path(checkpoints, wg), json=body, extensions=extensions))
+
+
+def named(exception: Mapping[str, str] | Sequence[str]) -> list[dict[str, str]]:
+    """The checks of an exception in the form of the request (`approve`)."""
+    pairs = exception.items() if isinstance(exception, Mapping) else [(name, "failed") for name in exception]
+    return [{"name": name, "state": state} for name, state in pairs]
 
 
 def _parses(release: str) -> bool:

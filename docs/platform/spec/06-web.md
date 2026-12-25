@@ -394,10 +394,11 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Screen: one subscription: its people, their tokens and their sessions (§4.0, ADR-796)
   - Right: user
 - Route: `/subscriptions/manage`
-  - Screen: manage the Claude subscriptions: add, and the ones that need attention first with their actions – log in, name, use, log out, remove (§8.2)
+  - Screen: manage the Claude subscriptions: add, and the ones that need attention first with their actions – log in, name, use, log out, move to an organization, remove (§8.2)
+    For an active admin of an organization also its subscriptions of both agent programs, with the same actions (§8.2, ADR-1882)
   - Right: user
 - Route: `/subscriptions/manage/all`
-  - Screen: its full list: every subscription with search, order and filters (§8.2, ADR-796)
+  - Screen: its full list: every subscription with search, order and filters (§8.2, ADR-796); with `?org=<id>` the full list of that organization's subscriptions, for its active admins
   - Right: user
 - Route: `/subscriptions/access`
   - Screen: model access, credentials, model access of the organization, and for an active admin the KAS login of each of its organizations (switches `org_kas` and `org_subscriptions`, §8.2)
@@ -951,7 +952,9 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   With an older hub, which sends no `owner_requests`, both are the rows whose status asks their owner (`asksOwner`).
   ADR-1892 (switch `org_subscriptions`): an active admin of an organization also finds, on `/subscriptions` (the first ten, then "Show all {n}") and on `/subscriptions/all?waiting=1` (all of them), one section per organization "Waiting for your login or check as an admin of the organization" (`ui/subscriptions/OrgSubscriptions.tsx`).
   It holds exactly the organization's subscriptions the hub names in `owner_requests` of `GET /v1/orgs/{org}/subscriptions`, the cases the tile "Needs a decision" adds for the admin, each with its name and address opened with the organization's key, what it needs and since when.
-  Each has "Log in now" and "Own mailbox": the login goes to a device the hub names for the organization's key and its verified log confirms (`orgLoginDevices`), names the organization (`owner`, `org_id`), and its check for humans is shown and clicked here with the admin's own identity like an own one; the own mailbox is set, removed and checked under the organization's key.
+  Each has "Log in now", one of the first agent program also "Own mailbox": the login goes to a device the hub names for the organization's key and its verified log confirms (`orgLoginDevices`), names the organization (`owner`, `org_id`), and its check for humans is shown and clicked here with the admin's own identity like an own one.
+  The own mailbox is set, removed and checked under the organization's key.
+  A subscription of the second agent program is logged in with its link and code, as on "Manage subscriptions" (`OrgProgramLogin`).
   A key whose rotation is due says so in words, with the command that rotates it only behind a copy control (C9); the logins go on meanwhile.
   A plain member, another organization and a hub with the switch off show nothing of it.
   The number "action needed: {n}" in the line of every category and provider of `/subscriptions/all` counts by the same rule (`ownerAsks`): the rows of that line whose key the hub names in `owner_requests`, with an older hub the rows whose status asks, never a status the browser derives for itself while the hub names the set.
@@ -4441,7 +4444,7 @@ German and English.
 ### 8.2 Model access
 
 The sections of this part are the page "Model access" (`/subscriptions/access`) of the category "AI subscriptions",
-the section "Claude subscriptions" is its page "Manage subscriptions" (`/subscriptions/manage`)
+the section "Claude and ChatGPT subscriptions" is its page "Manage subscriptions" (`/subscriptions/manage`)
 ([ADR-642](../adr/642-every-view-in-one-place.md); before, all were sections of `/settings`, whose former anchors lead
 there).
 
@@ -4450,7 +4453,7 @@ The landing page
 `/subscriptions/manage` opens with "Add a subscription" and "Add several subscriptions", then six figures –
 the subscriptions of the list and, per state, the ones that carry exactly it (login needed, not logged in, not
 verifiable, not checked yet, logged in, in the words of the rows; rule E-58: numbers of rows, no rule of the page's
-own) – and at most ten subscriptions, the ones that need attention first
+own) – and at most ten subscriptions (seven beside the section of an organization, below), the ones that need attention first
 (a login the provider asks for, one never logged in, then the ones not verifiable or not checked yet, then the
 logged-in ones with the most room first); "Show all {n}" leads to the full list `/subscriptions/manage/all` (`FullListPage`, list
 `subscriptions.manage`) with a search (name, address, note, mailbox), the orders "needs attention first", name and
@@ -4645,9 +4648,9 @@ The card's explanation is a closed disclosure (ADR-796 C6), "What is the KAS log
 - The password lives only in the card's state (never a store, the address, a log or an error).
   The reveal is the shared hook `useReveal` (`ui/hooks/useReveal.ts`) with a time limit and the page's visibility; the vault's "Show a value" (§8.5) uses it without them.
 
-**Claude subscriptions (KOR-69, [ADR-090](../adr/090-every-subscription-logged-in-centrally.md)).**
+**Claude and ChatGPT subscriptions (KOR-69, [ADR-090](../adr/090-every-subscription-logged-in-centrally.md)).**
 Settings section
-"Claude subscriptions" (`settings/subscription-logins`, components `ui/subscriptions/`): every own subscription
+"Claude and ChatGPT subscriptions" (`settings/subscription-logins`, components `ui/subscriptions/`): every own subscription
 (`core/credentials/subscriptions.ts`: list, each record verified and opened in the browser; never the token) as a card
 with status, address and note; "Add a subscription" (name, note, optionally "sign in through my mailbox" with an
 address) and "Log in now"/"Log in again" start `claude.login` with the subscription's ID on the device the hub prefers
@@ -4668,6 +4671,32 @@ subscriptions" (KOR-68) leads here (ADR-642), and its "Log in now" of a further 
 not readable opens the same login dialog.
 A login is started once per attempt; closing the dialog while it starts
 sends nothing more.
+
+**The subscriptions of an organization ([ADR-1892](../adr/1892-subscriptions-owned-by-an-organization.md), [ADR-1882](../adr/1882-review-2-prefers-the-accepted-second-program-model.md) as amended on 2026-12-25).**
+Below the own subscriptions, "Manage subscriptions" shows an active admin the section "Subscriptions of the organization" while the hub has `org_subscriptions` on (`ui/subscriptions/OrgManager.tsx`, core `core/subscriptions/orgmanage.ts`).
+
+- One list holds the organization's subscriptions of both agent programs, the primary one of the second program among them.
+  It is read with one request (`GET /v1/orgs/{org}/subscriptions?records=sealed`), and every record is verified and opened in the browser with the organization's key; a token is never shown.
+  "Show all {n}" leads to `/subscriptions/manage/all?org=<id>` (list `subscriptions.manage.org`) with search, order and the filters program and state.
+  With several organizations the admin chooses one first, in a line that opens on request, and only that one is read.
+- The landing page stays a calm page with both lists (ADR-796 C2): beside this section they show at most seven rows together, the own ones first, each the ones that need attention first.
+  Where the own list leaves no row, "Add a subscription" and "Show all {n}" of the organization stay.
+- A row is the row of an own subscription (`SubscriptionCard`) with its program in words.
+  A subscription without a name is titled by its address; a second login of one account says whose quota it shares ("Same account as {title}").
+- "Add a subscription" asks for the program, a name (optional for the second program) and a note, and logs it in on an online device that holds the organization's key.
+  The first subscription of the second program without a name and note is the primary one and takes a plain `program.login`; every other one is logged in by its new record ID.
+  After a login of the second program the page checks whether the organization already has that account.
+  If so it takes the login back and names the other subscription and the place to end the login; a check that failed is said, with "Try again" and never as a success (ADR-1882).
+  Subscriptions that do not open in this browser could not be compared: the page names each with its short ID and reason after the login, and after a move of the own login to the organization, until the admin closes the message.
+- The actions are the same for both programs: "Log in now" or "Log in again", "Name and note", "Log out" (with the place to end the login at the provider), "Move back to me" and "Remove".
+  "Mailbox" is there for the first program only, which logs in through a mailbox; "Use" for none, because an organization's subscription serves its sessions by its ownership.
+  A record that does not verify offers only "Remove".
+- "Move to an organization" is an action of every own further subscription of the first program and of the own login of the second one (page "Model access").
+  It asks for the organization, says what changes, and moves the record without a new login (`core/subscriptions/transfer.ts`, `POST /v1/orgs/{org}/subscription-transfers`).
+  "Move back to me" is the way back, for the person whose move brought the subscription to the organization.
+  A move that ended half-way goes on with the same job when the button is pressed again.
+- A refusal says what to do in words of its own (`core/subscriptions/refusals.ts`, catalog `subscription-login.refusal.*`): the same account is there already, the login is renewed in the next minutes, the program's limit is reached, further subscriptions are not switched on here,
+  the devices cannot store one by its ID yet, another move or a login is running, or another person moved it.
 
 **Mailboxes (KOR-74, [ADR-099](../adr/099-mailboxes-read-by-the-platform.md)).**
 Settings section "Mailboxes"
@@ -6106,12 +6135,24 @@ The parts are `web/src/ui/screens/task/work/AutomationField.tsx` and `RuleRunsSc
 - **What a person does.**
   The person an open offer was made to - for an offer made to nobody, whoever may write the task - gets "Start an agent" and "Dismiss"; everybody else reads the offer only, and the hub judges every answer again.
   "Start an agent" opens the start form of the task page's "Start agent", its prompt preset with the task's title and description and editable; "Start agent" starts the agent first and answers the offer `taken` only after that (`POST /v1/tasks/{task}/offers/{offer}/answer`), so no offer reads as taken without an agent started there.
-  A start that fails leaves the offer open and the form as it was, with the reason in words; an answer that fails after the start offers "Answer as taken again" and never a second start.
-  Where the hub does not offer `start_agent` on the task, only "Dismiss" is offered and the section says that no agent can be started on the task now.
+  The page reads the offer and the task (`GET /v1/tasks/{task}/offers?limit=1`, `GET /v1/tasks/{task}`) when "Start agent" is chosen and again after the device step, right before the prompt goes: an offer that is no longer open or no longer this reader's, or a task on which the hub no longer offers `start_agent`, sends nothing, closes the form and says that the offer or the task changed meanwhile.
+  The hub offers `start_agent` only while the task has no main session, so an agent started by another tab, another person or an earlier start before that last read gets no prompt from the form; the form also closes as soon as a read of the section shows the offer no longer open or the start no longer offered.
+  Between the last read and `POST /v1/tasks/{task}/prompts` a window of that one read remains: the prompts route has no condition that refuses a first prompt once a main session exists (its `running_only` is the reverse), so a start in that window reaches the new agent as a follow-up prompt.
+  `GET /v1/tasks/{task}` is the open violation V60 of the hub-call inventory, the call the task page already makes when it opens and after every start; the check adds no route and raises no limit.
+  A check that cannot be read sends nothing and keeps the form, with the reason in words.
+  A start the hub refused, or one that failed before its request went out, leaves the offer open and the form as it was, with the reason in words.
+  A start whose answer was lost (no answer, a `5xx`, an answer out of form: `answerInDoubt`) is never said as failed and never sent again from the form: the section says that the agent may have been started and reads the task and itself again.
+  An answer that fails after the start offers "Answer as taken again" and never a second start; an answer the hub took offers no answer again while the section's read of the offer is still on its way.
+  Where the task's main session was created after the offer (the hub's `main_session_id` and that session's `created_at`), the person gets "Answer as taken" and "Dismiss" with the sentence that an agent was started on the task after the offer, also after a reload.
+  Where the hub does not offer `start_agent` on the task otherwise, only "Dismiss" is offered and the section says that no agent can be started on the task now.
   "Dismiss" answers `dismissed` at once, without a confirmation: the offer is the rule's suggestion, and nothing on the task changes with it.
-  A refusal is said in words - answered or lapsed meanwhile, not this reader's to answer, no longer there, or the reason of a failure - and the section is read again, since the offer changed meanwhile.
+  A refusal is said in words - answered or lapsed meanwhile, not this reader's to answer, no longer there, or the reason of a failure - and the section is read again, since the offer changed meanwhile; an offer answered or lapsed meanwhile is read again first, and the refusal says what it now shows.
 - **The reads.**
-  The offer and the runs are read side by side at every visit, after every answer and with every live change of the task, since a rule acts after the change that triggered it.
+  The offer and the runs are read side by side at every visit, after every answer, with every live change of the task's row, on every notification of the reader about the task's automation (`task.agent_offer`, `automation.notice`), after every reconnect or resync of the live channel, when the page is visible again and every minute while it is visible.
+  These reads use the glance's hook and interval (`useFreshReload`, `GLANCE_REFRESH_MS`) with `focus`, which the glance does not pass: the section also reads when the window gets the focus again while the page is visible.
+  An offer or a run changes no field of the task's row, and a rule acts after the change that triggered it, so the row's live frame alone would not bring them.
+  The person an offer or a rule's notice is made to sees it at once through the notification (while that person keeps its preference on), every other reader within a minute or on coming back.
+  At most one read runs per task; what changes meanwhile asks for one more read, started when it answers.
   What was read stays while it is read again; a failed read is said with its reason and "Read again" above it, never as nothing there.
   The names of the rules are read to the start (`rule.profile`) once the section or the full list shows a rule; a failed read of them is said once, and the rules then read "Rule without a name".
   The full list reads the runs in pages of 200 ("Load more"), with a search over the rules' names and the outcomes; a failed first page is said instead of the list, a failed further page above it, each with "Try again".
@@ -6738,6 +6779,7 @@ checks C2, C3, C7, C8, C9 and C12 on what is visible; for C7 it fails on visible
 one of the codes above.
 C2 is not checked for the landing pages of `C2_ACCEPTED` in `web/e2e/volume/calm.ts`, each
 with the decision that accepts it.
+For C9 the sentences of `C9_ACCEPTED` there may show one full ID (ADR-796 §4, ADR-1892 §6c).
 `web/e2e/volume/calm-allow.ts` lists the routes that do not pass yet, each with the work
 package that converts it ([calm-pages-work-packages.md](../calm-pages-work-packages.md)).
 The list only shrinks: a
