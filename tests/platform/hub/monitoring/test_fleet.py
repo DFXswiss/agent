@@ -830,6 +830,18 @@ def test_a_build_that_started_before_a_change_is_not_handed_to_a_later_reader(
     assert held.calls == 2  # the second read did not take the build from before the reopening
 
 
+def test_a_build_beside_a_running_writer_holds_one_position_less(watch: Watch) -> None:
+    """A writer that is still running may have written its commit before the position a build reads and still be
+    invisible to the build's reads: such a build holds one position less, so a reader of exactly that position builds
+    again; without a writer it holds the position it read."""
+    with watch.hub.pool.connection() as writer, watch.hub.pool.connection() as reader:
+        writer.execute("UPDATE hub.device SET name_hint = name_hint WHERE id = %s", (watch.own.id,))
+        assert routes.build_position(reader) < routes.wal_position(reader)
+        writer.rollback()
+        reader.rollback()
+        assert routes.build_position(reader) == routes.wal_position(reader)
+
+
 def test_a_kept_answer_serves_only_its_position_its_second_and_its_starts() -> None:
     now = datetime(2026, 12, 25, 8, 0, tzinfo=UTC)
     starts = restarts.STATE.served(now)
