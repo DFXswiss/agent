@@ -79,6 +79,31 @@ def test_identity_records_open_only_for_the_task_owner_and_never_as_a_foreign_co
     run(store_dsn, body)
 
 
+def test_the_approval_of_a_release_opens_only_an_account_of_the_persons_own(store_dsn: str, tmp_path: Path) -> None:
+    """ADR-1821 section 7: the approval is the person's own act, so their record needs no release to a workgroup; an App
+    and the operator's account, also as a copy of its token, never approve."""
+
+    async def body(env: Env, _hub: IdentityHub) -> None:
+        await env.add_ck()
+        env.context.config.operator_github_token_file = operator_file(tmp_path)
+        env.context.config.operator_github_users = frozenset({BOB})
+        own = github_body(released=())
+        env.hub.records[(ALICE, "github")] = make_record(own)
+        async with acting.opened_for_approval(env.context, ALICE) as body_:
+            assert body_["login"] == "octo-user"
+        refused = {"app_form": {"source": "app"}, "shared": {"source": "operator"}}
+        cases = [*refused.items(), ("shared", {"token": OPERATOR_TOKEN})]
+        for version, (reason, change) in enumerate(cases, start=2):
+            env.hub.records[(ALICE, "github")] = make_record({**own, **change}, version=version)
+            await cache.fetch(env.context, ALICE, "github")
+            with pytest.raises(CredentialUnavailable) as closed:
+                async with acting.opened_for_approval(env.context, ALICE):
+                    pass
+            assert closed.value.reason == reason
+
+    run(store_dsn, body)
+
+
 def test_a_further_own_record_opens_only_through_the_primary_records_release(store_dsn: str) -> None:
     """ADR-636: the release lives on the owner's primary record; a `use` in a further record counts for nothing, so
     what `release-github` and the web's checkboxes show and take back is the whole release. A person's own read on

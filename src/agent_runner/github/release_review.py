@@ -15,7 +15,8 @@ body alone and writes only when every check holds, in this order:
    RP ID and the origin of the hub this executor is enrolled at (`relying`, never a value of the request), with user
    presence and user verification (`crypto.deploysig.sshsig.verify_webauthn`), and the text has not expired;
 3. the person's own GitHub account is connected on their record and named there: a GitHub App's record and the
-   operator's account are never used, so no bot and no account of the platform ever approves;
+   operator's account are never used, so no bot and no account of the platform ever approves
+   (`credentials.acting.opened_for_approval`);
 4. the hub lets it write (`POST /v1/device/requests/{id}/release-review`, `agent_hub.release.review.ask`): from its
    own database it judges that the pull request is open from `staging` into `main` at exactly the text's head and that
    `main` is still at the text's base, and names the accounts whose approval of that head it keeps;
@@ -65,11 +66,12 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from agent_runner.central import role
-from agent_runner.credentials.cache import CredentialUnavailable, opened
+from agent_runner.credentials import acting
+from agent_runner.credentials.cache import CredentialUnavailable
 from agent_runner.crypto.deploysig import sshsig
 from agent_runner.crypto.encoding import b64u_decode
 from agent_runner.crypto.errors import CryptoError
-from agent_runner.github import app, ops, release_text
+from agent_runner.github import ops, release_text
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.github.release_text import Release
 from agent_runner.requests.service import Flow
@@ -165,13 +167,13 @@ async def _ask(flow: Flow) -> Verdict | None:
 @asynccontextmanager
 async def _connected(flow: Flow) -> AsyncIterator[tuple[GitHubClient, int]]:
     """A client of the person's own connected account and that account's ID, both of their record (check 3)."""
-    async with opened(flow.context, flow.user, "github") as body:
-        if app.app_of(body) is not None or body.get("source") == "operator":
+    async with (
+        acting.opened_for_approval(flow.context, flow.user) as body,
+        ops.client_of(flow.context, body, flow.user) as github,
+    ):
+        if github.account is None:
             raise Ended(NOT_CONNECTED)
-        async with ops.client_of(flow.context, body, flow.user) as github:
-            if github.account is None:
-                raise Ended(NOT_CONNECTED)
-            yield github, github.account
+        yield github, github.account
 
 
 async def _write(flow: Flow, release: Release, account: int) -> bool:
@@ -200,9 +202,13 @@ async def _write(flow: Flow, release: Release, account: int) -> bool:
     return (made.get("state"), made.get("commit_id")) == ("APPROVED", release.head)
 
 
-def _settled(found: Verdict, release: Release, account: int) -> bool:
+def _settled(found: Verdict, release: Release, account: int, *, wrote: bool) -> bool:
     """Whether the hub keeps the approval of `account` already; `Ended` when its answer lets no review happen any more.
-    A write, a wait and an approval count only for the release of the body (check 5 of the module docstring)."""
+    A write, a wait and an approval count only for the release of the body (check 5 of the module docstring).
+    After a write (`wrote`) whose answer was lost, a kept approval counts also when the release ended meanwhile: the
+    review was made. Without a write an ended release gets none."""
+    if wrote and found.release == release.request_id and account in found.approved:
+        return True
     if found.state == "ended" and found.reason != "exhausted":
         raise Ended(INVALID if found.reason == "expired" else STALE)
     if found.release != release.request_id:
@@ -227,7 +233,7 @@ async def _give(flow: Flow, release: Release, account: int) -> None:
         asked = clock()
         found = await _ask(flow)
         reason = None if found is None else found.reason
-        if found is not None and _settled(found, release, account):
+        if found is not None and _settled(found, release, account, wrote=wrote):
             return
         if found is not None and found.state == "write" and clock() - asked <= GRANT_S:
             wrote = True

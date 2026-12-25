@@ -585,7 +585,8 @@ async def _check_facts(
     config: Mapping[str, Any], head: str, base_ref: str, verdicts: frozenset[str], triage: bool = False,
 ) -> tuple[dict[str, Any], Checked]:  # fmt: skip
     """`checks`, `light_missing`, `red_checks`, `migrations`, what the lifecycle still waits for by name
-    (`checks.LIFECYCLE_OPEN`, only when something is open) and what the link's named checks need (`Checked`:
+    (`checks.LIFECYCLE_OPEN`, only when something is open), the checks the lifecycle ignores (`checks.IGNORED`, only
+    when there are some, for the governed release alone) and what the link's named checks need (`Checked`:
     `automerge._check_facts`, `lifecycle_of`, `ignored_suites`), the hub's own `check_details` (the module of that
     name), and `LIGHT_UNREAD` where they did not read; with `triage` (the pull request of a task in the working mode
     `coordinator`, ADR-1467) also `triage`, the coordinator's view of the red checks
@@ -653,6 +654,11 @@ async def _check_facts(
         "migrations": migrations,
         # named for the release page (ADR-1821 section 12)
         **({} if still_open is None else {checks.LIFECYCLE_OPEN: still_open}),
+        **(
+            checks.ignored_checks(ignored, runs=both[0], statuses=both[1], verdicts=verdicts)
+            if both is not None and _github_merge(repo, base_ref, pull)
+            else {}
+        ),
     }
     if unread:
         facts[LIGHT_UNREAD] = True
@@ -1832,7 +1838,7 @@ def facts_of(found: Kept, conditions: Conditions, *, records: bool = False) -> F
     newer than it (`review_columns.released`), and the facts key follows them."""
     facts = dict(found.facts)
     alone = (REVIEW2_MODEL_READ, READY_HOLD, LIGHT_UNREAD, release_hold.KEY, check_details.KEY)
-    for name in (*alone, checks.LIFECYCLE_OPEN, GITHUB_MERGE, holds.AFTER_PULLS):
+    for name in (*alone, checks.LIFECYCLE_OPEN, checks.IGNORED, GITHUB_MERGE, holds.AFTER_PULLS):
         # the Ready rule's, the light start's, the release executor's, the tree's or the release page's alone: never
         # part of auto-merge's key or decision; of the named earlier pull requests only `earlier_open` is
         facts.pop(name, None)

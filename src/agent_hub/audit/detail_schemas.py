@@ -3233,7 +3233,21 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     },
     "pr.release_approval": {
         "properties": {
-            "event": [{"type": "string", "enum": ["approved", "ordered", "void"]}],
+            "event": [
+                {
+                    "type": "string",
+                    "enum": [
+                        "approved",
+                        "ordered",
+                        "void",
+                        "canary_created",
+                        "canary_bound",
+                        "canary_passed",
+                        "canary_failed",
+                        "canary_ended",
+                    ],
+                }
+            ],
             "pull": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
             "state": [{"type": "string", "enum": ["open", "ordered", "void"]}],
             "reason": [{"type": "string", "pattern": "^[a-z_]{1,40}$"}, {"type": "null"}],

@@ -311,7 +311,7 @@ def same(found: World) -> None:
     # two answers on the merge, for the release page alone (ADR-1821 section 12), and the earlier pull requests the text
     # names (ADR-695, addendum of 2026-12-25)
     own = {"class_check", hubfacts.FORK_APPROVAL, hubfacts.READY_HOLD, hubfacts.REVIEW2_MODEL_READ, check_details.KEY}
-    own |= {hubfacts.LIGHT_UNREAD, checks.LIFECYCLE_OPEN, hubfacts.GITHUB_MERGE, holds.AFTER_PULLS}
+    own |= {hubfacts.LIGHT_UNREAD, checks.LIFECYCLE_OPEN, checks.IGNORED, hubfacts.GITHUB_MERGE, holds.AFTER_PULLS}
     assert set(hub) - own <= set(device), sorted(set(hub) - set(device))
     assert hub[hubfacts.READY_HOLD]["state"] in ("none", "held", "unavailable")
 
