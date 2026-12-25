@@ -1280,6 +1280,7 @@ def _records(
     query: Query,
     now: datetime,
     platform: PlatformState | None,
+    *,
     stored: list[Identity] | None = None,
 ) -> list[Row]:
     shared = {
@@ -1679,7 +1680,7 @@ def org_owner_keys(
     those of the second agent program alike (`orgowned.asked_records`) - the rule of the tile (`org_requests`) and of
     `owner_requests` of `GET /v1/orgs/{org}/subscriptions`, which the page "My subscriptions" lists to every admin."""
     stored = orgowned.asked_records(connection, org, programs=programs)
-    return owner_keys(subscription_rows(_records(connection, org, Query({}, None), now, platform, stored), []))
+    return owner_keys(subscription_rows(_records(connection, org, Query({}, None), now, platform, stored=stored), []))
 
 
 def org_requests(

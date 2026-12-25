@@ -236,8 +236,8 @@ def own_title(entry: dict[str, Any]) -> dict[str, Any]:
 
 def program_title(found: tuple[str, str | None] | str | None, record_id: str) -> dict[str, Any]:
     """The title of the own login of the second program (`programAddress` of the web) from `own_program`: its
-    address (`program_address`), `program` for a record that names none, `unopened` for a login that does not open, `unloaded` for another
-    or no login."""
+    address (`program_address`), `program` for a record that names none, `unopened` for a login that does not open,
+    `unloaded` for another or no login."""
     if found == "unopened":
         return missing("unopened", record_id)
     if not isinstance(found, tuple) or found[0] != record_id:

@@ -1155,7 +1155,7 @@ def _add_program(account: Account, args: Any, context: Context, org: str | None)
     words = {name: getattr(args, name) for name in LIMITS if getattr(args, name) is not None}
     _ensure_key(account, org)
     named = bool(words) or orgsubs.has_primary_program(account, org)
-    return _run_program_login(account, args, context, org, uuid7() if named else None, words)
+    return _run_program_login(account, args, context, org, uuid7() if named else None, words=words)
 
 
 def _run_program_login(
@@ -1164,8 +1164,8 @@ def _run_program_login(
     context: Context,
     org: str,
     record_id: str | None,
-    words: dict[str, str] | None = None,
     *,
+    words: dict[str, str] | None = None,
     known: bool = False,
 ) -> dict[str, Any]:
     """Send the second program's login of the organization's subscription `record_id` (None: its primary one) and follow

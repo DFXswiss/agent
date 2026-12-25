@@ -584,8 +584,7 @@ sessions and the tokens of everybody on the subscription in the span (`_window_u
 `agent_hub.subscriptions.usagehours`, the five-minute rows only at the edges). Everybody else's rows share the group
 without a session, so no row is sorted to count the caller's sessions."""
 SHARED_TASKS = (
-    USED_SPANS
-    + " SELECT s.k, t.task_id, t.wg_id, t.org_id, t.session_id, t.last FROM s"
+    USED_SPANS + " SELECT s.k, t.task_id, t.wg_id, t.org_id, t.session_id, t.last FROM s"
     " CROSS JOIN LATERAL (SELECT ss.task_id, ss.wg_id, ss.org_id, u.session_id, u.last"
     " FROM (SELECT x.session_id, max(x.last) AS last FROM ("
     + " UNION ALL ".join(

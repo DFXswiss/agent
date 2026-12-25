@@ -282,9 +282,7 @@ def test_a_new_login_names_its_id_once_the_organization_holds_one(
     assert sent == []
 
 
-def test_a_record_is_logged_in_again_by_its_id(
-    routes: Routes, sent: list[tuple[Json, str | None, str | None]]
-) -> None:
+def test_a_record_is_logged_in_again_by_its_id(routes: Routes, sent: list[tuple[Json, str | None, str | None]]) -> None:
     """The primary record without words of its own as before, so an older device still takes it; one with a name and
     every further one by its ID, which keeps them."""
     found = routes.account
@@ -300,7 +298,7 @@ def test_a_record_is_logged_in_again_by_its_id(
 
 
 @pytest.mark.parametrize(
-    ("hub_error", "detail", "reason"),
+    "refusal",
     [
         ("peer_outdated", {"devices": [uuid7()]}, "program_device_outdated"),
         ("request_invalid", {"pointers": ["/slot"]}, "program_further_off"),
@@ -308,13 +306,10 @@ def test_a_record_is_logged_in_again_by_its_id(
     ],
 )
 def test_a_refused_login_says_why(
-    routes: Routes,
-    sent: list[Any],
-    monkeypatch: pytest.MonkeyPatch,
-    hub_error: str,
-    detail: Json,
-    reason: str,
+    routes: Routes, sent: list[Any], monkeypatch: pytest.MonkeyPatch, refusal: tuple[str, Json, str]
 ) -> None:
+    hub_error, detail, reason = refusal
+
     def refuse(*_args: Any, **_options: Any) -> Json:
         error = PlatformError("hub_refused", hub_error=hub_error)
         error.detail = detail
@@ -335,7 +330,7 @@ def done(monkeypatch: pytest.MonkeyPatch, sent: list[Any]) -> None:
     prepared = {"id": "r1", "kind": "program.login", "device": "d1", "keys": ("kem", "sig")}
     monkeypatch.setattr(creds, "wait", lambda *_args: {"step": "done"})
     monkeypatch.setattr(
-        creds, "resume", lambda account, *_args, org=None: {**prepared, "org": org or account.org, "sent": sent}
+        creds, "resume", lambda found, *_args, org=None: {**prepared, "org": org or found.org, "sent": sent}
     )
 
 

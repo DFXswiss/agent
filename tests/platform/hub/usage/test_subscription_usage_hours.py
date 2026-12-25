@@ -16,6 +16,7 @@ from agent_hub.auth.jobs import USER_ROWS
 from agent_hub.db.pool import transaction
 from agent_hub.subscriptions import jobs, usagehours
 from agent_hub.subscriptions.outbox import slot_of
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.usage.support import Meter
 from tests.platform.hub.usage.test_subscription_shared import _shared
@@ -81,10 +82,12 @@ class Used:
 
 
 @pytest.fixture
-def used(meter: Meter) -> Used:
+def used(meter: Meter, migrated_db: HubDatabase) -> Used:
     """The hub before the first start of the release with the hours: the test hub's own start ran the back-fill on empty
-    tables already (`at_start`), so its mark goes and no hour counts as summed."""
-    meter.execute("DELETE FROM hub.subscription_usage_hour_fill")
+    tables already (`at_start`), so its mark goes and no hour counts as summed. The hub never deletes the mark and
+    has no right to, so the superuser does."""
+    with migrated_db.admin() as connection:
+        connection.execute("DELETE FROM hub.subscription_usage_hour_fill")
     return Used(meter)
 
 
