@@ -934,7 +934,7 @@ def register(tree: Tree, group: Any) -> None:
         subaddresses.store,
         "store the e-mail addresses of your subscriptions (or with --org of an organization's) for the members",
         writes=True,
-        example="agent-platform subscriptions addresses --org <org_id>",
+        example="agent-platform subscriptions addresses",
         words="adresse email speichern mitglieder titel address e-mail store members title",
         then="agent-platform subscriptions list",
     )
