@@ -31,6 +31,7 @@ import { type Category, isCategory } from './codes';
 import { withRankResend } from './dnd';
 import { NAME_PAGES } from './names';
 import { putListReaders } from './reader';
+import { healthOf, type SprintHealth } from './sprint-forms';
 import { loadMoves, type Moves } from './transitions';
 import { markRefused, readerZone, servedZone, zoneRefused } from './zone';
 
@@ -88,6 +89,9 @@ export interface Board {
   readonly estimateUnit: Unit;
   readonly columns: readonly BoardColumn[];
 }
+
+/** Whether a board has sprints: a stored board of mode Scrum (the hub refuses `sprint` for every other one, WM-21). */
+export const scrumBoard = (board: Board): boolean => board.mode === 'scrum' && !board.computed;
 
 function columnOf(value: unknown): BoardColumn | null {
   if (!isRecord(value) || typeof value.column_id !== 'string' || value.column_id.length === 0) return null;
@@ -166,8 +170,10 @@ export interface BoardView {
   /** The first ten lanes of the swimlane (null: a board without one). */
   readonly lanes: readonly Lane[] | null;
   readonly lanesTotal: number | null;
-  /** The sprint a Scrum board shows, by its ID (null: none, or a board of another mode); its parts are WM-21's. */
+  /** The sprint a Scrum board shows, by its ID (null: none, or a board of another mode). */
   readonly sprint: string | null;
+  /** The health of that sprint for the reader (`summary.sprint`; WM-21 shows it, its one place); null without one. */
+  readonly health: SprintHealth | null;
 }
 
 function laneOf(value: unknown): Lane | null {
@@ -227,6 +233,10 @@ export function boardViewOf(body: unknown): (BoardView & { readonly rows: readon
     if (!isRecord(body.sprint) || typeof body.sprint.sprint_id !== 'string') return null;
     sprint = body.sprint.sprint_id;
   }
+  // the health of the sprint shown (WM-07): null without a sprint, and on a hub that answers none
+  const named = isRecord(body.summary) ? body.summary.sprint : undefined;
+  const health = named === undefined || named === null ? null : healthOf(named);
+  if (named != null && health === null) return null;
   const shown = columns as (ColumnView & { readonly rows: readonly TaskRow[] })[];
   return {
     board,
@@ -235,6 +245,7 @@ export function boardViewOf(body: unknown): (BoardView & { readonly rows: readon
     lanes,
     lanesTotal,
     sprint,
+    health,
     rows: shown.flatMap((column) => column.rows),
   };
 }

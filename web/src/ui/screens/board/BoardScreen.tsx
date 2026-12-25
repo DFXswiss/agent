@@ -8,8 +8,11 @@
 // - **Quick filters** - the board's pinned filters as switches, the others behind "More filters" (`?qf=`): the ones
 //   switched on are one query whose hub part every read of the board carries; a filter the hub cannot evaluate alone is
 //   not applied, and the page says so (`parts.tsx`).
-// - **Summary** - the hub's figures of the board: its tasks, by category, and its estimate in the board's unit. A Scrum
-//   board without an active sprint says so (the sprint itself is the backlog's, WM-21).
+// - **Summary** - the hub's figures of the board: its tasks, by category, and its estimate in the board's unit.
+// - **Sprint** (a stored Scrum board, WM-21) - the board shows its active sprint, or the one of the choice (`?sprint=`,
+//   the board's open sprints by name), with the sprint's health, its one place (`summary.sprint`: its days and the
+//   hub's figures by category); a Scrum board without an active sprint says so. "Backlog" leads to the topic's
+//   backlog, where sprints are planned (`backlog/BacklogScreen.tsx`).
 // - **Columns** - each with its name, the hub's count and its WIP limit, and the mark "over its limit" from the hub's
 //   count of all its tasks (the same for every reader; that count is never shown, so no reader learns of tasks they
 //   cannot read). The first ten cards; "Show all" leads to the column's full list (`BoardColumnScreen.tsx`). On a phone
@@ -39,10 +42,11 @@ import {
   loadBoardView,
   rankOf,
   rankTarget,
-  selectBoardProfiles,
+  scrumBoard,
 } from '../../../core/work/board';
 import { rankTask, selectRowsOf } from '../../../core/work/children';
 import { isPending } from '../../../core/work/dnd';
+import { isSprintId } from '../../../core/work/sprints';
 import { taskWords } from '../../../core/work/label';
 import { formatDuration } from '../../../core/work/worklogs';
 import { HubError } from '../../../core/net/signedFetch';
@@ -66,9 +70,11 @@ import {
 } from '../../work/DragDrop';
 import { TaskKey } from '../../work/TaskName';
 import { TicketParts } from '../../work/TicketParts';
+import { backlogPath, SprintChoice, SprintHealthPanel, useOpenSprints, useSprintNames } from '../backlog/parts';
 import { useDirectory, useOrgView, useTitle, useTitles } from '../tasks/hooks';
 import { useTopicView } from '../topics/context';
 import {
+  BoardChoice,
   boardSearch,
   chosenBoard,
   FilterNotice,
@@ -81,6 +87,7 @@ import {
   useQuickFilters,
   useTopicBoards,
 } from './parts';
+import '../../../core/i18n/lazy/backlog';
 import '../../../core/i18n/lazy/board';
 import '../../../core/i18n/lazy/tasks';
 import '../../../core/i18n/lazy/work';
@@ -102,6 +109,7 @@ function useBoardRead(
   org: string,
   board: string,
   lane: string | null,
+  sprint: string | null,
   query: string | null | undefined,
   reloads: ReloadsRef,
   key: string,
@@ -116,14 +124,14 @@ function useBoardRead(
     const ticket = newest.current;
     setRead((was) => ({ status: 'loading', view: was.view }));
     try {
-      const view = await loadBoardView(app.tasks, org, board, { lane, query });
+      const view = await loadBoardView(app.tasks, org, board, { lane, query, sprint });
       if (ticket === newest.current) setRead({ status: 'ready', view });
     } catch (failure) {
       if (ticket === newest.current) {
         setRead((was) => ({ status: 'error', code: sendErrorCode(failure), view: was.view }));
       }
     }
-  }, [app, org, board, lane, query]);
+  }, [app, org, board, lane, sprint, query]);
   useEffect(() => {
     const registry = reloads.current;
     const tickets = newest;
@@ -197,7 +205,7 @@ function BoardBody({
   readonly settled: boolean;
   readonly boards: ReturnType<typeof useTopicBoards>['read'];
 }) {
-  const { org } = useTopicView();
+  const { org, topic } = useTopicView();
   const [params, setParams] = useSearchParams();
   const { t } = useI18n();
   const quick = useQuickFilters(org, profile, settled);
@@ -205,8 +213,14 @@ function BoardBody({
   const noticeId = useId();
   const asked = params.get('lane');
   const lane = board.swimlane !== 'none' && asked !== null && asked !== '' ? asked : null;
+  // a sprint only of a stored Scrum board (the hub refuses `sprint` for another one, WM-21)
+  const scrum = scrumBoard(board);
+  const askedSprint = params.get('sprint');
+  const sprint = scrum && isSprintId(askedSprint) ? askedSprint : null;
+  const open = useOpenSprints(org, scrum ? board.id : null);
+  const names = useSprintNames(org);
   const reloads = useRef<Reloads>(new Map());
-  const main = useBoardRead(org, board.id, lane, query, reloads, '');
+  const main = useBoardRead(org, board.id, lane, sprint, query, reloads, '');
   const view = main.read.view;
   const read = {
     answer: view,
@@ -219,6 +233,13 @@ function BoardBody({
     else next.set('lane', key);
     setParams(next);
   };
+  const showSprint = (id: string | null) => {
+    const next = new URLSearchParams(params);
+    if (id === null) next.delete('sprint');
+    else next.set('sprint', id);
+    setParams(next);
+  };
+  const shownSprint = view?.sprint == null ? null : (open.sprints?.find((item) => item.id === view.sprint) ?? null);
   return (
     <div
       className="flex min-w-0 flex-col gap-4"
@@ -227,9 +248,19 @@ function BoardBody({
     >
       <div className="flex min-w-0 flex-wrap items-start gap-4">
         {boards.status === 'ready' && boards.boards.boards.length > 1 && (
-          <BoardChoice board={board} boards={boards.boards.boards} />
+          <BoardChoice org={org} board={board} boards={boards.boards.boards} />
+        )}
+        {scrum && open.sprints !== null && (
+          <SprintChoice sprints={open.sprints} chosen={sprint} name={names.name} onChange={showSprint} />
         )}
         <QuickFilters quick={quick} noticeId={noticeId} />
+        <Link
+          className="inline-flex min-h-11 items-center self-end px-1 text-sm text-theme-accent-text underline md:min-h-9"
+          to={backlogPath(org, topic, boards.status === 'ready' && boards.boards.boards.length > 1 ? board.id : null)}
+          data-testid="board.backlog"
+        >
+          {t('backlog.link')}
+        </Link>
       </div>
       <FilterNotice state={quick.state} id={noticeId} />
       {view === null ? (
@@ -238,9 +269,22 @@ function BoardBody({
         <>
           <StaleFailure read={read} failed="board.failed" loading="board.loading" testId="board.stale" />
           <Summary view={view} />
-          {board.mode === 'scrum' && (
-            <p className="text-sm text-theme-text-muted" data-testid="board.sprint">
-              {t(view.sprint === null ? 'board.sprint.none' : 'board.sprint.active')}
+          {board.mode === 'scrum' &&
+            (view.health !== null ? (
+              // the sprint's health, its one place (ADR-906 section 4): named by its profile once the sprint is known
+              <SprintHealthPanel
+                health={view.health}
+                name={shownSprint === null ? t('backlog.sprint.shown') : names.name(shownSprint)}
+                goal={names.goal({ id: view.health.sprint })}
+              />
+            ) : (
+              <p className="text-sm text-theme-text-muted" data-testid="board.sprint">
+                {t(view.sprint === null ? 'board.sprint.none' : 'board.sprint.active')}
+              </p>
+            ))}
+          {scrum && open.error !== null && (
+            <p className="text-sm text-theme-text-muted" data-testid="board.sprints.failed" data-code={open.error}>
+              {t('backlog.sprints.failed')}
             </p>
           )}
           {lane !== null && (
@@ -268,52 +312,10 @@ function BoardBody({
               testId="board.columns"
             />
           ) : (
-            <Lanes board={board} view={view} profile={profile} query={query} reloads={reloads} />
+            <Lanes board={board} view={view} profile={profile} sprint={sprint} query={query} reloads={reloads} />
           )}
         </>
       )}
-    </div>
-  );
-}
-
-/** The choice among the topic's boards (`?board=`), each by its name; a lane and the quick filters are the board's own,
- *  so they go with the choice. */
-function BoardChoice({ board, boards }: { readonly board: Board; readonly boards: readonly Board[] }) {
-  const { org } = useTopicView();
-  const { app } = useAppEnv();
-  const { t } = useI18n();
-  const id = useId();
-  const [params, setParams] = useSearchParams();
-  const profiles = useStore(
-    useMemo(() => selectBoardProfiles(org), [org]),
-    app.store,
-  );
-  const nameOf = (item: Board) =>
-    profiles.get(item.id)?.name ?? t(item.computed ? 'board.name.default' : 'board.name.unnamed');
-  return (
-    <div className="flex min-w-0 flex-col gap-1">
-      <label htmlFor={id} className="text-xs font-medium text-theme-text-muted">
-        {t('board.choice')}
-      </label>
-      <select
-        id={id}
-        className="min-h-11 min-w-0 max-w-full rounded border border-theme-border bg-theme-surface px-2 text-sm text-theme-text focus-visible:outline focus-visible:outline-2 focus-visible:outline-theme-focus md:min-h-9"
-        value={board.id}
-        onChange={(event) => {
-          const next = new URLSearchParams(params);
-          next.set('board', event.target.value);
-          next.delete('lane');
-          next.delete('qf');
-          setParams(next);
-        }}
-        data-testid="board.choice"
-      >
-        {boards.map((item) => (
-          <option key={item.id} value={item.id}>
-            {nameOf(item)}
-          </option>
-        ))}
-      </select>
     </div>
   );
 }
@@ -447,12 +449,14 @@ function Lanes({
   board,
   view,
   profile,
+  sprint,
   query,
   reloads,
 }: {
   readonly board: Board;
   readonly view: BoardView;
   readonly profile: BoardProfile | null;
+  readonly sprint: string | null;
   readonly query: string | null | undefined;
   readonly reloads: ReloadsRef;
 }) {
@@ -493,6 +497,7 @@ function Lanes({
                 lane={lane.key}
                 count={lane.count}
                 profile={profile}
+                sprint={sprint}
                 query={query}
                 reloads={reloads}
               />
@@ -519,6 +524,7 @@ function LaneSection({
   lane,
   count,
   profile,
+  sprint,
   query,
   reloads,
 }: {
@@ -526,6 +532,7 @@ function LaneSection({
   readonly lane: string;
   readonly count: number;
   readonly profile: BoardProfile | null;
+  readonly sprint: string | null;
   readonly query: string | null | undefined;
   readonly reloads: ReloadsRef;
 }) {
@@ -546,7 +553,9 @@ function LaneSection({
         </span>
         <span className="font-normal tabular-nums text-theme-text-muted">{laneCount(t, locale, count)}</span>
       </button>
-      {open && <LaneBoard board={board} lane={lane} profile={profile} query={query} reloads={reloads} />}
+      {open && (
+        <LaneBoard board={board} lane={lane} profile={profile} sprint={sprint} query={query} reloads={reloads} />
+      )}
     </>
   );
 }
@@ -555,17 +564,19 @@ function LaneBoard({
   board,
   lane,
   profile,
+  sprint,
   query,
   reloads,
 }: {
   readonly board: Board;
   readonly lane: string;
   readonly profile: BoardProfile | null;
+  readonly sprint: string | null;
   readonly query: string | null | undefined;
   readonly reloads: ReloadsRef;
 }) {
   const { org } = useTopicView();
-  const { read, reload } = useBoardRead(org, board.id, lane, query, reloads, `lane ${lane}`);
+  const { read, reload } = useBoardRead(org, board.id, lane, sprint, query, reloads, `lane ${lane}`);
   const view = read.view;
   const state = { answer: view, error: read.status === 'error' ? read.code : null, reload: () => void reload() };
   if (view === null) {
@@ -657,17 +668,28 @@ function ColumnGrid({
     return column.ids.filter((id) => id !== moving.item);
   };
   const [phoneColumn, setPhoneColumn] = useState<string>(targets[0] ?? '');
+  // the card a move names, while it waits or stands refused, and whether this part of the board still shows it (the
+  // read after a refusal may no longer hold it: someone else moved it, or the quick filters changed)
+  const step = drag.state;
+  const standing = step.phase === 'pending' || step.phase === 'refused' ? step.item : null;
+  const onBoard = standing !== null && columns.some((item) => item.ids.includes(standing));
   // a phone shows the column of a card on its way (its drop place) and, after a refusal, its old one, so the card, its
-  // pending mark or its refusal is in sight and its handle keeps the focus; the choice stays there afterwards
+  // pending mark or its refusal is in sight and its handle keeps the focus; it follows once per step of the move, and
+  // the switch is the person's again afterwards (also while a refusal stands)
   const following =
-    drag.state.phase === 'pending' && !isRankTarget(drag.state.to)
-      ? drag.state.to
-      : drag.state.phase === 'pending' || drag.state.phase === 'refused'
-        ? drag.state.from
+    step.phase === 'pending' && !isRankTarget(step.to)
+      ? step.to
+      : (step.phase === 'pending' || step.phase === 'refused') && onBoard
+        ? step.from
         : null;
+  const followKey = following === null ? null : `${step.phase} ${standing ?? ''} ${following}`;
+  const [followed, setFollowed] = useState<string | null>(null);
   // kept as the choice in the same render (React's state adjusted while rendering, no effect)
-  if (following !== null && following !== phoneColumn) setPhoneColumn(following);
-  const chosen = following ?? phoneColumn;
+  if (followKey !== followed) {
+    setFollowed(followKey);
+    if (following !== null) setPhoneColumn(following);
+  }
+  const chosen = following !== null && followKey !== followed ? following : phoneColumn;
   const shownOnPhone = targets.includes(chosen) ? chosen : (targets[0] ?? '');
   const { state } = useOrgView(org);
   const directory = useDirectory(org, state !== null);
@@ -699,6 +721,8 @@ function ColumnGrid({
           />
         </div>
       )}
+      {/* a refusal of a card this part no longer shows stands above the columns, with its "Dismiss" */}
+      {step.phase === 'refused' && !onBoard && <Refusal drag={drag} testId={`${testId}.refused`} />}
       <div
         className="grid min-w-0 grid-cols-1 gap-2 md:[grid-template-columns:var(--board-columns)]"
         style={{ '--board-columns': columnsStyle(columns.length).gridTemplateColumns } as CSSProperties}
