@@ -77,7 +77,7 @@ HUB_IMAGE_PACKAGES = ("agent_hub", "agent_core")
 NATIVE = {"agent_opaque": "native/opaque"}
 # Third-party import names that are not the distribution name, and imports that come with another requirement.
 DISTRIBUTION_OF = {"yaml": "pyyaml", "psycopg_pool": "psycopg-pool"}
-PROVIDED_BY = {"starlette": "fastapi", "pydantic": "fastapi"}
+PROVIDED_BY = {"starlette": "fastapi", "pydantic": "fastapi", "anyio": "fastapi"}
 REQUIREMENT_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*")
 # The one module of the guest that imports a third-party library (key-model.md KM-37, ADR-538 section 3, step P3): the
 # boot key needs X25519 and HPKE, which the standard library lacks. The golden installs the pinned wheel for the

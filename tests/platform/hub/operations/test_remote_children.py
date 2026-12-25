@@ -12,7 +12,6 @@ from __future__ import annotations
 import json
 import logging
 import threading
-import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import timedelta
@@ -35,7 +34,7 @@ from agent_hub.scheduler import jobs, load
 from agent_hub.scheduler import reschedule as scheduler_reschedule
 from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.scheduler.core import Candidate, Capacity
-from agent_hub.sessions import child_retry
+from agent_hub.sessions import child_retry, taskstate
 from agent_hub.sessions.taskstate import lock_task
 from agent_hub.stream.publish import MemoryPublisher
 from agent_hub.usage import binding
@@ -43,7 +42,6 @@ from agent_runner.subagents import remote as runner_remote
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import CAPACITY
 from tests.platform.hub.operations.support import Ops
-from tests.platform.hub.operations.test_outbox import _waiting as _lock_waits
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.outbox.support import item
 from tests.platform.hub.sessions.test_routing_indexes import _nodes, _own_indexes, _reads
@@ -2499,15 +2497,17 @@ def test_the_sweep_never_waits_for_the_audit_lock_of_a_registration_that_waits_f
     anywhere: bool,
 ) -> None:
     """Review 2 of #2046 at 47a5b110, defect 1: a registration takes the global audit lock and then its task's row
-    (`agent_hub.operations.register.register`: `pg_advisory_xact_lock`, then `lock_task`), the sweep the child's task
-    and session rows and then that lock. Here a registration of the child's task (the test's `holder`, with the same
-    two calls) holds the audit lock and waits for the task row the sweep holds when the sweep comes to the lock: the
-    sweep only tries it (`audit.chain.try_audit_lock`), rolls the child's transaction back - which frees the task row
-    for the registration - logs `reschedule.held` and leaves the child as it was, on (`reschedule.reschedule`) and off
-    (`reschedule.end_leftovers`, whose position does not pass it). Every writer of an operation's state takes the lock
-    first (`agent_hub.outbox.handlers_operation.handle`, `agent_hub.operations.jobs`): the holder ends the request and
-    commits, and the next pass reads the ended request under the lock and ends the child `stopped` without a reason -
-    on never placed on a device with room, off never with the reason of a live request (`child_retry.REASON`)."""
+    (`agent_hub.operations.register.register`: `pg_advisory_xact_lock`, then `lock_task`). The sweep took the child's
+    task and session rows first and then that lock; since #2562 it takes the lock first like every writer of a task
+    (`taskstate.try_lock_task`), so it never holds the row while it comes to the lock. Here a registration of the
+    child's task (the test's `holder`, with the same two calls) holds the audit lock and asks for the task row at the
+    moment the sweep comes to the lock: it gets the row at once, the sweep only tries the lock
+    (`audit.chain.try_audit_lock`), rolls the child's transaction back, logs `reschedule.held` and leaves the child as
+    it was, on (`reschedule.reschedule`) and off (`reschedule.end_leftovers`, whose position does not pass it). Every
+    writer of an operation's state takes the lock first (`agent_hub.outbox.handlers_operation.handle`,
+    `agent_hub.operations.jobs`): the holder ends the request and commits, and the next pass reads the ended request
+    under the lock and ends the child `stopped` without a reason - on never placed on a device with room, off never
+    with the reason of a live request (`child_retry.REASON`)."""
     task, operation, child = _first_child_waiting(ops)
     ops.desk.execute("DELETE FROM hub.device_vm_queue")
     _capacity(ops, ops.device, children=5)
@@ -2523,25 +2523,27 @@ def test_the_sweep_never_waits_for_the_audit_lock_of_a_registration_that_waits_f
             return scheduler_reschedule.reschedule(hub, [UUID(ops.desk.wg)])
         return scheduler_reschedule.end_leftovers(hub)
 
-    with psycopg.connect(migrated_db.writer_url) as holder, psycopg.connect(migrated_db.writer_url) as watcher:
+    with psycopg.connect(migrated_db.writer_url) as holder:
         registering = threading.Thread(target=lambda: lock_task(holder, task))
         real = try_audit_lock
 
         def tried(connection: Any) -> None:
-            """The sweep holds the child's task row: the registration asks for it and waits, then the sweep tries."""
+            """The sweep comes to the audit lock: the registration asks for the task row and gets it, then the sweep
+            tries the lock."""
             registering.start()
-            deadline = time.monotonic() + 30
-            while _lock_waits(watcher) < 1:
-                assert time.monotonic() < deadline, "the registration waits for the task row the sweep holds"
-                time.sleep(0.05)
+            registering.join(timeout=30)
+            assert not registering.is_alive(), "the sweep took the task row before the audit lock and holds it"
             real(connection)
 
         with holder.transaction():
             holder.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
-            monkeypatch.setattr(scheduler_reschedule, "try_audit_lock", tried)
+            # wherever the sweep comes to the lock first: before the rows, or after them as before #2562
+            for module in (taskstate, scheduler_reschedule):
+                monkeypatch.setattr(module, "try_audit_lock", tried)
             with caplog.at_level(logging.INFO, logger="agent_hub.scheduler"):
                 assert sweep() == 0
-            monkeypatch.setattr(scheduler_reschedule, "try_audit_lock", real)
+            for module in (taskstate, scheduler_reschedule):
+                monkeypatch.setattr(module, "try_audit_lock", real)
             registering.join(timeout=60)
             assert not registering.is_alive()
             assert _waiting(ops, child)[:3] == (None, "requested", "capacity_exhausted")

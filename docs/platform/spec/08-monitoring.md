@@ -648,6 +648,11 @@ The hub measures it itself (`agent_hub.http.timing`); how an operator reads it i
     Kept as parsed JSON, they take about two to four times `etag_mib` of the resident memory (the more, the smaller the answers).
   - `read_windows` and `read_ended` are the read log's open windows (at most `MAX_KEYS`, 50,000) and its ended windows whose repeat rows wait to be written (no bound while the writes fail; a sweep that writes them empties it); one window takes about 2 KiB.
   - The line carries only these figures, read from the process's own files and counters; where the C library is no glibc the job writes none.
+- **The connections prepared at the start** (`agent_hub.device.rehearsal`): one line per start, before the hub listens, on the logger `agent_hub.device_connections`, not passed on to the root logger.
+  - `hub.device_connections prepared= unprepared= failed= devices= ms= error=`
+  - `prepared` and `unprepared` count the connections of the device lane (10 together) with and without the statements of `GET /v1/device/state` prepared, `failed` those of the unprepared that met an error, `devices` the devices whose state was read (at most one per kind), `ms` the time the preparation held the start up, `error` the class and the SQLSTATE of the first error or `-`.
+  - WARNING when `error` is set, the limit of 5 s was reached, or a connection stayed unprepared although there was a device to read; else INFO.
+  - A connection the pool opens later is not prepared and not counted.
 - **The hub's own starts** (`agent_hub.health.restarts`, the job `health.restarts`, first pass right after the start): one line per start on the logger `agent_hub.restarts`, not passed on to the root logger.
   - `hub.start oom_kill= starts_1h= starts_24h= unclean_24h= clean=yes|no|first`
   - WARNING when `oom_kill` is above 0, `clean` is `no` or `starts_1h` is 3 or more; else INFO.

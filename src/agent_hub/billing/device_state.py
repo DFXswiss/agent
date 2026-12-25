@@ -27,7 +27,7 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     binding.bind(request.config)
     orgs = sorted({str(org) for org, _wg in request.view.assigned()})
     active = credit.active(request.connection, request.now)
-    states = credit.exhausted_orgs(request.connection, orgs, request.now)
+    states = credit.exhausted_orgs(request.connection, orgs, request.now, priced=active)
     return {
         "billing": {
             "api": API,

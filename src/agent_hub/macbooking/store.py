@@ -41,7 +41,7 @@ each other.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from datetime import datetime, timedelta
 from typing import Any, cast
 from uuid import UUID
@@ -62,6 +62,13 @@ COLUMNS = (
     " minimum_until, ends_at, ended_at, ended_by, minimum_charged, duration_minutes"
 )
 HOLDER_COLUMNS = "id, seq, session_id, task_id, operation_id, assigned_by, assigned_at, unassigned_at, reason"
+_ON_DEVICE = (
+    f"SELECT {', '.join('b.' + name.strip() for name in COLUMNS.split(','))},"
+    f" {', '.join('h.' + name.strip() for name in HOLDER_COLUMNS.split(','))} FROM hub.mac_booking b"
+    " LEFT JOIN hub.mac_booking_holder h ON h.booking_id = b.id AND h.unassigned_at IS NULL"
+    " WHERE b.device_id = %s AND b.state IN ('pending', 'active') ORDER BY b.created_at, b.id"
+)
+"""The live bookings of a device, each with its holder (`on_device`)."""
 HOLDERS_MAX = 100
 """The most holders the members' view of a booking lists (ADR-086 section 2): the newest, the current one among
 them (each assignment ends the one before it, so the open row is the newest); `holders_truncated` says that older
@@ -454,21 +461,24 @@ def end(connection: Connection, booking: Booking, user: UUID, now: datetime) -> 
     return cast(Booking, by_id(connection, booking.id))
 
 
-def on_device(connection: Connection, device_id: UUID, now: datetime) -> list[Booking]:
-    """The live bookings whose box is in the device's stock, oldest first (bookings that passed are closed)."""
-    passed = connection.execute(
-        "SELECT DISTINCT wg_id FROM hub.mac_booking WHERE device_id = %s AND state IN ('pending', 'active')"
-        " AND ends_at <= %s",
-        (device_id, now),
-    ).fetchall()
-    for (wg_id,) in passed:
+def on_device(connection: Connection, device_id: UUID, now: datetime) -> list[tuple[Booking, Holder | None]]:
+    """The live bookings whose box is in the device's stock with their holders (`holder`), oldest first, in one
+    statement; bookings that passed are closed first (once each: only then it is read again)."""
+    found = _on_device(connection, device_id)
+    passed = sorted({booking.wg_id for booking, _held in found if booking.ends_at <= now})
+    if not passed:
+        return found
+    for wg_id in passed:
         close_passed(connection, wg_id, now)
-    rows = connection.execute(
-        f"SELECT {COLUMNS} FROM hub.mac_booking WHERE device_id = %s AND state IN ('pending', 'active')"
-        " ORDER BY created_at, id",
-        (device_id,),
-    ).fetchall()
-    return [Booking(*row) for row in rows]
+    return _on_device(connection, device_id)
+
+
+def _on_device(connection: Connection, device_id: UUID) -> list[tuple[Booking, Holder | None]]:
+    width = len(fields(Booking))
+    return [
+        (Booking(*row[:width]), None if row[width] is None else Holder(*row[width:]))
+        for row in connection.execute(_ON_DEVICE, (device_id,)).fetchall()
+    ]
 
 
 def device_of_live(connection: Connection, wg_id: UUID | str, now: datetime) -> str | None:
