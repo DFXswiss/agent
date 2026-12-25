@@ -15,12 +15,12 @@ import {
   orgLoginDevices,
   startSubscriptionLogin,
 } from '../../core/credentials/subscriptions';
-import { type PreparedRequest, requestErrorCode } from '../../core/requests/client';
+import type { PreparedRequest } from '../../core/requests/client';
 import { useI18n } from '../i18n';
-import { useReason } from '../settings/sections/github/reason';
 import { BUTTON } from '../settings/sections/credentials/DevicePicker';
 import { LoginRequest } from '../settings/sections/credentials/LoginFlow';
 import { useAppEnv } from '../shell/context';
+import { failureCode, useRefusal } from './refusal';
 import '../../core/i18n/lazy/subscription-login';
 
 type Phase =
@@ -44,7 +44,7 @@ export function SubscriptionLogin({
 }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
-  const reason = useReason();
+  const refusal = useRefusal();
   const [phase, setPhase] = useState<Phase>({ kind: 'starting' });
   // the input of the first render: a re-render of the caller (a new object) never starts a second login
   const first = useRef(input);
@@ -71,7 +71,7 @@ export function SubscriptionLogin({
         if (!closed) setPhase({ kind: 'request', prepared });
       })
       .catch((error: unknown) => {
-        if (!closed) setPhase({ kind: 'error', code: requestErrorCode(error) });
+        if (!closed) setPhase({ kind: 'error', code: failureCode(error) });
       });
     // "Close" or a new attempt: a late answer changes nothing that is shown and starts nothing more
     return () => {
@@ -97,7 +97,7 @@ export function SubscriptionLogin({
       {phase.kind === 'error' && (
         <>
           <p role="alert" data-testid="sublogin.failed" data-code={phase.code}>
-            {t('subscription-login.failed', { reason: reason(phase.code) })}
+            {t('subscription-login.failed', { reason: refusal(phase.code) })}
           </p>
           <button type="button" className={BUTTON} onClick={retry} data-testid="sublogin.retry">
             {t('subscription-login.retry')}
