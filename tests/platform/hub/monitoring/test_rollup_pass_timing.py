@@ -13,6 +13,9 @@ The scenes follow each other on that database, each a pass as the job runs it, c
 - `history`: the derived tables are empty; the passes recompute the last 7 h and fold and back-fill the history step by
   step until nothing older is left. They were vacuumed while empty (`WRITTEN`): the plan PostgreSQL then keeps for a
   prepared statement read the whole growing `runner_usage_entity` for each entity, up to 273 ms (`rollup.OWN_PLANS`).
+  Assumption: in production the passes are 5 minutes apart, the test stands in for that pause with a `CHECKPOINT`
+  between two passes, never inside one. Not measured: the first pass after a hub restart, which can follow the one
+  before after about 30 s.
 - `steady`: a pass finds what it finds every five minutes. The counter's rows of the CI VMs were counted on since the
   last vacuum (`COUNTED_ON`), so their index sends the pass to the table for each.
 - `named late`: the counter names `LATE` CI VMs only now, each of another hour of the last day, so the pass recomputes
@@ -20,17 +23,25 @@ The scenes follow each other on that database, each a pass as the job runs it, c
 - `standstill`: the pass finds the samples of 7 h at once.
 - `expired`: 5-minute rollups past their retention are pruned (`rollup.prune_rollups`, rolled back).
 
-Every statement is timed to its last row, printed by name with its slowest run, and held to 100 ms. At the end the
-derived tables must hold what the rollups say (`_assert_sums`): nothing is lost or counted twice where a statement's
-chunk, slice, hour or day ends.
+Every statement is timed to its last row, printed by name with its slowest run, and held to 100 ms. Beside each scene
+stands the slowest read of a probe outside the database (`Disk`), so a stall of the machine's disk is visible beside a
+slow statement; it excuses none. At the end the derived tables must hold what the rollups say (`_assert_sums`):
+nothing is lost or counted twice where a statement's chunk, slice, hour or day ends.
 """
 
 from __future__ import annotations
 
+import mmap
+import os
+import random
+import threading
 import time
+from bisect import bisect_left, bisect_right
 from collections import defaultdict
+from collections.abc import Iterator
 from contextlib import AbstractContextManager
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any, cast
 
 import pytest
@@ -155,18 +166,64 @@ NAMES = {
 }
 
 
+class Disk:
+    """The disk seen from outside the database: about every 20 ms one read of 4 KiB of a file of its own, past the
+    cache (`O_DIRECT`), on a thread of its own. It sees the database's disk where the test's directory lies on it."""
+
+    SIZE, PAGE, PAUSE_SECONDS = 64 * 1024 * 1024, 4096, 0.02
+
+    def __init__(self, path: Path) -> None:
+        self.reads: list[tuple[float, float]] = []
+        """Start and end of every read."""
+        with path.open("wb") as file:
+            file.write(os.urandom(self.SIZE))
+            file.flush()
+            os.fsync(file.fileno())
+        self._file = os.open(path, os.O_RDONLY | os.O_DIRECT)
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._read, daemon=True)
+        self._thread.start()
+
+    def _read(self) -> None:
+        with mmap.mmap(-1, self.PAGE) as page:  # `O_DIRECT` needs an aligned buffer
+            while not self._stop.wait(self.PAUSE_SECONDS):
+                begun = time.perf_counter()
+                os.preadv(self._file, [page], random.randrange(self.SIZE // self.PAGE) * self.PAGE)
+                self.reads.append((begun, time.perf_counter()))
+        os.close(self._file)
+
+    def close(self) -> None:
+        """Ends the reads; the last one is in `reads` then."""
+        self._stop.set()
+        self._thread.join()
+
+    def slowest_ms(self, since: float, until: float) -> float:
+        """The slowest read that overlaps the span, 0 when none does."""
+        first = bisect_right(self.reads, since, key=lambda read: read[1])
+        after = bisect_left(self.reads, until, key=lambda read: read[0])
+        return max((ended - begun for begun, ended in self.reads[first:after]), default=0.0) * 1000
+
+
+@pytest.fixture
+def disk(tmp_path: Path) -> Iterator[Disk]:
+    probe = Disk(tmp_path / "probe.bin")
+    yield probe
+    probe.close()
+
+
 class Timed:
     """The pass's connection, each statement timed to its last row (`execute` reads the whole answer)."""
 
     def __init__(self, connection: Connection[Any]) -> None:
         self.connection = connection
-        self.took: dict[str, list[float]] = defaultdict(list)
+        self.took: dict[str, list[tuple[float, float]]] = defaultdict(list)
+        """Start and end of each run of a statement, by its name."""
 
     def execute(self, query: str, params: Any = None) -> Any:
         started = time.perf_counter()
         found = self.connection.execute(query, params)
-        seconds = time.perf_counter() - started
-        self.took[NAMES.get(query) or " ".join(query.split())[:60]].append(seconds)
+        ended = time.perf_counter()
+        self.took[NAMES.get(query) or " ".join(query.split())[:60]].append((started, ended))
         return found
 
     def transaction(self) -> AbstractContextManager[Any]:
@@ -188,15 +245,17 @@ def seeded(watch: Watch, migrated_db: HubDatabase) -> datetime:
     return now
 
 
-def _pass(watch: Watch, now: datetime, name: str, took: dict[str, dict[str, list[float]]]) -> rollup.RollupPass:
+def _pass(
+    watch: Watch, now: datetime, name: str, took: dict[str, dict[str, list[tuple[float, float]]]]
+) -> rollup.RollupPass:
     """One pass at `now`, its statements into `took[name]`. The cursor then stands at `now`, the scene's clock, and not
     at the database's, so the next pass finds the samples received after `now`."""
     with watch.hub.pool.connection() as connection:
         timed = Timed(connection)
         done = rollup.roll_up(cast(Any, timed), now)
         connection.execute("UPDATE hub.metric_rollup_cursor SET received_through = %s WHERE id = 1", (now,))
-    for statement, seconds in timed.took.items():
-        took[name].setdefault(statement, []).extend(seconds)
+    for statement, runs in timed.took.items():
+        took[name].setdefault(statement, []).extend(runs)
     return done
 
 
@@ -266,10 +325,10 @@ EARLIER = ", k.net_tx_last"
 
 
 def test_every_statement_of_a_pass_stays_within_the_bound_at_production_volume(
-    watch: Watch, migrated_db: HubDatabase, seeded: datetime
+    watch: Watch, migrated_db: HubDatabase, seeded: datetime, disk: Disk
 ) -> None:
     now = seeded
-    took: dict[str, dict[str, list[float]]] = defaultdict(dict)
+    took: dict[str, dict[str, list[tuple[float, float]]]] = defaultdict(dict)
     passes = 0
     while True:
         done = _pass(watch, now, "history", took)
@@ -278,6 +337,8 @@ def test_every_statement_of_a_pass_stays_within_the_bound_at_production_volume(
         if not any(left):
             break
         assert passes < 40, "the back-fills and the fold must end"
+        with migrated_db.admin() as admin:  # stands in for the 5 minutes to the next pass (module docstring)
+            admin.execute("CHECKPOINT")
     assert passes > DAYS // 2  # two days of the history each
     with migrated_db.admin() as admin:  # `recorded_at` is the database's clock, ahead of the scene's: long ago instead
         admin.execute("UPDATE hub.ci_vm SET recorded_at = '1970-01-01T00:00:00Z'")
@@ -311,14 +372,30 @@ def test_every_statement_of_a_pass_stays_within_the_bound_at_production_volume(
         assert rollup.prune_rollups(cast(Any, timed), seeded - timedelta(days=DAYS, hours=-6)) > 10_000
         took["expired"] = timed.took
 
+    disk.close()
     lines: list[str] = []
     over: dict[str, float] = {}
     for scene, statements in took.items():
-        slowest = sorted(((max(times), name, len(times)) for name, times in statements.items()), reverse=True)
-        shown = ", ".join(f"{name} {top * 1000:.1f} ms of {runs}" for top, name, runs in slowest[:6])
-        count, seconds = sum(map(len, statements.values())), sum(map(sum, statements.values()))
-        lines.append(f"{scene}: {count} statements in {seconds:.2f} s; slowest {shown}")
+        slowest = sorted(
+            ((max(ended - begun for begun, ended in runs), name, len(runs)) for name, runs in statements.items()),
+            reverse=True,
+        )
+        shown = ", ".join(f"{name} {top * 1000:.1f} ms of {count}" for top, name, count in slowest[:6])
+        spans = [run for runs in statements.values() for run in runs]
+        seconds = sum(ended - begun for begun, ended in spans)
+        probe = max(disk.slowest_ms(begun, ended) for begun, ended in spans)
+        lines.append(
+            f"{scene}: {len(spans)} statements in {seconds:.2f} s; slowest disk probe meanwhile {probe:.1f} ms;"
+            f" slowest {shown}"
+        )
         over |= {f"{scene}: {name}": round(top * 1000, 1) for top, name, _ in slowest if top >= BOUND_SECONDS}
+        lines += [
+            f"{scene}: {name} {(ended - begun) * 1000:.1f} ms is over the bound; slowest disk probe meanwhile"
+            f" {disk.slowest_ms(begun, ended):.1f} ms"
+            for name, runs in statements.items()
+            for begun, ended in runs
+            if ended - begun >= BOUND_SECONDS
+        ]
     print("\nmonitoring.rollup:\n" + "\n".join(lines))
     job_summary("`monitoring/test_rollup_pass_timing.py`: " + "; ".join(lines))
     assert over == {}, over
