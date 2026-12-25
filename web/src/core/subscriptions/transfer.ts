@@ -33,7 +33,7 @@ import { RequestError, type RequestsContext, requestErrorCode } from '../request
 import { PROGRAM_KIND } from './addresses';
 import { accountOf, type NotCompared, programRows, sameAccount } from './orgmanage';
 import { openProgramRecord } from './orgs';
-import { detailOf, refusalOf } from './refusals';
+import { detailOf, moveBackRefusal, refusalOf } from './refusals';
 
 /** How long before its access token expires the elected device renews a login (`agent_runner.quota.renewal`), and the
  *  time a move must finish in beside it (`RENEW_BEFORE_S` and `MOVE_MARGIN_S` of `agent_platform.orgsubs`). */
@@ -155,7 +155,8 @@ async function startJob(context: RequestsContext, move: Move, id: string): Promi
     });
     return job;
   } catch (error) {
-    if (!(error instanceof HubError) || error.code !== 'conflict') throw refusalOf(error);
+    if (!(error instanceof HubError) || error.code !== 'conflict')
+      throw move.direction === 'to_user' ? moveBackRefusal(error) : refusalOf(error);
     const detail = detailOf(error);
     if (detail.reason === 'duplicate' && typeof detail.transfer_id === 'string')
       return pendingJob(context, move, id, detail.transfer_id);
