@@ -5686,6 +5686,8 @@ covers that.
   - Items: GB-19, GB-20
 - Module: `src/agent_runner/github/hubpull.py`
   - Items: GB-23
+- Module: `src/agent_runner/github/absent.py`
+  - Items: none - asks for a missing file through the listing of its directory; GitHub's answer decides
 - Module: `src/agent_runner/github/mirror.py`
   - Items: DW-03, GA-03, GB-23
 - Module: `src/agent_runner/github/pull_list.py`

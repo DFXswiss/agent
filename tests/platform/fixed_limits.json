@@ -1313,7 +1313,7 @@
    "MESSAGE_LIMIT": "size"
   },
   "src/agent_runner/github/absent.py": {
-   "LISTING_MAX": "answer"
+   "LISTING_MAX": "external"
   },
   "src/agent_runner/github/archives.py": {
    "ARCHIVE_LIMIT": "page",
@@ -2198,7 +2198,7 @@
   },
   "src/agent_hub/ghmirror/sessionlist.py": {
    "PAGE_MAX": "answer",
-   "PER_PAGE_MAX": "answer"
+   "PER_PAGE_MAX": "external"
   },
   "src/agent_hub/ghmirror/totals.py": {
    "NAMES_MAX": "answer",
@@ -3197,7 +3197,7 @@
    "text.format(number=number, fork=fork or DELETED_FORK)[:1024]": "size"
   },
   "src/agent_runner/operations/pipeline.py": {
-   "f\"{text} {error['message']}\"[:1024]": "size"
+   "f'{text} {error['message']}'[:1024]": "size"
   },
   "src/agent_runner/quota/parsers.py": {
    "_MODEL_CHAR_RE.sub('_', value.strip())[:64]": "size"
@@ -5410,6 +5410,7 @@
   "contracts/api/me-host-answer.request.json": {
    "/properties/attempt/maximum": "retry"
   },
+  "contracts/api/me-host-poll.request.json": {},
   "contracts/api/me-host-poll.response.json": {
    "/properties/request/anyOf/0/properties/attempt/maximum": "retry"
   },
