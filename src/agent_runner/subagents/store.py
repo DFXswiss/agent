@@ -77,6 +77,17 @@ async def busy_tasks(conn: AsyncConnection[Any]) -> set[str]:
     return {str(row[0]) for row in await cur.fetchall()}
 
 
+async def starting_children(conn: AsyncConnection[Any]) -> set[str]:
+    """The children of the `subagent.request` operations the pipeline still works on: a start of theirs that a restart
+    cut off is taken up by the operation (`controller.Subagents.start_child`)."""
+    cur = await conn.execute(
+        "SELECT child_session_id::text FROM runner.operation"
+        " WHERE type = %s AND state = ANY(%s) AND child_session_id IS NOT NULL",
+        (OP_TYPE, list(IN_FLIGHT)),
+    )
+    return {str(row[0]) for row in await cur.fetchall()}
+
+
 async def requested_child(conn: AsyncConnection[Any], parent_id: str, child_id: str) -> bool:
     """The hub named `child_id` as the child of an accepted request of `parent_id` (its start may still be due)."""
     cur = await conn.execute(

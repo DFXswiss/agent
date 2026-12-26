@@ -701,14 +701,15 @@ def dispatch(  # noqa: PLR0911 - closed, placed, waiting, ended and unjudged tic
     # without a placement no other device had room for the start now: nothing waits for the session's device alone
     if result == starts.IMPOSSIBLE:
         return starts._end(db, seq, reason, starts.impossible(None, disk_need, req.cpus), now, elsewhere=False)
-    if reason in starts.BOUNDED and now - created >= starts.BACKSTOP:
+    rollout, counted_from = starts._rollout(db, seq, created, now)
+    if reason in starts.BOUNDED and now - counted_from >= starts.BACKSTOP:
         answered = starts.waited(None, disk_need, req.cpus, now - created, reason)
         return starts._end(db, seq, reason, answered, now, elsewhere=False)
     db.execute(
         f"UPDATE hub.work_start SET retry_at = %s, reason = %s, {starts.ELSEWHERE_SQL} WHERE seq = %s",
         (now + starts.RETRY, reason, False, False, seq),
     )
-    return {"state": "waiting"}
+    return {"state": "waiting", **rollout}
 
 
 ORDERS_SQL = (

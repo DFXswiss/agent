@@ -84,7 +84,18 @@ from agent_runner.vm.capacity import (
 )
 from agent_runner.vm.lima import Lima, LimaError, blocking, settled
 from agent_runner.vm.pool import warm_pool_named, warm_pool_unreadable
-from agent_runner.workvm import accounts, firewall, image, lifetime, records, resultfiles, test_rule, volume, work_cap
+from agent_runner.workvm import (
+    accounts,
+    firewall,
+    image,
+    lifetime,
+    records,
+    resultfiles,
+    runkeep,
+    test_rule,
+    volume,
+    work_cap,
+)
 from agent_runner.workvm.browser import Browsers, BrowserSettings
 from agent_runner.workvm.browser_live import Link, LiveStreams, spawn_process
 from agent_runner.workvm.image import base_suffix
@@ -160,6 +171,7 @@ def runs_of(context: Any, workvms: WorkVms) -> TestRuns:
             log=deps.log,
             policy=deps.run_files,
         ),
+        keep=runkeep.Folder(directory=resultfiles.directory(context.config.tmp_dir), log=deps.log),
     )
     setattr(context, RUNS_ATTRIBUTE, runs)
     return runs
@@ -383,7 +395,8 @@ class HubLink:
         (no device the session may use can ever hold the VM's disk), retryable with `wait` (the hub's backstop ended
         this ticket's wait). The state `grant_yield` (`manager.GRANT_YIELD`) is a grant with the hub's order to give the
         ready agent pool's disk to the start. An answer that names why the start waits (`held_back`, ML-16) is handed
-        on as it is, state and `held_back` alone (`manager._hub_held` keeps them); every other answer as its state."""
+        on as it is, state and `held_back` alone (`manager._hub_held` keeps them), and so is one that says a rollout
+        holds the device closed (`rollout`, `WorkVms._central_start`); every other answer as its state."""
         try:
             result = await self.post("/v1/device/work-start", body)
         except HubTransportError:
@@ -409,9 +422,10 @@ class HubLink:
                 message=str(result.get("message") or IMPOSSIBLE_TEXT)[:400],
             )
         held = result.get("held_back")
-        if isinstance(held, Mapping):
-            return {"state": state, "held_back": held}
-        return state
+        named: dict[str, Any] = {"held_back": held} if isinstance(held, Mapping) else {}
+        if result.get("rollout") is True:
+            named["rollout"] = True
+        return {"state": state, **named} if named else state
 
     async def guest_link(self, vm: WorkVm) -> GuestGrant | None:
         """The hub's link of the work VM's guest (ML-06, `POST /v1/device/guest-links`): the stdin of `jobs.link_argv`

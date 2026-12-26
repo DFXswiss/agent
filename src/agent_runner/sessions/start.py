@@ -431,6 +431,36 @@ class Starter:
             )
         if not created:
             return StartReport(session_id=sid, started=False, reason="known")
+        return await self._run(desired)
+
+    async def take_up(self, session: records.LocalSession, desired: Desired) -> StartReport:
+        """Go on with a start the stop of the daemon cut off before its agent was starting (PR 3021; a subagent whose
+        request the pipeline takes up again, `subagents.controller`). Before `vm_ready` no guest knows the session: the
+        steps run as at a first start. From `vm_ready` on the guest of its VM may hold a half-made session, which it
+        never makes a second time: the start is set up again on another VM (`restart`)."""
+        sid = session.id
+        async with self.env.turn("start", sid):
+            await operation_records.task_key(desired.task_id)
+            self.env.line(f"start_taken_up session_id={sid} state={session.state}")
+            if session.vm_id is None or session.state in ("requested", "vm_assigning"):
+                return await self._run(desired)
+            timer = self.timers[sid] = StartTimer(started=self.env.clock())
+            try:
+                if not await self.restart(session, desired):
+                    raise StartFailed("device_shutdown")
+                await self._step(sid, "sandbox_ready")
+                await self._step(sid, "agent_starting")
+            except Ended:
+                self.timers.pop(sid, None)
+                await self._stop_guest(sid)
+                return StartReport(session_id=sid, started=False, reason="ended", timer=timer)
+            except Exception as exc:
+                return await self._failed(sid, exc, timer, guest_made=True)
+            return StartReport(session_id=sid, started=True, timer=timer)
+
+    async def _run(self, desired: Desired) -> StartReport:
+        """The steps of a recorded session, taken up again after a busy store or an unanswered claim."""
+        env, sid = self.env, desired.session_id
         timer = StartTimer(started=env.clock())
         self.timers[sid] = timer
         guest_made = [False]

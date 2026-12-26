@@ -1,9 +1,13 @@
 """Drain of the operation pipeline around a planned restart of the daemon (runbooks/platform-release.md, ADR-618).
 
-A restart ends every operation the daemon executes at that moment: the next daemon finds it `executing` and fails it
-`timeout` (`pipeline.Pipeline.process`), because an executor is never run twice. A release therefore drains first:
+A restart ends most operations the daemon executes at that moment: the next daemon finds them `executing` and fails them
+`timeout` (`pipeline.Pipeline.process`), because their executor is never run twice. The types of `RESUMABLE` are the
+exception: the next daemon takes them up again (`pipeline.Pipeline._resume`), so a drain neither waits for them nor
+counts them - a test run may take 88 minutes, more than any drain may hold a device (`MAX_DRAIN_S`), and a restart
+without a drain (a changed decision, a crash) meets them as well. A release therefore drains first:
 `agent-runner operations drain` sets the marker `DRAIN_KEY` in `runner.sync_state` (its value is the UTC time the drain
-began) and waits until no operation is `executing` any more. While the marker holds, the pipeline starts no executor
+began) and waits until no other operation is `executing` any more. While the marker holds, the pipeline starts no
+executor
 (`Pipeline._execute`): an accepted operation stays `accepted` - the hub expires an accepted operation only after 30
 minutes (`pipeline.ACCEPTED_EXPIRY_S`). Registration, duplicates and answers go on as before.
 
@@ -31,9 +35,13 @@ MAX_DRAIN_S = 1200
 """A marker holds operations for at most 20 minutes, within the hub's 30 minutes of an accepted operation."""
 LOCK = "SELECT pg_advisory_xact_lock(hashtext('runner.operations.drain'))"
 LOCK_SHARED = "SELECT pg_advisory_xact_lock_shared(hashtext('runner.operations.drain'))"
+RESUMABLE = frozenset({"test.run", "subagent.request", "subagent.instruct"})
+"""Operation types whose executor the next daemon calls again when it finds them `executing`: the VM and the job of a
+test run outlive the daemon (`workvm.testrun`), and a subagent's start and instruction are the same step when repeated
+(`subagents.controller`, `subagents.turns`)."""
 EXECUTING = (
     "SELECT type, EXTRACT(EPOCH FROM (now() - updated_at))::bigint FROM runner.operation"
-    " WHERE state = 'executing' ORDER BY updated_at, id"
+    " WHERE state = 'executing' AND type <> ALL(%s) ORDER BY updated_at, id"
 )
 
 
@@ -75,5 +83,6 @@ def end(conn: Connection[Any]) -> bool:
 
 
 def executing(conn: Connection[Any]) -> list[tuple[str, int]]:
-    """`(type, seconds in that state)` of every operation the daemon executes now, oldest first."""
-    return [(str(kind), int(seconds)) for kind, seconds in conn.execute(EXECUTING)]
+    """`(type, seconds in that state)` of every operation the daemon executes now and a restart would end, oldest
+    first; those of `RESUMABLE` go on after it."""
+    return [(str(kind), int(seconds)) for kind, seconds in conn.execute(EXECUTING, (sorted(RESUMABLE),))]

@@ -346,7 +346,7 @@
 - where: `src/agent_runner/workvm/manager.py` `WorkVms.reconcile` (3124), `WorkVms._take_up` (3189), `WorkVms._adoptable` (3225), `WorkVms._adopt` (3229); `testrun.py` `TestRuns.reconcile` (579), `TestRuns._salvage` (645)
 - names: `agent_runner.workvm.manager:WorkVms.reconcile`, `agent_runner.workvm.manager:WorkVms._take_up`, `agent_runner.workvm.manager:WorkVms._adoptable`, `agent_runner.workvm.manager:WorkVms._adopt`, `agent_runner.workvm.manager:OWNED_SCOPES`, `agent_runner.workvm.testrun:TestRuns.reconcile`
 - kind: policy-check, choose
-- decides: after a restart, task and session VMs are taken up again; run, browser, login and CI VMs are deleted; every running test run ends `error` (`restart`) and is never run again; waiting requests are dropped.
+- decides: after a restart, task and session VMs are taken up again; browser, login and CI VMs are deleted; a test run whose VM and job still run goes on, another one ends `error` (`restart`) and its operation runs it again within its attempts (ADR-3021); waiting requests are dropped.
 - inputs: local rows, Lima listings.
 - hub knows today: the outcome (the operation fails `timeout`, sealed events).
 - two devices differ: a release restart kills running test runs on the restarted device only; versions differ on what is adopted.

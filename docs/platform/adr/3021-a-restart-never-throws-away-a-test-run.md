@@ -1,0 +1,60 @@
+# ADR-3021: A restart of the runner never throws away a test run or a subagent's start
+
+Status: Accepted (2026-12-26); amends [ADR-041](041-runner-operation-pipeline.md) ("No double execution"), [ADR-080](080-test-runs-as-operations.md), [ADR-087](087-device-failure.md) section 5, [ADR-618](618-platform-release-in-minutes.md) section 2 and [ADR-1849](1849-a-test-or-ci-vm-lives-at-most-90-minutes.md).
+
+- [KONZEPT](../KONZEPT.md): [E-76](../KONZEPT.md#e-76)
+- Deviates from DESIGN.md: no
+- Summary: The next runner process takes a `test.run`, `subagent.request` or `subagent.instruct` up again that the one before it was executing.
+  A test run whose VM and job still run goes on; one that is really lost names the reason `restart`, keeps its output so far and is started again by the platform.
+  A start that waits during a rollout is not ended for the wait.
+
+(Numbered after its pull request, `adr/README.md`.)
+
+## The defect
+
+A release drained the operations of a device for five minutes, then restarted the runner whatever still executed.
+The new process failed every operation it found `executing` with `timeout`, ended the test runs and deleted their VMs.
+On 2026-12-26 the rollouts of the runner ended the test runs of many tasks in the same seconds on each device, in the first two 311 to 325 seconds after its drain began.
+The same day a runner restarted itself without a release, because its own process had held more than 4 GiB for a minute (`selfcheck/check.py`, reason `memory`); no drain precedes such a restart, and it ended ten test runs and two instructions in one moment.
+The answer named no true reason, and each task had to ask again.
+Meanwhile starts that waited for disk ended after 300 seconds, although the closed devices could take no session that would have made room.
+
+## Decision
+
+1. **The drain does not wait for work that survives.**
+   A test VM lives up to 90 minutes, a drain holds a device at most 20 (`MAX_DRAIN_S`): no wait that fits a release fits a test run.
+   Moving the runs away first is no way either, since the VM and its job are on the device.
+   So the drain neither waits for nor counts the types of `drain.RESUMABLE`; it waits for every other operation as before.
+2. **The next process takes them up.**
+   The pipeline calls the executor again with `resumed`, on the attempt it was in.
+   This serves every restart alike: a release, every restart the runner asks for itself (`Supervisor.restart`: its self-check, new decisions of the hub), a crash.
+   It reads only the state of the operation in the store, so it needs neither a drain nor an orderly stop.
+   Every other type still ends as ADR-041 says, because its effect may have left the device.
+3. **A test run goes on where it was.**
+   Its VM is not deleted; the runner finds its job by the ID it noted when the job began, reads the output on and returns the result as if nothing had happened.
+   The time limit of the command and the life of the VM keep counting over the restart.
+4. **A run that is lost says so and is started again.**
+   When the VM or the job is gone, the run's record ends `error` with the reason `restart` and the output up to there.
+   The next attempt runs on the workspace that was exported for the first one, never on a later state of the session, and its output begins with a note about the lost run and the end of its output.
+   The attempts are those the pipeline already has (four), so a run that every restart kills still ends; its last answer names the reason and the output.
+5. **What is kept lies sealed on the device.**
+   `<runner home>/run-files` holds, per operation and sealed with the task's key, the workspace, the note of the job that began, and the result or the lost output.
+   They go with the end of the operation.
+6. **A subagent's start and instruction are repeated.**
+   Both are the same step when repeated: a child that started is answered, a start cut off goes on (on another VM when a guest may hold a half-made session), and an instruction is registered under the same prompt ID.
+   The access of a child comes from the device state of the hub; until it names the child, the attempt waits.
+7. **A start that waits during a rollout is not ended.**
+   While a release request holds the caller's device closed, the hub's backstop does not end the ticket and counts anew from the last such judgement; the runner's queue deadline follows the field `rollout` of the answer.
+   A pause older than 60 minutes no longer counts, so a rollout that ended early keeps nothing waiting.
+
+## Rejected
+
+- A longer drain: it would hold the device closed for up to 88 minutes per release.
+- The hub starting lost runs again: it does not hold the command's workspace (E-67).
+
+## Limits
+
+- The first rollout of this release still ends the runs on each device, because the old process ends them when it stops; the new one starts them again.
+- A placed run ([ADR-1776](1776-placed-test-runs.md)) is not continued: its attempt is cancelled and the next one is placed anew.
+- The start of a child placed here for a parent on another device still fails `device_shutdown` when it is cut off.
+- A device that fails or is reinstalled loses its runs as before ([ADR-087](087-device-failure.md) section 3.3).

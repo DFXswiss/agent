@@ -55,6 +55,14 @@ answered `busy` again and again; after a `busy` the hub asks no new release for 
 the ticket only: the session decides whether it asks again, for the same or a smaller size. Its message names the one
 device a start of this path may use, and whether another device had room (`waited`).
 
+During a rollout (PR 3021): while a release request holds the caller's device closed (`hub.device`
+`placement_paused_release`, at most `ROLLOUT_MAX`), no room comes free by a move, because the devices take no session,
+so a start that waits is not ended for it: the backstop does not end the ticket, each judgement marks it
+(`hub.work_start.rollout_at`), and the backstop counts anew from the last mark. The waiting answer then carries the
+added field `rollout`, and the runner's own queue deadline counts from the last such answer (`WorkVms._central_start`).
+This holds for every kind of start, since the cause is the same; a judgement without a grant reads it with one
+statement by primary key.
+
 The test VM of a `test.run` on the session's own device has the kind `work` while `placed_test_runs` is off. Its running
 operation keeps the task from a move (`marks.busy`), so it waits for that device alone. A session suspended for being
 idle meanwhile, or resuming, keeps the ticket (`_live`), as a placed run is kept (`runplace.SESSION_ENDED`): the runner
@@ -178,7 +186,11 @@ BACKSTOP = timedelta(seconds=300)
 ends it with `impossible` and the reason `wait`, whatever another device might give later or however often a move is
 answered `busy` - a wait without an end is a bug (owner, 2026-12-03). It ends the ticket well before the runner's own
 deadline (`decisions.queue.workvm_s`, 900 s), so the session learns why at once and asks for less or again on its own
-decision, never by a silent repetition."""
+decision, never by a silent repetition. The time a rollout holds the caller's device closed does not count
+(`_rollout`)."""
+ROLLOUT_MAX = timedelta(minutes=60)
+"""The longest pause of a release request that keeps a waiting start from the backstop (`_rollout`): a rollout closes
+the devices for 15 to 30 minutes, and one that ended early without opening a device never keeps a start for ever."""
 BOUNDED = frozenset({DISK, MOVING, INELIGIBLE})
 """The reasons the backstop bounds: a wait for room that only ending VMs or a move can give. The queue of a device
 with room (`turn`, `busy`) and the runner's physical refusal (`refused`) keep the runner's deadline."""
@@ -769,10 +781,11 @@ def _dispatch_run(  # noqa: PLR0911 - closed, duplicate, placed, waiting, ended 
         return placed
     if result == IMPOSSIBLE:
         return _end(db, seq, reason, impossible(None, disk_need, req.cpus), now)
-    if reason in BOUNDED and now - waiting_since >= BACKSTOP:
+    rollout, counted_from = _rollout(db, seq, waiting_since, now)
+    if reason in BOUNDED and now - counted_from >= BACKSTOP:
         return _end(db, seq, reason, waited(None, disk_need, req.cpus, now - waiting_since, reason), now)
     db.execute("UPDATE hub.work_start SET retry_at=%s,reason=%s WHERE seq=%s", (now + RETRY, reason, seq))
-    return {"state": "unplaced", "reason": reason}
+    return {"state": "unplaced", "reason": reason, **rollout}
 
 
 def _placed_run(db: room.Connection, seq: int, now: datetime) -> dict[str, Any] | None:
@@ -1137,7 +1150,7 @@ def _unjudged_locked(
         (now + LEASE, disk_need, seq),
     )
     if held:
-        if now - created >= BACKSTOP:
+        if now - _rollout(db, seq, created, now)[1] >= BACKSTOP:
             answer = waited(source_max(db, device), disk_need, req.cpus, now - created, MOVING)
             return _end(db, seq, MOVING, answer, now)
         db.execute("UPDATE hub.work_start SET retry_at=%s,reason=%s WHERE seq=%s", (now + RETRY, MOVING, seq))
@@ -1322,7 +1335,7 @@ def _dispatch_legacy(  # noqa: PLR0911 - the built admission of kinds `work` and
         (now + LEASE, disk_need, need, seq),
     )
     if held:
-        if now - created >= BACKSTOP:
+        if now - _rollout(db, seq, created, now)[1] >= BACKSTOP:
             answer = waited(source_max(db, device), disk_need, req.cpus, now - created, MOVING)
             return _end(db, seq, MOVING, answer, now)
         db.execute("UPDATE hub.work_start SET retry_at=%s,reason=%s WHERE seq=%s", (now + RETRY, MOVING, seq))
@@ -1398,7 +1411,8 @@ def _judged(
         answer = impossible(source_max(db, device), disk_need, req.cpus)
         return _end(db, seq, reason, answer, now, elsewhere=elsewhere)
     granted = result in ("grant", GRANT_YIELD)
-    if not granted and reason in BOUNDED and now - created >= BACKSTOP:
+    rollout, counted_from = ({}, created) if granted else _rollout(db, seq, created, now)
+    if not granted and reason in BOUNDED and now - counted_from >= BACKSTOP:
         answer = waited(
             source_max(db, device),
             disk_need,
@@ -1428,7 +1442,30 @@ def _judged(
             seq,
         ),
     )
-    return {"state": result}
+    return {"state": result, **(rollout if result == "waiting" else {})}
+
+
+ROLLOUT_SQL = (
+    "SELECT d.placement_paused_release IS NOT NULL AND d.placement_paused_at > %s, w.rollout_at"
+    " FROM hub.work_start w JOIN hub.device d ON d.id = w.caller WHERE w.seq = %s"
+)
+"""Whether a release request holds the ticket's device closed (`agent_hub.release.rollout`), not longer than
+`ROLLOUT_MAX`, and when the ticket was last judged so: two reads by primary key."""
+
+
+def _rollout(db: room.Connection, seq: int, since: datetime, now: datetime) -> tuple[dict[str, Any], datetime]:
+    """The added field `rollout` of a waiting answer and the time the backstop counts from (module docstring, "During a
+    rollout") for a ticket without a grant that waits since `since`. While a rollout holds the caller's device closed
+    the ticket is marked with this judgement and counts from now; afterwards it counts from its last mark, so a start
+    that waited through a rollout has the whole backstop once the devices are open. The caller holds the ticket's
+    row."""
+    row = db.execute(ROLLOUT_SQL, (now - ROLLOUT_MAX, seq)).fetchone()
+    assert row is not None  # the caller holds the ticket's row, and a device row stays
+    closed, last = row
+    if closed:
+        db.execute("UPDATE hub.work_start SET rollout_at=%s WHERE seq=%s", (now, seq))
+        return {"rollout": True}, now
+    return {}, since if last is None else max(since, last)
 
 
 ELSEWHERE_SQL = "room_elsewhere=COALESCE(room_elsewhere OR %s::boolean, room_elsewhere, %s::boolean)"

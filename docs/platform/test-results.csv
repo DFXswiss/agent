@@ -59,7 +59,7 @@ hub/boards: room and unseen,2026-12-25T00:45:21Z,106.364,4,pass,
 
 hub/calls,2026-12-25T09:15:04Z,58.436,2,pass,
 
-hub/capacity,2026-12-26T18:17:02Z,547.745,4,pass,
+hub/capacity,2026-12-26T20:34:33Z,211.342,2,pass,
 
 hub/capacity: rebalance and run placement,2026-12-26T16:54:22Z,257.827,4,pass,
 
@@ -97,7 +97,7 @@ hub/credentials: own login occupancy,2026-12-24T20:52:10Z,181.125,4,pass,
 
 hub/credentials: program login,2026-12-25T02:30:06Z,248.329,4,pass,
 
-hub/crypto and db,2026-12-26T18:21:24Z,114.329,4,pass,
+hub/crypto and db,2026-12-26T20:40:31Z,142.116,2,pass,
 
 hub/dates and events,2026-12-26T17:32:48Z,464.046,4,pass,
 
@@ -333,7 +333,7 @@ runner/model,2026-12-26T10:20:12Z,300.260,2,pass,
 
 runner/modes and profiles,2026-12-25T14:43:41Z,39.905,2,pass,
 
-runner/operations,2026-12-26T18:37:58Z,272.217,2,pass,
+runner/operations,2026-12-26T20:30:26Z,76.737,2,pass,
 
 runner/organizations,2026-12-24T13:40:37Z,91.103,4,pass,
 
@@ -343,13 +343,13 @@ runner/queries,2026-12-26T17:12:31Z,133.410,2,pass,
 
 runner/quota,2026-12-25T11:40:34Z,62.584,2,pass,
 
-runner/requests and reviews,2026-12-26T17:13:54Z,83.270,2,pass,
+runner/requests and reviews,2026-12-26T20:34:15Z,22.587,2,pass,
 
-runner/sessions,2026-12-24T13:34:30Z,163.356,4,pass,
+runner/sessions,2026-12-26T20:33:41Z,56.790,2,pass,
 
 runner/store pool,2026-12-25T20:33:09Z,80.890,2,pass,
 
-runner/subagents,2026-12-26T18:35:06Z,299.625,2,pass,
+runner/subagents,2026-12-26T20:31:11Z,73.099,2,pass,
 
 runner/sync,2026-12-26T13:50:32Z,149.820,2,pass,
 
@@ -365,15 +365,15 @@ runner/vm: golden image,2026-12-26T10:38:01Z,162.296,4,pass,
 
 runner/vm: pool and placement,2026-12-24T13:45:26Z,97.112,4,pass,
 
-runner/workvm,2026-12-26T19:26:56Z,443.728,2,pass,
+runner/workvm,2026-12-26T20:31:53Z,94.264,2,pass,
 
 runner/workvm: browser,2026-12-26T18:50:49Z,56.358,4,pass,
 
-runner/workvm: manager and remote shell,2026-12-26T18:36:31Z,148.297,4,pass,
+runner/workvm: manager and remote shell,2026-12-26T20:32:47Z,74.886,2,pass,
 
 "runner/workvm: slots, sizing and start",2026-12-26T13:38:19Z,129.839,4,pass,
 
-runner/workvm: test runs and results,2026-12-26T18:38:11Z,111.129,4,pass,
+runner/workvm: test runs and results,2026-12-26T20:29:57Z,46.026,2,pass,
 
 tool/agents and models,2026-12-24T13:38:41Z,344.025,4,pass,
 

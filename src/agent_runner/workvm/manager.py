@@ -1343,6 +1343,9 @@ class WorkVms:
         """Per VM of a test or CI scope (`lifetime.SCOPES`): when it was allocated, on the host's monotonic clock
         (`Deps.monotonic`) - its row inserted with a slot, or a ready pool entry assigned - until it is deleted
         (`allocated_at`, ADR-1849)."""
+        self.kept_runs: set[str] = set()
+        """The VMs of the test runs that go on after a restart of the daemon (`TestRuns.reconcile`): the work VM
+        reconciliation takes them up instead of deleting them (`_adoptable`); until the VM is deleted."""
         self.resume_failures: dict[str, int] = {}
         """Failed starts in a row of a stopped VM that was kept with its disk (`_keep_stopped`, HOT-42)."""
         self.unavailable: set[str] = set()
@@ -2192,7 +2195,9 @@ class WorkVms:
     async def _central_start(
         self, waiter: Waiter, attempt: Callable[[], Awaitable[WorkVm | None]], memory_mib: int
     ) -> WorkVm:
-        """Collect the hub grant. A physical refusal gives it back without joining a local queue."""
+        """Collect the hub grant. A physical refusal gives it back without joining a local queue. The queue deadline
+        counts from the last answer that says a rollout holds the device closed (`rollout`, PR 3021): the hub decides
+        how long such a wait may last."""
         send = self.deps.start_request
         assert send is not None
         request = {
@@ -2204,11 +2209,15 @@ class WorkVms:
         self.hub_calls[waiter.ticket] = waiter
         _mark_queued(waiter.ticket)
         action = "poll"
-        deadline = self.deps.now() + timedelta(seconds=self.deps.settings.queue_seconds)
+        limit = timedelta(seconds=self.deps.settings.queue_seconds)
+        deadline = self.deps.now() + limit
         try:
             while self.deps.now() < deadline:
                 self._withdrawn_meanwhile(waiter)
-                state = _hub_held(waiter, await send({**request, "action": action}))
+                answer = await send({**request, "action": action})
+                state = _hub_held(waiter, answer)
+                if isinstance(answer, Mapping) and answer.get("rollout") is True:
+                    deadline = self.deps.now() + limit
                 self._withdrawn_meanwhile(waiter)
                 if state == NO_ANSWER:
                     # the hub did not answer this poll: the same ticket asks again, keeping its action and place
@@ -3519,6 +3528,7 @@ class WorkVms:
         self.enlarged.pop(vm.id, None)  # a replacement VM that ended before its first job
         self.silent.pop(vm.id, None)
         self.allocated.pop(vm.id, None)
+        self.kept_runs.discard(vm.id)
         await self._end_guest_link(vm)
         if vm.scope in OWNED_SCOPES:  # no `workvm.state` follows that would drop the time of its request
             self.requested.pop(vm.id, None)
@@ -4964,7 +4974,8 @@ class WorkVms:
         """After a restart of the runner the work VMs of the sessions go on (HOT-42): every VM `left` over from before
         the restart (default: every live VM) is taken up again as Lima finds its instance (`_adopt`): a running one
         stays running with its jobs and files, a stopped one stays stopped with its disk. Deleted (`restart`) are only
-        the VMs whose owner went with the old daemon (run, browser, login and CI VMs), a start or deletion the restart
+        the VMs whose owner went with the old daemon (browser, login and CI VMs, and the VM of a test run that does not
+        go on, `kept_runs`), a start or deletion the restart
         cut off, a VM whose instance is gone, and a VM of a slot beyond the daemon's count (HOT-57: marked deleted
         without Lima when `workvm install` retired the slot, `_retired`; otherwise kept `deleting` with its RAM counted
         until a daemon that has the slot again deletes it, `_remove`). A VM a session obtained while the test-run
@@ -5062,10 +5073,18 @@ class WorkVms:
             return None
         return {instance.name: instance.status for instance in instances}
 
-    @staticmethod
-    def _adoptable(vm: WorkVm) -> bool:
+    async def instance_running(self, vm: WorkVm) -> bool | None:
+        """Whether Lima lists the VM's instance as running; None when its slot cannot be listed now or lies beyond the
+        daemon's count."""
+        statuses = None if self._beyond(vm) else await self._statuses(vm.slot)
+        return None if statuses is None else statuses.get(vm.lima_name) == "Running"
+
+    def _adoptable(self, vm: WorkVm) -> bool:
         """A leftover that is taken up again while its instance exists (`_adopt`); the others go in any case, a placed
-        VM too: what ran in it was known to the former daemon only (`placed_target`, "After a restart")."""
+        VM too: what ran in it was known to the former daemon only (`placed_target`, "After a restart"). The VM of a
+        test run goes on with its run (`kept_runs`)."""
+        if vm.id in self.kept_runs:
+            return vm.state == "running"
         return vm.scope not in OWNED_SCOPES | {PLACED_SCOPE} and vm.state in ("running", "stopped", "stopping")
 
     async def _adopt(self, vm: WorkVm, statuses: dict[str, str] | None) -> bool:
@@ -5079,6 +5098,9 @@ class WorkVms:
             return True
         status = statuses.get(vm.lima_name)
         if status is None:
+            return False
+        if vm.id in self.kept_runs and status != "Running":  # its job is gone: the VM goes, its run ends `vm_lost`
+            self.kept_runs.discard(vm.id)
             return False
         state = "running" if status == "Running" and vm.state != "stopped" else "stopped"
         # the VM keeps its real last use: a VM idle before the restart gives its slot back as it would have without

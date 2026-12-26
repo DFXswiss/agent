@@ -1,6 +1,7 @@
 """Daemon task `workvm` (docs/platform/spec/13-work-vm.md sections 6.4, 7 and 12): reconciliation after a restart (the
-live VMs are taken first; the test runs still `running` end `error`, with the log of a run VM that still runs, which
-goes after its capture; then every VM taken goes, ADR-087 section 5), then every `INTERVAL` seconds (and at once after a
+live VMs are taken first; the test runs still `running` go on in their VMs or end `error`, with the log of a run VM that
+still runs, which goes after its capture; then every VM taken that nobody goes on with goes, ADR-087 section 5), then
+every `INTERVAL` seconds (and at once after a
 pool entry was assigned) the boundary guard (every live VM and pool entry goes when the host filter check fails), the
 idle pass of the platform browser sessions (`browser_idle`), the test runs of sessions that ended (`ended_pass`), the
 idle pass of the work VMs (an idle VM is stopped and gives its slot back), the stopped VMs of suspended sessions that
@@ -56,8 +57,8 @@ def _reconciled(workvms: Any) -> bool:
 
 
 async def _reconcile_runs(context: Any, workvms: Any) -> None:
-    """The test runs the old daemon left `running` end `error` (`TestRuns.reconcile`); while the volume of the slot
-    homes is away it answers None and the next round asks again."""
+    """The test runs the old daemon left `running` go on or end `error` (`TestRuns.reconcile`); while the volume of
+    the slot homes is away it answers None and the next round asks again."""
     if await runs_of(context, workvms).reconcile() is not None:
         workvms.runs_reconciled = True
 
