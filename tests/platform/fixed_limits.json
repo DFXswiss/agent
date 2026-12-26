@@ -2618,6 +2618,11 @@
   "src/agent_hub/pulls/ignores.py": {
    "IGNORE_MAX": "open"
   },
+  "src/agent_hub/pulls/review_carry.py": {
+   "MAX_FILES": "external",
+   "MAX_STEPS": "rate",
+   "OUTSIDE_MAX": "page"
+  },
   "src/agent_hub/pulls/store.py": {
    "MAX_VALUE_BYTES": "size"
   },
@@ -5729,7 +5734,8 @@
   },
   "contracts/api/pull.response.json": {
    "/properties/number/maximum": "integer",
-   "/properties/head_records/maxItems": "answer"
+   "/properties/head_records/maxItems": "answer",
+   "/properties/review_carry/maxItems": "answer"
   },
   "contracts/api/pull-records.response.json": {
    "/properties/records/maxItems": "page",

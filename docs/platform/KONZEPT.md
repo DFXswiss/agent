@@ -4572,6 +4572,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Der Hub hält sie, den Head und den Task im Klartext für jeden Pull Request, den ein Task über die Plattform anlegt oder pusht, aus den Registrierungen dieser Operationen.
   Ändert für die Aufrufe dieses Konzepts Abschnitt 6 von [ADR-1191](adr/1191-every-hub-api-call-answers-within-100-ms.md) und [E-87](#e-87): Statt Zahlen bei einem Volumen wie dem der Produktion zeigen die normalen Zeittests des Repositories die 100 ms, einmal vor der Umschaltung; die Grenze selbst bleibt.
   Hält [E-66](#e-66) und [E-67](#e-67).
+- **Ergänzt am 2026-12-26:** Ein Review bleibt gültig, wenn ein neuer Head nur den Ziel-Branch aufnimmt und die eigene Änderung des Pull Requests dieselbe bleibt; der Hub beweist das mit einem Vergleich, und nur die Checks müssen am neuen Head grün sein.
+  Das gilt für alle Repositories, mit denen die Plattform arbeitet, aus einer einzigen zentralen Definition und ohne einen Eintrag je Repository; auch der Merge der Plattform und Auto-Merge zählen den Review dann.
+  - **Umsetzung:** [ADR-2930](adr/2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md).
 - **Umsetzung:** offen – Konzept in [pull-request-records.md](pull-request-records.md).
   Ausserhalb der Kern-Repositories liest der Hub die Pull Requests selbst und setzt Ready selbst, hinter dem Schalter `pull_records_outside_hub`, aus in jeder Umgebung (#2531, Abschnitt „The hub acts outside the core repositories“); kein Gerät liest oder schreibt dafür GitHub ([E-88](#e-88), [E-93](#e-93)).
   Den Start ihrer Light-Checks nach einem Review-1-Record ohne Merge-Blocker baut #2549 hinter demselben Schalter; der Merge solcher Pull Requests durch den Hub folgt in einem eigenen Pull Request.

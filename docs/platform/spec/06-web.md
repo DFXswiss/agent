@@ -3738,6 +3738,7 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   `tests/platform/hub/evaluation/test_page_words.py` fails when the hub knows a code without words; an unknown code is named with its code.
   The first ten blockers stand on the page, the others folded ("The other {n} reasons").
   Then the reviews of the current head (run, the model number of each lane, complete passes, counts per class) with the summary and the findings on request (`GET /v1/orgs/{org}/records/{record}/findings`, merge blockers first, each by its position, class, harm and to-do).
+  A review the hub carried over to the head says which head was reviewed and why it still counts (`records.review.carried`), and a run without a review says why the review of the earlier head lapsed (`records.review.lapsed`; ADR-2930).
   Then the tasks, then the other records of the head.
   Last "Earlier heads", folded, which reads the newest ten of `…/records` and shows the records of every head but the current one by their clear facts.
   With more, "Show all" leads to their list page, which hands the answer's `next` back as `before` while scrolling (§12.3c C3).

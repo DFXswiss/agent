@@ -635,6 +635,74 @@
         "$ref": "objects.json#/$defs/pull_record"
       }
     },
+    "review_carry": {
+      "description": "only while the switch pull_records is on: the hub's comparison of the head with the heads its reviews name, at most one per run (hub.pull_record_comparison, ADR-2930): proof when the review stays valid at the head, else the reason it lapsed; empty for a head that was reviewed itself or is not compared yet, absent from a hub before it",
+      "type": "array",
+      "maxItems": 2,
+      "items": {
+        "type": "object",
+        "properties": {
+          "run": {
+            "type": "integer",
+            "enum": [
+              1,
+              2
+            ]
+          },
+          "reviewed_head": {
+            "type": "string",
+            "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+          },
+          "record_id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "proof": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "patch",
+                  "lists"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "own_commit",
+                  "other_branch",
+                  "too_many",
+                  "own_change",
+                  "too_large",
+                  "unreadable"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "at": {
+            "$ref": "../common.json#/$defs/time"
+          }
+        },
+        "required": [
+          "run",
+          "reviewed_head",
+          "record_id",
+          "proof",
+          "reason",
+          "at"
+        ],
+        "additionalProperties": false
+      }
+    },
     "decision": {
       "description": "only while the switches pull_decision_read and e93_agent_db_authority are both on (absent while either is off): the stored decision of the pull request (hub.core_pull_decision, ADR-1869 part 1), null when none is stored. covers (pull_request_rules) names what it covers: the pull request's own rules and the hub-wide gates; a stored merge means that the pull request's own rules pass and no hub-wide gate is closed (ADR-1869 section 3), never that it can merge: the conditions of one merge request (its origin, the workgroup's kept constraints, grant, freeze, scope, pin) are not in it. on_head is true only when head_sha is the head_sha of this answer: it says only that the stored head is the answer's head, not how fresh the decision is; the job assesses at most 100 open pull requests per pass of 60 s, so a complete cycle can take several passes; assessed_at gives the time of the assessment.",
       "anyOf": [

@@ -210,6 +210,58 @@ def test_the_check_compares_with_the_base_commit(
     assert "- GET /four: measured again, 100.1 ms, over 100 ms" in capsys.readouterr().out
 
 
+def test_a_measurement_of_the_branch_counts_after_the_base_was_taken_in(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The base measured the same endpoint later, so its row stays in the merge (ADR-2930)."""
+    root = files(tmp_path)
+    (root / touched.times.ROUTES).mkdir(parents=True)
+    (root / touched.times.ROUTES / "GET_one.md").write_text("", "utf-8")
+    file = root / touched.times.FILE.relative_to(touched.times.ROOT)
+    file.parent.mkdir(parents=True)
+    monkeypatch.setattr(touched, "handlers", lambda: SERVED)
+
+    def enter(at: str, message: str) -> None:
+        file.write_text(f"{HEADER}GET /one,1.0,{at}\nGET /two,0,0\n", "utf-8")
+        git(root, "add", ".")
+        git(root, "commit", "-q", "--allow-empty", "-m", message)
+
+    def take_in(at: str) -> int:
+        """Merge the base, with the row measured at `at` in the result."""
+        git(root, "merge", "-q", "--no-commit", "-s", "ours", "base")
+        enter(at, "merge")
+        code: int = touched.main(["--base", "base"], root)
+        return code
+
+    mine, later = "2026-12-24T10:00:00.000Z", "2026-12-24T14:00:00.000Z"
+    git(root, "init", "-q", "-b", "base")
+    enter(OLD, "base")
+    git(root, "checkout", "-q", "-b", "own")
+    (root / ROUTES).write_text(TREE[ROUTES].replace("read(1)", "read(2)"), "utf-8")
+    enter(OLD, "the change, not measured yet")
+    git(root, "branch", "unmeasured")
+    enter(mine, "measured")
+    git(root, "branch", "measured")
+    git(root, "checkout", "-q", "base")
+    enter(NEW, "the base measures it later")
+
+    git(root, "checkout", "-q", "own")
+    assert take_in(NEW) == 0
+    assert "- GET /one: measured again\n" in capsys.readouterr().out
+    git(root, "checkout", "-q", "base")
+    enter(later, "and again")
+    git(root, "checkout", "-q", "own")
+    assert take_in(later) == 0  # a second take-in
+
+    git(root, "checkout", "-q", "measured")
+    assert take_in(OLD) == 1  # an older row than the branch's took its place
+    git(root, "checkout", "-q", "-b", "copied", "unmeasured")
+    enter(NEW, "a row of the base, copied")
+    assert take_in(later) == 1
+    git(root, "checkout", "-q", "unmeasured")
+    assert take_in(later) == 1  # the row of the base alone is no measurement of the branch
+
+
 def test_an_ignored_row_is_named_and_holds_nothing_back(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

@@ -39,7 +39,10 @@
     ["visual_files", "smallint"],
     ["visual_digest", "text"],
     ["pull_id", "uuid"],
-    ["automerge_class", "text"]
+    ["automerge_class", "text"],
+    ["carried_from", "uuid"],
+    ["carried_head", "text"],
+    ["carried_proof", "text"]
   ],
   "unique": [
     "repo_id, number, head_sha, run",
@@ -57,10 +60,13 @@
     "(repo_id, number, head_sha, release_type) WHERE (kind = 'release'::text)",
     "(pull_id, head_sha, run) WHERE (kind = 'review'::text)",
     "(pull_id, head_sha, kind, at, id) WHERE (pull_id IS NOT NULL)",
-    "(pull_id, at, id) WHERE (pull_id IS NOT NULL)"
+    "(pull_id, at, id) WHERE (pull_id IS NOT NULL)",
+    "(repo_id, number, head_sha, run) WHERE (kind = 'carried_review'::text)",
+    "(pull_id, head_sha, run) WHERE (kind = 'carried_review'::text)"
   ],
   "closed": [
-    ["kind", ["review", "local_ci", "visual_review", "release", "closing", "notice"]],
+    ["kind", ["review", "local_ci", "visual_review", "release", "closing", "notice", "carried_review"]],
+    ["carried_proof", ["patch", "lists"]],
     ["release_type", ["release_review", "security_review"]],
     ["release_outcome", ["pass", "fail"]],
     ["visual_result", ["approved", "rejected"]],
@@ -112,7 +118,10 @@
     "visual_files": null,
     "visual_digest": null,
     "pull_id": null,
-    "automerge_class": null
+    "automerge_class": null,
+    "carried_from": null,
+    "carried_head": null,
+    "carried_proof": null
   },
   "notes": {
     "columns": [
@@ -131,7 +140,9 @@
       "a record of a pull request outside the core repositories names its row of",
       "`hub.pull_record_pull` (`pull_id`) instead of a repository (migration 20261223213000_pull_record_pull)",
       "the auto-merge class a review record confirms (bugfix, feature_off, tests), null for none and on every other kind",
-      "(migration 20261224090002_pull_record_automerge_class)"
+      "(migration 20261224090002_pull_record_automerge_class)",
+      "a review record carried over to a head that only takes the base branch in names the record of the review, the reviewed head",
+      "and what proved it (ADR-2930, migration 20261226150000_review_carry), null on every other kind"
     ],
     "unique": [
       "one closing record with codes per pull request and head (pull_record_closing_once, the hub's duplicate rule)",

@@ -43,7 +43,7 @@ hub/automerge: decisions of the hub,2026-12-26T18:41:40Z,291.093,2,pass,
 
 hub/automerge: read reasons,2026-12-26T18:23:51Z,233.771,2,pass,
 
-hub/backup,2026-12-26T18:02:16Z,54.199,4,pass,
+hub/backup,2026-12-26T18:17:51Z,151.789,4,pass,
 
 hub/backup: restore,2026-12-26T14:45:19Z,782.718,2,pass,
 
@@ -71,9 +71,9 @@ hub/ci start,2026-12-26T18:39:00Z,284.644,4,pass,
 
 hub/community and invites,2026-12-26T16:52:48Z,55.358,2,pass,
 
-hub/contexts,2026-12-26T12:40:22Z,110.354,4,pass,
+hub/contexts,2026-12-26T20:02:15Z,173.844,4,pass,
 
-hub/contexts: core reads and reviews,2026-12-26T09:50:14Z,120.968,4,pass,
+hub/contexts: core reads and reviews,2026-12-26T20:04:10Z,175.727,4,pass,
 
 hub/contexts: device records and occupancy,2026-12-25T02:09:59Z,278.309,4,fail,2027-01-24T00:00:00Z
 
@@ -97,7 +97,7 @@ hub/credentials: own login occupancy,2026-12-24T20:52:10Z,181.125,4,pass,
 
 hub/credentials: program login,2026-12-25T02:30:06Z,248.329,4,pass,
 
-hub/crypto and db,2026-12-26T18:21:24Z,114.329,4,pass,
+hub/crypto and db,2026-12-26T18:26:14Z,220.018,4,pass,
 
 hub/dates and events,2026-12-26T17:32:48Z,464.046,4,pass,
 
@@ -181,7 +181,7 @@ hub/platform,2026-12-26T17:56:06Z,83.640,4,fail,2027-01-09T00:00:00Z
 
 hub/profiles and reports,2026-12-26T16:55:05Z,141.345,2,pass,
 
-hub/pull request flow,2026-12-26T17:37:55Z,116.285,4,pass,
+hub/pull request flow,2026-12-26T19:52:16Z,167.319,4,pass,
 
 hub/pulls,2026-12-26T18:24:40Z,313.601,4,pass,
 
@@ -189,7 +189,7 @@ hub/pulls: open counts and age filter,2026-12-25T03:38:03Z,135.444,4,pass,
 
 hub/pulls: routes,2026-12-26T14:10:40Z,247.860,2,pass,
 
-hub/records,2026-12-26T18:14:37Z,86.393,2,pass,
+hub/records,2026-12-26T19:59:54Z,151.616,4,pass,
 
 hub/requests,2026-12-25T08:04:42Z,84.630,2,pass,
 
@@ -421,7 +421,7 @@ web core/monitoring and release,2026-12-26T17:29:29Z,2.082,4,pass,
 
 web core/net and store,2026-12-26T15:22:46Z,1.287,4,pass,
 
-web core/pulls and records,2026-12-26T14:33:16Z,7.216,2,pass,
+web core/pulls and records,2026-12-26T18:12:21Z,5.568,4,pass,
 
 web core/tasks,2026-12-26T15:23:01Z,6.648,4,pass,
 
@@ -505,7 +505,7 @@ web ui/monitoring and devices,2026-12-25T12:21:57Z,12.310,4,pass,
 
 web ui/organization and members,2026-12-26T17:03:40Z,25.506,2,pass,
 
-web ui/pulls and release,2026-12-26T16:02:23Z,16.824,4,pass,
+web ui/pulls and release,2026-12-26T18:12:38Z,22.667,4,pass,
 
 web ui/task page,2026-12-24T22:47:41Z,18.472,1,pass,
 

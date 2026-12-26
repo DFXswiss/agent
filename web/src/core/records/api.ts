@@ -7,9 +7,10 @@
 // Reads of the records (the contracts of DFXswiss/agent#2293 and, for `decision`, #2298):
 // - `readPull`: `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}`, the hub's row of the pull request with what the
 //   records add to it while the hub's switch `pull_records` is on: the review record of each run and the newest record
-//   of every other kind at the head (`head_records`, at most `HEAD_RECORDS`) and the counts the hub keeps (`counts`);
-//   and, while the hub serves it, the stored decision (`decision`). A hub whose answer has no `head_records` serves no
-//   records (`served` false), and the page says nothing of them. `404 not_found`: the hub keeps no row of the pull
+//   of every other kind at the head (`head_records`, at most `HEAD_RECORDS`), the hub's comparison of the head with the
+//   reviewed heads (`review_carry`, ADR-2930) and the counts the hub keeps (`counts`); and, while the hub serves it, the
+//   stored decision (`decision`). A hub whose answer has no `head_records` serves no records (`served` false), and the
+//   page says nothing of them. `404 not_found`: the hub keeps no row of the pull
 //   request (outside the core repositories).
 // - `readRecords`: `GET …/records?before=` - the records newest first, 50 a page, `before` the `next` of the page
 //   before (`{records, next}`).
@@ -49,6 +50,7 @@ import {
   isPullCounts,
   isPullRecord,
   isPullRecordPull,
+  isReviewCarry,
   isSha,
   isTodo,
   isUuid,
@@ -56,6 +58,7 @@ import {
   PAGE,
   type PullCounts,
   type PullRecord,
+  type ReviewCarry,
   type Todo,
 } from './model';
 import { readRecordTexts, readTodoTexts, type RecordText, sealTodo, TASK_TODO, type TextContext } from './sealed';
@@ -118,6 +121,9 @@ export interface PullView {
   readonly served: boolean;
   /** The review record of each run and the newest record of every other kind at the head, in the hub's order. */
   readonly head: readonly RecordRow[];
+  /** The comparisons of the head with the heads its reviews name, by run (`review_carry`, ADR-2930): why a review of an
+   *  earlier head stays valid or lapsed; empty for a pull request outside the core repositories. */
+  readonly carry: readonly ReviewCarry[];
   readonly counts: PullCounts | null;
   /** The stored decision, once a route serves it. */
   readonly decision: Decision | null;
@@ -150,6 +156,9 @@ export async function readPull(
     (record) => record.head_sha === answer.head_sha && record.number === ref.number,
   );
   if (head.length !== (served ? (records as PullRecord[]).length : 0)) return invalid();
+  // absent from a hub before ADR-2930; at most one per run
+  const carry = answer.review_carry ?? [];
+  if (!Array.isArray(carry) || carry.length > 2 || !carry.every(isReviewCarry)) return invalid();
   const counts = answer.counts === undefined || answer.counts === null ? null : answer.counts;
   if (counts !== null && !isPullCounts(counts)) return invalid();
   const decision = answer.decision === undefined || answer.decision === null ? null : answer.decision;
@@ -160,6 +169,7 @@ export async function readPull(
     outside: false,
     served,
     head: await recordRows(context, org, ref.repo, head, wgOf),
+    carry,
     counts: counts as PullCounts | null,
     // a decision of another head than the pull request's is not this head's decision: never shown as such
     decision:
@@ -195,6 +205,7 @@ export async function readOutside(
     outside: true,
     served: true,
     head: await recordRows(context, org, ref.repo, records, wgOf),
+    carry: [],
     counts: pull.counts,
     decision: null,
   };

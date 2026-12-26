@@ -141,7 +141,10 @@ def rows(writer: psycopg.Connection[Any], table: str) -> int:
 @pytest.mark.parametrize(
     ("constraint", "values"),
     [
-        ("pull_record_kind_check", lists.RECORD_KINDS),
+        ("pull_record_kind_check", lists.STORED_KINDS),
+        ("pull_record_carried_proof", lists.CARRY_PROOFS),
+        ("pull_record_comparison_proof_check", lists.CARRY_PROOFS),
+        ("pull_record_comparison_reason_check", lists.CARRY_REASONS),
         ("pull_record_code_list", lists.RECORD_CODES),
         ("pull_finding_class_check", lists.FINDING_CLASSES),
         ("pull_finding_harm_check", lists.HARMS),
@@ -222,6 +225,7 @@ def test_a_review_record_stores_its_findings_and_opens_its_todos(writer: psycopg
         "models": ["model-one", "model-two"],
         "counts": {"merge_blocker": 1, "task_todo": 2, "hint": 1},
         "automerge_class": None,  # it confirms none
+        "carried": None,  # a review of the head itself
     }
     assert found[0].api() == {
         "record_id": str(record.id),

@@ -10,7 +10,9 @@
 //    (ADR-1869 section 3).
 // 2. The reviews of the current head: per run the models of its lanes, its complete passes and its counts per class;
 //    its summary (the sealed parameters of its `review.verdict`) and its findings on request, merge blockers first,
-//    each by its position, class, harm and to-do (a finding has no sealed words).
+//    each by its position, class, harm and to-do (a finding has no sealed words). A review the hub carried over from an
+//    earlier head names that head and what proved it; a run without a review names why the one of the earlier head
+//    lapsed (ADR-2930).
 // 3. The tasks that link the pull request, each with its to-do list (`TodoList`), the to-dos this pull request left
 //    marked.
 // 4. The other records of the head (the newest of each kind; a release record of each type), with who gave it and when;
@@ -149,6 +151,7 @@ const signature = (view: PullView): string =>
   JSON.stringify([
     view.headSha,
     view.head.map((row) => row.record.id),
+    view.carry.map((item) => item.run),
     view.decision === null ? null : [view.decision.verdict, view.decision.blockers, view.decision.assessed_at],
   ]);
 
@@ -413,6 +416,23 @@ function HeadReviews({ org, view }: { readonly org: string; readonly view: PullV
       )}
       {first !== null && <Review org={org} row={first} />}
       {second !== null && <Review org={org} row={second} />}
+      {view.carry
+        .filter((item) => item.reason !== null && !reviews.some((row) => row.record.review?.run === item.run))
+        .map((item) => (
+          <p
+            key={item.run}
+            className="m-0 text-sm text-gray-700"
+            data-testid="records.review.lapsed"
+            data-run={item.run}
+            data-reason={item.reason}
+          >
+            {t('records.review.lapsed', {
+              run: String(item.run),
+              head: item.reviewed_head.slice(0, SHORT),
+              reason: t(`records.review.lapsed.${item.reason!}`),
+            })}
+          </p>
+        ))}
     </div>
   );
 }
@@ -435,6 +455,16 @@ function Review({ org, row }: { readonly org: string; readonly row: RecordRow })
         <span className="font-semibold text-gray-900">{t('records.review.run', { run: String(review.run) })}</span>
         <TimeLabel at={Date.parse(row.record.at)} testId="records.review.at" />
       </p>
+      {review.carried && (
+        <p
+          className="m-0 text-sm text-gray-700"
+          data-testid="records.review.carried"
+          data-head={review.carried.head_sha}
+          data-proof={review.carried.proof}
+        >
+          {t(`records.review.carried.${review.carried.proof}`, { head: review.carried.head_sha.slice(0, SHORT) })}
+        </p>
+      )}
       <p className="m-0 font-mono text-xs text-gray-700 [overflow-wrap:anywhere]" data-testid="records.review.models">
         {t('records.review.models', { models: review.models.join(', ') })}
       </p>

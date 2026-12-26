@@ -64,11 +64,13 @@ DECISIONS = (
 """The newest decision and the state of the pull requests into the default branch that are open or ended in the period,
 after a key (the primary key of `hub.core_pull_decision`)."""
 RECORDS = (
-    "SELECT repo_id, number, head_sha, run, blockers FROM hub.pull_record WHERE kind = 'review'"
+    "SELECT repo_id, number, head_sha, run, blockers FROM hub.pull_record WHERE kind IN ('review', 'carried_review')"
     " AND (repo_id, number, head_sha) IN"
     " (SELECT * FROM unnest(%(repos)s::uuid[], %(numbers)s::integer[], %(heads)s::text[]) u(repo, number, head))"
+    " ORDER BY kind = 'review'"
 )
-"""The review records of the finished heads (`pull_record_review`)."""
+"""The review records of the finished heads, those carried over to one first, so a review of the head itself replaces it
+in the map the caller builds (`pull_record_head`)."""
 
 Key = tuple[UUID, int]
 

@@ -222,7 +222,8 @@ function summaryOf(entries: readonly EventEntry[], repo: string, record: PullRec
       typeof params.repo !== 'string' ||
       params.repo.toLowerCase() !== repo.toLowerCase() ||
       params.number !== record.number ||
-      params.head_sha !== record.head_sha ||
+      // the verdict of a review carried over names the head that was reviewed (ADR-2930)
+      params.head_sha !== (record.review?.carried?.head_sha ?? record.head_sha) ||
       facts === null ||
       facts.run !== record.review?.run
     )

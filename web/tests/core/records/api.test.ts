@@ -24,6 +24,8 @@ import { type TaskWorld, taskWorld } from '../tasks/world';
 import findingsBasic from './contract/findings-basic.json';
 import pullDecision from './contract/pull-decision.json';
 import pullDecisionNone from './contract/pull-decision-none.json';
+import pullReviewCarried from './contract/pull-review-carried.json';
+import pullReviewLapsed from './contract/pull-review-lapsed.json';
 import pullWithRecords from './contract/pull-with-records.json';
 import recordsBasic from './contract/records-basic.json';
 import recordsMore from './contract/records-more.json';
@@ -307,6 +309,49 @@ describe('readPull', () => {
       decision: { ...pullDecision.decision, on_head: false },
     }));
     expect((await readPull(t.context, t.org, FIXTURE_REF)).decision).toBeNull();
+  });
+
+  it('takes a review carried over and one that lapsed (ADR-2930)', async () => {
+    const t = await taskWorld();
+    const carried = {
+      ...pullReviewCarried,
+      head_records: pullReviewCarried.head_records.map((record) => ({ ...record, number: pullReviewCarried.number })),
+    };
+    t.client.on(`GET ${pullPath(t.org, FIXTURE_REF)}`, () => carried);
+    const view = await readPull(t.context, t.org, FIXTURE_REF);
+    expect(view.head[0]!.record.review!.carried).toEqual(carried.head_records[0]!.review.carried);
+    expect(view.carry).toEqual(pullReviewCarried.review_carry);
+    t.client.on(`GET ${pullPath(t.org, FIXTURE_REF)}`, () => pullReviewLapsed);
+    const lapsed = await readPull(t.context, t.org, FIXTURE_REF);
+    expect(lapsed.head).toEqual([]);
+    expect(lapsed.carry).toMatchObject([{ run: 1, proof: null, reason: 'own_change' }]);
+    // a hub before ADR-2930 names none
+    t.client.on(`GET ${pullPath(t.org, FIXTURE_REF)}`, () => ({ ...pullReviewLapsed, review_carry: undefined }));
+    expect((await readPull(t.context, t.org, FIXTURE_REF)).carry).toEqual([]);
+  });
+
+  it.each([
+    ['both a proof and a reason', { proof: 'patch' }],
+    ['neither', { reason: null }],
+    ['an unknown reason', { reason: 'other' }],
+    ['no reviewed head', { reviewed_head: 'develop' }],
+    ['a run that is none', { run: 3 }],
+  ])('refuses a comparison with %s', async (_name, change) => {
+    const t = await taskWorld();
+    const review_carry = pullReviewLapsed.review_carry.map((item) => ({ ...item, ...change }));
+    t.client.on(`GET ${pullPath(t.org, FIXTURE_REF)}`, () => ({ ...pullReviewLapsed, review_carry }));
+    expect(await rejects(readPull(t.context, t.org, FIXTURE_REF))).toBe('unavailable');
+  });
+
+  it('opens the summary of a carried review from the verdict of the head that was reviewed', async () => {
+    const t = await taskWorld();
+    putVerdict(t, 'No blocker', { head: OLD });
+    const record = reviewRecord(R1, 1, {});
+    const review = { ...record.review, carried: { record_id: R3, head_sha: OLD, proof: 'patch' } };
+    t.client.on(`GET ${pullPath(t.org, REF)}`, () => pullAnswer({ head_records: [{ ...record, review }] }));
+    t.client.on(eventsRoute(t.wg), () => NO_EVENTS);
+    const view = await readPull(t.context, t.org, REF, () => t.wg);
+    expect(view.head[0]!.text).toEqual({ summary: 'No blocker' });
   });
 
   it('opens the summary of a review record from the review.verdict events of the workgroup', async () => {

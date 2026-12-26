@@ -986,6 +986,8 @@ rule yet, it holds all the same.
   names it as a hint and turns nothing red.
   Markdown, and a merge of the base into your branch, touch no row; in a conflict of a list the newer run of each row
   stays.
+  A row your branch renewed before it took the base in stays renewed, also when the newer row of the base replaced it, so
+  a take-in alone needs no new run and no new measurement.
 - **How to run.**
   On the finished state of your change and before Review 1: run, enter the rows, push, so that no entry makes a new head
   after the review.
@@ -1083,6 +1085,7 @@ rule yet, it holds all the same.
   itself once it stored that record, on a draft as well, and the label `ci` starts nothing: never set it to start a
   check.
   There a later head gets its own Review 1 and Review 2 records in place of a reduced review.
+  A head that only takes the base branch in keeps the records of the earlier head (section "Where records decide").
 <!-- switch end -->
 <!-- switch: pull_records -->
 
@@ -1221,8 +1224,16 @@ Records decide only together with the switch `pull_records`, which the activatio
   stored no record, and no review comment counts there either: once the platform has read the pull request, a new
   review subagent gives the verdict with its record again, since a second verdict of the same session at the same head
   is the `duplicate` of its first.
-- A record counts only for exactly its head: in case (a) a later head, also one that only merged the base or only
-  changed Markdown, gets its own Review 1 and Review 2 records before Ready and the merge.
+- A record counts only for its head: in case (a) a later head, also one that only changed Markdown, gets its own Review
+  1 and Review 2 records before Ready and the merge.
+  The one exception holds for every repository whose reviews are records: a head that only takes the pull request's
+  base branch in and leaves its own change as it was reviewed.
+  The hub proves that itself and carries both records over, so such a head needs no new review, only its green checks
+  (DFXswiss/agent ADR-2930).
+  A conflict resolution voids the records, except one that keeps the rows of both sides in a list of test runs or
+  response times; an open merge blocker of either run stays open.
+  The hub compares a new head within seconds; order no review of it before.
+  The pull request's page names a review that was carried over, and for a core repository why one lapsed.
 - A second record of the same run at the same head is refused (`review_recorded`), so a review is recorded once.
 <!-- switch end -->
 <!-- switch: hub_self_merge records_decide -->

@@ -238,7 +238,7 @@ FREEZE = ", z.frozen, COALESCE(z.revision, 0), r.decision_revision"
 statements of the switch `records_decide`."""
 HEAD_BLOCKERS = (
     "(SELECT sum(b.blockers) FROM hub.pull_record b WHERE b.repo_id = p.repo_id AND b.number = p.number"
-    " AND b.head_sha = p.head_sha AND b.kind = 'review')"
+    " AND b.head_sha = p.head_sha AND b.kind IN ('review', 'carried_review'))"
 )
 """The merge blockers of the review records at the head the statement reads, counted by key (#2383): the executor and
 the stored decision read the same expression, never the kept `p.open_blockers`."""

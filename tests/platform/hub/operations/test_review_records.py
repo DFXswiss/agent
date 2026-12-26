@@ -636,7 +636,11 @@ def test_the_pull_requests_records_of_an_unknown_pull_request_are_not_found(ops:
     seed(ops, task)
     org = UUID(str(ops.desk.org))
     with ops.hub.pool.connection() as connection:
-        assert set(store.pull_extension(connection, org, REPO, 7, head=HEAD)) == {"counts", "head_records"}
+        assert set(store.pull_extension(connection, org, REPO, 7, head=HEAD)) == {
+            "counts",
+            "head_records",
+            "review_carry",
+        }
         with pytest.raises(HubError) as missing:
             store.pull_extension(connection, org, REPO, 8, head=HEAD)
     assert missing.value.code == "not_found"
