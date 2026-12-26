@@ -91,6 +91,9 @@ NO_JIT = "SET LOCAL jit = off"
 """Run before the statements of `org_devices`, in the read's transaction (`SET LOCAL` ends with it): for 2,000 devices
 the planner's estimate of the reads per device passes `jit_above_cost`, and compiling took about 36 of 70 ms (ADR-1191;
 as `agent_hub.pulls.read.NO_JIT` and `agent_hub.contexts.store.NO_JIT` for theirs)."""
+LOAD_NAMES = "r.load_score, r.load_measured_at, r.free_milli, r.free_binding, r.load_history"
+"""The `LOAD_WIDTH` columns of `LOAD_COLUMNS` by name and in their order, as the outer query of a page reads them from
+its rows `r` (the last one has no name of its own: `AS load_history`)."""
 
 
 def retired_filter(text: str | None) -> str | None:
@@ -275,10 +278,11 @@ def _candidates_sql(page: str, searched: str) -> str:
         f" AND a.device_id = d.id AND a.unassigned_seq IS NULL){searched}),"
         " page AS MATERIALIZED (SELECT d.id, d.enrolled_at FROM listed d WHERE true"
         f"{page} ORDER BY d.enrolled_at DESC, d.id DESC LIMIT %(limit)s)"
-        " SELECT t.total, r.* FROM (SELECT count(*) AS total FROM (SELECT 1 FROM listed LIMIT %(bound)s) AS c) AS t"
+        " SELECT t.total, r.device, r.certified_seq, r.kem_pub, r.sig_pub, r.online, r.capacity, r.enrolled,"
+        f" {LOAD_NAMES} FROM (SELECT count(*) AS total FROM (SELECT 1 FROM listed LIMIT %(bound)s) AS c) AS t"
         " LEFT JOIN (SELECT d.id AS device, d.certified_seq, d.kem_pub, d.sig_pub,"
         " COALESCE(p.disconnected_at IS NULL AND p.last_heartbeat_at > %(online)s, false) AS online,"
-        f" d.capacity, d.enrolled_at AS enrolled, {LOAD_COLUMNS}"
+        f" d.capacity, d.enrolled_at AS enrolled, {LOAD_COLUMNS} AS load_history"
         " FROM page q JOIN hub.device d ON d.id = q.id LEFT JOIN hub.device_presence p ON p.device_id = d.id"
         ") AS r ON true ORDER BY r.enrolled DESC, r.device DESC"
     )
@@ -374,7 +378,10 @@ def _org_devices_sql(page: str, retired: str) -> str:
         f" WHERE m.org_id = %(org)s AND m.kind = 'device' AND m.removed_seq IS NULL{retired}),"
         " page AS MATERIALIZED (SELECT d.id, d.enrolled_at FROM listed d WHERE true"
         f"{page} ORDER BY d.enrolled_at DESC, d.id DESC LIMIT %(limit)s)"
-        " SELECT t.total, r.* FROM (SELECT count(*) AS total FROM (SELECT 1 FROM listed LIMIT %(bound)s) AS c) AS t"
+        " SELECT t.total, r.device, r.kind, r.state, r.last_heartbeat_at, r.agent_version, r.capacity, r.wgs,"
+        " r.assigned_org, r.enrolled, r.name_hint, r.serves_orgs, r.joined, r.sessions, r.vms, r.connected,"
+        f" r.retired_at, r.retired_by, r.retire_reason, r.runner_version, {LOAD_NAMES}"
+        " FROM (SELECT count(*) AS total FROM (SELECT 1 FROM listed LIMIT %(bound)s) AS c) AS t"
         " LEFT JOIN (SELECT d.id AS device, d.kind, d.state, p.last_heartbeat_at, d.agent_version, d.capacity,"
         " ARRAY(SELECT a.wg_id::text FROM hub.wg_device a JOIN hub.wg w ON w.id = a.wg_id WHERE w.org_id = %(org)s"
         " AND a.device_id = d.id AND a.unassigned_seq IS NULL) AS wgs,"
@@ -395,7 +402,7 @@ def _org_devices_sql(page: str, retired: str) -> str:
         " (SELECT count(*) FROM hub.vm v WHERE v.device_id = d.id AND v.state <> 'deleted') END AS vms,"
         # a row whose connection ended keeps the last contact time but is offline (agent_hub.stream.presence)
         " p.disconnected_at IS NULL AS connected, d.retired_at, d.retired_by, d.retire_reason, d.runner_version,"
-        f" {LOAD_COLUMNS}"
+        f" {LOAD_COLUMNS} AS load_history"
         " FROM page q JOIN hub.device d ON d.id = q.id LEFT JOIN hub.device_presence p ON p.device_id = d.id"
         ") AS r ON true ORDER BY r.enrolled DESC, r.device DESC"
     )
