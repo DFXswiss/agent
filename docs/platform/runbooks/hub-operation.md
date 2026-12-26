@@ -118,6 +118,7 @@ The variables below exist from the release that carries the App client of ADR-11
 Without them the reader does not run and every answer of the pull request routes says `reader: "not_configured"`.
 A partial or malformed set of the three App variables refuses the hub's start; the message names the variable and never its value.
 With them the job `pulls.read` reconciles every listed repository every 60 seconds (300 below 1,000 remaining GraphQL points) and writes the reader's state on every core repository.
+Beside it the job `pulls.ready` builds the facts of the pull requests a merge waits for, with the same rate budget (ADR-2939).
 
 1. **The webhook secret** (platform operator): `agent-platform github webhook create --owner DFXswiss` (or `POST /v1/platform/github-hooks {"owner":"DFXswiss"}`) answers the secret once; keep it only for the next step.
    A second hook of the same owner is a rotation (ADR-798 A1.2): the older secret ends after one day.
@@ -671,10 +672,11 @@ None of them holds a request's content, a path ID, a token, a client address or 
 - `hub.device_connections`: one line per start, before the hub listens (`agent_hub.device.rehearsal`): how many of the 10 connections of the device calls have the statements of `GET /v1/device/state` prepared.
   Example: `hub.device_connections prepared=7 unprepared=3 failed=0 devices=2 ms=5003 error=-` (WARNING).
   It is a WARNING on an error, when the limit of 5 s was reached, or when one stayed unprepared although there was a device to read; else INFO.
-  The hub serves in every case: an unprepared connection only makes its own first requests slower.
+  The hub serves in every case: the first request on an unprepared connection prepares its statements and is slower for it.
   `unprepared` without `failed` is the limit; the start then took about 5 s longer than without the preparation.
   `error` names the class and the SQLSTATE of the first failure: `55P03` is a lock not granted within 10 ms, for example during `agent-hub storage-reclaim`, `57014` a statement over 90 ms; another SQLSTATE that repeats is a defect of a statement of the device state.
-  The line counts the connections of the start alone: one the pool opens later, in place of an expired or broken one, is never prepared and not counted, and a request that rolls back drops what was prepared on its connection.
+  The line counts the connections of the start alone: one the pool opens later, in place of an expired or broken one, is not counted, and a request that rolls back drops what was prepared on its connection.
+  In both cases the next request that reads the state on that connection prepares its statements.
 
 Reading them for a period in which the health check failed:
 

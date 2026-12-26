@@ -11,6 +11,10 @@ parameters and its bounds, queries the log store with its own login and answers:
   result; it reaches the task's history sealed under the workgroup key like every result;
 - `{outcome: "failed", code, message, retryable}`: the operation fails with that code, sentence and retry flag (the
   hub's refusals and the log store's, in plain words);
+- `{outcome: "pending"}`: the hub admitted the query and runs it after the request (ADR-1191): the executor asks again
+  with the same body every `ASK_SECONDS` until the answer is there, at most `WAIT_SECONDS` (`timeout`, retryable). While
+  it waits, an ask the hub does not answer is asked again. Only a hub that reads `loki.pending` of this runner's
+  announcement answers it;
 - anything else is `upstream_error` (`BROKEN`).
 
 A hub that cannot be reached, or answers `429` or `5xx`, is `hub_unreachable`, retryable. Any other refusal of the hub
@@ -21,8 +25,10 @@ this device; the hub writes the audit `loki.read`.
 
 from __future__ import annotations
 
+import asyncio
+import time
 from collections.abc import Callable, Mapping
-from typing import Any
+from typing import Any, cast
 
 from agent_runner.loki import access
 from agent_runner.operations.extensions import CheckFailed, OperationContext, OperationFailed
@@ -34,6 +40,10 @@ CODES = frozenset({"rights_denied", "limit_exceeded", "params_invalid", "upstrea
 """The codes the hub answers (`contracts/api/device-loki-query.response.json`)."""
 MAX_MESSAGE = 1200
 UNREACHABLE = "The platform could not reach the hub for the log query; try again."
+SLOW = "The hub has no answer of the log store yet; try again later."
+ASK_SECONDS = 0.25
+WAIT_SECONDS = 40.0
+"""Longer than the hub works on one query: 20 s for the log store, then the shaping and the record."""
 BROKEN = "The hub answered the log query with something that is no result."
 REFUSED = "The hub refused the log query of this device ({code}); nothing was read."
 
@@ -55,6 +65,18 @@ def outcome(answer: Mapping[str, Any]) -> dict[str, Any]:
     raise OperationFailed("upstream_error", message=BROKEN)
 
 
+async def _ask(sync: Any, body: Mapping[str, Any]) -> Mapping[str, Any]:
+    """One request to the hub; its refusal as the operation's failure (module docstring)."""
+    try:
+        return cast(Mapping[str, Any], await sync.client.request("POST", TARGET, body))
+    except HubTransportError:
+        raise OperationFailed("hub_unreachable", retryable=True, message=UNREACHABLE) from None
+    except HubRefusal as refused:
+        if refused.status == 429 or refused.status >= 500:
+            raise OperationFailed("hub_unreachable", retryable=True, message=UNREACHABLE) from None
+        raise OperationFailed("upstream_error", message=REFUSED.format(code=refused.code)) from None
+
+
 async def query(ctx: OperationContext) -> dict[str, Any]:
     try:
         await access.check(ctx.context, ctx.session)
@@ -69,14 +91,17 @@ async def query(ctx: OperationContext) -> dict[str, Any]:
         "attempt": ctx.attempt,
         "params": dict(ctx.params),
     }
-    try:
-        answer = await sync.client.request("POST", TARGET, body)
-    except HubTransportError:
-        raise OperationFailed("hub_unreachable", retryable=True, message=UNREACHABLE) from None
-    except HubRefusal as refused:
-        if refused.status == 429 or refused.status >= 500:
-            raise OperationFailed("hub_unreachable", retryable=True, message=UNREACHABLE) from None
-        raise OperationFailed("upstream_error", message=REFUSED.format(code=refused.code)) from None
+    answer = await _ask(sync, body)
+    until = time.monotonic() + WAIT_SECONDS
+    while answer.get("outcome") == "pending":
+        if time.monotonic() >= until:
+            raise OperationFailed("timeout", retryable=True, message=SLOW)
+        await asyncio.sleep(ASK_SECONDS)
+        try:
+            answer = await _ask(sync, body)
+        except OperationFailed as unanswered:
+            if not unanswered.retryable:
+                raise
     return outcome(answer)
 
 

@@ -42,10 +42,7 @@ from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import audit_rows
 
 PINNED_PROTECTED_PATHS = (
-    ".github/workflows/**",
-    ".github/pr-guard.json",
-    ".github/auto-merge.json",
-    ".github/a38.json",
+    ".github/**",
     ".agent/ci.json",
     "src/agent_cli/a38_guard.py",
     "src/agent_cli/a38_review.py",
