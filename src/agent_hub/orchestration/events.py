@@ -26,6 +26,7 @@ IDLE, QUESTION, FAILED, STOPPED = "idle", "question", "failed", "stopped"
 _OF_STATE: Mapping[str, str] = {
     "result": IDLE,
     "merge": IDLE,
+    "pull": IDLE,
     "question": QUESTION,
     "assigned": QUESTION,
     "failed": FAILED,

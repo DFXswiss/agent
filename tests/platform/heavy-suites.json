@@ -2773,6 +2773,7 @@
       "tests/platform/guest/test_profiles.py",
       "tests/platform/guest/hooks/test_question_rule.py",
       "tests/platform/guest/sessions/test_codex_lifecycle.py",
+      "tests/platform/hub/agents/test_orchestrator_mission.py",
       "tests/platform/tool/test_telegram_files.py"
     ],
     "src/agent_guest/scanner.py": [

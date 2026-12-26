@@ -10,7 +10,7 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.attention.derive import CATEGORIES
+from agent_hub.attention.derive import CATEGORIES, PULL_LACKS
 from agent_hub.audit.chain import AuditHeld
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
@@ -89,7 +89,9 @@ def test_the_event_of_every_reason_of_an_attention_record() -> None:
     assert (found["needs_decision", "question"], found["needs_decision", "approval"]) == ("question", "question")
     assert (found["needs_decision", "merge"], found["done", "closed"]) == ("idle", "stopped")
     assert (found["blocked", "session_failed"], found["blocked", "quota_wait"]) == ("failed", "stopped")
-    assert found["done", "unstarted"] is None
+    assert {found["done", reason] for reason in ("idle", *PULL_LACKS)} == {"idle"}
+    # every reason but the start of a task and the work itself wakes, also one that is added later
+    assert {key for key, kind in found.items() if kind is None and key[0] != "working"} == {("done", "unstarted")}
 
 
 # --- the schedule ---
@@ -144,6 +146,27 @@ def test_an_event_of_a_watched_task_wakes_at_once(hosted: Hosted, state: str, ki
     assert f"- task {task}: {kind}" in found["text"]
     assert hosted.row().last_cause == "event"
     assert hosted.sweep(1) == 0  # an event wakes once
+
+
+def test_an_idle_task_with_an_open_pull_request_wakes_at_once(hosted: Hosted) -> None:
+    """Its record names what the pull request lacks instead of the idle turn, and a change of that alone is no event."""
+    desk, task = hosted.desk, hosted.watched()
+    desk.execute(
+        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at)"
+        " SELECT wg_id, 1, %s, task_id, id, now() FROM hub.session WHERE task_id = %s",
+        bytes(32),
+        task,
+    )
+    hosted.sweep()
+    hosted.passed()
+    hosted.turn(task, "idle")
+    assert desk.rows("SELECT reason FROM hub.task_attention WHERE task_id = %s", task) == [("pull_unread",)]
+    assert hosted.sweep() == 1
+    assert f"- task {task}: idle" in hosted.passed()["text"]
+    desk.execute("DELETE FROM hub.pr_link WHERE task_id = %s", task)
+    hosted.refresh(task)
+    assert desk.rows("SELECT reason FROM hub.task_attention WHERE task_id = %s", task) == [("idle",)]
+    assert hosted.seen()["events"] == 0
 
 
 def test_an_open_question_of_a_watched_task_wakes_at_once(hosted: Hosted) -> None:
