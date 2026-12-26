@@ -470,6 +470,7 @@ Each of these is a blocking defect, whoever ordered the change:
 - A change records an exception to E-96 or weakens its text; only the owner changes the rule.
 
 Not a defect: the update service of the platform's own runner software ([KONZEPT E-96](docs/platform/KONZEPT.md#e-96) point 5, [ADR-1821](docs/platform/adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 14), the owner's own exception of 2026-12-25; it covers that update and nothing else.
+Its entry in `SERVICES` of `tests/platform/test_runner_only_hosts_vms.py` belongs to it and is no defect.
 Not a defect either: fixes of what runs on macOS today until its work package of [runner-host-inventory.md](docs/platform/runner-host-inventory.md) removes it, and the work packages ML-01 to ML-22 themselves.
 
 ## A device decides nothing (E-76)

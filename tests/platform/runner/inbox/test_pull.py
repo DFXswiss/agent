@@ -76,7 +76,7 @@ def test_verified_events_reach_the_consumer_with_their_body(rig: Rig) -> None:
         async with rig.env(world) as env:
             recorder = Recorder()
             inbox = await ready(env, recorder)
-            assert await inbox.pull_all() == 4
+            assert await inbox.pull_all() == 2
             assert [(e.scope_seq, e.author, e.body["text"]) for e in recorder.seen] == [
                 (1, pid("alice"), "Grüße p1"),
                 (4, pid("bob"), "Grüße p2"),
@@ -86,16 +86,20 @@ def test_verified_events_reach_the_consumer_with_their_body(rig: Rig) -> None:
             assert first.event_id == pid("event/a/p1")
             assert first.sealed["header"] == dict(first.header)
             assert first.received_at == "2026-11-21T12:31:00.000Z"
+            world.heads = True  # the setting and the profile have no consumer here: the cursor passes them
+            assert await inbox.pull_all() == 0
             assert await cursors(env) == {wg: 5, spec.org: 2}
             assert set(inbox.drained) == {wg, spec.org}  # pulled to the end (ADR-433: a start reads settings only then)
             assert await rejections(env) == []
             assert await inbox.pull_all() == 0
             assert len(recorder.seen) == 2
-            assert inbox.pulls == 2
+            assert inbox.pulls == 3
             query = env.hub.targets("/v1/device/pull")[-1]
             assert (
                 query
-                == "/v1/device/pull?" + "&".join(sorted([f"cursor={spec.org}:2", f"cursor={wg}:5"])) + "&limit=200"
+                == "/v1/device/pull?"
+                + "&".join(sorted([f"cursor={spec.org}:2", f"cursor={wg}:5"]))
+                + "&kinds=prompt&heads=true&limit=200"
             )
 
     asyncio.run(body())
@@ -164,11 +168,11 @@ def test_events_failing_verification_are_audited_and_skipped(rig: Rig) -> None:
         world.add_event(wg, 2, not_writer)
         world.add_event(wg, 3, device_kind)
         world.add_event(wg, 4, wrong_scope)
-        world.add_event(wg, 5, {"header": "nope"})
+        world.add_event(wg, 5, {"header": {"kind": "prompt"}})
         world.add_event(wg, 6, prompt(spec, label="ok"))
         async with rig.env(world) as env:
             env.hub.check = lambda *_args: None  # type: ignore[method-assign]
-            recorder = Recorder()
+            recorder = Recorder(frozenset({"prompt", "session.hook"}))
             inbox = await ready(env, recorder)
             assert await inbox.pull_all() == 6
             assert [e.event_id for e in recorder.seen] == [pid("event/a/ok")]
@@ -209,7 +213,9 @@ def test_events_without_a_consumer_only_move_the_cursor(rig: Rig) -> None:
         world.add_event(spec.default_wg, 1, prompt(spec, label="p", epoch=7))  # no key for epoch 7 is needed
         async with rig.env(world) as env:
             inbox = await ready(env, Recorder(frozenset({"settings.workgroup"})))
-            assert await inbox.pull_all() == 1
+            assert await inbox.pull_all() == 0  # begun at position 0 (`World.heads`), the prompt is not sent
+            world.heads = True
+            assert await inbox.pull_all() == 0
             assert await cursors(env) == {spec.default_wg: 1}
             assert env.hub.targets("/v1/device/wraps") == ["/v1/device/wraps"]
 
@@ -362,6 +368,7 @@ def test_unexpected_scopes_and_invalid_pages(rig: Rig) -> None:
                             }
                         ],
                         "more": True,
+                        "heads": {spec.default_wg: 0, spec.org: 0},
                     },
                     {},
                 ),
@@ -542,8 +549,8 @@ def test_a_replayed_event_is_refused(rig: Rig, monkeypatch: pytest.MonkeyPatch) 
             assert len(recorder.seen) == 1
             assert await rejections(env) == [(f"{spec.default_wg}:2", "event_conflict")]
             monkeypatch.setattr(pull, "MAX_SEEN", 1)
-            inbox.remember("x")
-            assert inbox.seen == {"x"}
+            inbox.remember("x", "a:1")
+            assert inbox.seen == {"x": "a:1"}
 
     asyncio.run(body())
 
@@ -960,7 +967,6 @@ def test_a_refresh_that_raised_in_a_begin_keeps_no_slot(rig: Rig, monkeypatch: p
             await inbox.pull_all()
             assert calls == ["down"]  # in the begin of the workgroup; the org scope's slot came after it
             assert f"runner.inbox begin_failed scope={wg}" in env.log()
-            assert inbox.asked is None
             assert inbox.missing == {}
             monkeypatch.setattr(reconcile_wraps, "sync_wraps", original)
             world.wraps.append(wrap_for("alice", "wg", wg, 2))
@@ -973,9 +979,9 @@ def test_a_refresh_that_raised_in_a_begin_keeps_no_slot(rig: Rig, monkeypatch: p
 
 
 def test_a_refresh_that_raised_after_one_that_returned_keeps_no_slot(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Review 2 of #2462 at 5f98960: an earlier pull's refresh returned (`asked` is set), a later pull's refresh raises
-    in a scope's begin; a slot met after it in that pull is not kept with the state of the earlier refresh (`asked` is
-    cleared when a refresh starts), and the next pull asks again."""
+    """Review 2 of #2462 at 5f98960: an earlier pull's refresh returned, a later pull's refresh raises
+    in a scope's begin; a slot met after it in that pull is not kept with the state of the earlier refresh (each pull
+    keeps its own, `_Refresh`), and the next pull asks again."""
 
     async def body() -> None:
         world, spec = one_org()
@@ -1000,8 +1006,6 @@ def test_a_refresh_that_raised_after_one_that_returned_keeps_no_slot(rig: Rig, m
 
             monkeypatch.setattr(reconcile_wraps, "sync_wraps", unsure)
             await inbox.pull_all()
-            earlier = inbox.asked
-            assert earlier is not None  # the refresh returned
             assert inbox.missing == {}  # its only slot was left for later
             profile = seal(spec, "alice", "org.profile", scope="org", label="o2", epoch=2, body={"name": "n"})
             world.add_event(spec.org, 1, profile)
@@ -1009,7 +1013,6 @@ def test_a_refresh_that_raised_after_one_that_returned_keeps_no_slot(rig: Rig, m
             await inbox.pull_all()
             assert f"runner.inbox begin_failed scope={wg}" in env.log()
             assert inbox.missing == {}, "a slot was kept with the state of an earlier refresh"
-            assert inbox.asked is None
             monkeypatch.setattr(reconcile_wraps, "sync_wraps", original)
             world.wraps.append(wrap_for("alice", "org", spec.org, 2))
             before = asked(env)
@@ -1239,16 +1242,15 @@ def test_the_missing_slots_are_bounded_and_signals_need_an_inbox(rig: Rig, monke
             inbox = Inbox(env.context, [])
             book = book_for(env.context)
             monkeypatch.setattr(pull, "MAX_SEEN", 1)
-            inbox._note(book, ("wg", "a", 1), found=False, refreshed=False)  # no refresh in this pull: nothing known
-            inbox._note(book, ("wg", "a", 1), found=False, refreshed=True)  # the refresh did not return (`asked` None)
+            inbox._note(book, ("wg", "a", 1), found=False, began=None)  # no refresh of this pull returned
             assert inbox.missing == {}
-            inbox.asked = (0, pull.heads(book))
-            inbox._note(book, ("wg", "a", 1), found=False, refreshed=True)
-            inbox._note(book, ("wg", "a", 1), found=False, refreshed=True)  # the same slot again: no clearing
+            began = (0, pull.heads(book))
+            inbox._note(book, ("wg", "a", 1), found=False, began=began)
+            inbox._note(book, ("wg", "a", 1), found=False, began=began)  # the same slot again: no clearing
             assert inbox.missing == {("wg", "a", 1): (0, (None, None, None))}  # no org, no logs verified
-            inbox._note(book, ("wg", "b", 1), found=False, refreshed=True)
+            inbox._note(book, ("wg", "b", 1), found=False, began=began)
             assert generations(inbox) == {("wg", "b", 1): 0}
-            inbox._note(book, ("wg", "b", 1), found=True, refreshed=False)
+            inbox._note(book, ("wg", "b", 1), found=True, began=None)
             assert inbox.missing == {}
             assert pull.judged(book, ("org", "o", 1), (7, {"o": 3})) == ("o", 3, 7)
             pull.wraps_hinted(object())  # a daemon without an inbox: nothing waits
