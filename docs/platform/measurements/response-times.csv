@@ -765,7 +765,7 @@ POST /v1/notifications/read,4.1,2026-12-26T11:01:12.059Z,
 
 GET /v1/operations/{id},4.1,2026-12-26T11:01:12.656Z,
 
-POST /v1/orgs,8.8,2026-12-26T11:12:26.116Z,
+POST /v1/orgs,24.9,2026-12-26T15:51:23.536Z,
 
 GET /v1/orgs/{org},3.4,2026-12-26T10:21:56.336Z,
 
@@ -861,7 +861,7 @@ POST /v1/orgs/{org}/kas/reveal,2.9,2026-12-26T11:02:09.132Z,
 
 GET /v1/orgs/{org}/log,3.1,2026-12-26T11:03:03.448Z,
 
-POST /v1/orgs/{org}/log,8.8,2026-12-26T11:12:26.092Z,
+POST /v1/orgs/{org}/log,31.9,2026-12-26T15:51:12.464Z,
 
 GET /v1/orgs/{org}/main-agents,3.6,2026-12-26T09:30:16.387Z,
 
