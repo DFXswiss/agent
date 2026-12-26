@@ -56,8 +56,42 @@ describe('the overview', () => {
     expect(screen.getByRole('link', { name: '14' })).toHaveAttribute('href', `${PATH}/tests?state=due&org=${t.org}`);
     // an absent figure is a dash that is read as "no data", never a zero
     expect(screen.getAllByText('no data')).toHaveLength(2);
-    expect(screen.getByText('1 without a known name')).toBeInTheDocument();
-    expect(screen.getAllByText('1 not up to date').length).toBeGreaterThan(0);
+    const missing = screen.getByTestId('github-owner.missing');
+    expect(missing).toHaveTextContent('Repositories not up to date: Pull requests 1, Test runs 1');
+    expect(missing).not.toHaveTextContent('Endpoints');
+    expect(missing).toHaveTextContent('1 maintained repository without a known name');
+  });
+
+  it('says nothing about missing data while everything is up to date, and puts only several cards side by side', async () => {
+    const columns = () => screen.getAllByTestId('github-owner.repo')[0]!.parentElement!.className;
+    mount(await world(page()), SCREEN, PATH);
+    expect(await screen.findByTestId('github-owner.repo')).toBeInTheDocument();
+    expect(screen.queryByTestId('github-owner.missing')).toBeNull();
+    expect(columns()).not.toContain('grid-cols-2');
+    cleanup();
+    mount(await world(page({ repos: [repo(), repo({ repo: 'invented/two' })] })), SCREEN, PATH);
+    expect(await screen.findAllByTestId('github-owner.repo')).toHaveLength(2);
+    expect(columns()).toContain('min-[1181px]:grid-cols-2');
+  });
+
+  it('names the figures of the last list only where the hub holds one', async () => {
+    const develop = (values: Json) => ({
+      develop: { 'test-results': file(values), 'response-times': NO_FILE },
+      staging: { 'test-results': file(), 'response-times': file() },
+    });
+    for (const [state, held, never] of [
+      ['waiting', 'a newer list is still being read, figures of the last one', 'list not read yet'],
+      ['refused', 'the new list is not readable, figures of the last one', 'list not readable'],
+    ] as const) {
+      const lists = [develop({ state }), develop({ state, counts: null, written_at: null })];
+      const answer = page({ repos: lists.map((item, at) => repo({ repo: `invented/${at}`, lists: item })) });
+      mount(await world(answer), SCREEN, PATH);
+      const [first, second] = await screen.findAllByTestId('github-owner.tests');
+      expect(first).toHaveTextContent(held);
+      expect(second).toHaveTextContent(never);
+      expect(second).not.toHaveTextContent('figures of the last one');
+      cleanup();
+    }
   });
 
   it('marks an ignored entry nobody repairs, and names the pull request or task of the others', async () => {
@@ -220,13 +254,42 @@ describe('the lists', () => {
       entries({
         total: 0,
         entries: [],
-        repos: [facts('bare', { state: 'none' }), facts('late', { state: 'waiting' })],
+        repos: [
+          facts('bare', { state: 'none', counts: null }),
+          facts('first', { state: 'waiting', counts: null }),
+          facts('late', { state: 'waiting' }),
+        ],
       }),
     );
     mount(t, SCREEN, `${PATH}/endpoints`);
-    expect(await screen.findByTestId('github-owner.entries.unread')).toHaveTextContent('Without data: bare');
-    expect(screen.getByTestId('github-owner.entries.stale')).toHaveTextContent('Not up to date: late');
+    expect(await screen.findByTestId('github-owner.entries.unread')).toHaveTextContent('Without data: bare, first');
+    expect(screen.getByTestId('github-owner.entries.stale')).toHaveTextContent(/^Not up to date: late$/);
     expect(screen.getByTestId('github-owner.entries.empty')).toHaveTextContent('No entry matches.');
+  });
+
+  it('never says "without data" of a repository with rows of one of both lists', async () => {
+    const t = await world();
+    const both = (name: string, times: Json, problem: string | null = null) => ({
+      repo: `invented/${name}`,
+      read_at: null,
+      problem,
+      lists: { 'test-results': file(), 'response-times': file(times) },
+    });
+    t.client.on(rows(t), () =>
+      entries({
+        repos: [
+          both('tests-only', { state: 'none', counts: null }),
+          both('half-read', { state: 'waiting', counts: null }),
+          both('old', {}, 'stale'),
+          both('current', {}),
+        ],
+      }),
+    );
+    mount(t, SCREEN, `${PATH}/ignored`);
+    expect(await screen.findByTestId('github-owner.entries.stale')).toHaveTextContent(
+      /^Not up to date: half-read, old$/,
+    );
+    expect(screen.queryByTestId('github-owner.entries.unread')).toBeNull();
   });
 
   it('calls an endpoint never measured and a test run never run, in the filter and in the row', async () => {
@@ -252,6 +315,9 @@ describe('the lists', () => {
     mount(t, SCREEN, `${PATH}/ignored`);
     expect(await screen.findByText('Assigned to nobody')).toBeInTheDocument();
     expect(t.client.of(rows(t))[0]!.target.split('?')[1]).toBe('state=ignored');
+    // without a choice the hub answers develop, so the filter never says "All" for it
+    const options = within(screen.getByLabelText('Branch')).getAllByRole('option');
+    expect(options.map((option) => option.textContent)).toEqual(['develop', 'staging']);
   });
 
   it('shows the same page for an unknown owner and names a failed read', async () => {

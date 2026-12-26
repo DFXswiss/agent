@@ -5,7 +5,7 @@ import { Link } from 'react-router-dom';
 import type { Hold, Release } from '../../../core/github/owner';
 import { StateLabel } from '../../calm/StateLabel';
 import { useI18n } from '../../i18n';
-import { entriesPath, LINK, listKey, useCount } from './parts';
+import { entriesPath, LINK, listKey, TOUCH, useCount } from './parts';
 
 /** The items of the release gate with words of their own; every other one is named as it is. */
 const GATE_ITEMS: Readonly<Record<string, string>> = {
@@ -79,7 +79,7 @@ export function ReleaseLines(props: {
   const found = release.holds.flatMap((hold) => lines(owner, org, repo, release.base, hold));
   return (
     <div className="flex min-w-0 flex-col gap-1" data-testid="github-owner.release" data-number={release.number}>
-      <Link className={`${LINK} text-sm font-medium`} to={pullPath} title={release.title}>
+      <Link className={`${LINK} ${TOUCH} -mt-3 self-start text-sm md:mt-0 font-medium`} to={pullPath} title={release.title}>
         {t('github-owner.release.pull', { number: String(release.number), head: release.head, base: release.base })}
       </Link>
       {found.length === 0 ? (
@@ -96,7 +96,7 @@ export function ReleaseLines(props: {
               {line.to === undefined ? (
                 line.text
               ) : (
-                <Link className={LINK} to={line.to}>
+                <Link className={`${LINK} ${TOUCH}`} to={line.to}>
                   {line.text}
                 </Link>
               )}

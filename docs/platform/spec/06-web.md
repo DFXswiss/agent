@@ -3753,19 +3753,22 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
 
 - Purpose: the address of an organization on GitHub with the host of the platform (`https://agent.dfx.swiss/github/DFXswiss`) shows the state of its maintained repositories; the owner is matched without case and with or without a trailing slash.
 - Data: only `GET /v1/orgs/{org}/github/{owner}` and `.../entries` of the Agent API, asked in every organization of the user (`core/github/owner.ts`), and again on a live frame `pulls` of one of them.
-  The page computes no figure; a figure the hub has no data for is a dash, never 0, and names how many repositories are not up to date.
+  The page computes no figure; a figure the hub has no data for is a dash, never 0; one line below the figures says for how many repositories the pull requests, test runs or endpoints are not up to date.
 - Rights: an owner without a repository the user may see and one of an organization the user is no member of show the same sentence, without a name or a number.
 - Head: the owner with "On GitHub" and seven figures, each a link to the rows it counts: maintained repositories, open pull requests, ignored entries, red and due test runs, due endpoints and endpoints over 100 ms.
+  The whole tile is the link; where two tiles stand in a row, the third one takes its row alone, so no spot stays empty.
 - Ignored test runs and endpoints: at most ten, the soonest expiry first, then "Show all {n}" to `/github/:owner/ignored`; each with its repository, result, expiry and the task or pull request that repairs it, or the mark "Assigned to nobody".
 - One card per repository: its open pull requests, each counted in one state (conflict, red, ready, in review, in progress), the CI of its branches, its open release pull requests, and the test runs and endpoints of `develop` by state with those that expire within 12 hours.
   What holds a release stands in plain words (`holds.tsx`), each number a link to its rows on the branch the release is judged on; an item of the gate the client does not know is shown with its name and state.
+  From 1181 px two cards stand side by side, below one under the other; a single card takes the whole width.
 - Lists: `/github/:owner/tests`, `/github/:owner/endpoints` and `/github/:owner/ignored` in the shared sub-page shell (list `github-owner.entries`), filtered by the hub by repository (`?repo=`), state (`?state=`) and branch (`?branch=`), 100 a page with "Load more".
-  They name the repositories whose list is absent or not up to date.
+  They name the repositories the hub holds no row of in any list asked for, and those with a list that is not up to date.
+  Without a choice the branch is `develop`, and the filter says so instead of "All" (`FilterDef.all`).
   An endpoint without a measurement is "never measured", a test run without a run "never run", in the filter and in the row.
   While the hub holds none of the lists asked for (`total` null), they show no number and say that no list was read yet.
 - The hub serves the pages with status 200 for their routes and every spelling of them the client accepts (`DEEP_LINK` of `agent_hub.static_routes`).
 - The view type of the UI health report is `other`; the volume gate measures the pages in `e2e/volume/github-owner.spec.ts`.
-- Test IDs of the overview: `github-owner.screen` (`data-status`), `github-owner.summary`, `github-owner.ignored`, `github-owner.repo`, `github-owner.pulls`, `github-owner.ci`, `github-owner.releases`, `github-owner.count` (`data-state`), `github-owner.none`, `github-owner.failed`, `github-owner.retry`.
+- Test IDs of the overview: `github-owner.screen` (`data-status`), `github-owner.summary`, `github-owner.missing`, `github-owner.ignored`, `github-owner.repo`, `github-owner.pulls`, `github-owner.ci`, `github-owner.releases`, `github-owner.count` (`data-state`), `github-owner.none`, `github-owner.failed`, `github-owner.retry`.
 - Test IDs of the lists: `github-owner.entries` (`.back`, `.total`, `.unread`, `.stale`, `.empty`, `.failed`), `github-owner.entry` (`data-state`).
 
 ## 6. Whiteboards and notifications

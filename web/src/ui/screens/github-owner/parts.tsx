@@ -21,6 +21,11 @@ import { repoPath } from '../repos/parts';
 export const LINK =
   'text-blue-800 underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700';
 
+/** A link on a line of its own or beside short facts: a full touch target below `md`, as high as its text from there. */
+export const TOUCH = 'inline-flex min-h-11 min-w-11 max-w-full items-center md:min-h-0 md:min-w-0';
+/** The same inside a row of a table or list: the negative margin keeps the row as high as its text. */
+const TOUCH_IN_ROW = `relative z-[1] -my-3 md:my-0 ${TOUCH}`;
+
 /** The words of a list in the keys of the catalog. */
 export const listKey = (list: ListName): 'tests' | 'times' => (list === TESTS ? 'tests' : 'times');
 
@@ -91,14 +96,18 @@ export function ReadAt({ facts, now }: { readonly facts: ReadFacts; readonly now
 
 const FILE_TONE: Readonly<Record<string, Tone>> = { refused: 'bad', none: 'neutral' };
 
+/** The words of the states that name the figures of the last list, where the hub never held one. */
+const FIRST: Readonly<Partial<Record<ListFile['state'], string>>> = { waiting: 'unread', refused: 'unreadable' };
+
 /** The state of a list that is not simply current: that there is none, or which figures the page shows instead. */
 export function FileNote({ file, now }: { readonly file: ListFile; readonly now: number }) {
   const { t } = useI18n();
   if (file.state === 'current') return null;
+  const word = (file.counts === null && FIRST[file.state]) || file.state;
   return (
     <span className="flex min-w-0 flex-wrap items-center gap-x-2 text-xs text-gray-600">
       <StateLabel
-        label={t(`github-owner.file.${file.state}`)}
+        label={t(`github-owner.file.${word}`)}
         tone={FILE_TONE[file.state] ?? 'warn'}
         code={file.state}
         wrap
@@ -131,7 +140,7 @@ export function TargetLabel({ org, entry }: { readonly org: string; readonly ent
   if (target.kind === 'pull') {
     return (
       <Link
-        className={`relative z-[1] ${LINK}`}
+        className={`${TOUCH_IN_ROW} ${LINK}`}
         to={`${ownerPath(target.repo.split('/')[0]!)}/${encodeURIComponent(bareName(target.repo))}/pull/${target.number}`}
         data-testid="github-owner.target"
         data-kind="pull"
@@ -149,7 +158,7 @@ export function TargetLabel({ org, entry }: { readonly org: string; readonly ent
   }
   return (
     <Link
-      className={`relative z-[1] ${LINK}`}
+      className={`${TOUCH_IN_ROW} ${LINK}`}
       to={`/o/${encodeURIComponent(org)}/t/${encodeURIComponent(target.taskId)}`}
       data-testid="github-owner.target"
       data-kind="task"
@@ -178,7 +187,7 @@ export function useResult(): (entry: Entry) => { readonly text: string; readonly
 /** The page of a repository's pull requests in the app. */
 export function RepoLink({ org, repo, children }: { org: string; repo: string; children: ReactNode }) {
   return (
-    <Link className={LINK} to={repoPath(org, repo)} data-testid="github-owner.repo.link">
+    <Link className={`${TOUCH_IN_ROW} ${LINK}`} to={repoPath(org, repo)} data-testid="github-owner.repo.link">
       {children}
     </Link>
   );

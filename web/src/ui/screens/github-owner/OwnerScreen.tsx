@@ -2,7 +2,7 @@
 // and with or without a slash at its end.
 //
 // - The head names the owner with "On GitHub", then the seven figures of its maintained repositories, each a link to
-//   the rows it counts, a dash where the hub has no data and a hint how many repositories are not up to date.
+//   the rows it counts, a dash where the hub has no data, and one line how many repositories are not up to date.
 // - The ignored test runs and endpoints, the soonest expiry first, at most ten with "Show all" to their sub-page; an
 //   entry nobody repairs is marked.
 // - One card per repository: its pull requests by state, the CI of its branches, its open release pull requests with
@@ -58,6 +58,7 @@ import {
   ReadAt,
   RepoLink,
   TargetLabel,
+  TOUCH,
   useCount,
   useResult,
 } from './parts';
@@ -110,27 +111,11 @@ const REPOS_ID = 'repositories';
 
 function useFigures(page: OwnerPage): (names: readonly Total[]) => Figure[] {
   const { t, locale } = useI18n();
-  const count = useCount();
-  const { totals, missing } = page;
-  const stale: Readonly<Record<Total, number>> = {
-    repos: 0,
-    pulls: missing.pulls,
-    // both lists stand behind this figure: the one with more repositories that are not up to date says how many
-    ignored: Math.max(missing[TESTS], missing[TIMES]),
-    tests_red: missing[TESTS],
-    tests_due: missing[TESTS],
-    times_due: missing[TIMES],
-    times_slow: missing[TIMES],
-  };
   return (names) =>
     names.map((id) => {
-      const value = totals[id];
+      const value = page.totals[id];
       const behind = BEHIND[id];
       const text = value === null ? null : formatNumber(value, locale);
-      const hint =
-        id === 'repos'
-          ? missing.repos > 0 && count('github-owner.missing.repos', missing.repos)
-          : stale[id] > 0 && count('github-owner.missing.stale', stale[id]);
       return {
         id,
         label: t(`github-owner.figure.${id}`),
@@ -141,30 +126,54 @@ function useFigures(page: OwnerPage): (names: readonly Total[]) => Figure[] {
               <span className="sr-only">{t('github-owner.unknown.spoken')}</span>
             </>
           ) : (
+            // the whole tile is the target, not only its number
             <Link
-              className="hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700"
+              className="hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 after:absolute after:inset-0"
               to={behind === undefined ? `#${REPOS_ID}` : entriesPath(page.owner, { ...behind, org: page.org })}
             >
               {text}
             </Link>
           ),
-        ...(hint !== false && { hint }),
         ...(value !== null && value > 0 && TONES[id] !== undefined && { tone: TONES[id] }),
       };
     });
 }
+
+/** How many repositories each kind of data is absent or old for, in one line under the figures. */
+function Missing({ missing }: { readonly missing: OwnerPage['missing'] }) {
+  const { t, locale } = useI18n();
+  const count = useCount();
+  const kinds = (['pulls', TESTS, TIMES] as const)
+    .filter((kind) => missing[kind] > 0)
+    .map((kind) => {
+      const name = t(`github-owner.${kind === 'pulls' ? kind : listKey(kind)}`);
+      return `${name} ${formatNumber(missing[kind], locale)}`;
+    });
+  if (missing.repos === 0 && kinds.length === 0) return null;
+  return (
+    <div className="text-xs text-gray-600" data-testid="github-owner.missing">
+      {kinds.length > 0 && <p>{t('github-owner.missing.stale', { kinds: kinds.join(', ') })}</p>}
+      {missing.repos > 0 && <p>{count('github-owner.missing.repos', missing.repos, true)}</p>}
+    </div>
+  );
+}
+
+/** Two columns of tiles fit up to 501 px: there the third tile of the first group takes its whole row. */
+const TILES =
+  'flex min-w-0 flex-col gap-2 px-4 pb-4 md:gap-4 max-[501px]:[&_dl>:last-child:nth-child(odd)]:col-span-full';
 
 function Summary({ page }: { readonly page: OwnerPage }) {
   const { t } = useI18n();
   const figures = useFigures(page);
   return (
     <Card title={t('github-owner.summary')} testId="github-owner.summary">
-      <div className="flex min-w-0 flex-col gap-4 px-4 pb-4">
+      <div className={TILES}>
         <Overview figures={figures(['repos', 'pulls', 'ignored'])} testId="github-owner.overview" />
         <Overview
           figures={figures(['tests_red', 'tests_due', 'times_due', 'times_slow'])}
           testId="github-owner.lists"
         />
+        <Missing missing={page.missing} />
       </div>
     </Card>
   );
@@ -238,12 +247,18 @@ function Ignored({ page, now }: { readonly page: OwnerPage; readonly now: number
   );
 }
 
-/** One line of a repository's card: what it is about, then its facts. */
-function Facts({ label, children, testId }: { label: string; children: ReactNode; testId: string }) {
+/** One line of a repository's card: what it is about, then its facts. Facts that are `links` are higher than their text
+ *  on the phone; the space above their text stands over the label's line there, not below it. */
+function Facts(props: { label: string; children: ReactNode; testId: string; links?: boolean }) {
+  const { label, children, testId, links = false } = props;
   return (
     <div className="grid min-w-0 grid-cols-1 gap-1 sm:grid-cols-[120px_minmax(0,1fr)] sm:gap-4" data-testid={testId}>
       <dt className="text-sm text-gray-600">{label}</dt>
-      <dd className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 text-sm">{children}</dd>
+      <dd
+        className={`flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 text-sm ${links ? '-mt-3 md:mt-0' : ''}`.trim()}
+      >
+        {children}
+      </dd>
     </div>
   );
 }
@@ -294,13 +309,17 @@ function ListFacts(props: { page: OwnerPage; repo: OwnerRepo; list: ListName; fi
   const count = useCount();
   const { counts } = file;
   return (
-    <Facts label={t(`github-owner.${listKey(list)}`)} testId={`github-owner.${listKey(list)}`}>
+    <Facts
+      label={t(`github-owner.${listKey(list)}`)}
+      testId={`github-owner.${listKey(list)}`}
+      links={counts !== null && counts.total > 0}
+    >
       {counts !== null && counts.total === 0 && <span className="text-gray-600">{t('github-owner.count.empty')}</span>}
       {counts !== null &&
         COUNTED.filter(({ name }) => counts[name] > 0).map(({ name, tone }) => (
           <Link
             key={name}
-            className={LINK}
+            className={`${LINK} ${TOUCH}`}
             to={entriesPath(page.owner, { page: list, org: page.org, repo: repo.repo, state: name })}
             data-testid="github-owner.count"
             data-state={name}
@@ -379,7 +398,8 @@ function Owner({ page }: { readonly page: OwnerPage }) {
         className="flex min-w-0 scroll-mt-4 flex-col gap-4"
         aria-label={t('github-owner.repos.title')}
       >
-        <div className="grid min-w-0 grid-cols-1 gap-4 xl:grid-cols-2">
+        {/* two cards side by side where both have room; a single one takes the whole width, as the cards above it */}
+        <div className={`grid min-w-0 grid-cols-1 gap-4 ${page.repos.length > 1 ? 'min-[1181px]:grid-cols-2' : ''}`}>
           {page.repos.map((repo) => (
             <RepoCard key={repo.repo} page={page} repo={repo} now={now} />
           ))}

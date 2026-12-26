@@ -12,6 +12,7 @@ import {
   type EntryPage,
   type EntryQuery,
   LIST_BRANCHES,
+  type ListFile,
   type ListName,
   loadEntries,
   TESTS,
@@ -147,14 +148,17 @@ function useEntries(owner: string, orgs: string | null, query: EntryQuery) {
 function Intro({ page }: { readonly page: EntryPage }) {
   const { t } = useI18n();
   const count = useCount();
-  const names = (wanted: (state: string, stale: boolean) => boolean) =>
+  const names = (wanted: (files: readonly ListFile[], old: boolean) => boolean) =>
     page.repos
-      .filter((repo) => Object.values(repo.lists).some((file) => wanted(file.state, repo.problem !== null)))
+      .filter((repo) => wanted(Object.values(repo.lists), repo.problem !== null))
       .map((repo) => bareName(repo.repo))
       .join(', ');
-  const unread = names((state) => state === 'none' || state === 'unread');
+  // a repository has no data only while the hub holds no row of any list asked for; with rows of one of them, a list
+  // that is not up to date makes it old, and one it does not keep changes nothing
+  const absent = (files: readonly ListFile[]) => files.every((file) => file.counts === null);
+  const unread = names(absent);
   const stale = names(
-    (state, old) => ['failed', 'waiting', 'refused', 'gone'].includes(state) || (state === 'current' && old),
+    (files, old) => !absent(files) && (old || files.some((file) => file.state !== 'current' && file.state !== 'none')),
   );
   return (
     <div className="flex min-w-0 flex-col gap-1 text-sm text-gray-700">
@@ -215,6 +219,8 @@ function Entries({ page }: { readonly page: ListName | 'ignored' }) {
       {
         key: 'branch',
         label: t('github-owner.filter.branch'),
+        // the lists of a branch stand alone: without a choice the hub answers develop, never both
+        all: 'develop',
         options: LIST_BRANCHES.filter((name) => name !== 'develop').map((name) => ({ value: name, label: name })),
       },
     ],

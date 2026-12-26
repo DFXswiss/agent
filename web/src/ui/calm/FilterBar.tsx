@@ -29,6 +29,8 @@ export interface FilterDef {
   /** The key of the filter in `values` and in the address. */
   readonly key: string;
   readonly label: string;
+  /** What the empty value says where it is no "All", for example the option the hub takes without a choice. */
+  readonly all?: string;
   readonly options: readonly FilterOption[];
 }
 
@@ -117,7 +119,7 @@ function FilterSelect(props: {
         data-testid={`${testId}.select`}
         data-key={filter.key}
       >
-        <option value="">{t('calm.filter.all')}</option>
+        <option value="">{filter.all ?? t('calm.filter.all')}</option>
         {filter.options.map((option) => (
           <option key={option.value} value={option.value}>
             {option.label}

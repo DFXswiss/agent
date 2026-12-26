@@ -57,6 +57,12 @@ describe('FilterBar', () => {
     expect(onChange).toHaveBeenLastCalledWith('q', 'max');
   });
 
+  it('says what the empty value means where it is not "All"', () => {
+    mount(bar({ filters: [{ ...STATE, all: 'Newest' }] }).node);
+    const options = within(screen.getByLabelText('State')).getAllByRole('option');
+    expect(options.map((option) => option.textContent)).toEqual(['Newest', 'Open', 'Closed']);
+  });
+
   it('puts the filters that do not fit behind "More filters" with the number of active ones', async () => {
     const user = userEvent.setup();
     const { node, onChange } = bar({
