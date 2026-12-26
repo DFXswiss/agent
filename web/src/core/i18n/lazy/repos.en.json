@@ -126,6 +126,7 @@
   "rules.title": "When the hub merges",
   "rules.intro": "When the hub merges a finished pull request by itself, per repository and target branch. Without a rule it merges after both reviews. A change counts with the hub's next decision; conflicts, checks and every other condition stay.",
   "rules.list": "Rules",
+  "rules.all": "Show all {count} rules",
   "rules.none": "No rule is set: every pull request merges after both reviews.",
   "rules.set": "Set a rule",
   "rules.repo": "Repository",

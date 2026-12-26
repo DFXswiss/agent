@@ -20,7 +20,9 @@ import {
 } from '../../../core/repos/mergeRules';
 import { requestErrorCode } from '../../../core/requests/client';
 import { Card, CARD_BODY, CARD_FORM, FORM_FIELD, FORM_LABEL } from '../../calm/Card';
+import { Disclosure } from '../../calm/Disclosure';
 import { Info } from '../../calm/Info';
+import { OVERVIEW_LIMIT } from '../../calm/Overview';
 import { Page, PageHead } from '../../calm/Page';
 import { type Column, ResponsiveTable } from '../../calm/ResponsiveTable';
 import { TimeLabel } from '../../calm/TimeLabel';
@@ -62,6 +64,9 @@ function useRules(org: string): Read & { readonly reload: () => void; readonly p
   return { ...(read?.org === org ? read.value : { status: 'loading' as const }), reload, put };
 }
 
+const ruleKey = (rule: StoredRule): string => `${rule.repo} ${rule.base}`;
+
+/** The first ten rules in the card table, the rest in place on request (calm pages C3). */
 function Rules({ rules }: { readonly rules: readonly StoredRule[] }) {
   const { t } = useI18n();
   const columns: readonly Column<StoredRule>[] = [
@@ -81,20 +86,34 @@ function Rules({ rules }: { readonly rules: readonly StoredRule[] }) {
       cell: (rule) => <TimeLabel at={Date.parse(rule.setAt)} testId="merge-rules.set-at" />,
     },
   ];
+  const rest = rules.slice(OVERVIEW_LIMIT);
   return (
-    <ResponsiveTable
-      card
-      capped
-      label={t('repos.rules.list')}
-      title={t('repos.rules.list')}
-      count={rules.length}
-      columns={columns}
-      rows={rules}
-      limit={rules.length}
-      getKey={(rule) => `${rule.repo} ${rule.base}`}
-      empty={t('repos.rules.none')}
-      testId="merge-rules.table"
-    />
+    <>
+      <ResponsiveTable
+        card
+        label={t('repos.rules.list')}
+        title={t('repos.rules.list')}
+        count={rules.length}
+        columns={columns}
+        rows={rules}
+        getKey={ruleKey}
+        empty={t('repos.rules.none')}
+        testId="merge-rules.table"
+      />
+      {rest.length > 0 && (
+        <Disclosure summary={t('repos.rules.all', { count: String(rules.length) })} testId="merge-rules.all">
+          <ResponsiveTable
+            card
+            label={t('repos.rules.list')}
+            columns={columns}
+            rows={rest}
+            limit={rest.length}
+            getKey={ruleKey}
+            testId="merge-rules.rest"
+          />
+        </Disclosure>
+      )}
+    </>
   );
 }
 

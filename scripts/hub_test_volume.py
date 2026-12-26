@@ -71,6 +71,7 @@ from psycopg_pool import ConnectionPool
 from agent_guest import contentfree
 from agent_hub import vm_size
 from agent_hub.agents.store import acting_user
+from agent_hub.automerge import mergerules
 from agent_hub.capacity import starts
 from agent_hub.community import crypto as community_format
 from agent_hub.community import distribution as community_keys
@@ -161,6 +162,7 @@ COUNTS: dict[str, int] = {
     "core_pulls": 120,
     "ci_starts": 120,
     "pull_overview": 50,
+    "merge_rules": 100,
     "children": 500,
     "deploy_signatures": 20,
     "approval_keys": 20,
@@ -201,6 +203,9 @@ glance, so its head shows ten and its full list `/o/:org/t/:task/pulls` a hundre
 hold (`agent_hub.pulls.overview.MAX_REPOS`), so its landing page shows ten rows with "Show all" and its sub-page
 `/o/:org/pulls/repos` all of them; the first is the core repository of `core_pulls`, read and kept current
 (`Seeder.read_core`), so its page `/o/:org/pulls/repos/DFXswiss/agent` lists its open pull requests in two pages.
+`merge_rules`: the org's rules of when the hub merges, per repository and base (ADR-1153, amendment of 2026-12-26), the
+most it may hold (`agent_hub.automerge.mergerules.RULES_MAX`), so `/o/:org/settings/merge-rules` shows ten of them and
+the rest in place on request.
 `children`: the children of the big task, made an epic (work management, WM-08): the hub's bound of children per parent,
 so the tab "Details" shows ten of them and the full list `/o/:org/t/:task/children` all, in more than one page.
 `deploy_signatures`: the signature entries of the one open request of the volume deploy target (ADR-849 section 7), each
@@ -641,8 +646,8 @@ class Seeder:
         lap("ai value usage")
         self.core_pulls(org, tasks[0], counts["core_pulls"], starts=(founder, counts["ci_starts"]))
         lap("core pulls")
-        self.pull_overview(org, founder, counts["pull_overview"])
-        lap("pull overview")
+        self.pull_settings(org, founder, counts)
+        lap("pull overview and merge rules")
         topic = self.work_management(founder, org, tasks, [founder.id, *(member.id for member in members)], counts)
         rule = self.rules_and_todos(founder, org, topic, tasks, counts)
         lap("children, watchers, work logs, topics, automation rules and to-dos")
@@ -1972,6 +1977,26 @@ class Seeder:
                 "INSERT INTO hub.ci_start (id, org_id, wg_id, repo, number, head_sha, checks, actor_id, state, reason,"
                 " created_at, ended_at, device_id) VALUES (%s, %s, %s, 'dfxswiss/agent', %s, %s, %s, %s, %s, %s, %s,"
                 " %s, %s)",
+                rows,
+            )
+
+    def pull_settings(self, org: Org, founder: Actor, counts: dict[str, int]) -> None:
+        """The org's settings about its pull requests: the overview's repositories and when the hub merges."""
+        self.pull_overview(org, founder, counts["pull_overview"])
+        self.merge_rules(org, founder, counts["merge_rules"])
+
+    def merge_rules(self, org: Org, founder: Actor, count: int) -> None:
+        """`count` rules of when the hub merges, one per repository into `develop`, for everybody's and for the admins'
+        pull requests in turn, as an admin's `PUT` stores them (`agent_hub.automerge.mergerules`), held to its bound."""
+        at = now()
+        rows = [
+            (org.id, f"volume-org/volume-repo-{index}", "admins" if index % 2 else "all", founder.id, at)
+            for index in range(min(count, mergerules.RULES_MAX))
+        ]
+        with self.pool.connection() as connection, connection.transaction(), connection.cursor() as cursor:
+            cursor.executemany(
+                "INSERT INTO hub.core_merge_rule (org_id, repo, base, merge_after, pulls, set_by, set_at)"
+                " VALUES (%s, %s, 'develop', 'review1', %s, %s, %s)",
                 rows,
             )
 

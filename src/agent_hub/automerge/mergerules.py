@@ -62,11 +62,11 @@ FACT: LiteralString = (
 """The base of the pull request `p` (its row of `hub.core_pull`) while Review 2 follows its merge by the setting, else
 null: the repository and the rule by their primary keys, and only for a rule for admins the pull request's creation."""
 NAMED: LiteralString = (
-    "EXISTS (SELECT 1 FROM hub.core_merge_rule mr WHERE mr.org_id = r.org_id AND mr.repo = lower(r.full_name)"
-    " AND mr.base = p.base AND mr.merge_after = 'review1')"
+    "COALESCE((r.org_id, lower(r.full_name), p.base) IN (SELECT mr.org_id, mr.repo, mr.base"
+    " FROM hub.core_merge_rule mr WHERE mr.merge_after = 'review1'), false)"
 )
-"""Whether a rule names Review 1 for the repository `r` and the base of `p`, whoever's pull request it is: one probe of
-the primary key, for the order of the facts builds alone (`hubfacts._RENEWABLE`), never for a decision."""
+"""Whether a rule names Review 1 for the repository `r` and the base of `p`, whoever's pull request it is: the few rules
+are read once per statement, for the order of the facts builds alone (`hubfacts._RENEWABLE`), never for a decision."""
 _FOR_ALL: LiteralString = (
     "SELECT mr.repo, mr.base FROM hub.core_merge_rule mr JOIN hub.core_repo r ON r.org_id = mr.org_id"
     " AND r.full_name = mr.repo AND r.unlisted_at IS NULL AND r.coordinated WHERE mr.org_id = %s"

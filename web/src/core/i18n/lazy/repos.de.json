@@ -126,6 +126,7 @@
   "rules.title": "Wann der Hub merged",
   "rules.intro": "Wann der Hub einen fertigen Pull Request selbst merged, je Repository und Ziel-Branch. Ohne Regel merged er nach beiden Reviews. Eine Änderung gilt ab der nächsten Entscheidung des Hubs; Konflikte, Prüfungen und jede andere Bedingung bleiben.",
   "rules.list": "Regeln",
+  "rules.all": "Alle {count} Regeln zeigen",
   "rules.none": "Keine Regel gesetzt: Jeder Pull Request wird nach beiden Reviews gemergt.",
   "rules.set": "Regel setzen",
   "rules.repo": "Repository",
