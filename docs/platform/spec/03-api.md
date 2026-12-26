@@ -5209,7 +5209,7 @@ A record whose person no longer reads the workgroup is neither listed nor counte
   - Request → Response: → `{items:[{target, request, wg, category, reason, ref, link, since, not_after}], next_before}`, the caller's own records in the workgroups of the org the caller reads, longest waiting first (`since`, then `target`); `limit` 1 to 100 (default 50), `before` the `next_before` of the previous page (null on the last); `link` the approval page `/deploy/<target>/<request ID>`
 
 The link of a record and of its notification opens the web client's approval page `/deploy/<target>/<request ID>` (ADR-849 step 6).
-Not built yet (ADR-849 step 7): the agent tool's `deploy pending` and `deploy sign`.
+The agent tool's `deploy pending` and `deploy sign` (ADR-849 step 7) read the open requests from the entries of the targets the person reads and store a signature through `POST /v1/deploy-targets/{id}/signatures`.
 
 ## 5. Browser live channel
 
@@ -5708,6 +5708,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     The hub weighs the disk of the size with the device's disk figures (contracts/changes/WORK-DISK.md): no grant while it does not fit the caller's device now, no move to a target where it does not fit now.
     The answer `impossible` of WORK-DISK is `{state, reason, need_mib, max_mib, message}`.
     `impossible` with `reason` `disk`: no device the session may use can ever hold the disk; with `wait`: the ticket waited for the disk or the move of its task longer than 300 s; the ticket is closed with it.
+    A ticket of the kind `work` answers `closed` once its session is neither working, idle, being prompted nor resuming; while the asking device runs a `test.run` of the session, only once the session stops, stopped or failed.
     A run ticket ends `impossible` with `wait` also when it waited `ineligible` longer than 300 s from the end of its last attempt, or when five of its attempts ended before their start (`starts.attempts`, ADR-1776 section 6).
     The third answer `impossible` is `{state, reason, cpus, max_cpus, message}` with `reason` `cap` (**ADR-2054**): while the switch `work_vm_one_core_all` is on, a ticket of the kind `work` above 1 core (`cpus` 2 to 64, `max_cpus` 1, `message` the rule and what to do) gets it on `poll` and on `refuse`.
     A session with an accepted or executing `test.run` of the asking device does not get it: the rule does not cap the test VM.
