@@ -827,6 +827,16 @@ A ruleset that requires checks has no bypass actor, so no account merges a head 
 `develop` gets no such rule: by the correction of [ADR-1921](docs/platform/adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md) no ruleset or branch rule of `develop` requires a status check or a merge queue, and nobody applies one, so a person's merge by hand into `develop` is never blocked on a check.
 `tests/platform/test_develop_merge_gate.py` fails when a file under `docs/platform/runbooks/ci-rules/` that targets `develop` requires either.
 
+## Changes of the session harness
+
+A pull request that changes the rule core (`images/harness/RULES.md`), a reference topic, a role brief or the way organization skills reach a session names the eval report of its head in its text, inside `<details>`: the pass rate with its interval, the difference to the baseline, the number of runs and the commit measured ([ADR-2946](docs/platform/adr/2946-an-eval-set-measures-the-session-harness.md)).
+The set, what it measures and how to run it: [evals/harness/README.md](evals/harness/README.md).
+
+- The report belongs to the head when nothing it measures changed after the measured commit; a merge of the base that leaves these files as they are needs no new run.
+- A report whose difference is **worse** is explained in the text or the change is corrected; **no difference shown** is no proof that there is none and is written as such.
+- The run is ordered by a session, never by a push, and it is no light check and no heavy test run of `docs/platform/test-results.csv`.
+- When a pull request with a changed harness is merged, its report becomes the baseline of `develop` with the same pull request.
+
 ## Local CI report (A38)
 
 Pull requests in this repository follow the A38 process defined in

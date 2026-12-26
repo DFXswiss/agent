@@ -54,6 +54,9 @@ automatically: the auto-updater is off in the golden (`DISABLE_AUTOUPDATER`, man
 - Step: PERF-01 time to working
   - Command: `e2e/platform/run.sh --topology t1 --only PERF-01` with `E2E_PERF_RUNS=20 E2E_PERF_SHORT_RUNS=10`
   - Pass: every run and p95 < 10 s (07 §5.3); compare with the previous version's numbers
+- Step: Eval set of the session harness ([evals/harness/README.md](../../../evals/harness/README.md), [ADR-2946](../adr/2946-an-eval-set-measures-the-session-harness.md)); it runs in test VMs, not on the runner device
+  - Command: the run of the README on the change's head with the new version, compared with the baseline of `develop`
+  - Pass: the difference is not **worse**; the report is named in the acceptance file
 - Step: Live mini turn (optional, owner decision)
   - Command: LIVE-03 with a subscription access token, read-only (07 §2.4)
   - Pass: answer received
@@ -63,6 +66,16 @@ A further agent program still needs its own acceptance run, for the program and 
 
 Record the results (versions, run IDs, pass counts, PERF numbers) in the change's acceptance file under
 `docs/platform/acceptance/`.
+
+### 2a. A new model generation
+
+A new model generation changes no pin, but it changes what the harness is needed for.
+Before it becomes a default of the platform:
+
+1. Run the eval set with the present default model and with the new one, on the same commit of `develop` and with the same number of runs, and compare the two reports.
+2. Validate the judge again when the judge model changes too; it is never the model under test.
+3. Read the transcripts of the cases whose result changed, and name in the acceptance file each rule the new model keeps without being told; taking such a rule out is a pull request of its own with its own report.
+4. Store the report of the new default model as the baseline once it is the default.
 
 ## 3. Release
 
