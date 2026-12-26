@@ -722,6 +722,7 @@ describe('the hub part in the list key and the counters', () => {
         decision: 0,
         stuck: 0,
         paused: 0,
+        pull: 0,
         result: 0,
         todo: 0,
         working: 0,

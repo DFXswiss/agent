@@ -313,6 +313,7 @@ every other end must say why.
     Superseded work images were never removed now that the
     maintenance builds one per change: `image build` keeps the two newest `ready` images and retires the older ones
     (`image.retire_superseded`: instance, exported disk, clone template, state `retired`).
+    Since 2026-12-26 it keeps only the newest (rule E-96, amendment of that day; `image.KEEP_READY`).
     Pass 2 of that review
     (`b4d56af`): each slot's clone base `wbase-<hash>` of a retired image stayed in the slot account's Lima home, one per
     slot and build; now the daemon's orphan pass (`WorkVms._delete_orphans`, at every reconciliation and sweep) deletes

@@ -90,6 +90,7 @@ const SUMMARY = {
   open_decision: 0,
   open_stuck: 3,
   open_paused: 0,
+  open_pull: 0,
   open_result: 2,
   open_todo: 0,
   open_total: 8,
@@ -352,6 +353,7 @@ describe('situation view', () => {
       open_merge: 0,
       open_stuck: 0,
       open_paused: 0,
+      open_pull: 0,
       open_result: 0,
       open_todo: 0,
       open_total: 0,
@@ -1517,6 +1519,7 @@ describe('the one overview of all tasks', () => {
     expect(tiles()).toEqual([
       ...summary,
       'overview.count.paused',
+      'overview.count.pull',
       'overview.count.todo',
       'overview.count.working',
       'overview.count.done',
@@ -1550,7 +1553,9 @@ describe('the one overview of all tasks', () => {
     expect(router.state.location.search).toBe('?show=merge');
     const merge = await screen.findByTestId('attention.group.situation:merge');
     await waitFor(() => expect(within(merge).getAllByTestId('attention.item')).toHaveLength(1));
-    expect(screen.getByTestId('home.situation.hint')).toHaveTextContent(/^A pull request waits for its merge$/);
+    expect(screen.getByTestId('home.situation.hint')).toHaveTextContent(
+      /^The pull request is finished, only a person's merge is missing$/,
+    );
     // the card says what the tile says (#376: one state per card)
     expect(within(entry('m')).getByTestId('attention.item.state')).toHaveTextContent(/^Waiting for the merge$/);
     expect(t.client.calls.map((call) => call.target)).toContain(`/v1/orgs/${t.org}/attention?situation=merge&limit=50`);
@@ -1931,7 +1936,18 @@ const waitingCounts = (waiting: number) => ({
   by_status: { todo: 0, inProgress: waiting, completed: 0 },
   by_urgency: { low: 0, normal: waiting, high: 0, urgent: 0 },
   by_overview: { working: 0, waiting, no_agent: 0 },
-  by_situation: { answer: 0, person: 0, merge: 0, decision: 0, stuck: 0, paused: 0, result: 0, todo: 0, working: 0 },
+  by_situation: {
+    answer: 0,
+    person: 0,
+    merge: 0,
+    decision: 0,
+    stuck: 0,
+    paused: 0,
+    pull: 0,
+    result: 0,
+    todo: 0,
+    working: 0,
+  },
   total: waiting,
 });
 

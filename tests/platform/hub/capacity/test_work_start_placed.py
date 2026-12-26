@@ -260,7 +260,8 @@ def test_switching_off_settles_the_live_placements(scene: Moves) -> None:
       ticket is judged anew in `A`'s class (no target, `A`'s RAM) and waits as today, and `B`'s report of it answers
       `cancelled`;
     - the running VM is served on: `B` keeps it in `work_placements` and reports it alive, the source's poll of the
-      closed ticket answers the placement, and the source's release cancels it;
+      closed ticket answers the placement, and the source's release cancels it (the job that ends it otherwise:
+      `test_work_start_placed_switched_off.py`);
     - nothing new is placed while it is off."""
     task, session = scene.task(state="working")
     sub = child(scene, task, session)
@@ -795,8 +796,8 @@ def test_the_poll_of_a_placed_ticket_of_an_ended_session_closes_it(scene: Moves)
 @pytest.mark.parametrize("state", ["suspended", "vm_assigning"])
 def test_a_suspended_session_keeps_the_waiting_ticket_of_its_test_run(scene: Moves, state: str) -> None:
     """`unjudged` keeps what `starts.dispatch` keeps: both devices are full, the session's `test.run` waits, and the
-    session is suspended (or resumes). A poll before the retry time leaves the ticket open, the judged one after it as
-    well, and the start is placed once `B` has room."""
+    session is suspended (or gets a VM again). A poll before the retry time leaves the ticket open, the judged one
+    after it as well, and the start is placed once `B` has room."""
     _task, session = scene.task(state="working")
     started_run(scene, session)
     scene.desk.online(scene.short, FULL)

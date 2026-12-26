@@ -30,6 +30,11 @@ export const COVERS = [
   'route:/o/:org/settings/pull-overview',
 ];
 
+/** Both filters of the one page on "All": without them the page starts with the reader's own pull requests older than 24
+ *  hours (ADR-1516 section 9), and the gate would measure a part of the volume. The addresses that end in `/repos` or
+ *  `/all` name both on their way there. */
+const EVERYTHING = '?person=all&age=all';
+
 const landing: Pick<ViewSpec, 'primary' | 'ready'> = {
   primary: (page) => page.getByTestId('open-pulls.title'),
   ready: (page) => page.getByTestId('open-pulls.empty').or(page.getByTestId('open-pulls.table')),
@@ -46,7 +51,7 @@ test('route:/o/:org/pulls', async ({ volume }, info) => {
   // current
   await openView(volume, info, {
     id: 'route:/o/:org/pulls',
-    path: orgPath(volume.data, '/pulls'),
+    path: orgPath(volume.data, `/pulls${EVERYTHING}`),
     ...landing,
     also: ['list:open-pulls.every', 'list:open-pulls.every.release'],
   });
@@ -90,7 +95,7 @@ test('route:/o/:org/pulls/repos/:owner/:name', async ({ volume }, info) => {
 test('route:/o/:org/open-pulls', async ({ volume }, info) => {
   await openView(volume, info, {
     id: 'route:/o/:org/open-pulls',
-    path: orgPath(volume.data, '/open-pulls'),
+    path: orgPath(volume.data, `/open-pulls${EVERYTHING}`),
     ...landing,
   });
 });

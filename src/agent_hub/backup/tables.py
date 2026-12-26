@@ -841,6 +841,10 @@ EXCLUDED: Mapping[str, str] = {
         "the sums of subscription_usage per UTC hour (migration 20261225031248_subscription_usage_hour), derived: the"
         " trigger of subscription_usage fills them again from the restored rows"
     ),
+    "fleet_answer": (
+        "the newest answer of the platform overview the hub built (migration 20261226085904_fleet_answer), derived:"
+        " the restored hub builds it again for its first reader"
+    ),
     "subscription_usage_hour_fill": (
         "the hub-wide mark of the back-fill of subscription_usage_hour (migration"
         " 20261225031248_subscription_usage_hour): no org's data; the job's first pass writes its row (no row: the"
@@ -1033,6 +1037,15 @@ EXCLUDED: Mapping[str, str] = {
     "session_open_count": (
         "the folded number of open sessions per workgroup and VM (migration 20261222182519_session_active_order),"
         " derived from hub.session: a restore inserts the sessions, and the triggers count them again"
+    ),
+    "session_figure": (
+        "the usage, charges, runtime and operations of each session in one row (migration"
+        " 20261226123000_session_figures), derived from hub.session, hub.usage_counter, hub.charge and hub.operation:"
+        " a restore inserts their rows, and the triggers sum them again"
+    ),
+    "session_figure_delta": (
+        "the changes of the sessions' figures not folded yet (migration 20261226123000_session_figures), derived from"
+        " the same tables: a restore inserts their rows, and the triggers write them again"
     ),
     "session_open_delta": (
         "the open sessions' changes not folded yet (migration 20261222182519_session_active_order), derived from"

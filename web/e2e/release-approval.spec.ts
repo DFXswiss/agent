@@ -5,7 +5,8 @@
 // - the release review and the security review are offered, and a start of one shows it as running;
 // - a key that is registered but not in the trusted allowlist is refused (`key_not_allowlisted`), nothing is ordered;
 // - an unsafe trusted configuration is refused (`trust_unavailable`) and the page keeps the signed approval;
-// - an approval of a head that was replaced meanwhile is refused (`stale_head`) and orders nothing;
+// - an approval of a head that was replaced meanwhile is refused (`stale_head`) and orders nothing, and
+//   with its next read the page itself locks the old head;
 // - the device's next proposal is a new request without an approval;
 // - its one approval orders exactly one merge request (origin release);
 // - a lost reply of each write (the sealed signature entry, the approval at the hub) is sent again from the page's
@@ -224,16 +225,26 @@ test('one allowlisted approval key releases once; a refused key, a new head and 
   await expect(give).toHaveCount(0);
   await expect(resend).toHaveAttribute('data-credential', key.credential_id);
 
-  // (3) staging gets a new head, then the trust is safe again: the kept approval of the old head orders nothing
-  releasePull(target, user.org, HEAD_2, TREE_2);
+  // (3) the trust is safe again, then staging gets a new head right after the page read the release (it reads again only
+  // every 30 seconds): the approval of the old head, sent again before the page knows the new one, orders nothing
   trust(trustDir, target, receiver.bareLine, [line]);
+  releasePull(target, user.org, HEAD_1); // read again meanwhile, as the hub's reader keeps its facts young
   await page.waitForTimeout(TRUST_RELOAD_MS);
+  await page.waitForResponse((answer) => new URL(answer.url()).pathname === `/v1/workgroups/${wg}/release-overview`);
+  await expect(resend).toBeVisible();
+  releasePull(target, user.org, HEAD_2, TREE_2);
   await resend.click();
   await expect(notice).toHaveAttribute('data-reason', 'stale_head', { timeout: 30_000 });
   await expect(notice).toContainText('Staging has a new head');
   expect(await gestures(page, key.credential_id)).toBe(before + 1);
   expect(await merges()).toHaveLength(0);
   expect((await approvals()).filter((item) => item.state === 'ordered')).toHaveLength(0);
+  // with its next read the page sees the new head itself and offers no approval of the old one any more
+  await expect(page.getByTestId('release.approve.withheld')).toHaveAttribute('data-reason', 'stale_head', {
+    timeout: 40_000,
+  });
+  await expect(give).toHaveCount(0);
+  await expect(resend).toHaveCount(0);
 
   // the device proposes anew; the page offers the new request without an approval
   expect((await propose(receiver, origin, target, reader, releaseText(HEAD_2, TREE_2))).seq).toBeGreaterThan(1);
