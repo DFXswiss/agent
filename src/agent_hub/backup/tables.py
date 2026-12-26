@@ -848,6 +848,34 @@ EXCLUDED: Mapping[str, str] = {
         " 20261225031248_subscription_usage_hour): no org's data; the job's first pass writes its row (no row: the"
         " back-fill has not started), so a restore starts without one and the restored hub fills again"
     ),
+    "token_usage_person_day": (
+        "the sums of token_usage per organization, person and day (migration 20261226115432_usage_day), derived: the"
+        " job subscriptions.sum_usage_days sums the restored rows again, and until then a request reads these rows"
+    ),
+    "token_usage_access_day": (
+        "the sums of token_usage per organization, access kind and day (migration 20261226115432_usage_day), derived as"
+        " token_usage_person_day"
+    ),
+    "subscription_usage_org_day": (
+        "the sums of subscription_usage per subscription, organization and day (migration 20261226115432_usage_day),"
+        " derived as token_usage_person_day"
+    ),
+    "subscription_usage_person_day": (
+        "the sums of subscription_usage per person, subscription, organization and day (migration"
+        " 20261226115432_usage_day), derived as token_usage_person_day"
+    ),
+    "token_usage_late": (
+        "the late rows of token_usage not in its day sums yet (migration 20261226115432_usage_day), derived: a restored"
+        " hub has no summed hour, so it has no late row either"
+    ),
+    "subscription_usage_late": (
+        "the late rows of subscription_usage not in its day sums yet (migration 20261226115432_usage_day), derived as"
+        " token_usage_late"
+    ),
+    "usage_day_fill": (
+        "the hub-wide marks of the hours in the day sums (migration 20261226115432_usage_day): no org's data; the job's"
+        " first pass writes them (no row: no hour is summed), so a restored hub sums again"
+    ),
     "github_delivery_count": (
         "hub-wide counters of received and refused GitHub deliveries per day, and of stored ones whose hand-off"
         " failed by event (handoff_failed): no org's data"

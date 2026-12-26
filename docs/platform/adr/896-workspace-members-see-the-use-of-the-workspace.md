@@ -91,6 +91,7 @@ Asked which way to go, the owner decided on
    runner sends `subscription_id: null` for them), so neither the chart nor the overview can count their use; that
    needs a change of the runner.
    (Amended by §8: the chart of a workspace counts them, from `hub.token_usage`.)
+   (Amended by [ADR-2880](2880-the-token-use-per-hour-is-read-from-day-rows.md): this answer and that of §8 are read from stored day rows, with the same figures.)
 8. **The whole workspace in the chart** (amendment of 2026-12-12, WS-HOURS).
    The owner on the page "My subscriptions",
    2026-12-12: "Ich will hier beim Tokenverbrauch den Gesamtverbrauch sehen, nicht nur meinen."

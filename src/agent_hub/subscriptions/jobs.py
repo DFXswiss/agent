@@ -13,9 +13,14 @@ samples per pass, each in its own transaction with the pause of the backfill aft
 transaction of two probes; `subscriptions.fill_usage_hours` sums the hours of the token use stored before its trigger
 existed (`agent_hub.subscriptions.usagehours`), one hour per transaction, at the first start of this release before the
 hub serves a request (`at_start`, as `orgs.fill_member_spans`: no request reads the five-minute rows of a whole week) -
-after that a pass reads only its row; `subscriptions.warm_signatures` makes the
-signature checks of the stored subscription records before the hub serves its first request (`at_start`,
-`agent_hub.jobs.runner.JobRunner.prepare`), again right after the start and every hour after
+after that a pass reads only its row; `subscriptions.sum_usage_days` sums the token use per hour of the clock into the
+day rows of the two bar charts (`agent_hub.subscriptions.usagedays`, ADR-2880): each hour that ended and the late rows,
+`DAY_STEPS` steps per source and pass, each in its own transaction with a pause after it, and at every start all that is
+not summed, at the first one the whole past, before the hub serves a request (`at_start`, as
+`subscriptions.fill_usage_hours`: no request reads the five-minute rows of a whole span), for at most
+`DAY_START_SECONDS` - what is left then follows in the passes and at the next start;
+`subscriptions.warm_signatures` makes the signature checks of the stored subscription records before the hub serves its
+first request (`at_start`, `agent_hub.jobs.runner.JobRunner.prepare`), again right after the start and every hour after
 (`agent_hub.subscriptions.verdict.warm`, ADR-1191: the access decision and the lists of an organization with both agent
 programs full find them made, ADR-1882). It only fills the kept checks, so a failure of it is logged and never stops the
 start; `subscriptions.prune_rotations` removes, every 5 minutes, the uploaded records no rotation of an organization's
@@ -33,7 +38,7 @@ from uuid import UUID
 
 from agent_hub.db.pool import transaction
 from agent_hub.jobs import Job
-from agent_hub.subscriptions import orgowned, steps, usagehours, verdict
+from agent_hub.subscriptions import orgowned, steps, usagedays, usagehours, verdict
 from agent_hub.subscriptions.history import SAMPLE_SECONDS, prune
 
 WARM_SECONDS = 3600.0
@@ -53,6 +58,19 @@ GAP_SECONDS = 5.0
 for its row while no pass is behind."""
 GAP_STEPS = 20
 """The samples one pass of `subscriptions.fill_gaps` completes, each in its own transaction."""
+DAY_SECONDS = 1.0
+"""The time between two passes of `sum_usage_days`: short, so a request finds few late rows and hours that are not
+summed (ADR-2880). A pass without work reads its two marks and the late rows."""
+DAY_START_SECONDS = 30.0
+"""How long `start_usage_days` holds up a start at most, so no volume keeps the hub from serving (measured: 12 s for
+1.27 million five-minute rows of each source, ADR-2880). The release judges a new hub by its health check, which gives
+up about 65 s after the container started, so the rest of the start keeps the other half; raise it only with that
+check."""
+DAY_STEPS = 100
+"""The steps per source of one pass of `sum_usage_days`, so a pass ends before the hub's stop gives up on it
+(`agent_hub.jobs.runner.STOP_GRACE_SECONDS`)."""
+DAY_PAUSE_SECONDS = 0.01
+"""The pause after each of these steps, about as long as a step takes."""
 
 
 def prune_history(context: Any) -> int:
@@ -155,6 +173,59 @@ def fill_usage_hours(context: Any) -> int:
     return summed
 
 
+def sum_usage_days(context: Any, *, sleep: Callable[[float], None] = time.sleep) -> int:
+    """One pass of the sums per day beside the requests (module docstring): for each source its mark when it is missing,
+    then one step after the other until none is left now or `DAY_STEPS`, each followed by `sleep` of the pause; the
+    number of steps."""
+    done = 0
+    for source in usagedays.SOURCES:
+        with transaction(context.pool) as connection:
+            usagedays.enter(connection, source, context.clock())
+        for _ in range(DAY_STEPS):
+            with transaction(context.pool) as connection:
+                left = usagedays.step(connection, source, context.clock())
+            if not left:
+                break
+            done += 1
+            sleep(DAY_PAUSE_SECONDS)
+    return done
+
+
+def start_usage_days(context: Any) -> int:
+    """The pass of the sums per day before the hub serves (module docstring): all that is not summed, the whole past at
+    the first start of the release, and what a start that was cut off, the former hub code or `DAY_START_SECONDS` left
+    at a later one. Nothing runs beside it, so it makes no pause. The sources take turns, each from its newest hours
+    back, so when the time ends the newest hours of both are summed; the number of steps."""
+    done, ends = 0, time.monotonic() + DAY_START_SECONDS
+    for source in usagedays.SOURCES:
+        with transaction(context.pool) as connection:
+            usagedays.enter(connection, source, context.clock())
+    left = list(usagedays.SOURCES)
+    while left and time.monotonic() < ends:
+        source = left.pop(0)
+        with transaction(context.pool) as connection:
+            if usagedays.step(connection, source, context.clock()):
+                left.append(source)
+                done += 1
+    return done
+
+
+class DaySums:
+    """The job `subscriptions.sum_usage_days`: the first pass of a hub is the one before it serves
+    (`agent_hub.jobs.runner.JobRunner.prepare`, `start_usage_days`), every later one runs beside its requests
+    (`sum_usage_days`). A hub is told by its context, which lives as long as it serves."""
+
+    def __init__(self) -> None:
+        self.started: Any = None
+
+    def __call__(self, context: Any) -> int:
+        """One pass on the hub clock; the number of steps."""
+        if self.started is context:
+            return sum_usage_days(context)
+        self.started = context
+        return start_usage_days(context)
+
+
 def warm_signatures(context: Any) -> int:
     """One pass of `verdict.warm`; the number of records judged."""
     return verdict.warm(lambda: transaction(context.pool), context.config.platform_root_key)
@@ -178,6 +249,7 @@ JOBS = (
     Job("subscriptions.fill_steps", FILL_SECONDS, fill_steps, initial_delay_seconds=0.0),
     Job("subscriptions.fill_gaps", GAP_SECONDS, fill_gaps, initial_delay_seconds=GAP_SECONDS),
     Job("subscriptions.fill_usage_hours", FILL_SECONDS, fill_usage_hours, at_start=True),
+    Job("subscriptions.sum_usage_days", DAY_SECONDS, DaySums(), at_start=True),
     Job("subscriptions.warm_signatures", WARM_SECONDS, warm_signatures, initial_delay_seconds=0.0, at_start=True),
     Job("subscriptions.prune_rotations", float(SAMPLE_SECONDS), prune_rotations, initial_delay_seconds=150.0),
     Job("subscriptions.check_newest", FILL_SECONDS, NewestCheck(), initial_delay_seconds=0.0),

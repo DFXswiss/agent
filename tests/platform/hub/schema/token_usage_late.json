@@ -1,0 +1,23 @@
+{
+  "columns": [
+    ["id", "bigint"],
+    ["slot", "timestamp with time zone"],
+    ["org_id", "uuid"],
+    ["user_id", "uuid"],
+    ["access", "text"],
+    ["tokens", "bigint"]
+  ],
+  "primary_key": ["id"],
+  "indexes": [
+    "(org_id, slot)"
+  ],
+  "writer": ["SELECT", "INSERT", "DELETE"],
+  "notes": {
+    "columns": [
+      "the differences not in the day sums yet (ADR-2880, migration 20261226115432_usage_day)"
+    ],
+    "indexes": [
+      "the late rows of an organization in a span (migration 20261226115432_usage_day)"
+    ]
+  }
+}
