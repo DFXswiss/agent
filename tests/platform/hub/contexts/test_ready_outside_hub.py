@@ -111,9 +111,22 @@ def target(*, head: str = HEAD) -> dict[str, Any]:
     }
 
 
-def kept(ops: Ops, *, review1: bool = True, review2: bool = True) -> tuple[str, str]:
-    """A task whose session created `REPO#544` at `HEAD` (its row) and recorded a clean Review 1 and Review 2 there."""
+def by_admin(ops: Ops, task: str, *, admin: bool = True) -> None:
+    """The person who started `task` is an admin of the organization, or a member (`agent_hub.automerge.admins`)."""
+    ops.desk.execute(
+        "UPDATE hub.org_member SET role = %s WHERE org_id = %s AND kind = 'user'"
+        " AND principal_id = (SELECT owner_id FROM hub.task WHERE id = %s)",
+        "admin" if admin else "member",
+        ops.desk.org,
+        task,
+    )
+
+
+def kept(ops: Ops, *, review1: bool = True, review2: bool = True, admin: bool = True) -> tuple[str, str]:
+    """A task of an admin (or a member) whose session created `REPO#544` at `HEAD` (its row) and recorded a clean
+    Review 1 and Review 2 there."""
     task, session = ops.session()
+    by_admin(ops, task, admin=admin)
     assert noted(ops, session, "github.create_pull_request", "created") == (200, {"replayed": False})
     for run, wanted in ((1, review1), (2, review2)):
         if wanted:
