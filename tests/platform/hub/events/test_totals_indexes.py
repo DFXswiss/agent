@@ -1,6 +1,6 @@
-"""The indexes that keep the invitation lists and the account audit with their totals within 100 ms (ADR-1191): the
-migrations `20261226103900_invite_platform_index`, `20261226104000_audit_account_total` and
-`20261226163626_invite_org_kind_index`."""
+"""The indexes that keep the invitation lists, the account audit and the history of a merge request with their totals
+within 100 ms (ADR-1191): the migrations `20261226103900_invite_platform_index`, `20261226104000_audit_account_total`,
+`20261226163626_invite_org_kind_index` and `20261226195748_audit_merge_history`."""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ STEMS = (
     "20261226103900_invite_platform_index",
     "20261226104000_audit_account_total",
     "20261226163626_invite_org_kind_index",
+    "20261226195748_audit_merge_history",
 )
 REPLACED = "audit_agent_at"
 _LISTED = "NOT ((action = 'task.rank'::text) AND (COALESCE((detail ->> 'cause'::text), ''::text) = 'spread'::text))"
@@ -38,6 +39,9 @@ DEFINITIONS = {
     f" {_PLATFORM}",
     "invite_org_kind": "CREATE INDEX invite_org_kind ON hub.invite USING btree (org_id, kind, created_at DESC)"
     " WHERE (org_id IS NOT NULL)",
+    "audit_merge_history": "CREATE INDEX audit_merge_history ON hub.audit USING btree (org_id, target_id, ((- seq)))"
+    " INCLUDE (seq, at, wg_id, actor_id) WHERE ((action = 'pr.merge_request'::text) AND (org_id IS NOT NULL)"
+    " AND (target_id IS NOT NULL) AND (seq > 0))",
     "audit_account_own": _account("audit_account_own", "actor_id", _DAY, _OWN),
     "audit_account_own_month": _account("audit_account_own_month", "actor_id", _MONTH, _OWN),
     "audit_account_agent": _account("audit_account_agent", "agent_id", _DAY, _AGENT),

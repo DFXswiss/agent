@@ -39,9 +39,12 @@ def _list(
     window: query.Window,
     before: str | None,
     limit: int,
+    paged: bool,
 ) -> dict[str, Any]:
     with context.pool.connection() as connection:
-        return query.list_audit(connection, org, user, filters=filters, before=before, limit=limit, window=window)
+        return query.list_audit(
+            connection, org, user, filters=filters, before=before, limit=limit, window=window, paged=paged
+        )
 
 
 def _verify(context: HubContext, user: UUID, org: UUID) -> dict[str, Any]:
@@ -89,9 +92,12 @@ async def get_audit(
         }
     )
     window = query.parse_window(start, end)
+    paged = before is not None or limit is not None  # only a request for a page names the total of a history
     user = cast(UUID, principal.principal_id)
     return await asyncio.to_thread(
-        functools.partial(_list, context, user, org_id, filters=filters, window=window, before=before, limit=count)
+        functools.partial(
+            _list, context, user, org_id, filters=filters, window=window, before=before, limit=count, paged=paged
+        )
     )
 
 

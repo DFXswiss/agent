@@ -24,6 +24,7 @@ from agent_hub.audit.query import (
     account_statement,
     decode_before,
     encode_before,
+    history_count,
     list_account_audit,
     list_audit,
     parse_window,
@@ -218,6 +219,88 @@ class Recording:
 
     def transaction(self) -> Any:
         return self.connection.transaction()
+
+
+HISTORY = "pr.merge_request"
+
+
+def history(watch: Watch, who: Actor, **query: str) -> tuple[list[int], Any]:
+    """The rows and the `total` of the history whose target `add` names after its action."""
+    params = {"action": HISTORY, "target": HISTORY, **query}
+    response = who.browser.get(f"/v1/orgs/{watch.mine.id}/audit", params=params)
+    assert response.status_code == 200, response.text
+    return seqs(response.json()["rows"]), response.json().get("total")
+
+
+def test_the_history_of_a_merge_request_names_its_total(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A page of the rows `pr.merge_request` of one target counts what its reader may read, whatever the cursor; no
+    other request of the list names a total."""
+    now, shown, hidden = watch.now(), watch.mine.default_wg, watch.hidden
+    found = [add(watch, HISTORY, watch.admin, wg=shown, at=now - timedelta(hours=n)) for n in (3, 2, 1)]
+    found.append(add(watch, HISTORY, watch.admin, wg=hidden))
+    add(watch, HISTORY, watch.admin, org=watch.other.id)
+    found.reverse()
+    assert history(watch, watch.admin, limit="2") == (found[:2], 4)
+    assert history(watch, watch.admin, limit="2", before=encode_before(found[1])) == (found[2:], 4)
+    assert history(watch, watch.admin, limit="2", before=encode_before(found[-1])) == ([], 4)
+    assert history(watch, watch.member, limit="2") == (found[1:3], 3)  # nothing of a workgroup the member does not read
+    assert history(watch, watch.admin, limit="1", wg=hidden) == (found[:1], 1)
+    assert history(watch, watch.admin, limit="1", wg=new_id()) == ([], 0)
+    since = format_time(now - timedelta(hours=2))
+    assert history(watch, watch.admin, limit="1", **{"from": since}) == (found[:1], 3)
+    ended = {"from": format_time(now), "to": since}
+    assert history(watch, watch.admin, limit="1", **ended) == ([], 0)
+    assert history(watch, watch.admin) == (found, None)
+    assert history(watch, watch.admin, limit="9", actor=watch.admin.id) == (found, None)
+    assert history(watch, watch.admin, limit="9", action="pr") == (found, None)
+    monkeypatch.setattr("agent_hub.audit.query.HISTORY_MAX", 2)
+    assert history(watch, watch.admin, limit="1") == (found[:1], 3)
+
+
+def test_the_total_of_a_history_counts_only_what_a_member_reads(watch: Watch) -> None:
+    """Of the rows of one history a member counts those of readable workgroups and the member's own, on every page."""
+    shown, hidden = watch.mine.default_wg, watch.hidden
+    readable = add(watch, HISTORY, watch.admin, wg=shown)
+    foreign = add(watch, HISTORY, watch.admin, wg=hidden)
+    own = add(watch, HISTORY, watch.member, wg=hidden)
+    newest = add(watch, HISTORY, watch.admin, wg=hidden)
+    assert history(watch, watch.member, limit="1") == ([own], 2)
+    assert history(watch, watch.member, limit="1", before=encode_before(own)) == ([readable], 2)
+    assert history(watch, watch.member, limit="9", wg=hidden) == ([own], 1)
+    assert history(watch, watch.member, limit="9", wg=shown) == ([readable], 1)
+    assert history(watch, watch.admin, limit="9") == ([newest, own, foreign, readable], 4)
+
+
+def test_a_history_too_long_to_count_names_no_total(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The count reads at most the newest `HISTORY_SCAN` rows; when they do not settle the total, none is named."""
+    rows = [add(watch, HISTORY, watch.admin, wg=wg) for wg in (watch.mine.default_wg, watch.hidden, watch.hidden)]
+    monkeypatch.setattr("agent_hub.audit.query.HISTORY_SCAN", 3)
+    assert history(watch, watch.member, limit="9") == (rows[:1], 1)
+    assert history(watch, watch.admin, limit="9") == (rows[::-1], 3)
+    monkeypatch.setattr("agent_hub.audit.query.HISTORY_SCAN", 2)
+    assert history(watch, watch.member, limit="9") == (rows[:1], None)
+    assert history(watch, watch.admin, limit="9") == (rows[::-1], None)
+    monkeypatch.setattr("agent_hub.audit.query.HISTORY_MAX", 1)
+    assert history(watch, watch.admin, limit="9") == (rows[::-1], 2)
+
+
+def test_the_total_of_a_history_reads_its_index_alone(watch: Watch, owner: psycopg.Connection[Any]) -> None:
+    """The count never reads a row from the table, whatever the reader and the filters (`history_count`)."""
+    for _ in range(300):
+        add(watch, HISTORY, watch.admin, wg=watch.mine.default_wg)
+    owner.execute("VACUUM ANALYZE hub.audit")
+    org, start = UUID(watch.mine.id), format_time(watch.now() - timedelta(days=1))
+    for member in (None, UUID(watch.member.id)):
+        for extra in ({}, {"wg": UUID(watch.mine.default_wg)}):
+            for window in (EVERY_TIME, parse_window(start, None)):
+                statement, params = history_count(
+                    org, member, filters={"action": HISTORY, "target": HISTORY, **extra}, window=window
+                )
+                with watch.hub.pool.connection() as connection:
+                    lines = connection.execute(f"EXPLAIN {statement}", params).fetchall()
+                read = "\n".join(str(line[0]) for line in lines)
+                assert "Index Only Scan using audit_merge_history on audit" in read, read
+                assert read.count(" on audit") == read.count("Index Only Scan using audit_merge_history") == 2, read
 
 
 def test_from_after_to_is_answered_without_a_query(watch: Watch) -> None:

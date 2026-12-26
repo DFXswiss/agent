@@ -518,6 +518,7 @@
    "MAX_PARTS": "answer"
   },
   "src/agent_hub/audit/query.py": {
+   "HISTORY_MAX": "page",
    "LIST_MAX": "page",
    "MAX_ACTION": "size",
    "SEQ_MAX": "integer"
@@ -4079,7 +4080,8 @@
    "/properties/operations/maxItems": "answer"
   },
   "contracts/api/org-audit.response.json": {
-   "/properties/rows/maxItems": "answer"
+   "/properties/rows/maxItems": "answer",
+   "/properties/total/maximum": "integer"
   },
   "contracts/api/org-billing.response.json": {
    "/properties/balance_micro_usd/maximum": "integer",

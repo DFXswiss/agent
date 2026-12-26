@@ -30,6 +30,13 @@ order `(- seq)` is one only these two indexes return, so no plan reads another i
 a page that stays short reads the whole window (#1755: on a cold cache every row of a scattered target is one random
 read of the table, so the window's size `TARGET_SCAN` bounds the random reads of a request).
 
+**Total of a history.** A page (`before` or `limit`) of the rows `pr.merge_request` of one target, the decision history
+of a merge request, also gets `total`: every row of it the reader may read in the time window, whatever the cursor, and
+bounded: `HISTORY_MAX` + 1 says "more than `HISTORY_MAX`". It is counted in the statement of the page from an index that
+holds only such rows (`history_count`, `audit_merge_history`). `action`, `target` and at most `wg` filter such a
+request; every other list of an org names no total, since its filters could throw away any number of rows. Here
+they throw away rows of one merge request alone, and the count reads at most the newest `HISTORY_SCAN` of them.
+
 **Account.** `GET /v1/me/audit` (KOR-24) returns the caller's account audit in the same form and paging: the rows the
 user wrote outside any org (`actor_id` = the user and no `org_id`: sign-in, passkeys, recovery, agents) and every row
 written by a request of one of the user's agents (`agent_id`), in an org or not; the time window applies as for the
@@ -96,6 +103,17 @@ _FILTER_COLUMNS = {
 _ACTION_RE = re.compile(r"[a-z_]+(?:\.[a-z_]+)*")
 _TARGET_RE = re.compile(r"[ -~]{1,128}")
 """A `target` filter: a `target_id` as the chain admits it (`agent_hub.audit.chain`), printable ASCII, 1 to 128."""
+HISTORY = "pr.merge_request"
+"""The one action whose rows of a target are counted (module docstring, "Total of a history")."""
+HISTORY_MAX = 1000
+"""The most rows the total of a history counts exactly; the contract's `maximum` is one more. Lower than the bound of
+`agent_hub.events.totals`, since on a cold cache the newest rows, which no VACUUM has seen yet, are read from the table:
+with 10,000 a first call took up to 87 ms on a work VM."""
+HISTORY_SCAN = 5000
+"""At most this many of the newest rows of a history are read for its total: a member or a filter may throw most of them
+away. When they hold fewer than the bound and the history is longer, the answer names no total, never a wrong one;
+without this bound a reader of nothing took up to 115 ms at 24,000 rows, uncached."""
+_HISTORY_FILTERS = ({"action", "target"}, {"action", "target", "wg"})
 TARGET_SCAN = 250
 """At most this many rows of a target one list with `target` reads (module docstring, "Target window"). On a cold cache
 every row of a scattered target is one random read of the table, so a page that stays short costs up to `TARGET_SCAN`
@@ -229,21 +247,21 @@ def list_audit(
     before: str | None,
     limit: int,
     window: Window,
+    paged: bool = False,
 ) -> dict[str, Any]:
-    """A page of the org's audit rows the user may read (module docstring); `window` from `parse_window`."""
+    """A page of the org's audit rows the user may read (module docstring); `window` from `parse_window`. `paged`: the
+    request names `before` or `limit`, so the page of a merge request's history gets its `total`."""
+    counted = paged and filters.get("action") == HISTORY and set(filters) in _HISTORY_FILTERS
     role = org_role(connection, org, user)
     if role not in ("admin", "member"):
         raise HubError("not_found")
     cursor = None if before is None else decode_before(before)
     if window.empty:
-        return {"rows": [], "next_before": None, "actors": {}}
+        return {"rows": [], "next_before": None, "actors": {}, **({"total": 0} if counted else {})}
     clauses, params = ["org_id = %s", HIDDEN], list[Any]([org])
-    if role == "member":
-        clauses.append(
-            "(actor_id = %s OR wg_id IN (SELECT a.wg_id FROM hub.wg_access a JOIN hub.wg w ON w.id = a.wg_id"
-            " WHERE w.org_id = %s AND a.user_id = %s AND a.revoked_seq IS NULL))"
-        )
-        params.extend([user, org, user])
+    member = None if role == "admin" else user
+    if member is not None:
+        _readable(org, member, clauses, params)
     if cursor is not None:
         clauses.append("seq < %s::bigint")
         params.append(cursor)
@@ -255,10 +273,14 @@ def list_audit(
             clauses.append(f"{_FILTER_COLUMNS[name]} = %s")
             params.append(value)
     window.apply(clauses, params)
+    total: dict[str, int] = {}
     if "target" in filters:
-        found, full_window_low = _target_window(
-            connection, org, filters=filters, cursor=cursor, clauses=clauses, params=params, limit=limit
+        statement, values = target_window_statement(
+            org, filters=filters, cursor=cursor, clauses=clauses, params=params, limit=limit
         )
+        count = history_count(org, member, filters=filters, window=window) if counted else None
+        records, total = _target_records(connection, statement, values, count)
+        found, full_window_low = _target_window(records, limit)
     else:
         found, full_window_low = _plain(connection, clauses, params, limit), None
     rows = [row(record) for record in found[:limit]]
@@ -266,7 +288,67 @@ def list_audit(
         next_before: str | None = encode_before(rows[-1]["seq"])
     else:
         next_before = None if full_window_low is None else encode_before(full_window_low)
-    return {"rows": rows, "next_before": next_before, "actors": agents.actors(connection, rows)}
+    return {"rows": rows, "next_before": next_before, "actors": agents.actors(connection, rows), **total}
+
+
+def _readable(org: UUID, member: UUID, clauses: list[str], params: list[Any]) -> None:
+    """What a member of the org who is no admin reads: the rows of the workgroups the member reads and own actions."""
+    clauses.append(
+        "(actor_id = %s OR wg_id IN (SELECT a.wg_id FROM hub.wg_access a JOIN hub.wg w ON w.id = a.wg_id"
+        " WHERE w.org_id = %s AND a.user_id = %s AND a.revoked_seq IS NULL))"
+    )
+    params.extend([member, org, member])
+
+
+def history_count(
+    org: UUID, member: UUID | None, *, filters: Mapping[str, Any], window: Window
+) -> tuple[str, list[Any]]:
+    """The `SELECT` of a history's `total` and its parameters (module docstring, "Total of a history"): the conditions
+    of the page without its cursor, for an admin (`member` None) or a member, NULL when the newest `HISTORY_SCAN` rows
+    do not settle it. The action stands in the text, never as a parameter, so also a generic plan proves the predicate
+    of `audit_merge_history`; every column named here is one of that index, and the order is its own. `HIDDEN` names
+    another action."""
+    clauses, params = ["true"], list[Any]()
+    if member is not None:
+        _readable(org, member, clauses, params)
+    if "wg" in filters:
+        clauses.append("wg_id = %s")
+        params.append(filters["wg"])
+    window.apply(clauses, params)
+    key = [org, filters["target"]]
+    history = (
+        f"FROM hub.audit WHERE org_id = %s AND target_id = %s AND action = '{HISTORY}' AND seq > 0 ORDER BY (- seq)"
+    )
+    return (
+        "SELECT CASE WHEN c.counted > %s OR NOT EXISTS"
+        f" (SELECT seq {history} LIMIT 1 OFFSET %s) THEN c.counted END AS total"
+        " FROM (SELECT count(*) AS counted FROM"
+        f" (SELECT seq FROM (SELECT seq, at, wg_id, actor_id {history} LIMIT %s) AS h"
+        f" WHERE {' AND '.join(clauses)} LIMIT %s) AS f) AS c",
+        [HISTORY_MAX, *key, HISTORY_SCAN, *key, HISTORY_SCAN, *params, HISTORY_MAX + 1],
+    )
+
+
+def _target_records(
+    connection: Connection, statement: str, values: list[Any], count: tuple[str, list[Any]] | None
+) -> tuple[list[tuple[Any, ...]], dict[str, int]]:
+    """The records of `statement` (`target_window_statement`) and, with a `count` (`history_count`), the `total`."""
+    if count is None:
+        return connection.execute(statement, values).fetchall(), {}
+    records = connection.execute(with_total(statement, count[0]), [*values, *count[1]]).fetchall()
+    total = records[0][0]
+    return [tuple(record[1:]) for record in records], {} if total is None else {"total": int(total)}
+
+
+def with_total(statement: str, count: str) -> str:
+    """`statement` (`target_window_statement`) with the total of `count` (`history_count`) before each record. It always
+    answers a record: the rows of the page or, behind a page that is not full, the window's size."""
+    columns = f"n, low, {COLUMNS}"
+    named = ", ".join(f"w.{name.strip()}" for name in columns.split(","))
+    return (
+        f"SELECT t.total, {named} FROM ({statement}) AS w ({columns})"
+        f" CROSS JOIN ({count}) AS t"
+    )
 
 
 def _plain(connection: Connection, clauses: list[str], params: list[Any], limit: int) -> list[tuple[Any, ...]]:
@@ -338,23 +420,11 @@ def target_window_statement(
     return statement, [*scan_params, TARGET_SCAN, *params, limit + 1, *scan_params, TARGET_SCAN, limit]
 
 
-def _target_window(
-    connection: Connection,
-    org: UUID,
-    *,
-    filters: Mapping[str, Any],
-    cursor: int | None,
-    clauses: list[str],
-    params: list[Any],
-    limit: int,
-) -> tuple[list[tuple[Any, ...]], int | None]:
-    """The page of a list with `target` (module docstring, "Target window"): the rows of the newest `TARGET_SCAN` rows
-    of the target below the cursor that pass every clause, and the `seq` of the window's oldest row when the window was
-    full (the next page's cursor when the page is not full), else None (`target_window_statement`)."""
-    statement, values = target_window_statement(
-        org, filters=filters, cursor=cursor, clauses=clauses, params=params, limit=limit
-    )
-    records = connection.execute(statement, values).fetchall()
+def _target_window(records: list[tuple[Any, ...]], limit: int) -> tuple[list[tuple[Any, ...]], int | None]:
+    """The page of a list with `target` (module docstring, "Target window") from the records of
+    `target_window_statement`: the rows of the newest `TARGET_SCAN` rows of the target below the cursor that pass every
+    clause, and the `seq` of the window's oldest row when the window was full (the next page's cursor when the page is
+    not full), else None."""
     found = sorted((tuple(record[2:]) for record in records if record[2] is not None), key=lambda found: -found[0])
     if len(found) > limit:
         return found, None  # a full page: its own last row is the next cursor

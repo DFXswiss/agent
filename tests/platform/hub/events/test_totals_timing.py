@@ -1,17 +1,27 @@
 """U-HUB-events (timing, rule E-87, ADR-1191 sections 2 and 6): the lists that name their total answer within 100 ms on
 every single call at a volume like production's: `GET /v1/orgs/{org}/invites` (also filtered),
 `GET /v1/platform/invites` (every invitation, and a user's own ones), `GET /v1/workgroups/{wg}/logs`,
-`GET /v1/workgroups/{wg}/agent-profiles` and `GET /v1/me/audit`.
+`GET /v1/workgroups/{wg}/agent-profiles`, `GET /v1/me/audit` and the history of a merge request in
+`GET /v1/orgs/{org}/audit`.
 
 The account audit is measured for four users over an audit of `AUDITED` rows: one whose few rows are the oldest of the
 chain (the list once walked every newer row of everyone to find them), one with a fifth of all rows, one whose rows are
 just more than a total counts and lie thinly over the whole audit, and one without a row; also in a window that ends
 before the newest `PAST` rows. One row in 500 waited for its place in the chain, so its time is up to ten days older
-than its neighbours' (`agent_hub.audit.readwait`). The calls are measured at the hub (`HubTime`); the time at the client
+than its neighbours' (`agent_hub.audit.readwait`).
+
+The history has more rows than the hub reads for its total (`HISTORY_SCAN`), scattered over the whole audit, half of
+them in a workgroup only the founder reads; `reader` reads the other half. Where the newest of them do not settle the
+total, none is named. The history's statement is also timed cold, as its very first execution, before any other
+statement read these rows, and may read no row it only counts from the table: how long a read of the disk takes is the
+machine's, how many there are is the statement's.
+
+The calls are measured at the hub (`HubTime`); the time at the client
 holds the harness's own check of every answer and is printed only."""
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable
 from datetime import timedelta
 from typing import Any
@@ -20,12 +30,13 @@ from uuid import UUID
 import psycopg
 import pytest
 
+from agent_hub.audit import query as audit_query
 from agent_hub.crypto.encoding import format_time
 from agent_hub.events.totals import TOTAL_MAX
 from tests.platform.hub import statement_budget
 from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.conftest import HubDatabase
-from tests.platform.hub.orgs.support import Actor, OrgDraft, World
+from tests.platform.hub.orgs.support import Actor, OrgDraft, World, new_id
 from tests.platform.hub.quiet import quiet
 from tests.platform.hub.scheduler.test_runner_version_timing import V7, HubTime, _at_hub
 
@@ -39,6 +50,8 @@ QUERIED = 50_000
 AUDITED = 1_000_000
 FEW = 100
 """Rows of the user with few, the oldest of the audit."""
+HISTORY = "a merge request"
+"""The target of the history's rows, one in 90 of the audit after the oldest ones."""
 PAST = 850_000
 """Rows of the audit newer than the end of the window far in the past, one a second."""
 MORE = TOTAL_MAX + 1
@@ -64,12 +77,17 @@ FROM generate_series(1, %(count)s) i
 """
 _AUDIT = """
 WITH head AS (SELECT seq, hash FROM hub.audit ORDER BY seq DESC LIMIT 1)
-INSERT INTO hub.audit (seq, at, actor_id, actor_kind, action, result, org_id, agent_id, detail, prev_hash, hash)
+INSERT INTO hub.audit (seq, at, actor_id, actor_kind, action, result, org_id, wg_id, target_kind, target_id, agent_id,
+  detail, prev_hash, hash)
 SELECT head.seq + i,
   %(now)s - (%(count)s - i + CASE WHEN i %% 500 = 3 THEN i::bigint * 7919 %% 864000 ELSE 0 END) * interval '1 second',
   CASE WHEN i <= %(few)s THEN %(sparse)s WHEN i %% 10 = 0 THEN %(heavy)s WHEN i %% 90 = 7 THEN %(medium)s
-    ELSE %(other)s END::uuid, 'user', 'read.org.audit', 'ok',
+    ELSE %(other)s END::uuid, 'user',
+  CASE WHEN i > %(few)s AND i %% 90 = 13 THEN 'pr.merge_request' ELSE 'read.org.audit' END, 'ok',
   CASE WHEN i > %(few)s AND i %% 10 <> 0 AND i %% 90 <> 7 THEN %(org)s::uuid END,
+  CASE WHEN i > %(few)s AND i %% 180 = 13 THEN %(wg)s WHEN i > %(few)s AND i %% 180 = 103 THEN %(hidden)s END::uuid,
+  CASE WHEN i > %(few)s AND i %% 90 = 13 THEN 'merge_request' END,
+  CASE WHEN i > %(few)s AND i %% 90 = 13 THEN %(history)s END,
   CASE WHEN i > %(few)s AND i %% 10 = 1 THEN %(agent)s::uuid END, '{}'::jsonb,
   CASE WHEN i = 1 THEN head.hash ELSE encode(sha256(convert_to((head.seq + i - 1)::text, 'UTF8')), 'hex') END,
   encode(sha256(convert_to((head.seq + i)::text, 'UTF8')), 'hex')
@@ -86,6 +104,8 @@ class Estate:
         self.draft: OrgDraft = world.public_org()
         self.founder = self.draft.founder
         self.heavy, self.medium, self.sparse, self.nobody = (world.user() for _ in range(4))
+        self.reader = world.user()
+        world.join(self.draft, self.reader, wgs={self.draft.default_wg: "read"})
         agent = stored_agent(world.hub, UUID(self.heavy.id)).agent_id
         now, org = world.hub.clock(), self.draft.id
         owner.execute(
@@ -116,6 +136,9 @@ class Estate:
                 "medium": self.medium.id,
                 "other": self.founder.id,
                 "org": org,
+                "wg": self.draft.default_wg,
+                "hidden": new_id(),
+                "history": HISTORY,
                 "agent": agent,
             },
         )
@@ -198,6 +221,45 @@ def _account_audit(estate: Estate, measure: Measure) -> None:
         measure(user, audit, "rows", 50, None)
 
 
+def _history(estate: Estate, measure: Measure) -> None:
+    path = f"/v1/orgs/{estate.draft.id}/audit"
+    asked = {"action": audit_query.HISTORY, "target": HISTORY}
+    many = audit_query.HISTORY_MAX + 1
+    first = measure(estate.founder, path, "rows", 10, many, limit="10", **asked)
+    measure(estate.founder, path, "rows", 200, many, limit="200", before=first["next_before"], **asked)
+    first = measure(estate.reader, path, "rows", 10, many, limit="10", **asked)
+    measure(estate.reader, path, "rows", 200, many, limit="200", before=first["next_before"], **asked)
+    measure(estate.founder, path, "rows", 10, many, limit="10", wg=estate.draft.default_wg, **asked)
+    since = {"from": format_time(estate.world.hub.clock() - timedelta(seconds=50_000))}
+    measure(estate.reader, path, "rows", 10, None, limit="10", **asked, **since)
+    measure(estate.reader, path, "rows", 0, None, limit="10", wg=new_id(), **asked)
+
+
+def _cold_history(estate: Estate) -> float:
+    """The seconds of the history's statement as its very first execution (module docstring); it counts from
+    `audit_merge_history` without a row of the table."""
+    org, filters = UUID(estate.draft.id), {"action": audit_query.HISTORY, "target": HISTORY}
+    window, before = audit_query.target_window_statement(
+        org,
+        filters=filters,
+        cursor=None,
+        clauses=["org_id = %s", audit_query.HIDDEN],
+        params=[org],
+        limit=10,
+    )
+    count = audit_query.history_count(org, None, filters=filters, window=audit_query.Window())
+    statement = audit_query.with_total(window, count[0])
+    with estate.world.hub.pool.connection() as connection:
+        started = time.perf_counter()
+        lines = connection.execute(f"EXPLAIN (ANALYZE, BUFFERS) {statement}", [*before, *count[1]]).fetchall()
+        took = time.perf_counter() - started
+    plan = "\n".join(str(line[0]) for line in lines)
+    print(f"the first execution of the history's statement: {took * 1000:.1f} ms\n{plan}")
+    assert "Index Only Scan using audit_merge_history on audit" in plan, plan
+    assert "Heap Fetches: 0" in plan, plan
+    return took
+
+
 @pytest.mark.timing
 @pytest.mark.timeout(900)
 def test_the_lists_with_a_total_answer_within_100_ms_at_production_volume(
@@ -208,7 +270,7 @@ def test_the_lists_with_a_total_answer_within_100_ms_at_production_volume(
     assert app.middleware_stack is not None
     hub_time = HubTime(app.middleware_stack)
     monkeypatch.setattr(app, "middleware_stack", hub_time)
-    figures: dict[str, float] = {}
+    figures = {"the history of a merge request, cold": _cold_history(estate)}
 
     def measure(actor: Actor, path: str, rows: str, count: int, total: int | None, **query: str) -> Any:
         answers: list[Any] = []
@@ -230,5 +292,6 @@ def test_the_lists_with_a_total_answer_within_100_ms_at_production_volume(
     _invitations(estate, measure)
     _logs_and_profiles(estate, measure)
     _account_audit(estate, measure)
+    _history(estate, measure)
     over = {name: f"{seconds * 1000:.1f} ms" for name, seconds in figures.items() if seconds > BOUND}
     assert over == {}, f"over 100 ms: {over}"
