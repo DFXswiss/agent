@@ -1724,11 +1724,12 @@ describe('the page', () => {
     expect(list).toHaveAttribute('data-total', '150');
     expect(list).toHaveAttribute('data-shown', '100');
     expect(within(list).getAllByTestId('subscriptions.account')).toHaveLength(100);
-    // a row of the windowed list is a calm row as well: no ID on the page, the copy control beside the name
-    expect(list).not.toHaveTextContent(keys[0]!);
+    // a row of the windowed list is a calm row as well: no ID on the page, the copy control beside the name, which
+    // stands there once the browser opened the row's sealed address
     expect(
-      within(account(keys[0]!)).getByRole('button', { name: 'Copy the ID of shared-0@example.com' }),
+      await within(account(keys[0]!)).findByRole('button', { name: 'Copy the ID of shared-0@example.com' }),
     ).toBeInTheDocument();
+    expect(list).not.toHaveTextContent(keys[0]!);
     readOn('subscriptions.shared.list');
     expect(list).toHaveAttribute('data-shown', '150');
     expect(
