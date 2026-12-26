@@ -226,7 +226,7 @@ No new ADR is needed: the decision changes the owner of the record of this ADR w
 
 ### `subscriptions mailbox --from-kas`
 
-- While the switch is on it takes the organization's KAS login only (`--org`, else the caller's only team organization), for every active admin alike, and the organization's subscriptions only, each opened with `OCK`; their mailboxes are stored and checked as the organization's.
+- While the switch is on it takes the organization's KAS login only (`--org`, else the team organization the tool takes without it, "Private organizations" below), for every active admin alike, and the organization's subscriptions only, each opened with `OCK`; their mailboxes are stored and checked as the organization's.
 - A further subscription of the user's own is no candidate then (`--id` of one is `kas_not_org`): the owner decided "the organization's login only", so it moves to the organization first (`subscriptions transfer`).
   Its mailbox still counts as `in_use`.
 - Without the organization's KAS login the command is `invalid_argument` with reason `org_kas_login_missing` (its `next` names `credentials set-kas` and `credentials move-kas`); on the user's own path of before it stays `kas_missing`.
