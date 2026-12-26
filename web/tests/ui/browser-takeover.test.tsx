@@ -1,6 +1,6 @@
 // The button "Take over the screen" (ADR-106 section 3a): only for the task's owner and only while the browser is open,
-// in the live view and on the chat card; one click asks the device, shows the one-time password and follows the link
-// without it; the missing helper, a refused pass, every end and the new start; the end stays after the browser closed.
+// on the chat card (in the live view: `browser.test.tsx`); one click asks the device, shows the one-time password and
+// follows the link without it; the missing helper, a refused pass, every end and the new start; the end stays after the browser closed.
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { sealResponse } from '../../src/core/crypto/request';

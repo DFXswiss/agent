@@ -2936,8 +2936,7 @@
       "web/tests/core/browser/shape.test.ts"
     ],
     "web/src/core/browser/takeover.ts": [
-      "web/tests/core/browser/takeover.test.ts",
-      "web/tests/ui/browser-takeover.test.tsx"
+      "web/tests/core/browser/takeover.test.ts"
     ],
     "web/src/core/browser/watchlist.ts": [
       "web/tests/core/browser/watchlist.test.ts",
@@ -3004,6 +3003,7 @@
     ],
     "web/src/core/requests/bodies.ts": [
       "web/tests/core/requests/bodies.test.ts",
+      "web/tests/core/browser/takeover.test.ts",
       "web/tests/core/credentials/central.test.ts",
       "web/tests/core/release/releaseReview.test.ts"
     ],

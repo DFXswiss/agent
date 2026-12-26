@@ -964,7 +964,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `browser list --session|--task`, `browser show --session --browser`, `browser frames --session --browser --output --kbps --seconds` (live)
   - State: done
 - Action: screen-take-over
-  - Screen: screens/session (tab Browser), screens/task (chat card of an open platform browser): "Take over screen", for the task owner only (ADR-106 section 3a)
+  - Screen: screens/session (tab Browser), screens/task (chat card of an open platform browser): "Take over the screen", for the task owner only (ADR-106 section 3a)
   - Command: `vnc --session|--task` (a tool with an identity of its own opens the page with this button in the user's web browser: only a person takes a screen over, never an agent, E-39)
   - State: done
 - Action: task-waiting

@@ -5265,6 +5265,9 @@
    "/properties/app_id/maximum": "integer",
    "/properties/rotated/maximum": "answer"
   },
+  "contracts/api/vnc-pass.response.json": {
+   "/properties/expires_in/maximum": "time"
+  },
   "contracts/api/vault-item-vm-put.request.json": {
    "/properties/minutes/maximum": "time"
   },

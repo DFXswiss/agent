@@ -100,7 +100,7 @@ Browser VMs of sessions keep their screen on the runner device; with the last st
 - The owner (2026-12-26): "ich hätte es gern sauber als vnc verbindung nativ auf diesem macos und ich will einen button auf agent.dfx.swiss mit dem ich im zweifel den vnc über einen button starten kann".
 - **Why the tool alone was not enough**: since [ADR-082](082-agent-own-identity.md) every new pairing gives the agent tool an identity of its own, and section 1 gives an agent no screen.
   So `agent-platform vnc` refused every tool paired since then, while its guide still named it as the way.
-- **The button** "Bildschirm übernehmen" ("Take over screen") stands in the Browser tab and on the chat card of an open platform browser; a question of a session with the reason `sign_in` links to that tab.
+- **The button** "Bildschirm übernehmen" ("Take over the screen") stands in the Browser tab and on the chat card of an open platform browser; a question of a session with the reason `sign_in` links to that tab.
   It is shown only to the task owner, only while the browser is open.
 - **Who asks**: the person's own web session, signed in as always, sends `vnc.open {kind: "session", id}` itself, so the checks of section 1 at the device and the hub stay as they are; no new passkey is made.
   The page opens the device's answer and shows the one-time password beside the button, ready to copy.
@@ -113,14 +113,14 @@ Browser VMs of sessions keep their screen on the runner device; with the last st
 - **The password is never in the link** and never reaches the tool in the clear: the tool hands the device's own VNC challenge to Screen Sharing and the person's answer back to the device, whose server alone decides.
   A wrong password ends the attempt; the button starts it again.
 - **An agent on the same Mac** cannot use this by itself: the hub refuses its key a `vnc.open` and a pass; a pass it saw in a link is spent by the first use and dead after 60 s; and link and key open nothing without the password, which stands only on the person's page.
-  Limit, as in section 1: a program that controls the person's own account on the Mac (its screen, its signed-in browser) can do what the person can do there.
+  Limit, as in section 1: a program that controls the person's own account on the Mac (its screen, its signed-in browser, its clipboard with the copied password) can do what the person can do there.
 - **Missing helper**: when no program takes the link, the page says so and names the one step, `agent-platform window install`.
   A tool older than this amendment refuses the link; the connection then ends `unpaired`, and the page says to update the tool.
 - **The end** is shown with its reason and a button that starts again.
 - **The command**: `agent-platform vnc --session|--task` of a tool with an identity of its own opens the page with the button in the person's browser; `--login` and `--mac` stay refused for it.
   A login on the central executor offers no screen (section 2); its picture with clicks stays the way there.
 - **Not built**: the same take-over inside the web page, for computers without the helper.
-  It needs an RFB client in the page (framebuffer decoding, pointer, keyboard layouts and clipboard) or a reviewed dependency such as noVNC, and a browser end of the hub's WebSocket, which today only signed clients open; the encrypted tunnel would stay as it is.
+  It needs an RFB client in the page (framebuffer decoding, pointer, keyboard layouts and clipboard) or a reviewed dependency such as noVNC, and a browser end of the hub's WebSocket, which today only a signed client or the helper with its pass opens; the encrypted tunnel would stay as it is.
 
 ### 4. The process waits, the platform says so, the owner's control session opens it
 - A login whose root says `vnc: true` (a client that takes screens over; sent only to a device that announced the
