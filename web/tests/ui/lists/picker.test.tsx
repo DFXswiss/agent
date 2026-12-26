@@ -1,10 +1,13 @@
 // U-WEB-ui-picker (ADR-086 section 1): the searchable picker of dialog choices – at most `limit` rows rendered, a search
-// field only when there are more items, matching case-insensitively anywhere in the item's text, the count of matches
-// beyond the limit and a note when nothing matches.
-import { fireEvent, render, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+// field only when there are more items, matching case-insensitively anywhere in the item's text, the number of matches
+// always said, every chosen item named also while the search hides it, and no control for further rows. And the check
+// boxes of names built on it (`CheckPicker`).
+import { fireEvent, render, screen, within } from '@testing-library/react';
+import { useState } from 'react';
+import { describe, expect, it, vi } from 'vitest';
 import { createI18n } from '../../../src/core/i18n';
 import { I18nProvider } from '../../../src/ui/i18n';
+import { CheckPicker } from '../../../src/ui/lists/CheckPicker';
 import { Picker, PICKER_LIMIT } from '../../../src/ui/lists/Picker';
 
 interface Item {
@@ -35,8 +38,10 @@ function mount(items: readonly Item[], limit?: number, locale: 'en' | 'de' = 'en
 
 describe('Picker', () => {
   it('shows every item without a search when they fit', () => {
-    mount(make(3));
-    expect(shown()).toEqual(['Name 0', 'Name 1', 'Name 2']);
+    mount(make(PICKER_LIMIT));
+    expect(PICKER_LIMIT).toBe(10);
+    expect(shown()).toHaveLength(10);
+    expect(screen.queryByTestId('pick.count')).toBeNull();
     expect(screen.queryByTestId('pick.search')).toBeNull();
     expect(screen.queryByTestId('pick.more')).toBeNull();
     expect(screen.queryByTestId('pick.none')).toBeNull();
@@ -45,13 +50,16 @@ describe('Picker', () => {
   it('renders at most the default limit and narrows the list by search', () => {
     mount(make(1234));
     expect(shown()).toHaveLength(PICKER_LIMIT);
-    expect(screen.getByTestId('pick.more')).toHaveTextContent('Showing 20 of 1,234 – type to narrow the list');
+    expect(screen.getByTestId('pick.more')).toHaveTextContent('Showing 10 of 1,234 – type to narrow the list');
     const search = screen.getByTestId('pick.search');
     expect(search).toHaveAccessibleName('Search names');
     expect(search).toHaveAttribute('placeholder', 'Search');
     fireEvent.change(search, { target: { value: '  NAME 123' } });
     expect(shown()).toEqual(['Name 123', 'Name 1230', 'Name 1231', 'Name 1232', 'Name 1233']);
     expect(screen.queryByTestId('pick.more')).toBeNull();
+    // how many match is said as well when all of them are shown, politely after each change
+    expect(screen.getByTestId('pick.count')).toHaveTextContent('Matches: 5');
+    expect(screen.getByTestId('pick.count').parentElement).toHaveAttribute('aria-live', 'polite');
     fireEvent.change(search, { target: { value: 'nobody' } });
     expect(shown()).toEqual([]);
     expect(screen.getByTestId('pick.none')).toHaveTextContent('Nothing matches the search');
@@ -64,5 +72,108 @@ describe('Picker', () => {
     expect(shown()).toEqual(['Name 0', 'Name 1']);
     expect(screen.getByTestId('pick.more')).toHaveTextContent('2 von 5 angezeigt – zum Eingrenzen tippen');
     expect(screen.getByTestId('pick.search')).toHaveAttribute('placeholder', 'Suchen');
+    fireEvent.change(screen.getByTestId('pick.search'), { target: { value: 'name 4' } });
+    expect(screen.getByTestId('pick.count')).toHaveTextContent('Treffer: 1');
+  });
+
+  it('says that nothing is there without a search', () => {
+    mount([]);
+    expect(screen.queryByTestId('pick.search')).toBeNull();
+    expect(screen.getByTestId('pick.none')).toBeInTheDocument();
+  });
+
+  it('never sends the form around it by Enter in the search', () => {
+    mount(make(11));
+    const search = screen.getByTestId('pick.search');
+    expect(fireEvent.keyDown(search, { key: 'Enter' })).toBe(false);
+    expect(fireEvent.keyDown(search, { key: 'a' })).toBe(true);
+  });
+
+  it('offers no control for further rows', () => {
+    mount(make(50));
+    expect(screen.queryAllByRole('button')).toEqual([]);
+  });
+
+  it('is a named list where its rows are no form controls', () => {
+    render(
+      <I18nProvider value={createI18n('en')}>
+        <Picker
+          items={make(12)}
+          getKey={(item) => item.id}
+          text={(item) => item.name}
+          Row={Row}
+          testId="pick"
+          label="Search names"
+          list="Names"
+        />
+      </I18nProvider>,
+    );
+    const list = screen.getByRole('list', { name: 'Names' });
+    expect(within(list).getAllByRole('listitem')).toHaveLength(10);
+    // the search stands beside the list, not in it
+    expect(list).not.toContainElement(screen.getByTestId('pick.search'));
+  });
+});
+
+/** Check boxes over `count` names, the last one ticked first. */
+function Checks({ count, seen }: { readonly count: number; readonly seen?: (chosen: readonly string[]) => void }) {
+  const options = make(count);
+  const [chosen, setChosen] = useState<readonly string[]>(count === 0 ? [] : [`id${count - 1}`]);
+  return (
+    <CheckPicker
+      options={options}
+      chosen={chosen}
+      onToggle={(id) => {
+        const next = chosen.includes(id) ? chosen.filter((item) => item !== id) : [...chosen, id];
+        seen?.(next);
+        setChosen(next);
+      }}
+      attributes={(id) => ({ 'data-testid': `check.${id}` })}
+      testId="checks"
+      label="Search names"
+    />
+  );
+}
+
+const mountChecks = (count: number, seen?: (chosen: readonly string[]) => void) =>
+  render(
+    <I18nProvider value={createI18n('en')}>
+      <Checks count={count} {...(seen === undefined ? {} : { seen })} />
+    </I18nProvider>,
+  );
+
+describe('CheckPicker', () => {
+  it('shows a few names as check boxes alone, and nothing without a name', () => {
+    const few = mountChecks(3);
+    expect(screen.getAllByRole('checkbox')).toHaveLength(3);
+    expect(screen.getByRole('checkbox', { name: 'Name 2' })).toBeChecked();
+    expect(screen.queryByTestId('checks.search')).toBeNull();
+    expect(screen.queryByTestId('checks.chosen')).toBeNull();
+    few.unmount();
+    const { container } = mountChecks(0);
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it('names every chosen entry, also while the search hides it, and keeps the choice', () => {
+    const seen = vi.fn();
+    mountChecks(30, seen);
+    // the chosen one is not among the first ten: the line names it
+    expect(screen.queryByTestId('check.id29')).toBeNull();
+    expect(screen.getByTestId('checks.chosen')).toHaveTextContent('Chosen (1): Name 29');
+    fireEvent.change(screen.getByTestId('checks.search'), { target: { value: 'name 12' } });
+    fireEvent.click(screen.getByTestId('check.id12'));
+    expect(seen).toHaveBeenLastCalledWith(['id29', 'id12']);
+    // in the order of the names, not of the choice
+    expect(screen.getByTestId('checks.chosen')).toHaveTextContent('Chosen (2): Name 12, Name 29');
+    fireEvent.change(screen.getByTestId('checks.search'), { target: { value: 'nothing like it' } });
+    expect(screen.queryAllByRole('checkbox')).toEqual([]);
+    expect(screen.getByTestId('checks.chosen')).toHaveTextContent('Chosen (2): Name 12, Name 29');
+    // unticked again, nothing chosen is no line
+    for (const id of ['12', '29']) {
+      fireEvent.change(screen.getByTestId('checks.search'), { target: { value: `name ${id}` } });
+      fireEvent.click(screen.getByTestId(`check.id${id}`));
+    }
+    expect(seen).toHaveBeenLastCalledWith([]);
+    expect(screen.queryByTestId('checks.chosen')).toBeNull();
   });
 });

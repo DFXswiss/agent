@@ -1,13 +1,12 @@
 // The device dialogs (06-web.md section 7.3): assign a platform device (a workgroup or the whole organization, then the
-// candidates the verified platform log certifies – for the organization those of the default workgroup –, page by page
-// with "Load more", in a searchable picker that renders a bounded number of them; others are shown as not certified
-// and cannot be chosen), assign an org device to a further workgroup (every writable workgroup, ADR-058: key holders
+// candidates the verified platform log certifies – for the organization those of the default workgroup –, read page after
+// page while the dialog is open, in a searchable picker that renders a bounded number of them; others are shown as not
+// certified and cannot be chosen), assign an org device to a further workgroup (every writable workgroup, ADR-058: key holders
 // deliver what the admin does not hold) or the whole organization, assign a listed device to the whole organization
 // (ADR-075 section 5, with the plain statement of what the device receives), and rename. Each runs through the
 // confirmation dialog with the batch progress of the member screen.
 import '../../../core/i18n/lazy/devices';
-import '../../../core/i18n/lazy/lists';
-import { useCallback, useId, useState } from 'react';
+import { useCallback, useEffect, useId, useState } from 'react';
 import type { OrgState } from '../../../core/log/state';
 import { keyRing } from '../../../core/org/batch';
 import {
@@ -24,6 +23,7 @@ import {
 import type { Directory } from '../../../core/tasks/directory';
 import { useI18n } from '../../i18n';
 import { Picker } from '../../lists/Picker';
+import { PickerSelect } from '../../lists/PickerSelect';
 import type { RowProps } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
 import { ActionDialog, BUTTON } from '../members/ActionDialog';
@@ -48,23 +48,25 @@ function WorkgroupSelect(props: {
   const { t } = useI18n();
   const id = useId();
   return (
-    <label htmlFor={id} className="flex flex-col gap-1" data-testid={props.labelTestId}>
-      <span>{t(props.org === true ? 'devices.assign.scope' : 'devices.assign.workgroup')}</span>
-      <select
+    <div className="flex flex-col gap-1">
+      <label htmlFor={id} data-testid={props.labelTestId}>
+        {t(props.org === true ? 'devices.assign.scope' : 'devices.assign.workgroup')}
+      </label>
+      <PickerSelect
         id={id}
         className="min-h-11 rounded border border-gray-300 px-2"
+        options={[
+          ...props.choices.map((wg) => ({
+            value: wg,
+            label: props.directory.workgroups.get(wg) ?? t('devices.wg.unnamed'),
+          })),
+          ...(props.org === true ? [{ value: WHOLE_ORG, label: t('devices.whole-org') }] : []),
+        ]}
         value={props.value}
-        onChange={(event) => props.onChange(event.target.value)}
-        data-testid={props.testId}
-      >
-        {props.choices.map((wg) => (
-          <option key={wg} value={wg}>
-            {props.directory.workgroups.get(wg) ?? t('devices.wg.unnamed')}
-          </option>
-        ))}
-        {props.org === true && <option value={WHOLE_ORG}>{t('devices.whole-org')}</option>}
-      </select>
-    </label>
+        onChange={props.onChange}
+        testId={props.testId}
+      />
+    </div>
   );
 }
 
@@ -92,6 +94,7 @@ interface CandidateChoice {
 
 const choiceKey = (choice: CandidateChoice) => choice.row.device_id;
 const choiceText = (choice: CandidateChoice) => choice.row.device_id;
+const choiceChosen = (choice: CandidateChoice) => (choice.chosen ? choice.row.device_id : null);
 
 function CandidateRowView({ item }: RowProps<CandidateChoice>) {
   const { t } = useI18n();
@@ -128,8 +131,8 @@ function CandidateRowView({ item }: RowProps<CandidateChoice>) {
 }
 
 /**
- * The loaded candidates (pages of 100, "Load more" below them) as a radio group in a searchable picker: however many
- * pages are loaded, a bounded number of rows is rendered; the search matches the device ID.
+ * The candidates read so far as a radio group in a searchable picker: however many there are, a bounded number of rows
+ * is rendered; the search matches the device ID.
  */
 function Candidates(props: {
   readonly rows: readonly CandidateRow[];
@@ -152,6 +155,7 @@ function Candidates(props: {
         Row={CandidateRowView}
         testId="devices.assign.candidates"
         label={t('devices.assign.candidates.search')}
+        chosen={choiceChosen}
       />
     </fieldset>
   );
@@ -182,6 +186,12 @@ export function AssignPlatformDialog(props: {
   );
   const list = usePagedList(read, candidateKey, source);
   const rows = list.rows;
+  // the search reaches only what is read, so the next pages follow by themselves while the dialog is open
+  const { loading, loadMore } = list.paging;
+  const next = list.more && !loading && list.code === null;
+  useEffect(() => {
+    if (next) loadMore();
+  }, [next, loadMore]);
   const code = list.code;
   const candidate = rows?.find((row) => row.device_id === chosen && row.verified);
   return (
@@ -227,15 +237,19 @@ export function AssignPlatformDialog(props: {
           </p>
         )}
         {list.more && (
+          <p role="status" className="text-gray-700" data-testid="devices.assign.reading">
+            {t(code === null ? 'devices.assign.reading' : 'devices.assign.unread')}
+          </p>
+        )}
+        {list.more && code !== null && (
           <button
             type="button"
             className={`${BUTTON} self-start`}
             disabled={list.paging.loading}
-            aria-busy={list.paging.loading}
             onClick={list.paging.loadMore}
-            data-testid="devices.assign.load-more"
+            data-testid="devices.assign.retry"
           >
-            {t(list.paging.loading ? 'lists.loading' : 'lists.load-more')}
+            {t('devices.assign.retry')}
           </button>
         )}
       </div>

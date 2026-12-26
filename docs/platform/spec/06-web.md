@@ -3883,7 +3883,7 @@ Both pages are calm pages (ADR-796): a landing page (the newest ten conversation
 - Hub paging (ADR-086 §2, `core/org/pages.ts`): the open invitations (§7.1, §7.3), the devices (§7.3), the platform
   candidates (§7.3) and the platform invitations (§7.4) read the hub's list page by page (`before`/`limit`; 100 rows,
   devices 200) – the first page, the next one only on "Load more" (also offered while a page holds no row the
-  verified log keeps open).
+  verified log keeps open; the platform candidates are a choice, not a list, and are read on by themselves, §7.3).
   A re-read (log change, creation, revocation, the device presence poll) reads the loaded
   range again: the same number of pages from the newest one.
   An old hub that refuses the parameters
@@ -4043,7 +4043,8 @@ The measured values open by themselves only for the warnings of the host beside 
   offered ("You can add a device as soon as a workgroup is unlocked for you").
 - **Assign platform device** / **assign to a further workgroup** (admin; any writer in a private org): every
   workgroup that is not archived; candidate list (`GET /v1/workgroups/{wg}/device-candidates`, pages of 100 in the
-  hub's order with "Load more", §7.1), platform-log verification, batch.
+  hub's order, read one after another while the dialog is open, because its search reaches only what is read; a page
+  that cannot be read stops that, and the dialog says so with "Try again"), platform-log verification, batch.
   The batch wraps the keys the admin holds; the transition rule of ADR-058 §2 (`compatSkip`)
   withholds a workgroup key the admin reads only by inheritance and did not create, which the key holders deliver by
   catch-up.
@@ -4107,8 +4108,8 @@ list open/used/revoked/expired (windowed, newest first, paged with "Load more", 
 
 ### 7.5 Org switcher
 
-Header control listing all orgs from `GET /v1/me` with decrypted names; switching changes the SSE `org` parameter and
-reconnects the stream.
+Header control listing the orgs from `GET /v1/me` with decrypted names (more than ten are searched, §12.4); switching
+changes the SSE `org` parameter and reconnects the stream.
 "Create organization" (non-private genesis with a new default workgroup) is available to
 every user; such an org cannot use platform devices until DFX grants platform access (ADR-026); the device
 screen says so.
@@ -6864,6 +6865,15 @@ A large single text shows 20 000 characters at
 a time ("Show more"); "Download the full text" saves it as a file made in the browser (`blob:` URL of a download
 link; the CSP of §10.2 restricts fetches and embedded content, not downloads); JSON is pretty-printed before it is
 clipped.
+
+A choice that can grow with the organization is no list but a searched field, one building block in three forms (`ui/lists`):
+
+- `Picker`: rows of its caller's own (radios, links, an access per workgroup); at most `PICKER_LIMIT` (ten) of them, a search field beyond that.
+- `CheckPicker`: several names to tick, on the `Picker`.
+- `PickerSelect`: the one choice of a form field; the native select up to ten options, beyond that a combobox whose choices open below it.
+
+Each says how many entries match, names every chosen entry while it is searched - also one the search hides - and has no control for further entries: the search narrows them.
+Enter in the search never sends the form around it, and Escape closes the choices of a `PickerSelect` before the dialog it stands in.
 
 Time is shown for people, never with milliseconds (rule [E-70](../KONZEPT.md#e-70), §12.3c C7,
 [ADR-796](../adr/796-calm-pages.md); until 2026-12-08 event times were `HH:MM:SS.mmm` and a relative label was only

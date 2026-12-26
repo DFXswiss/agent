@@ -202,7 +202,7 @@ describe('the deploy targets section', () => {
     show(t, true, [t.me.id, ...others]);
     await waitFor(() => expect(screen.getByTestId('release.targets.empty')).toBeVisible());
     // more members than the picker shows: a search field and the note how many there are
-    expect(screen.getAllByTestId('release.targets.field.ask')).toHaveLength(20);
+    expect(screen.getAllByTestId('release.targets.field.ask')).toHaveLength(10);
     expect(screen.getByTestId('release.targets.field.ask.picker.more')).toBeVisible();
     const search = screen.getByTestId('release.targets.field.ask.picker.search');
     fireEvent.change(search, { target: { value: others[20]! } });

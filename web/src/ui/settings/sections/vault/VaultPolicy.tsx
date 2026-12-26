@@ -17,9 +17,16 @@ import {
 } from '../../../../core/vault/items';
 import { CopyButton } from '../../../calm/CopyButton';
 import { useI18n } from '../../../i18n';
+import { CheckPicker } from '../../../lists/CheckPicker';
 import { useOrgView } from '../../../screens/tasks/hooks';
 import { useAppEnv } from '../../../shell/context';
-import { type UnknownNames, useReleasable, type WorkgroupFormat, WorkgroupLabel } from '../../ReleaseChoice';
+import {
+  type UnknownNames,
+  useReleasable,
+  useWorkgroupNames,
+  type WorkgroupFormat,
+  WorkgroupLabel,
+} from '../../ReleaseChoice';
 import { BUTTON, PRIMARY } from '../credentials/DevicePicker';
 import { useReason } from '../github/reason';
 
@@ -156,6 +163,7 @@ export function VaultPolicy({
   const orgWorkgroups = orgState === null ? [] : [...orgState.workgroups.keys()].filter((wg) => orgState.writable(wg));
   const { policy } = item.meta;
   const shown = policyChoices(item.meta, [...releasable.keys()], orgWorkgroups);
+  const name = useWorkgroupNames(shown, orgOf, texts.format, texts.unknown);
   const [wgs, setWgs] = useState<readonly string[]>(policy.wgs);
   const [anyTask, setAnyTask] = useState(policy.tasks === null);
   const [tasks, setTasks] = useState((policy.tasks ?? []).join('\n'));
@@ -187,17 +195,14 @@ export function VaultPolicy({
       <fieldset className="flex flex-col gap-1">
         <legend className="font-medium">{t('vault-view.policy.wgs.label')}</legend>
         {shown.length === 0 && <p data-testid="vault.policy.no-wgs">{t('vault-view.policy.no-wgs')}</p>}
-        {shown.map((wg) => (
-          <label key={wg} className="flex min-h-11 items-center gap-2">
-            <input
-              type="checkbox"
-              checked={wgs.includes(wg)}
-              onChange={() => setWgs(toggle(wgs, wg))}
-              data-testid={`vault.policy.wg.${wg}`}
-            />
-            <WorkgroupLabel org={orgOf(wg)} wg={wg} format={texts.format} unknown={texts.unknown} />
-          </label>
-        ))}
+        <CheckPicker
+          options={shown.map((wg) => ({ id: wg, name: name(wg) }))}
+          chosen={wgs}
+          onToggle={(wg) => setWgs(toggle(wgs, wg))}
+          attributes={(wg) => ({ 'data-testid': `vault.policy.wg.${wg}` })}
+          testId="vault.policy.wgs"
+          label={t('lists.picker.workgroups')}
+        />
       </fieldset>
       <fieldset className="flex flex-col gap-1">
         <legend className="font-medium">{t('vault-view.policy.tasks.label')}</legend>

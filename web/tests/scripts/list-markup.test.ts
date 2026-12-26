@@ -28,8 +28,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/shell/MoreNav.tsx': { count: 1, reason: 'remaining navigation entries of the registry (a handful)' },
   'src/ui/shell/CategoryNav.tsx': { count: 1, reason: 'the pages of one category of the navigation (a handful)' },
   'src/ui/shell/HeaderSignedIn.tsx': { count: 1, reason: 'header items of the registry (a handful)' },
-  'src/ui/shell/header/org-switcher.tsx': { count: 1, reason: 'organisations the user belongs to (a handful)' },
-  'src/ui/subscriptions/UseEditor.tsx': { count: 1, reason: 'organisations the user belongs to (a handful)' },
   'src/ui/screens/github-pull/PullDeepLinkScreen.tsx': {
     count: 3,
     reason:
@@ -42,18 +40,17 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'the rows and the progress of one batch of subscriptions (at most 200, ADR-090, ADR-100)',
   },
   'src/ui/subscriptions/fields.tsx': {
-    count: 2,
-    reason: 'the three consents of a new account and the organisations the user belongs to (a handful)',
+    count: 1,
+    reason: 'the three consents of a new account (closed list)',
   },
   'src/ui/settings/SettingsScreen.tsx': {
     count: 2,
     reason: 'settings sections of the registry (a handful), and the sections that share one card (two)',
   },
   'src/ui/settings/sections/org-skills/index.tsx': {
-    count: 3,
+    count: 2,
     reason:
-      'the workgroups of the organization with their skill source and as choices of the form (a handful) and the three' +
-      ' fields of a source (ADR-433)',
+      'the workgroups of the organization with their skill source (a handful) and the three fields of a source (ADR-433)',
   },
   'src/ui/screens/task/Tabs.tsx': { count: 1, reason: 'task tabs of the registry (a handful)' },
   'src/ui/screens/deploy/DeployApprovalScreen.tsx': {
@@ -162,12 +159,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       '<option>s of the org workgroups elsewhere)',
   },
   'src/ui/settings/sections/vault/VaultPolicy.tsx': {
-    count: 3,
+    count: 2,
     reason:
-      'the workgroups of one policy (at most 50, MAX_POLICY_WGS of the hub), the workgroups the collection allows ' +
-      "(its own one; the organization's active workgroups, as the native <option>s of the org workgroups elsewhere; " +
-      "or the user's with explicit access, as ReleaseChoice) with the released ones (at most 50 kept) and the eight " +
-      'tools (closed list, TOOLS)',
+      'the workgroups of one policy in words (at most 50, MAX_POLICY_WGS of the hub) and the nine tools (closed list, ' +
+      'TOOLS)',
   },
   'src/ui/settings/sections/vault/VaultForm.tsx': { count: 1, reason: 'the seven item kinds (closed list, KINDS)' },
   'src/ui/settings/sections/vault/VaultReveal.tsx': {
@@ -181,19 +176,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/settings/sections/mailboxes/MailboxCard.tsx': {
     count: 1,
     reason: 'workgroups of one release (at most 50, ADR-099 section 3)',
-  },
-  'src/ui/settings/sections/credentials/DevicePicker.tsx': {
-    count: 1,
-    reason: 'native <option>s of the devices of the account (one element each, no layout per row)',
-  },
-  'src/ui/settings/sections/github/ConnectFlow.tsx': {
-    count: 1,
-    reason: 'native <option>s of the devices of the account (one element each, no layout per row)',
-  },
-  'src/ui/settings/ReleaseChoice.tsx': {
-    count: 1,
-    reason:
-      "workgroups of the user's organizations with explicit access and the released ones (at most 50; mailbox and GitHub release, ADR-099, ADR-636)",
   },
   'src/ui/settings/sections/github/Accounts.tsx': {
     count: 2,
@@ -228,20 +210,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason:
       "the three model fields of the organization's setting and the native <option>s of the models of the catalog " +
       '(the hub lists at most 256, ADR-641)',
-  },
-  'src/ui/screens/github-accounts/CompanyAccountsScreen.tsx': {
-    count: 1,
-    reason:
-      'the checkboxes of the workgroups a company GitHub account is enabled for (ADR-113; the active workgroups of the' +
-      ' org); the accounts themselves are the card table',
-  },
-  'src/ui/screens/wg-settings/GithubDefault.tsx': {
-    count: 1,
-    reason: 'native <option>s of the company GitHub accounts of the org (each connected by an admin)',
-  },
-  'src/ui/screens/wg-settings/AutoMergeSection.tsx': {
-    count: 1,
-    reason: 'native <option>s of the company GitHub accounts of the org as merge account (ADR-695 D4)',
   },
   // captured tasks (E-41, ADR-107)
   'src/ui/screens/tasks/TicketForm.tsx': {
@@ -580,7 +548,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'the ready rules of the catalog as radio buttons of the dialog of a new rule (at most 20)',
   },
 
-  'src/ui/screens/members/MembersScreen.tsx': { count: 1, reason: 'native <option>s of the org workgroups' },
   'src/ui/screens/messages/MessagesScreen.tsx': {
     count: 1,
     reason: 'native <option>s of the other members of the org, to open a conversation (ADR-1050)',
@@ -590,19 +557,9 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'native <option>s of the writable workgroups and of the four period presets (ADR-097 section 6)',
   },
   'src/ui/analysis/Adopt.tsx': { count: 1, reason: 'the two whiteboard levels of "Adopt" (workgroup, organization)' },
-  'src/ui/settings/ActiveOrg.tsx': { count: 1, reason: 'native <option>s of the orgs of the account (GET /v1/me)' },
   'src/ui/screens/members/InviteSection.tsx': {
-    count: 2,
-    reason: 'the org workgroups with their access and the fixed expiry choices (not the invitations)',
-  },
-  'src/ui/screens/members/AdmitSection.tsx': {
     count: 1,
-    reason: 'the org workgroups with their access (the invited accounts are a Picker)',
-  },
-  'src/ui/screens/devices/AddDevice.tsx': { count: 1, reason: 'the org workgroups as checkboxes' },
-  'src/ui/screens/devices/dialogs.tsx': {
-    count: 1,
-    reason: 'native <option>s of the org workgroups (the candidates are a Picker)',
+    reason: 'the fixed expiry choices (EXPIRY_HOURS)',
   },
   'src/ui/screens/devices/parts.tsx': { count: 1, reason: 'the fixed expiry choices (EXPIRY_HOURS)' },
   'src/ui/screens/home/Overview.tsx': {
@@ -670,13 +627,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       '(RowWindow.tsx: "Previous 200" and "Next 200", a collapsed group none); "Load more" pages as the windowed list ' +
       'does; the four fixed board columns and the board cards from ' +
       'the shared WindowedList window (at most LIST_MAX_ROWS)',
-  },
-  'src/ui/screens/audit/AuditView.tsx': {
-    count: 4,
-    reason:
-      'filter choices: the closed action list and native <option>s of the org members (actors and "On behalf of", ' +
-      'ADR-095 section 4) and workgroups (one element ' +
-      'each; the membership is complete by design, ADR-086 section 2)',
   },
   'src/ui/task-tabs/operations/OperationsTab.tsx': {
     count: 1,
@@ -926,12 +876,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/screens/wg-settings/AgentDefaultSection.tsx': {
     count: 1,
     reason: 'native <option>s of the models of one provider family (the hub lists at most 256, ADR-641, ADR-1027)',
-  },
-  'src/ui/screens/wg-settings/MacBookingSection.tsx': {
-    count: 2,
-    reason:
-      'native <option>s of the live sessions of the workgroup that can take the Mac, to book it and to give it to ' +
-      'another one (the hub lists at most 200, workgroup-mac-booking.response, ADR-1106)',
   },
   'src/ui/vm/VmCpusSelect.tsx': {
     count: 1,

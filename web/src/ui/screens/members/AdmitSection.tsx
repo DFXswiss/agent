@@ -22,6 +22,7 @@ import { Picker } from '../../lists/Picker';
 import type { RowProps } from '../../lists/WindowedList';
 import { DialogActions } from '../../responsive/Sheet';
 import { useAppEnv } from '../../shell/context';
+import { AccessPicker } from './AccessPicker';
 import { BUTTON, FIELD, LABEL, PRIMARY } from './ActionDialog';
 import '../../../core/i18n/lazy/names';
 
@@ -114,12 +115,6 @@ export function AdmitForm({ org, state, directory, onDone, onCancel }: AdmitForm
       setCode(actionErrorCode(failure));
     }
     setBusy(false);
-  };
-  const choose = (wg: string, value: string) => {
-    const next = { ...wgs };
-    if (value === '') delete next[wg];
-    else next[wg] = value as Access;
-    setWgs(next);
   };
   return (
     <div className="flex min-w-0 flex-col gap-4" data-testid="members.admit.form">
@@ -214,21 +209,7 @@ export function AdmitForm({ org, state, directory, onDone, onCancel }: AdmitForm
           </select>
         </label>
       </InfoField>
-      {choices.map((wg) => (
-        <label key={wg} className={LABEL}>
-          {directory.workgroups.get(wg) ?? t('members.wg.unnamed')}
-          <select
-            className={FIELD}
-            value={wgs[wg] ?? ''}
-            onChange={(event) => choose(wg, event.target.value)}
-            data-testid={`members.admit.wg.${wg}`}
-          >
-            <option value="">{t('members.access.none')}</option>
-            <option value="read">{t('members.access.read')}</option>
-            <option value="write">{t('members.access.write')}</option>
-          </select>
-        </label>
-      ))}
+      <AccessPicker wgs={choices} directory={directory} value={wgs} onChange={setWgs} testId="members.admit.wg" />
       {code !== null && (
         <p role="alert" className="text-sm text-red-800" data-testid="members.admit.error" data-code={code}>
           {code === 'already_member' ? t('members.admit.already') : error(code).title}

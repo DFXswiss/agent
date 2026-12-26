@@ -223,9 +223,9 @@ describe('adding a watcher', () => {
     // 31 people who read the workgroup, and none of them listed until the picker is opened
     fireEvent.click(await screen.findByTestId('task.watchers.add.open'));
     const picker = await screen.findByTestId('task.watchers.add.person');
-    // at most 20 shown, a search, and the note of how many match; the search takes the focus
-    expect(within(picker).getAllByTestId('task.watchers.add.person.choice')).toHaveLength(20);
-    expect(within(picker).getByTestId('task.watchers.add.person.more')).toHaveTextContent('Showing 20 of 31');
+    // at most ten shown, a search, and the note of how many match; the search takes the focus
+    expect(within(picker).getAllByTestId('task.watchers.add.person.choice')).toHaveLength(10);
+    expect(within(picker).getByTestId('task.watchers.add.person.more')).toHaveTextContent('Showing 10 of 31');
     const search = within(picker).getByTestId('task.watchers.add.person.search');
     await waitFor(() => expect(search).toHaveFocus());
     fireEvent.click(within(picker).getAllByTestId('task.watchers.add.person.choice')[0]!);

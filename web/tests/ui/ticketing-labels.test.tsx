@@ -169,7 +169,7 @@ describe('the labels of the organization', () => {
     expect(screen.getByTestId('labels.new.error').textContent).toBe('The hub does not support this yet.');
   });
 
-  it('lists many labels 20 at a time, narrowed by a search', async () => {
+  it('lists many labels ten at a time, narrowed by a search', async () => {
     const { t } = await ticketWorld();
     for (let index = 0; index < 25; index += 1) {
       label(t, 100 + index, `0190f000-0000-7000-8000-0000000001${String(index).padStart(2, '0')}`, {
@@ -178,8 +178,8 @@ describe('the labels of the organization', () => {
     }
     mount(t, <LabelsDialog org={t.org} onClose={vi.fn()} />);
     const shown = () => screen.getAllByTestId('labels.item').filter((node) => node.hasAttribute('data-label'));
-    expect(shown()).toHaveLength(20);
-    expect(screen.getByTestId('labels.picker.more')).toHaveTextContent('20');
+    expect(shown()).toHaveLength(10);
+    expect(screen.getByTestId('labels.picker.more')).toHaveTextContent('Showing 10 of 25');
     fireEvent.change(screen.getByTestId('labels.picker.search'), { target: { value: 'label 24' } });
     expect(shown().map((node) => within(node).getByTestId('labels.item.name'))).toHaveLength(1);
     expect(within(shown()[0]!).getByTestId('labels.item.name')).toHaveValue('Label 24');
@@ -236,7 +236,7 @@ describe('the label picker', () => {
     expect(screen.getByTestId('pick.none')).toHaveTextContent('The organization has no labels yet.');
   });
 
-  it('offers many labels 20 at a time, narrowed by a search; a chosen one stays chosen', () => {
+  it('offers many labels ten at a time, narrowed by a search; a chosen one stays chosen', () => {
     const many: Label[] = Array.from({ length: 25 }, (_, index) => ({
       id: `m${index}`,
       name: `Label ${String(index).padStart(2, '0')}`,
@@ -244,8 +244,8 @@ describe('the label picker', () => {
       archived: false,
     }));
     render(<Picker labels={many} initial={['m24']} />);
-    expect(screen.getAllByTestId('pick.option')).toHaveLength(20);
-    expect(screen.getByTestId('pick.picker.more')).toHaveTextContent('20');
+    expect(screen.getAllByTestId('pick.option')).toHaveLength(10);
+    expect(screen.getByTestId('pick.picker.more')).toHaveTextContent('Showing 10 of 25');
     fireEvent.change(screen.getByTestId('pick.picker.search'), { target: { value: 'label 24' } });
     expect(screen.getAllByTestId('pick.option').map((node) => node.getAttribute('data-label'))).toEqual(['m24']);
     expect(screen.getAllByTestId('pick.option')[0]).toBeChecked();

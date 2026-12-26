@@ -52,6 +52,7 @@ import { titles as pullTitles } from '../../../core/tasks/list';
 import { pullOnce } from '../../../core/tasks/pull';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
+import { type PickerOption, PickerSelect } from '../../lists/PickerSelect';
 import type { RowAttributes } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
 import { useWorkTasksOf } from '../../work/hooks';
@@ -176,19 +177,34 @@ function Filters(props: {
     draft.from !== '' ||
     draft.to !== '' ||
     (!props.fixedTask && draft.task !== '');
+  // the design's filter card: a field applies on change, as soon as every typed field is well-formed
+  const set = (name: keyof Draft, value: string) => {
+    const next = { ...draft, [name]: value };
+    setDraft(next);
+    if (invalidFields(next).length === 0) apply(filtersOf(next));
+  };
+  const look = (name: keyof Draft) =>
+    `min-h-11 w-full min-w-0 rounded-[10px] border px-3 text-sm ${bad.includes(name) ? 'border-red-700' : 'border-gray-300'}`;
   const field = (name: keyof Draft) => ({
     id: `${ids.base}-${name}`,
     value: draft[name],
     'aria-invalid': bad.includes(name),
-    className: `min-h-11 w-full min-w-0 rounded-[10px] border px-3 text-sm ${bad.includes(name) ? 'border-red-700' : 'border-gray-300'}`,
+    className: look(name),
     'data-testid': `audit.filter.${name}`,
-    // the design's filter card: a field applies on change, as soon as every typed field is well-formed
-    onChange: (event: { target: { value: string } }) => {
-      const next = { ...draft, [name]: event.target.value };
-      setDraft(next);
-      if (invalidFields(next).length === 0) apply(filtersOf(next));
-    },
+    onChange: (event: { target: { value: string } }) => set(name, event.target.value),
   });
+  const choice = (name: keyof Draft, all: string, options: readonly PickerOption[]) => (
+    <PickerSelect
+      id={`${ids.base}-${name}`}
+      className={look(name)}
+      options={[{ value: '', label: all }, ...options]}
+      value={draft[name]}
+      onChange={(value) => set(name, value)}
+      invalid={bad.includes(name)}
+      testId={`audit.filter.${name}`}
+    />
+  );
+  const named = (options: readonly Option[]) => options.map((item) => ({ value: item.id, label: item.name }));
   const label = (name: keyof Draft) => (
     <label htmlFor={`${ids.base}-${name}`} className="text-sm font-medium">
       {t(`audit.filter.${name}`)}
@@ -213,39 +229,22 @@ function Filters(props: {
       <div className="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <div className={cell}>
           {label('actor')}
-          <select {...field('actor')}>
-            <option value="">{t('audit.filter.anyone')}</option>
-            {props.actors.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.name}
-              </option>
-            ))}
-          </select>
+          {choice('actor', t('audit.filter.anyone'), named(props.actors))}
         </div>
         <div className={cell}>
           {label('action')}
-          <select {...field('action')}>
-            <option value="">{t('audit.filter.all')}</option>
-            {/* an action of a link that is no known one stays chosen */}
-            {[...(draft.action !== '' && !actions.includes(draft.action) ? [draft.action] : []), ...actions].map(
-              (action) => (
-                <option key={action} value={action}>
-                  {action}
-                </option>
-              ),
-            )}
-          </select>
+          {/* an action of a link that is no known one stays chosen */}
+          {choice(
+            'action',
+            t('audit.filter.all'),
+            [...(draft.action !== '' && !actions.includes(draft.action) ? [draft.action] : []), ...actions].map(
+              (action) => ({ value: action, label: action }),
+            ),
+          )}
         </div>
         <div className={cell}>
           {label('wg')}
-          <select {...field('wg')}>
-            <option value="">{t('audit.filter.all')}</option>
-            {props.workgroups.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.name}
-              </option>
-            ))}
-          </select>
+          {choice('wg', t('audit.filter.all'), named(props.workgroups))}
         </div>
         <div className={cell}>
           <label htmlFor={`${ids.base}-period`} className="text-sm font-medium">
@@ -279,14 +278,7 @@ function Filters(props: {
         <div className="grid min-w-0 grid-cols-1 gap-4 pt-2 sm:grid-cols-2 lg:grid-cols-4">
           <div className={cell}>
             {label('on_behalf_of')}
-            <select {...field('on_behalf_of')}>
-              <option value="">{t('audit.filter.anybody')}</option>
-              {props.people.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.name}
-                </option>
-              ))}
-            </select>
+            {choice('on_behalf_of', t('audit.filter.anybody'), named(props.people))}
           </div>
           {!props.fixedTask && (
             <div className={cell}>

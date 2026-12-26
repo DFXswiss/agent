@@ -1319,8 +1319,8 @@ describe('the organizations of the KAS login: the shared overview and its full l
     await seed(w.t, 'kas', KAS, { id: OWN_RECORD_ID });
     show(w);
     const choice = await screen.findByTestId('credentials.item.kas.move.org');
-    // the shared picker shows twenty rows; the names of all targets are read, so its search reaches each of them
-    expect(within(choice).getAllByRole('radio')).toHaveLength(20);
+    // the shared picker shows ten rows; the names of all targets are read, so its search reaches each of them
+    expect(within(choice).getAllByRole('radio')).toHaveLength(10);
     await waitFor(() => {
       for (const org of targets) expect(profilePulls(w, org)).toBeGreaterThan(0);
     });

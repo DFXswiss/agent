@@ -36,6 +36,7 @@ import { type PreparedRequest, requestErrorCode, type RequestView } from '../../
 import { watchRequest } from '../../../../core/requests/watch';
 import { CodeExpiry } from '../../../countdown/CodeExpiry';
 import { useI18n } from '../../../i18n';
+import { PickerSelect } from '../../../lists/PickerSelect';
 import { useProfileDeviceNames } from '../../../screens/devices/labels';
 import { useAppEnv } from '../../../shell/context';
 import { useReason } from './reason';
@@ -315,23 +316,22 @@ export function ConnectFlow({
       {phase.kind === 'choose' && (
         <>
           <label htmlFor={selectId}>{t('github.devices.label')}</label>
-          <select
+          <PickerSelect
             id={selectId}
             className="min-h-11 rounded-[10px] border border-gray-300 bg-white px-4 text-sm"
-            value={phase.selected}
-            onChange={(event) => setPhase({ ...phase, selected: event.target.value })}
-            data-testid="github.devices.select"
-          >
-            {phase.devices.map((device) => {
+            options={phase.devices.map((device) => {
               const label = t('github.devices.option', { device: deviceName(device.device) });
               const named = device.defaultWg ? t('github.devices.default', { label }) : label;
-              return (
-                <option key={device.device} value={device.device} disabled={!device.online}>
-                  {device.online ? named : t('github.devices.offline', { label: named })}
-                </option>
-              );
+              return {
+                value: device.device,
+                label: device.online ? named : t('github.devices.offline', { label: named }),
+                disabled: !device.online,
+              };
             })}
-          </select>
+            value={phase.selected}
+            onChange={(selected) => setPhase({ ...phase, selected })}
+            testId="github.devices.select"
+          />
           {method === 'token' && <TokenField field={field} />}
           {empty && (
             <p role="alert" className="text-sm text-red-800" data-testid="github.token.empty">

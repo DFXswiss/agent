@@ -289,7 +289,7 @@ describe('the field kit', () => {
     expect(screen.getAllByTestId('in.option')).toHaveLength(2);
     held.unmount();
 
-    // up to 100 options: the searchable picker, 20 at a time; a chosen option stays chosen while searched away
+    // up to 100 options: the searchable picker, ten at a time; a chosen option stays chosen while searched away
     const many: FieldDef = {
       id: '0190f000-0000-7000-8000-000000000501',
       name: 'Many',
@@ -300,7 +300,7 @@ describe('the field kit', () => {
       })),
     };
     const searched = show(<Input def={many} initial={[]} />);
-    expect(screen.getAllByTestId('in.option')).toHaveLength(20);
+    expect(screen.getAllByTestId('in.option')).toHaveLength(10);
     expect(screen.getByTestId('in.picker.search')).toHaveAccessibleName('Search the options');
     fireEvent.change(screen.getByTestId('in.picker.search'), { target: { value: 'option 24' } });
     expect(screen.getAllByTestId('in.option')).toHaveLength(1);

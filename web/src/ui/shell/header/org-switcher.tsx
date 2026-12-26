@@ -12,7 +12,10 @@ import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { ChunkBoundary } from '../../lazy/ChunkBoundary';
 import { Sheet } from '../../responsive/Sheet';
+import { Picker } from '../../lists/Picker';
+import type { RowProps } from '../../lists/WindowedList';
 import { useDirectory } from '../../screens/tasks/hooks';
+import { useOrgNames } from '../../subscriptions/orgNames';
 import { useAppEnv } from '../context';
 // the header items load with the first signed-in screen, in the chunk of the screens (`../HeaderSignedIn.tsx`), which
 // holds the dialog as well: a static import (a dialog passed in, as in tests, may still be loaded lazily)
@@ -61,11 +64,45 @@ function CreateDialogUnavailable({ onClose }: CreateOrgDialogProps) {
   );
 }
 
-function OrgName({ org, fallback }: { readonly org: string; readonly fallback: string }) {
-  const { app } = useAppEnv();
-  const verified = useStore((state) => orgEntry(state.orgs, org).log !== null, app.store);
-  const directory = useDirectory(org, verified);
-  return <>{directory.orgName ?? fallback}</>;
+interface OrgItem {
+  readonly org: string;
+  readonly name: string;
+  readonly own: boolean;
+  readonly active: boolean;
+  readonly onChoose: () => void;
+}
+
+const itemKey = (item: OrgItem): string => item.org;
+const itemText = (item: OrgItem): string => item.name;
+
+/** The organizations as entries of the menu, each by its name. */
+function useOrgItems(orgs: ReturnType<typeof meOrgs>, active: string | null, onChoose: () => void): OrgItem[] {
+  const { t } = useI18n();
+  const names = new Map(useOrgNames(orgs.map((org) => org.org_id)));
+  return orgs.map((org) => ({
+    org: org.org_id,
+    name: names.get(org.org_id) || t('orgs.unnamed'),
+    own: org.private,
+    active: org.org_id === active,
+    onChoose,
+  }));
+}
+
+function OrgRow({ item }: RowProps<OrgItem>) {
+  const { t } = useI18n();
+  return (
+    <Link
+      className="flex min-h-11 items-center rounded px-4 text-sm font-medium text-gray-900 hover:bg-gray-100 aria-[current=true]:text-blue-800"
+      to={`/o/${encodeURIComponent(item.org)}`}
+      aria-current={item.active}
+      onClick={item.onChoose}
+      data-testid="org-switcher.item"
+      data-org={item.org}
+    >
+      {item.name}
+      {item.own && <span className="ml-2 text-sm text-gray-600">{t('orgs.private')}</span>}
+    </Link>
+  );
 }
 
 export function OrgSwitcher({
@@ -85,6 +122,7 @@ export function OrgSwitcher({
   const activeName = active === null ? t('orgs.switcher.label') : (activeDirectory.orgName ?? t('orgs.unnamed'));
   const activeLabel = active === null ? activeName : `${t('orgs.switcher.label')}: ${activeName}`;
   const close = () => setOpenKey((key) => key + 1);
+  const items = useOrgItems(orgs, active, close);
   return (
     <>
       <details key={openKey} className="relative min-w-0" data-testid="org-switcher">
@@ -99,23 +137,15 @@ export function OrgSwitcher({
         </summary>
         {/* the design's menu: radius 12, a 1 px line and no shadow, entries of 44 px */}
         <div className="absolute left-0 top-full z-40 mt-2 flex w-64 max-w-[calc(100vw-2rem)] flex-col rounded-lg border border-gray-200 bg-white p-2">
-          <ul aria-label={t('orgs.switcher.label')} data-testid="org-switcher.list">
-            {orgs.map((org) => (
-              <li key={org.org_id}>
-                <Link
-                  className="flex min-h-11 items-center rounded px-4 text-sm font-medium text-gray-900 hover:bg-gray-100 aria-[current=true]:text-blue-800"
-                  to={`/o/${encodeURIComponent(org.org_id)}`}
-                  aria-current={org.org_id === active}
-                  onClick={close}
-                  data-testid="org-switcher.item"
-                  data-org={org.org_id}
-                >
-                  <OrgName org={org.org_id} fallback={t('orgs.unnamed')} />
-                  {org.private && <span className="ml-2 text-sm text-gray-600">{t('orgs.private')}</span>}
-                </Link>
-              </li>
-            ))}
-          </ul>
+          <Picker
+            items={items}
+            getKey={itemKey}
+            text={itemText}
+            Row={OrgRow}
+            testId="org-switcher"
+            label={t('lists.picker.orgs')}
+            list={t('orgs.switcher.label')}
+          />
           <button
             type="button"
             className="flex min-h-11 items-center rounded px-4 text-left text-sm font-medium text-gray-900 hover:bg-gray-100"
