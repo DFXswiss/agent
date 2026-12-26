@@ -1,7 +1,7 @@
 // The device capacity charts of the monitoring page (08-monitoring.md section 6.3, 03-api.md section 4.11; feature
 // `device_capacity_charts`): `GET /v1/monitoring/capacity` answers the free device capacity of an organization over
-// time - the total in percent 0..100 per step, per step the number of devices counted in it and per device its own
-// free percent -, `GET /v1/monitoring/runner-usage` who used how much runner capacity in the same window, as measured
+// time - the total in percent 0..100 per step, per step the number of devices counted in it, per device its own free
+// percent and why steps with a device have no total (`total_missing`) -, `GET /v1/monitoring/runner-usage` who used how much runner capacity in the same window, as measured
 // CPU in core-seconds per person with the total.
 //
 // The hub computes every figure (the core-weighted average of the devices, the sums, the shares, the means); this
@@ -50,6 +50,31 @@ export interface CapacityDevice {
   readonly points: readonly Point[];
 }
 
+/** Why a device gives the total no figure: it reports no CPU cores, or it sends no measurement of CPU or memory. */
+export type TotalMissingReason = 'no_cores' | 'no_measurement';
+
+const isReason = (value: unknown): value is TotalMissingReason => value === 'no_cores' || value === 'no_measurement';
+
+/** One device of `TotalMissing`, as the hub names it. */
+export interface TotalMissingDevice {
+  readonly deviceId: string;
+  /** The device's name as the hub knows it, null when it knows none. */
+  readonly nameHint: string | null;
+  readonly reason: TotalMissingReason;
+  /** The steps in which this device kept the total from a figure. */
+  readonly steps: number;
+}
+
+/** The hub's account of the steps that had an available device but no total (`total_missing`): every count the hub's. */
+export interface TotalMissing {
+  readonly steps: number;
+  /** No step of the window has a total. */
+  readonly all: boolean;
+  /** At most ten, in the hub's order: the first is the one to name. */
+  readonly devices: readonly TotalMissingDevice[];
+  readonly devicesTotal: number;
+}
+
 export interface Capacity {
   readonly window: HubWindow;
   /** The total free percent per step, null where the hub has no figure. */
@@ -59,6 +84,8 @@ export interface Capacity {
   readonly devices: readonly CapacityDevice[];
   /** The hub cut the devices at the cap of its device list. */
   readonly truncated: boolean;
+  /** Why steps with an available device have no total, null when every such step has one. */
+  readonly totalMissing: TotalMissing | null;
 }
 
 const unavailable = (): never => {
@@ -86,6 +113,44 @@ function parseDevice(item: unknown): CapacityDevice {
   };
 }
 
+function parseMissingDevice(item: unknown): TotalMissingDevice {
+  if (
+    !isRecord(item) ||
+    !isText(item.device_id) ||
+    !(item.name_hint === undefined || item.name_hint === null || isText(item.name_hint)) ||
+    !isReason(item.reason) ||
+    !isCount(item.steps)
+  )
+    return unavailable();
+  return {
+    deviceId: item.device_id,
+    nameHint: item.name_hint ?? null,
+    reason: item.reason,
+    steps: item.steps,
+  };
+}
+
+function parseTotalMissing(value: unknown): TotalMissing | null {
+  // a hub before the field sends none: read as every step with a device having its total
+  if (value === undefined || value === null) return null;
+  if (
+    !isRecord(value) ||
+    !isCount(value.steps) ||
+    typeof value.all !== 'boolean' ||
+    !Array.isArray(value.devices) ||
+    value.devices.length === 0 ||
+    !isCount(value.devices_total) ||
+    value.devices_total < value.devices.length
+  )
+    return unavailable();
+  return {
+    steps: value.steps,
+    all: value.all,
+    devices: value.devices.map(parseMissingDevice),
+    devicesTotal: value.devices_total,
+  };
+}
+
 /** The body of `GET /v1/monitoring/capacity`; a malformed body is `unavailable`, malformed points are left out. */
 export function parseCapacity(body: unknown): Capacity {
   const { points, window } = parseSeries(body);
@@ -102,6 +167,7 @@ export function parseCapacity(body: unknown): Capacity {
     available: parsePoints({ points: record.available }),
     devices: record.devices.map(parseDevice),
     truncated: record.devices_truncated,
+    totalMissing: parseTotalMissing(record.total_missing),
   };
 }
 

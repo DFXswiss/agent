@@ -1,6 +1,7 @@
 // U-WEB-ui-monitoring-capacity (08-monitoring.md section 6.3, 06-web.md section 9.1): the device capacity charts of the
 // monitoring page - only while the hub has `device_capacity_charts` on, each closed until asked for -: "Net free over
-// time" with the range switch, its legend labels and data table, gaps, the note of a cut or long device list; "Who used
+// time" with the range switch, its legend labels and data table, gaps, the note of a cut or long device list, the
+// sentence why the window has no total (the hub's `total_missing`) in place of "no data" or below the chart; "Who used
 // how much" with the hub's figures, the ten people who used most and "Show all"; the full list on its sub-page with the
 // range kept, search and order; loading, failure with its reason and "Reload", empty answers, a new read per range and the
 // refresh - in jsdom over a fake hub (phone layout: sparklines; the uPlot chart itself is covered in the browser).
@@ -26,9 +27,13 @@ import { CONFIG } from '../core/account/hub';
 import {
   CAPACITY,
   capacityWithoutDevicePoints,
+  capacityWithoutTotal,
+  DEV_A,
   ORG,
   PENDING,
   RUNNER_USAGE,
+  T2,
+  totalMissing,
   USER_A,
   USER_B,
 } from '../core/monitoring/capacity-fixtures';
@@ -274,7 +279,121 @@ describe('Net free over time', () => {
       `${MONITORING}?capacity=1`,
       hub(() => ({ ...CAPACITY, points: [], devices: [] })),
     );
-    expect(await screen.findByTestId('monitoring.chart.empty')).toBeInTheDocument();
+    expect(await screen.findByTestId('monitoring.chart.empty')).toHaveTextContent('No data in this time range.');
+    expect(screen.queryByTestId('monitoring.capacity.total-missing')).toBeNull();
+  });
+
+  it('keeps "no data" when no device was available and the hub names nothing missing', async () => {
+    // a step without a device has no total, and the hub's account stays null (or absent from an older hub)
+    const { total_missing: _, ...older } = CAPACITY;
+    for (const body of [
+      { ...CAPACITY, points: [[T2, null]], available: [[T2, 0]], devices: [] },
+      { ...older, points: [[T2, null]], available: [[T2, 0]], devices: [] },
+    ]) {
+      const t = open(
+        `${MONITORING}?capacity=1`,
+        hub(() => body),
+      );
+      expect(await screen.findByTestId('monitoring.chart.empty')).toHaveTextContent('No data in this time range.');
+      expect(screen.queryByTestId('monitoring.capacity.total-missing')).toBeNull();
+      t.view.unmount();
+    }
+  });
+
+  it('draws the total with its gaps and says nothing more while the total has values', async () => {
+    open(
+      `${MONITORING}?capacity=1`,
+      hub(() => ({ ...CAPACITY, total_missing: { ...totalMissing(), steps: 1, all: false } })),
+    );
+    await screen.findByTestId('monitoring.chart');
+    expect(screen.queryByTestId('monitoring.chart.empty')).toBeNull();
+    expect(screen.queryByTestId('monitoring.capacity.total-missing')).toBeNull();
+  });
+
+  it('says why there is no total in place of "no data" when nothing is drawn', async () => {
+    const cases: [unknown, string][] = [
+      [totalMissing('no_cores'), 'No total in this time range: Mac Studio M5 Ultra reports no CPU cores.'],
+      [
+        totalMissing('no_measurement'),
+        'No total in this time range: Mac Studio M5 Ultra sends no measurements of CPU or memory.',
+      ],
+      [
+        totalMissing('no_cores', 12),
+        'No total in this time range: 12 devices give no figure, first Mac Studio M5 Ultra, which reports no CPU cores.',
+      ],
+      [
+        totalMissing('no_measurement', 2, false),
+        'No total in this time range: 2 devices give no figure, first a device without a name, which sends no ' +
+          'measurements of CPU or memory.',
+      ],
+      [totalMissing('no_cores', 1, false), 'No total in this time range: a device without a name reports no CPU cores.'],
+    ];
+    for (const [missing, text] of cases) {
+      const t = open(
+        `${MONITORING}?capacity=1`,
+        hub(() => capacityWithoutTotal(missing, false)),
+      );
+      const chart = await screen.findByTestId('monitoring.chart');
+      expect(within(chart).getByTestId('monitoring.capacity.total-missing')).toHaveTextContent(text);
+      expect(screen.getAllByTestId('monitoring.capacity.total-missing')).toHaveLength(1);
+      expect(screen.queryByTestId('monitoring.chart.empty')).toBeNull();
+      // never the raw ID of a device
+      expect(chart).not.toHaveTextContent(DEV_A);
+      t.view.unmount();
+    }
+  });
+
+  it('says it once below the chart when the device lines are drawn and the total has no value', async () => {
+    open(
+      `${MONITORING}?capacity=1`,
+      hub(() => capacityWithoutTotal()),
+    );
+    const chart = await screen.findByTestId('monitoring.chart');
+    const notes = screen.getAllByTestId('monitoring.capacity.total-missing');
+    expect(notes).toHaveLength(1);
+    expect(chart).not.toContainElement(notes[0]!);
+    expect(notes[0]).toHaveTextContent('No total in this time range: Mac Studio M5 Ultra reports no CPU cores.');
+    expect(screen.queryByTestId('monitoring.chart.empty')).toBeNull();
+    fireEvent.click(within(chart).getByTestId('monitoring.chart.table-toggle'));
+    expect(within(screen.getByTestId('monitoring.chart.table')).getAllByRole('columnheader')).toHaveLength(4);
+  });
+
+  it('says why there is no total in German', async () => {
+    const cases: [unknown, string][] = [
+      [totalMissing('no_cores'), 'Kein Gesamtwert in diesem Zeitraum: Mac Studio M5 Ultra meldet keine CPU-Kerne.'],
+      [
+        totalMissing('no_measurement', 1, false),
+        'Kein Gesamtwert in diesem Zeitraum: ein Gerät ohne Namen liefert keine Messwerte für CPU oder Speicher.',
+      ],
+      [
+        totalMissing('no_cores', 3),
+        'Kein Gesamtwert in diesem Zeitraum: 3 Geräte liefern keinen Wert, zuerst Mac Studio M5 Ultra, das keine ' +
+          'CPU-Kerne meldet.',
+      ],
+      [
+        totalMissing('no_measurement', 2),
+        'Kein Gesamtwert in diesem Zeitraum: 2 Geräte liefern keinen Wert, zuerst Mac Studio M5 Ultra, das keine ' +
+          'Messwerte für CPU oder Speicher liefert.',
+      ],
+    ];
+    for (const [missing, text] of cases) {
+      const t = open(
+        `${MONITORING}?capacity=1`,
+        hub(() => capacityWithoutTotal(missing, false)),
+        { locale: 'de' },
+      );
+      expect(await screen.findByTestId('monitoring.capacity.total-missing')).toHaveTextContent(text);
+      t.view.unmount();
+    }
+  });
+
+  it('names a malformed account of the missing total as a failed read', async () => {
+    open(
+      `${MONITORING}?capacity=1`,
+      hub(() => capacityWithoutTotal({ ...totalMissing(), all: 'yes' })),
+    );
+    expect(await screen.findByTestId('monitoring.capacity.failed')).toHaveAttribute('data-code', 'unavailable');
+    expect(screen.queryByTestId('monitoring.capacity.total-missing')).toBeNull();
   });
 
   it('names a failed read with its reason, reads again on "Reload" and forgets it for another range', async () => {

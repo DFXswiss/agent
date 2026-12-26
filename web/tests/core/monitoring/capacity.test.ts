@@ -21,6 +21,7 @@ import { HISTORY_RANGES } from '../../../src/core/subscriptions/summary';
 import {
   CAPACITY,
   capacityWithoutDevicePoints,
+  capacityWithoutTotal,
   DEV_A,
   DEV_B,
   ORG,
@@ -28,6 +29,7 @@ import {
   RUNNER_USAGE,
   T1,
   T2,
+  totalMissing,
   USER_A,
   USER_B,
 } from './capacity-fixtures';
@@ -89,6 +91,52 @@ describe('parseCapacity', () => {
     unavailable(() => parseCapacity({ ...CAPACITY, devices: [{ ...CAPACITY.devices[0], name_hint: 3 }] }));
     unavailable(() => parseCapacity({ ...CAPACITY, devices: [{ ...CAPACITY.devices[0], cpus: -1 }] }));
     unavailable(() => parseCapacity({ ...CAPACITY, devices: [{ ...CAPACITY.devices[0], points: null }] }));
+  });
+
+  it('reads why the total is missing as the hub names it; a hub before the field sends none', () => {
+    expect(parseCapacity(CAPACITY).totalMissing).toBeNull();
+    const { total_missing: _, ...older } = CAPACITY;
+    expect(parseCapacity(older).totalMissing).toBeNull();
+    expect(parseCapacity(capacityWithoutTotal(totalMissing('no_cores', 3))).totalMissing).toEqual({
+      steps: 2,
+      all: true,
+      devices: [
+        { deviceId: DEV_A, nameHint: 'Mac Studio M5 Ultra', reason: 'no_cores', steps: 2 },
+        { deviceId: 'd0', nameHint: null, reason: 'no_measurement', steps: 1 },
+        { deviceId: 'd1', nameHint: null, reason: 'no_measurement', steps: 1 },
+      ],
+      devicesTotal: 3,
+    });
+    // a name the hub knows none of, null or left out
+    const unnamed = totalMissing('no_measurement', 1, false);
+    expect(parseCapacity(capacityWithoutTotal(unnamed)).totalMissing!.devices[0]!.nameHint).toBeNull();
+    const nulled = { ...unnamed, devices: [{ ...unnamed.devices[0], name_hint: null }] };
+    expect(parseCapacity(capacityWithoutTotal(nulled)).totalMissing!.devices[0]!.nameHint).toBeNull();
+    // gaps in only some steps: the account without `all`
+    expect(parseCapacity(capacityWithoutTotal({ ...totalMissing(), all: false })).totalMissing!.all).toBe(false);
+  });
+
+  it('refuses a malformed account of the missing total', () => {
+    const good = totalMissing();
+    const device = good.devices[0]!;
+    for (const missing of [
+      'x',
+      7,
+      { ...good, steps: -1 },
+      { ...good, steps: 1.5 },
+      { ...good, all: 'yes' },
+      { ...good, devices: null },
+      { ...good, devices: [] },
+      { ...good, devices_total: null },
+      { ...good, devices_total: 0 },
+      { ...good, devices: [3] },
+      { ...good, devices: [{ ...device, device_id: 1 }] },
+      { ...good, devices: [{ ...device, name_hint: 3 }] },
+      { ...good, devices: [{ ...device, reason: 'gone' }] },
+      { ...good, devices: [{ ...device, reason: null }] },
+      { ...good, devices: [{ ...device, steps: -1 }] },
+    ])
+      unavailable(() => parseCapacity(capacityWithoutTotal(missing)));
   });
 });
 
