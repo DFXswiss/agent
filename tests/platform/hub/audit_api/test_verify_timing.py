@@ -94,6 +94,21 @@ def _chain(watch: Watch) -> int:
     return head + ROWS
 
 
+def _append(watch: Watch) -> None:
+    """`APPENDED` valid rows after the stand-ins and their checkpoint: test data, no call this test measures. Appended
+    in steps, since one insert of all of them took over 100 ms. The largest fixed bound of one append of the hub is 500
+    rows (`agent_hub.events.store._store` and `agent_hub.outbox.process._audit_rejected`, a push of `MAX_ITEMS`); the
+    appends without a fixed bound are named in the text of pull request #2770. One transaction, so no other row comes
+    between them; its commit is the test's own and writes all `APPENDED` rows at once, as no call of the hub does. The
+    hub's own statements in it (`append_audits`, `write_checkpoint`) still fail the test over 100 ms."""
+    rows = [AuditRow(at=watch.now(), actor_kind="hub", action="read.me", result="ok")] * APPENDED
+    with watch.hub.pool.connection() as connection:
+        with connection.transaction():
+            for start in range(0, APPENDED, readwait.BATCH):
+                append_audits(connection, rows[start : start + readwait.BATCH])
+        write_checkpoint(connection, watch.hub.config.signer(), watch.now())
+
+
 def assert_bounded_status_plan(plan: str) -> None:
     """`readwait._STATUS` reads its at most `STATUS_LIMIT` + 1 waiting rows in `id` order through the partial index
     `audit_read_wait_open` and stops at the limit: no sort of every waiting row, so its work does not grow with the
@@ -120,12 +135,13 @@ def _ok(response: Any) -> dict[str, Any]:
 
 @pytest.fixture
 def stand_ins(watch: Watch) -> int:
-    """The long chain and the table of waiting reads, seeded before the test's call as marked fixture setup
-    (`tests/platform/hub/statement_budget.py`): their bulk inserts are the test's own SQL, reported with the test, not
-    hub work; the head of the stand-ins."""
+    """The long chain, the table of waiting reads and the valid rows after the chain (`_append`), seeded before the
+    test's call as marked fixture setup (`tests/platform/hub/statement_budget.py`): their bulk inserts and commits are
+    the test's own SQL, reported with the test, not hub work; the head of the stand-ins."""
     with statement_budget.fixture_setup("stand_ins"):
         head = _chain(watch)
         _waiting(watch)
+        _append(watch)
     return head
 
 
@@ -133,16 +149,6 @@ def stand_ins(watch: Watch) -> int:
 def test_the_verification_answers_within_100_ms_at_production_length(
     watch: Watch, migrated_db: HubDatabase, stand_ins: int
 ) -> None:
-    append_rows = [AuditRow(at=watch.now(), actor_kind="hub", action="read.me", result="ok")] * APPENDED
-    with watch.hub.pool.connection() as connection:
-        # Test data, no call this test measures: appended in steps, since one insert of all `APPENDED` rows took over
-        # 100 ms. The largest fixed bound of one append of the hub is 500 rows (`agent_hub.events.store._store` and
-        # `agent_hub.outbox.process._audit_rejected`, a push of `MAX_ITEMS`); the appends without a fixed bound are
-        # named in the text of pull request #2770. One transaction, so no other row comes between them.
-        with connection.transaction():
-            for start in range(0, APPENDED, readwait.BATCH):
-                append_audits(connection, append_rows[start : start + readwait.BATCH])
-        write_checkpoint(connection, watch.hub.config.signer(), watch.now())
     quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
     with watch.hub.pool.connection() as connection:
         plan = "\n".join(

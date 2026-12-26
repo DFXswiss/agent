@@ -27,7 +27,7 @@ hub/analysis and attachments,2026-12-26T16:36:50Z,194.749,2,pass,
 
 hub/attention,2026-12-25T19:24:08Z,87.408,2,pass,
 
-hub/audit,2026-12-26T17:29:46Z,231.523,4,pass,
+hub/audit,2026-12-26T20:41:39Z,130.500,4,pass,
 
 hub/auth,2026-12-26T10:15:06Z,128.827,2,pass,
 
@@ -161,7 +161,7 @@ hub/monitoring: github,2026-12-25T06:09:05Z,283.824,4,pass,
 
 hub/moved target,2026-12-24T18:01:54Z,113.140,8,pass,
 
-hub/operations,2026-12-26T18:22:04Z,239.049,2,pass,
+hub/operations,2026-12-26T20:43:32Z,279.361,4,pass,
 
 hub/operations: central,2026-12-26T18:36:03Z,173.349,4,fail,2027-01-24T00:00:00Z
 
@@ -197,7 +197,7 @@ hub/scheduler,2026-12-26T18:35:47Z,292.608,2,pass,
 
 hub/scheduler: occupancy,2026-12-25T03:45:44Z,77.904,4,pass,
 
-hub/scheduler: placement and reach,2026-12-26T18:48:31Z,221.051,2,fail,2027-01-09T00:00:00Z
+hub/scheduler: placement and reach,2026-12-26T20:46:47Z,188.530,4,pass,
 
 hub/sessions,2026-12-26T18:33:00Z,54.010,2,pass,
 
