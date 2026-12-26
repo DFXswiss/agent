@@ -12,20 +12,28 @@
 import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { formatNumber } from '../../../core/i18n';
+import { pullsOnePageOn } from '../../../core/work/features';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
+import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
 import { personName } from '../../names/names';
 import { LinkState, useLinks } from '../../pulls/LinkList';
+import { useAppEnv } from '../../shell/context';
 import { Unlocking } from '../../unlock/Unlocking';
 import { useDirectory, useOrgView } from '../tasks/hooks';
 import { type PullsScope, ScopeGate, useLocked } from './parts';
+import { HubPeople } from './PullsHubLists';
 import { PERSON_LINK, staleOf } from './StalePeople';
 
 const MORE = 'inline-flex min-h-11 items-center self-start text-sm text-blue-800 underline';
 
+/** The list as the hub orders, filters and counts it while the feature `pulls_one_page` is on (`HubPeople`, ADR-1516
+ *  section 12), else the page of before. */
 export function PullsPeopleScreen() {
-  return <ScopeGate>{(scope) => <People key={scope.wg} scope={scope} />}</ScopeGate>;
+  const { app } = useAppEnv();
+  const List = useStore(pullsOnePageOn, app.store) ? HubPeople : People;
+  return <ScopeGate>{(scope) => <List key={scope.wg} scope={scope} />}</ScopeGate>;
 }
 
 /** One person of the page: the hub's entry, the name the rows show and the way to their pull requests. */

@@ -97,6 +97,7 @@ import { sendErrorCode } from '../tasks/send';
 import type { PullRef } from './address';
 import { readAutoFix } from './autoFix';
 import { isAutoMergeField, parseAutoMerge } from './autoMerge';
+import { queryKey, rereadQueries } from './queries';
 
 /** Links per page of a list (the hub's default; at most 200). */
 export const LIST_LIMIT = 100;
@@ -217,15 +218,28 @@ export function parseCounts(value: unknown): PullCounts | null | undefined {
   return COUNT_KEYS.every((key) => counts[key] <= counts.open) ? counts : undefined;
 }
 
+/** A total of a list answer: absent (not asked for, a later page) or a count. */
+const isTotal = (value: unknown): value is number | undefined =>
+  value === undefined || (Number.isSafeInteger(value) && (value as number) >= 0);
+
 /** `stale_people` of a list answer (PR-STALE-BY-PERSON): absent (the feature off, an older hub, a later page, a task's
  *  list), or a person and a count of at least one per entry, each person once; undefined for another form (the answer
- *  is refused). The client sums and orders nothing: the entries stay in the hub's order. */
+ *  is refused). An entry of `open_people` may name its older ones as well (`stale`, PULLS-LINKED-TEN). The client sums
+ *  and orders nothing: the entries stay in the hub's order. */
 export function parseStalePeople(value: unknown): StalePerson[] | null | undefined {
   if (value === undefined) return null;
   if (!Array.isArray(value)) return undefined;
   const people = value.map((item: unknown) =>
-    isRecord(item) && isUuid7(item.person_id) && Number.isSafeInteger(item.count) && (item.count as number) >= 1
-      ? { person: item.person_id as string, count: item.count as number }
+    isRecord(item) &&
+    isUuid7(item.person_id) &&
+    Number.isSafeInteger(item.count) &&
+    (item.count as number) >= 1 &&
+    isTotal(item.stale)
+      ? {
+          person: item.person_id as string,
+          count: item.count as number,
+          ...(item.stale !== undefined && { stale: item.stale }),
+        }
       : null,
   );
   if (people.some((item) => item === null)) return undefined;
@@ -344,7 +358,17 @@ async function readPage(
   person: string | null = null,
   age: string | null = null,
 ): Promise<Page> {
-  const query = listQuery(task, cursor, limit, obligations, person, age);
+  return readLinks(context, org, wg, listQuery(task, cursor, limit, obligations, person, age), task);
+}
+
+/** One page of links as the hub answers the query string `query` (of one task with `task`). */
+async function readLinks(
+  context: TasksContext,
+  org: string,
+  wg: string,
+  query: string,
+  task: string | null = null,
+): Promise<Page> {
   const body = await context.client.request('GET', `/v1/workgroups/${encodeURIComponent(wg)}/pr-links?${query}`);
   const counts = isRecord(body) ? parseCounts(body.counts) : undefined;
   const stalePeople = isRecord(body) ? parseStalePeople(body.stale_people) : undefined;
@@ -357,7 +381,9 @@ async function readPage(
     !(body.next_cursor === null || typeof body.next_cursor === 'string') ||
     counts === undefined ||
     stalePeople === undefined ||
-    openPeople === undefined
+    openPeople === undefined ||
+    !isTotal(body.total) ||
+    !isTotal(body.open_people_total)
   ) {
     throw new HubError('unavailable', 200);
   }
@@ -366,7 +392,14 @@ async function readPage(
     (row) => task === null || row.task_id === task || row.watching_task_id === task,
   );
   const items = await Promise.all(rows.map((row) => openLink(context.store, org, wg, row.epoch!, row.tag!, row)));
-  return { items, nextCursor: body.next_cursor as string | null, figures: { counts, stalePeople, openPeople } };
+  const figures = {
+    counts,
+    stalePeople,
+    openPeople,
+    total: body.total ?? null,
+    openPeopleTotal: body.open_people_total ?? null,
+  };
+  return { items, nextCursor: body.next_cursor as string | null, figures };
 }
 
 /** The number of the newest read of each list of a store (module comment: only the newest read writes its list). */
@@ -427,6 +460,40 @@ export async function loadLinks(
   if (!current()) return;
   listPage(store, key, page.items, page.nextCursor, !more, page.figures);
   if (options.autoFix === true) await readAutoFix(context, org, pullsOf(page.items));
+}
+
+/** The first page (`more` false) or the next page of the list of `wg` the hub answers for `search`
+ *  (`core/pulls/queries.ts` `linkSearch`), under `queryKey`: the rows, the total and the figures as the hub sent them. A
+ *  list that is loading or has no further page is left alone, and only the newest read of a list writes it. With `rows`
+ *  false only the figures are kept: no row and no auto-fix is read for them. */
+export async function loadQuery(
+  context: TasksContext,
+  org: string,
+  wg: string,
+  search: string,
+  more = false,
+  rows = true,
+): Promise<void> {
+  const { store } = context;
+  const key = queryKey(wg, search);
+  const known = store.getState().pulls.lists[key];
+  if (more && (known === undefined || known.status === 'loading' || known.nextCursor === null)) return;
+  const generation = store.generation;
+  const newest = beginRead(store, key);
+  const current = () => store.generation === generation && newest();
+  listLoading(store, key);
+  let page: Page;
+  try {
+    const params = new URLSearchParams(search);
+    if (more) params.set('cursor', known!.nextCursor!);
+    page = await readLinks(context, org, wg, params.toString());
+  } catch (error) {
+    if (current()) listFailed(store, key, sendErrorCode(error));
+    return;
+  }
+  if (!current()) return;
+  listPage(store, key, rows ? page.items : [], rows ? page.nextCursor : null, !more, page.figures);
+  if (rows) await readAutoFix(context, org, pullsOf(page.items));
 }
 
 /** The epochs of `wg` whose key the browser holds, newest first. */
@@ -517,6 +584,8 @@ export async function linkPull(
     await refreshCounts(context, org, wg);
     // the new row shows its pull request's auto-fix as the hub holds it (module comment)
     if (store.generation === generation) await readAutoFix(context, org, pullsOf([link]));
+    // the hub decides which of the lists it orders and filters hold the new link
+    if (store.generation === generation) await rereadQueries(store, wg);
   }
   return answer.created ? { status: 'created', link } : { status: 'exists', links: [link] };
 }
@@ -588,6 +657,7 @@ export async function unlinkPull(context: TasksContext, link: PullLink): Promise
   // an answer after a sign-out writes nothing into the next person's store
   if (context.store.generation !== generation) return;
   removeLink(context.store, link);
+  await rereadQueries(context.store, link.wg);
 }
 
 /** Sets the responsible person of a link (null: the one of its task again; module comment) of organization `org`: the
@@ -638,6 +708,7 @@ export async function setAssignee(
       ...filtersOf(key, link.wg, true),
     });
   }
+  if (context.store.generation === generation) await rereadQueries(context.store, link.wg);
 }
 
 /** The catalog code of a failed link step. */

@@ -6,7 +6,7 @@
 //   counts the whole list (`total`) in the same statement as the page, and names the repositories it holds no current
 //   read of (`uncounted`). Each row carries the hub's state, blockers, responsible task and person and who acts next.
 // - `readOpenAll`: the pages `pages` of one list, read one after the other from the first, each after the last row of
-//   the one before - the rows the end of the list or "Load all" asked for, read anew with every read of the page, so
+//   the one before - the rows the end of the list asked for, read anew with every read of the page, so
 //   nothing of an earlier answer is kept (CONTRIBUTING "The frontend shows what the database holds"). The total and the
 //   next page are those of the last page read.
 //
@@ -154,8 +154,13 @@ function pull(value: unknown): OpenAllPull {
   };
 }
 
-/** The query of one page: only the filters that are set, the default order left out. */
-export function openAllQuery(query: OpenAllQuery, after: string | null): URLSearchParams {
+/** The query of one page: only the filters that are set, the default order left out; `limit` the rows of the page
+ *  (null: the hub's `OPEN_ALL_PAGE`). */
+export function openAllQuery(
+  query: OpenAllQuery,
+  after: string | null,
+  limit: number | null = null,
+): URLSearchParams {
   const found = new URLSearchParams();
   if (query.kind !== 'feature') found.set('kind', query.kind);
   for (const name of ['repo', 'state', 'age'] as const) {
@@ -164,6 +169,7 @@ export function openAllQuery(query: OpenAllQuery, after: string | null): URLSear
   }
   if (query.person !== undefined && query.person !== null && query.person !== '') found.set('person', query.person);
   if (query.sort !== undefined && query.sort !== '' && query.sort !== SORTS[0]) found.set('sort', query.sort);
+  if (limit !== null) found.set('limit', String(limit));
   if (after !== null) found.set('after', after);
   return found;
 }
@@ -174,8 +180,9 @@ export async function loadOpenAll(
   org: string,
   query: OpenAllQuery,
   after: string | null,
+  limit: number | null = null,
 ): Promise<OpenAll> {
-  const search = openAllQuery(query, after).toString();
+  const search = openAllQuery(query, after, limit).toString();
   const route = `/v1/orgs/${encodeURIComponent(org)}/pulls/open-all`;
   const body = await context.client.request('GET', search === '' ? route : `${route}?${search}`);
   if (

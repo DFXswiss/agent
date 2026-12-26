@@ -106,15 +106,26 @@ export interface ListFigures {
   readonly stalePeople: readonly StalePerson[] | null;
   /** The open pull requests per person (`open_people`, PULLS-ONE-PAGE); absent from a hub without it. */
   readonly openPeople?: readonly StalePerson[] | null;
+  /** The total of the whole filtered list and of the persons, only when the read asked for them. */
+  readonly total?: number | null;
+  readonly openPeopleTotal?: number | null;
 }
 
 const NO_FIGURES: ListFigures = { counts: null, stalePeople: null };
 
 /** The figures of `figures` as the fields of a list: each only when the hub sent it. */
-const figureFields = ({ counts, stalePeople, openPeople = null }: ListFigures) => ({
+const figureFields = ({
+  counts,
+  stalePeople,
+  openPeople = null,
+  total = null,
+  openPeopleTotal = null,
+}: ListFigures) => ({
   ...(counts !== null && { counts }),
   ...(stalePeople !== null && { stalePeople }),
   ...(openPeople !== null && { openPeople }),
+  ...(total !== null && { total }),
+  ...(openPeopleTotal !== null && { openPeopleTotal }),
 });
 
 /** The list that holds only the figures of a workgroup's whole open list, for every person (the one page "Pull
@@ -155,6 +166,8 @@ export function listPage(
           counts: known.counts ?? null,
           stalePeople: known.stalePeople ?? null,
           openPeople: known.openPeople ?? null,
+          total: known.total ?? null,
+          openPeopleTotal: known.openPeopleTotal ?? null,
         };
     return {
       ...state,
