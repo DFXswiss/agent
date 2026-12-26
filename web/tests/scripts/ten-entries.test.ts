@@ -2,9 +2,9 @@
 // entries and loads no more than these; one link with the hub's total leads to the page of the list; no control brings
 // further entries. This source test finds every place of `web/src` that does not keep the rule (`ten-entries/scan.ts`
 // says how). The places not converted yet stand in `ten-entries/open-<area>.json`, one file per area (a: pull requests,
-// repositories, GitHub, release, start page; b: tasks, boards, milestones, monitors, messages, whiteboards; c:
-// administration, account, subscriptions, costs, monitoring, platform). Each file only shrinks: a place that is gone
-// must leave its file, and a new place fails here.
+// repositories, GitHub, release, start page; b: tasks, boards, milestones, monitors, messages, whiteboards,
+// notifications, support, prepared starts; c: administration, account, subscriptions, costs, monitoring, platform).
+// Each file only shrinks: a place that is gone must leave its file, and a new place fails here.
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -179,7 +179,10 @@ describe('the scan', () => {
       ['src/ui/calm/FullListPage.tsx', '<WindowedList a={1} />'],
       ['src/ui/kept.tsx', '<Overview total={1} /><ResponsiveTable limit={10} /><ResponsiveTable rows={r} />'],
       ['src/ui/list.tsx', '<WindowedList<Row> a={1} /><WindowedList />'],
-      ['src/ui/open.tsx', "import { get } from '../core/api';\n<OverviewList /><ResponsiveTable limit={rows.length} />"],
+      [
+        'src/ui/open.tsx',
+        "import { get } from '../core/api';\n<OverviewList /><ResponsiveTable limit={rows.length} />",
+      ],
       ['src/ui/own.tsx', '<Overview />{ask({ limit: 20 })}'],
       ['src/ui/page.tsx', "import { get } from '../core/api';\n<Overview /><FullListPage />"],
       ['src/ui/press.tsx', '<WindowMoves /> t(\'a.more\') t("a.more")'],

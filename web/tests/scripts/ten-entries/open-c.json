@@ -53,7 +53,6 @@
     "what": "WindowedList",
     "count": 1
   },
-  { "file": "src/ui/screens/support/SupportScreen.tsx", "kind": "list", "what": "WindowedList", "count": 2 },
   {
     "file": "src/ui/screens/wg-settings/ProductionLogsSection.tsx",
     "kind": "list",

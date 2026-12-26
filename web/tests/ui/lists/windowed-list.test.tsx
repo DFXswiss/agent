@@ -700,6 +700,91 @@ describe('the keyboard', () => {
     expect(screen.getByTestId('list')).toHaveAttribute('data-mode', 'anchored');
   });
 
+  it('waits with the focus at the end that is being read, and goes on to the nearest new row', () => {
+    for (const newest of ['start', 'end'] as const) {
+      const ordered = (from: number, count: number) =>
+        newest === 'start' ? newestFirst(count, from) : make(from, count);
+      const props = { newest, hasMore: true, onLoadMore: vi.fn() };
+      const view = mount({ ...props, items: ordered(10, 3), loading: false });
+      const end = screen.getByTestId('list.older');
+      expect(end).toHaveAttribute('tabindex', '0');
+      expect(end).toHaveAccessibleName('Loading…');
+      act(() => end.focus());
+      expect(props.onLoadMore).toHaveBeenCalledTimes(1);
+      view.update({ ...props, items: ordered(10, 3), loading: true });
+      // a page without a row to show, and a row that comes in at the newest end: the focus waits
+      view.update({ ...props, items: ordered(10, 4), loading: true });
+      expect(document.activeElement).toBe(end);
+      // the browser window loses the focus and gets it back: the element keeps it
+      fireEvent.blur(end);
+      fireEvent.focus(end);
+      view.update({ ...props, items: ordered(7, 7), loading: false });
+      expect(document.activeElement).toHaveAttribute('data-key', 'k9');
+      view.unmount();
+    }
+  });
+
+  it('goes from the end to the next loaded row at once', () => {
+    mount({ items: newestFirst(8) });
+    act(() => screen.getByTestId('list.older').focus());
+    expect(texts()).toEqual(['t7', 't6', 't5', 't4', 't3', 't2']);
+    expect(document.activeElement).toHaveAttribute('data-key', 'k3');
+  });
+
+  it('goes to the last row when the page was the end of the list, and nowhere once it left the end', () => {
+    const props = { items: newestFirst(3), onLoadMore: vi.fn() };
+    const view = mount({ ...props, hasMore: true, loading: true });
+    act(() => screen.getByTestId('list.older').focus());
+    view.update({ ...props, hasMore: false, loading: false });
+    expect(screen.queryByTestId('list.older')).toBeNull();
+    expect(document.activeElement).toBe(rows()[2]);
+    // the reader went on before the answer
+    view.update({ ...props, hasMore: true, loading: true });
+    act(() => screen.getByTestId('list.older').focus());
+    act(() => (document.activeElement as HTMLElement).blur());
+    view.update({ ...props, hasMore: false, loading: false });
+    expect(document.activeElement).toBe(document.body);
+    // a list without a row has none to go to
+    view.update({ items: [], onLoadMore: props.onLoadMore, hasMore: true, loading: true });
+    act(() => screen.getByTestId('list.older').focus());
+    view.update({ items: [], onLoadMore: props.onLoadMore, hasMore: false, loading: false });
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it('goes to the first control of a row that takes no focus itself (a card table)', () => {
+    for (const linked of [true, false]) {
+      const renderWindow = (shown: readonly Item[]) =>
+        shown.map((item) => (
+          <span key={item.id} data-key={item.id}>
+            {linked ? <a href={`#${item.id}`}>{item.text}</a> : item.text}
+          </span>
+        ));
+      const props = { items: newestFirst(2, 10), hasMore: true, onLoadMore: vi.fn(), renderWindow };
+      const view = mount({ ...props, loading: false });
+      readOn('list');
+      view.update({ ...props, loading: true });
+      const end = screen.getByTestId('list.older');
+      act(() => end.focus());
+      view.update({ ...props, items: newestFirst(4, 8), loading: false });
+      // a row without a control leaves the focus where it is
+      if (linked) expect(document.activeElement).toHaveAttribute('href', '#k9');
+      else expect(document.activeElement).toBe(end);
+      view.unmount();
+    }
+  });
+
+  it('keeps the focus of "Try again" at the end', () => {
+    const props = { items: newestFirst(3), hasMore: true, onLoadMore: vi.fn() };
+    const view = mount({ ...props, loading: false, failed: true });
+    const retry = screen.getByTestId('list.retry');
+    expect(screen.getByTestId('list.older')).toHaveAttribute('tabindex', '-1');
+    act(() => retry.focus());
+    expect(props.onLoadMore).not.toHaveBeenCalled();
+    // rows that come in do not take it away
+    view.update({ ...props, items: newestFirst(4), loading: false, failed: true });
+    expect(document.activeElement).toBe(screen.getByTestId('list.retry'));
+  });
+
   it('works without an IntersectionObserver', () => {
     vi.stubGlobal('IntersectionObserver', undefined);
     onTestFinished(() => void vi.unstubAllGlobals());

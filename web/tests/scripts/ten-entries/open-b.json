@@ -16,6 +16,7 @@
     "count": 1
   },
   { "file": "src/ui/screens/starts/StartsScreen.tsx", "kind": "list", "what": "WindowedList", "count": 1 },
+  { "file": "src/ui/screens/support/SupportScreen.tsx", "kind": "list", "what": "WindowedList", "count": 2 },
   { "file": "src/ui/screens/task/TaskCustomFields.tsx", "kind": "markup", "what": "list-markup.test.ts", "count": 1 },
   { "file": "src/ui/screens/task/TaskLinks.tsx", "kind": "list", "what": "WindowedList", "count": 1 },
   { "file": "src/ui/screens/task/TaskModes.tsx", "kind": "markup", "what": "list-markup.test.ts", "count": 1 },

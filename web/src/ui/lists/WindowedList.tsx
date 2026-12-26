@@ -15,6 +15,9 @@
 //   drop it anchors the window (`keepRow`). When the focused row leaves the list itself (its item was deleted), focus
 //   moves to the nearest row still shown (the next one, else the previous one), else to the first row, and the list
 //   forgets the row (no anchor on a row that is gone).
+// - The end behind which older rows wait is a stop of the Tab key ("Loading…"), so a keyboard user who is faster than
+//   the hub does not walk out of the list: the focus brings the next rows, waits there and goes to the nearest new row
+//   once they are there, or to the last row when it was the end of the list. The next Tab leaves the list.
 // - "Jump to the newest" stands at the newest end while newer rows are hidden and stays in view.
 // - The reading position is kept by correcting the scroll offset when rows are added or dropped above the first row in
 //   view (no reliance on `overflow-anchor`, which Safari before 27 lacks).
@@ -84,6 +87,9 @@ const HEIGHT = {
 const ROW =
   '[content-visibility:auto] focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 scroll-mt-4';
 const BUTTON = 'min-h-11 min-w-11 py-2 text-left text-sm text-blue-800 underline';
+const END =
+  'flex min-h-px flex-wrap items-center gap-x-4 text-sm text-gray-600 ' +
+  'focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700';
 const NEWEST =
   'sticky z-10 min-h-11 self-center rounded-lg border border-gray-300 bg-white px-4 text-sm font-medium text-gray-900 ' +
   'hover:bg-gray-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700';
@@ -189,6 +195,12 @@ class ScrollKeeper extends Component<KeeperProps> {
 const rowElement = (list: HTMLElement, key: string): HTMLElement | undefined =>
   [...list.querySelectorAll<HTMLElement>('[data-key]')].find((row) => row.dataset.key === key);
 
+/** Focuses a row, or its first control where the row itself takes no focus (a row of a card table). */
+function focusRow(row: HTMLElement, options?: FocusOptions): void {
+  row.focus(options);
+  if (document.activeElement !== row) row.querySelector<HTMLElement>('a[href], button, [tabindex]')?.focus(options);
+}
+
 type Move = (keys: readonly string[], state: WindowState, config: WindowConfig) => WindowState;
 
 export function WindowedList<T>(props: WindowedListProps<T>) {
@@ -224,6 +236,8 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
   const [focused, setFocused] = useState<string | null>(null);
   /** The rows shown by the last commit (the neighbours of a removed focused row). */
   const lastShown = useRef<readonly string[]>([]);
+  /** The rows shown when the focus came to the older end, while it waits there. */
+  const waits = useRef<ReadonlySet<string> | null>(null);
   /** The removed focused row focus was already moved away from (once per row). */
   const moved = useRef<string | null>(null);
   // a focused row whose item left the list holds nothing any more (the effect below moves focus on)
@@ -308,7 +322,7 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
     read();
     // the button goes while the page is read: the focus stays in the list, at the row the page follows
     const rows = [...root.current!.querySelectorAll<HTMLElement>('[data-key]')];
-    ((newest === 'end' ? rows[0] : rows.at(-1)) ?? root.current!).focus({ preventScroll: true });
+    focusRow((newest === 'end' ? rows[0] : rows.at(-1)) ?? root.current!, { preventScroll: true });
   };
 
   const toNewest = () => {
@@ -328,7 +342,7 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
     const row = newest === 'end' ? rows.at(-1) : rows[0];
     if (row === undefined) return;
     row.scrollIntoView({ block: newest });
-    row.focus({ preventScroll: true });
+    focusRow(row, { preventScroll: true });
   });
 
   // the focused row left the list: focus goes to the nearest row still shown (module comment)
@@ -347,6 +361,21 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
       }
     }
     list.current?.querySelector<HTMLElement>('[data-key]')?.focus({ preventScroll: true });
+  });
+
+  // the focus that waits at the end goes on to the nearest new row; an end that is gone (the whole list is read) hands
+  // it to the row beside it
+  useLayoutEffect(() => {
+    if (waits.current === null) return;
+    const known = waits.current;
+    // from the newest row to the oldest one; what comes in at the newest end meanwhile does not count
+    const order = newest === 'end' ? [...shownKeys].reverse() : shownKeys;
+    const next = order[order.map((key) => known.has(key)).lastIndexOf(true) + 1];
+    if (next === undefined && ends.older.current !== null) return;
+    waits.current = null;
+    const key = next ?? order.at(-1);
+    const row = key === undefined ? undefined : rowElement(list.current!, key);
+    if (row !== undefined) focusRow(row);
   });
 
   // the answer to a request: its rows are shown (they may lie anywhere in the list), else the read failed or brought
@@ -414,10 +443,24 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
   // no row to show and nothing further to read
   if (n === 0 && !reads) return <>{props.empty ?? null}</>;
 
+  const reading = loading && range.older === 0;
   const olderEnd = olderWaits && (
     <div
       ref={ends.older}
-      className="flex min-h-px flex-wrap items-center gap-x-4 text-sm text-gray-600"
+      className={END}
+      // a stop of the Tab key (module comment); after a failed read "Try again" is the stop
+      tabIndex={failed ? -1 : 0}
+      role={failed ? undefined : 'group'}
+      aria-label={failed ? undefined : t('lists.loading')}
+      onFocus={(event) => {
+        if (event.target !== event.currentTarget) return;
+        waits.current ??= new Set(shownKeys);
+        step('older');
+      }}
+      onBlur={(event) => {
+        // the browser window that loses the focus leaves it at the element
+        if (document.activeElement !== event.currentTarget) waits.current = null;
+      }}
       data-list-end="older"
       data-testid={id('older')}
     >
@@ -429,7 +472,7 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
           </button>
         </>
       )}
-      {loading && range.older === 0 && <span className="px-4 py-2">{t('lists.loading')}</span>}
+      {reading && <span className="inline-flex min-h-11 items-center px-4">{t('lists.loading')}</span>}
     </div>
   );
   const newerEnd = newerWaits && (
