@@ -180,7 +180,9 @@ async def get_milestone(
 ) -> dict[str, Any]:
     user, org_id, milestone_id, now = _user(principal), path_id(org), path_id(milestone), context.clock()
     rows = None if limit is None else _limit(limit)
-    return await asyncio.to_thread(_read, context, lambda c: service.show(c, user, org_id, milestone_id, now, rows))
+    return await asyncio.to_thread(
+        _read, context, lambda c: service.show(c, user, org_id, milestone_id, now, limit=rows)
+    )
 
 
 def _part_query(limit: str | None, cursor: str | None) -> service.PartQuery:

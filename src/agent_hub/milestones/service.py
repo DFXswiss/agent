@@ -840,7 +840,7 @@ def detail(connection: Connection, user: UUID, row: Row, now: datetime) -> Detai
 
 
 def show(
-    connection: Connection, user: UUID, org_id: UUID, milestone_id: UUID, now: datetime, limit: int | None = None
+    connection: Connection, user: UUID, org_id: UUID, milestone_id: UUID, now: datetime, *, limit: int | None = None
 ) -> dict[str, Any]:
     """`GET /v1/orgs/{org}/milestones/{milestone}` (ADR-1049 section 7). With a `limit` each part and each list of what
     is missing holds its first `limit` rows, `totals` the number of rows of each, and `missing_items` the rows of the
