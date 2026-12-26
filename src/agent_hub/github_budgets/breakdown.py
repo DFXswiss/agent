@@ -4,7 +4,8 @@ The owner's addition of 2026-12-21: the capacity view also shows where the reque
 by caller (an operation type, `keeper`, `outcomes`, `auto_merge`, `auto_merge_attempt`, `ci`, `other`) and by task -,
 the share of background work, and what the response cache already saved.
 
-**The source**: the executors' reports (folded by `store.fold`), kept per identity, resource and hour in
+**The source**: the executors' reports (folded by `store.fold`) and the hub's own requests (`store.record_hub`, their
+callers named `hub.<job>`, `agent_hub.github_calls.kind_of`), kept per identity, resource and hour in
 `hub.github_call_hour` (requests by type, endpoint and outcome) and `hub.github_task_hour` (counted requests per task);
 the lanes of `hub.github_budget_hour` give the share of background work.
 
@@ -17,8 +18,8 @@ the lanes of `hub.github_budget_hour` give the share of background work.
 - `tasks`: the `top` tasks by counted requests; `untasked`: the counted requests no task named (background work, the
   CI controller, a session the hub does not know).
 - `background_share`: the counted requests of the lane `background` over all counted ones (`hub.github_budget_hour`:
-  the executors' and the hub's own clients' - `hub_meter`, ADR-1914 section 2a -, which never use `background`), while
-  the endpoints, callers and tasks name the executors' requests only.
+  the executors' and the hub's own clients' - `hub_meter`, ADR-1914 section 2a -, which never use `background`). The
+  endpoints and callers name the requests of both, the tasks the executors' only: the hub's count as `untasked`.
 
 Every statement reads one identity, resource and window and ranks in the database (`row_number`), so the answer holds
 at most `top` rows per list and hour (ADR-1191); the call rows of the window are read once (`CALL_ROWS`).

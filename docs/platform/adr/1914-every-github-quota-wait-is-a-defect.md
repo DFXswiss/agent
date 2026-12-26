@@ -166,9 +166,13 @@ The owner's addition of the same day: the capacity view also shows the consumpti
 
 ### Gaps of the addendum
 
-- G3: the hub's own GitHub requests (section 2a) are in the capacity view per lane and every hold of theirs is a recorded defect, but they are not broken down by endpoint, caller or task: they reach `hub.github_budget_hour`, not `hub.github_call_hour` or `hub.github_task_hour`.
-  The breakdown's endpoint set (`agent_runner.github.quota.endpoint_of`) is the runner's, which the hub does not import; a breakdown of the hub's clients needs a fixed endpoint set of the hub and is a change of its own.
-  Until then the breakdown's endpoints, callers and tasks cover the executors' requests only, while its `background_share` and the capacity view's `counted` come from `hub.github_budget_hour` and include the hub's own requests of a shared installation (which never use the lane `background`).
+- G3 (closed on 2026-12-26 for endpoint and caller, #3054): the hub's own GitHub requests (section 2a) are broken down in `hub.github_call_hour` beside the executors'.
+  The source is the one counter of the hub's requests, ADR-2032 S0's (`github_calls.Calls.told_by_caller`), so nothing is counted a second time; the hub has its own fixed endpoint set there (`github_calls.endpoint_of`).
+  The job `github_budgets.hub_meter` adds what came since its last pass every 10 seconds, in the transaction it writes anyway; no request path runs a statement for it, and the table and its constraints stay as they are.
+  The type of a caller of the hub begins with `hub.` (`github_calls.kind_of`): `hub.<job>` for a job, for example `hub.pulls.read`, `hub.signal.<area>`, `hub.thread.<name>` and `hub.task.<name>` for other work, `hub.none` without an owner; so it never equals a type of an executor.
+  Kept are the outcomes `counted` and `not_modified`; a refusal for the rate limit and a request without an answer have no outcome in the table and stay in the textfile counter alone, and so does a request without a named credential.
+  A restart of the hub loses at most the last 10 seconds.
+  Still open: the hub's requests name no task, so they count as `untasked`.
 - G4: Git fetches (`git-upload-pack`) do not count against the REST quota and are left out.
 - G6 (decided): kept forever, every folded report of `hub.github_budget_report` would be a copy of what the fold wrote, which the bound rule of `agent_hub.storage.bounds` does not allow (Consequences).
   The owner decided on 2026-12-22 (option 1): the fold deletes each report row in the same transaction that folds it, an explicit exception to [KONZEPT E-66](../KONZEPT.md#e-66) for exactly these rows, recorded in [KONZEPT part D](../KONZEPT.md#d-offen) (`agent_hub.storage.history.EXEMPT`, class `owner-exception`).

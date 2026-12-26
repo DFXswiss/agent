@@ -71,6 +71,8 @@ def covered(state: str, ended: datetime | None = None, until: datetime | None = 
 class Counted(PullGitHub):
     """`PullGitHub` that names every path it was asked, the merged pull request included."""
 
+    cache_key = "key"
+
     def __init__(self) -> None:
         super().__init__()
         self.asked: list[str] = []

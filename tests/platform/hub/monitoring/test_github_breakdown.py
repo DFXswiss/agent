@@ -12,7 +12,12 @@ from __future__ import annotations
 from datetime import timedelta
 from typing import Any
 
-from agent_hub.github_budgets import breakdown
+import httpx
+import pytest
+
+from agent_hub import github_calls
+from agent_hub.github_budgets import breakdown, hub_meter, jobs
+from agent_hub.http import timing
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_fleet import admin
 from tests.platform.hub.monitoring.test_github_budgets import PATH, item
@@ -209,3 +214,81 @@ def test_a_breakdown_outside_the_contract_is_refused(watch: Watch) -> None:
     two = [{**item(watch, 100, identity=f"installation:{n}"), "session_calls": counts} for n in (1, 2)]
     assert client.post(PATH, json={"budgets": two}, extensions=NO_CONTRACT).status_code == 400
     assert watch.desk.rows("SELECT count(*) FROM hub.github_call_hour") == [(0,)]
+
+
+HUB = "installation:31"
+HUB_HEAD = "a" * 40
+
+
+def hub_request(calls: github_calls.Calls, path: str, status: str = "ok", *, identity: str | None = HUB) -> None:
+    request = httpx.Request("GET", f"https://api.github.test{path}", extensions=github_calls.identified(identity))
+    calls.count(github_calls.READER, request, status)
+
+
+def test_the_hub_s_own_requests_are_kept_by_caller_and_endpoint_beside_the_executors(
+    watch: Watch, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Gap G3 of ADR-1914: the job of the hub's meter adds what the hub's counter saw since its last pass to
+    `hub.github_call_hour`, once per request, with callers that begin with `hub.`; a refused or unanswered request and
+    one without a named credential are left out. Red before: only an executor's report filled the table."""
+    _hour(watch, 0)
+    executor = {**item(watch, 5000), "calls": [call("keeper", CHECKS, "counted", 2)]}
+    assert report(watch, watch.shared, executor).status_code == 200
+    calls = github_calls.Calls()
+    meter = hub_meter.Meter(calls)
+    monkeypatch.setattr(github_calls, "caller", lambda: "job pulls.read")
+    runs = f"/repos/o/n/commits/{HUB_HEAD}/check-runs"
+    for status in ("ok", "not_modified", "not_modified", "rate_limited", "timeout"):
+        hub_request(calls, runs, status)
+    hub_request(calls, runs, identity=None)
+    assert jobs.flush_hub_meter(watch.hub, meter) == 1
+    assert jobs.flush_hub_meter(watch.hub, meter) == 0  # nothing new
+    hub_request(calls, runs, "not_found")
+    assert jobs.flush_hub_meter(watch.hub, meter) == 1
+    rows = watch.desk.rows("SELECT kind, endpoint, outcome, calls FROM hub.github_call_hour ORDER BY kind, outcome")
+    assert rows == [
+        ("hub.pulls.read", CHECKS, "counted", 2),
+        ("hub.pulls.read", CHECKS, "not_modified", 2),
+        ("keeper", CHECKS, "counted", 2),
+    ]
+    shown = admin(watch).browser.get(BREAKDOWN, params={"identity": HUB}).json()["total"]
+    assert {"kind": "hub.pulls.read", "counted": 2, "total": 4} in shown["callers"]
+
+
+def test_a_failed_pass_keeps_the_hub_s_breakdown_for_the_next_one() -> None:
+    calls = github_calls.Calls()
+    meter = hub_meter.Meter(calls)
+    hub_request(calls, "/repos/o/n")
+    meter.restore(meter.drain())
+    hub_request(calls, "/repos/o/n")
+    [taken] = meter.drain()
+    assert taken.calls == (("hub.none", "GET /repos/{r}", "counted", 2),)
+
+
+def test_the_app_s_own_requests_count_under_core() -> None:
+    now = {
+        ("app:1", "app", "hub.none", "GET /app", "counted"): 2,
+        ("app:1", "core", "hub.none", "GET /app", "counted"): 1,
+    }
+    assert hub_meter.told_calls(now, {}) == {("app:1", "core"): (("hub.none", "GET /app", "counted", 3),)}
+
+
+@pytest.mark.parametrize(
+    ("caller", "kind"),
+    [
+        ("job pulls.read", "hub.pulls.read"),
+        ("signal task", "hub.signal.task"),
+        ("request GET /v1/x/{id}", "hub.request"),
+        ("none", "hub.none"),
+        ("task Some-Name", "hub.task.some_name"),
+        ("job " + "a" * 100, "hub." + "a" * 60),
+    ],
+)
+def test_the_type_of_a_caller_of_the_hub(caller: str, kind: str) -> None:
+    assert github_calls.kind_of(caller) == kind
+
+
+def test_every_kind_of_work_of_the_hub_has_a_type_the_table_takes(watch: Watch) -> None:
+    kinds = [github_calls.kind_of(f"{kind} some.name") for kind in timing.OWNER_KINDS]
+    checked = "SELECT bool_and(k ~ '^[a-z][a-z0-9_.]{0,63}$') FROM unnest(%s::text[]) AS k"
+    assert watch.desk.rows(checked, kinds) == [(True,)]
