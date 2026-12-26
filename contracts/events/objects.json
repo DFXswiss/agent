@@ -4469,7 +4469,7 @@
     },
     "body_browser_action": {
       "type": "object",
-      "description": "one tool call of a platform browser session, text only: no picture of the page (13-work-vm.md section 13.5, ADR-085 amendment of 2026-12-12: the hub stores no pictures); text of a password field is ••••",
+      "description": "one tool call of a platform browser session, text only: no picture of the page (13-work-vm.md section 13.5, ADR-085 amendment of 2026-12-12: the hub stores no pictures); text of a password field and of a typing that did not succeed is ••••",
       "properties": {
         "browser_id": {
           "$ref": "../ops/objects.json#/$defs/browser_id"
