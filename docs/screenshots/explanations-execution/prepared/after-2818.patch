@@ -1,0 +1,416 @@
+diff --git a/web/src/core/i18n/lazy/glance.de.json b/web/src/core/i18n/lazy/glance.de.json
+index 17a47ea338..d014f4a5c0 100644
+--- a/web/src/core/i18n/lazy/glance.de.json
++++ b/web/src/core/i18n/lazy/glance.de.json
+@@ -51,6 +51,7 @@
+   "pulls.all.sort.oldest": "Älteste zuerst",
+   "pulls.all.loading": "Die Pull Requests werden gelesen…",
+   "pulls.all.off": "Die Übersicht der Pull Requests des Tasks ist nicht verfügbar.",
++  "pulls.all.note": "Ein Branch, der die Änderung enthält, ist nicht unbedingt ausgerollt.",
+   "pull.state.draft": "Entwurf",
+   "pull.state.open": "Offen",
+   "pull.state.merged": "Gemergt",
+@@ -98,7 +99,6 @@
+   "stage.reason.carrier_unknown": "der Commit, der die Änderung in den Branch davor brachte, ist nicht bekannt",
+   "stage.reason.not_checked": "noch nicht geprüft",
+   "stage.checked": "geprüft",
+-  "stage.note": "Ein Branch, der die Änderung enthält, ist nicht unbedingt ausgerollt.",
+   "reverted": "Zurückgenommen mit #{number}",
+   "reverted.label": "Die Änderung wurde zurückgenommen",
+   "refresh.failed": "Die Übersicht konnte nicht aktualisiert werden: {reason}",
+diff --git a/web/src/core/i18n/lazy/glance.en.json b/web/src/core/i18n/lazy/glance.en.json
+index 3e96adbc63..2c4281388d 100644
+--- a/web/src/core/i18n/lazy/glance.en.json
++++ b/web/src/core/i18n/lazy/glance.en.json
+@@ -51,6 +51,7 @@
+   "pulls.all.sort.oldest": "Oldest first",
+   "pulls.all.loading": "The pull requests are being read…",
+   "pulls.all.off": "The overview of the task's pull requests is not available.",
++  "pulls.all.note": "A branch that contains the change is not necessarily deployed.",
+   "pull.state.draft": "Draft",
+   "pull.state.open": "Open",
+   "pull.state.merged": "Merged",
+@@ -98,7 +99,6 @@
+   "stage.reason.carrier_unknown": "the commit that brought the change to the branch before is not known",
+   "stage.reason.not_checked": "not checked yet",
+   "stage.checked": "checked",
+-  "stage.note": "A branch that contains the change is not necessarily deployed.",
+   "reverted": "Reverted by #{number}",
+   "reverted.label": "The change was taken back",
+   "refresh.failed": "The overview could not be updated: {reason}",
+diff --git a/web/src/ui/screens/task/glance/GlancePullsScreen.tsx b/web/src/ui/screens/task/glance/GlancePullsScreen.tsx
+index 5384abb8c2..373517d1d4 100644
+--- a/web/src/ui/screens/task/glance/GlancePullsScreen.tsx
++++ b/web/src/ui/screens/task/glance/GlancePullsScreen.tsx
+@@ -17,6 +17,7 @@ import type { TaskRow } from '../../../../core/store/slices/tasks';
+ import type { GlancePull } from '../../../../core/tasks/glance';
+ import { loadTask, sendErrorCode } from '../../../../core/tasks/send';
+ import { FullListPage, type SortDef } from '../../../calm/FullListPage';
++import { Info } from '../../../calm/Info';
+ import { useStore } from '../../../hooks/useStore';
+ import { useI18n } from '../../../i18n';
+ import type { RowProps } from '../../../lists/WindowedList';
+@@ -67,6 +68,13 @@ function PullsPage({ row, attention }: { readonly row: TaskRow; readonly attenti
+       sorts={sorts}
+       ready={glance !== null}
+       testId="glance.pulls.page"
++      info={
++        pulls.some((pull) => pull.stages.length > 0) && (
++          <Info topic={t('glance.pulls.all.title')} testId="glance.pulls.page.info">
++            {t('glance.pulls.all.note')}
++          </Info>
++        )
++      }
+       intro={
+         glance !== null && (
+           <>
+@@ -75,9 +83,6 @@ function PullsPage({ row, attention }: { readonly row: TaskRow; readonly attenti
+                 {t('glance.pulls.cut', { shown: pulls.length, total: glance.pulls_total })}
+               </p>
+             )}
+-            {pulls.some((pull) => pull.stages.length > 0) && (
+-              <p className="text-xs text-gray-600">{t('glance.stage.note')}</p>
+-            )}
+             {read.status === 'ready' && read.failed !== null && (
+               <p className="text-sm text-red-800" role="alert" data-testid="glance.failed" data-code={read.failed}>
+                 {t('glance.refresh.failed', { reason: error(read.failed).title })}
+diff --git a/web/tests/core/explanations/execution.json b/web/tests/core/explanations/execution.json
+index b2db297914..6ae12f4c25 100644
+--- a/web/tests/core/explanations/execution.json
++++ b/web/tests/core/explanations/execution.json
+@@ -42,7 +42,7 @@
+     "whiteboard",
+     "workvm"
+   ],
+-  "open": 54,
++  "open": 0,
+   "texts": {
+     "agents.dialog.all-body": "warning",
+     "agents.dialog.body": "warning",
+@@ -50,18 +50,15 @@
+     "agents.held": "warning",
+     "agents.hint.connected": "state",
+     "agents.hint.failed": "state",
+-    "agents.main.about": "open",
+     "agents.runs.session": "label",
+-    "agents.unconfirmed.about": "open",
+     "agents.unconfirmed.dialog.body": "warning",
+-    "analysis.adopt.visibility.org": "warning",
++    "analysis.adopt.visibility.org": "consent",
+     "analysis.error.peer_outdated": "error",
+-    "analysis.intro": "open",
+-    "analysis.orchestrator": "open",
+-    "analysis.profile.locked": "open",
+-    "analysis.visibility.org": "warning",
+-    "analysis.visibility.wg": "warning",
+-    "attach.error.empty": "empty",
++    "analysis.orchestrator": "state",
++    "analysis.profile.locked": "state",
++    "analysis.visibility.org": "consent",
++    "analysis.visibility.wg": "consent",
++    "attach.error.empty": "error",
+     "attach.error.read": "error",
+     "attach.error.too_large": "error",
+     "audit.empty": "empty",
+@@ -80,7 +77,7 @@
+     "audit.verify.verified": "state",
+     "audit.verify.verified.none": "empty",
+     "browser.card.starting": "state",
+-    "browser.note.workvm": "open",
++    "browser.note.workvm": "state",
+     "browser.picture.none": "empty",
+     "browser.record.failed": "error",
+     "browser.record.range.more": "state",
+@@ -88,17 +85,13 @@
+     "browser.tab.none": "empty",
+     "browser.tab.refused": "error",
+     "browser.tab.watch-only": "state",
+-    "chat.hint": "open",
+     "chat.rate": "action",
+     "chat.rate.short": "action",
+     "ci.empty": "empty",
+-    "ci.intro": "open",
+     "ci.run.missing": "error",
+     "ci.run.replaced": "state",
+     "ci.start.failed": "error",
+-    "ci.start.intro": "open",
+     "ci.start.list_failed": "error",
+-    "ci.start.names": "label",
+     "ci.start.no_write": "state",
+     "ci.start.none": "empty",
+     "ci.start.reason.duplicate": "error",
+@@ -114,9 +107,9 @@
+     "ci.starts.all.invalid": "error",
+     "ci.starts.all.off": "state",
+     "ci.tail.note": "state",
+-    "combination.composer.hint": "open",
++    "combination.composer.hint": "warning",
+     "combination.composer.load-failed": "error",
+-    "combination.composer.none": "empty",
++    "combination.composer.none": "state",
+     "combination.held.note.other": "state",
+     "combination.held.note.owner_decision_open": "state",
+     "combination.unavailable.credential": "error",
+@@ -129,20 +122,16 @@
+     "combination.unavailable.restore": "error",
+     "combination.unavailable.subagents": "error",
+     "combination.wg.current": "label",
+-    "combination.wg.model.hint": "open",
+     "combination.wg.read-only": "state",
+     "combination.wg.saved": "state",
+     "confirmations.cancelled": "state",
+     "confirmations.confirmed": "state",
+     "confirmations.declined": "state",
+-    "confirmations.explain": "open",
+     "confirmations.none": "empty",
+     "confirmations.step.vault-send": "label",
+-    "deploy.count.note": "open",
+     "deploy.image.warning": "warning",
+     "deploy.invalid.text": "error",
+     "deploy.key.signed": "state",
+-    "deploy.keys.more": "open",
+     "deploy.keys.none": "action",
+     "deploy.notice.cancelled": "state",
+     "deploy.notice.signed": "state",
+@@ -164,7 +153,6 @@
+     "glance.pulls.all.off": "state",
+     "glance.pulls.cut": "state",
+     "glance.pulls.none": "empty",
+-    "glance.stage.note": "open",
+     "glance.stage.reason.base_not_listed": "state",
+     "glance.stage.reason.carrier_unknown": "state",
+     "glance.stage.reason.not_installed": "state",
+@@ -184,19 +172,11 @@
+     "guest-error.subagent_hook_seen": "error",
+     "guest-error.tools_unavailable": "error",
+     "guest-error.transcript_unreadable": "error",
+-    "guest-error.turn_unconfirmed": "warning",
++    "guest-error.turn_unconfirmed": "error",
+     "handling.choice.load-failed": "error",
+     "handling.choice.load-failed-capture": "error",
+-    "handling.hint.orchestrator": "open",
+-    "handling.hint.session": "open",
+-    "handling.hint.todo": "open",
+-    "handling.settings.intro": "open",
+     "handling.settings.readonly": "state",
+     "handling.settings.saved": "state",
+-    "handling.settings.where.defaultHandling": "open",
+-    "handling.settings.where.executorModel": "open",
+-    "handling.settings.where.orchestratorModel": "open",
+-    "handling.settings.where.sessionModel": "open",
+     "handling.task.refused.analysis": "error",
+     "handling.task.refused.closed": "error",
+     "handling.task.refused.orchestrator": "error",
+@@ -208,7 +188,7 @@
+     "logs.not-kept-nowhere": "state",
+     "logs.truncated": "state",
+     "mainagent.people.empty": "empty",
+-    "mainagent.rename.hint": "open",
++    "mainagent.rename.hint": "consent",
+     "mainagent.rename.invalid": "error",
+     "merge.approve.elsewhere": "label",
+     "merge.approve.question": "warning",
+@@ -216,7 +196,6 @@
+     "merge.freeze.failed": "error",
+     "merge.freeze.on": "state",
+     "merge.freeze.read_only": "state",
+-    "merge.github_note": "open",
+     "merge.grants.cut": "state",
+     "merge.grants.failed": "error",
+     "merge.grants.none": "empty",
+@@ -229,7 +208,7 @@
+     "merge.line.cancelled": "state",
+     "merge.line.closed": "state",
+     "merge.line.failed": "error",
+-    "merge.line.next": "open",
++    "merge.line.next": "action",
+     "merge.line.queued": "state",
+     "merge.line.refused": "error",
+     "merge.line.waits": "state",
+@@ -324,7 +303,7 @@
+     "merge.tree.asked.change_class": "label",
+     "merge.tree.asked.check": "label",
+     "merge.tree.asked.criteria_kept": "label",
+-    "merge.tree.asked.driver": "open",
++    "merge.tree.asked.driver": "state",
+     "merge.tree.asked.duties": "label",
+     "merge.tree.asked.earlier_done": "label",
+     "merge.tree.asked.extra_approvals": "label",
+@@ -372,8 +351,6 @@
+     "merge.tree.found.not_started_waits": "state",
+     "merge.tree.unjudged": "state",
+     "merge.unavailable": "error",
+-    "model.access.auto.hint": "open",
+-    "model.access.platform.hint": "open",
+     "model.consent.always.hint": "consent",
+     "model.consent.always.saved": "state",
+     "model.consent.hint": "consent",
+@@ -381,51 +358,41 @@
+     "model.fallback.own.hint": "warning",
+     "model.fallback.platform": "label",
+     "model.fallback.platform.hint": "warning",
+-    "model.model.none": "empty",
+-    "model.model.subagents.hint": "open",
+-    "model.org.intro": "open",
++    "model.model.none": "state",
+     "model.org.operator.empty": "empty",
+     "model.org.operator.not-granted": "state",
+-    "model.platform-note": "open",
++    "model.platform-note": "state",
+     "model.saved": "state",
+-    "model.task.default.order": "open",
+-    "model.task.default.order.role": "open",
+-    "model.task.default.program": "open",
+-    "model.task.default.started": "open",
+     "model.task.wait": "state",
+     "model.task.wait.open": "state",
+     "model.urgency.hold": "state",
+-    "model.urgency.hold.continue": "open",
++    "model.urgency.hold.continue": "state",
+     "model.urgency.hold.none": "state",
+     "model.usage.unreadable": "error",
+     "modes.error.forbidden": "error",
+     "modes.error.needs": "error",
+-    "modes.field.hint": "open",
+-    "modes.way.hub": "open",
+-    "offers.calc.agents.invalid": "content",
+-    "offers.calc.lead": "action",
+-    "offers.calc.rounded": "content",
++    "modes.way.hub": "label",
++    "offers.calc.agents.invalid": "error",
++    "offers.calc.rounded": "state",
+     "offers.environments.mac.body": "content",
+     "offers.environments.scale.body": "content",
+     "offers.environments.ubuntu.body": "content",
+     "offers.from": "content",
+     "offers.granularity.second": "content",
+     "offers.held": "content",
+-    "offers.lead": "content",
+     "offers.mac.booking": "content",
+     "offers.mac.minimum": "content",
+     "offers.mac.price": "content",
+     "offers.mac.task": "content",
+     "offers.mac.task.minimum": "content",
+     "offers.not-charged": "content",
+-    "offers.unavailable": "content",
++    "offers.unavailable": "error",
+     "operations.empty": "empty",
+     "operations.issue.pull-request": "label",
+     "operations.truncated": "state",
+     "pushview.denied": "error",
+     "pushview.device.disabled": "state",
+     "pushview.device.enabled": "state",
+-    "pushview.intro": "open",
+     "pushview.ios-hint": "action",
+     "pushview.unsupported": "state",
+     "query.code.keyword": "error",
+@@ -441,9 +408,8 @@
+     "query.error.other": "error",
+     "query.error.query_invalid": "error",
+     "query.filters.confirm": "warning",
+-    "query.help": "open",
+     "query.locked": "state",
+-    "query.scan": "open",
++    "query.scan": "state",
+     "queue.error.peer_outdated": "error",
+     "queue.prompt.too_late": "state",
+     "queue.undelivered.device_offline": "error",
+@@ -462,7 +428,6 @@
+     "records.decision.blocker.release_head": "state",
+     "records.decision.blocker.release_reviews": "state",
+     "records.decision.blocker.stage": "state",
+-    "records.decision.note": "open",
+     "records.earlier.limit": "state",
+     "records.earlier.none": "empty",
+     "records.earlier.none_yet": "state",
+@@ -480,7 +445,6 @@
+     "records.reviews.none": "empty",
+     "records.tasks.rest": "label",
+     "records.text.sealed": "state",
+-    "records.todo.done.note": "open",
+     "records.todo.drop.question": "warning",
+     "records.todo.reopen.question": "warning",
+     "records.todo.sealed": "state",
+@@ -534,18 +498,13 @@
+     "release.canary.reason.release_approval_required": "error",
+     "release.canary.reason.request_void": "error",
+     "release.exception.tick": "consent",
+-    "release.intro": "open",
+-    "release.keys.allowlist": "open",
++    "release.keys.allowlist": "action",
+     "release.keys.cancelled": "state",
+     "release.keys.exists": "error",
+     "release.keys.first.done": "action",
+-    "release.keys.first.explain": "action",
+-    "release.keys.further.done": "open",
+-    "release.keys.further.explain": "action",
+-    "release.keys.only.explain": "action",
+-    "release.keys.ready": "open",
+-    "release.keys.ready.one": "open",
+-    "release.keys.second.explain": "action",
++    "release.keys.further.done": "state",
++    "release.keys.ready": "state",
++    "release.keys.ready.one": "state",
+     "release.lock.branch_protected": "state",
+     "release.lock.changes_requested": "state",
+     "release.lock.checks_missing": "error",
+@@ -666,7 +625,6 @@
+     "session.orchestrator.outcome.failed": "error",
+     "starts.cut": "state",
+     "starts.empty": "empty",
+-    "starts.intro": "open",
+     "starts.more": "state",
+     "task.chat.model-access.other": "state",
+     "task.chat.model-access.owner": "action",
+@@ -686,15 +644,11 @@
+     "testrun.memory.none": "state",
+     "testrun.reason.device_failed": "error",
+     "testrun.tail.not_stored": "state",
+-    "vm-memory.warning": "warning",
++    "vm-memory.warning": "state",
+     "vmqueue.entry.hold": "state",
+     "whiteboard.delete.confirm": "warning",
+     "whiteboard.item.locked": "state",
+-    "workvm.panel.none": "open",
+-    "workvm.panel.release": "open",
+     "workvm.panel.starting": "state",
+-    "workvm.run.output.not_stored": "state",
+-    "workvm.runtime": "open",
+-    "workvm.size.session.note": "open"
++    "workvm.run.output.not_stored": "state"
+   }
+ }
+diff --git a/web/tests/ui/calm/info.test.tsx b/web/tests/ui/calm/info.test.tsx
+index f395b49645..fdfa1ad855 100644
+--- a/web/tests/ui/calm/info.test.tsx
++++ b/web/tests/ui/calm/info.test.tsx
+@@ -120,6 +120,7 @@ const RESTORED: readonly (readonly [source: string, testId: string, key: string]
+   ['src/ui/settings/sections/model/index.tsx', 'model.fallback.info', 'model.fallback.own.off'],
+   ['src/ui/settings/sections/model/index.tsx', 'model.fallback.info', 'model.fallback.platform.off'],
+   ['src/ui/screens/task/UrgencyHoldLine.tsx', 'task.urgency-hold.info', 'model.urgency.hold.rule'],
++  ['src/ui/screens/task/glance/GlancePullsScreen.tsx', 'glance.pulls.page.info', 'glance.pulls.all.note'],
+   ['src/ui/screens/offers/Offers.tsx', 'offers.calc.info', 'offers.calc.lead'],
+ ];
+ 
+diff --git a/web/tests/ui/task-glance.test.tsx b/web/tests/ui/task-glance.test.tsx
+index edec0720c2..f82475de5c 100644
+--- a/web/tests/ui/task-glance.test.tsx
++++ b/web/tests/ui/task-glance.test.tsx
+@@ -26,6 +26,7 @@ import { consumptionBody } from '../core/consumption/world';
+ import { sealedRow } from '../core/pulls/rows';
+ import { taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
+ import { mount, TASK, verified } from './chat-world';
++import { explained } from './explained';
+ import { names } from './org-world';
+ 
+ const PAGE = '/o/:org/t/:task';
+@@ -731,7 +732,8 @@ describe('the full list of the pull requests (/o/:org/t/:task/pulls)', () => {
+     await waitFor(() => expect(screen.getAllByTestId('glance.pull')).toHaveLength(12));
+     expect(screen.getByTestId('glance.pulls.page.count')).toHaveTextContent('12');
+     expect(screen.getByTestId('glance.pulls.cut')).toHaveTextContent('The newest 12 of 130 are shown.');
+-    expect(page).toHaveTextContent('A branch that contains the change is not necessarily deployed.');
++    expect(page).not.toHaveTextContent('is not necessarily deployed');
++    expect(explained('glance.pulls.page.info')).toBe('A branch that contains the change is not necessarily deployed.');
+     // the hub's order, newest first: the merged one (created earlier) comes last
+     expect(screen.getAllByTestId('glance.pull').map((node) => node.dataset.number)).toEqual([
+       ...Array.from({ length: 11 }, (_, index) => String(111 - index)),
