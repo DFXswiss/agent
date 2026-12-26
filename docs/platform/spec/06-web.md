@@ -3751,7 +3751,8 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   While the hub does not know the commit of `main`, one sentence says that no review can start.
   One sentence says that the release gate does not count these results yet and that a listed person still posts the two record comments.
   A message, an answer, a whiteboard entry or its edit, a new to-do or a working mode the hub refuses because the task is a running review (`409 conflict`, `release_review_running`) is said in a sentence of its own: in the chat, in the input of "Claude Code", at the next step of the situation view, in the editor of the whiteboard, in the form of the to-dos and at the working modes.
-- Test IDs of the release reviews: `release.reviews` (`.org` with `data-org`, `.list`, `.unread`, `.no_base`, `.gate`), `release.reviews.row` (`data-type`, `data-state`), `release.reviews.state`, `release.reviews.findings` (`data-count`), `release.reviews.at`, `release.reviews.head`, `release.reviews.task`, `release.reviews.report`, `release.reviews.start` (`data-step`), `release.reviews.failed` (`data-code`, `data-reason`).
+- Test IDs of the release reviews: `release.reviews` (`.org` with `data-org`, `.list`, `.unread`, `.no_base`, `.gate`), `release.reviews.row` (`data-type`, `data-state`), `release.reviews.state`, `release.reviews.findings` (`data-count`), `release.reviews.at`, `release.reviews.head`,
+  `release.reviews.task`, `release.reviews.report`, `release.reviews.start` (`data-step`), `release.reviews.failed` (`data-code`, `data-reason`).
 - A pull request no task of a readable workgroup touched and one the user cannot read show the same sentence, so the page never tells whether an inaccessible workgroup knows it.
 - Readable workgroups without any key of the browser yet are counted in one line ("still being unlocked") and not searched.
 - Each of these lines says a count of one in the singular.

@@ -575,8 +575,8 @@ def test_the_field_for_each_outcome() -> None:
 
 def test_the_release_statements_read_by_keys(writer: psycopg.Connection[Any]) -> None:
     """ADR-1191: what a task was started to review (`review_runs._OF_TASK`), which every comment asks, is one probe of
-    the primary key, and the records of a head stay one range of `pull_record_head` each - no sequential scan, no
-    sort."""
+    the primary key, whether one of some tasks is a running review reads that key or the few running reviews, and the
+    records of a head stay one range of `pull_record_head` each - no sequential scan, no sort."""
     scene = make_scene(writer)
     new = store.NewRecord(
         org=scene.org,
@@ -609,5 +609,6 @@ def test_the_release_statements_read_by_keys(writer: psycopg.Connection[Any]) ->
         assert "Seq Scan" not in plan, plan
         assert "Sort" not in plan, plan
     assert "release_review_run_pkey" in plans[review_runs._OF_TASK]
-    assert "release_review_run_pkey" in plans[review_runs._ANY_RUNNING]
+    running = plans[review_runs._ANY_RUNNING]
+    assert "release_review_run_pkey" in running or "release_review_running" in running
     assert "pull_record_head" in plans[store.HEAD_RECORDS]

@@ -56,7 +56,7 @@ CREATE TABLE hub.release_review_run (
 CREATE UNIQUE INDEX release_review_running ON hub.release_review_run (repo_id, number, head_sha, type)
   WHERE state = 'running';
 -- the newest reviews of a kind of a pull request, at its head and before it
-CREATE INDEX release_review_run_pull ON hub.release_review_run (repo_id, number, type, created_at DESC, task_id DESC);
+CREATE INDEX release_review_run_newest ON hub.release_review_run (repo_id, number, type, created_at DESC, task_id DESC);
 
 CREATE TRIGGER release_review_run_history AFTER UPDATE OR DELETE ON hub.release_review_run
   FOR EACH ROW EXECUTE FUNCTION hub.keep_row('wg', 'wg_id', 'task_id', '', '', '', '');

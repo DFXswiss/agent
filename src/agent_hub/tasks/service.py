@@ -376,18 +376,32 @@ def _replayed_create(
     }
 
 
-def _choose_modes(
+def _start_review_and_modes(
     context: HubContext,
     connection: Connection,
+    asked: review_page.Asked | None,
     *,
     principal: Principal | None,
     user: UUID,
     task: TaskRow,
     modes: Sequence[str],
+    now: datetime,
     effects: Effects,
 ) -> None:
-    """The working modes chosen with a new task: only what the person names, nothing by default (ADR-098 section 2);
-    a captured task keeps them for its first start (ADR-107)."""
+    """The review of a release the new task is (`review_page.start`, nothing for every other task), and the working
+    modes chosen with it, which a review never has (`_check_review`): only what the person names, nothing by default
+    (ADR-098 section 2); a captured task keeps them for its first start (ADR-107)."""
+    review_page.start(
+        connection,
+        asked,
+        user=user,
+        org=task.org_id,
+        wg=task.wg_id,
+        task=task.id,
+        now=now,
+        switches=context.config.features,
+        effects=effects,
+    )
     if modes:
         choose(
             context,
@@ -604,6 +618,23 @@ def _check_review(
         raise HubError("mode_needs_instruction")
 
 
+def _release_of(
+    connection: Connection,
+    principal: Principal | None,
+    wg_id: UUID,
+    given: Given,
+    *,
+    captured: bool,
+    handling: str,
+    modes: bool,
+    todos: bool,
+) -> UUID | None:
+    """What the new task has to do with a release: the request it is the canary of (`_canary_of`), after the form of
+    a review (`_check_review`); None for every other task."""
+    _check_review(principal, given, captured=captured, handling=handling, modes=modes, todos=todos)
+    return _canary_of(connection, principal, wg_id, given, captured=captured, handling=handling)
+
+
 def create_task(
     context: HubContext,
     user: UUID,
@@ -659,7 +690,7 @@ def create_task(
     `409 conflict` with the reason `todo_exists` and nothing is created; the answer names their event results as
     `todos`. `release_request`: the task is the canary of this release request (`agent_hub.release.canary`,
     `_canary_of`) and waits without a device. `release_review`: the task is this review of a release pull request
-    (`agent_hub.release.review_page.start`, `_check_review`), placed like every task, without a working mode,
+    (`_check_review`, `_start_review_and_modes`), placed like every task, without a working mode,
     to-dos or a link of the pull request."""
     now = context.clock()
     fields_given = ticket or Ticket()
@@ -731,9 +762,15 @@ def create_task(
         )
         _require_named(connection, user, wg_id, given, context.config.platform_root_key)
         _lock_and_check_fields(connection, org_id, fields_given)
-        release = _canary_of(connection, principal, wg_id, given, captured=captured, handling=stored_handling)
-        _check_review(
-            principal, given, captured=captured, handling=stored_handling, modes=bool(modes), todos=bool(todos)
+        release = _release_of(
+            connection,
+            principal,
+            wg_id,
+            given,
+            captured=captured,
+            handling=stored_handling,
+            modes=bool(modes),
+            todos=bool(todos),
         )
         stored = append_events(
             connection,
@@ -831,20 +868,17 @@ def create_task(
         canary.attach(connection, release, task_id, org=org_id, wg=wg_id, user=user, now=now)
         placement.store_for_new_task(connection, user, (task_id, org_id, wg_id), pin, now=now)
         outcome = Outcome(body={}, stored=stored)
-        # after `append_events`, so the audit lock comes before the pull request's row; nothing for every other task
-        review_page.start(
+        # after `append_events`, so the audit lock comes before the pull request's row
+        _start_review_and_modes(
+            context,
             connection,
             release_review,
+            principal=principal,
             user=user,
-            org=org_id,
-            wg=wg_id,
-            task=task_id,
+            task=task,
+            modes=modes,
             now=now,
-            switches=switches,
             effects=outcome.effects,
-        )
-        _choose_modes(
-            context, connection, principal=principal, user=user, task=task, modes=modes, effects=outcome.effects
         )
         if decision is None:
             # a captured task's attention record: `done/idle`, no agent works on it (ADR-107 section 6, ADR-108)

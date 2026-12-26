@@ -173,7 +173,7 @@ class Page:
     def device(self, session: str) -> Actor:
         [(found,)] = self.desk.rows("SELECT device_id::text FROM hub.session WHERE id = %s", session)
         scene = self.desk.scene
-        return next(item for item in (scene.device, scene.other_device) if item.id == found)
+        return cast(Actor, next(item for item in (scene.device, scene.other_device) if item.id == found))
 
     def refused(self, body: dict[str, Any], actor: Any = None) -> tuple[int, Any]:
         """A start that must be refused; it stores nothing."""
@@ -506,8 +506,8 @@ def test_a_review_is_an_ordinary_task_without_a_mode_or_a_link(page: Page) -> No
 
 @pytest.mark.parametrize("kind", [RELEASE, SECURITY])
 def test_a_review_is_no_special_task(page: Page, kind: str) -> None:
-    asked = page.asked(kind)
-    meta = page.body(asked)["events"][:1]
+    whole = page.body(page.asked(kind))
+    meta = whole["events"][:1]
     cases: tuple[tuple[dict[str, Any], str], ...] = (
         ({"events": meta}, "/release_review"),  # captured
         ({"events": meta, "start": True}, "/release_review"),
@@ -517,7 +517,7 @@ def test_a_review_is_no_special_task(page: Page, kind: str) -> None:
         ({"release_review": None}, "/release_review"),
     )
     for extra, pointer in cases:
-        status, body = page.refused({**page.body(asked), **extra})
+        status, body = page.refused({**whole, **extra})
         assert (status, body["error"]) == (400, "request_invalid"), extra
         assert body["detail"]["pointers"] == [pointer], extra
 
@@ -729,7 +729,7 @@ def test_a_member_without_the_workgroup_sees_the_state_but_no_task(page: Page) -
     full = page.shown(actor=scene.reader)
     assert (full["task"] is not None, full["record_id"] is not None) == (True, True)
     assert page.read(scene.reader)["start_in"] == []
-    assert page.get(scene.stranger)[0] in (403, 404)
+    assert page.get(scene.stranger)[0] == 404
 
 
 def test_the_review_the_next_one_builds_on_names_its_task_to_whom_it_concerns(page: Page) -> None:

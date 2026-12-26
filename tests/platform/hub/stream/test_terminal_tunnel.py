@@ -123,11 +123,12 @@ def test_the_terminal_of_a_running_review_only_shows_it(hub: HubHarness, live: L
     writer, now = desk.scene.writer, hub.clock()
     task, session = desk.scene.start_session(desk.scene.device)
     repo = str(uuid7())
-    values = (task, desk.org, desk.wg, repo, "security_review", BASE, "a" * 40, BASE, writer.id, now, now)
+    scene = desk.scene
+    values = (task, scene.org, scene.wg, repo, "security_review", BASE, "a" * 40, BASE, writer.id, now, now)
     with hub.pool.connection() as connection, connection.transaction():
         connection.execute(
             "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at) VALUES (%s, %s, 'invented-org/core', %s)",
-            (repo, desk.org, now),
+            (repo, scene.org, now),
         )
         connection.execute(START, values)
 

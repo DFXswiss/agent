@@ -775,8 +775,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # ended once, never deleted; the job `release.facts` overwrites the branch head it read, whose read time alone
         # keeps nothing
         "release_canary": (Kept(WG, ("task_id",), bumped=("read_at", "error_at")),),
-        # a review of a release a person started (20261226105959_release_review_run): it gets its result or its end once,
-        # never deleted
+        # a review of a release a person started (20261226105959_release_review_run): it gets its result or its end
+        # once, never deleted
         "release_review_run": (Kept(WG, ("task_id",)),),
         # the update of a runner device in a rollout (ADR-1821 section 14, 20261225105448_release_update): ordered once,
         # ended once, never deleted

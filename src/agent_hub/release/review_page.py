@@ -99,7 +99,7 @@ _RUNS = (
     + _NEWEST.format(which="v.head_sha <> %(head)s AND v.state IN ('passed', 'failed')")
     + ") e ON true ORDER BY k.place"
 )
-"""Per type the newest review at the head and the newest finished one of another head (`release_review_run_pull`)."""
+"""Per type the newest review at the head and the newest finished one of another head (`release_review_run_newest`)."""
 _ALIVE = (
     "SELECT t.state, m.state,"
     " EXISTS (SELECT 1 FROM hub.session c WHERE c.task_id = t.id AND c.state NOT IN ('stopped', 'failed')"
@@ -239,6 +239,7 @@ def view(
     release pull request `staging` -> `main` of a listed, coordinated core repository. Every member reads the states;
     the task and the record of a review only who may read its workgroup. The task of the review the next one builds on
     also who may start one, because the start names it."""
+    rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
     pull = _pull(connection, org, repo, number)
     if pull is None:
         raise HubError("not_found")
