@@ -531,7 +531,7 @@ POST /v1/device/sessions/{session}/browser/live,2.1,2026-12-26T11:10:32.219Z,
 
 GET /v1/device/sessions/{session}/orchestrator,3.7,2026-12-26T10:55:07.151Z,
 
-GET /v1/device/state,2.3,2026-12-25T17:49:50.070Z,
+GET /v1/device/state,4.6,2026-12-26T17:21:37.214Z,
 
 GET /v1/device/subscriptions,3.0,2026-12-26T11:03:02.172Z,
 
@@ -643,7 +643,7 @@ PUT /v1/mailboxes/{id},4.4,2026-12-26T11:10:35.539Z,
 
 PUT /v1/mailboxes/{id}/write,2.4,2026-12-26T09:27:11.062Z,
 
-GET /v1/me,5.1,2026-12-26T11:27:52.085Z,
+GET /v1/me,4.6,2026-12-26T17:21:48.309Z,
 
 DELETE /v1/me/agents,2.7,2026-12-26T10:58:26.365Z,
 
@@ -1053,7 +1053,7 @@ GET /v1/orgs/{org}/topics/{topic}/workflow/move,4.5,2026-12-26T11:11:24.109Z,
 
 POST /v1/orgs/{org}/topics/{topic}/workflow/move/retry,5.0,2026-12-26T11:11:24.122Z,
 
-PUT /v1/orgs/{org}/unique-name,2.3,2026-12-26T11:28:28.673Z,
+PUT /v1/orgs/{org}/unique-name,2.4,2026-12-26T17:22:04.557Z,
 
 GET /v1/orgs/{org}/usage/hours,3.3,2026-12-26T11:11:08.310Z,
 
