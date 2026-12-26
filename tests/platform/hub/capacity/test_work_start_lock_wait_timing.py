@@ -13,6 +13,10 @@ waits at most `later.LOCK_WAIT_MS`, answers that its ticket waits, and the hub's
 the answer (`agent_hub.capacity.later`), so these paths answer within `BOUND` as well, for a start on the caller's
 device, a placed `test.run` and a work VM placed anywhere alike; the statement budget of every test holds the worker's
 statements to 100 ms too. Each ticket has its grant once the writer let go.
+
+Every measured request comes after an unmeasured one of the same device, so it repeats a row of the write log
+(`agent_hub.http.readlog`, a window of 300 s per key) and writes none. The first row of a window waits for the same lock
+for a cause of its own (V23, V66), which pull request #2845 repairs and measures.
 """
 
 from __future__ import annotations
@@ -155,6 +159,8 @@ def test_judged_starts_answer_within_the_bound_and_are_granted_right_after(
         judged = client.post(PATH, json={**sent, "action": "poll"}).json()
         assert judged["state"] in after, (name, judged)
 
+    # opens the window of the write log (module docstring): every request below only counts in it
+    assert client.post(PATH, json=body(999, "close")).json() == {"state": "closed"}
     for index in range(TRIES):
         under("new ticket", body(index), GRANTED)
         assert client.post(PATH, json=body(index, "close")).json() == {"state": "closed"}
