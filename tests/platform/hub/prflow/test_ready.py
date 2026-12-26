@@ -906,6 +906,40 @@ def test_a_claim_at_the_end_of_the_window_is_closed_as_well(
     assert [(write.kind, write.head_sha) for write in lifecycle.written] == [("draft_hold", NEXT)]
 
 
+@pytest.mark.parametrize("case", [(50, [1, 4, 5]), (2, [1, 4])])
+def test_the_stuck_claims_are_found_in_every_slice_of_the_window(
+    hub_pool: Pool,
+    owner: psycopg.Connection[Any],
+    clock: FixedClock,
+    monkeypatch: pytest.MonkeyPatch,
+    case: tuple[int, list[int]],
+) -> None:
+    """The window is read in slices of `ready.SLICE` Readies, so no statement grows with the Readies of the hour
+    (ADR-1191): stuck claims of every slice are found once and oldest first, also behind Readies that ended and where
+    a slice ends between Readies recorded at the same time, and at most `ready.LIMIT` of them."""
+    limit, found = case
+    monkeypatch.setattr(ready, "SLICE", 2)
+    monkeypatch.setattr(ready, "LIMIT", limit)
+    repo = _seed(owner)
+    claimed = clock()
+    keys = []
+    for n in range(6):  # 0 to 3 are recorded at the same time; 1, 4 and 5 have no outcome
+        head = f"{n:x}" * 40
+        keys.append(_intent(owner, repo, "ready", claimed + timedelta(seconds=max(0, n - 3)), mode="hub", head=head))
+    same = owner.execute(
+        "SELECT key FROM hub.core_pull_intent WHERE recorded_at = %s ORDER BY id", (claimed,)
+    ).fetchall()
+    order = [str(row[0]) for row in same] + keys[4:]
+    for n, key in enumerate(order):
+        for outcome in ("claimed",) if n in (1, 4, 5) else ("claimed", "done"):
+            owner.execute(
+                "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at) VALUES (%s, %s, %s, %s, %s)",
+                (uuid4(), ORG, key, outcome, claimed),
+            )
+    later = claimed + readying.CLAIM_WINDOW + timedelta(seconds=10)
+    assert [row[5] for row in ready._stuck(hub_pool, later, readying.CLAIM_WINDOW)] == [order[n] for n in found]
+
+
 def test_an_unlock_that_fails_never_loses_the_writes_result(
     hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1175,7 +1209,8 @@ def test_a_pass_counts_a_stuck_claim_that_fails_and_skips_one_settled_meanwhile(
 ) -> None:
     """`run_pass`: closing a stuck claim that raises is counted `error` and never stops the pass; one another process
     settled meanwhile (`_unsettled` None) is not counted."""
-    connection = _Answers([_unit_row()], [])  # `STUCK` finds one, the pending page none
+    window = [(ORG, "unit-key", datetime(2026, 1, 1, tzinfo=UTC), UUID(int=6))]
+    connection = _Answers(window, [_unit_row()], [])  # `WINDOW` and `STUCK` find one, the pending page none
     _in(connection, monkeypatch)
 
     def unsettled(*_args: Any) -> str | None:

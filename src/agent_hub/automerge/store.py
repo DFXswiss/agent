@@ -202,7 +202,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit, held_within, hold
 from agent_hub.audit.recorder import unchanged
-from agent_hub.automerge import hubfacts, orders, reads, review_columns, selfmerge
+from agent_hub.automerge import holds, hubfacts, orders, reads, review_columns, selfmerge
 from agent_hub.automerge.conditions import (
     HAND_OVER,
     Conditions,
@@ -1604,8 +1604,9 @@ def _stopped(
 
 SETTLED: dict[Key, tuple[Any, ...]] = {}
 """The links of this process whose last decision was a wait of `HAND_OVER` (`_settle`), with what that decision rested
-on: the state row's `updated_at` and reason, the build time of the kept facts, the head, the person's merge order and
-whether the link is decided by its class. Memory only, no statement (ADR-1191); a miss decides the link in full."""
+on: the state row's `updated_at` and reason, the build time of the kept facts, the head, the person's merge order,
+whether the link is decided by its class and the two holds of `agent_hub.automerge.holds`. Memory only, no statement
+(ADR-1191); a miss decides the link in full."""
 SETTLED_MAX = 20_000
 """The memory bound of the hub process for the remembered waits of `_settled` (`tests/platform/fixed_limits.json`:
 `rate`, the protection of one process): at the bound the memory is emptied, and its links are decided in full again at
@@ -1615,7 +1616,8 @@ their next report (a miss only costs the full decision, never a wrong one)."""
 def _mark(link: Link, found: hubfacts.Kept) -> tuple[Any, ...]:
     """What a wait of `HAND_OVER` rests on besides the state row (`SETTLED`)."""
     head = hubfacts.head_key(found.repo_id, found.number, found.head_sha)
-    return (found.built_at, head, link.merge_order, link.by_class)
+    # the holds change without a new build: a label, or an earlier pull request that is merged, closed or reopened
+    return (found.built_at, head, link.merge_order, link.by_class, *holds.held(found.facts))
 
 
 def _settle(key: Key, state: State | None, stamp: datetime | None, link: Link, found: hubfacts.Kept | None) -> None:
@@ -1760,7 +1762,17 @@ def decide(
             facts = _decided(connection, key, link, decision, now=now, prefetched=prefetched)
             kept, looks = prefetched.kept.get(key), prefetched.looks
             _reverted(connection, decision, kept, now, looks)
-            _ready_failed(connection, decision, kept, now, device=scope.device, looks=looks, prefetched=prefetched)
+            _ready_failed(
+                connection,
+                decision,
+                kept,
+                now,
+                device=scope.device,
+                facts=facts,
+                conditions=link.conditions,
+                looks=looks,
+                prefetched=prefetched,
+            )
             _readied(connection, decision, before, kept, now, device=scope.device, looks=looks, prefetched=prefetched)
             link = replace(link, state=decision.state)
     if decision.state is not None and decision.state.reason not in READ_REASONS and decision.state.detail is not None:
@@ -1899,19 +1911,23 @@ def _ready_failed(
     now: datetime,
     *,
     device: UUID | None,
+    facts: Facts | None,
+    conditions: Conditions,
     prefetched: Prefetched,
     looks: readying.Looks | None = None,
 ) -> None:
     """The Ready of the head the state marks `readied` (auto-merge's own, or a session's accepted by H3e,
-    `readying.record`) did not happen (WP-29b, Review 2 of #1939; `readying.failed`):
+    `readying.record`) did not happen (WP-29b, Review 2 of #1939; `readying.failed`), decided on the `facts` and the
+    link's `conditions` of this decision:
 
     - a hub Ready ended without the write (its outcome, `expired`, or a claim without an outcome, `unsettled`): the task
       is told (`NOT_READY`, audited) and the mark is dropped, so the decision wants the Ready again and the hub records
       a new attempt (`readying.ordered`) - after `readying.MAX_ATTEMPTS` of the head it records none any more, and the
       tell of the last one names `READY_STOPPED`, once, because the mark is never set again for that head by
       auto-merge. The hub's own decision without a device (`hubdecide`) has nobody who tells the task: before the
-      bound it wants the Ready again at once, and its audited `READIED` names the code of the attempt before; the last
-      failure it leaves to a device's report;
+      bound it wants the Ready again at once, but only while the facts still want it (`conditions.ready_wanted`;
+      otherwise the mark stays and a later pass looks again), and its audited `READIED` names the code of the attempt
+      before; the last failure it leaves to a device's report;
     - no hub Ready of the head at all while the reader's row still shows the open draft at that head and the hub can
       write it now (`orphaned`: an older hub's order to a device of WP-29b, which writes no Ready, or a Ready the hub
       had no writer for): wanted again in this decision only when the reporting device announced `ready.hub` or its
@@ -1946,8 +1962,9 @@ def _ready_failed(
     exhausted = attempted >= readying.MAX_ATTEMPTS
     code = READY_CODES.get(found, "upstream_error")
     if device is None and not exhausted:
-        decision.ready = state.head_key
-        decision.events.append((READIED, None, state.reason, code))
+        if facts is not None and ready_wanted(facts, conditions, now, state.reason):
+            decision.ready = state.head_key
+            decision.events.append((READIED, None, state.reason, code))
         return
     decision.state = replace(state, readied=None)
     reason = READY_STOPPED if exhausted else None

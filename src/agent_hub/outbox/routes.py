@@ -11,7 +11,8 @@ signals go out through `agent_hub.stream.publish` and `agent_hub.signals`, also 
 I/O); then the work an item left for after the commit runs, each call on a connection of its own (`Outcome.follow`). A
 push that PostgreSQL aborts as a deadlock victim (the global audit lock meets row locks of other writers,
 decision HUB-10 25) is run once more, and so is one whose items' common rows the database refused as data, then item by
-item (`agent_hub.outbox.process.RowsRefused`).
+item (`agent_hub.outbox.process.RowsRefused`). A push that cannot take its scope heads last after all is run again with
+its events first (`agent_hub.outbox.base.HeadsFirst`).
 """
 
 from __future__ import annotations
@@ -27,6 +28,7 @@ from agent_hub.features import ADMIN_PRIVATE_ACCESSES
 from agent_hub.http.context import Context
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
 from agent_hub.notifications.rules import publish_rows_async
+from agent_hub.outbox.base import HeadsFirst
 from agent_hub.outbox.bodies import OutboxRequest
 from agent_hub.outbox.chains import chains
 from agent_hub.outbox.copies import run_push
@@ -45,7 +47,7 @@ async def post_outbox(context: Context, principal: ActiveDevice, body: OutboxReq
         raise HubError("rate_limited", headers={"Retry-After": str(retry_after)})
     now, root = context.clock(), context.config.platform_root_key
 
-    def attempt(*, together: bool = True) -> Outcome:
+    def attempt(*, together: bool = True, heads_last: bool = False) -> Outcome:
         with context.pool.connection() as connection, connection.transaction():
             return process(
                 connection,
@@ -57,21 +59,29 @@ async def post_outbox(context: Context, principal: ActiveDevice, body: OutboxReq
                 read_log=context.read_log,
                 admin=context.config.features.enabled(ADMIN_PRIVATE_ACCESSES),
                 together=together,
+                heads_last=heads_last,
             )
+
+    def settled(*, heads_last: bool) -> Outcome:
+        try:
+            return attempt(heads_last=heads_last)
+        except psycopg.errors.DeadlockDetected:
+            return attempt(heads_last=heads_last)
+        except RowsRefused:
+            return attempt(together=False)
 
     def run() -> Outcome:
         try:
-            return attempt()
-        except psycopg.errors.DeadlockDetected:
-            return attempt()
-        except RowsRefused:
-            return attempt(together=False)
+            return settled(heads_last=True)
+        except HeadsFirst:
+            return settled(heads_last=False)
 
     outcome = await run_push(device, body.items, run)
     await asyncio.to_thread(outcome.flush)
     await publish_rows_async(context, outcome.notices)
-    # what an item left for a connection of its own (the log counts of `handlers_audit` and the `session` frames of
-    # the push's `usage` items, `usage.outbox.frame_later`; a decision of the model access made again is an open row
-    # of `hub.access_pending` that the notification worker decides)
-    await asyncio.to_thread(outcome.follow, context)
+    # what an item left for a connection of its own (the log counts of `handlers_audit`; the `session` frames of the
+    # push's `usage` items and a decision of the model access made again are the notification worker's,
+    # `usage.outbox.frame_later` and `hub.access_pending`); no thread for a push that left nothing
+    if outcome.later:
+        await asyncio.to_thread(outcome.follow, context)
     return outcome.answer()
