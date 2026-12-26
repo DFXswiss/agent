@@ -5294,9 +5294,11 @@ Pipeline for every `request_operation`:
 
 - **Git data travels over the Git protocol** (ADR-370 addendum of 2026-12-26, #3055): GitHub does not count its requests against the REST quota.
   The reads of a branch's tip, of commits, trees, blobs, archives and comparisons that the steps below name are sent over REST only when the Git protocol does not answer.
-  - Reads (`POST <web>/<r>.git/git-upload-pack`, protocol version 2): refs (`gitdata.tip`), the commit graph (`gitdata.merge_base`, `gitdata.contains`), listings of trees (`gitdata.listings`), contents (`objects.fetch`), the files of a commit (`archives.plain`).
+  - Reads (`POST <web>/<r>.git/git-upload-pack`, protocol version 2): refs (`gitdata.tip`), the commit graph (`gitdata.merge_base`, `gitdata.contains`), listings of trees (`gitdata.listings`), contents (`objects.fetch`), the files of a commit (`archives.plain`), a single file or directory (`gitfiles.contents` through `absent.contents`), the paths a branch changed (`gitfiles.changed`).
   - Every object is read under the ID its content has, so a wrong one is never taken for the one asked for.
   - Writes (`GET <web>/<r>.git/info/refs?service=git-receive-pack`, `POST <web>/<r>.git/git-receive-pack`): new blobs and trees with one push of a ref `refs/agent/transfer/<UUIDv7>` that is deleted again, also after a failure (`gitsend.held`); the creation and the move of a branch from exactly the commit it was seen at (`gitsend.move`).
+    More than 64 MiB of content (`gitsend.CONTENT_LIMIT`) goes over REST, one file after the other.
+  - A refused move of a branch that did not move meanwhile is answered with GitHub's refusal, not as `non_fast_forward`: a rule of the branch is the reason then.
   - `POST /repos/{r}/git/commits` stays, one per commit: GitHub signs an App's commit, or takes a person's signature, only there.
   - The token goes as HTTP Basic credential to the configured web host only, without a redirect; it reaches no VM and no log.
 
