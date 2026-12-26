@@ -132,6 +132,7 @@ import stat
 import subprocess
 import sys
 import tarfile
+import tempfile
 import time
 import urllib.request
 import zlib
@@ -251,6 +252,20 @@ BUILT = "components.json"
 """Below the base: the commit each image was last built from, `{"golden": <sha>, "workvm": <sha>}` (`record_built`).
 An image without an entry has an unknown base and is built by the next release that plans it."""
 COMPONENTS_SCRIPT = "scripts/release/components.py"
+GIT = "/usr/bin/git"
+GIT_ENV = (
+    "PATH=/usr/bin:/bin:/usr/sbin:/sbin",
+    "HOME=/var/empty",
+    "GIT_CONFIG_NOSYSTEM=1",
+    "GIT_CONFIG_GLOBAL=/dev/null",
+    "GIT_TERMINAL_PROMPT=0",
+    "GIT_NO_REPLACE_OBJECTS=1",
+)
+"""Git as root in the update service's own clone (`workvm_install`), as the service itself runs it."""
+INSTALL_BOOT = (
+    "import sys; sys.path.insert(0, sys.argv[1]); from agent_runner.workvm.cli import main; sys.exit(main(sys.argv[2:]))"
+)
+"""`workvm install` from a source tree alone (`workvm_install`)."""
 PLAN_BOOT = (
     "import subprocess, sys; repo, sha = sys.argv[1:3]; "
     "source = subprocess.run(['git', '-C', repo, 'show', sha + ':' + sys.argv[3]], check=True, capture_output=True)"
@@ -1048,7 +1063,9 @@ def fetch(device: Device, sha: str) -> None:
     the clone was made from, so a changed setting applies to every device at once)."""
     git = ["git", "-C", str(device.repo)]
     if not present(device.repo, "clone_unreadable"):
-        clone = ["git", "clone", "--bare", "--quiet", device.conf.repo_url, str(device.repo)]
+        # a device that updates itself loads its release alone, never the other branches (KONZEPT E-93 point 11)
+        empty = ["git", "init", "--bare", "--quiet", str(device.repo)]
+        clone = empty if device.exact else ["git", "clone", "--bare", "--quiet", device.conf.repo_url, str(device.repo)]
         device.must(device.as_user(clone), "clone")
     if device.system.run(device.as_user([*git, "cat-file", "-e", f"{sha}^{{commit}}"])).returncode != 0:
         device.must(device.as_user([*git, "fetch", "--quiet", device.conf.repo_url, sha]), "fetch")
@@ -1754,10 +1771,7 @@ def host(device: Device, sha: str, *, planned: bool = False) -> None:
     elif not wanted.workvm_host:
         workvm = "current"
     else:
-        argv = [str(device.release(running) / ".venv/bin/python"), "-m", "agent_runner", "workvm", "install"]
-        argv += ["--runner-account", device.user]
-        assignments = [f"{key}={value}" for key, value in sorted(device.env.items())]
-        device.must(["/usr/bin/env", "-i", *assignments, *argv], "workvm_install", EXIT_IMAGES)  # as root
+        workvm_install(device, sha if device.exact else running)
         record(device, WORKVM_INSTALLED, running)
         workvm = "installed"
     claude = claude_code(device, sha)
@@ -1766,6 +1780,31 @@ def host(device: Device, sha: str, *, planned: bool = False) -> None:
     if update != "not_configured":
         device.system.out(f"release.host update={update}")
     device.say("host", started, workvm=workvm, claude=claude, program=program)
+
+
+def workvm_install(device: Device, sha: str) -> None:
+    """`workvm install` of `sha` as root with the daemon's settings. The release command runs it from the release's
+    directory. A device that updates itself never runs a file of the runner account as root: it takes the source from
+    the update service's own clone, which holds the commit the service proved, into a directory of root's, and runs it
+    with the Python of this script and nothing of the release's environment (`agent_runner.workvm.cli` `main`)."""
+    assignments = [f"{key}={value}" for key, value in sorted(device.env.items())]
+    env, account = ["/usr/bin/env", "-i"], ["--runner-account", device.user]
+    if not device.exact:
+        argv = [str(device.release(sha) / ".venv/bin/python"), "-m", "agent_runner", "workvm", "install"]
+        device.must([*env, *assignments, *argv, *account], "workvm_install", EXIT_IMAGES)
+        return
+    base = device.system.update_base
+    try:
+        with tempfile.TemporaryDirectory(dir=base, prefix=".source.") as folder:
+            source = Path(folder) / "src"
+            source.mkdir()
+            git = [*env, *GIT_ENV, f"GIT_INDEX_FILE={folder}/index", GIT, "-c", "core.hooksPath=/dev/null"]
+            git += ["--git-dir", str(base / "repo.git"), "--work-tree", str(source)]
+            device.must([*git, "read-tree", "-u", "--reset", f"{sha}:src"], "workvm_source", EXIT_IMAGES)
+            argv = [sys.executable, "-I", "-c", INSTALL_BOOT, str(source)]
+            device.must([*env, *assignments, *argv, *account], "workvm_install", EXIT_IMAGES)
+    except OSError:
+        raise Red("workvm_source", EXIT_IMAGES) from None
 
 
 def host_wanted(device: Device, sha: str, workvm_host: bool) -> bool:
