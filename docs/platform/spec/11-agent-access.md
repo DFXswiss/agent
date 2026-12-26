@@ -1320,7 +1320,8 @@ Codes (closed list in `agent_platform/errors.py`): `not_paired`, `agent_revoked`
 `kas_refused`, `kas_incomplete` (`subscriptions mailbox --from-kas`), `github_app_refused` (ADR-681, `github connect
 --app-id`), `telegram_refused`, `telegram_unreachable` (ADR-904 S2b, `vault telegram`), `sign_in_failed` (ADR-904 S2c,
 `mailbox signin`), `vm_size_invalid` (ADR-1085, org create, wg create and wg placement with --session-vm-cpus: a
-size that is not on offer, with the fixed sentence of the package catalogue and the reason).
+size that is not on offer, with the fixed sentence of the package catalogue and the reason), `deploy_refused`,
+`signing_failed` (ADR-849 §7, `deploy sign`).
 Every fixed text that names a step with a person has a row in the table "Without a person" of
 `docs/platform/agent-parity.md` with the way without one (`tests/platform/test_without_person.py`).
 
