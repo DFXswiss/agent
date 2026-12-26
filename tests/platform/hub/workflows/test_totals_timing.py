@@ -132,9 +132,10 @@ _RESOLUTIONS = (
 
 
 @pytest.fixture
-def busy(desk: Desk, migrated_db: HubDatabase) -> str:
-    """The measured task, beside the volume of the module docstring."""
-    task = capture(desk)
+def busy(desk: Desk, migrated_db: HubDatabase) -> tuple[str, str]:
+    """The measured task and one without an entry, beside the volume of the module docstring. Both are captured before
+    the seed: its events take the next places of the workgroup without the hub, so no request appends one after it."""
+    task, empty = capture(desk), capture(desk)
     values: dict[str, Any] = {
         "org": desk.org,
         "wg": desk.wg,
@@ -163,7 +164,7 @@ def busy(desk: Desk, migrated_db: HubDatabase) -> str:
         for statement in seeds:
             connection.execute(statement, values)
     quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the timed calls
-    return task
+    return task, empty
 
 
 def _last_cursor(desk: Desk, table: str, where: str, *params: object) -> str:
@@ -176,9 +177,9 @@ def _last_cursor(desk: Desk, table: str, where: str, *params: object) -> str:
 
 @pytest.mark.timing
 def test_the_totals_and_pages_answer_within_100_ms_at_volume(
-    desk: Desk, busy: str, monkeypatch: pytest.MonkeyPatch
+    desk: Desk, busy: tuple[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    org, empty = desk.org, capture(desk)
+    org, (task, empty) = desk.org, busy
     # the reader reads every workgroup of the seed, the writer the measured one alone
     many, single = desk.scene.reader.browser, desk.scene.writer.browser
     sparse = f"01940004-0000-7000-8000-{1:012d}"
@@ -190,7 +191,7 @@ def test_the_totals_and_pages_answer_within_100_ms_at_volume(
         "the level workgroup": (many, {"level": "workgroup"}, full),
         "the level task": (many, {"level": "task"}, full),
         "a workgroup": (many, {"wg": desk.wg}, full),
-        "a task": (many, {"task": busy}, full),
+        "a task": (many, {"task": task}, full),
         "one workgroup, no filter": (single, {}, full),
         "one workgroup, the level workgroup": (single, {"level": "workgroup"}, full),
         "one workgroup, the level task": (single, {"level": "task"}, full),
@@ -200,9 +201,9 @@ def test_the_totals_and_pages_answer_within_100_ms_at_volume(
         "the level workgroup": _last_cursor(desk, "whiteboard_entry", "level = 'workgroup'"),
         "the level task": _last_cursor(desk, "whiteboard_entry", "level = 'task'"),
         "a workgroup": _last_cursor(desk, "whiteboard_entry", "wg_id = %s", desk.wg),
-        "a task": _last_cursor(desk, "whiteboard_entry", "task_id = %s", busy),
+        "a task": _last_cursor(desk, "whiteboard_entry", "task_id = %s", task),
     }
-    oldest_operations = _last_cursor(desk, "operation", "task_id = %s", busy)
+    oldest_operations = _last_cursor(desk, "operation", "task_id = %s", task)
     figures = timing.Timings()
     monkeypatch.setattr(timing, "TIMINGS", figures)
     clock = Clock()
@@ -212,7 +213,7 @@ def test_the_totals_and_pages_answer_within_100_ms_at_volume(
 
     for _run in range(RUNS):
         desk.hub.clock.advance(5)  # refills the request budget of the session key (`agent_hub.http.limits`)
-        path = f"/v1/tasks/{busy}/operations"
+        path = f"/v1/tasks/{task}/operations"
         first = get(f"{OPERATIONS} ten", path)
         assert (len(first["operations"]), first["total"]) == (10, operations.TOTAL_MAX)
         get(f"{OPERATIONS} next page", path, limit="200", before=first["next_before"])
