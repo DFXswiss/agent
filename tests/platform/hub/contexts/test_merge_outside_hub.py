@@ -31,6 +31,7 @@ from types import SimpleNamespace
 from typing import Any, cast
 from uuid import UUID
 
+import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
@@ -48,6 +49,7 @@ from agent_hub.operations import limits
 from agent_hub.records import outside_merge, outside_read
 from tests.platform.feature_switches import without
 from tests.platform.hub.contexts.support import Checkpoints
+from tests.platform.hub.contexts.test_core_pull_task import CoreOrg, core_org
 from tests.platform.hub.contexts.test_pr_involvement import done, involve
 from tests.platform.hub.contexts.test_ready_outside_hub import (
     ANSWER,
@@ -55,6 +57,7 @@ from tests.platform.hub.contexts.test_ready_outside_hub import (
     HUB_OFF,
     NUMBER,
     Installation,
+    by_admin,
     context,
     installed,
     kept,
@@ -69,6 +72,8 @@ from tests.platform.hub.mergepolicy.test_engine import row as core_row
 from tests.platform.hub.operations.support import Ops, tag
 from tests.platform.hub.operations.test_review_records import ACCEPTED, told, verdict
 from tests.platform.hub.orgs.support import new_id
+
+__all__ = ["core_org"]  # the fixture of the module it comes from
 
 BASE = "develop"
 OTHER = NUMBER + 1
@@ -107,6 +112,13 @@ def fresh_budget() -> Iterator[None]:
 @pytest.fixture
 def ops(checkpoints: Checkpoints, fleet: Fleet) -> Ops:
     return Ops(checkpoints.outbox, fleet)
+
+
+@pytest.fixture(autouse=True)
+def core(ops: Ops, core_org: CoreOrg) -> None:
+    """The installation acts for the core organization alone, whose sessions name the pull requests of their links
+    (`agent_hub.pulls.linked.name`): from them the hub knows who created one (`agent_hub.automerge.admins.OUTSIDE`)."""
+    core_org(ops.scene.org)
 
 
 def built(ops: Ops, facts: Any = None, *, base: str = BASE, age: float = 0.0, config: Any = NO_FILE) -> None:
@@ -267,6 +279,38 @@ def test_without_the_module_of_2550_the_hub_does_not_merge_every_pull_request(mo
     assert outside_merge.conditions() == Conditions()
 
 
+@pytest.mark.parametrize("change_class", ["tests", "none"])
+def test_a_members_pull_request_is_kept_for_a_person_until_its_person_is_an_admin(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, builder: list[Any], change_class: str
+) -> None:
+    """The owner's decision of 2026-12-26 holds in every repository: neither a class nor the hub's merge of every
+    finished pull request merges a member's (red on the old state: both did). The kept build is not read again for its
+    age while its person is a member, and is once the person is an admin."""
+    monkeypatch.setattr(outside_merge, "conditions", lambda: Conditions(self_merge=True))
+    task, _session = kept(ops, admin=False)
+    read(ops, READ)
+    built(ops, guardless(change_class=change_class))
+    assert merged(ops) == {"not_admin": 1}
+    assert asked(ops) == []
+    assert marks(ops) == [(None, "held:not_admin")]
+    ops.hub.clock.advance(hubfacts.MAX_AGE_S + 1)
+    assert build(ops) == 0
+    by_admin(ops, task)
+    assert build(ops) == 1
+    assert merged(ops) == {"asked": 1}
+
+
+def test_a_task_of_an_admin_that_only_pushed_to_it_does_not_make_it_an_admins(
+    ops: Ops, owner: psycopg.Connection[Any]
+) -> None:
+    """The task that created it counts, not the one that worked on it last (the row's own task)."""
+    ready(ops)
+    owner.execute("ALTER TABLE hub.pr_involvement DISABLE TRIGGER USER")
+    owner.execute("UPDATE hub.pr_involvement SET role = 'pushed' WHERE role = 'created'")
+    assert merged(ops) == {"not_admin": 1}
+    assert asked(ops) == []
+
+
 def test_the_executor_assesses_a_request_of_the_origin_on_the_row(ops: Ops) -> None:
     ready(ops)
     now = ops.hub.clock()
@@ -277,6 +321,10 @@ def test_the_executor_assesses_a_request_of_the_origin_on_the_row(ops: Ops) -> N
         method_of(feature_facts(APP)),
         (),
     )
+    [(task,)] = ops.desk.rows("SELECT task_id::text FROM hub.pull_record_pull")
+    by_admin(ops, task, admin=False)  # a role that was taken counts at once, also for a request asked before
+    assert outside_merge.assessed(ops.hub.pool, pinned(ops), now, holding, ON).reasons == ("not_admin",)
+    by_admin(ops, task)
     assert outside_merge.assessed(ops.hub.pool, pinned(ops), now, holding, HUB_OFF).reasons == ("pull_unknown",)
     assert outside_merge.assessed(ops.hub.pool, pinned(ops), now, lambda *_: "merge_criteria", ON).reasons == (
         "merge_criteria",

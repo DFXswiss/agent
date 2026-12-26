@@ -157,13 +157,12 @@ def repository(tmp_path: Path) -> Repository:
 
 
 def test_everything_passed_and_fresh_is_green(repository: Repository, capsys: pytest.CaptureFixture[str]) -> None:
-    text = "All 5 heavy test runs passed within 72 h, 0 ignored; valid until 2026-12-25T09:00:00Z"
+    text = "All 5 heavy test runs passed within 72 h, 0 ignored"
     assert repository.verdict(0) == {
         "schema": "heavy-results-check/v1",
         "verdict": "passed",
         "message": text,
         "now": "2026-12-24T12:00:00Z",
-        "valid_until": "2026-12-25T09:00:00Z",
         "runs": 5,
         "reasons": {},
         "to_run": [],
@@ -173,7 +172,7 @@ def test_everything_passed_and_fresh_is_green(repository: Repository, capsys: py
     out = capsys.readouterr().out
     assert out.startswith(text + "\n\n# Heavy results check: passed\n")
     assert "every run needs a pass younger than 72 hours.\n" in out
-    assert "The verdict is valid until 2026-12-25T09:00:00Z." in out
+    assert "valid until" not in out
     assert f"## 1 tests listed as skipped, no result expected\n\n- `{SKIPPED}`: needs a device" in out
     assert "- `other/`: of another repository" in out
 
@@ -203,7 +202,6 @@ def test_a_row_that_is_no_fresh_pass_is_red(repository: Repository, run: str, re
     repository.rows[ONE] = run
     verdict = repository.verdict(1)
     assert verdict["message"] == f"Heavy test runs: 0 ignored, {text}: {ONE}"
-    assert verdict["valid_until"] is None
     assert verdict["to_run"] == [ONE]
     words, remedy = check.REASONS[reason]
     assert verdict["reasons"] == {reason: {"count": 1, "text": words, "remedy": remedy, "first": [ONE]}}
@@ -227,19 +225,17 @@ def test_an_ignored_row_holds_nothing_back_and_is_named(
 ) -> None:
     repository.rows[ONE] = f"{run},{IN_30_DAYS}"
     verdict = repository.verdict(0)
-    # the next run gets too old before the row counts again
-    text = "4 of 5 heavy test runs passed within 72 h, 1 ignored; valid until 2026-12-27T09:00:00Z"
-    assert (verdict["message"], verdict["valid_until"]) == (text, "2026-12-27T09:00:00Z")
+    assert verdict["message"] == "4 of 5 heavy test runs passed within 72 h, 1 ignored"
     assert verdict["ignored"] == {ONE: {"result": result, "until": IN_30_DAYS}}
     assert verdict["to_run"] == []
     assert f"\n## 1 ignored\n\n- `{ONE}`: {result}, ignored until {IN_30_DAYS}\n" in capsys.readouterr().out
 
 
-def test_a_green_verdict_ends_when_the_first_ignored_row_counts_again(repository: Repository) -> None:
+def test_a_time_a_second_ahead_still_counts_and_every_row_may_be_ignored(repository: Repository) -> None:
     repository.rows[ONE] = f"{FRESH},1.000,4,fail,2026-12-24T12:00:01Z"
-    assert repository.verdict(0)["valid_until"] == "2026-12-24T12:00:01Z"
+    assert repository.verdict(0)["ignored"] == {ONE: {"result": "failed", "until": "2026-12-24T12:00:01Z"}}
     repository.rows = dict.fromkeys(ROWS, f"{NEVER_RAN},{IN_30_DAYS}")
-    assert repository.verdict(0)["message"].startswith("0 of 5 heavy test runs passed within 72 h, 5 ignored; ")
+    assert repository.verdict(0)["message"] == "0 of 5 heavy test runs passed within 72 h, 5 ignored"
 
 
 @pytest.mark.parametrize("until", ["", "2026-12-24T12:00:00Z", "2026-12-01T00:00:00Z"])
@@ -285,7 +281,7 @@ def test_a_file_from_before_the_last_column_is_judged_as_it_is(repository: Repos
 def test_a_run_a_second_younger_than_72_hours_is_green(repository: Repository) -> None:
     """The owner's limit is judged exactly, without a reserve (ADR-2559 point 10)."""
     repository.rows[ONE] = f"2026-12-21T12:00:01Z,{RUN}"
-    assert repository.verdict(0)["valid_until"] == "2026-12-24T12:00:01Z"
+    assert repository.verdict(0)["verdict"] == "passed"
 
 
 @pytest.mark.parametrize("name", ROWS)
@@ -466,7 +462,6 @@ def test_a_test_file_that_cannot_be_opened_is_not_judged(
     (repository.root / name).mkdir()  # reading a directory is an OSError for every user, also for root
     verdict = repository.verdict(2)
     assert verdict["verdict"] == "error"
-    assert verdict["valid_until"] is None
     assert verdict["message"].startswith("Not judged: ")
     assert capsys.readouterr().out == f"{verdict['message']}\n"
 
@@ -477,7 +472,7 @@ def test_a_class_that_inherits_one_of_its_own_name_is_not_judged(
     source = "from shared import TestGroup\nclass TestGroup(TestGroup):\n    def test_two(self): ...\n"
     repository.write("tests/test_a.py", source)
     verdict = repository.verdict(2)
-    assert (verdict["verdict"], verdict["valid_until"]) == ("error", None)
+    assert verdict["verdict"] == "error"
     assert verdict["message"].startswith("Not judged: tests/test_a.py: a class that inherits one of its own name")
     assert capsys.readouterr().out == f"{verdict['message']}\n"
 
