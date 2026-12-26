@@ -53,7 +53,7 @@ async function working(task: string): Promise<string> {
   return main.session_id;
 }
 
-/** The main session asks a person with `type` and ends its turn. */
+/** The main session asked a person with `type` before the rule that no session asks (ADR-2911), and ended its turn. */
 async function ask(session: string, type: 'human.question' | 'human.approval', question: string): Promise<void> {
   await operation(session, type, { question }, { state: 'succeeded', result: {} });
   await walk(session, ['idle']);

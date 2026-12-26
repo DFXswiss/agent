@@ -8,9 +8,9 @@ hands it a prompt when the thing it waits for is done:
 
 1. **Candidates** (`_CANDIDATES`): the stored `subagent.finished` and `operation.finished` pings themselves
    (`runner.ping`), and the `whiteboard.entry` ping of an open step the session recorded with `person.request` once the
-   person closed it (`STEP`; an entry on its whiteboard alone wakes nobody), that are not delivered (a session that was working when one came sees it with its next tool call
-   and needs no wake), younger than `WINDOW_S`, of a main session (depth 0; a subagent keeps waiting with
-   `wait_seconds`) that is `idle` or `suspended`. Never a ping stored with `wake` false (`runner.ping.wake`, runner
+   person closed it (`STEP`; an entry on its whiteboard alone wakes nobody), that are not delivered (a session that was
+   working when one came sees it with its next tool call and needs no wake), younger than `WINDOW_S`, of a main session
+   (depth 0; a subagent keeps waiting with `wait_seconds`) that is `idle` or `suspended`. Never a ping stored with `wake` false (`runner.ping.wake`, runner
    migration `20261210102738_wait_wake`: the end of a child whose VM moved, `FinishedPing.wake` - the ping of its last
    turn told the parent of that turn already), one of an operation of the class `ask` (`ASK`: the person's answer
    comes as a prompt anyway), one whose wake the guest accepted, or one of an operation a working mode's driver

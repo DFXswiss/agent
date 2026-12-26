@@ -344,7 +344,7 @@ def test_a_closed_task_is_done_and_a_failed_one_failed(ops: Ops) -> None:
 
 def test_a_waiting_question_names_its_operation(ops: Ops) -> None:
     task, session = ops.session()
-    operation, _answer = ops.decide(session, "human.question")
+    operation = ops.asked(session)
     [(params,)] = ops.desk.rows("SELECT params_event_id FROM hub.operation WHERE id = %s", operation)
     ops.desk.execute(
         "UPDATE hub.task_attention SET category = 'needs_decision', reason = 'question', ref_kind = 'operation',"

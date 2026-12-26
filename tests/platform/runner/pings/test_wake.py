@@ -271,6 +271,42 @@ def test_no_wake_is_stored_where_none_is_wanted(
     _run(store_dsn, monkeypatch, body)
 
 
+def test_a_closed_open_step_wakes_the_session_that_recorded_it(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, held: set[str]
+) -> None:
+    """ADR-2911: the `whiteboard.entry` ping names the task of the open step once the person closed it; it wakes the
+    idle session that recorded the step, once. An entry (its reference is the entry) and a task the session did not
+    record wake nobody: the session sees them with its next prompt."""
+    entry_ping, other_ping, step_ping = (f"0193000c-0000-7000-8000-0000000000d{n}" for n in range(1, 4))
+    params = {"person": OWNER, "title": "Sign in", "text": "Sign in at the bank.", "reason": "sign_in"}
+
+    async def body(pool: AsyncConnectionPool[Any], env: Env, _deliverer: Deliverer) -> None:
+        await _main(pool)
+        async with pool.connection() as conn:
+            main = await records.get(conn, MAIN)
+            assert main is not None
+            recorded = await drivers.request(conn, main, OWNER, "person.request", params)
+            await conn.execute(
+                "UPDATE runner.operation SET registration = %s WHERE id = %s",
+                (json.dumps({"person_request": {"task_id": REF}}), recorded),
+            )
+        await _ping(pool, entry_ping, kind=wake.STEP, ref=OTHER_REF)
+        assert not await wake.expect(None, MAIN, entry_ping, wake.STEP, OTHER_REF)
+        await _ping(pool, other_ping, kind=wake.STEP, ref=TASK)
+        assert not await wake.expect(None, MAIN, other_ping, wake.STEP, TASK)
+        assert await wake.run_once(None) == 0
+        assert (await _wait_rows(pool), env.prompts) == (0, [])
+        await _ping(pool, step_ping, kind=wake.STEP, ref=REF)
+        assert await wake.run_once(None) == 1
+        text = wake.TEXTS[wake.STEP].format(ref=REF)
+        assert env.prompts == [(MAIN, wake.wake_id(step_ping), text, speaker.PLATFORM_WAIT)]
+        async with pool.connection() as conn:
+            await acting.prompt_accepted(conn, MAIN, wake.wake_id(step_ping))
+        assert await wake.run_once(None) == 0  # accepted: never again
+
+    _run(store_dsn, monkeypatch, body)
+
+
 HUB_TURNS = {"answer_turn_end": False, "quiet_operations": ["subagent.stop"], "wake_on_stopped_child": False}
 """The turn rules the hub sends with the coordinator mode (`agent_hub.coordinator.turns`)."""
 

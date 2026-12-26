@@ -276,8 +276,8 @@ HAND_BACK_OUTSIDE_HUB = (
     " without a merge blocker (the hub builds the facts of at most 30 such pull requests an hour)."
     " Only where Ready is refused with ready_rule=not_coordinated, ready_rule=no_checks or ready_rule=draft_hold (a"
     " person set it back to draft, and only a person's Ready ends that hold) a person marks it ready: an open"
-    " step with person.request and the reason reserved_approval once both records of the head exist without a merge blocker;"
-    " after not_coordinated or no_checks that person merges it as well."
+    " step with person.request and the reason reserved_approval once both records of the head exist without a merge"
+    " blocker; after not_coordinated or no_checks that person merges it as well."
     " Where the platform answers review_record not_core - it keeps no row of the pull request, or your task is not the"
     " task of its row -, the review stays a comment."
     " Where it refuses review_record=stale_head, wait a few minutes and give the verdict once more, at most twice in"
@@ -654,8 +654,8 @@ def _red(order: Order, repo: str) -> list[str]:
         elif light.manual_retry(repo):
             steps[-1] = (
                 "3. Never re-run CI automatically. For an unrelated failure, report the cause and record an"
-                " open step with person.request and the reason reserved_approval: a person retries the failed check (the"
-                " repository leaves the retry to a person)."
+                " open step with person.request and the reason reserved_approval: a person retries the failed check"
+                " (the repository leaves the retry to a person)."
             )
         if order.records and (order.findings or order.comment_id is not None):
             steps.insert(1, RECORD_FINDINGS_STEP)  # the row of a Review 1 record names no comment (`Order.findings`)

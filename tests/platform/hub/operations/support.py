@@ -11,10 +11,12 @@ from __future__ import annotations
 import hashlib
 from datetime import timedelta
 from typing import Any
+from unittest import mock
 
 import httpx
 
 from agent_hub.crypto.encoding import b64u_encode, format_time
+from agent_hub.operations import register
 from agent_hub.operations.placement import CHILD_MIB
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.events.support import Json
@@ -195,6 +197,14 @@ class Ops:
         response = self.register(body)
         assert response.status_code == 200, response.text
         return str(body["operation_id"]), dict(response.json())
+
+    def asked(self, session: str, op_type: str = "human.question") -> str:
+        """A question of the session as a hub before ADR-2911 accepted it (check H4a refuses every new one): such rows
+        exist, are shown and can be answered."""
+        with mock.patch.object(register, "QUESTIONS", frozenset()):
+            operation, answer = self.decide(session, op_type)
+        assert answer == {"state": "accepted"}
+        return operation
 
     # --- rows ---
 

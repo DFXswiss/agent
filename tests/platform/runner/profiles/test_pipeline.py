@@ -49,8 +49,8 @@ def test_without_a_profile_nothing_changes(rig: Rig) -> None:
 
 
 MAIN_NEXT = (
-    "A person can change the task's profile. Do the work that needs none of it first, then ask the person with"
-    " human.question and the reason missing_access."
+    "A person can change the task's profile. Do the work that needs none of it first, then record an open"
+    " step for the person with person.request and the reason missing_access."
 )
 SUBAGENT_NEXT = (
     "which does not allow task.set_title. Do the work that needs none of it, then report this refusal and the work you"
@@ -60,7 +60,7 @@ SUBAGENT_NEXT = (
 
 @pytest.mark.parametrize(("depth", "who"), [(0, MAIN_NEXT), (1, SUBAGENT_NEXT)])
 def test_a_type_outside_the_profile_is_rejected_locally(rig: Rig, depth: int, who: str) -> None:
-    """ADR-2194, #2310: the refusal tells a main session to do its independent work and then ask the person with the
+    """ADR-2911, #2310: the refusal tells a main session to do its independent work and then record an open step with the
     reason `missing_access`, and a subagent to report the refusal and its completed work to its main agent, never to
     ask a person."""
 

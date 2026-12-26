@@ -20,7 +20,7 @@ ON = Switches("dev", frozenset({WORK_THROUGH}))
 
 def test_the_rule_while_the_switch_is_on() -> None:
     found = question_rule.rule(ON)
-    assert found == {"reasons": ["sign_in", "missing_access", "reserved_approval", "order_conflict"]}
+    assert found == {"reasons": ["sign_in", "missing_access", "reserved_approval", "order_conflict", "security"]}
     assert found["reasons"] == list(question_rule.REASONS)
     assert json.loads(json.dumps(found)) == found  # the device state carries it as JSON
 

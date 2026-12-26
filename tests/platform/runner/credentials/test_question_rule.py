@@ -1,13 +1,13 @@
-"""U-RUN-rules: the runner applies the hub's question rule (ADR-2194, the switch `work_through`;
-`agent_runner.rules.questions`).
+"""U-RUN-rules: no session asks a question, and the runner applies the hub's question rule (ADR-2911, the successor of
+ADR-2194; the switch `work_through`; `agent_runner.rules.questions`).
 
-The device state names the closed list of what only a person can do. The runner hands it with the start of a main
-session of a guest with the change `WORK-THROUGH`, records in its own store what that start handed the guest
-(`runner.session_question_rule`), and refuses a `human.question`, `human.approval` or `person.request` of a session
-whose start handed the rule and whose `reason` is none of its reasons with `question_needs_reason`. A session whose
-guest holds no rule - the switch off, an older hub, an older guest, a rule out of form, a start before the record - is
-never refused: its guest passes `AskUserQuestion` on as before, and that question reaches the person. The record
-survives a restart of the daemon. A rule out of form is logged, never applied.
+Every `human.question` and `human.approval` of a main session is refused with `question_needs_reason`, whatever its
+start held. The device state names the closed list of what only a person can do. The runner hands it with the start of a
+main session of a guest with the change `WORK-THROUGH`, records in its own store what that start handed the guest
+(`runner.session_question_rule`), and refuses a `person.request`, the open step of a person, of a session whose start
+handed the rule and whose `reason` is none of its reasons with the same code. The reason of a session whose guest holds
+no rule - the switch off, an older hub, an older guest, a rule out of form, a start before the record - is not checked.
+The record survives a restart of the daemon. A rule out of form is logged, never applied.
 """
 
 from __future__ import annotations
@@ -38,7 +38,7 @@ from agent_runner.subagents import guest_features
 RULE = hub_rule.rule(Switches("dev", frozenset({WORK_THROUGH})))
 ON: dict[str, Any] = {"question_rule": RULE}
 OFF: dict[str, Any] = {"question_rule": hub_rule.rule(Switches("prd"))}
-REASONS = ("sign_in", "missing_access", "reserved_approval", "order_conflict")
+REASONS = ("sign_in", "missing_access", "reserved_approval", "order_conflict", "security")
 
 
 class Pool:
@@ -162,7 +162,8 @@ def start(context: Any, sess: LocalSession | None = None, *, accepted: bool = Tr
 
 
 def check(context: Any, op_type: str, params: dict[str, Any], sess: LocalSession | None = None) -> PrecheckResult:
-    request = SimpleNamespace(context=context, session=sess or session(), params=params, operation=None)
+    operation = SimpleNamespace(type=op_type)
+    request = SimpleNamespace(context=context, session=sess or session(), params=params, operation=operation)
     assert op_type in questions.TYPES
     return asyncio.run(questions.check(request))  # type: ignore[arg-type]
 
@@ -212,55 +213,70 @@ def test_a_rule_out_of_form_is_missing(value: Any) -> None:
 # ------------------------------------------------------------------------------------------------- the pre-check
 
 
-@pytest.mark.parametrize("op_type", questions.TYPES)
-@pytest.mark.parametrize("reason", REASONS)
-def test_every_reason_of_the_rule_passes(
-    monkeypatch: pytest.MonkeyPatch, store: str, op_type: str, reason: str
+@pytest.mark.parametrize("op_type", questions.QUESTIONS)
+@pytest.mark.parametrize("current", [True, False], ids=["guest", "older_guest"])
+@pytest.mark.parametrize(
+    "desired", [ON, OFF, {}, None, {"question_rule": {"reasons": []}}], ids=["on", "off", "older_hub", "none", "form"]
+)
+def test_every_question_of_a_main_session_is_refused(
+    monkeypatch: pytest.MonkeyPatch, store: str, desired: dict[str, Any] | None, current: bool, op_type: str
 ) -> None:
+    """ADR-2911: a session asks no question, whatever its start held - the rule, none with the switch off, on an older
+    hub or an older guest, or one out of form -, before its first start as well, and also with a reason of the rule."""
+    ctx = device(monkeypatch, store, desired, current=current)
+    expected = {"code": "question_needs_reason", "message": guest_rule.REFUSED}
+    assert refused(ctx, op_type, params(op_type)) == expected  # no start recorded yet
+    start(ctx)
+    for extra in ({}, {"reason": "sign_in"}, {"reason": "design"}):
+        assert refused(ctx, op_type, params(op_type, **extra)) == expected
+    assert "consistent with what exists, and professional" in expected["message"]
+    assert "record it with its reason" in expected["message"]
+    assert "person.request" in expected["message"]
+
+
+@pytest.mark.parametrize("reason", REASONS)
+def test_every_reason_of_the_rule_passes(monkeypatch: pytest.MonkeyPatch, store: str, reason: str) -> None:
     ctx = device(monkeypatch, store, ON)
     assert start(ctx) == {"question_rule": RULE}
-    assert check(ctx, op_type, params(op_type, reason=reason)) == PrecheckResult()
+    assert check(ctx, "person.request", params("person.request", reason=reason)) == PrecheckResult()
 
 
-@pytest.mark.parametrize("op_type", questions.TYPES)
 @pytest.mark.parametrize("reason", [None, "design", "method", "sign_out"])
-def test_a_question_without_a_reason_of_the_rule_is_refused(
-    monkeypatch: pytest.MonkeyPatch, store: str, op_type: str, reason: str | None
+def test_an_open_step_without_a_reason_of_the_rule_is_refused(
+    monkeypatch: pytest.MonkeyPatch, store: str, reason: str | None
 ) -> None:
     """No reason, or one the rule does not name (an unknown reason): `question_needs_reason` with the sentence that
-    tells the session to evaluate, decide, record and go on."""
+    names the reasons and tells the session to evaluate, decide, record and go on."""
     ctx = device(monkeypatch, store, ON)
     start(ctx)
     extra = {} if reason is None else {"reason": reason}
-    error = refused(ctx, op_type, params(op_type, **extra))
-    assert error == {"code": "question_needs_reason", "message": guest_rule.REFUSED}
+    error = refused(ctx, "person.request", params("person.request", **extra))
+    assert error == {"code": "question_needs_reason", "message": guest_rule.NEEDS_REASON}
     assert "consistent with what exists, and professional" in error["message"]
-    assert "record the decision with its reason" in error["message"]
+    assert "record it with its reason" in error["message"]
 
 
 @pytest.mark.parametrize("desired", [{}, OFF, None])
-@pytest.mark.parametrize("op_type", questions.TYPES)
-def test_without_a_rule_every_question_passes_as_before(
-    monkeypatch: pytest.MonkeyPatch, store: str, desired: dict[str, Any] | None, op_type: str
+def test_without_a_rule_the_reason_of_an_open_step_is_not_checked(
+    monkeypatch: pytest.MonkeyPatch, store: str, desired: dict[str, Any] | None
 ) -> None:
     """The switch off, an older hub without the field, or no device state yet: nothing is handed or checked; a reason
     a session sends is not checked (it still travels with the operation and is shown, `operations.register`)."""
     ctx = device(monkeypatch, store, desired)
     assert start(ctx) == {}
-    assert check(ctx, op_type, params(op_type)) == PrecheckResult()
-    assert check(ctx, op_type, params(op_type, reason="sign_in")) == PrecheckResult()
-    assert check(ctx, op_type, params(op_type, reason="design")) == PrecheckResult()
+    assert check(ctx, "person.request", params("person.request")) == PrecheckResult()
+    assert check(ctx, "person.request", params("person.request", reason="sign_in")) == PrecheckResult()
+    assert check(ctx, "person.request", params("person.request", reason="design")) == PrecheckResult()
 
 
-@pytest.mark.parametrize("op_type", questions.TYPES)
-def test_an_older_guest_asks_as_before(monkeypatch: pytest.MonkeyPatch, store: str, op_type: str) -> None:
-    """A guest without `WORK-THROUGH` got no rule and was never told of a reason: its session is not checked, also
-    after an earlier start of the same session on a guest that had the change."""
+def test_the_open_step_of_an_older_guest_is_not_checked(monkeypatch: pytest.MonkeyPatch, store: str) -> None:
+    """A guest without `WORK-THROUGH` got no rule and was never told of a reason: the reason of its open step is not
+    checked, also after an earlier start of the same session on a guest that had the change."""
     ctx = device(monkeypatch, store, ON)
     start(ctx)
     ctx = device(monkeypatch, store, ON, current=False)
     assert start(ctx) == {}
-    assert check(ctx, op_type, params(op_type)) == PrecheckResult()
+    assert check(ctx, "person.request", params("person.request")) == PrecheckResult()
 
 
 @pytest.mark.parametrize("op_type", questions.TYPES)
@@ -274,35 +290,30 @@ def test_a_subagent_is_left_to_the_hub(monkeypatch: pytest.MonkeyPatch, store: s
 def test_a_start_with_a_rule_out_of_form_hands_none_and_checks_nothing_but_says_so(
     monkeypatch: pytest.MonkeyPatch, store: str
 ) -> None:
-    """Review 1 of #2194 at 9318e82: the guest of such a start holds no rule, so it passes `AskUserQuestion` on as a
-    `human.question` without a reason and tells the session that the person was asked; the pre-check must not refuse
-    that question, or nobody would see it. The session is unchecked until its next start, a direct `human.question` as
-    well; the rule out of form is logged with the session, never applied and never silent."""
+    """Review 1 of #2194 at 9318e82: the guest of such a start holds no rule and its session was told of none, so the
+    reason of an open step is unchecked until its next start; the rule out of form is logged with the session, never
+    applied and never silent."""
     ctx = device(monkeypatch, store, {"question_rule": {"reasons": []}})
     assert start(ctx) == {}
     assert ctx.log.lines == [f"{questions.UNUSABLE} session={session().id}\n"]
-    passed_on = {"question": "Which database should the service use?"}  # the guest's pass-through, without a reason
-    assert check(ctx, "human.question", passed_on) == PrecheckResult()
-    for op_type in questions.TYPES:  # a direct question as well: the session is unchecked, not half-checked
-        assert check(ctx, op_type, params(op_type)) == PrecheckResult()
     # the hub's device state is readable again: the session stays as its start handed it until its next start
     monkeypatch.setattr(questions, "_desired", lambda _context: ON)
-    assert check(ctx, "human.question", params("human.question")) == PrecheckResult()
+    assert check(ctx, "person.request", params("person.request")) == PrecheckResult()
     assert start(ctx) == {"question_rule": RULE}
-    assert refused(ctx, "human.question", params("human.question"))["code"] == "question_needs_reason"
+    assert refused(ctx, "person.request", params("person.request"))["code"] == "question_needs_reason"
 
 
 def test_a_session_started_without_the_rule_is_checked_from_its_next_start(
     monkeypatch: pytest.MonkeyPatch, store: str
 ) -> None:
-    """The switch went on while the session ran: its guest passes `AskUserQuestion` on as before, so the question that
-    comes of it reaches the person; the next start carries the rule and is checked."""
+    """The switch went on while the session ran: its session was told of no reasons, so its open step passes; the next
+    start carries the rule and is checked."""
     ctx = device(monkeypatch, store, OFF)
     assert start(ctx) == {}
     monkeypatch.setattr(questions, "_desired", lambda _context: ON)
-    assert check(ctx, "human.question", params("human.question")) == PrecheckResult()
+    assert check(ctx, "person.request", params("person.request")) == PrecheckResult()
     assert start(ctx) == {"question_rule": RULE}
-    assert refused(ctx, "human.question", params("human.question"))["code"] == "question_needs_reason"
+    assert refused(ctx, "person.request", params("person.request"))["code"] == "question_needs_reason"
 
 
 def test_a_restart_of_the_daemon_keeps_what_each_start_handed(monkeypatch: pytest.MonkeyPatch, store: str) -> None:
@@ -315,15 +326,15 @@ def test_a_restart_of_the_daemon_keeps_what_each_start_handed(monkeypatch: pytes
     for desired in (ON, OFF, None):
         restarted = device(monkeypatch, store, desired)
         assert (
-            refused(restarted, "human.question", params("human.question"), checked)["code"] == "question_needs_reason"
+            refused(restarted, "person.request", params("person.request"), checked)["code"] == "question_needs_reason"
         )
-        assert check(restarted, "human.question", params("human.question", reason="sign_in"), checked) == (
+        assert check(restarted, "person.request", params("person.request", reason="sign_in"), checked) == (
             PrecheckResult()
         )
-        assert check(restarted, "human.question", params("human.question"), unchecked) == PrecheckResult()
+        assert check(restarted, "person.request", params("person.request"), unchecked) == PrecheckResult()
     # a session no start of this runner recorded (it started before this record): its guest holds no rule
     stranger = session(session_id="0193000b-0000-7000-8000-0000000000bb")
-    assert check(device(monkeypatch, store, ON), "human.question", params("human.question"), stranger) == (
+    assert check(device(monkeypatch, store, ON), "person.request", params("person.request"), stranger) == (
         PrecheckResult()
     )
     with psycopg.connect(store, autocommit=True) as conn:
@@ -337,19 +348,19 @@ def test_the_record_follows_only_a_start_the_guest_accepted(monkeypatch: pytest.
     took, also across a retried hand-over and a change of the switch between two starts."""
     on = device(monkeypatch, store, ON)
     assert start(on, accepted=False) == {"question_rule": RULE}  # handed, but the guest never took it
-    assert check(on, "human.question", params("human.question")) == PrecheckResult()
+    assert check(on, "person.request", params("person.request")) == PrecheckResult()
     accept(on, state="agent_starting")  # another record of the guest is no acceptance
-    assert check(on, "human.question", params("human.question")) == PrecheckResult()
+    assert check(on, "person.request", params("person.request")) == PrecheckResult()
     assert start(on) == {"question_rule": RULE}  # the hand-over tried again, and accepted
-    assert refused(on, "human.question", params("human.question"))["code"] == "question_needs_reason"
+    assert refused(on, "person.request", params("person.request"))["code"] == "question_needs_reason"
     off = device(monkeypatch, store, OFF)  # the switch went off: the next start hands no rule ...
     assert start(off, accepted=False) == {}
     # ... and until its guest takes that start, it still holds the rule of the start before
-    assert refused(off, "human.question", params("human.question"))["code"] == "question_needs_reason"
+    assert refused(off, "person.request", params("person.request"))["code"] == "question_needs_reason"
     accept(off)
-    assert check(off, "human.question", params("human.question")) == PrecheckResult()
+    assert check(off, "person.request", params("person.request")) == PrecheckResult()
     accept(off)  # the same record again changes nothing
-    assert check(off, "human.question", params("human.question")) == PrecheckResult()
+    assert check(off, "person.request", params("person.request")) == PrecheckResult()
 
 
 def accept_named(context: Any, named: Any, sess: LocalSession | None = None) -> None:
@@ -398,9 +409,9 @@ def test_the_record_is_the_rule_the_guest_names_after_a_lost_answer_and_a_change
     accept_named(retried, held)  # the delayed acceptance of the first start
     assert stored(store) == (None if held is None else list(REASONS), {"reasons": _rule(second) and list(REASONS)})
     if held is None:
-        assert check(retried, "human.question", params("human.question")) == PrecheckResult()
+        assert check(retried, "person.request", params("person.request")) == PrecheckResult()
     else:
-        assert refused(retried, "human.question", params("human.question"))["code"] == "question_needs_reason"
+        assert refused(retried, "person.request", params("person.request"))["code"] == "question_needs_reason"
 
 
 @pytest.mark.parametrize("desired", [ON, OFF], ids=["on", "off"])
@@ -440,7 +451,7 @@ def test_an_older_guests_record_promotes_the_start_prepared_last(monkeypatch: py
     start(retried, accepted=False)
     accept(retried)  # no `question_rule` in the record
     assert stored(store) == (None, None)
-    assert check(retried, "human.question", params("human.question")) == PrecheckResult()
+    assert check(retried, "person.request", params("person.request")) == PrecheckResult()
 
 
 @pytest.mark.parametrize("named", [{"reasons": []}, {"reasons": "sign_in"}, "sign_in", ["sign_in"]])
@@ -508,7 +519,7 @@ def test_a_named_rule_no_outstanding_attempt_handed_changes_nothing(
     before = (stored(store), attempts(store))
     accept_named(ctx, named)
     assert (stored(store), attempts(store)) == before
-    assert refused(ctx, "human.question", params("human.question"))["code"] == "question_needs_reason"
+    assert refused(ctx, "person.request", params("person.request"))["code"] == "question_needs_reason"
     assert ctx.log.lines == unmatched()
 
 
@@ -539,7 +550,7 @@ def test_a_repeated_acknowledgement_changes_nothing(monkeypatch: pytest.MonkeyPa
     accept_attempt(off, one, named=RULE)
     accept_named(off, RULE)
     assert (stored(store), attempts(store)) == ((None, None), [])
-    assert check(off, "human.question", params("human.question")) == PrecheckResult()
+    assert check(off, "person.request", params("person.request")) == PrecheckResult()
     assert off.log.lines == unmatched(one) + unmatched()
 
 
@@ -560,7 +571,7 @@ def test_an_acknowledgement_that_names_less_than_its_start_expects_changes_nothi
     assert before == ((list(REASONS), {"reasons": None}), [list(REASONS), None])
     accept(off)
     assert (stored(store), attempts(store)) == before
-    assert refused(off, "human.question", params("human.question"))["code"] == "question_needs_reason"
+    assert refused(off, "person.request", params("person.request"))["code"] == "question_needs_reason"
     assert off.log.lines == unmatched()
 
 
@@ -569,15 +580,15 @@ def test_an_older_guests_record_promotes_the_retry_also_from_off_to_on(
 ) -> None:
     """#2335 (Review 2 of #2310, finding 11): the documented limit of a guest with `WORK-THROUGH` alone, in the other
     direction as well - the first start handed no rule, the retry handed it, and the record that names neither makes
-    the retry's rule the record, though such a guest may hold the first start's (none): a question it passes on from
-    `AskUserQuestion` is then refused until its next start."""
+    the retry's rule the record, though such a guest may hold the first start's (none): its open step without a reason
+    is then refused until its next start."""
     start(device(monkeypatch, store, OFF), accepted=False)
     retried = device(monkeypatch, store, ON)
     start(retried, accepted=False)
     accept(retried)
     assert (stored(store), attempts(store)) == ((list(REASONS), None), [])
-    passed_on = {"question": "Which database should the service use?"}
-    assert refused(retried, "human.question", passed_on)["code"] == "question_needs_reason"
+    unreasoned = params("person.request")
+    assert refused(retried, "person.request", unreasoned)["code"] == "question_needs_reason"
 
 
 @pytest.mark.parametrize("form", [questions.BY_NEITHER, questions.BY_RULE])
@@ -604,11 +615,11 @@ def test_a_start_an_older_runner_prepared_leaves_the_previous_record_until_the_n
         accept(ctx)
     assert stored(store) == (before[0], {"reasons": _rule(prepared) and list(REASONS)})
     assert attempts(store) == []
-    passed_on = {"question": "Which database should the service use?"}
+    unreasoned = params("person.request")
     if _rule(held) is None:
-        assert check(ctx, "human.question", passed_on) == PrecheckResult()
+        assert check(ctx, "person.request", unreasoned) == PrecheckResult()
     else:
-        assert refused(ctx, "human.question", passed_on)["code"] == "question_needs_reason"
+        assert refused(ctx, "person.request", unreasoned)["code"] == "question_needs_reason"
     assert ctx.log.lines == unmatched()
 
 
@@ -627,7 +638,7 @@ def test_a_guest_that_names_the_rule_but_sends_neither_field_changes_nothing(
     assert before == ((list(REASONS), {"reasons": None}), [None])
     accept(off)
     assert (stored(store), attempts(store)) == before
-    assert refused(off, "human.question", params("human.question"))["code"] == "question_needs_reason"
+    assert refused(off, "person.request", params("person.request"))["code"] == "question_needs_reason"
     assert (on.log.lines, off.log.lines) == ([], unmatched())
 
 
@@ -686,7 +697,7 @@ def test_the_rule_is_read_from_the_device_state_of_the_running_session_service(
     setattr(ctx, session_service.ATTRIBUTE, service)
     assert questions._desired(ctx) == ON
     assert start(ctx) == {"question_rule": RULE}
-    assert refused(ctx, "human.question", params("human.question"))["code"] == "question_needs_reason"
+    assert refused(ctx, "person.request", params("person.request"))["code"] == "question_needs_reason"
 
 
 def test_the_prechecks_are_registered() -> None:
@@ -769,12 +780,12 @@ def test_an_older_guest_reads_the_refusal_as_params_invalid() -> None:
 
 
 def test_the_sentences_fit_an_operation_error() -> None:
-    for text in (guest_rule.REFUSED, guest_rule.ASK_REFUSED):
+    for text in (guest_rule.REFUSED, guest_rule.ASK_REFUSED, guest_rule.NEEDS_REASON):
         assert 1 <= len(text) <= 1024
         assert text.isascii()
         assert text.isprintable()
         assert text.endswith(".")
+        assert "person.request" in text
+        assert "human." not in text  # no refusal names a way to ask
     for reason in REASONS:
-        assert reason in guest_rule.REFUSED
-        assert reason in guest_rule.ASK_REFUSED
-    assert "human.question" in guest_rule.ASK_REFUSED
+        assert reason in guest_rule.NEEDS_REASON
