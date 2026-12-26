@@ -83,7 +83,6 @@ def test_a_timeline_of_a_vm_that_is_already_gone_is_not_read(world: World) -> No
     run = Run(
         identity=Identity(ORG, WG, TASK, SESSION),
         workvm_id="wvm-99999999",
-        kind="exec",
         command="make",
         started_at=START,
     )
@@ -103,7 +102,6 @@ def test_a_vm_whose_alarm_is_raised_is_not_asked_for_a_timeline(world: World) ->
     run = Run(
         identity=Identity(ORG, WG, TASK, SESSION),
         workvm_id="wvm-0a1b2c3d",
-        kind="exec",
         command="make",
         started_at=START,
     )

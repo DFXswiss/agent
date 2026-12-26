@@ -201,6 +201,7 @@ Amended 2026-12-14 (the owner's decision B, migration `20261214164822_narrow_arc
 of a removed checkpoint that a newer complete checkpoint of its session supersedes are deleted without a copy; the last
 checkpoint of each session keeps its chunks in `hub.context_chunk_removed`, and every removed object its row in
 `hub.context_object_removed`.
+Amended by [ADR-3022](3022-what-the-hub-stops-keeping.md): `hub.context_chunk_removed` keeps the chunks 72 hours; the row of the object stays.
 Runner: workspace limit `context_workspace_bytes`
 (default 4 GiB), transcript limit `context_transcript_bytes` (default 4 GiB).
 Reaching a limit gives a clear message

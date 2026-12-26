@@ -1605,6 +1605,7 @@ counts only while its VM is needed, and **the free resources, not a fixed number
   its session or task (above), when the measured disk room is short for a waiting request (the oldest first, `idle`),
   and at a restart.
   Every deletion is a `workvm.state` `deleted` event with its reason: nothing goes silently.
+  Since [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md) no `workvm.state` or `workvm.run` event is written, here and wherever this document names one: the runner's log names every deletion with its reason (`runner.workvm deleted`).
 - **New VMs** take the free slot with the fewest stopped VMs (then the lowest number), so the own slot of a stopped VM
   is mostly free when it is needed.
 - **Central admission** (WORK-START, 13 §2, 03-api.md §6.1): a runner connected to the hub keeps no queue of its own for the new work, browser, test run or CI VM of a task's session.

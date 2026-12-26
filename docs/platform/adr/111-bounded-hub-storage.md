@@ -9,6 +9,7 @@ no file contents); addendum 2026-12-14 (the visibility map of the routing's tabl
 Addendum 2026-12-15 (event contents): the stored event contents of before 2026-12-14 above 8192 sealed bytes go by
 hand, each with a placeholder.
 Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-21, rule E-76, work package WP-00): the bound of the runner's log (`LOG_MAX_MIB`) is the hub's `log_max_mib` and the checkpoint interval (`CONTEXT_INTERVAL_SECONDS`) the hub's `context.interval_s`, sent in the device state's `decisions`.
+Amended by [ADR-3022](3022-what-the-hub-stops-keeping.md) (2026-12-26): the archive of removed context chunks keeps 72 hours, and `session.hook` and `platform.read` stay 14 days.
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67)
 - Deviates from DESIGN.md: no
@@ -106,6 +107,7 @@ deleted, E-66).
   Since E-66 (section 7)
   this is the number a reader sees: the older checkpoints move into the archive `hub.context_object_removed` /
   `hub.context_chunk_removed` instead of being deleted; "pruned" and "deleted" below mean this move.
+  Since [ADR-3022](3022-what-the-hub-stops-keeping.md) the archive keeps a chunk 72 hours after its move, then it is deleted.
   A newest checkpoint
   that does not restore takes the documented emergency path (`context_missing`, ADR-072 §7), as before when all three
   failed; the runner's local cache keeps the previous one on the device that took it.
@@ -208,6 +210,7 @@ described here.
 ### 3. No full copies of outputs; passing-through rows leave the live tables (part 2)
 Since E-66 (section 7) every "go", "pruned" and "retention" of this section means a move into the table's archive
 `hub.<table>_removed`; nothing is deleted.
+Since [ADR-3022](3022-what-the-hub-stops-keeping.md) the archived context chunks go after 72 hours, and work VMs write no `workvm.run` at all.
 - **Tool calls and file changes**: the runner caps a tool's `input`, `result_summary` and `input_summary` at 8192
   characters (`agent_runner.sessions.clip.cap`, marked); since the owner's decision of 2026-12-12 a `session.file`
   holds no patch ([ADR-025](025-interactive-tui-with-gateway-metrics.md) addendum 2026-12-12).

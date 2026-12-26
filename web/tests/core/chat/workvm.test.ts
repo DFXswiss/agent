@@ -1,7 +1,7 @@
 // The work VM events (13-work-vm.md sections 8 and 10, ADR-080): the body checks of `workvm.run` (with its optional
 // `log`) and `workvm.state` (also `starting` and `stopped`) against the contract, the latest item per job and per test
-// run, the truncated output, the runtime sum of a session and a task (a stopped VM ends its running time), its h/min/s
-// text, the memoized selectors and the panel phases (also an implicit start and a stopped VM).
+// run, the truncated output, the h/min/s text of a runtime, the memoized selector of the requests and the panel phases
+// (from the measured work VMs, ADR-3022).
 import { describe, expect, it } from 'vitest';
 import { isStoredLog } from '../../../src/core/chat/shape';
 import {
@@ -11,17 +11,15 @@ import {
   parseWorkvmRun,
   parseWorkvmState,
   selectWorkvmRequests,
-  selectWorkvmStates,
   sizeText,
   START_TARGET_MS,
   workvmPanel,
-  workvmRuntime,
   type WorkvmRun,
   type WorkvmState,
 } from '../../../src/core/chat/workvm';
 import { createStore } from '../../../src/core/store';
 import { state as browserState } from '../browser/world';
-import { type EventEntry, putEvents } from '../../../src/core/store/slices/events';
+import type { WorkvmRow } from '../../../src/core/consumption/consumption';
 import { type OperationRow, putOperations } from '../../../src/core/store/slices/operations';
 
 const run = (overrides: Partial<Record<keyof WorkvmRun, unknown>> = {}): WorkvmRun =>
@@ -219,47 +217,6 @@ describe('latestRuns', () => {
   });
 });
 
-describe('workvmRuntime', () => {
-  const now = Date.parse('2026-11-21T13:00:00.000Z');
-
-  it('is zero without a VM', () => {
-    expect(workvmRuntime([], now)).toEqual({ ms: 0, vms: 0, running: false });
-  });
-
-  it('sums deleted runtimes and the running time of a created VM', () => {
-    const states = [
-      vmState({ workvm_id: 'wvm-00000001' }),
-      vmState({ workvm_id: 'wvm-00000001', state: 'deleted', reason: 'released', runtime_ms: 90_000 }),
-      // deleted first, then its created event arrives: the deleted one wins
-      vmState({ workvm_id: 'wvm-00000002', state: 'deleted', reason: 'failed', runtime_ms: 10_000 }),
-      vmState({ workvm_id: 'wvm-00000002' }),
-      vmState({ workvm_id: 'wvm-00000003', started_at: '2026-11-21T12:59:00.000Z' }),
-    ];
-    expect(workvmRuntime(states, now)).toEqual({ ms: 160_000, vms: 3, running: true });
-  });
-
-  it('ends the running time of a stopped VM with its runtime, and counts it again once it is created again', () => {
-    const stopped = vmState({ state: 'stopped', reason: 'session_paused', runtime_ms: 70_000 });
-    expect(workvmRuntime([vmState(), stopped], now)).toEqual({ ms: 70_000, vms: 1, running: false });
-    const again = vmState({ started_at: '2026-11-21T12:59:00.000Z' });
-    expect(workvmRuntime([vmState(), stopped, vmState({ state: 'starting' }), again], now)).toEqual({
-      ms: 60_000,
-      vms: 1,
-      running: true,
-    });
-    // a VM that is only starting has no runtime yet
-    expect(workvmRuntime([vmState({ state: 'starting' })], now)).toEqual({ ms: 0, vms: 0, running: false });
-  });
-
-  it('never counts negative time of a VM that started after now', () => {
-    expect(workvmRuntime([vmState({ started_at: '2026-11-21T14:00:00.000Z' })], now)).toEqual({
-      ms: 0,
-      vms: 1,
-      running: true,
-    });
-  });
-});
-
 describe('formatRuntime', () => {
   it.each([
     [0, '0 s'],
@@ -296,61 +253,6 @@ const testRunBody = () => ({
 
 const WG = 'wg';
 const TASK = 'task-1';
-let seq = 1;
-const entry = (kind: string, body: unknown, session: string, options: Partial<EventEntry> = {}): EventEntry => {
-  const header = { id: `id-${seq}`, kind, task: TASK, session, author: 'd1', ts: '2026-11-21T12:00:01.000Z' };
-  return {
-    org: 'org',
-    scopeId: WG,
-    scopeSeq: seq++,
-    receivedAt: null,
-    event: { header },
-    status: 'verified',
-    code: null,
-    header,
-    body,
-    ...options,
-  };
-};
-
-describe('selectWorkvmStates', () => {
-  it('collects the valid states of the task and the VMs of the session, memoized on the scope', () => {
-    const store = createStore();
-    const select = selectWorkvmStates(WG, TASK, 'a');
-    expect(select(store.getState())).toEqual({ task: [], session: [] });
-    const taskVm = vmState({ workvm_id: 'wvm-0000000a' });
-    const taskVmDeleted = vmState({ workvm_id: 'wvm-0000000a', state: 'deleted', reason: 'idle', runtime_ms: 5 });
-    const otherVm = vmState({ workvm_id: 'wvm-0000000b', scope: 'session' });
-    putEvents(store, WG, [
-      entry('workvm.state', taskVm, 'a'),
-      entry('workvm.state', taskVmDeleted, 'b'),
-      entry('workvm.state', otherVm, 'b'),
-      entry('workvm.state', { broken: true }, 'a'),
-      entry('workvm.run', run(), 'a'),
-      entry('workvm.state', vmState(), 'a', { header: { kind: 'workvm.state', task: 'other', session: 'a' } }),
-      entry('workvm.state', null, 'a', { status: 'unverifiable', header: null }),
-    ]);
-    const states = select(store.getState());
-    expect(states.task).toEqual([taskVm, taskVmDeleted, otherVm]);
-    expect(states.session).toEqual([taskVm, taskVmDeleted]);
-    expect(select(store.getState())).toBe(states);
-  });
-
-  it('counts the task VM another session obtained as a VM of the session once it ran a job there', () => {
-    const store = createStore();
-    const select = selectWorkvmStates(WG, TASK, 'c');
-    const taskVm = vmState({ workvm_id: 'wvm-0000000d' });
-    putEvents(store, WG, [
-      entry('workvm.state', taskVm, 'a'),
-      entry('workvm.state', vmState({ workvm_id: 'wvm-0000000e' }), 'b'),
-      entry('workvm.run', run({ workvm_id: 'wvm-0000000e' }), 'b'),
-      entry('workvm.run', { broken: true }, 'c'),
-      entry('workvm.run', run({ workvm_id: 'wvm-0000000d' }), 'c'),
-    ]);
-    expect(select(store.getState()).session).toEqual([taskVm]);
-  });
-});
-
 const T0 = Date.parse('2026-11-21T12:00:00.000Z');
 const request = (overrides: Partial<OperationRow> = {}): OperationRow => ({
   operation_id: '0190f000-0000-7000-8000-00000000c001',
@@ -393,7 +295,16 @@ describe('selectWorkvmRequests', () => {
 });
 
 describe('workvmPanel', () => {
-  it('is none without a VM and without an open request', () => {
+  const measured = (workvmId: string, lastAt: number): WorkvmRow => ({
+    workvmId,
+    sessionId: 'a',
+    measuredMs: 60_000,
+    lastAt,
+    cpu: null,
+    memory: null,
+  });
+
+  it('is none without a measured VM and without an open request', () => {
     expect(workvmPanel([], [request({ state: 'failed' })], T0)).toEqual({
       phase: 'none',
       vm: null,
@@ -421,52 +332,15 @@ describe('workvmPanel', () => {
     expect(late.overdue).toBe(true);
   });
 
-  it('shows the running VM, even while another request is open', () => {
-    const created = vmState({ workvm_id: 'wvm-0000000b', started_at: '2026-11-21T11:00:00.000Z' });
-    const older = vmState({ started_at: '2026-11-21T10:00:00.000Z' });
-    const olderDeleted = vmState({ ...older, state: 'deleted', reason: 'idle', runtime_ms: 9 });
-    expect(workvmPanel([older, olderDeleted, created], [request()], T0)).toMatchObject({
-      phase: 'running',
-      vm: created,
-    });
-  });
-
-  it('shows the last deleted VM, and keeps it while a new request starts', () => {
-    const a = vmState({ started_at: '2026-11-21T10:00:00.000Z' });
-    const aDeleted = { ...a, state: 'deleted', reason: 'idle', runtime_ms: 9 } as WorkvmState;
-    const b = vmState({ workvm_id: 'wvm-0000000b', started_at: '2026-11-21T11:00:00.000Z' });
-    const bDeleted = { ...b, state: 'deleted', reason: 'released', runtime_ms: 7 } as WorkvmState;
-    expect(workvmPanel([b, bDeleted, a, aDeleted], [], T0)).toMatchObject({ phase: 'deleted', vm: bDeleted });
-    expect(workvmPanel([b, bDeleted], [request()], T0)).toMatchObject({ phase: 'starting', vm: bDeleted });
-  });
-
-  it('counts down from an implicit start until the VM is created or deleted', () => {
-    const starting = vmState({ state: 'starting', implicit: true, started_at: '2026-11-21T12:00:01.000Z' });
-    expect(workvmPanel([starting], [], T0 + 4_000)).toEqual({
-      phase: 'starting',
-      vm: starting,
-      elapsedMs: 3_000,
-      remainingMs: START_TARGET_MS - 3_000,
-      overdue: false,
-    });
-    // the older of an open request and an implicit start counts
-    expect(workvmPanel([starting], [request()], T0 + 4_000).elapsedMs).toBe(4_000);
-    const created = vmState({ implicit: true, started_at: '2026-11-21T12:00:01.000Z' });
-    expect(workvmPanel([starting, created], [], T0 + 4_000)).toMatchObject({ phase: 'running', vm: created });
-    const failed = { ...starting, state: 'deleted', reason: 'failed' } as WorkvmState;
-    expect(workvmPanel([starting, failed], [], T0 + 4_000)).toMatchObject({ phase: 'deleted', vm: failed });
-  });
-
-  it('shows a stopped VM as stopped, and starting again once the resumed session starts it', () => {
-    const stopped = vmState({ state: 'stopped', reason: 'session_paused', runtime_ms: 9 });
-    expect(workvmPanel([vmState(), stopped], [], T0)).toMatchObject({ phase: 'stopped', vm: stopped });
-    const again = vmState({ state: 'starting', started_at: '2026-11-21T12:10:00.000Z' });
-    expect(workvmPanel([vmState(), stopped, again], [], T0 + 600_000)).toMatchObject({ phase: 'starting' });
-  });
-
-  it('keeps a deleted VM deleted when its created event arrives after the deleted one', () => {
-    const a = vmState();
-    const aDeleted = { ...a, state: 'deleted', reason: 'idle', runtime_ms: 9 } as WorkvmState;
-    expect(workvmPanel([aDeleted, a], [], T0)).toMatchObject({ phase: 'deleted', vm: aDeleted });
+  it('names the VM measured last, also while a new one starts', () => {
+    const older = measured('wvm-0000000a', T0 - 90_000);
+    const newer = measured('wvm-0000000b', T0 - 30_000);
+    for (const rows of [
+      [older, newer],
+      [newer, older],
+    ]) {
+      expect(workvmPanel(rows, [], T0)).toMatchObject({ phase: 'measured', vm: newer });
+      expect(workvmPanel(rows, [request()], T0)).toMatchObject({ phase: 'starting', vm: newer });
+    }
   });
 });

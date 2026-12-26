@@ -90,7 +90,9 @@ describe('the tab Consumption', () => {
         ' dedicated Macs and work VMs without a counter are not measured',
     );
     await waitFor(() =>
-      expect(screen.getByTestId('consumption.runtime')).toHaveTextContent('Sessions 1 h 20 min · work VMs 0 s'),
+      expect(screen.getByTestId('consumption.runtime')).toHaveTextContent(
+        'Sessions 1 h 20 min · work VMs 1 min measured · dedicated Macs 0 s',
+      ),
     );
     expect(t.client.of(`GET /v1/scopes/${t.wg}/events`).length).toBeGreaterThan(0);
     expect(screen.getByTestId('consumption.cpu')).toHaveTextContent('1 min 30 s core time · mean 1.20 cores');
@@ -121,25 +123,7 @@ describe('the tab Consumption', () => {
       'Work VM wvm-0a1b2c3d of session 0190f000 · measured 1 min · CPU 1 min 30 s (peak 2.00 cores)',
     );
     expect(screen.queryByTestId('consumption.truncated')).toBeNull();
-    // the work VMs and Macs of the task from their sealed events
-    const vm = {
-      workvm_id: 'wvm-0a1b2c3d',
-      state: 'deleted',
-      scope: 'session',
-      size: 'standard',
-      cpus: 2,
-      memory_mib: 4096,
-      disk_gib: 20,
-      implicit: false,
-      reason: 'idle',
-      started_at: '2026-11-21T11:00:00.000Z',
-      ended_at: '2026-11-21T11:01:30.000Z',
-      runtime_ms: 90_000,
-    };
-    act(() => putEvents(t.store, t.wg, [verified(t, 'workvm.state', vm, { seq: 1 })]));
-    await waitFor(() =>
-      expect(screen.getByTestId('consumption.runtime')).toHaveTextContent('work VMs 1 min 30 s · dedicated Macs 0 s'),
-    );
+    // the Macs of the task from their sealed events
     // an assigned Mac runs: its runtime grows from its assignment
     const mac = {
       mac_id: 'mac-0a1b2c3d',
@@ -221,7 +205,7 @@ describe('the tab Consumption', () => {
     );
   });
 
-  it('shows the waiting and run time of test runs and jobs and the capacity reserved, never as use', async () => {
+  it('shows the waiting and run time of test runs and the capacity reserved, never as use', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(Date.parse('2026-11-21T12:00:00.000Z'));
     const t = await consumptionTab(() => consumptionBody(TASK));
@@ -251,89 +235,29 @@ describe('the tab Consumption', () => {
       tail: '',
       reason: null,
     };
-    // a work VM requested at 11:40 and ready at 11:42, never measured; its first job was lost, a Mac job exited
-    const vm = {
-      workvm_id: 'wvm-0000000b',
-      state: 'created',
-      scope: 'session',
-      size: 'standard',
-      cpus: 4,
-      memory_mib: 8192,
-      disk_gib: 20,
-      implicit: false,
-      reason: null,
-      started_at: '2026-11-21T11:40:00.000Z',
-      ended_at: null,
-      runtime_ms: 0,
-    };
-    const job = {
-      workvm_id: 'wvm-0000000b',
-      job_id: 'j-000000000001',
-      kind: 'exec',
-      command: 'make test',
-      state: 'lost',
-      exit_code: null,
-      started_at: '2026-11-21T11:43:00.000Z',
-      ended_at: '2026-11-21T11:43:30.000Z',
-      duration_ms: 30_000,
-      output: '',
-      output_bytes: 0,
-    };
-    const macJob = {
-      ...job,
-      workvm_id: 'mac-0a1b2c3d',
-      job_id: 'j-000000000002',
-      state: 'exited',
-      exit_code: 0,
-      started_at: '2026-11-21T11:50:00.000Z',
-      duration_ms: 60_000,
-    };
-    act(() =>
-      putEvents(t.store, t.wg, [
-        verified(t, 'test.run', run, { seq: 1 }),
-        verified(t, 'workvm.state', vm, { seq: 2, ts: '2026-11-21T11:42:00.000Z' }),
-        verified(t, 'workvm.run', job, { seq: 3 }),
-        verified(t, 'workvm.run', macJob, { seq: 4 }),
-      ]),
-    );
+    act(() => putEvents(t.store, t.wg, [verified(t, 'test.run', run, { seq: 1 })]));
     await waitFor(() =>
       expect(screen.getByTestId('consumption.test-runs')).toHaveTextContent(
         '1 (passed: 1) · waited 12 min 16 s for a VM · ran 9 s',
       ),
     );
-    expect(screen.getByTestId('consumption.jobs')).toHaveTextContent(
-      '2 (exited: 1, lost: 1) · waited 2 min for a VM · ran 1 min 30 s',
-    );
-    // reserved: still the hub's figure; the events only name the VMs whose use was not measured
+    // reserved: still the hub's figure; the events only name the test VMs, whose use is not measured
     expect(screen.getByTestId('consumption.reserved')).toHaveTextContent(
-      'the vCPUs and memory reserved in the USD equivalent are a reservation, not use; use not measured inside test VMs: 1, work VMs: 1',
+      'the vCPUs and memory reserved in the USD equivalent are a reservation, not use; use not measured inside test VMs: 1',
     );
     expect(screen.getByTestId('consumption.cpu')).toHaveTextContent('1 min 30 s core time');
     expect(screen.getByTestId('consumption.test-run')).toHaveTextContent('Test run tr-000000000001 · requested');
     expect(screen.getByTestId('consumption.test-run')).toHaveTextContent(
       'waited 12 min 16 s · ran 9 s · passed · standard (4 cores, 8.0 GiB)',
     );
-    const jobs = screen.getAllByTestId('consumption.job');
-    expect(jobs.map((node) => node.dataset.result)).toEqual(['exited', 'lost']);
-    expect(jobs[0]).toHaveTextContent('Job j-000000000002 on mac-0a1b2c3d');
-    expect(jobs[0]).toHaveTextContent('waited 0 s · ran 1 min · exited · dedicated Mac');
-    expect(jobs[1]).toHaveTextContent('waited 2 min · ran 30 s · lost · standard (4 cores, 8.0 GiB)');
-    // one order, newest first: the Mac job (11:50), the lost job (requested 11:41), the test run (11:17), the work VM
-    // (measured last 11:05); the sessions are the table of the card above: the subagent (created 11:00), the main
+    // one order, newest first: the test run (requested 11:17), the work VM (measured last 11:05); the sessions are the table of the card above: the subagent (created 11:00), the main
     // session (10:00)
     const kinds = [
       ...screen
         .getByTestId('consumption.breakdown')
-        .querySelectorAll<HTMLElement>(
-          '[data-testid="consumption.workvm"], [data-testid="consumption.test-run"], [data-testid="consumption.job"]',
-        ),
-    ].map((node) => `${node.dataset.testid} ${node.dataset.job ?? ''}`.trim());
-    expect(kinds).toEqual([
-      'consumption.job j-000000000002',
-      'consumption.job j-000000000001',
-      'consumption.test-run',
-      'consumption.workvm',
-    ]);
+        .querySelectorAll<HTMLElement>('[data-testid="consumption.workvm"], [data-testid="consumption.test-run"]'),
+    ].map((node) => node.dataset.testid);
+    expect(kinds).toEqual(['consumption.test-run', 'consumption.workvm']);
     expect(screen.getAllByTestId('consumption.session.row').map((node) => node.dataset.role)).toEqual([
       'subagent',
       'main',
@@ -407,38 +331,12 @@ describe('the tab Consumption', () => {
       return section;
     };
     const sessions = await card('Sessions of this task');
-    const breakdown = await card('Per work VM, test run and job');
+    const breakdown = await card('Per work VM and test run');
     expect(sessions).not.toBe(breakdown);
     expect(sessions).toHaveAccessibleName('Sessions of this task');
-    expect(breakdown).toHaveAccessibleName('Per work VM, test run and job');
+    expect(breakdown).toHaveAccessibleName('Per work VM and test run');
     const titles = screen.getAllByRole('heading', { level: 2 }).map((heading) => heading.id);
     expect(new Set(titles).size).toBe(titles.length);
-  });
-
-  it('keeps the time running while only a job runs', async () => {
-    vi.useFakeTimers({ toFake: ['Date'] });
-    vi.setSystemTime(Date.parse('2026-11-21T12:00:00.000Z'));
-    const t = await consumptionTab(() => consumptionBody(TASK));
-    const job = {
-      workvm_id: 'mac-0a1b2c3d',
-      job_id: 'j-000000000003',
-      kind: 'exec',
-      command: 'xcodebuild',
-      state: 'running',
-      exit_code: null,
-      started_at: '2026-11-21T11:59:00.000Z',
-      ended_at: null,
-      duration_ms: 1_000, // the runner's first write; the run time grows from the start
-      output: '',
-      output_bytes: 0,
-    };
-    act(() => putEvents(t.store, t.wg, [verified(t, 'workvm.run', job, { seq: 1 })]));
-    await waitFor(() =>
-      expect(screen.getByTestId('consumption.jobs')).toHaveTextContent(
-        '1 (running: 1) · waited 0 s for a VM · ran 1 min',
-      ),
-    );
-    expect(screen.getByTestId('consumption.job')).toHaveTextContent('running · dedicated Mac');
   });
 
   it('says when its page limit left older machine events out', async () => {
@@ -453,7 +351,7 @@ describe('the tab Consumption', () => {
       }),
     );
     expect(await screen.findByTestId('consumption.machines-cut')).toHaveTextContent(
-      'Only the newest 10,000 events of work VMs, Macs, test runs and jobs were read',
+      'Only the newest 10,000 events of Macs and test runs were read',
     );
     expect(t.client.of(`GET /v1/scopes/${t.wg}/events`)).toHaveLength(10);
     cleanup();
@@ -478,35 +376,34 @@ describe('the tab Consumption', () => {
       },
     );
     expect(await screen.findByTestId('consumption.runtime')).toHaveTextContent(
-      'Sessions 1 h 20 min · work VMs and dedicated Macs: loading …',
+      'Sessions 1 h 20 min · work VMs 1 min measured · dedicated Macs: loading …',
     );
     expect(screen.getByTestId('consumption.test-runs')).toHaveTextContent('loading …');
     expect(screen.getByTestId('consumption.reserved')).toHaveTextContent('loading …');
     await act(async () => release());
     expect(screen.getByTestId('consumption.runtime')).toHaveTextContent(
-      'work VMs and dedicated Macs: could not be read',
+      'work VMs 1 min measured · dedicated Macs: could not be read',
     );
-    expect(screen.getByTestId('consumption.jobs')).toHaveTextContent('could not be read');
+    expect(screen.getByTestId('consumption.test-runs')).toHaveTextContent('could not be read');
     expect(screen.getByTestId('consumption.reserved')).toHaveTextContent('could not be read');
     // "Reload" pulls the machine events again (a failed pull is not kept) ...
     pull = () => Promise.reject(new HubError('unavailable', 503));
     const before = pulls;
     fireEvent.click(screen.getByTestId('consumption.reload'));
     await waitFor(() => expect(pulls).toBe(before + 1));
-    expect(screen.getByTestId('consumption.jobs')).toHaveTextContent('could not be read');
+    expect(screen.getByTestId('consumption.test-runs')).toHaveTextContent('could not be read');
     // ... and so does a resync of the live channel (frames may have been lost; the account session refreshes the
     // shown views on it, core/account/session.ts)
     pull = () => Promise.resolve(NO_EVENTS());
     act(() => refreshShown(t.store));
-    await waitFor(() => expect(screen.getByTestId('consumption.runtime')).toHaveTextContent('work VMs 0 s'));
-    expect(screen.getByTestId('consumption.jobs')).not.toHaveTextContent('could not be read');
+    await waitFor(() => expect(screen.getByTestId('consumption.runtime')).toHaveTextContent('dedicated Macs 0 s'));
+    expect(screen.getByTestId('consumption.test-runs')).not.toHaveTextContent('could not be read');
     expect(pulls).toBe(before + 2);
     // a done pull is not reused by "Reload": it reads the events anew
     fireEvent.click(screen.getByTestId('consumption.reload'));
     await waitFor(() => expect(pulls).toBe(before + 3));
-    // while the tab is open it shows the task: the live channel stores its test runs and jobs (bulk kinds)
+    // while the tab is open it shows the task: the live channel stores its test runs (a bulk kind)
     expect(skips(t.store, 'test.run', TASK, null)).toBe(false);
-    expect(skips(t.store, 'workvm.run', TASK, null)).toBe(false);
     // an answer of the pull after the tab closed changes nothing; a closed tab shows the task no more
     cleanup();
     expect(skips(t.store, 'test.run', TASK, null)).toBe(true);
@@ -527,7 +424,7 @@ describe('the tab Consumption', () => {
 
   it('keeps its machine events in the bounded event store and says when it still dropped some', async () => {
     const t = await consumptionTab(() => consumptionBody(TASK));
-    await waitFor(() => expect(screen.getByTestId('consumption.runtime')).toHaveTextContent('work VMs 0 s'));
+    await waitFor(() => expect(screen.getByTestId('consumption.runtime')).toHaveTextContent('dedicated Macs 0 s'));
     const entry = (seq: number, kind: string): EventEntry => ({
       org: t.org,
       scopeId: t.wg,
@@ -541,8 +438,8 @@ describe('the tab Consumption', () => {
     });
     const many = (from: number, count: number, kind: string) =>
       Array.from({ length: count }, (_, index) => entry(from + index, kind));
-    // a job of the task, then the bulk class over its bound with the task's output: the open tab keeps the job
-    act(() => putEvents(t.store, t.wg, [entry(1, 'workvm.run')]));
+    // a test run of the task, then the bulk class over its bound with the task's output: the open tab keeps the run
+    act(() => putEvents(t.store, t.wg, [entry(1, 'test.run')]));
     act(() => putEvents(t.store, t.wg, many(10, MAX_EVENTS + 10, 'session.output')));
     expect(t.store.getState().events[t.wg]!.entries.has(1)).toBe(true);
     expect(screen.queryByTestId('consumption.machines-evicted')).toBeNull();
@@ -569,7 +466,7 @@ describe('the tab Consumption', () => {
     cleanup();
     mount(t, [{ path: '/', element: <ConsumptionTab orgId={t.org} taskId={TASK} /> }], '/');
     await waitFor(() => expect(pulls).toBe(2));
-    expect(await screen.findByTestId('consumption.runtime')).toHaveTextContent('work VMs 0 s');
+    expect(await screen.findByTestId('consumption.runtime')).toHaveTextContent('work VMs 1 min measured');
   });
 
   it('reads the figures again every minute while the task works, not when it rests', async () => {

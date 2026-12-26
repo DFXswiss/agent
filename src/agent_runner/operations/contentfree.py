@@ -12,7 +12,7 @@ them:
 - `result(op_type, result)` is the `result` of the `operation.result` event (`pipeline._finish`): the result with
   every content field replaced by its size and SHA-256 (`CONTENT_RESULTS`), the patches of `github.get_pull_request`
   and the log excerpts of `github.get_job_logs` left out;
-- `program(command)` is what a `test.run`, `workvm.run` or `operation.params` keeps of a command: the program name
+- `program(command)` is what a `test.run` or `operation.params` keeps of a command: the program name
   only - its first whitespace-separated word, at most `PROGRAM_KEPT` characters and only when it is a plain word, else
   nothing - because already a command's first line can be code (owner decision of 2026-12-12); `run_command` adds the
   whole command's size, SHA-256 and line count for a run event.
@@ -70,7 +70,7 @@ def lines(text: str) -> int:
 
 
 def run_command(command: str) -> dict[str, Any]:
-    """What a run event (`test.run`, `workvm.run` of a work VM or a Mac) keeps of its command: the program name
+    """What a run event (`test.run`) keeps of its command: the program name
     (`program`, `""` when the first word is no plain word - the event's `command` is required) with the whole
     command's size, SHA-256 and line count."""
     return {

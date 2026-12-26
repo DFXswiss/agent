@@ -108,6 +108,7 @@ While the hub switch `mac_booking` is on and the runner announced `mac.booking`,
 - Every command is a `workvm.run` record (13-work-vm.md §8) with the `mac_id` as `workvm_id`; the final record of a long
   output names its log `{bytes, kept: "machine"}`: the complete output stays on the Mac until it is released and
   erased, the hub stores no full log (ADR-080, addendum of 2026-12-12).
+  Since [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md) no command is recorded.
 - `workvm_status` with `target: "mac"` answers `{mac, jobs}`: `mac` null or `{mac_id, state: "assigned"|"releasing",
   scope, box, model, chip, cpus, memory_gib, disk_gib, account, purpose, until, created_at, last_used_at}`.
 - `workvm_sync` mirrors into and out of `/workspace` on the Mac with the rules of 13-work-vm.md §3.
@@ -280,6 +281,7 @@ Runtime of a dedicated Mac
   started_at, ended_at, runtime_ms}`; `box`, `model`, `chip` null while waiting and after a wait that ended without a
   box.
 - `workvm.run` of a command on the Mac (`workvm_id` = `mac_id`).
+  Not written any more since [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md).
 
 ## 9. Capacity, device overview, billing
 - The heartbeat's `capacity` gains `macs_total` (boxes not retired), `macs_free`, `macs_assigned`, `macs_erasing`

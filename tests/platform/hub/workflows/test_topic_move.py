@@ -33,7 +33,7 @@ import psycopg
 import pytest
 from psycopg.rows import dict_row
 
-from agent_hub.audit.chain import AUDIT_LOCK, append_audits, touch
+from agent_hub.audit.chain import AUDIT_LOCK, append_audits
 from agent_hub.automation import engine
 from agent_hub.db.pool import transaction
 from agent_hub.sessions import rows
@@ -725,7 +725,7 @@ def test_the_tasks_a_step_passed_over_are_taken_a_batch_at_a_time(desk: Desk, mo
     with desk.hub.pool.connection() as connection:
         due = moves.due(connection, desk.hub.clock())
         assert due is not None
-        assert moves.warm(connection, due, desk.hub.clock()) == ordered[:5]
+        assert moves.warm(connection, due) == ordered[:5]
     with desk.hub.pool.connection() as holder, holder.transaction():
         # the first of the batch is held again: it stays remembered behind the five not tried yet
         holder.execute("SELECT 1 FROM hub.task WHERE id = %s FOR UPDATE", (ordered[0],))
@@ -814,9 +814,9 @@ def test_a_step_reads_the_pages_of_its_next_tasks_before_it_takes_a_lock(
     order: list[str] = []
     real_warm, real_step = moves.warm, moves.step
 
-    def warm(connection: Any, move: moves.Move, now: Any = None) -> list[UUID]:
+    def warm(connection: Any, move: moves.Move) -> list[UUID]:
         order.append("warm")
-        return real_warm(connection, move, now)
+        return real_warm(connection, move)
 
     def step(*args: Any, **kwargs: Any) -> int | None:
         order.append("step")
@@ -829,33 +829,6 @@ def test_a_step_reads_the_pages_of_its_next_tasks_before_it_takes_a_lock(
     assert order == ["warm", "step"]
     _drain(desk)
     assert _held(desk, tasks) == [own[0]] * 3
-
-
-def test_a_step_reads_the_leaves_of_the_hash_index_its_audit_rows_go_to_before_its_locks(
-    desk: Desk, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The leaf of the index of the hash (`audit_hash_key`) a new audit row goes to follows from its hash, so the read
-    ahead builds the very rows the step appends - same tasks, same status, same time - and reads the places of their
-    hashes before the locks (`chain.touch`): the hashes it read are those the step's append stores, when no other row
-    came first. An append that read 4 such leaves from the disk took 168.8 ms at 100,000 tasks (inventory M-PR2190)."""
-    monkeypatch.setattr(moves, "BATCH", 2)
-    monkeypatch.setattr(moves, "PASS_STEPS", 1)
-    _subject, tasks, _new, _own = _changed(desk, count=3)
-    touched: list[list[str]] = []
-
-    def touching(connection: Any, rows: Any) -> list[str]:
-        found = touch(connection, rows)
-        touched.append(found)
-        return found
-
-    monkeypatch.setattr(moves, "touch", touching)
-    (top,) = desk.rows("SELECT max(seq) FROM hub.audit")[0]
-    assert moves.run(_context(desk)) == 2
-    stored_hashes = [row[0] for row in desk.rows("SELECT hash FROM hub.audit WHERE seq > %s ORDER BY seq", top)]
-    assert [len(found) for found in touched] == [2]
-    assert stored_hashes == touched[0]
-    _drain(desk)
-    assert len(tasks) == 3
 
 
 AUDIT_WAITERS = (

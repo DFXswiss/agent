@@ -789,6 +789,7 @@ The hub orders the points by offset and computes what both show of them (E-58, `
 known, never 0) and the `summary` (points, missed points, the largest job bytes, the smallest available bytes, the
 largest pressure, the most cores, the peak - the cgroup's, else the largest measured bytes - and the OOM kill); the web
 and the agent tool only show them.
+Since [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md) a work VM job has no card of its own (no `workvm.run` is written); its timeline is read by its ID as before.
 A CI check's job (`j-…`) is named by its `ci.check` event (`job_id`), whose row in the
 task tab "CI" opens the same timeline (06-web.md §5.6a), and by its audit row `ci.job` (stage `ended`, detail
 `job_id`); `agent-platform test show <j-…> --task <task>` gives it with `job` null (a CI job has no `workvm.run`

@@ -312,7 +312,7 @@ its content moves to a volume without one, with supported commands only (`agent_
   - when it restarts (no resume);
   - and always on a boundary failure (a watcher that is only missing: after 3 minutes, HOT-57).
 
-  Every run is a `workvm.run` event of the session (the command's program name with its size, SHA-256 and line count, exit code, duration, the output's size; no output since the owner decision of 2026-12-12: the session reads it with `workvm_output`).
+  No run is logged since [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md); the session reads its output with `workvm_output`, and the runner's log names every deletion of a work VM with its reason (`runner.workvm deleted`).
 - Monitoring: device → VM → session → work VM (CPU, RAM, disk, network, runtime).
   With slot accounts, the host
   values may be empty without root (decision MON-3); size, state and runtime are always there.

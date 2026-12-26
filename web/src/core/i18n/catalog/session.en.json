@@ -53,6 +53,5 @@
   "overview.reachable": "reachable",
   "overview.unreachable": "not reachable",
   "overview.workvm": "Work VM time",
-  "overview.workvm.task": "{task} in the task",
-  "overview.workvm.task.running": "{task} in the task (running)"
+  "overview.workvm.task": "{task} in the task"
 }

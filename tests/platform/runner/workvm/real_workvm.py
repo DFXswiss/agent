@@ -199,9 +199,6 @@ async def main(image: str, prefix: str) -> dict[str, Any]:  # noqa: PLR0915 - on
         with psycopg.connect(admin, autocommit=True) as conn:
             conn.execute(f"DROP DATABASE {name}")
     measured["events"] = [(kind, body.get("state"), body.get("kind"), body.get("exit_code")) for kind, body in events]
-    measured["runtime_ms"] = [
-        body["runtime_ms"] for kind, body in events if kind == "workvm.state" and body["state"] == "deleted"
-    ]
     assert ORG
     return measured
 

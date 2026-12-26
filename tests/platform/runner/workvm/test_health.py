@@ -120,15 +120,14 @@ def test_an_answer_without_an_alarm_logs_nothing(world: World) -> None:
 def test_the_teardown_of_a_silent_vm_does_not_ask_it(world: World) -> None:
     async def body(vms: WorkVms) -> list[str]:
         vm = await vms.obtain(session(), scope="task", cpus=4)
-        vms._started(vm, session(), "j-00000000000a", "exec", "sleep 1000")
+        vms._started(vm, session(), "j-00000000000a", "sleep 1000")
         vms.alerted.add(vm.id)
         world.shell_calls.clear()
         await vms.delete(vm, reason="released")
         return [command for _vm, command in world.shell_calls]
 
-    assert world.run(body) == []  # the open run is recorded `lost` without a call
-    (run,) = [body for _identity, kind, body in world.events if kind == "workvm.run"]
-    assert run["state"] == "lost"
+    assert world.run(body) == []  # the open job is lost without a call
+    assert sum("runner.workvm job_lost job_id=j-00000000000a" in line for line in world.logs) == 1
 
 
 def test_the_unresponsive_count_is_a_device_metric() -> None:

@@ -44,6 +44,7 @@ import { SessionGraph } from './SessionGraph';
 import { SessionAccess } from './SessionAccess';
 import { SessionOverview } from './SessionOverview';
 import { WorkvmPanel } from './WorkvmPanel';
+import { useSessionWorkvms } from './WorkvmRuntime';
 import { CARD_BODY, FACT_LABEL, FACT_VALUE, FACTS, PAGE } from '../task/look';
 import { PAGE_TITLE } from '../../calm/Page';
 import { Timeline } from '../../task-tabs/chat/Timeline';
@@ -185,7 +186,8 @@ function SessionView({ entry }: { readonly entry: SessionEntry }) {
   const tabs = TAB_IDS.map((id) => ({ id, label: t(`session.tab.${id}`) }));
   const active = activeTab(location.search, tabs);
   const { org_id: org, wg_id: wg, task_id: task, session_id: session } = entry.row;
-  // the chat events of the task (also the `workvm.state` events of the header), whichever tab is open
+  const workvms = useSessionWorkvms(entry.row);
+  // the chat events of the task, whichever tab is open
   useEffect(() => {
     pullOnce(app.tasks, org, wg, { kinds: CHAT_KINDS, task }).catch(() => 0);
   }, [app, org, wg, task]);
@@ -212,11 +214,11 @@ function SessionView({ entry }: { readonly entry: SessionEntry }) {
         </div>
       </header>
       <SessionGraph entry={entry} />
-      <SessionOverview entry={entry} />
+      <SessionOverview entry={entry} workvms={workvms} />
       {/* the subscriptions that served the session beside its work VM, one below the other where they do not fit */}
       <div className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,27rem),1fr))] items-stretch gap-6">
         <SubscriptionsCard session={session} />
-        <WorkvmPanel wg={wg} task={task} session={session} />
+        <WorkvmPanel task={task} session={session} workvms={workvms} />
       </div>
       {/* the conversation card: the session's views as the card's tabs, the open view below them */}
       <section className="flex min-w-0 flex-col gap-4 rounded-xl border border-gray-200 bg-white pb-4">

@@ -8,8 +8,8 @@
   free box is booked with its allocation in one transaction (`records.allocate`): exclusive by database rule. The
   runner then creates the allocation's own administrator account on the box (`agent-<8 hex>`) and writes `mac.state`
   `assigned`.
-- **release** (`mac.release`, idle, expiry, session end, task close, credit, an unreachable box): the open runs are
-  recorded (`lost` while running), `mac.state` `released` with the runtime written, and the box
+- **release** (`mac.release`, idle, expiry, session end, task close, credit, an unreachable box): its open
+  jobs are forgotten, `mac.state` `released` with the runtime written, and the box
   goes to **erasing** at once.
 - **erase pass**: asks the box's eraser (`erase.Eraser`) how far it is; a box whose erase is done is **verified**
   (`verify`: new host key, new generation, no account but the controller's, no `/workspace`, the helper answers) and
@@ -24,7 +24,7 @@
 - **calls** of the work VM tools with `target: "mac"` (`journal.py` of the work VM area): resolved from the session
   that carried the call (a subagent only its own session Mac, a main session its own, else the task's), never from
   arguments. Commands, output, kill, status and the workspace mirror use the protocol of the work VM's job helper
-  (`agent_runner.workvm.jobs`, `.sync`); every command is a `workvm.run` record with the `mac_id` as `workvm_id`.
+  (`agent_runner.workvm.jobs`, `.sync`); a command is no event (ADR-3022).
 - **restart**: allocations are kept (the box keeps the work); a Mac whose session or task is no longer active on this
   device is released, an unfinished release finished, a box left `assigned` without an allocation erased.
 """
@@ -49,7 +49,6 @@ from agent_runner.mac import records
 from agent_runner.mac.box import CONTROL_USER, Control, MacError, fingerprint
 from agent_runner.mac.erase import Eraser, Status
 from agent_runner.mac.records import Box, Mac
-from agent_runner.operations import contentfree
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.sessions import records as session_records
 from agent_runner.sessions.records import LocalSession
@@ -61,7 +60,6 @@ from agent_runner.workvm.manager import (
     ANSWER_RESERVE,
     CALL_MARGIN,
     NO_CREDIT,
-    ON_MACHINE,
     RUN_OUTPUT_LIMIT,
     SYNC_LIMIT,
     SYNC_TIMEOUT,
@@ -989,70 +987,26 @@ class Macs:
         session = mac.holder_session_id or mac.session_id or mac.requested_by
         await self._emit(Identity(mac.org_id, mac.wg_id, task, session), body)
 
-    async def _emit(self, identity: Identity, body: Mapping[str, Any], kind: str = "mac.state") -> None:
+    async def _emit(self, identity: Identity, body: Mapping[str, Any]) -> None:
         try:
-            await self.deps.emit(identity, kind, body)
+            await self.deps.emit(identity, "mac.state", body)
         except Exception as error:  # an event that cannot be written must not break the Mac; the log keeps the fact
-            self.deps.log(f"runner.mac event_failed kind={kind} error={type(error).__name__}")
+            self.deps.log(f"runner.mac event_failed kind=mac.state error={type(error).__name__}")
 
-    async def _record(
-        self, box: Box, job_id: str, view: JobView, *, state: str | None = None, initial: bool = False
-    ) -> None:
-        """The `workvm.run` record of a job (the work VM's rule: at its start and once final; the final record of a
-        long output names its log, kept on the Mac while it is assigned - the hub stores no full log, ADR-080 addendum
-        of 2026-12-12)."""
-        run = self.runs.get(job_id)
-        final = (state or view.state) != "running"
-        if run is None or (not final and not initial):
-            return
-        log = None
-        if final:
-            del self.runs[job_id]
-            if view.output_bytes > RUN_OUTPUT_LIMIT:
-                log = {"bytes": view.output_bytes, "kept": ON_MACHINE}
-        await self._write_run(run, job_id, view, state=state, final=final, log=log)
-
-    async def _write_run(
-        self,
-        run: Run,
-        job_id: str,
-        view: JobView,
-        *,
-        state: str | None,
-        final: bool,
-        log: dict[str, Any] | None = None,
-    ) -> None:
-        # no output and only the program name with the command's size, SHA-256 and line count
-        # (`operations.contentfree`, owner decision of 2026-12-12)
-        body: dict[str, Any] = {
-            "workvm_id": run.workvm_id,
-            "job_id": job_id,
-            "kind": run.kind,
-            **contentfree.run_command(run.command),
-            "state": state or view.state,
-            "exit_code": view.exit_code,
-            "started_at": iso(run.started_at),
-            "ended_at": iso(self.deps.now()) if final else None,
-            "duration_ms": view.duration_ms,
-            "output_bytes": view.output_bytes,
-        }
-        if log is not None:
-            body["log"] = log
-        await self._emit(run.identity, body, kind="workvm.run")
+    def _record(self, job_id: str, view: JobView) -> None:
+        """Take a known job that ended out of `runs`. Nothing of it is written as an event, as of a work VM's job
+        (ADR-3022); its complete output stays on the Mac while it is assigned (`workvm_output`)."""
+        if view.state != "running":
+            self.runs.pop(job_id, None)
 
     async def _settle_runs(self, box: Box, mac: Mac, *, at_teardown: bool) -> None:
-        """Record the final state of the open runs of the Mac; at teardown a still running job is `lost`."""
+        """Take the open jobs of the Mac that ended out of `runs`; at teardown every one."""
         for job_id in [job_id for job_id, run in self.runs.items() if run.workvm_id == mac.id]:
-            try:
-                view = await self._wait(box, {"job_id": job_id, "wait_seconds": 0, "limit": RUN_OUTPUT_LIMIT})
-            except (WorkVmError, MacError, OSError):
-                if not at_teardown:
-                    raise
-                view = JobView(job_id, "", "running", None, "", 0, 0, 0)
-            if view.state == "running" and at_teardown:
-                await self._record(box, job_id, view, state="lost")
-            elif view.state != "running":
-                await self._record(box, job_id, view)
+            if at_teardown:
+                del self.runs[job_id]
+                continue
+            view = await self._wait(box, {"job_id": job_id, "wait_seconds": 0, "limit": RUN_OUTPUT_LIMIT})
+            self._record(job_id, view)
 
     # -- tool calls --------------------------------------------------------------------------------------------
 
@@ -1087,7 +1041,7 @@ class Macs:
             if tool == "workvm_output":
                 wait = remaining(float(arguments.get("wait_seconds", 30)), begun, ANSWER_RESERVE)
                 view = await self._wait(box, {**arguments, "wait_seconds": wait})
-                await self._record(box, view.job_id, view)
+                self._record(view.job_id, view)
                 return view.result()
             if tool == "workvm_kill":
                 return await self._kill(box, arguments)
@@ -1147,7 +1101,6 @@ class Macs:
         self.runs[job_id] = Run(
             identity=Identity(session.org_id, session.wg_id, session.task_id, session.id),
             workvm_id=mac.id,
-            kind="exec",
             command=command,
             started_at=self.deps.now(),
         )
@@ -1171,10 +1124,9 @@ class Macs:
         if started.returncode != 0:
             raise WorkVmError("workvm_answer_invalid")
         self._started(mac, session, job_id, command)
-        await self._record(box, job_id, JobView(job_id, command, "running", None, "", 0, 0, 0), initial=True)
         wait = remaining(float(arguments.get("wait_seconds", 30)), begun, ANSWER_RESERVE)
         view = await self._wait(box, {"job_id": job_id, "wait_seconds": wait}, command)
-        await self._record(box, job_id, view)
+        self._record(job_id, view)
         result = view.result()
         if synced is not None:
             result["synced"] = synced
@@ -1208,7 +1160,7 @@ class Macs:
             jobs.kill_argv(job_id, str(arguments.get("signal", "TERM"))), stdin=None, timeout=10.0, limit=4096
         )
         view = await self._wait(box, {"job_id": job_id, "wait_seconds": 2})
-        await self._record(box, job_id, view)
+        self._record(job_id, view)
         return view.result()
 
     async def _jobs(self, box: Box) -> list[dict[str, Any]]:

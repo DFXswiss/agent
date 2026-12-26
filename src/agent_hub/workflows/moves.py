@@ -40,11 +40,9 @@ walks the index entries of the tasks moved before (`step`). A status of which th
 list; at most `PROBES_MAX` such statuses per step. A move whose list is empty ends `done`. A step is idempotent - a task
 that holds its final status is no task of the list - and a step rolled back by a crash is done again by the next pass.
 
-**The pages before the locks** (`warm`). Before its transaction a step reads, without any lock, the pages its update and
-its append will touch: the next tasks' rows, the places of their audit rows in the audit's indexes by task, and the
-leaves of the index of the hash where their audit rows go (`agent_hub.audit.chain.touch`, with the rows the step will
-append, built from the same reads and the same time). Under its locks it then finds them in the shared buffers; it
-decides nothing by that read and reads everything again.
+**The pages before the locks** (`warm`). Before its transaction a step reads, without any lock, the pages its update
+and its append will touch: the next tasks' rows and the places of their audit rows in the audit's indexes by task.
+Under its locks it then finds them in the shared buffers; it decides nothing by that read and reads everything again.
 
 **Why the audit append stays in the step's transaction.** The rows of a step's tasks and their audit rows commit
 together, under the task rows' locks and the topic's configuration rows: so every moved task has exactly one audit row
@@ -131,7 +129,7 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK, AuditRow, append_audit, append_audits, touch
+from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK, AuditRow, append_audit, append_audits
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
@@ -546,8 +544,7 @@ WARM_SQL = (
     "SELECT max(t.status_at) FROM hub.task t WHERE t.id = ANY(%(tasks)s::uuid[])",
     # the place of each task's newest audit row in every index of the audit by task, where the append writes its new
     # entry: audit_task, audit_org_target_newest and audit_org_target_action_newest (each read takes its index, checked
-    # by the volume test's plans); the leaf of `audit_hash_key` a new row goes to follows from its hash, which only the
-    # append computes, so it cannot be read ahead
+    # by the volume test's plans)
     "SELECT (SELECT a.seq FROM hub.audit a WHERE a.task_id = x ORDER BY a.seq DESC LIMIT 1)"
     " FROM unnest(%(tasks)s::uuid[]) x",
     "SELECT (SELECT a.seq FROM hub.audit a WHERE a.org_id = %(org)s AND a.target_id = x::text AND a.seq > 0"
@@ -558,16 +555,13 @@ WARM_SQL = (
 """The reads of `warm`, each over the at most `BATCH` next tasks of a step."""
 
 
-def warm(connection: Connection, move: Move, now: datetime | None = None) -> list[UUID]:
+def warm(connection: Connection, move: Move) -> list[UUID]:
     """Read the pages the next step of `move` will touch, before it takes any lock (ADR-1191 section 3): the next
     tasks of the move's first status above its cursor (as `step` will find them unless a change or a person comes
-    first), their rows and the places of their audit rows in the audit's indexes by task - and, with `now` (the time
-    the step will run with), the leaves of the index of the hash (`audit_hash_key`) where their audit rows go if no
-    other row comes first (`touch`): the rows are those the step will append, built here from the same reads. The
-    step's update and its audit append then find the pages in the shared buffers instead of reading them from the disk
-    while it holds the configuration rows, the task rows and the audit lock, which a request waits for: an append that
-    read 4 hash leaves from the disk took 168.8 ms at 100,000 tasks (inventory M-PR2190). A plain read in a transaction
-    of its own, which waits for no lock and decides nothing - the step reads everything again under its locks. The
+    first), their rows and the places of their audit rows in the audit's indexes by task. The step's update and its
+    audit append then find the pages in the shared buffers instead of reading them from the disk while it holds the
+    configuration rows, the task rows and the audit lock, which a request waits for. A plain read in a transaction of
+    its own, which waits for no lock and decides nothing - the step reads everything again under its locks. The
     tasks it read (none when the move has none left above its cursor).
 
     First it reads the index entries of the tasks the last step moved away (from `swept`, the cursor before that step,
@@ -607,16 +601,6 @@ def warm(connection: Connection, move: Move, now: datetime | None = None) -> lis
         return []
     for query in WARM_SQL:
         connection.execute(query, {"tasks": tasks, "org": move.org_id}).fetchall()
-    if now is not None:
-        target, cause, person = _final(connection, move.org_id, move.topic_id, first)
-        if target != first:
-            columns = ", ".join(_TASK_COLUMNS)
-            moving = connection.execute(
-                f"SELECT {columns}, %s::uuid, created_at FROM hub.task WHERE id = ANY(%s::uuid[]) AND topic_id = %s"
-                " AND status_id = %s AND org_id = %s",
-                (target, tasks, move.topic_id, first, move.org_id),
-            ).fetchall()
-            touch(connection, _audit_rows(moving, first, cause, person, now))
     return tasks
 
 
@@ -806,7 +790,7 @@ def _one_step(context: Any, move: Move) -> int:
     now = context.clock()
     try:
         with context.pool.connection() as connection:
-            warm(connection, move, now)
+            warm(connection, move)
     except Exception as error:
         # a read that decides nothing: the step goes on and reads the pages itself
         LOG.warning("workflows.moves: the pages of a step could not be read ahead: %s", type(error).__name__)

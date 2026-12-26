@@ -948,11 +948,11 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `session show --session`
   - State: done
 - Action: session-workvm
-  - Screen: screens/session (work VM panel and runtime, KOR-29)
+  - Screen: screens/session (work VM panel and measured runtime, KOR-29, ADR-3022)
   - Command: `session workvm --session`
   - State: done
 - Action: task-workvm-items
-  - Screen: screens/task (work VM runs and states in the chat)
+  - Screen: screens/task (work VM runs and states in the chat, those stored before ADR-3022)
   - Command: `task show`, `task follow`
   - State: done
 - Action: test-runs
