@@ -9,9 +9,9 @@ part that could not be read is an error, never "no difference").
 What is recorded:
 
 - `volumes`: the bytes in use of every APFS volume and the free bytes of every container;
-- `entries`: every directory entry down to `DEPTH` levels below each root (`ROOTS`; `DEPTHS` where the instances lie
-  deeper) with its kind, its allocated bytes (a directory with everything below it, a hard link once) and the number of
-  entries below it, so an empty directory or file left further down counts as well;
+- `entries`: every directory entry down to `DEPTH` levels below each root (`default_roots`; `DEPTHS` where the instances
+  lie deeper) with its kind, its allocated bytes (a directory with everything below it, a hard link once) and the number
+  of entries below it, so an empty directory or file left further down counts as well;
 - `processes`: how many processes run per account and program (no arguments: they may hold content), without the reading
   itself: this process, the ones it descends from and the ones it starts;
 - `accounts` and `mounts`;
@@ -28,6 +28,7 @@ import argparse
 import json
 import os
 import plistlib
+import pwd
 import stat
 import subprocess
 import sys
@@ -37,12 +38,10 @@ from typing import Any
 
 MIB = 1024 * 1024
 DEPTH = 2
-ROOTS = (
-    "/Users/agentrunner/.lima",
-    "/Users/agentrunner/.local/share/agent-runner",
-    "/private/var/agent-workvm",
-    "/private/var/agent-workvm.quota",
-)
+RUNNER_ACCOUNT = "agentrunner"
+HOME_ROOTS = (".lima", ".local/share/agent-runner")
+"""Below the home of the runner's account, which the device's account database names (`default_roots`)."""
+ROOTS = ("/private/var/agent-workvm", "/private/var/agent-workvm.quota")
 DEPTHS = {"/private/var/agent-workvm": 3}
 """The slots' instances lie at `<root>/<account>/lima/<instance>`: each one is listed by its name."""
 PARTS = ("volumes", "entries", "processes", "accounts", "mounts", "hub")
@@ -56,6 +55,12 @@ Run = Callable[[Sequence[str]], bytes]
 def system(argv: Sequence[str]) -> bytes:
     """The output of one read-only system program; a failure ends the record."""
     return subprocess.run(list(argv), check=True, capture_output=True, timeout=60).stdout
+
+
+def default_roots() -> list[str]:
+    """The runner's own directories; a device without the runner's account ends the record with an error."""
+    home = pwd.getpwnam(RUNNER_ACCOUNT).pw_dir
+    return [*(os.path.join(home, below) for below in HOME_ROOTS), *ROOTS]
 
 
 def allocated(path: str, seen: set[tuple[int, int]]) -> tuple[int, int]:
@@ -198,7 +203,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     comparing.add_argument("--drift-mib", type=int, default=0)
     args = parser.parse_args(argv)
     if args.command == "record":
-        found = record(args.root or ROOTS, args.hub)
+        found = record(args.root or default_roots(), args.hub)
         print(json.dumps(found, indent=1, sort_keys=True))
         return 0
     try:

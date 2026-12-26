@@ -12,6 +12,7 @@ import shutil
 import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -159,6 +160,22 @@ def test_an_instance_of_a_slot_is_listed_by_its_name(tmp_path: Path, monkeypatch
     assert "/private/var/agent-workvm" in ds.ROOTS
     monkeypatch.setattr(ds, "DEPTHS", {str(tmp_path): 3})
     assert str(left) in ds.record([str(tmp_path)], HUB, device(), READING)["entries"]
+
+
+def test_the_default_roots_lie_below_the_home_the_account_database_names(monkeypatch: pytest.MonkeyPatch) -> None:
+    homes = {"agentrunner": "/homes/runner"}
+    monkeypatch.setattr(ds.pwd, "getpwnam", lambda name: SimpleNamespace(pw_dir=homes[name]))
+    monkeypatch.setattr(ds, "record", lambda roots, hub: {"roots": roots})
+    assert ds.default_roots() == [
+        "/homes/runner/.lima",
+        "/homes/runner/.local/share/agent-runner",
+        "/private/var/agent-workvm",
+        "/private/var/agent-workvm.quota",
+    ]
+    assert ds.main(["record", "--hub", "vms=0"]) == 0
+    homes.clear()
+    with pytest.raises(KeyError):
+        ds.main(["record", "--hub", "vms=0"])
 
 
 def test_the_drift_covers_the_volumes_alone(home: Path) -> None:

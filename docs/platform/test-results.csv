@@ -279,7 +279,7 @@ realhub/work logs and workflows,2026-12-25T05:34:26Z,51.796,4,pass,
 
 repository/attacks,2026-12-24T13:34:27Z,22.574,4,pass,
 
-repository/basics,2026-12-26T11:06:41Z,72.896,4,pass,
+repository/basics,2026-12-26T14:36:05Z,86.910,2,fail,2027-01-09T00:00:00Z
 
 repository/ci rules,2026-12-26T12:57:06Z,580.520,2,pass,
 
@@ -303,7 +303,7 @@ runner/crypto,2026-12-26T12:25:25Z,43.765,2,pass,
 
 runner/doctor and enroll,2026-12-26T10:27:00Z,114.687,4,pass,
 
-runner/github,2026-12-26T10:28:04Z,210.106,4,pass,
+runner/github,2026-12-26T14:07:25Z,314.435,4,pass,
 
 runner/github: a38 and approvals,2026-12-25T00:05:19Z,52.843,4,pass,
 
