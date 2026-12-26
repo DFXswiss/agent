@@ -451,7 +451,7 @@ GET /v1/device/logs,5.6,2026-12-25T07:38:21.672Z,
 
 POST /v1/device/loki/claim,4.9,2026-12-26T10:54:48.606Z,
 
-POST /v1/device/loki/query,324.6,2026-12-24T08:53:36.759Z,2027-01-24T00:00:00Z
+POST /v1/device/loki/query,32.2,2026-12-26T13:21:00.537Z,
 
 GET /v1/device/mailboxes,2.3,2026-12-26T09:27:07.510Z,
 
@@ -531,7 +531,7 @@ POST /v1/device/sessions/{session}/browser/live,2.1,2026-12-26T11:10:32.219Z,
 
 GET /v1/device/sessions/{session}/orchestrator,3.7,2026-12-26T10:55:07.151Z,
 
-GET /v1/device/state,2.3,2026-12-25T17:49:50.070Z,
+GET /v1/device/state,7.4,2026-12-26T17:26:03.306Z,
 
 GET /v1/device/subscriptions,3.0,2026-12-26T11:03:02.172Z,
 
