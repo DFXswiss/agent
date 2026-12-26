@@ -356,7 +356,8 @@ def test_with_records_the_executor_takes_the_reviews_of_the_review_columns(recor
 
 def test_the_switched_statement_appends_the_review_columns_to_the_one_from_before() -> None:
     """Review 2 of #2296, defect 4: the executor's statement of the switch off is the one from before the switch."""
-    columns, rest = engine._ROW.split(" FROM hub.", 1)
+    columns, rest = engine._COLUMNS, engine._FROM.removeprefix(" FROM hub.")
+    assert columns + " FROM hub." + rest == engine._ROW
     assert "review" not in columns
     assert "open_blockers" not in engine._ROW + engine._ROW_RECORDED
     assert columns + ", " + review_columns.COLUMNS + " FROM hub." + rest == engine._ROW_RECORDED

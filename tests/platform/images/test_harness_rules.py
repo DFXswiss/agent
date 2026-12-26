@@ -1078,7 +1078,8 @@ SWITCHED = {
         "The hub - not you and not a model - merges a pull request into an allowed base (`develop`) once every"
         " condition holds on exactly its current head:",
         "While the hub merges by itself, every finished pull request of an admin into `develop` of a listed,"
-        " coordinated core repository is one the platform merges by itself, except those that stay with a person below.",
+        " coordinated core repository is one the platform merges by itself, except those that stay with a"
+        " person below.",
         "While the hub merges by itself, a pull request into `develop` of a listed, coordinated core repository that a"
         " task of an admin of the organization created needs no such request:",
     ],

@@ -12,6 +12,7 @@ from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 
 from agent_hub.automerge import conditions, hubdecide, selfmerge, store
@@ -37,7 +38,6 @@ from tests.platform.hub.automerge.test_hubdecide import finished, hub_pass, hub_
 from tests.platform.hub.automerge.test_hubfacts_lifecycle import BUILT, built
 from tests.platform.hub.automerge.test_merge_orders import order, owner
 from tests.platform.hub.contexts.support import Checkpoints
-from tests.platform.hub.contexts.test_pr_watch import scene
 
 UNCLASSED = {"change_class": "none"}
 
@@ -51,6 +51,12 @@ def fresh_memory() -> Iterator[None]:
     hubdecide.TRIED.clear()
     policy.set_hand_over(False)
     policy.configure()
+
+
+@pytest.fixture
+def owner_role(owner: psycopg.Connection[Any]) -> psycopg.Connection[Any]:
+    """The owner's connection to the database (`owner` is a helper of the merge orders here)."""
+    return owner
 
 
 @pytest.fixture
@@ -284,7 +290,7 @@ def members(checkpoints: Checkpoints, *, admin: bool = False) -> None:
 def other_task(checkpoints: Checkpoints, *, admin: bool) -> str:
     """Another task of the workgroup, started by the organization's admin or by its reader, a member."""
     desk, scene_ = checkpoints.outbox.desk, checkpoints.scene
-    task, _session = scene(checkpoints)
+    task, _session = checkpoints.outbox.session()
     desk.execute(
         "UPDATE hub.task SET owner_id = %s WHERE id = %s", scene_.admin.id if admin else scene_.reader.id, task
     )
@@ -335,15 +341,18 @@ def test_a_role_that_changed_counts_at_once(checkpoints: Checkpoints) -> None:
 
 
 @pytest.mark.parametrize("unknown", ["no task", "title", "pushed", "asked", "a task the hub does not know"])
-def test_a_pull_request_whose_person_is_unknown_is_not_merged(checkpoints: Checkpoints, unknown: str) -> None:
+def test_a_pull_request_whose_person_is_unknown_is_not_merged(
+    checkpoints: Checkpoints, owner_role: psycopg.Connection[Any], unknown: str
+) -> None:
     """Without a creation the hub knows it is no admin's: opened on GitHub, or an admin's task only names it in its
     title, pushed to it or watches it."""
     switched(checkpoints, facts(**UNCLASSED))
     desk = checkpoints.outbox.desk
     repo, _number = pull_of(checkpoints)
     admins_task = other_task(checkpoints, admin=True)
-    desk.execute("ALTER TABLE hub.core_pull_task DISABLE TRIGGER USER")
-    desk.execute("UPDATE hub.core_pull_task SET role = 'read' WHERE number = %s", NUMBER)
+    owner_role.execute("ALTER TABLE hub.core_pull_task DISABLE TRIGGER USER")
+    owner_role.execute("UPDATE hub.core_pull_task SET role = 'read' WHERE number = %s", (NUMBER,))
+    owner_role.execute("ALTER TABLE hub.core_pull_task ENABLE TRIGGER USER")
     if unknown == "title":
         desk.execute(
             "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at)"
@@ -380,7 +389,7 @@ def test_of_several_tasks_the_one_that_created_it_counts(checkpoints: Checkpoint
 def test_an_admins_order_merges_a_members_pull_request(
     checkpoints: Checkpoints, recorded: list[str], *, draft: bool
 ) -> None:
-    switched(checkpoints, facts(**UNCLASSED, draft=draft), repo="DFXswiss/api")  # an order names it in lower case
+    switched(checkpoints, facts(**UNCLASSED, draft=draft), repo=OTHER)
     members(checkpoints)
     assert hub_pass(checkpoints) == 0
     [(task,)] = checkpoints.outbox.desk.rows("SELECT DISTINCT task_id::text FROM hub.pr_link")

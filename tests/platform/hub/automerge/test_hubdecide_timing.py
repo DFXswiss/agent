@@ -67,10 +67,12 @@ def timed(call: Any) -> list[float]:
 
 
 def role(owner: psycopg.Connection[Any], scene_: Any, wanted: str) -> None:
-    """The role of the person all tasks of the seed belong to."""
+    """The role of the person all tasks of the seed belong to: `timing_links.LINKS` names the organization's own ID as
+    their owner."""
     owner.execute(
-        "UPDATE hub.org_member SET role = %s WHERE org_id = %s AND principal_id = %s",
-        (wanted, str(scene_.org), scene_.reader.id),
+        "INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq) VALUES (%s, %s, 'user', %s, 0)"
+        " ON CONFLICT (org_id, principal_id) DO UPDATE SET role = EXCLUDED.role",
+        (str(scene_.org), str(scene_.org), wanted),
     )
 
 
@@ -79,6 +81,7 @@ def of_a_member(
     hub: Any,
     now: datetime,
     scene_: Any,
+    *,
     database: HubDatabase,
     measured: dict[str, list[float]],
 ) -> None:
@@ -150,7 +153,7 @@ def test_the_statement_of_the_hubs_decision_stays_below_100_ms(
         measured["every finished pull request"] = timed(lambda: hubdecide._candidates(connection, now, None))
         assert hubdecide._candidates(connection, now, pulls)
         measured["the pull requests of one build"] = timed(lambda: hubdecide._candidates(connection, now, pulls))
-    of_a_member(owner, hub, now, scene_, migrated_db, measured)
+    of_a_member(owner, hub, now, scene_, database=migrated_db, measured=measured)
     # the usual state of production: few or no finished pull requests among many open ones (Review 2 of #2083 at
     # aa7aca36: without the partial index `core_pull_finished` the statement read every open pull request then)
     owner.execute(

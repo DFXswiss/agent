@@ -128,6 +128,7 @@ def _kept_facts() -> dict[str, Any]:
 
 
 def _seed(owner: psycopg.Connection[Any], *, built_ago: timedelta, built_head: str = HEAD) -> store.Pull:
+    """A pull request the task of an admin created (`agent_hub.automerge.admins`), with its kept facts."""
     repo = UUID(str(uuid7()))
     owner.execute(
         "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, reader, reconcile_seconds, private)"
@@ -140,6 +141,21 @@ def _seed(owner: psycopg.Connection[Any], *, built_ago: timedelta, built_head: s
         " 'Invented change', 'dev-one', false, 'open', 'develop', 'feature', %s, now() - interval '1 day',"
         " now() - interval '1 day', 'waiting', true, false, false, now() - interval '1 day', 'reconcile')",
         (uuid7(), ORG, repo, HEAD),
+    )
+    task, admin = uuid7(), uuid7()
+    owner.execute(
+        "INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq) VALUES (%s, %s, 'user', 'admin', 0)",
+        (ORG, admin),
+    )
+    owner.execute(
+        "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
+        " VALUES (%s, %s, %s, %s, 'idle', now(), now(), now())",
+        (task, ORG, uuid7(), admin),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, operation_id, role, source, at)"
+        " VALUES (%s, %s, %s, 7, %s, %s, 'created', 'operation', now())",
+        (uuid7(), ORG, repo, task, uuid7()),
     )
     owner.execute(
         "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
@@ -425,10 +441,10 @@ def _record_only(owner: psycopg.Connection[Any]) -> tuple[store.Pull, store.Pull
 def test_the_switch_off_reads_the_statements_from_before_the_switch() -> None:
     """Review 2 of #2296, defect 4: with the switch off every assessor reads exactly its statement from before the
     switch; only with it on the same statement with the review columns (`review_columns.COLUMNS`, `NAMED`)."""
-    columns, rest = facts._FACTS.split(" FROM hub.", 1)
+    columns, rest = facts._FACTS.split(" FROM hub.core_pull p ", 1)
     assert "review" not in columns
     scope = ", (r.unlisted_at IS NULL AND r.coordinated)"
-    assert columns + ", " + review_columns.COLUMNS + scope + " FROM hub." + rest == facts._FACTS_RECORDED
+    assert columns + ", " + review_columns.COLUMNS + scope + " FROM hub.core_pull p " + rest == facts._FACTS_RECORDED
     off, on = hubfacts._KEPT_MANY, hubfacts._KEPT_MANY_RECORDED
     assert "review" not in off.split(" FROM ", 1)[0]
     assert (

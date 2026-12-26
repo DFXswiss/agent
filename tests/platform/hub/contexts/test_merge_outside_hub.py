@@ -31,6 +31,7 @@ from types import SimpleNamespace
 from typing import Any, cast
 from uuid import UUID
 
+import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
@@ -48,6 +49,7 @@ from agent_hub.operations import limits
 from agent_hub.records import outside_merge, outside_read
 from tests.platform.feature_switches import without
 from tests.platform.hub.contexts.support import Checkpoints
+from tests.platform.hub.contexts.test_core_pull_task import CoreOrg, core_org
 from tests.platform.hub.contexts.test_pr_involvement import done, involve
 from tests.platform.hub.contexts.test_ready_outside_hub import (
     ANSWER,
@@ -70,6 +72,8 @@ from tests.platform.hub.mergepolicy.test_engine import row as core_row
 from tests.platform.hub.operations.support import Ops, tag
 from tests.platform.hub.operations.test_review_records import ACCEPTED, told, verdict
 from tests.platform.hub.orgs.support import new_id
+
+__all__ = ["core_org"]  # the fixture of the module it comes from
 
 BASE = "develop"
 OTHER = NUMBER + 1
@@ -108,6 +112,13 @@ def fresh_budget() -> Iterator[None]:
 @pytest.fixture
 def ops(checkpoints: Checkpoints, fleet: Fleet) -> Ops:
     return Ops(checkpoints.outbox, fleet)
+
+
+@pytest.fixture(autouse=True)
+def core(ops: Ops, core_org: CoreOrg) -> None:
+    """The installation acts for the core organization alone, whose sessions name the pull requests of their links
+    (`agent_hub.pulls.linked.name`): from them the hub knows who created one (`agent_hub.automerge.admins.OUTSIDE`)."""
+    core_org(ops.scene.org)
 
 
 def built(ops: Ops, facts: Any = None, *, base: str = BASE, age: float = 0.0, config: Any = NO_FILE) -> None:
@@ -289,11 +300,13 @@ def test_a_members_pull_request_is_kept_for_a_person_until_its_person_is_an_admi
     assert merged(ops) == {"asked": 1}
 
 
-def test_a_task_of_an_admin_that_only_pushed_to_it_does_not_make_it_an_admins(ops: Ops) -> None:
+def test_a_task_of_an_admin_that_only_pushed_to_it_does_not_make_it_an_admins(
+    ops: Ops, owner: psycopg.Connection[Any]
+) -> None:
     """The task that created it counts, not the one that worked on it last (the row's own task)."""
     ready(ops)
-    ops.desk.execute("ALTER TABLE hub.pr_involvement DISABLE TRIGGER USER")
-    ops.desk.execute("UPDATE hub.pr_involvement SET role = 'pushed' WHERE role = 'created'")
+    owner.execute("ALTER TABLE hub.pr_involvement DISABLE TRIGGER USER")
+    owner.execute("UPDATE hub.pr_involvement SET role = 'pushed' WHERE role = 'created'")
     assert merged(ops) == {"not_admin": 1}
     assert asked(ops) == []
 

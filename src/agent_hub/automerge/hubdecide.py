@@ -98,7 +98,7 @@ _TRIED_LOCK = threading.Lock()
 BY_ADMIN = (
     "("
     + admins.CORE
-    + " OR EXISTS (SELECT 1 FROM hub.auto_merge_order ao WHERE ao.ended_at IS NULL AND ao.repo = lower(p.full_name)"
+    + " OR EXISTS (SELECT 1 FROM hub.auto_merge_order ao WHERE ao.ended_at IS NULL AND ao.repo = p.full_name"
     " AND ao.base = p.base))"
 )
 """The hub may merge the pull request by itself: it comes from an admin, or an admin's merge order is open for its

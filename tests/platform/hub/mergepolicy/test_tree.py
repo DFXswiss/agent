@@ -164,7 +164,7 @@ def test_without_rules_of_exactly_this_commit_nothing_that_rests_on_them_is_met(
     found = answer(source(**changes))
     assert_shape(found)
     assert found["judged"] is False
-    assert found["done"] == 1, "only the workgroup's own settings are read beside the decision"
+    assert found["done"] == 0, "whose pull request it is rests on the decision as well (`Tree.author`)"
     for code in tree.STAGE_RULES[tree.FEATURE]:
         if code not in ("merge_criteria", *OF_THE_LINK):
             assert path_of(found, tree.PLACES[code])[-1]["state"] == tree.UNKNOWN, code
