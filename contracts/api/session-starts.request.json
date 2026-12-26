@@ -8,6 +8,14 @@
     "task": {
       "$ref": "../common.json#/$defs/uuid",
       "description": "only this task, whatever its state and age (the view of one task)"
+    },
+    "before": {
+      "$ref": "../common.json#/$defs/q_before",
+      "description": "the next_before of the page before: the tasks after it in the same order; refused beside task"
+    },
+    "limit": {
+      "$ref": "../common.json#/$defs/q_limit_list",
+      "description": "at most this many tasks, 200 without it"
     }
   },
   "additionalProperties": false

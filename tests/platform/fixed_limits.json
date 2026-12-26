@@ -955,6 +955,10 @@
    "MAX_RETRIES": "retry",
    "RAISED_MAX": "page"
   },
+  "src/agent_hub/sessions/of_task.py": {
+   "LIST_MAX": "page",
+   "TOTAL_MAX": "page"
+  },
   "src/agent_hub/sessions/starts.py": {
    "SESSIONS_MAX": "page",
    "TASKS_MAX": "page"
@@ -5606,6 +5610,10 @@
   },
   "contracts/audit/mac_booking.book.json": {
    "/properties/hours/maximum": "setting"
+  },
+  "contracts/api/task-sessions.response.json": {
+   "/properties/sessions/maxItems": "page",
+   "/properties/total/maximum": "page"
   },
   "contracts/api/task-worklogs.response.json": {
    "/properties/worklogs/maxItems": "page"

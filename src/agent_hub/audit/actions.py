@@ -250,6 +250,7 @@ AUDIT_ACTIONS = frozenset(
         "task.worklog",
         "task.worklog_void",
         "read.task.worklogs",
+        "read.task.sessions",  # every session of a task, page by page (#2892)
         # the to-do list of a task (pull-request-records.md, switch `task_todos`)
         "task.todo_add",
         "task.todo_done",

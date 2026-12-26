@@ -1245,6 +1245,8 @@ GET /v1/tasks/{task}/queue,29.6,2026-12-24T08:57:57.007Z,
 
 GET /v1/tasks/{task}/rule-runs,2.3,2026-12-24T19:16:06.431Z,
 
+GET /v1/tasks/{task}/sessions,0,0,
+
 GET /v1/tasks/{task}/todos,5.0,2026-12-26T10:20:50.984Z,
 
 POST /v1/tasks/{task}/todos,4.5,2026-12-24T21:01:37.771Z,
