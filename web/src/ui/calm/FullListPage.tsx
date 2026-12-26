@@ -262,6 +262,8 @@ export interface FullListSectionProps<T> extends Omit<FullListPageProps<T>, 'bac
   readonly bar?: boolean;
   /** The text the search matches: a section always has the page's search. */
   readonly text: (item: T) => string;
+  /** The page shows something below the section: rows come on request only (`WindowedList`, an open place). */
+  readonly byHand?: boolean;
 }
 
 /** The whole list as a section of a page that shows everything itself (a `Page` with `fullList`, the one page "Pull
@@ -323,6 +325,7 @@ function Listed<T>(
     readonly query: string;
     readonly values: Readonly<Record<string, string>>;
     readonly filtered: boolean;
+    readonly byHand?: boolean;
   },
 ) {
   const { items, text, matches, sorts, query, values, testId = 'calm.list' } = props;
@@ -380,6 +383,7 @@ function Listed<T>(
           {...(props.loading !== undefined && { loading: props.loading })}
           {...(props.onLoadMore !== undefined && { onLoadMore: props.onLoadMore })}
           {...(props.failed !== undefined && { failed: props.failed })}
+          {...(props.byHand !== undefined && { byHand: props.byHand })}
           loaded={items.length}
           empty={
             partial ? (

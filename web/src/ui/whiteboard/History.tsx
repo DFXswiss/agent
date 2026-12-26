@@ -133,6 +133,7 @@ export function History({ location, entry, name, onClose }: HistoryProps) {
           as="ol"
           className="flex flex-col gap-4"
           rowAttributes={versionAttributes}
+          byHand
           testId="whiteboard.history.list"
           newestLabel="whiteboard.history.newest"
           hasMore={paging.hasMore}

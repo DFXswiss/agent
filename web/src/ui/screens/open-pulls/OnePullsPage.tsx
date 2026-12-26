@@ -20,11 +20,11 @@
 //    workgroup's "Open" may differ;
 // 6. every open pull request of the setting's repositories (`#open`, `EveryOpenPull`, ADR-1516 section 10, the
 //    owner's order of 2026-12-22): the hub's list of the feature and of the release pull requests, each with its total,
-//    the hub's filters and orders, every row with its state, blockers and who acts next, read on while scrolling, "Load
-//    all"; with the age filter at the top it reads the page's age and shows no age control of its own;
+//    the hub's filters and orders, every row with its state, blockers and who acts next, "Load more" and "Load all";
+//    with the age filter at the top it reads the page's age and shows no age control of its own;
 // 7. the open pull requests linked to tasks of the workgroup (`#list`, `FullListSection`) with their actions, which
 //    belong to a sealed link the hub cannot name by its pull request: search, filters, order and every row with its
-//    actions (`PullRow`), read on while scrolling, "Load all";
+//    actions (`PullRow`), "Load more" and "Load all";
 // 8. the merged pull requests with reviews or fixes pending (`#obligations`), "Who worked on a pull request?"
 //    (`InvolvedLookup`), the production release (`ReleaseCard`) and, for a writer, "Link a pull request".
 //
@@ -32,10 +32,11 @@
 // (the query `person`, contracts/changes/PULLS-ONE-PAGE.md), each a list of its own in the store; the client counts
 // nothing (CONTRIBUTING "The frontend shows what the database holds"). The page is the page that shows everything
 // (`Page` with `fullList`, the owner's order in place of the calm overview of ADR-1516 section 4); its long lists stay
-// windowed and read on while scrolling, each rendering at most `ONE_PAGE_MAX_ROWS` rows at once, so the stacked lists
-// keep the page's element budget together (KOR-35). An address with a section in its fragment (`#list`, `#people`,
-// `#obligations`, `#repos`, `#open`; the former pages lead to the first four, `onePage.ts`) shows that section once the
-// page stands, and so does every new address the person opens; a filter written into the address scrolls nothing.
+// windowed, each rendering at most `ONE_PAGE_MAX_ROWS` rows at once, so the stacked lists keep the page's element
+// budget together (KOR-35), and bring further rows on request only (`byHand`), so the sections below them stay in
+// place. An address with a section in its fragment (`#list`, `#people`, `#obligations`, `#repos`, `#open`; the former
+// pages lead to the first four, `onePage.ts`) shows that section once the page stands, and so does every new address
+// the person opens; a filter written into the address scrolls nothing.
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigationType, useParams } from 'react-router-dom';
 import { SORT_KEY, withAddress } from '../../../core/calm/query';
@@ -601,6 +602,7 @@ function PullList({ scope, links }: { readonly scope: PullsScope; readonly links
       loading={list.status === 'loading'}
       failed={list.status === 'error'}
       onLoadMore={more}
+      byHand
       testId="pulls.all"
     />
   );
@@ -647,6 +649,7 @@ function Obligations({ scope, links }: { readonly scope: PullsScope; readonly li
       loading={list.status === 'loading'}
       failed={list.status === 'error'}
       onLoadMore={links.more}
+      byHand
       testId="pulls.obligations"
     />
   );

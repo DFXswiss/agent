@@ -362,6 +362,96 @@ describe('a failed read', () => {
   });
 });
 
+// the form of a page that shows something below the list: rows come on request only
+describe('a list by hand', () => {
+  const button = (part: string) => screen.getByTestId(`list.${part}`);
+
+  it('has a control at each end, watches nothing, and gives the focus to the first row a control brings', () => {
+    const items = newestFirst(20);
+    mount({ items, byHand: true });
+    const older = button('older');
+    expect(older.tagName).toBe('BUTTON');
+    expect(older).toHaveTextContent('16 more entries – show');
+    expect(document.querySelector('[data-list-end]')).toBeNull();
+    expect(watched(older)).toBe(false);
+    // the focus on the last row brings nothing: the next Tab leaves the list
+    act(() => rows()[3]!.focus());
+    expect(texts()).toHaveLength(4);
+    fireEvent.click(older);
+    expect(texts()).toEqual(['t19', 't18', 't17', 't16', 't15', 't14']);
+    expect(document.activeElement).toBe(rows()[4]);
+    expect(screen.getByTestId('list.status')).toHaveTextContent('Showing entries 1–6 of 20');
+    // "Jump to the newest" stands at the oldest end while no newer row is hidden, then at the newest
+    expect(button('older').nextElementSibling).toBe(button('newest'));
+    readOn('list');
+    expect(document.activeElement).toHaveTextContent('t13');
+    expect(button('newer')).toHaveTextContent('2 newer entries – show');
+    expect(button('newer').nextElementSibling).toBe(button('newest'));
+    readBack('list');
+    expect(document.activeElement).toHaveTextContent('t19');
+    readOn('list');
+    Element.prototype.scrollIntoView = vi.fn();
+    fireEvent.click(button('newest'));
+    expect(texts()).toEqual(['t19', 't18', 't17', 't16']);
+    expect(document.activeElement).toBe(rows()[0]);
+  });
+
+  it('reads a page on request only, once, and shows it', () => {
+    const onLoadMore = vi.fn();
+    const props = { byHand: true, hasMore: true, onLoadMore };
+    const view = mount({ ...props, items: newestFirst(4, 20), loading: false });
+    expect(onLoadMore).not.toHaveBeenCalled();
+    expect(button('older')).toHaveTextContent('Load more');
+    fireEvent.click(button('older'));
+    fireEvent.click(button('older'));
+    expect(onLoadMore).toHaveBeenCalledTimes(1);
+    view.update({ ...props, items: newestFirst(4, 20), loading: true });
+    expect(button('older')).toBeDisabled();
+    expect(button('older')).toHaveAttribute('aria-busy', 'true');
+    expect(button('older')).toHaveTextContent('Loading…');
+    view.update({ ...props, items: newestFirst(8, 16), loading: false });
+    expect(texts()).toEqual(['t23', 't22', 't21', 't20', 't19', 't18']);
+    expect(document.activeElement).toHaveTextContent('t19');
+    expect(onLoadMore).toHaveBeenCalledTimes(1);
+  });
+
+  it('gives the focus to the new row of a page that fits the window, and to the first one of an empty list', () => {
+    const props = { byHand: true, onLoadMore: vi.fn(), size: 6 };
+    const view = mount({ ...props, items: newestFirst(2, 10), hasMore: true, loading: false });
+    readOn('list');
+    view.update({ ...props, items: newestFirst(2, 10), hasMore: true, loading: true });
+    view.update({ ...props, items: newestFirst(4, 8), hasMore: false, loading: false });
+    expect(document.activeElement).toHaveTextContent('t9');
+    expect(screen.queryByTestId('list.older')).toBeNull();
+    view.unmount();
+    const empty = mount({ ...props, items: [], hasMore: true, loading: false, empty: <p>None</p> });
+    readOn('list');
+    empty.update({ ...props, items: [], hasMore: true, loading: true });
+    empty.update({ ...props, items: newestFirst(2), hasMore: false, loading: false });
+    expect(document.activeElement).toBe(rows()[0]);
+  });
+
+  it('asks no second time for a page without a row, and says a failed read with "Try again"', () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const onLoadMore = vi.fn();
+    const props = { byHand: true, items: newestFirst(3), hasMore: true, onLoadMore };
+    const view = mount({ ...props, loaded: 3, loading: false });
+    readOn('list');
+    view.update({ ...props, loaded: 3, loading: true });
+    view.update({ ...props, loaded: 9, loading: false });
+    act(() => void vi.advanceTimersByTime(PAUSE_MS * 3));
+    expect(onLoadMore).toHaveBeenCalledTimes(1);
+    readOn('list');
+    view.update({ ...props, loaded: 9, loading: true, failed: false });
+    view.update({ ...props, loaded: 9, loading: false, failed: true });
+    expect(screen.queryByTestId('list.older')).toBeNull();
+    expect(screen.getByTestId('list.status')).toHaveTextContent('The next entries could not be loaded.');
+    readOn('list');
+    expect(onLoadMore).toHaveBeenCalledTimes(3);
+  });
+});
+
 describe('an ascending list below the head of its page', () => {
   const props = { newest: 'end', headAbove: true, size: 100, page: 50, maxRows: 150 } as const;
   /** Rows 40 px high from `top` on; the view is as high as the window of jsdom (768 px). */

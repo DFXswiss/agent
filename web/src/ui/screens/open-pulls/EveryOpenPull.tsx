@@ -15,7 +15,7 @@
 // - Each row: the repository and number as the link to the pull request on GitHub (a link the person follows; the page
 //   reads only the Agent API), the title, the author, the responsible task and person or "No task", when it was opened
 //   and changed last, its state in words with its tone, what blocks it in plain words and who acts next.
-// - Each list loads pages of 50: the end of the list reads one more, "Load all" every page up to `MAX_PAGES`; every
+// - Each list loads pages of 50: the control at its end reads one more, "Load all" every page up to `MAX_PAGES`; every
 //   read of the page (a live frame `pulls`, "Reload", the fallback every 20 s) reads the pages asked for again, one after the
 //   other, and keeps nothing of an earlier answer (`useOrgRead`, `readOpenAll`). A new filter starts again at one page.
 // - Each list renders at most `ONE_PAGE_MAX_ROWS` of the rows it loaded at once and moves that window with the
@@ -279,6 +279,7 @@ function OpenList({ org, query }: { readonly org: string; readonly query: OpenAl
               newest="start"
               page={25}
               maxRows={ONE_PAGE_MAX_ROWS}
+              byHand
               testId={`${testId}.rows`}
               className="flex flex-col divide-y divide-gray-200"
               rowClassName="min-w-0 px-4 py-3"

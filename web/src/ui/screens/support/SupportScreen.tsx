@@ -195,6 +195,14 @@ export function SupportScreen() {
       {area.status === 'ready' && area.releases.length === 0 && (
         <p data-testid="support.area.empty">{t('support.area.empty')}</p>
       )}
+      <button
+        type="button"
+        className={BUTTON + ' self-start'}
+        onClick={() => void loadReleases(app.tasks)}
+        data-testid="support.area.reload"
+      >
+        {t('support.area.reload')}
+      </button>
       <WindowedList
         listId="support.releases"
         items={area.releases}
@@ -209,14 +217,6 @@ export function SupportScreen() {
         rowAttributes={releaseAttributes}
         testId="support.releases"
       />
-      <button
-        type="button"
-        className={BUTTON + ' self-start'}
-        onClick={() => void loadReleases(app.tasks)}
-        data-testid="support.area.reload"
-      >
-        {t('support.area.reload')}
-      </button>
     </Frame>
   );
 }

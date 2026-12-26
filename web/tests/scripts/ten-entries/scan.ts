@@ -4,11 +4,14 @@
 //
 // - `list`: the windowed list (`<WindowedList`) and the section around it (`<FullListSection`), which show as many rows
 //   as there are. They belong to a list page only (`LIST_PAGES`).
+// - `form`: a component that is told to bring rows on request only (`byHand` of `WindowedList`, also where a component
+//   passes it on): the page shows something below the list, which rows that come by themselves would push away. The
+//   place is open until its list has ten entries and a list page of its own; the form goes with the last one.
 // - `limit`: a `<ResponsiveTable` or an `<OverviewList` whose `limit` is not a number of at most ten, or that takes its
 //   attributes from a value the source does not spell out there (`{...props}`), which may hold a `limit`. Without a
 //   `limit` both show ten (their default, held by `ten-entries.test.ts`), so that is no place.
-// - Any of the four under another name (`import { WindowedList as Rows }`, `const Rows = WindowedList`) is a place of
-//   the same kind: under its new name nothing else here would find it.
+// - Any of the four components under another name (`import { WindowedList as Rows }`, `const Rows = WindowedList`) is a
+//   place of the same kind: under its new name nothing else here would find it.
 // - `request`: a module with a preview and no list page that asks the hub for more than ten entries, itself or through
 //   a module of `src/core/` it imports. A number that comes from elsewhere is found where the page asks for it: the
 //   volume suite reads the `limit` of every request of every route (`calm.ts`, places of kind `asked`).
@@ -106,6 +109,18 @@ export function parts(tag: string): { readonly names: readonly string[]; readonl
   return { names, spreads };
 }
 
+/** Whether a tag names the form `byHand` itself or spreads something that does. */
+const byHand = (tag: string): boolean => {
+  const { names, spreads } = parts(tag);
+  return names.includes('byHand') || spreads.some((spread) => /\bbyHand\b/.test(spread));
+};
+
+/** The components whose tags stand in `text`; only a file that says `byHand` is read. */
+const componentNames = (text: string): string[] => {
+  if (!/\bbyHand\b/.test(text)) return [];
+  return [...new Set([...text.matchAll(/<([A-Z][\w.]*)(?=[\s<>/])/g)].map(([, name]) => name!))];
+};
+
 /** Whether a spread may hold a `limit`: it names one, or it is not an object the source spells out there (`{…}`, also
  *  after a condition). */
 export function mayLimit(spread: string): boolean {
@@ -166,10 +181,8 @@ export function markupBounds(table: string): ReadonlyMap<string, number> {
     // the choices of a field and the pieces of one text are no lists of entries
     const reason = entry!.replace(/['"]\s*\+\s*['"]/g, '').replace(/\s+/g, ' ');
     if (/<option>|picker|pieces? of one|lines of a clipped/i.test(reason)) continue;
-    const bounds = [...reason.matchAll(/at most (\d+)(?! bytes| KiB| characters| 000)/g)].map(([, bound]) =>
-      Number(bound),
-    );
-    const most = Math.max(0, ...bounds);
+    const bounds = reason.matchAll(/(?:at most|up to) (\d+)(?!\d| bytes| KiB| characters| 000)/g);
+    const most = Math.max(0, ...[...bounds].map(([, bound]) => Number(bound)));
     if (most > MOST) found.set(file!, most);
   }
   return found;
@@ -194,6 +207,10 @@ export function places(sources: Sources, table: string, more: readonly string[])
           add(file, 'list', name, tags(text, name).length);
           for (const alias of aliases(text, name)) add(file, 'list', alias, 1);
         }
+      if (!(file in LIST_PAGES)) {
+        const formed = componentNames(text).map((name) => [name, tags(text, name).filter(byHand).length] as const);
+        for (const [name, times] of formed) add(file, 'form', name, times);
+      }
       const known = seen(text, all);
       const short = SHORT.flatMap((name) => tags(text, name));
       const limits = short

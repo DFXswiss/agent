@@ -403,6 +403,9 @@ describe('the pull requests (the cards of their full list)', () => {
     expect(within(row).getByTestId('pulls.state')).toHaveAttribute('data-state', 'merged');
     const stages = screen.getByTestId('task.pulls.stages');
     expect(stages).toHaveTextContent('Where each change is');
+    // the table reads on while it is scrolled: the link and the field for an address stand above it
+    for (const above of [stages, screen.getByTestId('pulls.link.input')])
+      expect(above.compareDocumentPosition(row)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     expect(stages).toHaveAttribute('href', `/o/${t.org}/t/${TASK}/pulls`);
   });
 

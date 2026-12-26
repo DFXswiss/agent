@@ -33,12 +33,6 @@
     "count": 2
   },
   {
-    "file": "src/ui/screens/deploy/DeployApprovalScreen.tsx",
-    "kind": "markup",
-    "what": "list-markup.test.ts",
-    "count": 1
-  },
-  {
     "file": "src/ui/screens/github-accounts/CompanyAccountsScreen.tsx",
     "kind": "limit",
     "what": "sorted.rows.length",
@@ -51,6 +45,7 @@
     "what": "src/core/deploy/attention.ts",
     "count": 1
   },
+  { "file": "src/ui/screens/home/OrgCard.tsx", "kind": "form", "what": "TaskTable", "count": 1 },
   {
     "file": "src/ui/screens/home/people/AgentList.tsx",
     "kind": "control",
@@ -76,8 +71,10 @@
     "what": "pulls.one.list.all",
     "count": 1
   },
+  { "file": "src/ui/screens/open-pulls/EveryOpenPull.tsx", "kind": "form", "what": "WindowedList", "count": 1 },
   { "file": "src/ui/screens/open-pulls/EveryOpenPull.tsx", "kind": "list", "what": "WindowedList", "count": 1 },
   { "file": "src/ui/screens/open-pulls/OnePullsPage.tsx", "kind": "control", "what": "pulls.one.list.all", "count": 1 },
+  { "file": "src/ui/screens/open-pulls/OnePullsPage.tsx", "kind": "form", "what": "FullListSection", "count": 2 },
   { "file": "src/ui/screens/open-pulls/OnePullsPage.tsx", "kind": "limit", "what": "answer.repos.length", "count": 1 },
   { "file": "src/ui/screens/open-pulls/OnePullsPage.tsx", "kind": "limit", "what": "open.length", "count": 1 },
   { "file": "src/ui/screens/open-pulls/OnePullsPage.tsx", "kind": "list", "what": "FullListSection", "count": 2 },

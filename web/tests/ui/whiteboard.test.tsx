@@ -70,6 +70,10 @@ describe('org board', () => {
     fireEvent.click(screen.getByTestId('whiteboard.editor.notify'));
     fireEvent.click(screen.getByTestId('whiteboard.editor.save'));
     const entry = await screen.findByTestId('whiteboard.item');
+    // the entries read on while they are scrolled: the editor stands above them
+    expect(screen.getByTestId('whiteboard.create').compareDocumentPosition(entry)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
     await waitFor(() => expect(within(entry).getByTestId('markdown')).toHaveTextContent('First note'));
     const sent = w.client.of('POST /v1/events')[0]!.body as { events: { notify?: boolean }[] };
     expect(sent.events[0]!.notify).toBe(true);

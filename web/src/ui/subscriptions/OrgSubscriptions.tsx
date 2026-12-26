@@ -268,6 +268,7 @@ function FullList({
         newest="start"
         page={FULL_PAGE}
         maxRows={FULL_MAX_ROWS}
+        byHand
         testId={`orgsubs.list.${org}`}
         className="flex flex-col divide-y divide-gray-100"
         empty={

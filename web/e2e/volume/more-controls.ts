@@ -6,30 +6,44 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-// The words are matched with any noun ("Show more entries", "Weitere Agenten laden"), so a new control needs no new
-// pattern. What the patterns leave out by their form, without a list of texts:
-// - a link or button that shows all of a list ("Show all 137"): it names no further entries, it leads to the list;
-// - more of one text or one set of settings ("Show more text", "Show the other settings"): no entries of a list;
-// - a heading or a name without a verb ("Earlier agents", "More filters"): only the nouns of a list's entries count;
-// - a sentence: a control says one thing, so a German text, whose verb stands last, is read up to a colon or a full
-//   stop.
-const VERB = '(?:load|show|see|view|display|fetch|get|read)';
-const FURTHER = '(?:more|older|newer|earlier|later|further|additional|remaining|other|next|previous)';
+// A text says whether a control brings further entries of a list, as far as words can. It does when
+// - a verb brings more of something ("Show more entries", "Weitere Agenten laden", "Show the rest"): any noun counts,
+//   so a new control needs no new pattern;
+// - it counts what is not shown ("+12 more", "{count} more tasks", "{count} weitere Personen");
+// - it is a list's entries without a verb ("Older entries", "Next page"), or the bare word "More".
+// It does not when
+// - it shows all of a list ("Show all 137"): it leads to the list and brings nothing here;
+// - it is more of one thing, a text, its details or its settings ("Show more details", "Read more", `NO_LIST`);
+// - it is another one of something instead of further ones: "other", "next" and "previous" count only with an article,
+//   a number or a list's own noun ("Show the other people", but not "Show other workgroup", "Next step");
+// - it is a heading or a name without a verb ("Earlier agents", "More filters"), or a sentence: a control says one
+//   thing, so a German text, whose verb stands last, is read up to a colon or a full stop.
+// What words cannot tell, and this check therefore gets wrong: a control without a word (an icon, "…", "▾") or with a
+// verb of its own ("Expand", "Unfold"); a noun that `NO_LIST` does not know as one thing ("Show more context") counts
+// as a list, and entries that are called by one of its words ("Show more texts") do not. A wrong finding is settled by
+// the wording, by `NO_LIST` or, where the use is another one, by `NO_CONTROL`; what only a page shows is left to the
+// count of its rows (`calm.ts`).
+const VERB = '(?:load|show|see|view|display|fetch|get)';
+const FURTHER = '(?:more|older|newer|earlier|later|further|additional|remaining)';
+const OTHER = '(?:other|next|previous)';
 const NOUNS = '(?:entries|items|rows|results|records|messages|pages?|#)';
-const NO_LIST = '(?!.*\\b(?:text|characters|settings)\\b)';
-const WEITERE =
-  '(?:mehr|(?:weiter|zusätzlich|älter|neuer|früher|später|nächst|vorherig|vorig|restlich|übrig|ander)e[nrs]?)';
+const NO_LIST = '(?!.*\\b(?:texts?|characters|details?|information|settings)\\b)';
+const WEITERE = '(?:mehr|(?:weiter|zusätzlich|älter|neuer|früher|später|restlich|übrig)e[nrs]?)';
+const ANDERE = '(?:nächst|vorherig|vorig|ander)e[nrs]?';
 const LADEN = '(?:(?:nach)?laden|(?:an)?zeigen|ansehen|einblenden|abrufen)';
 const NOMEN = '(?:einträge|zeilen|ergebnisse|treffer|nachrichten|seiten?|#)';
-const KEINE_LISTE = '(?!.*(?:text|zeichen|einstellungen)\\b)';
+const KEINE_LISTE = '(?!.*(?:texte?|zeichen|details?|angaben|informationen|einstellungen)(?![a-zäöüß]))';
 const MORE: Readonly<Record<'en' | 'de', RegExp>> = {
   en: new RegExp(
     [
       `^${NO_LIST}${VERB} (?:the )?(?:# )?${FURTHER}\\b`,
-      '^load (?:# )?(?:all|everything|the rest)\\b',
-      `^# ${FURTHER}\\b.* – show$`,
-      `^# ${FURTHER}(?: ${NOUNS})?$`,
-      `^${FURTHER} ${NOUNS}$`,
+      `^${NO_LIST}${VERB} (?:(?:the|#) ${OTHER}\\b|${OTHER} ${NOUNS})`,
+      `^read (?:the )?(?:# )?(?:${FURTHER}|${OTHER}) ${NOUNS}`,
+      `^${VERB} the rest\\b`,
+      '^load (?:# )?(?:all|everything)\\b',
+      `^${NO_LIST}\\+? ?# ${FURTHER}(?: [a-z-]+){0,2}(?: – show)?$`,
+      `^(?:${FURTHER}|${OTHER}) ${NOUNS}$`,
+      '^more(?: ?…)?$',
       '^(?:search further|(?:continue|keep) searching)$',
     ].join('|'),
     'i',
@@ -37,10 +51,12 @@ const MORE: Readonly<Record<'en' | 'de', RegExp>> = {
   de: new RegExp(
     [
       `^${KEINE_LISTE}(?:die |# )?${WEITERE} (?:[^:.]* )?${LADEN}\\b`,
-      `^(?:alles?|den rest) (?:nach)?laden\\b`,
-      `^# ${WEITERE}\\b.* – anzeigen$`,
-      `^# ${WEITERE}(?: ${NOMEN})?$`,
-      `^${WEITERE} ${NOMEN}$`,
+      `^${KEINE_LISTE}(?:(?:die|#) ${ANDERE} (?:[^:.]* )?|${ANDERE} ${NOMEN} )${LADEN}\\b`,
+      `^(?:den )?rest ${LADEN}\\b`,
+      '^alles? (?:nach)?laden\\b',
+      `^${KEINE_LISTE}\\+? ?# ${WEITERE}(?: [a-zäöüß-]+){0,2}(?: – anzeigen)?$`,
+      `^(?:${WEITERE}|${ANDERE}) ${NOMEN}$`,
+      '^mehr(?: ?…)?$',
       '^weiter ?suchen$',
     ].join('|'),
     'i',
@@ -76,16 +92,28 @@ export function catalogTexts(webDir: string): ReadonlyMap<string, readonly strin
   return found;
 }
 
+/** The texts that say the words of a "more" control and bring no entries of a list: what each is instead, by its key.
+ *  Only a text whose use is that; a control for further entries never stands here. */
+export const NO_CONTROL: Readonly<Record<string, string>> = {
+  'merge.tree.kind.more': 'the name of a group of conditions in the tree of a merge',
+  'monitoring.hours.rest': 'the last part of a chart: the people it adds up',
+  'shell.more': 'opens the fixed links of the navigation that have no place in the bar of a phone',
+  'shell.more.title': 'the heading of these links',
+  'subscriptions.hours.rest.category': 'the last part of a chart: the accounts it adds up',
+  'subscriptions.hours.rest.person': 'the last part of a chart: the people it adds up',
+  'task.head.pulls.more': 'the link to the tab that shows every pull request of the task',
+};
+
 /** The keys whose text is that of a "more" control. */
 export const moreKeys = (texts: ReadonlyMap<string, readonly string[]>): string[] =>
-  [...texts].filter(([, said]) => said.some(saysMore)).map(([key]) => key);
+  [...texts].filter(([key, said]) => !(key in NO_CONTROL) && said.some(saysMore)).map(([key]) => key);
 
 /** One place that does not keep the rule of ten entries yet (`tests/scripts/ten-entries/open-<area>.json`). */
 export interface OpenPlace {
   /** The source file, from `web/`; for `asked` the view of the volume suite (`route:…`, `EVERY_VIEW` for all). */
   readonly file: string;
   /** What is open there (`tests/scripts/ten-entries/scan.ts` says how each is found). */
-  readonly kind: 'list' | 'limit' | 'request' | 'markup' | 'control' | 'text' | 'asked';
+  readonly kind: 'list' | 'form' | 'limit' | 'request' | 'markup' | 'control' | 'text' | 'asked';
   /** The component, the expression, the module, the text key or (`asked`) the endpoint that is found. */
   readonly what: string;
   /** How often it is found; for `asked` the most entries the page asks the endpoint for. */

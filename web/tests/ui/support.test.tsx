@@ -197,6 +197,9 @@ describe('support area', () => {
     await waitFor(() =>
       expect(within(release).getByTestId('support.release.name')).toHaveTextContent('Team in DFX AG'),
     );
+    // the list moves on while it is scrolled: nothing stands below it
+    const reload = screen.getByTestId('support.area.reload');
+    expect(reload.compareDocumentPosition(release)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     expect(within(release).getByTestId('support.release.access')).toHaveTextContent('Read and write');
     fireEvent.click(within(release).getByTestId('support.release.open'));
     expect(await screen.findByTestId('support.wg.access')).toHaveAttribute('data-access', 'write');

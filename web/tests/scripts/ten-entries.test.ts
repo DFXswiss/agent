@@ -14,6 +14,7 @@ import {
   catalogTexts,
   EVERY_VIEW,
   moreKeys,
+  NO_CONTROL,
   openAsked,
   type OpenPlace,
   openPlaces,
@@ -128,6 +129,20 @@ describe('what a "more" control says', () => {
     'Mehr Einträge anzeigen',
     'Nächste Seite',
     'Die übrigen Personen einblenden',
+    'Show the rest',
+    'Den Rest anzeigen',
+    '+12 more',
+    '+12 weitere',
+    '{count} more tasks',
+    '{count} further pull requests',
+    '{count} weitere Personen',
+    'More',
+    'Mehr',
+    'Mehr …',
+    'Show the other 12 people',
+    'Die anderen Personen anzeigen',
+    'Show next page',
+    'Read older messages',
   ])('%s', (text) => expect(saysMore(text)).toBe(true));
 
   it.each([
@@ -146,7 +161,26 @@ describe('what a "more" control says', () => {
     'Next',
     '',
     'Loading …',
+    'Show more details',
+    'Mehr Details anzeigen',
+    'Weitere Informationen anzeigen',
+    'Read more',
+    '{count} more characters',
+    'Andere Workgroup anzeigen',
+    'Show other workgroup',
+    'Show next step',
+    'Nächsten Schritt anzeigen',
+    'More than 12 tasks wait',
   ])('is not said by "%s"', (text) => expect(saysMore(text)).toBe(false));
+
+  it('leaves out by name only texts that say its words, each with what it is instead', () => {
+    const texts = catalogTexts(WEB_DIR);
+    for (const [key, reason] of Object.entries(NO_CONTROL)) {
+      expect((texts.get(key) ?? []).some(saysMore), key).toBe(true);
+      expect(reason.length, key).toBeGreaterThan(10);
+    }
+    expect(moreKeys(new Map([['shell.more', ['More']]]))).toEqual([]);
+  });
 
   it('is compared without its values', () => {
     expect(plain('  {from}–{to} of\n 1’250.5 ')).toBe('#–# of #');
@@ -262,12 +296,15 @@ describe('the scan', () => {
       '  },',
       "  'src/ui/c.tsx': { count: 1, reason: 'at most 10 rows' },",
       "  'src/ui/d.tsx': { count: 1, reason: 'the pieces of one text, at most 99' },",
-      "  'src/ui/e.tsx': { count: 1, reason: 'at most 64 KiB' },",
+      "  'src/ui/e.tsx': { count: 1, reason: 'at most 1024 bytes' },",
+      "  'src/ui/f.tsx': { count: 1, reason: 'the runs of a day (up to 50)' },",
+      "  'src/ui/g.tsx': { count: 1, reason: 'up to 10 rows, up to 64 KiB each' },",
       '};',
     ].join('\n');
     expect([...markupBounds(table)]).toEqual([
       ['src/ui/a.tsx', 200],
       ['src/ui/b.tsx', 50],
+      ['src/ui/f.tsx', 50],
     ]);
   });
 
@@ -278,6 +315,10 @@ describe('the scan', () => {
       [
         'src/ui/alias.tsx',
         "import { WindowedList as Rows, OverviewList as Few } from './lists';\n<FullListSection onLoadMore={f} />",
+      ],
+      [
+        'src/ui/hand.tsx',
+        '<Tasks byHand /><Tasks a={1} /><Rows {...(few ? {} : { byHand: true })} /><Rows byHand={byHand} />',
       ],
       ['src/ui/kept.tsx', '<Overview total={1} /><ResponsiveTable limit={10} /><ResponsiveTable rows={r} />'],
       ['src/ui/list.tsx', '<WindowedList<Row> a={1} /><WindowedList />'],
@@ -294,14 +335,16 @@ describe('the scan', () => {
       ['src/ui/spread.tsx', '<ResponsiveTable {...table} /><OverviewList {...(own && { label })} />'],
       ['src/ui/press.tsx', '<WindowMoves /> t(\'a.more\') t("a.more")'],
     ]);
-    const table = "const A = {\n  'src/ui/hand.tsx': { count: 1, reason: 'at most 30 rows' },\n};";
+    const table = "const A = {\n  'src/ui/made.tsx': { count: 1, reason: 'at most 30 rows' },\n};";
     expect(places(sources, table, ['a.more', 'b.more']).map(line)).toEqual([
       'src/core/i18n (b) | text | b.more | 1',
       'src/ui/alias.tsx | limit | OverviewList as Few | 1',
       'src/ui/alias.tsx | list | FullListSection | 1',
       'src/ui/alias.tsx | list | WindowedList as Rows | 1',
-      'src/ui/hand.tsx | markup | list-markup.test.ts | 1',
+      'src/ui/hand.tsx | form | Rows | 2',
+      'src/ui/hand.tsx | form | Tasks | 1',
       'src/ui/list.tsx | list | WindowedList | 2',
+      'src/ui/made.tsx | markup | list-markup.test.ts | 1',
       'src/ui/open.tsx | limit | rows.length | 1',
       'src/ui/open.tsx | request | src/core/api.ts | 1',
       'src/ui/outer.tsx | limit | all | 2',

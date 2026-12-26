@@ -4,10 +4,11 @@
 // task overview of the organization (the situation view shares the row's columns, `TaskEntry`, KOR-39).
 //
 // Volume (ADR-086 section 1): list rows and board cards use the same `WindowedList` window, which brings further rows
-// by itself while the reader scrolls; only the grouped list still has "Load more" (`tests/scripts/ten-entries/`).
-// Titles, owners and attention records come from one selector each for the list (`useRowInfo` plus the attention map); rows are memoized on their content. The title search loads
-// at most `SCAN_PAGES` further pages per request and then says how many tasks were searched (`scan.ts`); "My tasks" is
-// a hub filter of the list key (`core/tasks/filters.ts`), complete without a scan.
+// by itself while the reader scrolls; only the grouped list, and a page that shows something below the list (`byHand`),
+// still have controls for them (`tests/scripts/ten-entries/`). Titles, owners and attention records come from one
+// selector each for the list (`useRowInfo` plus the attention map); rows are memoized on their content. The title
+// search loads at most `SCAN_PAGES` further pages per request and then says how many tasks were searched (`scan.ts`);
+// "My tasks" is a hub filter of the list key (`core/tasks/filters.ts`), complete without a scan.
 import '../../../core/i18n/lazy/home';
 import { type ReactNode, type RefObject, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { formatNumber } from '../../../core/i18n';
@@ -140,6 +141,8 @@ export interface TaskTableProps {
   readonly preview?: boolean;
   /** The card table's time column as "Since" (Home's "Waiting for you", `TaskCardTable`). */
   readonly since?: boolean;
+  /** The page shows something below the list: rows come on request only (`WindowedList`, an open place). */
+  readonly byHand?: boolean;
   /** The task's key before its title (`#n`, work management on); Home's cards leave it out, as the prototype. */
   readonly taskKeys?: boolean;
 }
@@ -441,6 +444,7 @@ export function TaskTable({
   preview = false,
   since = false,
   taskKeys = true,
+  byHand = false,
 }: TaskTableProps) {
   const { app } = useAppEnv();
   const { t, error } = useI18n();
@@ -609,6 +613,8 @@ export function TaskTable({
       {view.status === 'ready' && view.code === null && rows.length === 0 && !scan.loading && (
         <div data-testid="tasks.empty">{empty}</div>
       )}
+      {/* above the rows: nothing stands below a list that reads on by itself */}
+      {limit === undefined && filtering && view.status === 'ready' && view.code === null && <ScanStatus scan={scan} />}
       {limit !== undefined ? (
         // the first rows of the list on a landing page (ADR-796 C3): no window and no paging, the rest is the sub-page's
         // (the card table of the design where the list is one of the design's cards, `layout` 'list': Home's "My
@@ -697,6 +703,7 @@ export function TaskTable({
             newest="start"
             page={PAGE_SIZE}
             maxRows={LIST_MAX_ROWS}
+            byHand={byHand}
             testId="tasks.list"
             hasMore={hasMore}
             loading={view.busy}
@@ -729,6 +736,7 @@ export function TaskTable({
           newest="start"
           page={PAGE_SIZE}
           maxRows={LIST_MAX_ROWS}
+          byHand={byHand}
           testId="tasks.list"
           rowAttributes={taskRowAttributes}
           hasMore={hasMore}
@@ -737,7 +745,6 @@ export function TaskTable({
           onLoadMore={() => void loadOverviewMore(app.tasks, query)}
         />
       )}
-      {limit === undefined && filtering && view.status === 'ready' && view.code === null && <ScanStatus scan={scan} />}
       {inDialog && dialogItem !== undefined && <TaskPreviewDialog item={dialogItem} onClose={closeDialog} />}
     </div>
   );

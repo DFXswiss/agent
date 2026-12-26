@@ -161,8 +161,7 @@ describe('history window', () => {
     expect(versions()).toHaveLength(HISTORY_WINDOW);
     expect(within(versions()[0]!).getByTestId('whiteboard.history.action')).toHaveTextContent('Edited');
     for (let move = 0; move < 3; move += 1) readOn('whiteboard.history.list', dialog);
-    // the dialog gave its focus to the first version, which stays in the document beside the window
-    expect(versions()).toHaveLength(HISTORY_MAX + 1);
+    expect(versions()).toHaveLength(HISTORY_MAX);
     expect(within(dialog).getByTestId('whiteboard.history.list.newer')).toBeInTheDocument();
     fireEvent.click(within(dialog).getByTestId('whiteboard.history.list.newest'));
     expect(scroll).toHaveBeenCalledOnce();

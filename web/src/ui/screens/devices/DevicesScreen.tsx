@@ -196,8 +196,10 @@ export function DeviceList(props: {
   /** The hub's next page, and the number of all devices while only some are shown. */
   readonly paging?: ListPaging;
   readonly total?: number;
+  /** Something stands below the list (a dialog's button): rows come on request only (`WindowedList`, an open place). */
+  readonly byHand?: boolean;
 }) {
-  const { items, actions, paging, total } = props;
+  const { items, actions, paging, total, byHand = false } = props;
   return (
     <TreeContext.Provider value={actions}>
       <WindowedList
@@ -209,6 +211,7 @@ export function DeviceList(props: {
         newest="start"
         page={PAGE}
         maxRows={DEVICE_MAX_ROWS}
+        byHand={byHand}
         testId="devices.list"
         newestLabel="devices.list.top"
         rowAttributes={listRowAttributes}
@@ -446,7 +449,7 @@ export function DevicesScreen() {
         >
           {/* the measured values' state (not loaded, stale) belongs to them: in the detail, not above the table */}
           <OverviewNotes view={monitoring} />
-          <DeviceList items={items} actions={monitoring.actions} />
+          <DeviceList items={items} actions={monitoring.actions} byHand />
         </Dialog>
       )}
       {admin && <DeviceInvites org={org} state={state} directory={directory} />}

@@ -12,6 +12,10 @@
 // - no "more" control, on every page and in every open dialog: no button brings further entries of a list ("Load
 //   more", "50 more entries – show"; `more-controls.ts`). The texts and the lists in dialogs still open
 //   (`tests/scripts/ten-entries/`) are let through until their areas are converted;
+// - nothing below a list that brings further rows by itself, on every page and in every open dialog: the rows would
+//   push it away while the reader scrolls or tabs to it. Such a list is the last thing of its page, its dialog or its
+//   own scroll box; elsewhere it has at most ten entries, or still the form `byHand` (an open place). What stands
+//   beside the list or is fixed to the window is not below it;
 // - no more than ten entries asked for: a landing page asks no endpoint of the hub for more than it may show
 //   (`limit=` of every request it made under its path, `instrumentation` of `budget.ts`), whatever module or variable
 //   the number comes from. What is still open stands in the same files (kind `asked`). The signed log of a
@@ -148,6 +152,8 @@ interface Raw {
   readonly dialogLong: string[];
   /** The visible texts of the buttons of the page and of open dialogs. */
   readonly buttons: readonly { readonly text: string; readonly where: string }[];
+  /** Lists that bring further rows by themselves with something below them. */
+  readonly pushes?: readonly string[];
   readonly boxes: string[];
   readonly milliseconds: string[];
   readonly states: string[];
@@ -217,6 +223,45 @@ function read(input: {
     .flatMap((part) => [...part.querySelectorAll<HTMLElement>('button, [role="button"], summary')])
     .filter((element) => shown(element))
     .map((element) => ({ text: (element.textContent ?? '').trim().slice(0, 200), where: nameOf(element) }));
+  // what stands below a list that brings further rows by itself: the first text or control after the list in its own
+  // scroll box, its dialog or `main` that lies under it. An end above the rows is left out: there the rows shown keep
+  // their place (a conversation, newer rows)
+  const pushes: string[] = [];
+  const belowOf = (root: HTMLElement): HTMLElement | undefined => {
+    let scope: Element = root.closest('[role="dialog"], [role="alertdialog"], dialog') ?? main;
+    for (let box = root.parentElement; box !== null && box !== scope; box = box.parentElement) {
+      const scrolls = ['auto', 'scroll'].includes(getComputedStyle(box).overflowY);
+      if (!scrolls || box.scrollHeight <= box.clientHeight) continue;
+      scope = box;
+      break;
+    }
+    const own = root.getBoundingClientRect();
+    const inFlow = (element: Element): boolean => {
+      for (let at: Element | null = element; at !== null && at !== scope; at = at.parentElement)
+        if (['fixed', 'sticky'].includes(getComputedStyle(at).position)) return false;
+      return true;
+    };
+    return [...scope.querySelectorAll<HTMLElement>('*')].find((element) => {
+      if (root.contains(element) || !(root.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING))
+        return false;
+      const says = [...element.childNodes].some(
+        (node) => node.nodeType === Node.TEXT_NODE && (node.nodeValue ?? '').trim() !== '',
+      );
+      if (!says && !element.matches('a[href], button, input, select, textarea, summary, img, canvas')) return false;
+      if (!shown(element) || element.closest('[aria-hidden="true"]') !== null) return false;
+      const box = element.getBoundingClientRect();
+      return box.top >= own.bottom - 1 && box.left < own.right && box.right > own.left && inFlow(element);
+    });
+  };
+  for (const end of document.querySelectorAll<HTMLElement>('[data-list-end]')) {
+    const root = end.closest<HTMLElement>('[data-list]');
+    if (root === null || !shown(root)) continue;
+    const held = root.querySelector('[data-shown]');
+    if (held !== null && !(held.compareDocumentPosition(end) & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
+    const below = belowOf(root);
+    if (below !== undefined)
+      pushes.push(`${nameOf(root)} above "${(below.textContent ?? '').trim().slice(0, 80)}" (${nameOf(below)})`);
+  }
   // C3, lists without list markup: repeated siblings that share one `data-testid` (cards in a `div`; an item's own ID
   // or number in the test id does not make it another kind). They count as a
   // list when they stand in at least three rows, so the marks of a chart, a tab bar or a line of chips are none; not
@@ -285,6 +330,7 @@ function read(input: {
     long: some(long),
     dialogLong: some(dialogLong),
     buttons,
+    pushes: some(pushes),
     boxes: some(boxes),
     milliseconds: some(milliseconds),
     states: some(states),
@@ -330,9 +376,10 @@ const OPEN_TEXTS = openTexts(WEB_DIR);
 const OPEN_PLACES = AREAS.flatMap((area) => openPlaces(WEB_DIR, area));
 const OPEN_LISTS = openDialogLists(OPEN_PLACES);
 
-/** The findings about lists in dialogs and "more" controls, of every page whatever it is. */
+/** The findings about lists in dialogs, "more" controls and what stands below a list that reads on by itself, of every
+ *  page whatever it is. */
 export function moreProblems(
-  raw: Pick<Raw, 'dialogLong' | 'buttons'>,
+  raw: Pick<Raw, 'dialogLong' | 'buttons' | 'pushes'>,
   open: ReadonlySet<string> = OPEN_TEXTS,
   lists: ReadonlySet<string> = OPEN_LISTS,
 ): string[] {
@@ -341,6 +388,7 @@ export function moreProblems(
   return [
     ...long.map((item) => `C3 list in a dialog ${item} > ${MAX_ROWS}`),
     ...[...new Set(more.map(({ text, where }) => `"more" control "${text}" (${where})`))].slice(0, SAMPLES),
+    ...(raw.pushes ?? []).map((item) => `a list brings rows by itself with something below it: ${item}`),
   ];
 }
 

@@ -2,6 +2,7 @@
 // workgroup's landing page, the full list of each (calm pages WP-6, ADR-796),
 // the sub-page of every responsible person of the old ones of each, the list of each of the merged pull requests whose
 // reviews or fixes are pending (ADR-1153), and the "Pull requests" tab of the big task (750 links).
+import { staysBelow } from './below.ts';
 import { orgPath, test } from './fixtures.ts';
 import { openView } from './views.ts';
 
@@ -83,6 +84,12 @@ test('route:/o/:org/pulls/obligations', async ({ volume }, info) => {
     ready: (page) => page.getByTestId('pulls.obligations.title'),
     primary: (page) => page.getByTestId('calm.filter.search'),
   });
+});
+
+// the page shows more below its long lists: the merged pull requests with pending reviews stand under the open ones
+test('route:/o/:org/w/:wg/pulls/all keeps what stands below its list', async ({ volume }) => {
+  await volume.open(orgPath(volume.data, `/w/${volume.data.wg}/pulls/all`));
+  await staysBelow(volume.page.getByTestId('pulls.all.rows'), volume.page.getByTestId('pulls.obligations.title'));
 });
 
 test('route:/o/:org/w/:wg/pulls/obligations', async ({ volume }, info) => {

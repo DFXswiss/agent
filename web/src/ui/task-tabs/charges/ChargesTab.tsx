@@ -1,7 +1,7 @@
 // Tab "Costs" of a task (12-billing.md sections 6 and 9, ADR-062 section 7): the charges of the task per session -
 // model tokens and VM runtime - the total and, when the hub sends it, the consumption per person (ADR-083)
 // (`GET /v1/tasks/{task}/charges`), read when the tab opens. The sessions
-// are a `WindowedList` (ADR-086 section 1) over the hub's list read page by page, newest first (as it is scrolled,
+// are a `WindowedList` (ADR-086 section 1) over the hub's list read page by page, newest first (on request,
 // `usePagedList`); a hub without paging answers the whole list and says when its cap cut it.
 import { Card } from '../../calm/Card';
 import { BUTTON, CARD_BODY } from '../../screens/task/look';
@@ -98,7 +98,7 @@ export function ChargesTab({ orgId, taskId }: TaskTabProps) {
             </p>
           )}
           <PagedNotes list={list} note="billing.task.truncated" testId="charges" />
-          {/* without a row yet the list reads on while the hub has older pages */}
+          {/* without a row yet the list offers the older pages the hub has */}
           <WindowedList
             listId="task.charges"
             items={rows}
@@ -108,6 +108,7 @@ export function ChargesTab({ orgId, taskId }: TaskTabProps) {
             newest="start"
             page={PAGE}
             maxRows={MAX_ROWS}
+            byHand
             testId="charges.sessions"
             className="flex flex-col gap-2 text-sm"
             rowHeight="sm"

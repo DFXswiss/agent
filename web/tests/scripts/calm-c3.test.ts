@@ -56,6 +56,14 @@ describe('calm guard: "more" controls and lists in dialogs', () => {
     expect(moreProblems({ dialogLong: [], buttons }, new Set(['# more entries – show']))).toEqual([]);
   });
 
+  it('finds what stands below a list that brings rows by itself, on every page', () => {
+    const found = { dialogLong: [], buttons: [], pushes: ['rows above "Members" (members.title)'] };
+    const problem = 'a list brings rows by itself with something below it: rows above "Members" (members.title)';
+    expect(moreProblems(found)).toEqual([problem]);
+    expect(problemsOf('phone', { ...raw(0, true), ...found }, null)).toEqual([problem]);
+    expect(moreProblems({ dialogLong: [], buttons: [] })).toEqual([]);
+  });
+
   it('lets a long list in a dialog through only while its file is an open place', () => {
     const [[id, file]] = Object.entries(DIALOG_LISTS) as [[string, string]];
     const place = { file, kind: 'list', what: 'WindowedList', count: 1 } as const;

@@ -185,6 +185,10 @@ describe('bounded title search', () => {
     fireEvent.change(screen.getByTestId('tasks.filter.search'), { target: { value: 'match' } });
     // 60 matches are more than a page: nothing is loaded, the status offers to search further
     expect(await screen.findByTestId('tasks.search.status')).toHaveTextContent('Searched the 60 most recent tasks.');
+    // above the rows: nothing stands below a list that brings rows by itself
+    expect(screen.getByTestId('tasks.search.status').compareDocumentPosition(shown()[0]!)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
     expect(pages(t)).toBe(0);
     expect(screen.queryByTestId('tasks.list.older')).toBeNull();
     fireEvent.click(screen.getByTestId('tasks.search.further'));

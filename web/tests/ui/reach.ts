@@ -56,17 +56,24 @@ export function reach(mark: Element, isIntersecting = true): void {
   });
 }
 
-/** One step at the older end of the list `testId`: the reader scrolls there, or presses "Try again" where the last
- *  read failed. `inside` narrows the search to an element. */
+/** One step at an end of a list: the reader scrolls there, or presses the control that a list of the form `byHand` has
+ *  there (`src/ui/lists/WindowedList.tsx`). */
+const step = (end: HTMLElement): void => {
+  if (end instanceof HTMLButtonElement) fireEvent.click(end);
+  else reach(end);
+};
+
+/** One step at the older end of the list `testId`, or "Try again" where the last read failed. `inside` narrows the
+ *  search to an element. */
 export function readOn(testId: string, inside: HTMLElement = document.body): void {
   const retry = within(inside).queryByTestId(`${testId}.retry`);
   if (retry !== null) fireEvent.click(retry);
-  else reach(within(inside).getByTestId(`${testId}.older`));
+  else step(within(inside).getByTestId(`${testId}.older`));
 }
 
 /** One step at the newer end of the list `testId`. */
 export function readBack(testId: string): void {
-  reach(screen.getByTestId(`${testId}.newer`));
+  step(screen.getByTestId(`${testId}.newer`));
 }
 
 /** The reader scrolls to the last entry the list `testId` holds; the next step there reads a page of the hub. */

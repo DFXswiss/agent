@@ -29,6 +29,8 @@ interface Loaded<T> {
   readonly next: string | null;
   readonly truncated: boolean;
   readonly code: string | null;
+  /** The last read was one of the next page and failed; a failed re-read of the rows shown is none. */
+  readonly stopped: boolean;
 }
 
 /** `read` must be stable per list; `id` is a module-level row key; nothing is read while `active` is false. */
@@ -47,14 +49,23 @@ export function usePagedList<T>(read: Read<T>, id: (row: T) => string, version: 
       (found) => {
         if (request !== latest.current) return;
         range.current.pages = found.pages;
-        setLoaded({ read, rows: found.rows, next: found.nextBefore, truncated: found.truncated, code: null });
+        setLoaded({
+          read,
+          rows: found.rows,
+          next: found.nextBefore,
+          truncated: found.truncated,
+          code: null,
+          stopped: false,
+        });
       },
       (failure: unknown) => {
         if (request !== latest.current) return;
         const code = actionErrorCode(failure);
         // a failed re-read keeps the rows shown so far
         setLoaded((before) =>
-          before?.read === read ? { ...before, code } : { read, rows: null, next: null, truncated: false, code },
+          before?.read === read
+            ? { ...before, code, stopped: false }
+            : { read, rows: null, next: null, truncated: false, code, stopped: false },
         );
       },
     );
@@ -76,10 +87,12 @@ export function usePagedList<T>(read: Read<T>, id: (row: T) => string, version: 
             next: page.nextBefore,
             truncated: before!.truncated || page.truncated,
             code: null,
+            stopped: false,
           }));
         },
         (failure: unknown) => {
-          if (request === latest.current) setLoaded((before) => ({ ...before!, code: actionErrorCode(failure) }));
+          if (request !== latest.current) return;
+          setLoaded((before) => ({ ...before!, code: actionErrorCode(failure), stopped: true }));
         },
       )
       .finally(() => setLoading(false));
@@ -89,6 +102,6 @@ export function usePagedList<T>(read: Read<T>, id: (row: T) => string, version: 
     code: current?.code ?? null,
     more: next !== null,
     truncated: current?.truncated ?? false,
-    paging: { hasMore: next !== null, loading, failed: current !== null && current.code !== null, loadMore },
+    paging: { hasMore: next !== null, loading, failed: current?.stopped ?? false, loadMore },
   };
 }
