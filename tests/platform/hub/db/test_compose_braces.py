@@ -92,6 +92,8 @@ OTHER_BRACES = {
     # the closed forms of an image's commit and digest and the routes of the images in the check of the waiting audit
     # rows (ADR-2020 D-2020-8, ML-05)
     "20261223114500_vm_images": "'/v1/device/image-builds/{id}/report'",
+    # the same check widened again for the work start and the report and cancel of a placed test run (ADR-1191 V23, V66)
+    "20261226103900_audit_wait_work_start": "'/v1/device/image-builds/{id}/report'",
     # the closed form of a work VM's or a session VM's ID of the guest's own link (ML-06, second part, #2885)
     "20261226120245_guest_link_session": "'^w?vm-[0-9a-f]{8}$'",
     # later braces no entry listed, so the test failed on develop: the event of a moved target branch named in a comment
