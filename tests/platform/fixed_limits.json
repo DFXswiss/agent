@@ -2913,6 +2913,10 @@
   "src/agent_hub/release/canary.py": {
    "RUN_MAX": "time"
   },
+  "src/agent_hub/release/record_status.py": {
+   "LIMIT": "page",
+   "RETRY_MAX_SECONDS": "time"
+  },
   "src/agent_hub/release/exception.py": {
    "MAX_OPEN": "answer"
   },
