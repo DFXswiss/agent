@@ -37,6 +37,8 @@ from starlette.websockets import WebSocketDisconnect
 from agent_core.record.connection import parse_connection_string
 from agent_hub import cli
 from agent_hub.audit import recorder
+from agent_hub.capacity import later as work_starts
+from agent_hub.capacity import starts
 from agent_hub.config import HubConfig, LokiLogin
 from agent_hub.db import pool as pool_module
 from agent_hub.db.pool import POOL_OWNER, SESSION, configure, open_pool
@@ -1487,6 +1489,7 @@ SIGNAL_SHAPE = "SELECT %s::text AS signal"
         ("modes", "signal modes"),
         ("invites", "signal invites"),
         ("push", "signal push"),
+        ("work-start", "signal work-start"),
         ("subscriptions", "signal subscriptions"),
     ],
 )
@@ -1523,6 +1526,12 @@ def test_the_work_of_each_signal_worker_has_its_owner(
             monkeypatch.setattr(invite_signals, "announce", work)
             invite_signals.on_log_appended("log.appended", ids)
             invite_signals.wait()
+        elif area == "work-start":
+            # `work` answers None, a judgement made: the worker is done with the entry
+            monkeypatch.setattr(work_starts, "_judged", work)
+            asked = starts.Request(session_id=uuid.uuid4(), ticket="0" * 16, cpus=1, kind="work", action="poll")
+            work_starts.queue(cast(Any, context), uuid.uuid4(), asked)
+            work_starts.wait()
         elif area == "subscriptions":
             monkeypatch.setattr(subscription_checks, "make", work)
             subscription_checks.later(context, uuid.uuid4(), [uuid.uuid4()])

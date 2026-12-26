@@ -1598,7 +1598,7 @@ A new session goes to the **eligible device with the smallest occupancy once it 
 **among equal occupancies the lowest stored score; among equal scores the devices take turns** (`occupancy.turn`: the rank of the device ID moved back by the decision's round, the next value of the sequence `hub.placement_turn`).
 That is the whole order (ADR-1452 amending ADR-819 §4; `core.judge`, `core.order`, `core.choose`): no level, no CPU bound, no free RAM or free slots as a rank, no inbox catch-up.
 A workgroup's running VM on one device is no reason to prefer that device.
-Each decision reads the occupancy after the global audit lock in its own transaction (`load.refreshed`), so the sessions placed between two measurements count one after another and spread over the eligible devices; the stored score stays as measured (ADR-1452 §3, replacing ADR-819 §7).
+Each decision reads the occupancy after the placement lock in its own transaction (`load.refreshed`; `agent_hub.scheduler.occupancy`, "Lock order"), so the sessions placed between two measurements count one after another and spread over the eligible devices; the stored score stays as measured (ADR-1452 §3, replacing ADR-819 §7).
 The job `capacity.rebalance` also moves idle main sessions where that makes the occupancy clearly more even (ADR-1452 §6, `agent_hub.capacity.balance`).
 
 **Eligible** is a yes or a no before the order, never a rank; a device that fails one point is no candidate, whatever
@@ -5749,10 +5749,19 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     A CI caller on another device needs a workgroup assignment and a pull-request link of the session.
     Each device can collect and close only its own tickets.
     The hub derives the RAM from the device class and the requested cores.
-    Only a judgement, which may grant, takes the placement lock (the global audit lock), before the task and session rows, and takes those rows `SKIP LOCKED` (`agent_hub.capacity.starts`, "Lock order"); a new ticket, a due `poll` and every `refuse` are judged.
-    A `close` answers without that lock and without either row; the `poll` of a live grant, of a ticket before its retry time and of a ticket whose task's release was asked answers without that lock and takes the same rows `SKIP LOCKED` and the ticket (`starts._unjudged`, ADR-1191).
+    Only a judgement, which may grant, takes the placement lock, alone and never the global audit lock, before the task, session and ticket rows, and takes those rows `SKIP LOCKED` (`agent_hub.capacity.starts`, "Lock order"); a new ticket, a due `poll` and every `refuse` are judged.
+    A `close` answers without that lock and without either row; the `poll` of a live grant, of a ticket before its retry time and of a ticket whose task's release was asked answers without that lock, reads the task and the session without a lock and takes the ticket `SKIP LOCKED` (`starts._unjudged`, ADR-1191); while another transaction holds the ticket it answers the state it read.
     The `poll` of a run ticket that places nothing - a closed ticket, one with a live attempt, one before its retry time - answers without that lock the same way (`starts._unjudged_run`); a new run ticket and a due one without a live attempt are judged under it.
-    While another writer holds either row, a `poll` or `refuse` answers `503 unavailable` with `Retry-After: 1` and changes nothing; the runner sends the same action again, and a `close` needs neither row.
+    **ML-19** (contracts/changes/ML-19-WORK-START-POLL-AFTER.md): no request waits for that lock, it only tries it (`occupancy.try_alone`); a judgement appends no audit row, so it needs no turn among the writers of the audit chain.
+    A new ticket, a due `poll` and a `refuse` that do not get it, or that meet the task, session or ticket row held by another writer, answer `waiting` (kind `run`: `unplaced`) with `poll_after_ms`: the ticket has its place in the order, a refused grant is given back, and the hub judges the ticket right after the answer (`agent_hub.capacity.later`).
+    A final answer that judgement found (`impossible`) is delivered by the next poll, also while the lock is held again: within 3 s, and only while the ticket is as the judgement left it, else it is judged anew.
+    A run whose attempts are used up ends without a judgement; an answer `waiting` with `poll_after_ms` may carry the `held_back` of the ticket's last judgement.
+    The time is 250 ms for a new ticket, grows with the age of one that was never judged and is 2,000 ms, the runner's usual interval, once it was judged (`later._poll_ms`): a start that waits for room is asked for as rarely as before.
+    The runner asks again after that time instead of its usual interval; an older runner ignores the field and asks at its interval.
+    A held lock or row is never a `503` here; a `close` needs neither the lock nor the task's and session's rows.
+    A `close` whose ticket another transaction judges, reports or opens right now answers `waiting` (kind `run`: `unplaced`) with `poll_after_ms` as well: the hub ends the ticket, with the placement made meanwhile, right after that transaction, and the runner asks nothing more.
+    Of the first polls of one ticket that arrive at once one opens it, and the others are checked against its size; while that one has not committed, they wait with `poll_after_ms` (`starts.opened`).
+    The first tickets of one run operation bind its cores the same way: a later one with other cores is `409 id_conflict`.
     Stored in `hub.work_start` (no audit row of its own: the generic `request.write`), a run's attempts in `hub.run_placement`; see 13-work-vm.md §2, §7 and §12.2a.
     **ML-18**: while the switch `work_vm_anywhere` is on and the caller announced `work.placed`, a ticket of the kind `work` is placed on the first eligible device with room by the occupancy order, the caller's own device one candidate among the others, and no session or task moves for it (`agent_hub.workplace.store`).
     Its answer is `{state: placed, placement_id, device_id, placement_state, reason}` or `waiting` (a wait without any device names the reason `ineligible` in the ticket); a closed ticket whose VM booted answers its placement, and a `close` ends its placement that has not started.

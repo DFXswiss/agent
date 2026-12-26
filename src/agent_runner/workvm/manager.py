@@ -241,6 +241,10 @@ NO_IMAGE = "image"
 NO_SLOT = "slot"
 """`start_refusal`: every slot of the device is taken."""
 QUEUE_POLL = 2.0
+POLL_AFTER = "poll_after_ms"
+"""The field of a waiting work start's answer in which the hub names how soon it is to be asked again (`poll_after`)."""
+POLL_AFTER_MIN = 0.05
+"""The shortest wait between two polls, whatever an answer names, in seconds."""
 GRANT_YIELD = "grant_yield"
 """The hub's grant that orders the ready agent pool VMs to give their disk to the start (WORK-DISK.md)."""
 NO_ANSWER = ""
@@ -642,6 +646,16 @@ def _hub_held(waiter: Waiter, answer: str | Mapping[str, Any]) -> str:
         if isinstance(message, str) and message.strip():
             waiter.hub_message = message.strip()[:HUB_MESSAGE_MAX]
     return state
+
+
+def poll_after(answer: str | Mapping[str, Any], usual: float = QUEUE_POLL) -> float:
+    """The seconds until a waiting work start asks the hub again: what the hub's answer names (`POLL_AFTER`: it judges
+    the ticket right after that answer, contracts/changes/ML-19-WORK-START-POLL-AFTER.md), never longer than `usual`,
+    which holds for every answer without a usable value (rule E-76: the hub decides, the device only asks)."""
+    named = None if isinstance(answer, str) else answer.get(POLL_AFTER)
+    if isinstance(named, bool) or not isinstance(named, int):
+        return usual
+    return min(usual, max(POLL_AFTER_MIN, named / 1000))
 
 
 def _held_back(*, fits: bool, disk: bool, admit: Ticket | None) -> str:
@@ -2208,7 +2222,8 @@ class WorkVms:
         try:
             while self.deps.now() < deadline:
                 self._withdrawn_meanwhile(waiter)
-                state = _hub_held(waiter, await send({**request, "action": action}))
+                answer = await send({**request, "action": action})
+                state = _hub_held(waiter, answer)
                 self._withdrawn_meanwhile(waiter)
                 if state == NO_ANSWER:
                     # the hub did not answer this poll: the same ticket asks again, keeping its action and place
@@ -2238,7 +2253,7 @@ class WorkVms:
                     action = "refuse"
                     waiter.yield_pool = False  # the grant goes back: a new grant brings its own order
                     continue
-                await self.deps.sleep(QUEUE_POLL)
+                await self.deps.sleep(poll_after(answer))
             raise OperationFailed(
                 "timeout", retryable=True, retry_after=ASK_AGAIN_S, message="Central VM admission timed out."
             )

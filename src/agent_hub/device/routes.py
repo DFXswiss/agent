@@ -34,7 +34,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from agent_hub.auth.gate import verify_enrollment
 from agent_hub.auth.keys import Principal, ed25519_verifier
-from agent_hub.capacity import starts
+from agent_hub.capacity import later, starts
 from agent_hub.db.pool import prepared_at_first_use
 from agent_hub.device import ci, enroll, logs, pull, state, tasks, wraps
 from agent_hub.device.access import device_view
@@ -444,13 +444,15 @@ async def get_task_ci(
 
 @router.post("/v1/device/work-start", auth="device", right="device")
 async def work_start(context: Context, principal: ActiveDevice, body: starts.Request) -> dict[str, Any]:
-    """Collect, relinquish or cancel a work VM start reservation."""
+    """Collect, relinquish or cancel a work VM start reservation. A start that met a held placement lock waits, and its
+    judgement follows right after this answer (`agent_hub.capacity.later`)."""
     effects = Effects()
+    device = device_id(principal)
     result = await _write(
         context,
         lambda db: starts.dispatch(
             db,
-            device_id(principal),
+            device,
             body,
             context.clock(),
             context.config.device_online_seconds,
@@ -459,4 +461,5 @@ async def work_start(context: Context, principal: ActiveDevice, body: starts.Req
         ),
     )
     effects.flush()
+    later.after(context, device, body, result)
     return result

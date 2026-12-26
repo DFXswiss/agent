@@ -43,6 +43,10 @@ byte of its answer, `HubTime`; the time at the client holds the harness's contra
   measured disk and its free RAM (`_SEVERAL`) and holds the open grant of another session; a new ticket judged in full
   is granted beside it, after one probe of the open grant and the caller's bookings (`starts._beside`). Before ML-15
   the same call waited `busy` behind the device's one grant.
+- `new ticket, due poll, refuse, each under a held lock` (V23, ML-19): the same estate while another connection holds
+  the audit and the placement lock for `HOLD_S` from before the request: it tries the placement lock, leaves its
+  judgement to the hub's worker (`agent_hub.capacity.later`) and answers; the worker judges the ticket over the whole
+  estate once the lock is free, with each of its statements in the statement budget of the test.
 - `disk reservations`: the disk the hub granted since each device last measured (`diskroom.reservations`, #1855) over
   every device of the estate at once, as the session placement asks it (`scheduler.load.candidates`); the work start
   asks it for its caller. Every closed ticket holds its old grant time, `RECENT_GRANTS` grants and `LIVE_VMS` new live
@@ -55,14 +59,15 @@ from __future__ import annotations
 import dataclasses
 import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import pytest
 
-from agent_hub.capacity import room, starts
+from agent_hub.capacity import later, room, starts
 from agent_hub.features import WORK_VM_ONE_CORE_ALL, Switches
-from agent_hub.scheduler import diskroom
-from tests.platform.hub.conftest import HubDatabase
+from agent_hub.scheduler import diskroom, occupancy
+from tests.platform.hub.conftest import WORK_START_TRY, HubDatabase
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.images.occupancy_switch import Switched
 from tests.platform.hub.orgs.support import World, new_id
@@ -90,6 +95,8 @@ GRANT = frozenset({"grant"})
 BOUND = 0.1
 """ADR-1191 section 1: every call within 100 ms, each single one."""
 TRIES = 20
+HOLD_S = 0.3
+"""How long another connection holds both locks around each request of the paths under a held lock."""
 MAINS = 9 * TRIES + 1
 """The idle main sessions on the caller: one for the renewal and the waiting poll (and the open grant beside which the
 tenth path is granted), one per admission of the nine admission paths of main sessions (the subagents of the ninth
@@ -315,6 +322,9 @@ def test_the_central_admission_answers_within_100_ms_at_production_volume(  # no
     assert stack is not None
     hub_time = HubTime(stack)
     monkeypatch.setattr(hub.app, "middleware_stack", hub_time)
+    # one window of the write log for the whole run: its first row of a window is measured by its own tests (V23,
+    # `agent_hub.audit.readwait`), so every request of the paths under a held lock repeats a row written before
+    hub.app.state.hub.read_log.window = 24 * 3600.0
     caller = fleet.client(scene.device)
     figures: dict[str, list[float]] = {}
     client: dict[str, list[float]] = {}
@@ -471,9 +481,71 @@ def test_the_central_admission_answers_within_100_ms_at_production_volume(  # no
     assert post(first, 3) in {"grant", starts.GRANT_YIELD}  # the pool's disk of the last path still stands
     assert post(first, 4) == "waiting"
     at_hub("due poll", lambda _index: post(first, 4), frozenset({"waiting"}), due)
+    monkeypatch.setattr(occupancy, "try_alone", WORK_START_TRY)
+    _under_a_held_lock(hub, at_hub, post, first)
     _report(figures, client, answers)
     assert all(max(found) < BOUND for found in figures.values()), figures
     central_images.check()  # switch on: one `IMAGE_BUILDS` per occupancy count; off: none
+
+
+def _under_a_held_lock(hub: Any, at_hub: Callable[..., None], post: Callable[..., str], first: str) -> None:
+    """The paths under a held lock of the module docstring. Ticket 3 of `first` holds the device's one grant and
+    ticket 4 waits, both from the due poll; no path moves the clock, so ticket 3 needs no renewal."""
+
+    def held(ticket: int, action: str = "poll") -> str:
+        """One request sent while another connection holds the lock `HOLD_S`; its answer never waits for the end."""
+        with ThreadPoolExecutor(max_workers=1) as sender, seeding(hub.pool) as writer:
+            occupancy.lock(writer)  # the audit lock and the placement lock
+            sent = sender.submit(post, first, ticket, action)
+            time.sleep(HOLD_S)
+            assert sent.done(), (ticket, action)
+            writer.commit()
+            return sent.result(timeout=20)
+
+    def is_due(ticket: int) -> None:
+        with seeding(hub.pool) as connection:  # the test's own unmeasured step, off the hub's timed pool
+            connection.execute(
+                "UPDATE hub.work_start SET retry_at = %s, reason = 'busy' WHERE session_id = %s AND ticket = %s",
+                (hub.clock(), first, f"{ticket:016x}"),
+            )
+
+    def judged(ticket: int) -> str | None:
+        """The reason the worker's judgement left on the ticket."""
+        later.wait()
+        with seeding(hub.pool) as connection:
+            row = connection.execute(
+                "SELECT reason FROM hub.work_start WHERE session_id = %s AND ticket = %s", (first, f"{ticket:016x}")
+            ).fetchone()
+        assert row is not None
+        return None if row[0] is None else str(row[0])
+
+    waiting = frozenset({"waiting"})
+    base = 5000
+
+    def close_last(index: int) -> None:
+        if index:
+            assert judged(base + index - 1) == starts.BUSY
+            post(first, base + index - 1, "close")
+
+    at_hub("new ticket under a held lock", lambda index: held(base + index), waiting, close_last)
+    close_last(TRIES)
+
+    def due_again(_index: int) -> None:
+        later.wait()
+        is_due(4)
+
+    at_hub("due poll under a held lock", lambda _index: held(4), waiting, due_again)
+    assert judged(4) == starts.BUSY
+    post(first, 4, "close")
+
+    def granted_again(index: int) -> None:
+        if index:
+            assert judged(3) == starts.REFUSED
+            is_due(3)
+        assert post(first, 3) in {"grant", starts.GRANT_YIELD}
+
+    at_hub("refuse under a held lock", lambda _index: held(3, "refuse"), waiting, granted_again)
+    assert judged(3) == starts.REFUSED
 
 
 def _reservations(hub: Any) -> None:

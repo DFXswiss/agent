@@ -1608,7 +1608,7 @@ counts only while its VM is needed, and **the free resources, not a fixed number
 - **New VMs** take the free slot with the fewest stopped VMs (then the lowest number), so the own slot of a stopped VM
   is mostly free when it is needed.
 - **Central admission** (WORK-START, 13 §2, 03-api.md §6.1): a runner connected to the hub keeps no queue of its own for the new work, browser, test run or CI VM of a task's session.
-  The request holds a ticket at the hub (`WorkVms._central_start`, `POST /v1/device/work-start`) and polls it every 2 s with `poll`; the runner reserves no place, slot or RAM while it waits (`WorkVms.hub_calls` keeps only the handle to cancel it).
+  The request holds a ticket at the hub (`WorkVms._central_start`, `POST /v1/device/work-start`) and polls it every 2 s with `poll`, or after the `poll_after_ms` the answer names (`manager.poll_after`, ML-19); the runner reserves no place, slot or RAM while it waits (`WorkVms.hub_calls` keeps only the handle to cancel it).
   On `grant` the runner makes one physical check with its own admission (below, §3.8); a start that does not fit gives the grant back with `refuse`, and the hub decides again.
   On `moving` the hub has asked to release the task's session to another device (§6.7), and the request waits for that.
   A poll the hub does not answer (transport, 429, 5xx) is asked again with the same ticket and action; a refusal of the hub (an older hub without the route answers 404) ends the request with `workvm_unavailable`, retryable.

@@ -57,6 +57,7 @@ from agent_hub.auth.keys import (
 )
 from agent_hub.automerge import review_columns, selfmerge
 from agent_hub.automerge.rules import policy
+from agent_hub.capacity import later as work_starts
 from agent_hub.config import HubConfig, load_config
 from agent_hub.db.migrate import OWNER_VARIABLE, WRITER_VARIABLE, run_migrate
 from agent_hub.db.pool import open_pool
@@ -199,6 +200,30 @@ def waits_at_the_release(monkeypatch: pytest.MonkeyPatch) -> None:
     the sessions of one account past the release (`agent_hub.models.access.spread`, 2026-12-14) is 0 here. Its own
     tests set the real bound again (`tests/platform/hub/models/test_access_none.py`)."""
     monkeypatch.setattr(access, "SPREAD", timedelta(0))
+
+
+WORK_START_TRY = scheduler_occupancy.try_alone
+"""The hub's own try of the placement lock by a work start (`agent_hub.capacity.starts.dispatch`), which never waits."""
+
+
+@pytest.fixture(autouse=True)
+def work_starts_judged_in_their_request(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The hub suites read the judgement of a work start in the answer to its request: it waits for the placement lock
+    here (`occupancy.TRY_WAIT_MS`, within the 100 ms of every statement), so a background writer of the test hub that
+    holds the lock for a moment leaves no judgement to the worker. The tests of a held lock use `work_start_tries`."""
+
+    def waits(db: Any) -> bool:
+        if not WORK_START_TRY(db):
+            db.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (scheduler_occupancy.LOCK,))
+        return True
+
+    monkeypatch.setattr(scheduler_occupancy, "try_alone", waits)
+
+
+@pytest.fixture
+def work_start_tries(work_starts_judged_in_their_request: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The hub's own try again (`WORK_START_TRY`), for the tests of a held placement lock."""
+    monkeypatch.setattr(scheduler_occupancy, "try_alone", WORK_START_TRY)
 
 
 _IO_STARTED = pytest.StashKey["io_figures.Snapshot | None"]()
@@ -1001,6 +1026,7 @@ def start_hub(
                 "response": [check_contract_response, placed_after_the_answer],
             }
             yield HubHarness(app=app, config=config, clock=clock, keys=keys, pool=pool, base=base)
+            work_starts.wait()  # a work start left to the worker is judged on this test's database, never on the next
     finally:
         _LIVE_BINDINGS.pop()
         _LIVE_IMAGES.pop()

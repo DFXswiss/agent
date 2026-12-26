@@ -25,7 +25,7 @@ from agent_hub.capacity import disk
 from agent_hub.scheduler import diskroom
 from tests.platform.hub.capacity.test_moves import ROOM, Moves
 from tests.platform.hub.capacity.test_run_placement import operation, placed, poll
-from tests.platform.hub.capacity.test_work_start import PATH, waits
+from tests.platform.hub.capacity.test_work_start import PATH, judged, waits
 from tests.platform.hub.capacity.test_work_start_disk import GIB, MINI_FULL, ROOMY, _settled, child, m6, sized, ticket
 from tests.platform.hub.capacity.test_work_start_placed import announced
 from tests.platform.hub.device.support import Fleet, org_device_scene
@@ -183,7 +183,7 @@ def test_two_starts_judged_at_once_on_a_disk_for_one_give_one_grant(scene: Moves
     def start(index: int) -> str:
         client = scene.fleet.client(scene.short)
         barrier.wait(timeout=5)
-        return str(client.post(PATH, json=sized(sessions[index], index + 1, 1)).json()["state"])
+        return str(judged(lambda: client.post(PATH, json=sized(sessions[index], index + 1, 1)).json())["state"])
 
     reads.clear()
     with ThreadPoolExecutor(max_workers=2) as workers:

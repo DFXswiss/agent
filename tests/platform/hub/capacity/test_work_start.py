@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 from typing import Any
 
 import pytest
 
-from agent_hub.capacity import starts
+from agent_hub.capacity import later, starts
 from agent_hub.scheduler import load
 from tests.platform.hub.capacity.test_moves import ROOM, Moves
 from tests.platform.hub.device.support import Fleet, org_device_scene
@@ -42,6 +43,18 @@ def waits(answer: dict[str, Any]) -> tuple[Any, Any]:
     waits; every other answer, a poll before the ticket's retry time included, names none (None)."""
     found = answer.get("held_back")
     return answer.get("state"), found.get("reason") if isinstance(found, dict) else None
+
+
+def judged(ask: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+    """The answer of a start once it was judged, as its runner gets it: a request that met the held placement lock
+    names `poll_after_ms`, the hub judges the ticket right after that answer (`agent_hub.capacity.later`), and the
+    runner asks again."""
+    for _ in range(20):
+        answer = ask()
+        if later.POLL_AFTER not in answer:
+            return answer
+        later.wait()
+    pytest.fail(f"never judged: {answer}")
 
 
 def test_grant_is_scoped_idempotent_and_released(scene: Moves) -> None:
@@ -239,7 +252,7 @@ def test_simultaneous_sessions_receive_only_one_grant_for_the_same_host(scene: M
     def poll(session: str) -> str:
         client = scene.fleet.client(scene.short)
         barrier.wait(timeout=5)
-        return str(client.post(PATH, json=request(session)).json()["state"])
+        return str(judged(lambda: client.post(PATH, json=request(session)).json())["state"])
 
     with ThreadPoolExecutor(max_workers=2) as workers:
         assert sorted(workers.map(poll, sessions)) == ["grant", "waiting"]
