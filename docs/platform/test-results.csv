@@ -459,7 +459,7 @@ web e2e volume/devices and monitoring,2026-12-19T07:36:14Z,368.587,4,pass,2027-0
 
 web e2e volume/github and pulls,2026-12-19T07:36:36Z,484.632,4,pass,2027-01-24T00:00:00Z
 
-web e2e volume/home and overview,2026-12-26T16:14:00Z,426.527,4,pass,
+web e2e volume/home and overview,2026-12-26T19:22:18Z,439.914,2,pass,
 
 web e2e volume/organization,2026-12-25T12:47:33Z,748.357,4,pass,
 
@@ -499,7 +499,7 @@ web ui/basics,2026-12-26T16:11:19Z,70.040,4,pass,
 
 web ui/calm pages and shell,2026-12-26T14:57:07Z,3.305,1,pass,
 
-web ui/costs and subscriptions,2026-12-26T15:31:46Z,41.923,1,pass,
+web ui/costs and subscriptions,2026-12-26T19:20:45Z,46.046,2,pass,
 
 web ui/monitoring and devices,2026-12-25T12:21:57Z,12.310,4,pass,
 
