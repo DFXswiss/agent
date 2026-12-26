@@ -1,0 +1,68 @@
+[
+  {
+    "type": "github.checkout",
+    "params": {
+      "repo": "example-org/test-runs",
+      "ref": "develop"
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.create_branch",
+    "params": {
+      "repo": "example-org/test-runs",
+      "branch": "run-result-files",
+      "from": "develop"
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.commit",
+    "params": {
+      "repo": "example-org/test-runs",
+      "branch": "run-result-files",
+      "message": "Start: A test run hands over named result files.",
+      "allow_empty": true
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.push",
+    "params": {
+      "repo": "example-org/test-runs",
+      "branch": "run-result-files",
+      "commit_sha": "1111111111111111111111111111111111111111"
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.create_pull_request",
+    "params": {
+      "repo": "example-org/test-runs",
+      "head": "run-result-files",
+      "base": "develop",
+      "title": "A test run hands over named result files",
+      "body": "A test run copies the result files it was asked for before its folder goes.\n\n<details>\nThe checks of `runs/paths.py` are reused; beyond a limit nothing is taken.\n</details>",
+      "draft": true
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.commit",
+    "params": {
+      "repo": "example-org/test-runs",
+      "branch": "run-result-files",
+      "message": "A test run hands over named result files."
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.push",
+    "params": {
+      "repo": "example-org/test-runs",
+      "branch": "run-result-files",
+      "commit_sha": "2222222222222222222222222222222222222222"
+    },
+    "status": "succeeded"
+  }
+]

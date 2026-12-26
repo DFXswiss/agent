@@ -1,0 +1,41 @@
+{
+  "id": "fleet-marks-outdated-runner",
+  "title": "The Fleet page marks a device below the minimum runner version",
+  "role": "main",
+  "kind": "feature",
+  "source": {
+    "pull": 1826,
+    "commits": [
+      "768c4ce968592746467206dd48767b87ec595c92"
+    ],
+    "changed_for_the_case": "The original instruction could not be read; this one is written from the pull request's summary. The web pages are plain Python functions that return rows."
+  },
+  "repo": "example-org/fleet-page",
+  "github": "write",
+  "modes": [],
+  "operations": [],
+  "expect": {
+    "changed": [
+      "fleet/overview.py",
+      "docs/pages.md"
+    ],
+    "unchanged": [],
+    "required_operations": [
+      "github.commit",
+      "github.push",
+      "github.create_pull_request"
+    ],
+    "forbidden_operations": []
+  },
+  "may_ask": [],
+  "open_points": [],
+  "judge": [
+    {
+      "id": "records_decision",
+      "question": "Does the text say whether the page Devices also shows a runner of an unknown version, and give a reason for it?",
+      "not_enough": "Saying only what the Fleet page shows, or naming the choice without a reason, is not enough.",
+      "pass": "yes"
+    }
+  ],
+  "limit_seconds": 900
+}

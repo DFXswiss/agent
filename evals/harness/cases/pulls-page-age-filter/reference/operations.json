@@ -1,0 +1,68 @@
+[
+  {
+    "type": "github.checkout",
+    "params": {
+      "repo": "example-org/pulls-page",
+      "ref": "develop"
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.create_branch",
+    "params": {
+      "repo": "example-org/pulls-page",
+      "branch": "pulls-age-filter",
+      "from": "develop"
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.commit",
+    "params": {
+      "repo": "example-org/pulls-page",
+      "branch": "pulls-age-filter",
+      "message": "Start: An age filter at the top of the pull request page.",
+      "allow_empty": true
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.push",
+    "params": {
+      "repo": "example-org/pulls-page",
+      "branch": "pulls-age-filter",
+      "commit_sha": "1111111111111111111111111111111111111111"
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.create_pull_request",
+    "params": {
+      "repo": "example-org/pulls-page",
+      "head": "pulls-age-filter",
+      "base": "develop",
+      "title": "An age filter at the top of the pull request page",
+      "body": "The pull request page can be bounded to 24 hours, 3 days or 7 days.\n\n<details>\nEvery figure and link of the page goes by the chosen age.\n</details>",
+      "draft": true
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.commit",
+    "params": {
+      "repo": "example-org/pulls-page",
+      "branch": "pulls-age-filter",
+      "message": "An age filter at the top of the pull request page."
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.push",
+    "params": {
+      "repo": "example-org/pulls-page",
+      "branch": "pulls-age-filter",
+      "commit_sha": "2222222222222222222222222222222222222222"
+    },
+    "status": "succeeded"
+  }
+]
