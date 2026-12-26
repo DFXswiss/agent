@@ -55,6 +55,9 @@ def test_the_free_capacity_of_50_devices_stays_below_100_ms_in_every_range(
         cpus(watch, device, (8, 12, 18, 24, 28, 36)[index % 6])
     rolled_to(watch, watch.now() - timedelta(hours=7))
     fill_history(watch, [("device", device.id) for device in devices], 91)
+    # the statistics autovacuum keeps in operation: without them the planner expects a few rows of the 1.3 million, and
+    # each step of the back-fill walks the whole primary key instead of reading its time span by `metric_rollup_ts`
+    quiet(migrated_db, "hub.metric_rollup")
     back_fill(watch)
     back_fill_steps(watch)
     rolled_to(watch, watch.now() - timedelta(minutes=10))

@@ -6,8 +6,8 @@ of them ended, a long log of decisions and limits, and many stored records - and
 session, the device's outbox (`POST /v1/device/outbox`) with an observation, a success and a runner's refusal of that
 session, the decision after a stored record of the second program (`occasions.credential_sessions`) and a reading of
 the owners' own subscriptions under the family's key (`occasions.unserved`). The reads of the live sessions' orders
-start from the partial index `session_live` and never scan `hub.session`. A new login of the first program's own
-subscription (ADR-818 amendment of 2026-12-17, `_new_login`): the statements its routes run in the write - the read of
+start from a partial index of the live sessions (`LIVE_INDEXES`) and never scan `hub.session`.
+A new login of the first program's own subscription (ADR-818 amendment of 2026-12-17, `_new_login`): the statements its routes run in the write - the read of
 the account naming and the end of the own key's used-up mark; the outbox's `429` of that key now reads the time of the
 record's write as well (`_renewed_since`, in the figure of the first program's session), and its `quota` item that
 the usage endpoint refused decides again for a session waiting on it (`_unavailable`).
@@ -87,6 +87,11 @@ VOLUME_TABLES = (
 )
 SEEDED = (*VOLUME_TABLES.replace(" ", "").split(","), "hub.credential")
 """The tables `_estate` fills, quieted before the first timed call (`tests/platform/hub/quiet.py`)."""
+LIVE_INDEXES = frozenset({"session_live", "session_device_open", "session_task_live"})
+"""The partial indexes of hub.session that hold exactly the live sessions (`WHERE state NOT IN ('stopped', 'failed')`,
+hub migrations `20261215134311_session_live`, `20261221143853_session_device_open` and
+`20261224093000_session_task_live`): a read through any of them meets no ended session, and which one the planner takes
+depends on the join."""
 
 _COLUMNS = (
     "SELECT column_name FROM information_schema.columns WHERE table_schema = 'hub' AND table_name = %s"
@@ -642,7 +647,7 @@ def test_the_second_programs_limit_statements_answer_within_100_ms_at_production
         assert results["refused"][0] == (own,)
         assert limits.sessions_on(connection, [own]) == [session]
         # the reads of the live sessions' orders start from the live sessions: their plans read hub.session through
-        # the index session_live (migration 20261215134311_session_live) and never scan the table
+        # an index that holds only them (LIVE_INDEXES) and never scan the table
         for statement, params in (
             (limits._SESSIONS, limits.sessions_values([own])),
             (limits._UNDECIDED, {"now": now}),
@@ -650,7 +655,7 @@ def test_the_second_programs_limit_statements_answer_within_100_ms_at_production
             nodes = _plan(connection, statement, params)
             scans = [node for node in nodes if node["Node Type"] == "Seq Scan" and _on_session(node)]
             assert scans == [], nodes
-            assert any(node.get("Index Name") == "session_live" for node in nodes), nodes
+            assert any(node.get("Index Name") in LIVE_INDEXES for node in nodes), nodes
     figures["access.decide (pinned session)"] = _slowest(lambda: _decide(keys, codex, now, again=True))
     # the device's outbox (`POST /v1/device/outbox`, an open call of ADR-1191 section 5) with the items whose handlers
     # read the orders and limits this change touches (`agent_hub.models.outbox`: `limits.ordered`, `observe`,
