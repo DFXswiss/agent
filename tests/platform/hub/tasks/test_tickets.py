@@ -144,7 +144,7 @@ def test_a_link_shows_on_both_tasks(desk: Desk) -> None:
     # both tasks list it, a reader of the workgroup as well
     out = _links(reader, first)
     assert out.status_code == 200, out.text
-    assert out.json() == {"links": [stored]}
+    assert out.json() == {"links": [stored], "next_before": None, "total": 1}
     seen_from_second = _links(reader, second).json()["links"]
     assert seen_from_second == [{**stored, "direction": "in"}]
     # a repetition answers the stored link and writes nothing
@@ -204,6 +204,42 @@ def test_a_task_holds_a_bounded_number_of_links(desk: Desk, monkeypatch: pytest.
     stored = _links(writer, full).json()["links"][0]
     again = _link(writer, stored["from_task_id"], stored["to_task_id"], stored["kind"], link=stored["link_id"])
     assert again.status_code == 200
+
+
+def test_the_links_come_by_page_with_their_total(desk: Desk) -> None:
+    """#2825: `limit` links older than `before`, the cursor of the next page and the number of links over all pages.
+    The pages together are the whole list, in its order, also where links share their creation time."""
+    writer = desk.scene.writer
+    task = _capture(desk)
+    for index in range(5):
+        if index % 2:
+            desk.hub.clock.advance(1)
+        assert _link(writer, task, _capture(desk)).status_code == 200
+    whole = _links(writer, task).json()
+    assert (len(whole["links"]), whole["next_before"], whole["total"]) == (5, None, 5)
+    seen: list[Json] = []
+    sizes: list[int] = []
+    params = {"limit": "2"}
+    while True:
+        response = writer.browser.get(f"/v1/tasks/{task}/links", params=params)
+        assert response.status_code == 200, response.text
+        page = response.json()
+        assert page["total"] == 5
+        seen += page["links"]
+        sizes.append(len(page["links"]))
+        if page["next_before"] is None:
+            break
+        params = {"limit": "2", "before": page["next_before"]}
+    assert (sizes, seen) == ([2, 2, 1], whole["links"])
+    exact = writer.browser.get(f"/v1/tasks/{task}/links", params={"limit": "5"}).json()
+    assert exact == whole
+
+
+@pytest.mark.parametrize("params", [{"limit": "0"}, {"limit": "201"}, {"limit": "x"}, {"before": "nope"}])
+def test_the_links_refuse_a_bound_or_cursor_out_of_form(desk: Desk, params: dict[str, str]) -> None:
+    writer = desk.scene.writer.browser
+    response = writer.get(f"/v1/tasks/{_capture(desk)}/links", params=params, extensions={"contract": False})
+    assert (response.status_code, response.json()["error"]) == (400, "request_invalid")
 
 
 def test_the_pair_index_still_decides_a_taken_pair(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -275,6 +311,8 @@ def test_a_link_needs_two_readable_tasks_of_one_organization(desk: Desk) -> None
     found = sorted(item["from_task_id"] for item in _links(admin, first).json()["links"])
     assert found == sorted([hidden, first, first, shared])
     assert [item["to_task_id"] for item in _links(writer, first).json()["links"]] == [second]
+    # the total counts what the caller reads, so it names no link it leaves out (#2825)
+    assert [_links(who, first).json()["total"] for who in (admin, writer)] == [4, 1]
     assert _links(writer, hidden).status_code == 404
     assert _links(writer, new_id()).status_code == 404
     assert _links(writer, "not-a-task").status_code == 404
@@ -386,7 +424,7 @@ def test_deleting_a_link(desk: Desk) -> None:
     ]
     assert len(audit_rows(desk, "task.unlink")) == 2
     assert writer.browser.delete(path).status_code == 404
-    assert _links(writer, first).json() == {"links": []}
+    assert _links(writer, first).json() == {"links": [], "next_before": None, "total": 0}
     # write access to one of the two tasks is enough; the route's task must be readable
     hidden = _capture(desk, admin, _second_wg(desk))
     other = _link(admin, hidden, first, "relates").json()["link"]["link_id"]
@@ -397,7 +435,7 @@ def test_deleting_a_link(desk: Desk) -> None:
     kept = history(desk.hub.pool, "task_link", "delete")
     assert [row[1]["id"] for row in kept] == [link, other]
     assert {(row[3], row[4]) for row in kept} == {("org", desk.org)}
-    assert _links(writer, first).json() == {"links": []}
+    assert _links(writer, first).json() == {"links": [], "next_before": None, "total": 0}
     # read on the path's task and write on the other task is enough (rights task:read + task:write)
     elsewhere = _capture(desk, admin, _second_wg(desk, reader))
     third = _link(admin, first, elsewhere, "relates").json()["link"]["link_id"]

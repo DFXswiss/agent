@@ -234,10 +234,50 @@ def test_the_list_is_newest_first_and_paged(board: Board) -> None:
     assert scene.reader.browser.get(f"/v1/tasks/{empty}/worklogs").json() == {
         "worklogs": [],
         "next_before": None,
+        "total": 0,
         "time": {"original": None, "remaining": None, "spent": 0},
     }
     reads = board.rows("SELECT count(*) FROM hub.audit WHERE action = 'read.task.worklogs'")[0][0]
     assert reads >= 4
+
+
+def test_every_page_names_the_total_of_the_logs(board: Board, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#2825: `total` counts what the pages list - live, replaced and voided logs of this task alone -, the same on
+    every page, exactly up to `LOGS_TOTAL_MAX`; one more stands for every number above it."""
+    scene = board.scene
+    task, other = capture(board, scene.writer), capture(board, scene.writer)
+    log(board, scene.writer, other)
+    first = log(board, scene.writer, task)["worklog"]["worklog_id"]
+    log(board, scene.writer, task, 600, replaces_id=first)
+    void(board, scene.writer, task, log(board, scene.writer, task)["worklog"]["worklog_id"])
+
+    def page(**params: str) -> dict[str, Any]:
+        response = scene.reader.browser.get(f"/v1/tasks/{task}/worklogs", params=params)
+        assert response.status_code == 200, response.text
+        return dict(response.json())
+
+    whole = page()
+    assert (len(whole["worklogs"]), whole["total"]) == (3, 3)
+    newest = page(limit="1")
+    assert (len(newest["worklogs"]), newest["total"]) == (1, 3)
+    assert page(limit="1", before=newest["next_before"])["total"] == 3
+    monkeypatch.setattr(store, "LOGS_TOTAL_MAX", 3)
+    assert page(limit="1")["total"] == 3
+    monkeypatch.setattr(store, "LOGS_TOTAL_MAX", 1)
+    assert page(limit="1")["total"] == 2  # more than one
+
+
+def test_the_total_of_the_logs_reads_the_range_of_the_list(board: Board) -> None:
+    """ADR-1191: the count reads the index range the list reads, in its order, never the table and without a sort."""
+    task = capture(board, board.scene.writer)
+    log(board, board.scene.writer, task)
+    with board.scene.world.hub.pool.connection() as connection, connection.transaction():
+        for setting in ("enable_seqscan", "enable_bitmapscan"):
+            connection.execute(f"SET LOCAL {setting} = off")
+        found = connection.execute("EXPLAIN " + store.LOGS_TOTAL, (task, store.LOGS_TOTAL_MAX + 1)).fetchall()
+    plan = "\n".join(row[0] for row in found)
+    assert "work_log_list" in plan, plan
+    assert "Sort" not in plan, plan
 
 
 @pytest.mark.parametrize(

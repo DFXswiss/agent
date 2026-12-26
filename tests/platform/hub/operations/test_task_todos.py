@@ -543,6 +543,39 @@ def test_the_tasks_list_names_the_run_of_each_review_record_and_a_sessions_list_
     assert "review_runs" not in answer["todo"]
 
 
+def test_the_tasks_list_answers_the_page_asked_for_and_its_total(ops: Ops) -> None:
+    """#2825: the route answers `limit` to-dos and, on every page, `total`: every to-do of the task the pages list,
+    whatever its state - a refused add takes no position, so the total has no gap. The result of `task.todo_list`
+    carries no such field (its contract is the guest's)."""
+    task, session = ops.session()
+    writer, path = ops.scene.writer.browser, f"/v1/tasks/{task}/todos"
+    ids = [_added(ops, session)["id"] for _ in range(3)]
+    assert writer.post(path, json={"todo_id": ids[0]}).status_code == 409  # refused: the ID exists
+    assert writer.post(f"{path}/{ids[1]}/drop", json={}).status_code == 200
+    ids.append(new_id())
+    assert writer.post(path, json={"todo_id": ids[3]}).status_code == 200
+
+    def page(**params: str) -> Json:
+        response = ops.scene.reader.browser.get(path, params=params)
+        assert response.status_code == 200, response.text
+        return dict(response.json())
+
+    whole = page()
+    assert ([todo["id"] for todo in whole["todos"]], whole["next_after"], whole["total"]) == (ids, None, 4)
+    assert (whole["open_todos"], whole["todos"][1]["state"]) == (3, "dropped")
+    first = page(limit="3")
+    assert ([todo["id"] for todo in first["todos"]], first["next_after"], first["total"]) == (ids[:3], 3, 4)
+    last = page(limit="3", after="3")
+    assert ([todo["id"] for todo in last["todos"]], last["next_after"], last["total"]) == (ids[3:], None, 4)
+    empty, _session = ops.session()
+    assert ops.scene.reader.browser.get(f"/v1/tasks/{empty}/todos").json()["total"] == 0
+    for limit in ("0", "51", "x"):
+        refused = writer.get(path, params={"limit": limit}, extensions={"contract": False})
+        assert (refused.status_code, refused.json()["error"]) == (400, "request_invalid"), limit
+    _, answer = _register(ops, session, "task.todo_list", task_todo={})
+    assert "total" not in answer["todo"]
+
+
 def test_the_todos_of_a_pull_request_of_a_repository_read_only_for_the_overview_are_not_found(ops: Ops) -> None:
     repo = _repo(ops)
     path = f"/v1/orgs/{ops.desk.org}/pulls/{REPO}/{NUMBER}/todos"

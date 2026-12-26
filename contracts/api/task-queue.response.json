@@ -16,6 +16,21 @@
       "minItems": 0,
       "maxItems": 10000
     },
+    "next_after": {
+      "description": "the scope_seq to pass as after for the next page, null at the end; absent from a hub before #2825",
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/positive"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "total": {
+      "$ref": "../common.json#/$defs/count",
+      "description": "the prompts of the whole queue, whatever page is asked for; absent from a hub before #2825"
+    },
     "withdrawals": {
       "type": "array",
       "description": "the withdrawals of the task's prompts with their outcome, newest first (at most 100): withdrawn, withdrawing (the device has not answered yet) or too_late (delivered meanwhile)",
@@ -50,7 +65,7 @@
     "truncated": {
       "type": "boolean",
       "const": true,
-      "description": "the queue was cut at 10 000 prompts (ADR-086 section 2)"
+      "description": "the queue was cut at 10 000 prompts (ADR-086 section 2); never of a request that names a limit"
     }
   },
   "required": [
