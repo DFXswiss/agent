@@ -158,6 +158,7 @@ AUDIT_ACTIONS = frozenset(
         "pr.ci_start",  # pull-request-records.md "The comments end"
         "pr.release_approval",  # ADR-1821
         "pr.release_exception",  # ADR-1821 section 12
+        "pr.release_review_run",  # a review of a release a person started (`agent_hub.release.review_runs`)
         "pr.auto_fix_setting",  # ADR-1088 section 7
         "pr.auto_fix",  # ADR-1088 section 10
         "task.github_identity",
@@ -258,6 +259,7 @@ AUDIT_ACTIONS = frozenset(
         "read.task.todos",
         "read.org.pull_todos",
         "read.org.repairs",  # ADR-2778
+        "read.org.release_reviews",  # the review buttons of a release (`agent_hub.release.review_page`)
         "task.due",
         "read.org.topic.timeline",
         "task.model_consent",

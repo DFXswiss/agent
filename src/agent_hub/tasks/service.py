@@ -104,7 +104,7 @@ from agent_hub.orgs import rights
 from agent_hub.placement import service as placement
 from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
 from agent_hub.records import store as todo_store
-from agent_hub.release import canary
+from agent_hub.release import canary, review_page
 from agent_hub.scheduler import load
 from agent_hub.scheduler.core import CATEGORIES, DEVICE_OFFLINE, WAITING_FOR_DEVICE, Decision, NoPlacement
 from agent_hub.sessions import prompts, recovery, rows
@@ -251,6 +251,8 @@ class Given:
     none repeats a task whose model came from its workgroup's default as well."""
     release_request: str | None = None
     """The release request whose canary the task is (ADR-1821 section 13): a repetition names the same."""
+    release_review: review_page.Asked | None = None
+    """The review of a release the task is (`agent_hub.release.review_page`): a repetition names the same."""
 
 
 def _same_combination(
@@ -326,6 +328,7 @@ def _replayed_create(
     if (
         hosted.is_hosted_task(connection, task_id) != given.orchestrator
         or canary.request_of(connection, task_id) != given.release_request
+        or review_page.asked_of(connection, task_id) != given.release_review
     ):
         raise HubError("id_conflict")
     if _was_imported(connection, task_id) != given.imported or (
@@ -560,6 +563,27 @@ def _canary_of(
     return canary.require(connection, cast(UUID, principal.principal_id), wg_id, given.release_request)
 
 
+def _check_review(principal: Principal | None, given: Given, *, captured: bool, handling: str, modes: bool) -> None:
+    """The form of a task that is a review of a release (`review_page`), nothing for every other one: an ordinary task
+    with its prompt like a canary (`_canary_of`), which is no canary itself and takes no working mode, whose driver
+    would write into it (`400 request_invalid` with the pointer). Only a person's own click starts one: every agent - of
+    a platform session, the hosted orchestrator, one connected by a person - is refused (`403 mode_needs_instruction`)."""
+    if given.release_review is None:
+        return
+    special = given.start or given.analysis is not None or given.orchestrator or given.release_request is not None
+    refused = {
+        "/release_review": captured or special,
+        "/placement": given.requested is not None and not isinstance(given.requested, str),
+        "/handling": handling == handling_settings.ORCHESTRATOR,
+        "/modes": modes,
+    }
+    pointers = [pointer for pointer, holds in refused.items() if holds]
+    if pointers:
+        raise HubError("request_invalid", detail={"pointers": pointers})
+    if principal is None or principal.kind == "agent":
+        raise HubError("mode_needs_instruction")
+
+
 def create_task(
     context: HubContext,
     user: UUID,
@@ -582,6 +606,7 @@ def create_task(
     combination: pinning.Requested = pinning.NONE,
     todos: Sequence[dict[str, Any]] = (),
     release_request: str | None = None,
+    release_review: review_page.Asked | None = None,
 ) -> Outcome:
     """`POST /v1/tasks` (module docstring); `requested` is the chosen device and VM of the request (or
     `placement.AUTOMATIC`), `author` the
@@ -613,7 +638,9 @@ def create_task(
     `text_event_id` the text's event); an ID of an existing to-do is
     `409 conflict` with the reason `todo_exists` and nothing is created; the answer names their event results as
     `todos`. `release_request`: the task is the canary of this release request (`agent_hub.release.canary`,
-    `_canary_of`) and waits without a device."""
+    `_canary_of`) and waits without a device. `release_review`: the task is this review of a release pull request
+    (`agent_hub.release.review_page.start`, `_check_review`), placed at once like every task, without a working mode
+    and without a link of the pull request."""
     now = context.clock()
     fields_given = ticket or Ticket()
     given = Given(
@@ -628,6 +655,7 @@ def create_task(
         handling=handling,
         combination=combination,
         release_request=release_request,
+        release_review=release_review,
     )
     actor = Actor("user", user)
     switches = context.config.features
@@ -678,6 +706,7 @@ def create_task(
         _require_named(connection, user, wg_id, given, context.config.platform_root_key)
         _lock_and_check_fields(connection, org_id, fields_given)
         release = _canary_of(connection, principal, wg_id, given, captured=captured, handling=stored_handling)
+        _check_review(principal, given, captured=captured, handling=stored_handling, modes=bool(modes))
         stored = append_events(
             connection,
             [*events, *todos],
@@ -778,6 +807,18 @@ def create_task(
         canary.attach(connection, release, task_id, org=org_id, wg=wg_id, user=user, now=now)
         placement.store_for_new_task(connection, user, (task_id, org_id, wg_id), pin, now=now)
         outcome = Outcome(body={}, stored=stored)
+        # after `append_events`, so the audit lock comes before the pull request's row; nothing for every other task
+        review_page.start(
+            connection,
+            release_review,
+            user=user,
+            org=org_id,
+            wg=wg_id,
+            task=task_id,
+            now=now,
+            switches=switches,
+            effects=outcome.effects,
+        )
         _choose_modes(
             context, connection, principal=principal, user=user, task=task, modes=modes, effects=outcome.effects
         )

@@ -1482,6 +1482,10 @@
       "group": "pr"
     },
     {
+      "action": "pr.release_review_run",
+      "group": "pr"
+    },
+    {
       "action": "pr.auto_fix_setting",
       "group": "pr"
     },
@@ -2495,6 +2499,10 @@
     },
     {
       "action": "read.org.repairs",
+      "group": "read"
+    },
+    {
+      "action": "read.org.release_reviews",
       "group": "read"
     },
     {

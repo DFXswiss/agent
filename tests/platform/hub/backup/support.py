@@ -1171,6 +1171,15 @@ class Estate:
                 (new_id(), release_id, org, wg, writer.id, new_id(), now, now, now, now, now, now),
             ),
             (
+                # a security review of a release a person started and another replaced, every column filled that its
+                # state allows: the count of findings and the record belong to a finished one alone
+                "INSERT INTO hub.release_review_run (task_id, org_id, wg_id, repo_id, number, type, base, base_sha,"
+                " head_sha, from_sha, builds_on, person_id, state, reason, created_at, updated_at) VALUES (%s, %s, %s,"
+                " %s, 7, 'security_review', 'main', repeat('a', 40), repeat('b', 40), repeat('c', 40), %s, %s, 'ended',"
+                " 'session_idle', %s, %s)",
+                (new_id(), org, wg, core_repo, new_id(), writer.id, now, now),
+            ),
+            (
                 # the merge constraints the hub keeps of the workgroup, every column filled (ADR-1316 D-7)
                 "INSERT INTO hub.wg_merge_constraints (wg_id, org_id, scope_seq, event_id, passed_verdicts,"
                 " verdict_profile, checks_green, github_approvals, separate_duties, protected_branches,"

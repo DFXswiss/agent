@@ -562,7 +562,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "pull_record": (
             "record",
             "one per record of a core pull request at a head, at most one review record per run and head, one local CI"
-            " record per session and run at a head and one release record per type and head, append-only",
+            " record per session and run at a head and one release record per type, head and task, append-only",
         ),
         "pull_finding": ("record", "at most 50 per record of a core pull request, append-only"),
         "task_todo_item": ("entity", "one per to-do of a task, never deleted (E-66); at most 200 open per task"),
@@ -818,6 +818,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one per ignored entry of a core repository's lists, at most 50 open ones per asking task (ADR-2778)",
         ),
         "release_canary": ("entity", "at most one per release request: its canary task (ADR-1821 section 13)"),
+        "release_review_run": ("entity", "at most one per task: the review of a release a person started"),
         "release_overview": ("latest", "one per release pull request: what it brings, what GitHub requires (ADR-1821)"),
         "release_exception": (
             "record",

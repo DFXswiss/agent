@@ -37,7 +37,9 @@ Per event, in order (the first failing check gives the code, 03-api.md section 1
    `task.todo`) names a task of the event's workgroup: the stored task's workgroup, or for a task the caller creates in
    the same transaction (`created_tasks`) the workgroup it creates it in, is the header's `scope_id`, and no stored
    event of another scope names a task that is not stored yet (`400 header_invalid` otherwise); such a creation holds
-   `TASK_CREATE_LOCK` of the task ID.
+   `TASK_CREATE_LOCK` of the task ID;
+8. a new `prompt` names no running review of a release (`agent_hub.release.review_runs.require_none`, `409 conflict`
+   with the reason `release_review_running`): whoever writes it, by whichever way.
 
 What these checks read is read for every event of the call at once, not per event (ADR-1191): the stored events with
 the call's IDs (E9, one read, `_known`), the platform state (once per call, `_Logs`), and the sessions of its session
@@ -106,6 +108,7 @@ from agent_hub.log.platform import PlatformState
 from agent_hub.log.state import AGENT, DEVICE, USER
 from agent_hub.log.verify import VerifiedLog
 from agent_hub.orgs import logs
+from agent_hub.release import review_runs
 from agent_hub.support import store as support
 
 Connection = psycopg.Connection[Any]
@@ -1021,6 +1024,9 @@ def _ready(
         )
         for index, event, header, flag in pending
     }
+    # nobody puts words into a running review of a release (a replayed prompt stands already)
+    prompted = {item[2]["task"] for item in pending if item[2]["kind"] == "prompt"} - set(created_tasks or ())
+    review_runs.require_none(connection, prompted)
     # every row is built before the first scope head is locked: under the locks only the statements run
     prepared = {index: _prepare(item, now=now, origin_seq=origins[index]) for index, item in checked.items()}
     return Ready(results, checked, prepared)

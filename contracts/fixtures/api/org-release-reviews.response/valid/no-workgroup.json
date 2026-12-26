@@ -1,0 +1,34 @@
+{
+  "repo": "dfxswiss/agent",
+  "number": 2790,
+  "open": true,
+  "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "base_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "start_in": [],
+  "reviews": [
+    {
+      "type": "release_review",
+      "state": "running",
+      "can_start": false,
+      "findings": null,
+      "at": "2026-12-26T09:00:00.000Z",
+      "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "task": null,
+      "record_id": null,
+      "from_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "builds_on": null
+    },
+    {
+      "type": "security_review",
+      "state": "not_started",
+      "can_start": true,
+      "findings": null,
+      "at": null,
+      "head_sha": null,
+      "task": null,
+      "record_id": null,
+      "from_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "builds_on": null
+    }
+  ]
+}

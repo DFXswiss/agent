@@ -279,28 +279,45 @@ The hub's notices for cancelled and hand-started runs of the guard's workflow ar
 
 ### How a release is recorded
 
-The kind `release` keeps what the platform's session prepared for a release pull request (`agent_hub.operations.release_records`, check H3f (release) of the registration).
+The kind `release` keeps the result of a review of a release pull request `staging` -> `main` that a person started (`agent_hub.release.review_page`, `agent_hub.release.review_runs`; the record: `agent_hub.operations.release_records`, check H3f (release) of the registration).
 
-- The session posts its release review or its security review of a release head as a comment today; that `github.comment` is extended by the clear half, and no second operation appears.
-  The session names the facts in the optional parameter `release_record` of the comment, and its runner names them in clear as `release_record` beside the sealed parameters, only toward a hub that publishes `limits.release_record` true.
-- The sealed half is the comment's text, the sealed parameters of the operation; the hub never reads it.
+A person starts both reviews, the release review and the security review, on the page of the pull request, one button each:
+
+- `GET /v1/orgs/{org}/release-reviews` answers every member of the organization the state of each review for exactly the present head: `not_started`, `running`, `passed`, `failed`, `unfinished` or `outdated` (the newest finished review is of an older head).
+  The hub reads all of it from its own rows; nothing asks GitHub.
+- The button creates one ordinary task with `release_review` (`POST /v1/tasks`): the repository, the pull request, the type, the head, the tip of `main` and the start of the reviewed range, exactly as the page showed them.
+  A release review reads from the tip of `main`; a security review builds on the newest finished security review of the pull request at another head and reads from that head, else from the tip of `main`.
+- Only a person with a live grant to merge the repository into `main` starts one, never an agent of any kind, and nothing starts by itself.
+- One review of a type runs per head: a second click, a second person or a reload finds the first (`release_review_running`).
+  After a failed one a person may start another at the same head, and the newest counts.
+- A review without a result whose task was closed, whose main session failed or was stopped, or in which nothing happened for 15 minutes is `unfinished`, never passed.
+  Starting it again ends it and closes its task.
+- Nobody talks a running review into a result: a prompt into its task and a working mode are refused (`409 conflict`, `release_review_running`), and a terminal of its sessions only reads.
+
+The result is the release record its main session gives:
+
+- The session gives it with a `github.comment` whose optional parameter `release_record` names the facts, and its runner names them in clear as `release_record` beside the sealed parameters, only toward a hub that publishes `limits.release_record` true.
+- The sealed half is the comment's text, the sealed parameters of the operation; the hub never reads it, and it is never posted: the text of a security review never reaches GitHub.
+  Every `github.comment` of the task is stored as the result or refused, whatever the switches say; one without the facts, or while the hub takes none, is `record_required`.
 - The clear facts are the head, the type, the outcome and the count of findings the review reports against the head.
-  The type is `release_review` or `security_review`, the outcome `pass` or `fail`, the count at most 1000, and a `pass` names no findings.
-  The base is the base branch the hub keeps for the pull request, never one the session names.
+  The type is `release_review` or `security_review`, the outcome `pass` or `fail`, the count at most 1000, and a `pass` names no findings (`release_facts` otherwise).
+  The base is the base branch of the review, never one the session names.
+- They must be those the task was started for, and the session the task's main session (`not_started` otherwise); a review has one result (`release_recorded`).
+- When the pull request's head moved during the review, the record is still stored for the review's own head: the page shows it as outdated, and the next security review builds on it.
 - The suites are no type: people start them, and a repository's release gate reads their runs on GitHub.
-- An A38 review comment (`a38_review`) carries no release record; its runner names none for it, and it is posted as before.
-- "The session prepared the release" means: the session's task has a link of the pull request in `hub.core_pull_task`, in any role (`not_preparer` otherwise).
-- The pull request must be a release pull request, whose head branch is a release branch (`hub.core_pull.release`; `not_release` otherwise), of a listed, coordinated core repository of the task's organization.
-- The head must be the head the hub keeps (`stale_head`), and one release record of each type exists per head (`release_recorded`, the unique index `pull_record_release`).
-- Facts out of the closed lists or limits are refused with `release_facts`.
-- Where the hub keeps no row (`not_core`, `not_kept`), the comment is accepted and posted as without the facts, and the answer names the reason.
-- While the record alone counts, a listed coordinated core repository whose pull request the hub has not read yet is `not_synced` instead of `not_kept`: the comment is refused, nothing is stored or posted, and the session repeats it once the hub keeps the pull request.
+- An A38 review comment (`a38_review`) carries no release record.
+
+A session of any other task gives no release record, also when its task has a link of the pull request:
+
+- Its comment that names one is refused with `not_started`, or with the first of `release_facts`, `not_release` (no release pull request) and `stale_head` (not the head the hub keeps) that holds.
+- Where the hub keeps no row (`not_core`, `not_kept`), the comment is accepted and posted as without the facts, and the answer names the reason; while the record alone counts, `not_synced` refuses it instead of `not_kept`, and the session repeats it once the hub keeps the pull request.
+
+For both:
+
 - The same comment given again under a new operation ID is the `duplicate` of the first, because the hub decides the record after the dedupe slot.
 - The decision keeps what the check decided (the detail `release_record` of the decision's audit row), and a repetition answers exactly that.
 - The kind has its own switch, `pull_records_release`, beside `pull_records`, and no phase of comparison (decided by the owner on 2026-12-23).
-  With either of the two off nothing changes: the hub publishes `limits.release_record` false, the device names nothing, and the comment is posted exactly as before.
-  With both on the hub stores the record and answers `post` true: the comment is still posted.
-  With `records_decide` on as well the record alone counts: the hub answers `post` false, the device posts no comment, and the operation's result says `posted` false.
+  With either of the two off the hub publishes `limits.release_record` false and stores no release record, so no review can be started (`records_off`), and a comment of an ordinary task is posted as before.
 - The records people write by hand and a repository's own release gate stay untouched (section "What stays on GitHub").
 
 ### What follows a record instead of a comment
