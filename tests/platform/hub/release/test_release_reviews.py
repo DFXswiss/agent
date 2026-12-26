@@ -763,7 +763,7 @@ def test_nobody_puts_words_into_a_running_review(page: Page) -> None:
     assert error(page.desk.prompt(page.writer, task)) == running
     assert error(page.desk.prompt(scene.admin, task)) == running
     assert error(scene.post(page.writer, scene.prompt(page.writer, task))) == running
-    assert error(page.writer.browser.put(f"/v1/tasks/{task}/modes/test", json={})) == running
+    assert error(page.writer.browser.put(f"/v1/tasks/{task}/modes/coordinator", json={})) == running
     assert page.desk.rows("SELECT count(*) FROM hub.event WHERE kind = 'prompt'") == before
     assert page.desk.rows("SELECT count(*) FROM hub.task_mode WHERE task_id = %s", task) == [(0,)]
     page.result(session)

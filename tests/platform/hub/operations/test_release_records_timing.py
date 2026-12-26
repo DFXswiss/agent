@@ -88,7 +88,7 @@ ANALYZED = "ANALYZE " + ", ".join(SEEDED)
 CASES = (
     "accepted",
     "accepted repeated",
-    "duplicate",
+    "same comment",
     "release_recorded",
     "record_required",
     "other type",
