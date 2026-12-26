@@ -70,7 +70,6 @@ from uuid import UUID
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.jobs import Job
-from agent_hub.pulls import told
 
 from . import live, plan, store
 from .facts import FactsAssessor
@@ -143,11 +142,9 @@ def _refusal_of(connection: Any, pull: store.Pull, own: int | None = None) -> st
         LOG.exception("prflow.ready assessor repo=%s number=%d failed", pull.repo_id, pull.view.number)
         return live.DEFERRED
     if assessment is None or assessment.head_sha != pull.view.head_sha:
-        told.ask((pull.repo_id, pull.view.number))
         return live.DEFERRED
     found = readying.refusal_of(assessment, own)
     if found == "facts_unavailable":
-        told.ask((pull.repo_id, pull.view.number))
         return live.DEFERRED  # a hold that did not read (`unavailable`, or facts built before it): read again next pass
     return None if found is None else "stale"
 

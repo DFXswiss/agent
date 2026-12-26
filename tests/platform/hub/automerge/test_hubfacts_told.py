@@ -32,7 +32,7 @@ from agent_hub.pulls import reader as pull_reader
 from agent_hub.pulls import ready as ready_job
 from agent_hub.pulls.github_app import GitHubAppError, RestAnswer
 from agent_hub.pulls.queue import DirtyQueue, Key
-from agent_hub.pulls.told import AGAIN_S, ASK_GAP_S, KEYS_MAX, TOLD, Told
+from agent_hub.pulls.told import AGAIN_S, KEYS_MAX, TOLD, Told
 from tests.platform.hub.automerge import support
 from tests.platform.hub.automerge.test_executor_handover import kept
 from tests.platform.hub.automerge.test_hubdecide import requests
@@ -205,21 +205,13 @@ def test_the_announcements_are_bounded() -> None:
     assert (repo, 0) not in told.known()
 
 
-def test_missing_facts_are_asked_for_at_bounded_times(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_missing_facts_are_built_again_at_bounded_times(monkeypatch: pytest.MonkeyPatch) -> None:
     now = [100.0]
     monkeypatch.setattr("agent_hub.pulls.told._monotonic", lambda: now[0])
     told, key = Told(), (uuid4(), 1)
-    assert told.ask(key)
-    assert not told.ask(key)  # somebody asks every second: one build per `ASK_GAP_S`
-    assert set(told.asked()) == {key}
-    told.served(key, told.known()[key])
-    assert told.known() == {}
-    now[0] += ASK_GAP_S
-    assert told.ask(key)
-    told.served(key, told.last)
-    for wait in AGAIN_S:  # the hub's own tries
+    for wait in AGAIN_S:
         assert told.again(key)
-        assert not told.again(key)  # asked for already
+        assert not told.again(key)  # it waits already
         assert (key in told.asked()) == (wait == 0)
         now[0] += wait
         assert set(told.asked()) == {key}
@@ -354,6 +346,53 @@ def test_a_build_that_keeps_failing_is_not_tried_for_ever(
     assert lane(scene, *[GitHubAppError("unreachable") for _ in range(9)]) == 3
     assert TOLD.known() == {}
     assert lane(scene) == 0
+
+
+def test_the_answer_a_build_learns_from_is_never_a_request() -> None:
+    """The kept answer of the pull request, also once it is older than `MEMO_S`: a read here could fail and lose the
+    finished build."""
+    clock, path = Clock(), "/repos/o/r/pulls/8"
+    app = FakeApp({path: {"number": 8}})
+    read = hubfacts.AppRead(app, clock)  # type: ignore[arg-type]
+    assert read.known(path) is None
+    asyncio.run(read.get(path))
+    clock.now += hubfacts.MEMO_S + 1
+    app.answers[path] = GitHubAppError("unreachable")
+    assert read.known(path) == {"number": 8}
+    assert len(app.calls) == 1
+
+
+@pytest.mark.parametrize("slow", [False, True])
+def test_the_facts_of_a_reviewed_pull_request_are_renewed_before_they_expire(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, slow: bool
+) -> None:
+    """No event renews them, and a Ready or a merge refused for want of facts asks for nothing (KONZEPT E-93)."""
+    scene = told_scene(checkpoints, monkeypatch)
+    _row(scene, support.NUMBER, **FINISHED)
+    now = scene.desk.hub.clock()
+    _kept(scene, support.NUMBER, built=now - timedelta(seconds=hubfacts.RENEW_S - 1), changed=False)
+    monkeypatch.setattr(hubfacts, "slow", lambda *_args: slow)
+    assert lane(scene) == 0
+    scene.desk.hub.clock.advance(2)
+    assert lane(scene, built()) == (0 if slow else 1)
+
+
+def test_a_budget_that_runs_low_leaves_one_builder(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> None:
+    scene = told_scene(checkpoints, monkeypatch)
+    _many(scene, 8)
+    at_start = [False]
+    monkeypatch.setattr(hubfacts, "slow", lambda *_args: at_start.pop() if at_start else True)
+    flying: list[int] = []
+    plain = hubfacts.build
+
+    async def build(*args: Any, **named: Any) -> hubfacts.Built:
+        flying.append(len(hubfacts._IN_LANE))
+        await asyncio.sleep(0.01)
+        return await plain(*args, **named)
+
+    monkeypatch.setattr(hubfacts, "build", build)
+    assert lane(scene, *[built() for _ in range(9)]) == 9
+    assert max(flying) == 1
 
 
 def test_only_what_a_merge_waits_for_is_built(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> None:

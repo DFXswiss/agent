@@ -179,8 +179,7 @@ def test_the_hubs_facts_refuse_with_their_reason(ops: Ops, facts: Any, change: d
     answer = ops.register(found).json()
     assert answer == {"state": "rejected", "error_code": "rights_denied", "ready_target": {"refused": reason}}
     assert intents(ops) == []
-    # missing facts are built at once (ADR-2939), nothing else is
-    assert bool(TOLD.asked()) is (reason == "facts_unavailable")
+    assert TOLD.known() == {}  # a refusal causes no read of GitHub (KONZEPT E-93)
     # a repetition keeps the refusal; with facts that would pass now it says so, never accepts
     Fixed.found = CLEAN
     again = ops.register(found).json()

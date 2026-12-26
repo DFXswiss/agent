@@ -37,7 +37,7 @@ order; ADR-1191: indexed statements of one pull request, no GitHub call in the r
 - the pull request is not open: `not_open`; its head is not the one the runner read: `stale_head`; the reader's row
   names no draft although the runner read one: `facts_unavailable` (an accepted answer always records an intent);
 - no fresh facts of exactly that head and base (`prflow.facts.FactsAssessor`, the hub's own reads of ADR-1316 P5):
-  `facts_unavailable`, which also asks the job `pulls.ready` for them at once (`agent_hub.pulls.told.ask`, ADR-2939);
+  `facts_unavailable`; the refusal asks for no build, the job `pulls.ready` builds them by itself (ADR-2939);
 - the refusal of the facts (`refusal_of`, the rule of ADR-1298 as ADR-1905 left it: who asks is no condition, so the
   trusted `.github/pr-guard.json` refuses nothing, and a file that does not read built no facts: `facts_unavailable`):
   a person's draft hold as ADR-1905 reads it `draft_hold` (`hubfacts.READY_HOLD`: only a person's Ready ends it, and
@@ -93,7 +93,6 @@ from agent_hub.merging.executor import LEASE_SECONDS
 from agent_hub.prflow import live, plan
 from agent_hub.prflow import store as pull_store
 from agent_hub.prflow.facts import FactsAssessor
-from agent_hub.pulls import told
 from agent_hub.records import outside_ready
 
 Connection = psycopg.Connection[Any]
@@ -755,8 +754,6 @@ def _reason(connection: Connection, pull: pull_store.Pull | None, head_sha: str,
     found: str | None = "facts_unavailable"
     if assessment is not None and assessment.head_sha == head_sha:
         found = refusal_of(assessment, own)
-    if found == "facts_unavailable":
-        told.ask((pull.repo_id, pull.view.number))  # built at once; the hub then marks a finished one ready itself
     return "hub_writer_unavailable" if found is None and not writes_for(pull.org_id) else found
 
 
@@ -806,7 +803,6 @@ def ordered(connection: Connection, repo_id: UUID, number: int, head_sha: str, *
         return NO_WRITER
     assessment = FactsAssessor().assess(connection, pull)
     if assessment is None or assessment.head_sha != head_sha:
-        told.again((repo_id, number))
         return NOT_NOW
     refused = refusal_of(assessment)
     if refused is not None:

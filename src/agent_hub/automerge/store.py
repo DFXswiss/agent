@@ -895,7 +895,9 @@ def _facts(
         reason, found = cast(tuple[str, dict[str, Any]], unread)  # `decide` reads it for every report without facts
         if reason not in READ_REASONS:
             # a condition the reader's own row names (`reads.missing`): shown until the facts are fresh, which decide
-            # it, audit it and tell it
+            # and tell it; audited here once it changed, since the facts audit only what differs from the shown reason
+            if not (state.state == WAITING and state.reason == reason):
+                decision.events.append((WAITING_EVENT, None, reason, None))
             decision.state = replace(state, state=WAITING, reason=reason, detail=None, class_reason=None)
             return
         detail = found

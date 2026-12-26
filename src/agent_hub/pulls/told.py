@@ -11,11 +11,9 @@ request that changes again while it is built stays announced and is built once m
 
 An event is not the only sign that facts are missing: a build may fail, or keep facts whose draft hold did not read,
 and nothing changes afterwards (DFXswiss/agent#2924 on 2026-12-26: five refused Ready in six minutes).
-Such a pull request is asked for (`ask`, `again`): it is due although nothing changed since its last build.
-
-- `ask` is for somebody who needs the facts now (a session's Ready, a recorded Ready that waits), at most once per
-  `ASK_GAP_S`.
-- `again` is the hub's own next try, after the waits of `AGAIN_S` and no more until an event names the pull request.
+The job itself then builds such a pull request once more (`again`), after the waits of `AGAIN_S` and no more until an
+event names it.
+No refusal, approval or execution asks for a build (KONZEPT E-93 points 3 and 4): only this synchronization does.
 
 Every function takes one lock and is called on any thread.
 """
@@ -34,13 +32,11 @@ JOB = "pulls.ready"
 """The job `announce` wakes."""
 KEYS_MAX = 4096
 """The most pull requests kept (`tests/platform/fixed_limits.json`), the oldest announcement dropped first."""
-ASK_GAP_S = 5.0
-"""The shortest time between two builds `ask` makes due for one pull request."""
 AGAIN_S = (0.0, 4.0, 15.0, 60.0)
 """The waits before the hub's own next builds of a pull request whose facts stay missing (`again`), one after the
 other; after the last one its facts wait for their ordinary rebuild or an event."""
 _monotonic = time.monotonic
-"""The clock of `ASK_GAP_S` and `AGAIN_S` (a test replaces it)."""
+"""The clock of `AGAIN_S` (a test replaces it)."""
 Key = tuple[UUID, int]
 """A pull request: `hub.core_repo.id` and its number."""
 
@@ -60,8 +56,7 @@ class Told:
         self._lock = threading.Lock()
         self._keys: OrderedDict[Key, int] = OrderedDict()
         self._asked: OrderedDict[Key, tuple[float, int]] = OrderedDict()
-        """The pull requests asked for: from when on their build is due, and the number of the asking."""
-        self._asked_at: OrderedDict[Key, float] = OrderedDict()
+        """The pull requests to build once more: from when on, and the number of the asking."""
         self._agains: OrderedDict[Key, int] = OrderedDict()
         self._last = 0
 
@@ -77,19 +72,8 @@ class Told:
                 _put(self._keys, key, self._last)
                 self._agains.pop(key, None)  # something changed: the tries begin anew
 
-    def ask(self, key: Key) -> bool:
-        """`key` is due now, whatever its last build says; False within `ASK_GAP_S` of the last asking."""
-        now = _monotonic()
-        with self._lock:
-            if now - self._asked_at.get(key, float("-inf")) < ASK_GAP_S:
-                return False
-            _put(self._asked_at, key, now)
-            self._last += 1
-            _put(self._asked, key, (now, self._last))
-            return True
-
     def again(self, key: Key) -> bool:
-        """`key` is due once more after the next wait of `AGAIN_S`; False when it is asked for already or every wait was
+        """`key` is due once more after the next wait of `AGAIN_S`; False when that is so already or every wait was
         used since its last event."""
         with self._lock:
             used = self._agains.get(key, 0)
@@ -122,7 +106,7 @@ class Told:
 
     def clear(self) -> None:
         with self._lock:
-            for kept in (self._keys, self._asked, self._asked_at, self._agains):
+            for kept in (self._keys, self._asked, self._agains):
                 kept.clear()
 
 
@@ -135,12 +119,6 @@ def announce(keys: Iterable[Key]) -> None:
     begins (a push to a base, which changed every open pull request of it). After the commit of the change."""
     TOLD.tell(keys)
     wake(JOB)
-
-
-def ask(key: Key) -> None:
-    """Somebody needs the facts of `key` now and they are missing: build them at once (`Told.ask`)."""
-    if TOLD.ask(key):
-        wake(JOB)
 
 
 def again(key: Key) -> None:

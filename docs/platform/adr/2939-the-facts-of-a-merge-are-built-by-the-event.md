@@ -30,11 +30,12 @@ It amends [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositori
 5. Two builds of one pull request may overlap, and the facts of the older state never replace the newer ones.
 6. Each build is decided right after it was kept, and the jobs that write the Ready and the merge begin at once (`agent_hub.jobs.wake`).
    Their intervals stay as the net for a lost event.
-7. Facts that stay missing without a new event are asked for, because no event would build them again.
+7. The job builds facts that stay missing or expire without a new event again by itself, because no event would do it.
    DFXswiss/agent#2924 had a clean Review 1, green checks and no conflict on 2026-12-26, and its Ready was refused `facts_unavailable` five times in six minutes.
    - A build that failed, and one that could not read who holds the draft, is built again at once, then after 4, 15 and 60 seconds, and no more until the pull request changes.
      Before, a failed build waited 60 seconds and an unread hold up to five minutes.
-   - A Ready refused or deferred with `facts_unavailable` asks for the facts at once, at most every 5 seconds per pull request.
+   - The facts of a reviewed pull request are renewed three minutes before they are too old to decide on, unless the budget is low.
+   - A refused or deferred Ready asks for nothing: a blocked approval never causes a read ([E-93](../KONZEPT.md#e-93), points 3 and 4).
    - After such a build the hub decides, writes the Ready and merges by itself; the session need not ask again.
 8. While a pull request has no fresh facts, its waiting reason names the condition the hub's own row shows as missing: `draft`, `review1`, `review2`, `checks` or `not_mergeable`.
    `not_read_yet` stays for a pull request whose row shows none.
@@ -42,7 +43,9 @@ It amends [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositori
 ## Consequences
 
 - No condition of a merge changes: the same rules decide on the same facts, only earlier.
-- The reads per build stay the same, but more builds run in the same time, all within the one guard: below 1,000 remaining points the job builds one at a time, below 200 none.
+- A build sends at most a few reads more: a remembered read it no longer needs, and up to three more looks at a pull request whose merge state GitHub still computes.
+- More builds run in the same time, all within the one guard: below 1,000 remaining points the job builds one at a time, below 200 none.
+  The job looks at the points before it takes each pull request.
 - No endpoint of the API waits for any of this; it all runs in jobs.
 - A restart loses the names and the remembered reads: the first build of each repository after it is as slow as before.
 

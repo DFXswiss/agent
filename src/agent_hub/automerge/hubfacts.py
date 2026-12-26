@@ -386,6 +386,11 @@ class AppRead:
         self.memo[("one", path, ())] = (now, answer)
         return copy.deepcopy(answer.data)
 
+    def known(self, path: str) -> Any:
+        """The kept answer of `path` whatever its age, None without one: never a request."""
+        kept = self.memo.get(("one", path, ()))
+        return None if kept is None or isinstance(kept[1], GitHubAppError) else copy.deepcopy(kept[1].data)
+
     async def fresh(self, path: str, params: Params | None = None) -> Any:
         """One answer asked of GitHub whatever was read before (the build's check for a moved head)."""
         return (await self._ask(path, params, keep=BLOBS not in path)).data
@@ -1319,8 +1324,8 @@ READY_RANK = 2.5
 """The ranks the job `pulls.ready` builds (`build_told`): what a merge waits for, never a mere change."""
 _TOLD = "(p.repo_id, p.number) IN (SELECT * FROM unnest(%(told_repos)s::uuid[], %(told_numbers)s::int[]))"
 _ASKED = "(p.repo_id, p.number) IN (SELECT * FROM unnest(%(asked_repos)s::uuid[], %(asked_numbers)s::int[]))"
-"""Somebody needs the facts now and they are missing (`agent_hub.pulls.told`, `asked`): due although nothing changed
-since the last build, also right after one that failed."""
+"""The last build left the facts missing (`agent_hub.pulls.told`, `asked`): due although nothing changed since, also
+right after one that failed."""
 _TOLD_RANK = _RANK.replace(
     f"(CASE WHEN {_FAILED}",
     f"(CASE WHEN {_ASKED} AND ({_REQUESTED} OR {_FINISHED} OR {_REVIEWED} OR {_READIED} OR {_MOVED})"
@@ -1333,7 +1338,12 @@ _TOLD_RANK = _RANK.replace(
 )
 """`_RANK` with the pull requests an event just named (`agent_hub.pulls.told`) right after the live merge requests, as
 far as a merge may wait for them: after a push to a base every pull request of it changed, and the one whose last check
-just passed never waits behind those; beside them the ones asked for (`_ASKED`)."""
+just passed never waits behind those; beside them the ones to build once more (`_ASKED`)."""
+_TOLD_RENEWAL_RANK = _TOLD_RANK.replace(
+    f" WHEN {_CHANGED} THEN 3", f" WHEN {_RENEWABLE} THEN {READY_RANK} WHEN {_CHANGED} THEN 3", 1
+)
+"""`_TOLD_RANK` with the reviewed pull requests whose facts expire soon (`_RENEWABLE`), after everything else the job
+builds: no event renews them, and without fresh facts neither a Ready nor a merge is decided."""
 _FIRST = f"({_RANK} <= 2)"
 """The build comes first on either turn (`Due.first`): a live merge request, a finished or readied change, a head
 without facts."""
@@ -1371,7 +1381,7 @@ _DUE_BODY = _DUE_SET + f" AND NOT coalesce({_RETRYING}, false)"
 _DUE_ASKED = _DUE_BODY.replace(" AND (f.repo_id IS NULL", f" AND ({_ASKED} OR f.repo_id IS NULL", 1).replace(
     " AND NOT coalesce(", f" AND ({_ASKED} OR NOT coalesce(", 1
 ) + ")"  # fmt: skip
-"""`_DUE_BODY` with the pull requests asked for (`_ASKED`), whatever their last build says (`due` with `told`)."""
+"""`_DUE_BODY` with the pull requests to build once more (`_ASKED`), whatever their last build says (`due`, `told`)."""
 _LAGGING = f"({_CHANGED} AND NOT coalesce({_FAILED}, false))"
 """The kept facts are older than the pull request's newest change and no build failed since (`Due.changed`): the
 builds whose lag after the change is measured (`_take`, `waiting`)."""
@@ -1471,14 +1481,14 @@ def due(
     `urgent` only those of ranks up to `URGENT_RANK` (the changes); `skip` leaves out the pull requests a build of the
     pass already took (`_SKIP`); `renew` goes by `_RENEWAL_RANK`, also for `urgent`; a review record of the head makes
     one due only while the switch `records_decide` is on (`_RECORDED`, `review_columns.records`); `told` (also an empty
-    one) asks only for what a merge waits for (`READY_RANK`), those pull requests first (`_TOLD_RANK`), and with it
-    `asked` makes these due whatever their last build says (`_DUE_ASKED`)."""
+    one) asks only for what a merge waits for (`READY_RANK`), those pull requests first (`_TOLD_RANK`, with `renew`
+    `_TOLD_RENEWAL_RANK`), and with it `asked` makes these due whatever their last build says (`_DUE_ASKED`)."""
     statement = _DUE_CONFLICTED if prepared else _DUE
     if not review_columns.records():
         statement = statement.replace(_UNRECORDED, "", 1)
     params: dict[str, Any] = {**_params(now), "limit": limit}
     rank = _RENEWAL_RANK if renew else _RANK
-    if renew:
+    if renew and told is None:
         statement = statement.replace(f" ORDER BY {_RANK}", f" ORDER BY {_RENEWAL_RANK}", 1)
     if told is not None:
         body = _DUE_BODY if review_columns.records() else _DUE_BODY.replace(_UNRECORDED, "", 1)
@@ -1486,9 +1496,8 @@ def due(
         statement = statement.replace(body, wide, 1)
         params["asked_repos"] = [key[0] for key in asked]
         params["asked_numbers"] = [key[1] for key in asked]
-        statement = statement.replace(
-            f" ORDER BY {_RANK}", f" AND {_TOLD_RANK} <= {READY_RANK} ORDER BY {_TOLD_RANK}", 1
-        )
+        waited = _TOLD_RENEWAL_RANK if renew else _TOLD_RANK
+        statement = statement.replace(f" ORDER BY {_RANK}", f" AND {waited} <= {READY_RANK} ORDER BY {waited}", 1)
         params["told_repos"] = [key[0] for key in told]
         params["told_numbers"] = [key[1] for key in told]
     elif urgent:
@@ -1731,7 +1740,7 @@ class _Pass:
     most: int = 0
     began: float = 0.0
     missing: list[tuple[UUID, int]] = field(default_factory=list)
-    """The pull requests whose build failed or kept facts nothing can be decided on (`_unread`): asked for again
+    """The pull requests whose build failed or kept facts nothing can be decided on (`_unread`): built once more
     (`agent_hub.pulls.told.again`), since no event would do it."""
     renewals: bool = True
     """Whether renewals take their turns (`_RENEW_TURN`): not while the guard is slow."""
@@ -1930,8 +1939,8 @@ async def _build_one(context: Any, read: AppRead, org_of: Mapping[UUID, UUID], s
     finally:
         ASKS.reset(noted)
     if built is not None and asks:
-        # from the memo: the build's own first read
-        learn(pull.full_name, pull.number, _obj(await read.get(f"/repos/{pull.full_name}/pulls/{pull.number}")), asks)
+        # the build's own read of it, never a request: a failure here would lose the finished build
+        learn(pull.full_name, pull.number, _obj(read.known(f"/repos/{pull.full_name}/pulls/{pull.number}")), asks)
     with transaction(context.pool) as connection:
         if not keep(connection, job.org_id, pull, job.at, built=built, failure=failure):
             return  # a build of a newer state was kept meanwhile
@@ -1957,7 +1966,7 @@ class _Lane(_Pass):
     now_at: set[tuple[UUID, int]] = field(default_factory=set)
     knew: dict[tuple[UUID, int], int] = field(default_factory=dict)
     asked: set[tuple[UUID, int]] = field(default_factory=set)
-    """The ones built because they were asked for (`agent_hub.pulls.told`, `asked`)."""
+    """The ones built once more because their facts stayed missing (`agent_hub.pulls.told`, `asked`)."""
 
     def skip(self, known: Mapping[tuple[UUID, int], int]) -> set[tuple[UUID, int]]:
         """The pull requests not to take: in flight, or built in this call and not announced again since."""
@@ -1975,7 +1984,15 @@ def _take_told(context: Any, org_of: Mapping[UUID, UUID], state: _Lane) -> _Job 
     with transaction(context.pool) as connection:
         prepared = basemerge.enabled(context.config.features)
         found = due(
-            connection, now, 1, prepared=prepared, repos=org_of.keys(), skip=skip, told=known.keys(), asked=asked.keys()
+            connection,
+            now,
+            1,
+            prepared=prepared,
+            repos=org_of.keys(),
+            skip=skip,
+            renew=state.renewals,
+            told=known.keys(),
+            asked=asked.keys(),
         )
         if not found:
             for key, number in known.items():
@@ -2017,7 +2034,7 @@ async def build_told(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID]) 
     from agent_hub.automerge import hubdecide  # noqa: PLC0415 - it imports the store, which imports this module
 
     held_back = slow(app, context.clock())
-    state = _Lane(began=_monotonic(), renewals=False)
+    state = _Lane(began=_monotonic(), renewals=not held_back)
     asked = 0
 
     async def one(job: _Job) -> None:
@@ -2044,8 +2061,9 @@ async def build_told(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID]) 
                 wake(hubdecide.READY_JOB)  # a recorded Ready may have waited for these facts
             hubdecide.decide_finished(context.pool, context.clock, pulls=[key], patient=True)
 
-    async def builder() -> None:
-        while state.going(PER_PASS):
+    async def builder(first: bool) -> None:
+        # the budget may shrink during the call: then only the first builder goes on
+        while state.going(PER_PASS) and (first or not slow(app, context.clock())):
             try:
                 job = await _next_told(context, org_of, state)
                 if job is None:
@@ -2055,7 +2073,7 @@ async def build_told(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID]) 
             except Exception as error:  # kept to end the other builds, raised once every builder ended
                 state.stop = state.stop or error
 
-    await asyncio.gather(*(builder() for _ in range(1 if held_back else CONCURRENT)))
+    await asyncio.gather(*(builder(index == 0) for index in range(1 if held_back else CONCURRENT)))
     if state.kept:
         LOG.info(
             "pulls.ready built=%d at_once=%d requests=%d seconds=%.1f",
