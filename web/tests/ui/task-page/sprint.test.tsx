@@ -10,6 +10,7 @@ import { SprintSection } from '../../../src/ui/screens/task/work/SprintField';
 import { TOPIC } from '../../core/work/fixtures';
 import { mountWork, workWorld, type WorkWorld } from '../work/world';
 import { named, stored, TASK } from './kit';
+import { explained } from '../explained';
 
 afterEach(() => {
   cleanup();
@@ -112,6 +113,18 @@ describe('why the section offers no sprint', () => {
     opened(t, row);
     await waitFor(() => expect(screen.getByTestId('task.sprint.input')).not.toBeDisabled());
     expect(screen.queryByTestId('task.sprint.none')).toBeNull();
+  });
+
+  it('keeps what the points take behind the (i) and says points that do not fit beside the field', async () => {
+    const { t, row } = await world('scrum', ['planned']);
+    opened(t, row);
+    const points = screen.getByTestId('task.sprint.points.input');
+    expect(points).toHaveAccessibleName('Story points');
+    expect(points).not.toHaveAttribute('aria-describedby');
+    expect(explained('task.sprint.points.info')).toContain('A whole number from 0 to 999');
+    // the explanation closed, the form stays open
+    fireEvent.change(points, { target: { value: 'x' } });
+    expect(points).toHaveAttribute('aria-describedby', screen.getByTestId('task.sprint.problem').id);
   });
 });
 

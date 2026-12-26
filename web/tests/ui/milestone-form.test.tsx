@@ -17,6 +17,7 @@ import {
   open,
   retryLoadError,
 } from './milestones-kit';
+import { explained } from './explained';
 
 const field = (name: string, form = 'milestone.new.form') => screen.getByTestId(`${form}.${name}`);
 const fill = (name: string, value: string, form?: string) => fireEvent.change(field(name, form), { target: { value } });
@@ -32,6 +33,8 @@ describe('a new milestone', () => {
     // the scopes: the organization first, then the writable workgroups; the person is preset as responsible
     expect([...(field('scope') as HTMLSelectElement).options].map((option) => option.value)).toEqual(['', t.wg]);
     expect(field('responsible')).toHaveValue(t.me.id);
+    expect(field('time')).toHaveAccessibleName('Time (optional)');
+    expect(explained('milestone.form.time.info')).toBe('Without a time, the end of the day counts.');
     fill('title', 'Staff login');
     fill('goal', 'Hardware keys only');
     fill('day', '2026-12-20');
