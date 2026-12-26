@@ -1309,7 +1309,7 @@ The owner's formula (2026-12-14, the total changed by the order of 2026-12-16 be
 The order of 2026-12-16 replaced the product over the devices by this average: the product fell towards 0 % with every device added, also while every device had much headroom (eight devices of the owner's snapshot, each 38.9 % to 82.3 % free, gave 2.56 % as a product and give 62.93 % as the average).
 So identical devices keep their own share however many there are, a saturated device lowers the total by its share of the cores only, all devices busy is 0 and all free is 100.
 The sum runs in `math.fsum`, so the figure does not depend on the order of the devices.
-The figure is measured headroom - the CPU and memory the devices did not use in the step -, not schedulable capacity: how many more VMs the scheduler can place also depends on their sizes and on what is already reserved, which this chart does not read; the web says so beside the chart.
+The figure is measured headroom - the CPU and memory the devices did not use in the step -, not schedulable capacity: how many more VMs the scheduler can place also depends on their sizes and on what is already reserved, which this chart does not read; the web says so behind the i symbol of the chart.
 A device is available in a step when it sent a device sample in that step: its runner was up and measuring then.
 The hub keeps no history of the presence itself (`hub.device_presence` holds only the newest heartbeat), and a runner samples its device every 15 s while it runs, so the samples are the stored record of when a device was there.
 A device without a sample in a step is not available in it and is left out of that step's average, with its cores.
@@ -1348,7 +1348,7 @@ The hours of a two-hour bucket add up exactly to its row of `runner_usage_2h`, i
 The cores of a raw sample are one expression for every reader (`agent_hub.monitoring.rollup.cores`): the runner's host value `cpu_ratio`, else the busy share measured inside the guest (`cpu_busy_ratio`) times the configured vCPUs (`cpus`).
 A runner with slot accounts cannot read the host process of a work VM or CI VM (`agent_runner.metrics.workvm`), so such samples carry only the guest's busy share.
 The 5-minute rollup keeps these cores as `cpu_ratio_avg` and `cpu_ratio_max`, so the runner usage per person (§6.3), these hours and a task's measured CPU count a work VM as they count a session; a sample with neither value has none, never 0.
-Each chart names its unit on every label of the value axis, in core hours (`monitoring.runners.core-hours`), below the intro that says what a core hour is.
+Each chart names its unit on every label of the value axis, in core hours (`monitoring.runners.core-hours`), and its i symbol says what a core hour is.
 A key an hour no longer holds keeps its row with 0, in the pass and in the back-fill alike; no row is deleted (E-66), and nothing is counted twice.
 An hour before the back-fill's bound has no figures (null, never 0), nor has an hour the hub clock has not reached (the window of `30d` and `90d` ends with a step of 2 or 6 hours that holds the clock); the hour holding the clock counts what the pass has written of it, up to one pass (5 minutes) behind.
 

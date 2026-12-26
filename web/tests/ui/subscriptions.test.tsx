@@ -53,6 +53,7 @@ import {
 } from '../core/subscriptions/answer';
 import { actor, seed, T0 } from '../core/log/world';
 import { mount } from './chat-world';
+import { explained } from './explained';
 import { names } from './org-world';
 import { addresses, memberKey, missingAddress, sealedAddress } from './addresses-world';
 import { epochKey, ORG as LOG_ORG } from '../../src/core/log/state';
@@ -980,10 +981,12 @@ describe('the page', () => {
     expect(within(view).getByTestId('subscriptions.section.total')).toHaveTextContent('2 subscriptions');
     expect(within(view).queryByTestId('subscriptions.section.usable')).toBeNull();
     expect(within(view).getByTestId('subscriptions.section.none')).toHaveTextContent('not measured yet');
-    expect(screen.getAllByTestId('subscriptions.section.hint').map((hint) => hint.textContent)).toEqual([
+    // what each category holds stands behind the (i) of its line
+    expect(screen.queryByText(/Subscriptions sessions may use|Measured only/)).toBeNull();
+    expect(explained('subscriptions.section.info', workspace)).toEqual([
       expect.stringContaining('Subscriptions sessions may use'),
-      expect.stringContaining('Measured only'),
     ]);
+    expect(explained('subscriptions.section.info', view)).toEqual([expect.stringContaining('Measured only')]);
     toggle(workspace, true);
     toggle(view, true);
     expect(
@@ -1553,6 +1556,9 @@ describe('the page', () => {
     toggle(workspace, true);
     // the own one first, then apart the shared ones, grouped by organization and the operator's pool last
     const apart = screen.getByTestId('subscriptions.shared');
+    expect(explained('subscriptions.shared.info', apart)).toEqual([
+      expect.stringMatching(/^Your sessions may use these subscriptions/),
+    ]);
     expect(within(apart).getByTestId('subscriptions.shared.title')).toHaveTextContent(
       'Used by your tasks, owned by others',
     );

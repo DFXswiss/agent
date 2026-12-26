@@ -16,6 +16,7 @@ import { LIMITS_MAX_ROWS, SubscriptionLimitsScreen } from '../../src/ui/screens/
 import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
 import { T0 } from '../core/log/world';
 import { mount } from './chat-world';
+import { explained } from './explained';
 
 const NOW = T0 + 10 * 60_000;
 const iso = (at: number) => new Date(at).toISOString();
@@ -160,7 +161,10 @@ describe('refusals and limits of a subscription', () => {
         /^Refusals and limits: claude@example\.com \(Team\)$/,
       ),
     );
-    expect(screen.getByTestId('sublimits.intro')).toHaveTextContent("The provider's own error text is not stored");
+    expect(screen.queryByText(/own error text is not stored/)).toBeNull();
+    expect(explained('sublimits.info')).toEqual([
+      expect.stringContaining("The provider's own error text is not stored"),
+    ]);
     expect(screen.getByTestId('sublimits.page.back')).toHaveAttribute('href', '/subscriptions/all');
     const [blocked, deferred, exhausted, model, device, forbidden, noSession] = rows();
     const text = (row: HTMLElement, id: string) => within(row).getByTestId(id).textContent;

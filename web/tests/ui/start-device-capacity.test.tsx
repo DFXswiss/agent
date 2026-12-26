@@ -21,6 +21,7 @@ import { CAPACITY } from '../core/monitoring/capacity-fixtures';
 import { MANY_PEOPLE, PARTLY, PENDING, RUNNER_HOURS } from '../core/monitoring/runner-hours-fixtures';
 import { answer, SUMMARY, variant } from '../core/subscriptions/answer';
 import { mount } from './chat-world';
+import { explained } from './explained';
 
 vi.mock('../../src/ui/charts/UPlotChart', () => ({
   default: (props: { title: string; labels: readonly string[]; formatAxis?: (value: number) => string }) => (
@@ -91,16 +92,18 @@ describe('the device capacity on the start page', () => {
     expect(await within(devices).findByTestId('monitoring.capacity')).toHaveAttribute('data-range', '24h');
     expect(within(devices).queryByTestId('monitoring.capacity.disclosure')).toBeNull();
     // the total explained as the core-weighted average, and as measured headroom, not schedulable capacity
-    expect(within(devices).getByTestId('monitoring.capacity.intro')).toHaveTextContent(
-      'jedes nach seinen CPU-Kernen gewichtet',
-    );
-    expect(within(devices).getByTestId('monitoring.capacity.headroom')).toHaveTextContent(
-      'Das ist gemessener Spielraum, keine planbare Kapazität',
-    );
     const capacityChart = await within(within(devices).getByTestId('monitoring.capacity')).findByTestId('uplot');
+    expect(explained('monitoring.capacity.info', devices)).toEqual([
+      expect.stringContaining('jedes nach seinen CPU-Kernen gewichtet'),
+      expect.stringContaining('Das ist gemessener Spielraum, keine planbare Kapazität'),
+    ]);
     expect(capacityChart).toHaveTextContent('Netto frei im Verlauf: Alle Geräte (nach Kernen gewichtet)');
     const hours = await within(devices).findByTestId('monitoring.hours');
     await within(hours).findByTestId('monitoring.hours.person');
+    for (const split of ['person', 'kind'])
+      expect(explained(`monitoring.hours.${split}.info`, hours)).toEqual([
+        expect.stringContaining('eine Kernstunde ist ein voll genutzter CPU-Kern während einer Stunde'),
+      ]);
     const drawn = within(hours)
       .getAllByTestId('uplot')
       .map((item) => item.textContent);

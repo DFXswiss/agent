@@ -1,8 +1,8 @@
 // The parts the pages of "Who used how much" share (ADR-103, calm pages ADR-796): the period switch (the running
 // 5-hour window, the running week or a chosen span, kept in the address by `useUsagePeriod`), the state of the read
-// (loading, a failure with "Reload", an invalid span), the explanation of the figures behind the (i) of the list they stand in (`UsageInfo`) and
-// one subscription as a row – its name, the used share of its measured window as a bar, the time to its reset and the
-// people who used most of it. The row leads to the page of the subscription, where its people, their tokens and their
+// (loading, a failure with "Reload", an invalid span), the explanation of the figures behind the (i) of the list they
+// stand in (`UsageInfo`) and one subscription as a row – its name, the used share of its measured window as a bar, the
+// time to its reset and the people who used most of it. The row leads to the page of the subscription, where its people, their tokens and their
 // sessions are.
 import { Link } from 'react-router-dom';
 import { formatPercent } from '../../core/monitoring/units';

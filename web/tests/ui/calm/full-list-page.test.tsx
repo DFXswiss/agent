@@ -11,6 +11,8 @@ import {
   type ListView,
   type SortDef,
 } from '../../../src/ui/calm/FullListPage';
+import { Info } from '../../../src/ui/calm/Info';
+import { explained } from '../explained';
 import { address, mount } from './harness';
 
 interface Sub {
@@ -86,6 +88,19 @@ describe('FullListPage', () => {
     expect(screen.queryByTestId('calm.list.sort')).toBeNull();
     // nor an introduction
     expect(screen.queryByTestId('calm.list.intro')).toBeNull();
+  });
+
+  it('stands the (i) of the caller beside the heading, outside its name', () => {
+    const info = (
+      <Info topic="All subscriptions" testId="page.info">
+        {'What the list holds.'}
+      </Info>
+    );
+    mount(page({ info }));
+    const title = screen.getByRole('heading', { level: 1, name: 'All subscriptions' });
+    expect(title).not.toContainElement(screen.getByTestId('page.info'));
+    expect(title.nextElementSibling).toBe(screen.getByTestId('page.info'));
+    expect(explained('page.info')).toEqual(['What the list holds.']);
   });
 
   it('shows the introduction of the caller between the heading and the filters', () => {

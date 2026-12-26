@@ -804,9 +804,9 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
 
 - **The sub-page of the situations** (`/o/:org/situation?show=<tile>`, `HomeSituationScreen`, `home.situation`; work package WP-1 of [calm-pages-work-packages.md](../calm-pages-work-packages.md)) shows ONE overview of all tasks, across every organization of the user and every workgroup they read (2026-12-01: "ich brauche eine grosse übersicht aller tasks, nicht zwei").
   It stands in the sub-page shell (`FullListPage`) with the way back "Home" to `/o/:org`.
-  Its introduction holds, in this order, the overview (`overview`), what the shown situation means (`home.situation.hint`) and its numbers (`home.situation.scope`).
+  Its introduction holds, in this order, the overview (`overview`) and the numbers of the shown situation (`home.situation.scope`); what that situation means stands behind the i symbol of the heading (`home.situation.info`).
   The overview shows six figures, the situations that need a person (`answer`, `person`, `merge`, `decision`, `stuck`, `result`); the number is the switch of the list below.
-  The other situations (`paused`, `todo`, `working`) and "Finished today" stand in the open below "More situations" (`overview.more`), each a line with its number, name and hint; none is removed.
+  The other situations (`paused`, `todo`, `working`) and "Finished today" stand in the open below "More situations" (`overview.more`), each a line with its number and name; none is removed, and what each means stands behind the one i symbol beside "More situations" (`overview.more.info`).
   The other organizations with tasks of the shown situation stand in "In other organizations" (`overview.elsewhere`), each a link to the same sub-page there.
   The switch "By person" leads to `/o/:org/people` (§4.0a).
   For "Needs a decision" the introduction also holds the link "Show all {n} subscriptions that need you" (`home.situation.subscriptions`) to "My subscriptions" with the hub's number.
@@ -1248,7 +1248,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
     and three figures of the hub's `people_total` and `people` (rule E-58): people with use, consumed in total (in
     percent of one subscription's quota; for a chosen span the tokens in total) and who consumed most (the first
     person of the hub's order).
-    One sentence below explains the unit: the consumption in **percent of one
+    The i symbol of the list (`subusage.figures.info`) explains the unit: the consumption in **percent of one
     subscription's quota** – 100 % is one subscription's full window –, estimated by the hub as the sum over the
     subscriptions of the person's share of the tokens times the measured use of that subscription's window
     (`quota_percent`, ADR-103 §7); the bar is the person's share of everything consumed (`quota_share`).
@@ -1298,7 +1298,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
     where the user reads its workgroup (the titles selected and loaded once for the opened list; "a task you do not
     read", "task no longer known" otherwise) with the session's ID behind the copy control, the last use (relative,
     the exact time on demand) and the first, the four token counts, the total and the requests.
-  - On all four, closed until asked for (`?explain=1`): that the share is an estimate (the provider measures per
+  - On all four, behind the i symbol of the list or the heading (`subusage.figures.info`): that the share is an estimate (the provider measures per
     subscription only) or, for a chosen span, that the provider measures no quota for it; that "tokens in total" is
     the sum of the four kinds and mostly "cache read"; why a subscription has no measurement; and the command of the
     agent tool that lists the same figures.
@@ -1421,9 +1421,9 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   continues by itself at 00:34") and needs nobody; the title of every entry is the link to its task (`attention.open`; there is no control "Open task").
   `urgency_hold` (category `blocked`, ADR-1148; only while the switch `urgency_quota_pause` of `src/agent_hub/features.json` is on) names no time, because the task continues when its organization's free subscription quota is back at the threshold of its urgency and the pause has lasted at least 15 minutes.
   Its reason in plain words: "Paused by its urgency – the organization's free subscription quota is low" / "Pausiert wegen ihrer Dringlichkeit – das freie Abo-Kontingent der Organisation ist knapp" (`attention.reason.urgency_hold`).
-  Its next step (the hub's `next_action` `urgency`) is no control but one sentence (`attention.urgency.hint`, `ui/screens/home/Actions.tsx`): "The task continues by itself once the organization's free subscription quota is back at the threshold of its urgency and the pause has lasted at least 15 minutes." /
-  "Die Aufgabe geht von selbst weiter, sobald das freie Abo-Kontingent der Organisation wieder die Schwelle ihrer Dringlichkeit erreicht und die Pause mindestens 15 Minuten gedauert hat."
-  Its second sentence, as conditional as the task's line (§5.1c): "A higher urgency on the task lifts the pause at once when the quota reaches its threshold, and “Urgent” always does." / "Eine höhere Dringlichkeit in der Aufgabe hebt die Pause sofort auf, wenn das Kontingent ihre Schwelle erreicht, „Dringend“ immer."
+  Its next step (the hub's `next_action` `urgency`) is no control but one sentence (`attention.urgency.hint`, `ui/screens/home/Actions.tsx`): "Continues by itself once the free subscription quota is enough for its urgency, after a pause of at least 15 minutes." /
+  "Geht von selbst weiter, sobald das freie Abo-Kontingent für die Dringlichkeit reicht, frühestens nach 15 Minuten Pause."
+  Its second sentence, as conditional as the task's line (§5.1c): "A higher urgency on the task can lift the pause at once, and “Urgent” always does." / "Eine höhere Dringlichkeit in der Aufgabe kann die Pause sofort aufheben, „Dringend“ immer."
   The urgency is raised in the task's fields (§5.2b), which the entry's title opens; a raise whose new threshold the figure reaches at that moment, and always a raise to `urgent`, releases the task at once; a figure that reaches the threshold only later releases it after the minimum hold (ADR-1148 §3).
   Users without write access see the entry without controls.
 - **New task**: "New task with agent" in the head of Home (`home.new.toggle`) is the one control of the composer
@@ -1464,7 +1464,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   - the situations with their numbers on their sub-page `/o/:org/situation?show=<tile>`, their one place, linked by "Situations", whose way back "Home" leads to `/o/:org`;
   - "By person" on "Tasks" (§5.1a), its sub-page with the way back "All tasks" to `/o/:org/tasks`;
   - the link to "My subscriptions": its navigation entry;
-  - what each situation means (`attention.overview.hint.<tile>`), beside each situation below "More situations" of the sub-page and below the heading of the sub-page `/o/:org/situation?show=<tile>` (`home.situation.hint`), through the component of the situation view (`TileHint`);
+  - what each situation means (`attention.overview.hint.<tile>`), behind the i symbol beside "More situations" of the sub-page (`overview.more.info`, one paragraph per situation) and behind the one of the heading of the sub-page `/o/:org/situation?show=<tile>` (`home.situation.info`), both through `tileHint`;
   - the link to the task dashboard (`home.dashboard`): the navigation entry "Tasks" (`shell.nav.work`, `shell.bottom.tasks`), which opens the same page `/o/:org/tasks`;
   - the link to the open tasks by responsible person (`home.dashboard.people`, `/o/:org/tasks/all?group=person`): the full list `/o/:org/tasks/all` from the figure of all tasks on "Tasks" (`tasks.summary.link.total`), with the grouping by responsible person of its control "Group by" (`tasks.group.by`) while work management is on;
   - the name of the organization of the composer's context line (`home.org`): the organization switcher of the header (`org-switcher.current`);
@@ -2975,16 +2975,17 @@ A failed read is an alert, also a re-read: the figures of an earlier read are no
 The tab is the design's card "What this task has consumed" (the prototype's `pages/task.js`), with "Reload" in its head, and below it the card of the machines.
 
 - **Figures** (`consumption.summary`): the design's facts list, each label beside its value from a small screen and a hairline between the facts.
-  - The USD equivalent at market prices (`consumption.equivalent`, ADR-477 section 7): the total named "a comparison value at market prices, not money spent", the part of the AI tokens, per resource the reserved quantity (vCPU-hours, GiB-hours, GiB-months, Mac hours) and the network egress in GiB, each with its amount.
-    A quantity without a price is named "without a price – not in the total"; the VM time held and what the egress counts follow (the sessions' model requests and what their work VMs sent; other traffic of the workgroup VMs, dedicated Macs and work VMs without a counter are not measured).
+  - The USD equivalent at market prices (`consumption.equivalent`, ADR-477 section 7): the total, the part of the AI tokens, per resource the reserved quantity (vCPU-hours, GiB-hours, GiB-months, Mac hours) and the network egress in GiB, each with its amount.
+    A quantity without a price is named "without a price – not in the total"; the VM time held follows.
+    That it is a comparison value and not money spent, and what the egress counts (the sessions' model requests and what their work VMs sent; other traffic of the workgroup VMs, dedicated Macs and work VMs without a counter are not measured), stand behind the i symbol of the card (`consumption.info`).
   - AI tokens (input, output, cache read, cache write; thinking) and requests.
-  - The comparison value with its bases ("provider price", "list price", "subscription equivalent"), named as a comparison value, not charged.
+  - The comparison value with its bases ("provider price", "list price", "subscription equivalent"); that it is not charged stands behind the i symbol of the card.
   - The runtime of the sessions, of the work VMs and of the dedicated Macs.
     The last two come from their sealed `workvm.state` and `mac.state` events, which the tab pulls for the task (`core/consumption/runtime.ts`): "loading" until they are read, never 0, ticking while one runs.
   - CPU (core time, mean and peak in cores) and memory (mean, peak, GiB-hours), each "not measured" when it never was.
     The measured CPU and memory are never shown in money (the equivalent prices the reservation).
   - Test runs and work VM jobs (ADR-477 section 6, `core/consumption/machines.ts`, from the sealed `test.run`, `workvm.run` and `workvm.state` events the tab pulls with the others): their number by result (lost named "lost"), the summed waiting time for a VM apart from the summed run time (a running test run or job grows).
-  - "Reserved capacity" (`consumption.reserved`): a note without numbers that the reserved vCPUs and memory of the USD equivalent are a reservation, not use, with "not measured" for the use inside test VMs and unmeasured work VMs.
+  - "Reserved capacity" (`consumption.reserved`): a note without numbers that it is part of the USD equivalent, with "not measured" for the use inside test VMs and unmeasured work VMs; that a reservation is not use stands behind the i symbol of the card.
     The USD equivalent is the one place of their vCPU-hours and GiB-hours, the hub's `vcpu` and `memory` quantities, never computed by the web.
     It reads "loading" or "could not be read" until the events are known, never 0.
   - The time of the last measurement, as the kit's relative time with the exact time on demand.
@@ -3976,7 +3977,7 @@ lost)": each "from its save of …" (`checkpoint_at`) or "fresh – it reads the
 ### 7.3 Devices (`/o/:org/devices`)
 
 The card judges the physical host only ([`08-monitoring.md` §1.2](08-monitoring.md#12-device-monitoring-judges-the-physical-host-only)): its bars, badge, warning and state come from host values, and the VM rows below it keep their guest values and lifecycle events as their own.
-Its measured values open with a sentence naming their source (measured on the host by its runner: load, memory, disk, network and uptime of the physical device; the VMs below have their own values) and end with one line that names the macOS memory pressure and the host's swap as not measured, since no runner reports them.
+The i symbol beside its measured values names their source (measured on the physical device by its runner; the VMs below have their own values) and what the memory bar counts (`devices.item.values.info`); the values end with one line that names the macOS memory pressure and the host's swap as not measured, since no runner reports them.
 The measured values open by themselves only for the warnings of the host beside its name; a VM's memory alarm or a VM set aside never opens them.
 
 - **The one place of a device** (ADR-760, ADR-642): each device of the organization is shown here once, as its card,
@@ -4141,7 +4142,7 @@ all still shown, in these places:
   Set-aside VMs appear in a row only in the neutral words of its groups ("2 set aside"), never as a notice, a warning or in red.
   No tile counts the rows by presence: the select "State" among the filters below the head of the devices card shows only the listed devices online, limited or offline, without a number.
   Below the figure online stands the hub's `summary.paused` as "n paused for new sessions"; the figure online takes the warning tone while it is below the figure devices.
-  The figure VMs reads "VMs in total" with "with reserve, stopped and set aside" below it: the hub's `summary.vms`, the whole inventory.
+  The figure VMs reads "VMs in total": the hub's `summary.vms`, the whole inventory; that it also counts reserve, stopped and set-aside VMs stands behind the i symbol of the page (`platform-fleet.info`).
   A figure an older hub does not send (active sessions) reads "–", never zero.
   A line above the tiles says that the page is read again every 15 s ("Live: updated every 15 s").
   The figure active sessions is the hub's `summary.active_sessions`, with `summary.active_vms` below it as "n active VMs" (agent VMs with a session and running work VMs, which run no session of their own).
@@ -4185,7 +4186,7 @@ all still shown, in these places:
   The card of the rows names no number beside its title: its rows are the loaded devices after the filters.
   Below `md`, where every row is a stacked card, the landing page shows the first five rows of the chosen order (`PHONE_ROWS`; ten cards made the page 2 969 px high, over C2), and "Show all {n}" appears once there are more than five devices, so every device stays reachable.
   What the hub cut stands above the rows.
-  Above the rows a sentence names their source: each row shows its physical host, CPU and memory measured on the host by its runner, its state and notice; a VM's own values and alarms are on the page of its device (`platform-fleet.devices.source`).
+  The i symbol of the card of the rows names their source: each row shows the physical host, measured by its runner; a VM's own values and alarms are on the page of its device (`platform-fleet.devices.info`).
   The CPU, memory and disk bars and the notice "Unreachable" of a sample past its `stale_at` or of an offline device are greyed with the words "(last report)"; the last reachability the device reported still counts for "needs attention", its order and its filter.
   No sentence about memory alarms stands on the page.
   The ten rows are the first ten of the hub's order, the newest enrolment first – the page picks none by a rule of
@@ -4218,7 +4219,7 @@ all still shown, in these places:
   Among its values it shows its role, work image, core limit, the time of the report they come from ("Reported") and task (an ID with its copy control); a value the hub did not send reads "Not known".
   An outdated device shows the badge "Outdated" with its running and minimum version beside its states as on the landing page, and the two numbers stand only there (§12.3b).
   Every other device shows the value "Runner version" among its values as the hub judged it: "Runs 6, minimum version 5", or "Not known (the hub sent no runner version)" for a missing or malformed `runner_version`.
-  The values are those of the host (`08-monitoring.md` §1.2), and a sentence above them says so: values of the physical host, measured by its runner, while the VMs below have their own.
+  The values are those of the host (`08-monitoring.md` §1.2), and the i symbol beside them says so (`platform-fleet.device.values.info`): values of the physical host, measured by its runner, while the VMs below have their own.
   Beside CPU, memory and disk they show the macOS memory pressure and the host's swap as "Not measured", since no runner reports them; never a value of a VM in their place.
   The free disk of the VM volume (`capacity.disk_free_mib`) stands only while the sample names no disk, so the volume shows once (§12.3b), as on the device card.
   The host values of the sample (reachability, CPU, memory, disk, network, uptime) while the sample is past its `stale_at` or the device is offline, and the free disk of the last heartbeat while the device is offline, are greyed with the words "(last report)", never shown as current (`08-monitoring.md` §1.2); a value the sample does not carry stays a dash without them.
@@ -5063,7 +5064,7 @@ the client shows nothing of this section and sends no `handling`.
   Both have the range switch of "My subscriptions" (1 h, 5 h, 24 h, 7 d, 30 d, 90 d; default 24 h).
   "Net free over time" (`GET /v1/monitoring/capacity`) draws the hub's free device capacity in percent 0 to 100: the total line and, for at most three devices, one line per device named by its `name_hint` (else "Device n"), with legend, tooltip and data table; a step the hub answers as null is a gap.
   The total line and its column of the data table are named "All devices (weighted by cores)" ("Alle Geräte (nach Kernen gewichtet)"): the hub's average of the devices weighted by their CPU cores (`08-monitoring.md` §6.3).
-  The intro above the chart says how the figure is formed, and a second sentence says that it is measured headroom, not schedulable capacity (`monitoring.capacity.headroom`); the start page shows both with the chart (ADR-1291).
+  The i symbol of the chart (`monitoring.capacity.info`) says how the figure is formed and that it is measured headroom, not schedulable capacity (`monitoring.capacity.headroom`); on the start page the chart has the same symbol (ADR-1291).
   With more devices the chart shows the total line only and says so; a cut device list (`devices_truncated`) is named in one sentence.
   "Who used how much" (`GET /v1/monitoring/runner-usage`) shows the hub's total as figures (people, core hours, mean cores, sessions, work VMs, who used most), then the ten people who used most in the hub's order, each named by the member list ("you" for oneself) with the hub's `share` as a bar, the core hours and the sessions and work VMs.
   "Show all n" leads to the full list `/o/:org/monitoring/runner-usage` (windowed list `monitoring.runners`, search by name, order "used most" or by name, the range kept in the address, a link back to the opened chart).
@@ -5147,10 +5148,10 @@ task by its number and, where the caller reads it, its title.
   and `/to` at that date-time field (marked `aria-invalid`, described by the message), `/bucket` at the Hour / Day
   group, `/period` at the period switch - then no general failure line; another pointer is a failure like any other.
   Where the span reaches back before `recorded_since` (its `from` lies before it; a span that begins exactly at
-  `recorded_since` has nothing spread) one quiet line says "Before <time> the course is spread evenly over each
-  session's lifetime"; `recorded_since` and `egress_through` may be null (no line then).
+  `recorded_since` has nothing spread) the i symbol of the figures (`costs.figures.info`) says "Before <time> the course is spread evenly over each
+  session's lifetime"; `recorded_since` and `egress_through` may be null (no sentence then, and without the first no symbol).
   Every time of the page is
-  in the answer's `time_zone`: the times of the lines and of the rates (the spread line, the egress line) as the app writes an exact time (`exactTime` of `web/src/core/calm/time.ts`, "12/08/2026,
+  in the answer's `time_zone`: the times of the lines and of the rates (the spread sentence, the egress line) as the app writes an exact time (`exactTime` of `web/src/core/calm/time.ts`, "12/08/2026,
   05:30"); the time labels of the course chart (tooltip and data table) with the chart's own `Intl.DateTimeFormat` of
   the locale - `dateStyle: 'medium'` per day bucket ("Dec 10, 2026"), with `timeStyle: 'short'` per hour bucket ("Dec
   10, 2026, 5:30 AM") - because no helper of `web/src/core` writes a bucket's date alone in a given zone.
@@ -5271,7 +5272,7 @@ task by its number and, where the caller reads it, its title.
 
 **(new, [ADR-1164](../adr/1164-ai-value-overview.md); feature `ai_value`.)**
 What the tokens of the organization are worth, valued twice: as the subscription value and as the API value.
-Both are comparison values: nothing is charged, and every page of the overview says so in one line below its title ("Both are comparison values: nothing is charged.").
+Both are comparison values: nothing is charged, and every page of the overview says so behind the i symbol of its title (`value.info`: "Both are comparison values: nothing is charged.").
 Every figure, share, count and order is the hub's (`GET /v1/orgs/{org}/costs/value`, 03-api.md §4.11b); the client sums, divides and orders nothing.
 The answer carries both views at once; the view switch only chooses which of the hub's figures and which of the hub's orders a page shows.
 The pages read their answer as the pages of the cost monitoring do (`useReads` of `web/src/ui/screens/costs/useCosts.ts`, `useFreshReload`): on every visit and change, then again as every page that reads once on mount, an answer only for the request it was read for, nothing kept between two visits.
@@ -5289,18 +5290,18 @@ The code is `web/src/core/costs/value.ts` and `web/src/ui/screens/costs/value/`,
   The shared range switch of the charts (`RangeSwitch`) with "Subscription value" (the default) and "API value".
   The view is part of the address (`?view=api`; the default view leaves the address as it is), kept beside the period of §9.3, so a link and a reload open the same view and every sub-page keeps both.
 - **Period.**
-  The period switch, its address, its refusals and the spread line are those of §9.3 (`PeriodBar`, `useCostPeriod`).
+  The period switch, its address, its refusals and the spread sentence are those of §9.3 (`PeriodBar`, `useCostPeriod`).
 - **Overview** (`/o/:org/costs/value`, a calm landing page of §12.3c):
   1. Four headline figures of the chosen view (`Overview` figures): the value in the period, the price per million tokens ("none" while the period has no tokens), the tokens consumed and the number of tasks.
-  2. One line that says what the chosen view's value is.
+  2. Behind the i symbol beside the view switch (`value.view.info`): what each view's value is.
   3. One line that compares both prices per million tokens, shown while the hub names both.
   4. One line with the hub's `factor` ("The API value is {factor} times the subscription value."); while it is null the line says the hub's reason `factor_reason` (`no_subscriptions`, `no_priced_subscription`, `subscription_cost_zero`, `no_tokens`), a code the client has no sentence for, or a missing reason, as "No factor for this period."; the client works out no reason of its own.
-  5. The spread line ("Before {time} the tokens are spread evenly over each session's lifetime.") while the hub names `recorded_since` and the code `spread_before_recorded_since`, the time in the answer's time zone.
+  5. Behind the i symbol of the title, the spread sentence ("Before {time} the tokens are spread evenly over each session's lifetime.") while the hub names `recorded_since` and the code `spread_before_recorded_since`, the time in the answer's time zone.
   6. Side by side where there is room: the people and the tasks with the highest value of the chosen view, the first five rows of the hub's lists (ordered by the view: `people_sort` and `tasks_sort` `subscription_desc`, the API view the hub's default), each with "Show all {n}" (n = `totals.people`, `totals.tasks`) to its full list.
   7. A person row names the person by the member list (`NameWithId`), the number of tasks, the chosen view's value, the tokens and the hub's share as a `UsageBar` (`api_share` in the API view, `tokens_share` in the subscription view, which is the share of the subscription value).
   8. A task row names the task with the costs pages' own `TaskName` (its number and, where readable, its title with the link to its tab Consumption; "Task #N · not readable for you" otherwise), its responsible person, the chosen view's value and the tokens.
   9. Closed until asked for (C6): "By model" (`?models=1`; the first five of the hub's `models`, "Show all {n}" with n = `models_count`) and "Course" (`?course=1`; one bar chart of the chosen view's `series` over the hub's buckets, in a chart series token of §12.3a).
-  10. One line that the subscription value rests on the tiers, their prices and further assumptions, with the link "Every assumption and the prices per tier" to the assumptions page, the one place of the tiers and the assumptions of the period (the overview shows neither).
+  10. The link "Every assumption and the prices per tier" to the assumptions page, the one place of the tiers and the assumptions of the period (the overview shows neither).
 - **Full lists** (`/o/:org/costs/value/tasks` with `?tasks=all`, `/o/:org/costs/value/people` with `?people=all`, `/o/:org/costs/value/models`; `FullListPage`, list ids `value.tasks`, `value.people`, `value.models`).
   The rows as on the overview, the period and the view switch above them.
   The order control (`?sort=`) offers the hub's orders of the chosen view, its default first: the view's value descending and ascending, in the API view also the tokens, for tasks also the task's number, for people also the number of tasks.

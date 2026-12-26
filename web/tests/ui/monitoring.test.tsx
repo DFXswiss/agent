@@ -39,6 +39,7 @@ import { labelDevice } from './device-labels';
 import { Prefs } from '../../src/core/account/prefs';
 import { type CollapseLocks, deviceSection, prefsCollapseLocks } from '../../src/core/calm/collapse';
 import { deviceCard, deviceRow } from './device-detail';
+import { explained } from './explained';
 import { cardValuesOpen, mount, names } from './org-world';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import { taskRow } from '../core/tasks/world';
@@ -1050,7 +1051,9 @@ describe('work VMs (KOR-29)', () => {
     // values name their source, and the host's pressure and swap read "not measured", never the guest's 1.25 % or swap
     const card = within(device(DEV));
     expect(card.queryByTestId('devices.item.capacity-low')).toBeNull();
-    expect(card.getByTestId('devices.item.host-source')).toHaveTextContent(/^Measured on the host by its runner:/);
+    expect(explained('devices.item.values.info', device(DEV))[0]).toBe(
+      'Measured on the physical device by its runner. The VMs below have their own values.',
+    );
     expect(card.getByTestId('devices.item.pressure')).toHaveTextContent(/^macOS memory pressure: not measured$/);
     expect(card.getByTestId('devices.item.swap')).toHaveTextContent(/^Swap of the host: not measured$/);
     expect(card.getByTestId('devices.item.not-measured')).not.toHaveTextContent(/%|GiB/);

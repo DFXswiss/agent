@@ -19,6 +19,7 @@ import { ConsumptionTab, type Item, newestFirst } from '../../src/ui/task-tabs/c
 import { consumptionBody, SHOWN, TOTAL_EQUIVALENT } from '../core/consumption/world';
 import { taskRow, taskWorld } from '../core/tasks/world';
 import { mount, TASK, verified } from './chat-world';
+import { explained } from './explained';
 
 afterEach(() => vi.useRealTimers());
 
@@ -76,18 +77,24 @@ describe('the tab Consumption', () => {
     expect(await screen.findByTestId('consumption.tokens')).toHaveTextContent(
       '6,500 (1,000 input, 200 output, 5,000 cache read, 300 cache write; 50 thinking) · requests: 4',
     );
-    expect(screen.getByTestId('consumption.value')).toHaveTextContent(
-      '$2.50 (list price, subscription equivalent) – a comparison value, not charged',
+    expect(screen.getByTestId('consumption.value').textContent).toMatch(
+      /\$2\.50 \(list price, subscription equivalent\)$/,
     );
+    // that nothing of it is charged, what a reservation is and what the egress covers: behind the (i) of the card
+    expect(screen.queryByText(/none of it is charged|are a reservation|are not measured/)).toBeNull();
+    expect(explained('consumption.info')).toEqual([
+      expect.stringMatching(/not money spent, and none of it is charged\.$/),
+      'The vCPUs and memory reserved in the USD equivalent are a reservation, not use.',
+      "Network egress counts the sessions' model requests and what their work VMs sent. Other traffic of the workgroup" +
+        ' VMs, dedicated Macs and work VMs without a counter are not measured.',
+    ]);
     // the charges are on the tab "Costs" only (rule E-61, ADR-642)
     expect(screen.queryByTestId('consumption.charged')).toBeNull();
     // the USD equivalent at market prices (ADR-477 section 7): per resource, what had no price named and left out
     expect(screen.getByTestId('consumption.equivalent')).toHaveTextContent(
-      '$2.62 – a comparison value at market prices, not money spent ($2.50 of it AI tokens) · vCPUs reserved in' +
+      '$2.62 ($2.50 of it AI tokens) · vCPUs reserved in' +
         ' vCPU-hours: 2, $0.05 · memory reserved in GiB-hours: 4, $0.01 · disk reserved in GiB-months: 0.0137' +
-        ' without a price – not in the total · network egress in GiB: 0.5, $0.06 · VM time held: 1 h · network egress' +
-        " counts the sessions' model requests and what their work VMs sent; other traffic of the workgroup VMs," +
-        ' dedicated Macs and work VMs without a counter are not measured',
+        ' without a price – not in the total · network egress in GiB: 0.5, $0.06 · VM time held: 1 h',
     );
     await waitFor(() =>
       expect(screen.getByTestId('consumption.runtime')).toHaveTextContent('Sessions 1 h 20 min · work VMs 0 s'),
@@ -229,7 +236,7 @@ describe('the tab Consumption', () => {
     // the reserved capacity is the hub's: its vCPU-hours and GiB-hours stand once, in the USD equivalent; the figure
     // "Reserved capacity" only says what they are, never repeating the numbers
     expect(screen.getByTestId('consumption.reserved')).toHaveTextContent(
-      'the vCPUs and memory reserved in the USD equivalent are a reservation, not use; the use is under CPU and memory',
+      'part of the USD equivalent; the use is under CPU and memory',
     );
     expect(screen.getByTestId('consumption.reserved')).not.toHaveTextContent(/hours/);
     // the owner's case: a test run that waited 12 min 16 s for its VM and ran 9 s (ADR-477 section 6)
@@ -306,7 +313,7 @@ describe('the tab Consumption', () => {
     );
     // reserved: still the hub's figure; the events only name the VMs whose use was not measured
     expect(screen.getByTestId('consumption.reserved')).toHaveTextContent(
-      'the vCPUs and memory reserved in the USD equivalent are a reservation, not use; use not measured inside test VMs: 1, work VMs: 1',
+      'part of the USD equivalent; use not measured inside test VMs: 1, work VMs: 1',
     );
     expect(screen.getByTestId('consumption.cpu')).toHaveTextContent('1 min 30 s core time');
     expect(screen.getByTestId('consumption.test-run')).toHaveTextContent('Test run tr-000000000001 · requested');
@@ -631,11 +638,10 @@ describe('the tab Consumption', () => {
     expect(screen.getByTestId('consumption.measured-at')).toHaveTextContent('noch keine Messung');
     expect(screen.getByTestId('consumption.value')).toHaveTextContent('–');
     expect(screen.getByTestId('consumption.equivalent')).toHaveTextContent(
-      '0,05 $ – ein Vergleichswert zu Marktpreisen, kein ausgegebenes Geld (davon 0,00 $ KI-Token) · reservierte' +
-        ' vCPUs in vCPU-Stunden: 2, 0,05 $ · dedizierte Macs in Stunden: 1 ohne Preis – nicht in der Summe ·' +
-        ' Netzwerk-Egress zählt die Modellanfragen der Sessions und was ihre Arbeits-VMs gesendet haben; übriger' +
-        ' Verkehr der Arbeitsgruppen-VMs, dedizierte Macs und Arbeits-VMs ohne Zähler werden nicht gemessen',
+      '0,05 $ (davon 0,00 $ KI-Token) · reservierte vCPUs in vCPU-Stunden: 2, 0,05 $ · dedizierte Macs in Stunden: 1' +
+        ' ohne Preis – nicht in der Summe',
     );
+    expect(explained('consumption.info')[2]).toMatch(/^Der Netzwerk-Egress zählt die Modellanfragen der Sessions/);
     expect(screen.queryByTestId('consumption.models')).toBeNull();
     expect(screen.getByTestId('consumption.truncated')).toBeVisible();
     await waitFor(() => expect(screen.getByTestId('consumption.test-runs')).toHaveTextContent('keine'));

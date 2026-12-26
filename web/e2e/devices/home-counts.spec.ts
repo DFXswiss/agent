@@ -4,9 +4,9 @@
 // its summary and no situation; one tile per situation (HOT-53: "Waiting for an answer", "Stuck", "Result ready",
 // "Running", …) counts every open task exactly once (the hub reads them from the attention records) and they add up to
 // the organization's open tasks; "Finished today" (the tasks closed today) stands beside them. Every situation stands
-// with its number, name and hint in "More situations", open on the sub-page; a tile shows exactly its tasks in the list
-// below; the tiles and the list follow the live channel without a reload. What the page says is checked as text only,
-// never with a screenshot (E-46).
+// with its number and name in "More situations", open on the sub-page, and what each means behind its (i); a tile shows
+// exactly its tasks in the list below; the tiles and the list follow the live channel without a reload. What the page
+// says is checked as text only, never with a screenshot (E-46).
 import { expect, type Page } from '@playwright/test';
 import { test } from '../fixtures/test.ts';
 import { mainSession, walk } from '../helpers/director.ts';
@@ -27,7 +27,14 @@ async function working(task: string): Promise<string> {
 
 const tile = (page: Page, name: string) => page.getByTestId(`overview.count.${name}`);
 
-/** The line of a situation in "More situations": its number, its name and its hint. */
+/** The (i) `testId` opens an explanation with `text`; it is closed again. */
+async function explains(page: Page, testId: string, text: string): Promise<void> {
+  await page.getByTestId(testId).click();
+  await expect(page.getByTestId(`${testId}.text`)).toContainText(text);
+  await page.getByTestId(`${testId}.close`).click();
+}
+
+/** The line of a situation in "More situations": its number and its name. */
 const line = (page: Page, name: string) =>
   page
     .getByTestId('overview.more.panel')
@@ -134,24 +141,24 @@ test('the situations show one overview of all tasks, each counted once, a tile l
   await expect(tile(page, 'answer')).toHaveAttribute('aria-pressed', 'true');
   await expect(titles(page, 'situation:answer')).toHaveText([ASK]);
   expect(await layoutProblems(page)).toEqual([]);
-  // what the page says at this point, as text (no screenshot, E-46): a situation its number, its name and its hint in
-  // one line (the number's accessible name says both), and the hint of the shown situation above its list
+  // what the page says at this point, as text (no screenshot, E-46): a situation its number and its name in one
+  // line (the number's accessible name says both), and what the situations mean behind the (i) of each heading
   await expect(line(page, 'answer')).toContainText('Waiting for an answer');
   await expect(tile(page, 'answer')).toHaveAttribute('aria-label', 'Waiting for an answer: 1');
-  await expect(page.getByTestId('home.situation.hint')).toHaveText('A question or an approval of the agent');
+  await explains(page, 'home.situation.info', 'A question or an approval of the agent');
   await expect(line(page, 'stuck')).toContainText('Stuck');
   await expect(tile(page, 'stuck')).toHaveAttribute('aria-label', 'Stuck: 1');
   await expect(line(page, 'result')).toContainText('Result ready');
   await expect(line(page, 'working')).toContainText('Running');
-  await expect(line(page, 'working')).toContainText('An agent is starting or working');
+  await explains(page, 'overview.more.info', 'Running: An agent is starting or working');
   await expect(line(page, 'done')).toContainText('Finished today');
-  await expect(line(page, 'done')).toContainText('Since midnight – not among the open ones');
+  await explains(page, 'overview.more.info', 'Finished today: Since midnight – not among the open ones');
 
   // a tile shows exactly its tasks
   await showTile(page, 'stuck');
   await expect(page).toHaveURL(new RegExp(`/o/${user.org}/situation\\?show=stuck$`));
   await expect(titles(page, 'situation:stuck')).toHaveText([CRASH]);
-  await expect(page.getByTestId('home.situation.hint')).toHaveText('Failed – somebody has to give it a push');
+  await explains(page, 'home.situation.info', 'Failed – somebody has to give it a push');
   await expect(page.getByTestId('attention.group.situation:answer')).toHaveCount(0);
   expect(await layoutProblems(page)).toEqual([]);
   await showTile(page, 'result');
@@ -240,7 +247,7 @@ test('every card of the situations shows exactly one state in plain words, "Agen
   await counts(page, { answer: 1, stuck: 1, result: 1, working: 1 }, 0);
   // one organization: the tile and its list count the same, nothing to explain – above the list stands only what the
   // situation means, without a split over organizations
-  await expect(page.getByTestId('home.situation.hint')).toHaveText('A question or an approval of the agent');
+  await explains(page, 'home.situation.info', 'A question or an approval of the agent');
   await expect(page.getByTestId('overview.elsewhere')).toHaveCount(0);
   await oneState(page, 'situation:answer', 'Ask about the release', 'question', 'Question for you');
 

@@ -21,6 +21,7 @@ import {
 import { WORK_STARTS_MAX } from '../../src/ui/screens/platform-fleet/WorkStarts';
 import { orgWorld, type OrgWorld } from '../core/org/world';
 import { DEVICE, deviceJson, sample } from '../core/platform/fleet-fixtures';
+import { explained } from './explained';
 import { mount } from './org-world';
 
 const at = [
@@ -109,9 +110,9 @@ describe('central work starts on the platform overview (WORK-DISK)', () => {
       'Scheduling: central work starts waiting',
     );
     open();
-    expect(screen.getByTestId('platform-fleet.work-starts.source')).toHaveTextContent(
-      /not a value of the host: the device's own queue, reported by its runner, stands apart and is never added/,
-    );
+    expect(explained('platform-fleet.work-starts.info', section())).toEqual([
+      expect.stringContaining("not a value of the host: the device's own queue stands apart and is never added"),
+    ]);
     expect(rows()).toHaveLength(1);
     const row = rows()[0]!;
     expect(row).toHaveAttribute('data-device', DEVICE);
@@ -256,7 +257,7 @@ describe('central work starts on their sub-page (WORK-DISK)', () => {
     );
     await waitFor(() => expect(rows()).toHaveLength(2));
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Scheduling: central work starts waiting');
-    expect(screen.getByTestId('platform-fleet.work-starts.source')).toBeVisible();
+    expect(explained('platform-fleet.work-starts.info')).toHaveLength(1);
     expect(rows().map((row) => row.dataset.device)).toEqual([OTHER, DEVICE]);
     const first = rows()[1]!;
     expect(within(first).getByTestId('platform-fleet.work-starts.waiting')).toHaveTextContent(/^4$/);

@@ -109,10 +109,11 @@ test('who used how much: the person, the tokens and the estimated share per peri
   await me.getByTestId('subusage.people.detail.toggle').click();
   const row = me.getByTestId('subusage.people.sub');
   await expect(row.getByTestId('subusage.people.sub.figures')).toHaveText('≈ 40% of its quota · 100% of its tokens');
-  // the explanations are closed until asked for
-  await expect(section.getByTestId('subusage.estimate-note')).toHaveCount(0);
-  await section.getByTestId('subusage.explain.toggle').click();
-  await expect(section.getByTestId('subusage.estimate-note')).toContainText('estimate');
+  // what the figures mean stands behind the (i) of the list
+  await expect(page.getByTestId('subusage.figures.info.text')).toHaveCount(0);
+  await section.getByTestId('subusage.figures.info').click();
+  await expect(page.getByTestId('subusage.figures.info.text')).toContainText('Estimated');
+  await page.getByTestId('subusage.figures.info.close').click();
   await expect(section.getByTestId('subusage.dfx.link')).toHaveAttribute('href', `/o/${user.org}/billing`);
   await page.screenshot({ path: info.outputPath('usage.png'), fullPage: true });
   expect(await layoutProblems(page)).toEqual([]);
@@ -143,8 +144,9 @@ test('who used how much: the person, the tokens and the estimated share per peri
   await page.getByTestId('subusage.period.range').check();
   await expect(person.getByTestId('subusage.estimated')).toHaveText('–');
   await expect(person.getByTestId('subusage.tokens')).toHaveText('17K tokens');
-  await page.getByTestId('subusage.explain.toggle').click();
-  await expect(page.getByTestId('subusage.estimate-note')).toContainText('measures no quota');
+  await page.getByTestId('subusage.figures.info').click();
+  await expect(page.getByTestId('subusage.figures.info.text')).toContainText('measures no quota');
+  await page.getByTestId('subusage.figures.info.close').click();
   expect(await layoutProblems(page)).toEqual([]);
   // the way back keeps the period; the view per subscription and the full list of the people hold their rows
   await page.getByTestId('subusage.detail.back').click();
