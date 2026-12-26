@@ -23,6 +23,7 @@ ROUND = [
     "pressure_pass",
     "slot_pass",
     "sweep",
+    "space_pass",
     "pool_pass",
     "run_files_pass",
 ]
@@ -68,6 +69,10 @@ class FakeWorkVms:
     async def idle_pass(self) -> list[str]:
         self.calls.append("idle_pass")
         return []
+
+    async def space_pass(self) -> int:
+        self.calls.append("space_pass")
+        return 0
 
     async def give_back_pass(self) -> list[str]:
         self.calls.append("give_back_pass")
