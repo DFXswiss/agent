@@ -259,7 +259,7 @@ def printed(done: subprocess.CompletedProcess[str]) -> Any:
 
 def reason(output: str, name: str) -> str:
     """The error of one failed test, with the words of the test about it."""
-    block = output.split(f": {name}", 1)[1].split("\n======", 1)[0].split("\n\nRan ", 1)[0]
+    block = output.split(f": {name}", 1)[1].split("\n======", 1)[0].split("\nRan ", 1)[0]
     lines = [line.strip() for line in block.splitlines() if line.strip() and not line.startswith("---")]
     errors = [line for line in lines if re.match(r"[\w.]*(?:Error|Exception|Exit|Warning)\b", line)]
     note = lines[-1].partition(" : ")[2] if lines else ""  # what the test says about a comparison, below its difference
