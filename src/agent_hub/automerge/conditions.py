@@ -10,6 +10,10 @@ It fails closed: a value it does not know never passes. Every flag must be exact
 state exactly one of the passing words; anything else - an unknown word, a missing fact, a count of the wrong type - is
 the condition's reason.
 
+- `waits_for`, `earlier_open` (`agent_hub.automerge.holds`): the pull request carries a label `waits-for:<login>`, or
+  its line `Merge order` names an earlier pull request that is still open. They come before `draft`, so a held draft
+  shows what it waits for, and hold Ready as well as the merge, whoever asked for it (`ready_wanted`,
+  `agent_hub.operations.readying.refusal_of`).
 - `release_base`: the base is one of the release branches the hub names (`base_release`), a base of `a38.exclude`
   (`base_excluded`), a base of a release rule (`base_release_rule`), or the repository's default branch while the
   trusted `.github/pr-guard.json` does not list it in `auto_merge.bases` (`base_default` without `base_listed`: a
@@ -93,6 +97,8 @@ REASONS = (
     "unread",
     "not_eligible",
     "closed",
+    "waits_for",
+    "earlier_open",
     "draft",
     "fork",
     "release_base",
@@ -210,6 +216,10 @@ class Facts:
     """The time a person set the pull request to draft, for a hold that holds (`draft_hold` `held`) in a build of the
     switch `records_decide` (`review_columns.HELD_AT`): no review comment releases it there, the Review 1 record of
     exactly the head newer than it does (`review_columns.released`); None in every other build."""
+    waits_for: bool = False
+    """A label `waits-for:<login>` as the deciding statement read it (`agent_hub.automerge.holds.FACTS`)."""
+    earlier_open: bool = False
+    """An earlier pull request the line `Merge order` names is open, read by the same statement."""
 
 
 def classed(facts: Facts) -> bool:
@@ -303,6 +313,8 @@ Missing = Callable[[Facts, Conditions, datetime], bool]
 CHECKS: tuple[tuple[str, Missing], ...] = (
     ("not_eligible", lambda facts, conditions, _now: _unclassed(facts, conditions)),
     ("closed", lambda facts, _conditions, _now: facts.open is not True),
+    ("waits_for", lambda facts, _conditions, _now: facts.waits_for is not False),
+    ("earlier_open", lambda facts, _conditions, _now: facts.earlier_open is not False),
     ("draft", lambda facts, _conditions, _now: facts.draft is not False),
     ("fork", lambda facts, _conditions, _now: facts.fork is not False),
     ("release_base", lambda facts, _conditions, _now: _release(facts)),
@@ -327,6 +339,13 @@ CHECKS: tuple[tuple[str, Missing], ...] = (
 predicate is true while its condition is missing."""
 
 
+def waits(facts: Facts) -> str | None:
+    """What the pull request waits for: `waits_for` or `earlier_open` (module docstring), None without either."""
+    if facts.waits_for is not False:
+        return "waits_for"
+    return "earlier_open" if facts.earlier_open is not False else None
+
+
 def first_missing(
     facts: Facts | None, conditions: Conditions, now: datetime, *, enabled: bool, account: bool
 ) -> str | None:
@@ -344,7 +363,8 @@ def first_missing(
 
 DISPATCH_AFTER = ("guard", "review2", "checks")
 """The first missing conditions under which the light checks may be started (`dispatch_wanted`): every condition
-before them holds - the pull request is open, no draft, no fork, into an allowed base and not held as a draft. The
+before them holds - the pull request is open, waits for nobody and for no earlier one (`waits`), is no draft, no fork,
+into an allowed base and not held as a draft. The
 gate's verdict (`guard`) stays red while a check the ruleset requires is missing, so it does not stop the start."""
 
 

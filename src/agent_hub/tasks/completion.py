@@ -139,7 +139,7 @@ from agent_hub.audit.agents import MAIN_AGENT
 from agent_hub.audit.chain import AuditRow, append_audit, append_audits
 from agent_hub.audit.recorder import unchanged
 from agent_hub.central import store as central
-from agent_hub.contexts.store import SessionRow, mark_frame, mark_frames
+from agent_hub.contexts.store import mark_frame, mark_frames
 from agent_hub.contexts.watch import HUB_OUTCOME
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.access import DeviceView
@@ -234,55 +234,34 @@ class Verdict:
         return found
 
 
-def _central_session(connection: Connection, view: DeviceView, item: Item) -> SessionRow | None:
-    """The item's session when a central executor may report it (module docstring): a session on a platform device in
-    a workgroup the executor serves."""
-    row = connection.execute(
-        "SELECT s.org_id, s.wg_id, s.task_id, s.id FROM hub.session s JOIN hub.device d ON d.id = s.device_id"
-        " WHERE s.id = %s AND d.kind = 'platform'",
-        (item.session_id,),
-    ).fetchone()
-    if row is None or not view.reads_wg(row[1]):
-        return None
-    return SessionRow(org_id=row[0], wg_id=row[1], task_id=row[2], session_id=row[3])
-
-
 _LINKS = (
-    "SELECT k.n, s.org_id, s.wg_id, s.device_id, l.task_id FROM unnest(%b::uuid[], %b::int[], %b::text[])"
+    "SELECT k.n, s.org_id, s.wg_id, s.device_id, l.task_id,"
+    " (SELECT d.kind = 'platform' FROM hub.device d WHERE d.id = s.device_id)"
+    " FROM unnest(%b::uuid[], %b::int[], %b::text[])"
     " WITH ORDINALITY AS k(session_id, epoch, tag, n) JOIN hub.session s ON s.id = k.session_id"
     " LEFT JOIN hub.pr_link l ON l.wg_id = s.wg_id AND l.epoch = k.epoch AND l.tag = k.tag AND l.session_id = s.id"
 )
-"""The session of each item with the task of its link (none without one), in one statement for the whole page."""
+"""The session of each item with the task of its link (none without one) and whether it ran on a platform device, in one
+statement for the whole page."""
 
 
 def _links(
-    connection: Connection, view: DeviceView, device: UUID, items: Sequence[Item], *, executor: bool
+    connection: Connection, view: DeviceView, device: UUID, items: Sequence[Item], *, root_key: bytes | None
 ) -> list[tuple[UUID, UUID, UUID] | None]:
-    """`(org, workgroup, task)` of each item's link when the calling device may report it (module docstring): a
-    session of the calling device in a workgroup it reads, read for all items at once (`_LINKS`, ADR-1191), else, for
-    a central executor, a session of a platform device (`_central_link`)."""
+    """`(org, workgroup, task)` of each item's link when the calling device may report it (module docstring), read for
+    all items at once (`_LINKS`, ADR-1191): a session of the calling device in a workgroup it reads, or, for a central
+    executor, a session of a platform device in a workgroup it serves. Whether the caller is one is asked once, and only
+    for a page with such a session (`root_key`: none for a caller that does not judge central certificates)."""
     arrays = ([item.session_id for item in items], [item.epoch for item in items], [item.tag for item in items])
-    rows = {int(row[0]) - 1: row for row in connection.execute(_LINKS, arrays).fetchall()}
+    rows = {int(row[0]) - 1: row for row in connection.execute(_LINKS, arrays).fetchall() if view.reads_wg(row[2])}
+    central_rows = any(row[3] != device and row[5] for row in rows.values())
+    executor = central_rows and root_key is not None and central.is_executor(connection, device, root_key)
     scopes: list[tuple[UUID, UUID, UUID] | None] = []
-    for index, item in enumerate(items):
+    for index in range(len(items)):
         row = rows.get(index)
-        if row is not None and row[3] == device and view.reads_wg(row[2]):
-            scopes.append(None if row[4] is None else (row[1], row[2], row[4]))
-        else:
-            scopes.append(_central_link(connection, view, item) if executor else None)
+        served = row is not None and (row[3] == device or (executor and row[5]))
+        scopes.append((row[1], row[2], row[4]) if row is not None and served and row[4] is not None else None)
     return scopes
-
-
-def _central_link(connection: Connection, view: DeviceView, item: Item) -> tuple[UUID, UUID, UUID] | None:
-    """`(org, workgroup, task)` of the item's link when a central executor may report it (`_central_session`)."""
-    session = _central_session(connection, view, item)
-    if session is None:
-        return None
-    found = connection.execute(
-        "SELECT task_id FROM hub.pr_link WHERE wg_id = %s AND epoch = %s AND tag = %s AND session_id = %s",
-        (session.wg_id, item.epoch, item.tag, session.session_id),
-    ).fetchone()
-    return None if found is None else (session.org_id, session.wg_id, cast(UUID, found[0]))
 
 
 def _store(connection: Connection, link: tuple[UUID, int, str], outcome: str, at: datetime, now: datetime) -> bool:
@@ -522,27 +501,30 @@ def _pulls_of(task_ids: Sequence[UUID], rows: Sequence[tuple[Any, ...]]) -> dict
 
 def _before_close(
     connection: Connection, task_ids: Sequence[UUID]
-) -> tuple[dict[UUID, list[tuple[Any, ...]]], set[UUID], set[UUID], dict[UUID, datetime]]:
+) -> tuple[dict[UUID, list[tuple[Any, ...]]], set[UUID], set[UUID], dict[UUID, datetime], set[UUID]]:
     """What `complete_all` reads of its open tasks after their attention records are refreshed: their pull requests
-    (`_PULLS`), the tasks of the overview's "No agent" (`_CALM`) and those with a running session (`_RUNNING`), and
-    when each was reopened (`_REOPENED`). The four statements go out together and are read after the last one is
-    sent: in the pipeline of a report (`report`) that is one wait instead of four (ADR-1191). They read the open tasks;
+    (`_PULLS`), the tasks of the overview's "No agent" (`_CALM`) and those with a running session (`_RUNNING`),
+    when each was reopened (`_REOPENED`) and which keep a to-do open (`_TODOS_OPEN`, only while the switch `task_todos`
+    is on). The statements go out together and are read after the last one is sent: in the pipeline of a report
+    (`report`) that is one wait instead of one each (ADR-1191). They read the open tasks;
     `complete_all` takes the verdicts of its candidates among them (`_busy_of`, `_reopened`)."""
     ids = list(task_ids)
     if not ids:
-        return {}, set(), set(), {}
+        return {}, set(), set(), {}, set()
     sent = (
         connection.execute(_PULLS, (ids,)),
         connection.execute(_CALM, (ids, list(NO_AGENT))),
         connection.execute(_RUNNING, (ids, list(RUNNING))),
         connection.execute(_REOPENED, (ids,)),
     )
+    todos_sent = connection.execute(_TODOS_OPEN, (ids,)) if todos_held() else None
     pulls, calm, running, reopened = (cursor.fetchall() for cursor in sent)
     return (
         _pulls_of(ids, pulls),
         {cast(UUID, row[0]) for row in calm},
         {cast(UUID, row[0]) for row in running},
         _reopened(reopened),
+        set() if todos_sent is None else {cast(UUID, row[0]) for row in todos_sent.fetchall()},
     )
 
 
@@ -610,7 +592,7 @@ def complete_all(
     # the record reads the outcomes too: a pull request still open is "waiting for the merge" (attention rule 6)
     attention_store.refresh_all(connection, unclosed, now, effects)
     # the reads before the close go out together, after the refresh (`_CALM` reads the refreshed records)
-    pulls, calm, running, reopened = _before_close(connection, unclosed)
+    pulls, calm, running, reopened, todos = _before_close(connection, unclosed)
     verdicts = {task_id: Verdict(ALREADY_CLOSED) for task_id in ids if task_id not in pulls}
     candidates: list[UUID] = []
     for task_id in unclosed:
@@ -620,8 +602,7 @@ def complete_all(
         else:
             verdicts[task_id] = Verdict(OPEN, found)
     # the second condition of a finished task (pull-request-records.md): no to-do of it is open
-    todos = _todos_open(connection, candidates)
-    for task_id in todos:
+    for task_id in todos.intersection(candidates):
         verdicts[task_id] = Verdict(OPEN, TODOS_OPEN)
     candidates = [task_id for task_id in candidates if task_id not in todos]
     busy = _busy_of(candidates, calm, running)
@@ -810,8 +791,9 @@ def report(
     for sessions on platform devices (none: only the device's own sessions); `booking` (the switch `pr_outcomes_book`)
     leaves the links whose outcome the hub holds from its own state alone and counts their items (`_record`, `_HELD`,
     `agent_hub.tasks.hub_booking`). The statements go out in pipeline mode: a statement whose answer the request does
-    not read (a kept row, an audit row, a notice) costs no wait of its own (ADR-1191: a page of `MAX_ITEMS` items
-    within 100 ms)."""
+    not read (a kept row, an audit row, a notice) costs no wait of its own, and the reads that do not depend on one
+    another go out together, so the page waits for the database a fixed number of times, whatever the number of its
+    items (ADR-1191: a page of `MAX_ITEMS` items within 100 ms)."""
     with connection.pipeline():
         return _report(connection, view, device, items, now=now, effects=effects, root_key=root_key, booking=booking)
 
@@ -827,52 +809,50 @@ def _report(
     root_key: bytes | None,
     booking: bool = False,
 ) -> dict[str, Any]:
-    executor = root_key is not None and central.is_executor(connection, device, root_key)
-    scopes = _links(connection, view, device, items, executor=executor)
+    scopes = _links(connection, view, device, items, root_key=root_key)
     tasks = sorted({scope[2] for scope in scopes if scope is not None})
-    repos: dict[tuple[UUID, str], UUID | None] = {}
     found = [(item, scope) for item, scope in zip(items, scopes, strict=True) if scope is not None]
     ordered = [(item, scope) for task_id in tasks for item, scope in found if scope[2] == task_id]
-    # one lock order for every request: by task ID. What is known of the links of every found item and their kept
-    # outcomes are read once for all of them under their tasks' locks (ADR-1191: set queries, not one per item) and
-    # kept current by the writes below; the lock and these reads go out together, and the server runs the reads after
-    # the lock is held, so they cost one wait
+    # one lock order for every request: by task ID. What is known of the page - the links of every found item, the
+    # obligations its items can meet, the core pull requests they name and the kept outcomes - is read once for all of
+    # them under their tasks' locks (ADR-1191: set queries, not one per item) and kept current by the writes below; the
+    # lock and these reads go out together, and the server runs the reads after the lock is held, so they cost one wait.
+    # The main sessions and the core repositories, which only the answer needs, go with them.
+    # The core repositories are those of every organization of the device, whatever organizations this page's items are
+    # of: every answer names the whole list, so the device may take the newest one
+    orgs = {UUID(org.org_id) for org in view.orgs} | {scope[0] for _item, scope in found}
     locking = lock_tasks_sent(connection, tasks)
-    knowing = obligations.known_sent(connection, [(scope[1], item.epoch, item.tag) for item, scope in found])
+    knowing = obligations.page_sent(
+        connection, [(scope[1], item.epoch, item.tag) for item, scope in found], tasks, _named(found)
+    )
     outcomes = _outcomes_sent(connection, ordered, booking=booking)
+    sessions_read = obligations.main_sessions_sent(connection, tasks, device)
+    core_read = obligations.core_repos_sent(connection, orgs)
     locked = locking()
     kept = knowing()
     stored, booked = outcomes()
+    sessions, core = sessions_read(), core_read()
     changed = _record(connection, device, ordered, now, stored, booked=booked)
     moved = {cast(UUID, row.task_id) for row in changed}
     for item, scope in ordered:
-        if _oblige(connection, item, scope, now, kept=kept, repos=repos):
+        if _oblige(connection, item, scope, now, kept=kept):
             moved.add(scope[2])
-    obligations.save_reviews(connection, kept)  # the facts of every item in one statement, before `holds_all` reads
+    # the obligations, steps and facts of every item in one statement each, and a fix pull request that merged closes
+    # what it fixed; its reads go out before the audit rows are appended, whose read of the chain's head waits anyway
+    settling = obligations.settle_page_sent(connection, kept, tasks, now)
     append_audits(connection, changed)  # in the order of the changes, with one lock and one read of the chain's head
-    # a fix pull request that merged closes what it fixed
-    settled = obligations.settle_all(connection, tasks, now)
-    current = {obligation.id: obligation for each in settled.values() for obligation in each}
-    kept.obligations.update({key: current.get(owed.id, owed) for key, owed in kept.obligations.items()})
-    held = obligations.holds_all(connection, settled)
+    held = settling()
     verdicts = complete_all(connection, tasks, now, effects, held=held, locked=locked, close_at_most=CLOSE_IN_REQUEST)
     # new link counts and maybe the "no PR" mark (PR-LINKS), the rows read once; a completed task was framed
     mark_frames(connection, effects, [task_id for task_id in sorted(moved) if verdicts[task_id].state != COMPLETED])
     if not any(verdict.state == COMPLETED for verdict in verdicts.values()):
         unchanged()
-    # the core repositories of every organization of the device, whatever organizations this page's items are of: every
-    # answer names the whole list, so the device may take the newest one; read in one wait with the main sessions
-    orgs = {UUID(org.org_id) for org in view.orgs} | {scope[0] for scope in scopes if scope is not None}
-    sessions_read = obligations.main_sessions_sent(connection, tasks, device)
-    core_read = obligations.core_repos_sent(connection, orgs)
-    sessions = sessions_read()
-    core = core_read()
     answers = [
         _answer(connection, device, item, scope, verdicts=verdicts, kept=kept, sessions=sessions)
         for item, scope in zip(items, scopes, strict=True)
     ]
     asked = _facts_asked(kept, items, scopes)
-    fell_back = _fallbacks(connection, asked, items, scopes, repos)
+    fell_back = _fallbacks(connection, asked, items, scopes, cast(obligations.Page, kept.page))
     for index in asked:
         answers[index]["read_reviews"] = True
         if index in fell_back:
@@ -885,10 +865,10 @@ def _fallbacks(
     asked: Sequence[int],
     items: Sequence[Item],
     scopes: Sequence[tuple[UUID, UUID, UUID] | None],
-    repos: Mapping[tuple[UUID, str], UUID | None],
+    page: obligations.Page,
 ) -> dict[int, str]:
     """The model a Review 2 may name beside the decided one for each asked item (ADR-1882 amendment of 2026-12-23):
-    for an item that names a core pull request of the hub's list (`pull`, `repos`), when any task linked to that pull
+    for an item that names a core pull request of the hub's list (`pull`, `page`), when any task linked to that pull
     request fell back or cannot start the preferred model (`review2_fallback.models_of_pulls`, as every gate reads it);
     for any other item, when the link's own task fell back or cannot start it (`review2_fallback.models_of_tasks`). A
     few statements for the whole answer: two per kind of item, and one more per preferred model in effect."""
@@ -896,9 +876,9 @@ def _fallbacks(
     tasks: dict[int, UUID] = {}
     for index in asked:
         item, scope = items[index], cast(tuple[UUID, UUID, UUID], scopes[index])
-        repo_id = None if item.pull is None else repos.get((scope[0], item.pull[0]))
-        if item.pull is not None and repo_id is not None:
-            pulls[index] = (repo_id, item.pull[1])
+        pull = None if item.pull is None else page.pull(obligations.name_of(scope[0], item.pull))
+        if pull is not None:
+            pulls[index] = pull
         else:
             tasks[index] = scope[2]
     by_pull = review2_fallback.models_of_pulls(connection, pulls.values()) if pulls else {}
@@ -945,6 +925,17 @@ def _facts_asked(
     return [index for _rank, index in sorted(ranked)[: obligations.FACTS_PER_ANSWER]]
 
 
+def _named(found: Sequence[tuple[Item, tuple[UUID, UUID, UUID]]]) -> dict[obligations.Name, bool]:
+    """The pull requests the merged items of a page name (`pull`), each once, and whether a review the hub carried over
+    can change the facts of one of its items (`obligations.counts_carried`)."""
+    names: dict[obligations.Name, bool] = {}
+    for item, scope in found:
+        if item.outcome == "merged" and item.pull is not None:
+            name = obligations.name_of(scope[0], item.pull)
+            names[name] = names.get(name, False) or obligations.counts_carried(item.reviews)
+    return names
+
+
 def _oblige(
     connection: Connection,
     item: Item,
@@ -952,24 +943,18 @@ def _oblige(
     now: datetime,
     *,
     kept: obligations.Known,
-    repos: dict[tuple[UUID, str], UUID | None],
 ) -> bool:
     """The obligation of the item's link (module docstring, "Obligations"; its task is locked): the review facts of a
     merged link (`obligations.observe`) and the instruction the device handed (`obligations.instructed`); True when the
     link's obligation opened. A core pull request the item names (`pull`) is the one of the hub's list (`hub.core_repo`
-    of the task's organization); another repository is ignored. `kept` is what the report read of the task's links
-    (`obligations.known`), `repos` the core repositories the report looked up so far."""
+    of the task's organization); another repository is ignored. `kept` is what the report read of its page
+    (`obligations.page_sent`): no statement runs here, what the item adds is written after the last one."""
     link = obligations.Link(*scope, item.epoch, item.tag)
     key = (scope[1], item.epoch, item.tag)
     before = kept.obligations.get(key)
     if item.outcome == "merged":
-        pull = None
-        if item.pull is not None:
-            named = (scope[0], item.pull[0])
-            if named not in repos:
-                repos[named] = obligations.core_repo(connection, *named)
-            repo_id = repos[named]
-            pull = None if repo_id is None else (repo_id, item.pull[1])
+        page = cast(obligations.Page, kept.page)
+        pull = None if item.pull is None else page.pull(obligations.name_of(scope[0], item.pull))
         obligations.observe(connection, link, item.reviews, now, pull, kept=kept)
     if item.instructed is not None:
         obligations.instructed(connection, link, item.instructed, now, kept)

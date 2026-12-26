@@ -2985,6 +2985,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "unread",
                         "not_eligible",
                         "closed",
+                        "waits_for",
+                        "earlier_open",
                         "draft",
                         "fork",
                         "release_base",
