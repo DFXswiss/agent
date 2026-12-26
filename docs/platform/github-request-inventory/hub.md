@@ -237,6 +237,9 @@ One row per distinct call site: one endpoint in one function.
 | H-98 | src/agent_hub/automerge/release_hold.py | `_blocked` | REST | `GET …/rules/branches/main?per_page=100&page=` | Facts build of the release pull request into `main` of DFXswiss/agent while GitHub answers `blocked` (#2486) | Once per such build × pages ≤ `RULE_PAGES` 10 | Reader, core bucket, 304 free (note 1) | Fact `review_hold`: whether the missing review alone holds the merge | Minutes |
 | H-99 | src/agent_hub/automerge/release_hold.py | `_blocked` | REST | `GET …/pulls/{n}/reviews?per_page=100&page=` | The same build, only once its approvals reach what the rules require (#2486) | Once per such build × pages ≤ 10 | Reader, core bucket, 304 free (note 1) | Fact `review_hold`: whether the newest approval is younger than `SETTLE_SECONDS` 120 s | Seconds after a review |
 | H-100 | src/agent_hub/pulls/reader.py | `read_lists` | GraphQL | `Lists`: the content of the changed lists of test runs and response times by blob ID (note 17, #2784) | `pulls.read` pass, once H-10 named another blob ID | ≤ 12 per hour per repository with a list (`LISTS_SECONDS` 300) | Reader guard, GraphQL points (note 1) | The rows of `hub.core_list_row` | Minutes |
+| H-101 | src/agent_hub/pulls/review_carry.py | `Reads.parents` | REST | `GET …/git/commits/{sha}` | Comparison of a new head with its reviewed head (ADR-2930), in the `pulls.read` pass | One per merge commit after the reviewed head, ≤ `MAX_STEPS` 20 | Reader, core bucket (note 1) | The parents of the branch's own commits | Per commit, immutable |
+| H-102 | src/agent_hub/pulls/review_carry.py | `Reads.compare` | REST | `GET …/compare/develop...{sha}` | The same comparison | One per merged commit and one per head compared | Reader, core bucket (note 1) | The merge base and the pull request's own patches at a head | Per head, fixed once `develop` was taken in |
+| H-103 | src/agent_hub/pulls/review_carry.py | `Reads._content` | REST | `GET …/contents/{path}?ref={sha}` | The same comparison, only for a list or a file without a patch | 4 per such file | Reader, core bucket (note 1) | The rows of a list, or the blob of a file | Per commit, immutable |
 
 Notes:
 
@@ -444,6 +447,7 @@ A rebuild of a head that did not move sends none of the commit and comparison re
 | H-83 to H-92 | One per call of the named legacy route |
 | H-93 to H-96 | One per command |
 | H-100 | ≤ 12 per hour × repositories with a list, 0 while no list changes |
+| H-101 to H-103 | Once per head whose clean review names an earlier head, 0 while no head moves; ≤ 5 heads per pass (`PER_PASS`) |
 
 Notes to the formulas:
 
@@ -632,6 +636,9 @@ The packages are those of ADR-2032 section 9; `-` means the row stays unchanged.
 | H-98 | `c-event` | `repository_ruleset`, `branch_protection_rule`, `branch_protection_configuration` | The kept read of H-53 | S6 |
 | H-99 | `a` | `pull_request_review` | The kept reviews of H-43 | S8 |
 | H-100 | `c-key` | No delivery carries a blob | Once per blob, its rows kept (#2784) | - |
+| H-101 | `c-key` | No delivery names a commit's parents for a merge the hub did not write | Once per commit | - |
+| H-102 | `c-key` | No delivery carries a comparison | Once per head, its result kept (ADR-2930) | - |
+| H-103 | `c-key` | No delivery carries a file | Once per head, its result kept (ADR-2930) | - |
 
 Notes to the verdicts:
 
@@ -684,7 +691,7 @@ Notes to the verdicts:
 - H-83 to H-96: a person's call or command; each has the verdict of its kind and is not planned, so its package is `-`.
 - Package: H-03, H-08 and H-09 are S5, H-10 and H-11 are S7.
   A row of H-12 to H-63 whose verdict is only `c-key` or `c-event` is S6, every other one S8, except H-31 (`none`), which is `-`.
-  H-100 reads each blob once already, so it is `-`.
+  H-100 reads each blob once already and H-101 to H-103 keep their result, so they are `-`.
   Every other row is `-`.
 
 ### Rows that end with the records
@@ -706,9 +713,9 @@ A row that ends gets no new work in any package; its verdict and package above s
 | `a + c-key` | 1 |
 | `b` | 8 |
 | `c-event` | 6 |
-| `c-key` | 21 |
+| `c-key` | 24 |
 | `c-content` | 0 |
 | `c-token` | 10 |
 | `write` | 7 |
 | `none` | 12 |
-| Total | 94 |
+| Total | 97 |

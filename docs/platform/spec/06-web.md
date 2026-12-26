@@ -3715,6 +3715,7 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   `tests/platform/hub/evaluation/test_page_words.py` fails when the hub knows a code without words; an unknown code is named with its code.
   The first ten blockers stand on the page, the others folded ("The other {n} reasons").
   Then the reviews of the current head (run, the model number of each lane, complete passes, counts per class) with the summary and the findings on request (`GET /v1/orgs/{org}/records/{record}/findings`, merge blockers first, each by its position, class, harm and to-do).
+  A review the hub carried over to the head says which head was reviewed and why it still counts (`records.review.carried`), and a run without a review says why the review of the earlier head lapsed (`records.review.lapsed`; ADR-2930).
   Then the tasks, then the other records of the head.
   Last "Earlier heads", folded, which reads `…/records` newest first, a page of 50 at a time ("Load more" hands the answer's `next` back as `before`) up to 200 records, and shows the records of every head but the current one by their clear facts.
   With `task_todos` on, each task that links the pull request shows its compact to-do list (§5.2b "To-dos": the task's list is the canonical view, here the same list presented with the to-dos this pull request left marked, "Left by this pull request"), whose "Show all" leads to the task's full list `/o/:org/t/:task/todos`; "Mark done" names this pull request at the head the hub keeps.

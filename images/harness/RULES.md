@@ -981,6 +981,8 @@ rule yet, it holds all the same.
   names it as a hint and turns nothing red.
   Markdown, and a merge of the base into your branch, touch no row; in a conflict of a list the newer run of each row
   stays.
+  A row your branch renewed before it took the base in stays renewed, also when the newer row of the base replaced it, so
+  a take-in alone needs no new run and no new measurement.
 - **How to run.**
   On the finished state of your change and before Review 1: run, enter the rows, push, so that no entry makes a new head
   after the review.
@@ -1073,7 +1075,8 @@ rule yet, it holds all the same.
   There the platform starts the light checks (format, lint, types, build, unit tests without services) of a head
   itself once it stored that record, on a draft as well, and the label `ci` starts nothing: never set it to start a
   check.
-  There a later head gets its own Review 1 and Review 2 records in place of a reduced review.
+  There a later head gets its own Review 1 and Review 2 records in place of a reduced review, except a head that only
+  takes `develop` in (section "Where records decide").
 <!-- switch end -->
 <!-- switch: pull_records -->
 
@@ -1211,8 +1214,15 @@ Records decide only together with the switch `pull_records`, which the activatio
   stored no record, and no review comment counts there either: once the platform has read the pull request, a new
   review subagent gives the verdict with its record again, since a second verdict of the same session at the same head
   is the `duplicate` of its first.
-- A record counts only for exactly its head: in case (a) a later head, also one that only merged the base or only
-  changed Markdown, gets its own Review 1 and Review 2 records before Ready and the merge.
+- A record counts only for its head: in case (a) a later head, also one that only changed Markdown, gets its own Review
+  1 and Review 2 records before Ready and the merge.
+  The one exception is a head that only takes `develop` in and leaves the pull request's own change as it was reviewed:
+  the hub proves that itself and carries both records over, so such a head needs no new review, only its green checks
+  (DFXswiss/agent ADR-2930).
+  A conflict resolution in a code file voids the records; one that keeps both sides in a list or a Markdown file does
+  not.
+  `review_carry` of the pull request's answer in the Agent API and its page say whether a review was carried over or why
+  it lapsed; order no review of a head before the hub compared it, which takes seconds.
 - A second record of the same run at the same head is refused (`review_recorded`), so a review is recorded once.
 <!-- switch end -->
 <!-- switch: hub_self_merge records_decide -->
