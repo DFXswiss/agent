@@ -725,6 +725,13 @@ The comparison drafts #2250, #2251, #2253 and #2254 are deferred as they are; S3
   The guard of the App's clients pauses every request below 200 (`PAUSE_BELOW`), and the floor is five times that, 800 points above the pause, which carries 800 mints in the hour of one reading; S0's counter measures the mints (`POST /app/installations/*/access_tokens`).
   Without a reading (an answer without GitHub's rate headers) no floor applies, so the ledger reads one page a pass and no more and the hook shows `budget_unknown` while the pass's last reading is missing.
   One page a pass covers about 4 000 listed attempts an hour (100 in the 90 seconds a pass compares); a hook listing more falls behind and shows `not_compared` as well, until a reading comes.
+  Amended on 2026-12-26 (#2887): a missing reading slows nothing any more, and the two lines above no longer hold.
+  One page a pass let the walks of a busy hook hardly ever end, and only a pass whose walk ended asks for a redelivery, so missing deliveries stayed open for hours.
+  Without a reading the hub's own bound takes the place of the floor: the ledger counts its own requests per identity in the hub process (list pages, reads of the address, redeliveries) and sends at most `OWN_PER_HOUR` = 2 040 in any 60 minutes.
+  The bound is the most the ledger's own design sends: 120 passes an hour, each with at most 13 pages and 4 redeliveries, which are 1 560 pages and 480 redeliveries.
+  Of the 5 000 requests an hour assumed for the App's JWT, it leaves 2 960 to the token mints and the providers' verification; no answer of GitHub confirmed the 5 000 so far.
+  At the bound the ledger stops as below the floor (`throttled`, the reason `list_failed`) and goes on as the hour rolls; the count begins anew with the hub process.
+  With a reading nothing changes, and `budget_unknown` is only recorded on the hook's row: it is no reason of an unhealthy hook.
   A rate limit answer to the ledger's own request holds only the ledger.
 - The import until S3: above 2 000 missing deliveries of one walk (`failed` and `unstored` gaps), above 2 000 open `signature` gaps once a delivery is accepted again, or after three days without a complete walk, the job records the import and closes those gaps `import`.
   What the pass's deadline leaves open stays recorded on the hook (`import_since`, `import_until`, `import_before`), and the next passes close it first; an import closes only the `failed` gaps its own walk listed.
@@ -738,6 +745,7 @@ The comparison drafts #2250, #2251, #2253 and #2254 are deferred as they are; S3
   the list's requests per hour per hook `sum by (exit, endpoint) (increase(agent_hub_github_requests_total{caller="job deliveryledger.compare"}[1h]))`, one exit per App; nothing is measured before the release.
 - What S1a does not verify yet: that GitHub lists a delivery within ten minutes (the measurement above), that a deactivated hook lists nothing (the double models it so, production's lists are read after the release) and the two premises of O-10, which stays open.
   Nor whether GitHub's answer to a request with the App's JWT carries the rate headers the budget is read from: without them the ledger reads one page a pass (above).
+  Amended on 2026-12-26 (#2887): without them the ledger keeps its pace within its own bound of 2 040 requests an hour (above).
   A listed `413` is recorded as a settled gap, and the read of its repository comes with the synchronizer (S3, S6).
 - Built on 2026-12-23 by #2177: S1b, the echo of own writes (signal 4 of section 5.1), in comparison only, behind a switch of its own, `github_write_echo`; it switches no read off and feeds no health, gate or decision.
   The writes are every write the hub itself sends, taken where every request of the hub leaves, at the clients of S0's exits (`agent_hub.github_calls.counted`), known by what their request and GitHub's answer name (`agent_hub.github_echo.classify`).
@@ -1005,6 +1013,7 @@ What the packages add before anything is removed:
 - S1 adds 120 to 240 requests an hour per hook; for the App's hook they are sent with the App's JWT and are expected to count against the App's own identity, not against the installation whose `core` window runs low today.
   Amended on 2026-12-22 (Review 1 of #2090, the late margin of 600 seconds): 120 to 432 an hour per hook up to the measured peak, at most 1 560 while a walk catches up (13 pages a pass with a refused cursor), never below the App's budget floor (section 8, S1); S1a sends no redelivery.
   Amended on 2026-12-23 (#2187): S1c adds at most 4 redeliveries a pass and 240 in the estimated rolling hour per App, up to 360 in a real 60 minutes at a run every 30 seconds and always fewer than 480, only for deliveries found missing (section 8, S1).
+  Amended on 2026-12-26 (#2887): while GitHub's answers name no remaining budget, the ledger's own bound of 2 040 requests an hour per identity stands in for the floor (section 8, S1).
   GitHub's pages do not state the cost of these endpoints (V9 of [webhook-facts.md](github-request-inventory/webhook-facts.md)), so S1 measures it on its first day.
 - The anchor adds nothing before S7: until then the comparisons use the answers of the reconciliation that runs today.
 - S3 adds the import, once per repository, paced in the background lane, which ADR-1051 holds back whenever the steps a person waits for need the budget.

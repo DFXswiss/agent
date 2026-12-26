@@ -101,7 +101,7 @@ hub/crypto and db,2026-12-26T10:43:56Z,205.032,2,pass,
 
 hub/dates and events,2026-12-25T18:35:10Z,217.419,2,pass,
 
-hub/deploy and release,2026-12-25T00:47:36Z,488.142,4,pass,
+hub/deploy and release,2026-12-26T12:32:54Z,1349.460,4,fail,2027-01-24T00:00:00Z
 
 hub/devices,2026-12-25T19:01:51Z,178.455,2,pass,
 
@@ -151,7 +151,7 @@ hub/monitor operations,2026-12-25T04:52:06Z,205.222,4,pass,
 
 hub/monitoring,2026-12-25T16:58:45Z,264.624,2,pass,
 
-hub/monitoring: capacity and delivery,2026-12-25T06:13:06Z,249.981,4,fail,2027-01-24T00:00:00Z
+hub/monitoring: capacity and delivery,2026-12-26T12:47:12Z,425.210,4,fail,2027-01-24T00:00:00Z
 
 hub/monitoring: fleet and devices,2026-12-25T09:14:06Z,105.389,2,fail,2027-01-24T00:00:00Z
 
