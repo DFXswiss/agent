@@ -62,8 +62,8 @@ SELECT id, org, wg, owner,
   CASE state WHEN 'closed' THEN 'closed' WHEN 'working' THEN 'working' WHEN 'failed' THEN 'session_failed'
     ELSE CASE WHEN i %% 2 = 0 THEN 'question' ELSE 'idle' END END,
   at, 1, 0, 0, at FROM seed;
-INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, created_at)
-SELECT wg, 1, rpad(md5(id::text || n), 42, 'x') || 'A', id, at
+INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, linked_by, created_at)
+SELECT wg, 1, rpad(md5(id::text || n), 42, 'x') || 'A', id, owner, at
 FROM seed CROSS JOIN LATERAL generate_series(1, CASE WHEN i = 6 THEN %(links)s ELSE 1 END) n WHERE i %% 3 = 0
 """
 QUERIES: dict[str, dict[str, str]] = {
