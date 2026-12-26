@@ -498,8 +498,7 @@
       "kind": "platform",
       "paths": [
         "tests/platform/hub/ciplace/",
-        "tests/platform/hub/cistart/",
-        "tests/platform/hub/workflowruns/"
+        "tests/platform/hub/cistart/"
       ]
     },
     {
@@ -1139,6 +1138,13 @@
       "kind": "platform",
       "paths": [
         "tests/platform/hub/workitems/"
+      ]
+    },
+    {
+      "name": "hub/workflow starts",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/workflowruns/"
       ]
     },
     {

@@ -99,16 +99,17 @@ def prepare(estate: Estate, owner: psycopg.Connection[Any], monkeypatch: pytest.
         estate.hub.clock.advance(1)  # no two signed requests carry the same time
         key = f"timing-{estate.hub.clock().timestamp():.0f}"
         sent = {"repo": AGENT, "idempotency_key": key, **body}
-        return admin.browser.post(estate.requests, json=sent, extensions=NOT_CONTRACT)
+        return admin.browser.post(f"/v1/orgs/{estate.org}/workflow-run-requests", json=sent, extensions=NOT_CONTRACT)
 
     def request() -> None:
         estate.hub.clock.advance(1)
-        assert ok(admin.browser.get(f"{estate.requests}/{shown}"))["run"]["id"] == made
+        assert ok(admin.browser.get(f"/v1/orgs/{estate.org}/workflow-run-requests/{shown}"))["run"]["id"] == made
 
     def listed(**query: str) -> Any:
         def call() -> None:
             estate.hub.clock.advance(1)
-            body = ok(admin.browser.get(estate.listed, params={"repo": AGENT, **query}, extensions=NOT_CONTRACT))
+            path = f"/v1/orgs/{estate.org}/workflow-runs"
+            body = ok(admin.browser.get(path, params={"repo": AGENT, **query}, extensions=NOT_CONTRACT))
             assert (len(body["runs"]), body["cut"], body["current"]) == (store.SHOWN, True, True)
 
         return call
