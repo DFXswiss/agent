@@ -1,27 +1,26 @@
 """Check H3f for a release record of `POST /v1/device/operations` answers within 100 ms in every single call (the
 owner's rule for every Agent API endpoint, ADR-1191 section 6; docs/platform/pull-request-records.md, kind `release`).
 
-The registration of a `github.comment` with `release_record` adds the statements of check H3f
-(`agent_hub.operations.release_records`): the repository by its name (`review_records.REPO`), the pull request's row
-held with the link of the session's task (`release_records.PULL`), the probe of a release record of the type at the head
-(`store.RELEASE_RECORDED`) and for an accepted one the record (`store.insert_record`: the task, the pull request's row,
-`INSERT_RELEASE`). Both states with the switch on are measured - `records_decide` off (the comment is posted) and on
-(the record alone counts) - since they run the same statements; a repetition reads what its registration decided with
-the audit row it reads anyway.
+Every registration of a `github.comment` asks what its task was started to review (`review_runs.of_task`, primary
+key). The result of a started review stores the record (`store.insert_record`: the task, the pull request's row,
+`INSERT_RELEASE`) and the review's result (`review_runs.finish`); a comment of any other task that names a
+`release_record` reads the repository by its name (`review_records.REPO`) and the pull request's row
+(`release_records.PULL`). Both states with the switch on are measured - `records_decide` off and on -; a repetition
+reads what its registration decided with the audit row it reads anyway.
 
 The scene of the per-call proof (ADR-1191; no measurement at production's volume, the owner's decision of 2026-12-23):
 `REPOS` coordinated core repositories of `PULLS` pull requests each, every pull request with `LINKS` links of tasks and
 `HEADS` heads of two review records and two release records each; the measured release pull request with `BUSY_HEADS`
-earlier heads of the same, `BUSY_LINKS` links of other tasks and the link of the session's task.
+earlier heads of the same and `BUSY_LINKS` links of other tasks; `REVIEWS` finished reviews of its earlier heads.
 
-Measured, `ROUNDS` times, each on a new head of the measured pull request: an accepted record, its repetition, the same
-comment under a new operation ID (`duplicate`), a second record of the same type and head (`release_recorded`), the
-other type (accepted), a record of an earlier head (`stale_head`) and one of a pull request the hub keeps no row of
-(`not_kept`, `not_synced` while the record alone counts: the same statements) - every single request through the hub
-app, and at the hub (`agent_hub.http.timing`): every request and every statement of the route must hold the bound, no
-percentile and no second round (ADR-1191 section 2). The test
-prints the figures of the hub call inventory. Marked `timing`: CI runs it without coverage tracing (CONTRIBUTING,
-"Tests marked `timing`")."""
+Measured, `ROUNDS` times, each on a new head of the measured pull request with a new review of each type: an accepted
+result, its repetition, the same comment under a new operation ID (`duplicate`), a second result (`release_recorded`),
+the same session's comment without a record (`record_required`), the other type (accepted), and of a task nobody
+started a review with a record of the head (`not_started`), of an earlier head (`stale_head`) and of a pull request the
+hub keeps no row of (`not_kept`, `not_synced` while the record alone counts: the same statements) - every single
+request through the hub app, and at the hub (`agent_hub.http.timing`): every request and every statement of the route
+must hold the bound, no percentile and no second round (ADR-1191 section 2). The test prints the figures of the hub
+call inventory. Marked `timing`: CI runs it without coverage tracing (CONTRIBUTING, "Tests marked `timing`")."""
 
 from __future__ import annotations
 
@@ -38,10 +37,12 @@ from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.operations.test_release_records import (
     ALONE,
     DUPLICATE,
-    POSTED,
+    TYPE,
+    again,
     comment,
     refused,
     release_pull,
+    start,
     stored_none,
     told,
 )
@@ -50,7 +51,7 @@ from tests.platform.hub.operations.test_review_records_timing import LINKED, OTH
 from tests.platform.hub.quiet import quiet
 
 REPOS, PULLS, LINKS, HEADS = 5, 1000, 3, 3
-BUSY_HEADS, BUSY_LINKS = 300, 200
+BUSY_HEADS, BUSY_LINKS, REVIEWS = 300, 200, 20_000
 ROUNDS = 20
 BOUND_MS = 100.0
 ROUTE = "POST /v1/device/operations"
@@ -73,7 +74,16 @@ WHERE p.org_id = %(org)s AND (p.repo_id <> %(repo)s) = %(others)s
 """
 """Two review records and two release records per head: `HEADS` heads of every pull request of the other
 repositories (`others` true), `BUSY_HEADS` of the measured one (`others` false)."""
-SEEDED = ("hub.core_repo", "hub.core_pull", "hub.core_pull_task", "hub.pull_record")
+STARTED = f"""
+INSERT INTO hub.release_review_run (task_id, org_id, wg_id, repo_id, number, type, base, base_sha, head_sha, from_sha,
+  person_id, state, reason, created_at, updated_at)
+SELECT {V7}, %(org)s, %(wg)s, %(repo)s, 7, (ARRAY['release_review', 'security_review'])[1 + h %% 2], 'main',
+  repeat('e', 40), {HEAD}, repeat('e', 40), gen_random_uuid(), 'ended', 'session_idle',
+  %(now)s - make_interval(mins => h), %(now)s - make_interval(mins => h)
+FROM generate_series(1, %(reviews)s) h
+"""
+"""`REVIEWS` reviews of the measured pull request a person replaced."""
+SEEDED = ("hub.core_repo", "hub.core_pull", "hub.core_pull_task", "hub.pull_record", "hub.release_review_run")
 """The tables the seed fills, quieted before the first timed call (`tests/platform/hub/quiet.py`, CONTRIBUTING)."""
 ANALYZED = "ANALYZE " + ", ".join(SEEDED)
 CASES = (
@@ -81,7 +91,9 @@ CASES = (
     "accepted repeated",
     "duplicate",
     "release_recorded",
+    "record_required",
     "other type",
+    "not_started",
     "stale_head",
     "not_kept",
 )
@@ -92,9 +104,9 @@ def _head(round_: int) -> str:
     return f"c{round_:039x}"
 
 
-def _seed(owner: psycopg.Connection[Any], ops: Ops, task: str) -> Any:
-    """The scene (module docstring) and the measured release pull request #7 of `REPO`, linked to `task`."""
-    repo = release_pull(ops, task)
+def _seed(owner: psycopg.Connection[Any], ops: Ops) -> Any:
+    """The scene (module docstring) and the measured release pull request #7 of `REPO`."""
+    repo = release_pull(ops, None)
     params = {"org": ops.desk.org, "wg": ops.desk.wg, "now": ops.hub.clock(), "repo": repo}
     for statement in OTHERS.split(";"):
         owner.execute(statement, params)
@@ -103,6 +115,7 @@ def _seed(owner: psycopg.Connection[Any], ops: Ops, task: str) -> Any:
     for statement in HISTORY.split(";"):
         owner.execute(statement, {**params, "heads": HEADS, "others": True})
         owner.execute(statement, {**params, "heads": BUSY_HEADS, "others": False})
+    owner.execute(STARTED, {**params, "reviews": REVIEWS})
     owner.execute(ANALYZED)
     return repo
 
@@ -116,25 +129,21 @@ def test_every_registration_of_a_release_record_stays_below_100_ms(
     monkeypatch: pytest.MonkeyPatch,
     switches: Switches | None,
 ) -> None:
-    accepted = POSTED if switches is not None else ALONE
-    task, session = ops.session()
-    repo = _seed(owner, ops, task)
+    decide = switches is None
+    repo = _seed(owner, ops)
     quiet(migrated_db, *SEEDED)
-    move = "UPDATE hub.core_pull SET head_sha = %s WHERE repo_id = %s AND number = 7"
-    # the warm-up, not measured: one accepted record on a head of its own
-    owner.execute(move, (_head(ROUNDS + 1), repo))
-    assert _timed(ops, comment(ops, session, head_sha=_head(ROUNDS + 1)))[0] == accepted
+    # the warm-up, not measured: one round on a head of its own
+    _measured_round(ops, owner, repo, ROUNDS + 1, decide=decide)
     figures = timing.Timings()
     monkeypatch.setattr(timing, "TIMINGS", figures)
     took: dict[str, list[float]] = {case: [] for case in CASES}
     for round_ in range(ROUNDS):
-        owner.execute(move, (_head(round_), repo))
-        for case, ms in _measured_round(ops, session, round_, accepted).items():
+        for case, ms in _measured_round(ops, owner, repo, round_, decide=decide).items():
             took[case].append(ms)
     stored = owner.execute(
         "SELECT count(*) FROM hub.pull_record WHERE repo_id = %s AND number = 7 AND head_sha LIKE 'c%%'", (repo,)
     ).fetchone()
-    assert stored == (2 * ROUNDS + 1,)  # both types per round and the warm-up's
+    assert stored == (2 * ROUNDS + 2,)  # both types per round and the warm-up's
     _report(figures, took)
 
 
@@ -147,21 +156,29 @@ def _timed(ops: Ops, body: dict[str, Any]) -> tuple[tuple[Any, ...], float]:
     return told(response.json()), took
 
 
-def _measured_round(ops: Ops, session: str, round_: int, accepted: tuple[Any, ...]) -> dict[str, float]:
+def _measured_round(
+    ops: Ops, owner: psycopg.Connection[Any], repo: Any, round_: int, *, decide: bool
+) -> dict[str, float]:
     """The cases of one round (`CASES`, module docstring), in their order, each with its time in ms."""
     head = _head(round_)
+    owner.execute("UPDATE hub.core_pull SET head_sha = %s WHERE repo_id = %s AND number = 7", (head, repo))
+    (task, session), (other_task, other), (_ordinary, unrelated) = ops.session(), ops.session(), ops.session()
+    start(ops, repo, task, head=head)
+    start(ops, repo, other_task, type="security_review", head=head)
     # no row of the pull request: posted without a record, or refused while the record alone counts (`not_synced`)
-    unkept = stored_none("not_kept") if accepted == POSTED else refused("not_synced")
+    unkept = refused("not_synced") if decide else stored_none("not_kept")
     first = comment(ops, session, head_sha=head, dedupe=f"round-{round_}")
     second = comment(ops, session, head_sha=head, outcome="fail", findings=1)
     cases: list[tuple[str, dict[str, Any], tuple[Any, ...]]] = [
-        ("accepted", first, accepted),
-        ("accepted repeated", first, (*accepted[:3], True)),
+        ("accepted", first, ALONE),
+        ("accepted repeated", first, again(ALONE)),
         ("duplicate", comment(ops, session, head_sha=head, dedupe=f"round-{round_}"), DUPLICATE),
         ("release_recorded", second, refused("release_recorded")),
-        ("other type", comment(ops, session, head_sha=head, type="security_review"), accepted),
-        ("stale_head", comment(ops, session, head_sha=_head(ROUNDS + 1)), refused("stale_head")),
-        ("not_kept", comment(ops, session, number=8, head_sha=head), unkept),
+        ("record_required", ops.request(session, TYPE), refused("record_required")),
+        ("other type", comment(ops, other, head_sha=head, type="security_review"), ALONE),
+        ("not_started", comment(ops, unrelated, head_sha=head), refused("not_started")),
+        ("stale_head", comment(ops, unrelated, head_sha=_head(ROUNDS + 2)), refused("stale_head")),
+        ("not_kept", comment(ops, unrelated, number=8, head_sha=head), unkept),
     ]
     took: dict[str, float] = {}
     for case, body, expected in cases:

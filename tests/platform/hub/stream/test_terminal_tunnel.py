@@ -23,6 +23,7 @@ from agent_hub.terminal import routes
 from agent_hub.vnc import relay
 from tests.platform.hub.conftest import HubHarness, SigningKey, contracts_registry
 from tests.platform.hub.credentials.support import Desk
+from tests.platform.hub.operations.test_release_records import BASE, START
 from tests.platform.hub.orgs.support import Actor, World
 from tests.platform.hub.stream.support import LiveHub, signed_headers
 
@@ -114,6 +115,32 @@ def test_the_person_and_the_device_are_paired_with_the_access_the_hub_grants(
     assert rows[1][1]["reason"] == "client_left"
     assert rows[1][1]["bytes"] == len(b"ssh-bytes-from-the-vm") + len(b"ssh-bytes-from-the-person")
     assert "ssh-bytes" not in json.dumps(rows)
+
+
+def test_the_terminal_of_a_running_review_only_shows_it(hub: HubHarness, live: LiveHub, desk: Desk) -> None:
+    """Nobody types into a release review (`agent_hub.release.review_runs`), also not the person who may write its
+    task; once it has ended the person may again."""
+    writer, now = desk.scene.writer, hub.clock()
+    task, session = desk.scene.start_session(desk.scene.device)
+    repo = str(uuid7())
+    values = (task, desk.org, desk.wg, repo, "security_review", BASE, "a" * 40, BASE, writer.id, now, now)
+    with hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at) VALUES (%s, %s, 'invented-org/core', %s)",
+            (repo, desk.org, now),
+        )
+        connection.execute(START, values)
+
+    def access() -> str:
+        request_id = _request(desk, writer, session)
+        client_end = _connect(live, _user(writer), f"/v1/sessions/{session}/terminal/{request_id}")
+        _connect(live, _device(desk), f"/v1/device/terminal/{request_id}")
+        return str(json.loads(client_end.recv(timeout=10))["access"])
+
+    assert access() == "read"
+    with hub.pool.connection() as connection, connection.transaction():
+        connection.execute("UPDATE hub.release_review_run SET state = 'ended', reason = 'task_closed'")
+    assert access() == "write"
 
 
 def test_the_client_end_may_join_first(hub: HubHarness, live: LiveHub, desk: Desk) -> None:

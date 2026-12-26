@@ -1,12 +1,12 @@
 """U-HUB-operations (docs/platform/pull-request-records.md, kind `release`): check H3f of `POST /v1/device/operations`
-for a `github.comment` that names `release_record` - the release review or security review of a release pull request's
-head, named in clear by the runner beside the sealed parameters, checked and stored by the hub in the accepting
-transaction (`agent_hub.operations.release_records`).
+for a `github.comment` of the task of a release review or security review a person started, and for one of any other
+task that names `release_record` (`agent_hub.operations.release_records`).
 
-The states of the owner's decision of 2026-12-23, one hard switch and no comparison, with the kind's own switch
-`pull_records_release`: with `pull_records` or `pull_records_release` off the field is ignored and the comment is
-answered exactly as before; with both on the record is stored and the comment is still posted (`post` true); with
-`records_decide` on as well the record alone counts (`post` false) and the device posts no comment."""
+The comment of a started review is its result or refused, in every state of the switches, and never posted: its text is
+the report of a review. Only the main session of its task gives the result, once, for exactly the repository, pull
+request, head and type it was started for. No other task stores a release record; its comment is answered as before
+while the hub takes none (`pull_records` or `pull_records_release` off). How a review is started:
+`tests/platform/hub/release/test_release_reviews.py`."""
 
 from __future__ import annotations
 
@@ -22,31 +22,63 @@ from agent_hub import features
 from agent_hub.features import Switches
 from agent_hub.operations import release_records, review_records
 from agent_hub.records import lists, store
+from agent_hub.release import review_runs
 from agent_runner.operations import checks, record_fields
 from agent_runner.operations import release_record as runner_record
 from agent_runner.operations.register import parse_decision
 from tests.platform.hub.operations.support import NOT_CONTRACT, Ops
 from tests.platform.hub.operations.test_review_records import HEAD, IN_ADDITION, RECORDS_OFF, REPO, seed
+from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.records.test_store import HEAD as SCENE_HEAD
 from tests.platform.hub.records.test_store import NOW, NUMBER, Explaining, make_scene
 
 TYPE = "github.comment"
 in_addition = pytest.mark.parametrize("switches", [IN_ADDITION], ids=["records-in-addition"])
 CONTRACT = Path(__file__).resolve().parents[4] / "contracts" / "api" / "device-operations.response.json"
-POSTED = ("accepted", None, {"accepted": True, "post": True}, False)
 ALONE = ("accepted", None, {"accepted": True, "post": False}, False)
 PLAIN = ("accepted", None, None, False)
 DUPLICATE = ("duplicate", None, None, False)
+BASE = "e" * 40
+"""The tip of `main` the reviews of these tests start from."""
+START = (
+    "INSERT INTO hub.release_review_run (task_id, org_id, wg_id, repo_id, number, type, base, base_sha, head_sha,"
+    " from_sha, person_id, state, created_at, updated_at)"
+    " VALUES (%s, %s, %s, %s, 7, %s, 'main', %s, %s, %s, %s, 'running', %s, %s)"
+)
 
 
 def release_pull(ops: Ops, task: str | None, *, head: str = HEAD, release: bool = True) -> UUID:
-    """`seed` with #7 as the release pull request `develop` -> `staging` (`release` False: a feature pull request)."""
+    """`seed` with #7 as the release pull request `staging` -> `main` (`release` False: a feature pull request)."""
     repo = seed(ops, task, head=head)
     if release:
         ops.desk.execute(
-            "UPDATE hub.core_pull SET release = true, head = 'develop', base = 'staging' WHERE repo_id = %s", repo
+            "UPDATE hub.core_pull SET release = true, head = 'staging', base = 'main' WHERE repo_id = %s", repo
         )
     return repo
+
+
+def start(ops: Ops, repo: UUID, task: str, *, type: str = "release_review", head: str = HEAD) -> None:
+    """The running review of #7 at `head` a person started with `task`, as `POST /v1/tasks` stores it."""
+    ops.desk.execute(
+        START,
+        *(task, ops.desk.org, ops.desk.wg, repo, type, BASE, head, BASE, ops.scene.writer.id),
+        *(ops.hub.clock(), ops.hub.clock()),
+    )
+
+
+def review(ops: Ops, **options: Any) -> tuple[str, str]:
+    """The release pull request #7 and a running review of it: its task and its main session."""
+    task, session = ops.session()
+    start(ops, release_pull(ops, None), task, **options)
+    return task, session
+
+
+def run(ops: Ops, task: str) -> tuple[Any, ...]:
+    """State, findings and whether a record is linked of the review of `task`."""
+    [found] = ops.desk.rows(
+        "SELECT state, findings, record_id IS NOT NULL FROM hub.release_review_run WHERE task_id = %s", task
+    )
+    return tuple(found)
 
 
 def facts(**change: Any) -> dict[str, Any]:
@@ -110,8 +142,8 @@ def audited(ops: Ops) -> list[tuple[Any, ...]]:
     )
 
 
-STORED = [("release", HEAD, "release_review", "pass", 0, "staging", None, None)]
-"""The release record of `facts` with the base the hub keeps for #7."""
+STORED = [("release", HEAD, "release_review", "pass", 0, "main", None, None)]
+"""The release record of `facts` with the base its review was started for."""
 
 
 RELEASE_OFF = Switches("dev", frozenset(features.FEATURES) - {features.PULL_RECORDS_RELEASE})
@@ -124,99 +156,163 @@ RELEASE_ONLY = Switches("dev", frozenset(features.FEATURES) - {features.PULL_REC
 """The kind's switch and `records_decide` on, `pull_records` off: the comment as before."""
 
 
-@pytest.mark.parametrize(
-    ("switches", "expected", "stored", "audit"),
-    [
-        (RECORDS_OFF, PLAIN, [], None),
-        (RELEASE_ONLY, PLAIN, [], None),
-        (RELEASE_OFF_IN_ADDITION, PLAIN, [], None),
-        (RELEASE_OFF, PLAIN, [], None),
-        (IN_ADDITION, POSTED, STORED, "accepted"),
-        (None, ALONE, STORED, "alone"),
-    ],
-    ids=["records-off", "release-only", "release-off-in-addition", "release-off", "records-in-addition", "decide"],
-)
-def test_the_states_of_the_switches(
-    ops: Ops, switches: Switches | None, expected: tuple[Any, ...], stored: list[Any], audit: str | None
-) -> None:
-    """`pull_records` or `pull_records_release` off: nothing is stored and the answer names nothing, exactly as before,
-    whatever `records_decide` says. Both on: the record is stored and the comment still posted. `records_decide` on as
-    well (the test hub's own state, every feature on): the record alone counts. Each state answers its repetition the
-    same, and the device state says whether the hub takes the field."""
+TAKEN = [(IN_ADDITION, True), (None, True)]
+NOT_TAKEN = [(RECORDS_OFF, False), (RELEASE_ONLY, False), (RELEASE_OFF_IN_ADDITION, False), (RELEASE_OFF, False)]
+SWITCH_IDS = ["records-in-addition", "decide", "records-off", "release-only", "release-off-in-addition", "release-off"]
+every_state = pytest.mark.parametrize(("switches", "taken"), [*TAKEN, *NOT_TAKEN], ids=SWITCH_IDS)
+"""Every state of the switches, and whether the hub takes release records in it."""
+
+
+@every_state
+def test_the_result_of_a_started_review_is_a_record_and_never_a_comment(ops: Ops, taken: bool) -> None:
+    """While the hub takes release records the result is stored and nothing is posted, also with `records_decide` off;
+    while it takes none the comment is refused, never posted without its record. A repetition answers the same."""
+    task, session = review(ops)
+    body = comment(ops, session)
+    expected = ALONE if taken else refused("record_required")
+    assert told(ops.register(body).json()) == expected
+    assert told(ops.register(body).json()) == again(expected)
+    assert records(ops) == (STORED if taken else [])
+    assert run(ops, task) == (("passed", 0, True) if taken else ("running", None, False))
+    outcome = ("operation.accepted", "alone", None) if taken else ("operation.rejected", "record_required", None)
+    assert audited(ops) == [outcome]
+    state = ops.fleet.client(ops.device).get("/v1/device/state").json()
+    assert state["limits"]["release_record"] is taken
+
+
+@every_state
+def test_a_task_nobody_started_a_review_with_stores_none(ops: Ops, taken: bool) -> None:
+    """Also a task linked to the pull request: before, that alone let it pass the release."""
     task, session = ops.session()
     release_pull(ops, task)
     body = comment(ops, session)
+    expected = refused("not_started") if taken else PLAIN
     assert told(ops.register(body).json()) == expected
-    assert records(ops) == stored
     assert told(ops.register(body).json()) == again(expected)
-    assert audited(ops) == [("operation.accepted", audit, None)]
-    hub_switches = switches or Switches("dev", frozenset(features.FEATURES))
-    assert release_records.taken(hub_switches) is (expected != PLAIN)
-    state = ops.fleet.client(ops.device).get("/v1/device/state").json()
-    assert state["limits"]["release_record"] is (expected != PLAIN)
+    assert records(ops) == []
+    outcome = ("operation.rejected", "not_started", None) if taken else ("operation.accepted", None, None)
+    assert audited(ops) == [outcome]
+
+
+@every_state
+def test_no_other_comment_leaves_a_started_review(ops: Ops, taken: bool) -> None:
+    """Its text never reaches GitHub: a comment without the record is refused, also after the review ended."""
+    del taken
+    task, session = review(ops)
+    assert told(ops.register(ops.request(session, TYPE)).json()) == refused("record_required")
+    ops.desk.execute("UPDATE hub.release_review_run SET state = 'ended', reason = 'task_closed'")
+    assert told(ops.register(ops.request(session, TYPE)).json()) == refused("record_required")
+    assert run(ops, task) == ("ended", None, False)
 
 
 @in_addition
-def test_the_same_comment_under_a_new_operation_id_is_a_duplicate(ops: Ops) -> None:
-    """H3f decides after the dedupe slot: the same comment under a new operation ID is the first one's `duplicate`,
-    never `release_recorded`; under another tag the second record of the type is refused, another type passes."""
-    task, session = ops.session()
-    release_pull(ops, task)
-    assert told(ops.register(comment(ops, session, dedupe="one")).json()) == POSTED
-    assert told(ops.register(comment(ops, session, dedupe="one")).json()) == DUPLICATE
+def test_a_review_has_one_result(ops: Ops) -> None:
+    """The same comment under a new operation ID is the first one's `duplicate`; another one is refused, whatever it
+    says, and changes nothing. The other type is a review of its own."""
+    task, session = review(ops)
+    other_task, other = ops.session()
+    [(repo,)] = ops.desk.rows("SELECT id FROM hub.core_repo WHERE full_name = %s", REPO)
+    start(ops, repo, other_task, type="security_review")
+    assert told(ops.register(comment(ops, session, dedupe="one", outcome="fail", findings=2)).json()) == ALONE
+    assert told(ops.register(comment(ops, session, dedupe="one", outcome="fail", findings=2)).json()) == DUPLICATE
     assert told(ops.register(comment(ops, session, dedupe="two")).json()) == refused("release_recorded")
-    assert told(ops.register(comment(ops, session, type="security_review")).json()) == POSTED
-    assert [row[2] for row in records(ops)] == ["release_review", "security_review"]
+    assert run(ops, task) == ("failed", 2, True)
+    assert told(ops.register(comment(ops, other, type="security_review")).json()) == ALONE
+    assert run(ops, other_task) == ("passed", 0, True)
+    assert [row[2:5] for row in records(ops)] == [("release_review", "fail", 2), ("security_review", "pass", 0)]
     assert audited(ops) == [
-        ("operation.accepted", "accepted", None),
+        ("operation.accepted", "alone", None),
         ("operation.duplicate", None, None),
         ("operation.rejected", "release_recorded", None),
-        ("operation.accepted", "accepted", None),
+        ("operation.accepted", "alone", None),
     ]
+
+
+@in_addition
+def test_a_second_review_of_a_head_after_a_failed_one_stores_its_own_record(ops: Ops) -> None:
+    _task, session = review(ops)
+    assert told(ops.register(comment(ops, session, outcome="fail", findings=1)).json()) == ALONE
+    next_task, following = ops.session()
+    [(repo,)] = ops.desk.rows("SELECT id FROM hub.core_repo WHERE full_name = %s", REPO)
+    start(ops, repo, next_task)
+    assert told(ops.register(comment(ops, following)).json()) == ALONE
+    assert sorted(row[3] for row in records(ops)) == ["fail", "pass"]
+    assert run(ops, next_task) == ("passed", 0, True)
+
+
+@in_addition
+def test_an_ended_review_takes_no_result(ops: Ops) -> None:
+    task, session = review(ops)
+    ops.desk.execute("UPDATE hub.release_review_run SET state = 'ended', reason = 'session_idle'")
+    assert told(ops.register(comment(ops, session)).json()) == refused("release_recorded")
+    assert records(ops) == []
+    assert run(ops, task) == ("ended", None, False)
+
+
+@in_addition
+def test_only_the_main_session_gives_the_result(ops: Ops) -> None:
+    """A subagent of the review's task: refused, with and without the record."""
+    task, main = review(ops)
+    child = new_id()
+    ops.desk.execute(
+        "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, parent_session_id, depth, state,"
+        " created_at) VALUES (%s, %s, %s, %s, %s, %s, %s, 1, 'working', %s)",
+        *(child, task, ops.desk.org, ops.desk.wg, ops.scene.writer.id, ops.device.id, main, ops.hub.clock()),
+    )
+    ops.scene.sessions[child] = (task, ops.desk.wg)
+    assert told(ops.register(comment(ops, child)).json()) == refused("not_started")
+    assert told(ops.register(ops.request(child, TYPE)).json()) == refused("record_required")
+    assert (records(ops), run(ops, task)) == ([], ("running", None, False))
+    assert told(ops.register(comment(ops, main)).json()) == ALONE
+
+
+@in_addition
+def test_a_result_counts_for_the_head_the_review_was_started_for(ops: Ops) -> None:
+    """The pull request moved during the review: its record is stored for its own head, never for the new one."""
+    task, session = review(ops)
+    ops.desk.execute("UPDATE hub.core_pull SET head_sha = %s", "b" * 40)
+    assert told(ops.register(comment(ops, session, head_sha="b" * 40)).json()) == refused("not_started")
+    assert told(ops.register(comment(ops, session)).json()) == ALONE
+    assert records(ops) == STORED
+    assert run(ops, task) == ("passed", 0, True)
 
 
 @in_addition
 @pytest.mark.parametrize(
     ("change", "reason"),
     [
-        ({"type": "suites"}, "release_facts"),
         ({"outcome": "maybe"}, "release_facts"),
         ({"findings": 2}, "release_facts"),  # a pass names no findings
-        ({"head_sha": "b" * 40}, "stale_head"),
+        ({"type": "suites"}, "not_started"),
+        ({"type": "security_review"}, "not_started"),
+        ({"head_sha": "b" * 40}, "not_started"),
+        ({"number": 8}, "not_started"),
+        ({"repo": "invented-org/elsewhere"}, "not_started"),  # never posted, as another task's would be (`not_core`)
     ],
 )
 def test_a_record_out_of_the_rules_is_refused_with_its_reason(ops: Ops, change: dict[str, Any], reason: str) -> None:
-    task, session = ops.session()
-    release_pull(ops, task)
+    task, session = review(ops)
     body = comment(ops, session, **change)
     assert told(ops.register(body).json()) == refused(reason)
     assert told(ops.register(body).json()) == again(refused(reason))
-    assert records(ops) == []
+    assert (records(ops), run(ops, task)) == ([], ("running", None, False))
     assert audited(ops) == [("operation.rejected", reason, None)]
 
 
 @in_addition
-def test_a_failed_review_names_its_findings(ops: Ops) -> None:
+@pytest.mark.parametrize(
+    ("release", "change", "reason"),
+    [
+        (False, {}, "not_release"),
+        (True, {"head_sha": "b" * 40}, "stale_head"),
+        (True, {"type": "suites"}, "release_facts"),
+        (True, {}, "not_started"),
+    ],
+)
+def test_why_another_tasks_record_is_refused(ops: Ops, release: bool, change: dict[str, Any], reason: str) -> None:
     task, session = ops.session()
-    release_pull(ops, task)
-    assert told(ops.register(comment(ops, session, outcome="fail", findings=3)).json()) == POSTED
-    assert [row[3:5] for row in records(ops)] == [("fail", 3)]
-
-
-@in_addition
-def test_a_feature_pull_request_takes_no_release_record(ops: Ops) -> None:
-    task, session = ops.session()
-    release_pull(ops, task, release=False)
-    assert told(ops.register(comment(ops, session)).json()) == refused("not_release")
-    assert records(ops) == []
-
-
-@in_addition
-def test_a_session_whose_task_has_no_link_of_the_pull_request_is_refused(ops: Ops) -> None:
-    other_task, _other = ops.session()
-    _task, session = ops.session()
-    release_pull(ops, other_task)
-    assert told(ops.register(comment(ops, session)).json()) == refused("not_preparer")
+    release_pull(ops, task, release=release)
+    assert told(ops.register(comment(ops, session, **change)).json()) == refused(reason)
     assert records(ops) == []
 
 
@@ -243,20 +339,19 @@ def test_where_the_hub_keeps_no_row_the_comment_is_posted_without_a_record(
     assert audited(ops) == [("operation.accepted", reason, None)]
 
 
-@pytest.mark.parametrize(
-    ("switches", "post"), [(IN_ADDITION, True), (None, False)], ids=["records-in-addition", "decide"]
-)
-def test_the_accepting_path_from_the_session_to_the_page(ops: Ops, post: bool) -> None:
+@pytest.mark.parametrize("switches", [IN_ADDITION, None], ids=["records-in-addition", "decide"])
+def test_the_accepting_path_from_the_session_to_the_page(ops: Ops) -> None:
     """The whole accepting path of a release record, each step the real one: the runner's formal check of the comment
     (`checks._schema`: `checks.RELEASE_RECORD`), the kinds the hub's device state says it takes and the facts of the
     registration (`record_fields.taken`, `record_fields.fields`), the hub's registration (H3f release,
     `release_records.decide`, stored by `review_records.record`), the runner's reading of the answer and what the
     pipeline keeps for the executor (`parse_decision`, `record_fields.kept`), the executor's decision whether the
-    comment is posted (`release_record.posts`, false while the record alone counts) and its result, and the readers:
+    comment is posted (`release_record.posts`, never for a started review) and its result, and the readers:
     the page's records of the pull request (`store.records_of_pull`, the work of `GET .../records`) and the pull
     request's head records (`store.pull_extension`)."""
     task, session = ops.session()
-    repo = release_pull(ops, task)
+    repo = release_pull(ops, None)
+    start(ops, repo, task)
     given = {"head_sha": HEAD, "type": "release_review", "outcome": "pass", "findings": 0}
     params = {"repo": REPO, "number": 7, "body": "Release review: no findings.", "release_record": given}
     checks._schema(TYPE, params)
@@ -266,16 +361,16 @@ def test_the_accepting_path_from_the_session_to_the_page(ops: Ops, post: bool) -
     body = ops.request(session, TYPE)
     body.update(sent)
     decision = parse_decision(ops.register(body).json())
-    assert (decision.state, decision.release_record) == ("accepted", {"accepted": True, "post": post})
+    assert (decision.state, decision.release_record) == ("accepted", {"accepted": True, "post": False})
     kept = record_fields.kept(TYPE, decision)
-    assert runner_record.posts(kept) is post
-    assert runner_record.result(kept, posted=post) == {"release_record": {"accepted": True, "posted": post}}
+    assert runner_record.posts(kept) is False
+    assert runner_record.result(kept, posted=False) == {"release_record": {"accepted": True, "posted": False}}
     org = UUID(str(ops.desk.org))
     with ops.hub.pool.connection() as connection:
         page = store.records_of_pull(connection, org, repo, 7)
         head = store.pull_extension(connection, org, REPO, 7, head=HEAD)["head_records"]
     assert [(row.kind, row.head, str(row.session), row.release) for row in page.rows] == [
-        ("release", HEAD, session, store.Release("release_review", "pass", 0, "staging"))
+        ("release", HEAD, session, store.Release("release_review", "pass", 0, "main"))
     ]
     assert [item["release"]["type"] for item in head] == ["release_review"]
 
@@ -297,8 +392,8 @@ def test_while_the_record_alone_counts_a_pull_request_not_read_yet_is_refused(op
     assert "repeat" in runner_record.message("not_synced")
     elsewhere = comment(ops, session, repo="invented-org/elsewhere")
     assert told(ops.register(elsewhere).json()) == stored_none("not_core")
-    assert told(ops.register(comment(ops, session)).json()) == ALONE  # once the row is kept, the record alone counts
-    assert records(ops) == STORED
+    assert told(ops.register(comment(ops, session)).json()) == refused("not_started")  # once the row is kept
+    assert records(ops) == []
 
 
 @pytest.mark.parametrize("switches", [IN_ADDITION, RECORDS_OFF], ids=["records-in-addition", "records-off"])
@@ -315,24 +410,24 @@ def test_the_field_belongs_to_a_comment_alone(ops: Ops) -> None:
 @in_addition
 def test_the_pull_requests_head_records_name_both_types(ops: Ops) -> None:
     """`store.pull_extension`: the release record of each type at the head, with its clear facts."""
-    task, session = ops.session()
-    release_pull(ops, task)
-    assert told(ops.register(comment(ops, session, type="security_review")).json()) == POSTED
-    assert told(ops.register(comment(ops, session)).json()) == POSTED
+    repo = release_pull(ops, None)
+    for kind in ("security_review", "release_review"):
+        task, session = ops.session()
+        start(ops, repo, task, type=kind)
+        assert told(ops.register(comment(ops, session, type=kind)).json()) == ALONE
     with ops.hub.pool.connection() as connection:
         found = store.pull_extension(connection, UUID(str(ops.desk.org)), REPO, 7, head=HEAD)["head_records"]
     assert [(item["kind"], item["review"], item["release"]) for item in found] == [
-        ("release", None, {"type": "release_review", "outcome": "pass", "findings": 0, "base": "staging"}),
-        ("release", None, {"type": "security_review", "outcome": "pass", "findings": 0, "base": "staging"}),
+        ("release", None, {"type": "release_review", "outcome": "pass", "findings": 0, "base": "main"}),
+        ("release", None, {"type": "security_review", "outcome": "pass", "findings": 0, "base": "main"}),
     ]
 
 
 @in_addition
 def test_the_runner_reads_the_answers_of_the_hub(ops: Ops) -> None:
     """The runner's parser reads the hub's real answers, the executor's decision follows them and the session's
-    sentence names the reason; the field it sends is the one the hub takes."""
-    task, session = ops.session()
-    release_pull(ops, task)
+    sentence names the reason, also one its version does not know; the field it sends is the one the hub takes."""
+    _task, session = review(ops)
     given = {"head_sha": HEAD.upper(), "type": "release_review", "outcome": "pass", "findings": 0}
     params = {"repo": REPO, "number": 7, "body": "Release review: no findings.", "release_record": given}
     sent = runner_record.field(TYPE, params, enabled=True)
@@ -340,23 +435,26 @@ def test_the_runner_reads_the_answers_of_the_hub(ops: Ops) -> None:
     assert runner_record.field(TYPE, params, enabled=False) == {}
     assert runner_record.field(TYPE, {**params, "a38_review": True}, enabled=True) == {}
     assert runner_record.field("review.verdict", params, enabled=True) == {}
-    body = ops.request(session, TYPE)
-    body.update(sent)
-    accepted = parse_decision(ops.register(body).json())
-    kept = runner_record.kept(accepted.release_record)
-    assert kept == {"release_record": {"accepted": True, "post": True}}
-    assert runner_record.posts(kept) is True
-    assert runner_record.result(kept, posted=True) == {"release_record": {"accepted": True, "posted": True}}
-    body = ops.request(session, TYPE)
-    body.update(sent)
-    refusal = parse_decision(ops.register(body).json())
-    assert (refusal.state, refusal.release_record) == ("rejected", {"refused": "release_recorded"})
-    assert runner_record.message("release_recorded").startswith("release_record=release_recorded: ")
-    body = ops.request(session, TYPE)
-    body.update(runner_record.field(TYPE, {**params, "number": 8}, enabled=True))
-    unrecorded = parse_decision(ops.register(body).json())
-    assert (unrecorded.state, unrecorded.release_record) == ("accepted", {"refused": "not_kept"})
-    assert set(runner_record.REFUSED_SENTENCES) == set(release_records.REASONS)
+
+    def answer(field: dict[str, Any], by: str = session) -> tuple[str, Any]:
+        body = ops.request(by, TYPE)
+        body.update(field)
+        decision = parse_decision(ops.register(body).json())
+        return decision.state, decision.release_record
+
+    # a runner that names no record of a review's comment, and one that names a wrong one: nothing is posted
+    assert answer({}) == ("rejected", {"refused": "record_required"})
+    other = runner_record.field(TYPE, {**params, "number": 8}, enabled=True)
+    assert answer(other) == ("rejected", {"refused": "not_started"})
+    state, accepted = answer(sent)
+    kept = runner_record.kept(accepted)
+    assert (state, kept) == ("accepted", {"release_record": {"accepted": True, "post": False}})
+    assert runner_record.posts(kept) is False
+    assert answer(sent) == ("rejected", {"refused": "release_recorded"})
+    _ordinary, unrelated = ops.session()
+    assert answer(other, unrelated) == ("accepted", {"refused": "not_kept"})
+    for reason in release_records.REASONS:
+        assert runner_record.message(reason).startswith(f"release_record={reason}: ")
 
 
 def test_the_runner_takes_the_field_only_from_a_hub_that_publishes_it() -> None:
@@ -417,27 +515,21 @@ def _refused_enums(node: Any) -> list[list[str]]:
 
 
 def test_the_reasons_are_those_of_the_contract() -> None:
-    """The reasons of an accepted answer and of a rejection; the audit details list the same with `accepted` and
-    `alone` for a stored record."""
-    refusing = tuple(reason for reason in release_records.REASONS if reason not in release_records.ACCEPTING)
-    found = [tuple(reasons) for reasons in _refused_enums(json.loads(CONTRACT.read_text()))]
-    assert found == [release_records.ACCEPTING, refusing]
+    """The reasons of an accepted answer and of a rejection, with those only an audit row of an earlier hub still
+    names; the audit details list the same with `accepted` and `alone` for a stored record."""
+    refusing = {reason for reason in release_records.REASONS if reason not in release_records.ACCEPTING}
+    refusing |= set(release_records.RETIRED)
+    accepting, rejecting = _refused_enums(json.loads(CONTRACT.read_text()))
+    assert (tuple(accepting), set(rejecting)) == (release_records.ACCEPTING, refusing)
     audit = CONTRACT.parents[1] / "audit"
     accepted = json.loads((audit / "operation.accepted.json").read_text())["properties"]["release_record"]["enum"]
     rejected = json.loads((audit / "operation.rejected.json").read_text())["properties"]["release_record"]["enum"]
     assert tuple(accepted) == ("accepted", release_records.ALONE, *release_records.ACCEPTING)
-    assert tuple(rejected) == refusing
+    assert rejected == rejecting
     checked_types = tuple(sorted(checks.RELEASE_TYPES))
     assert checked_types == lists.RELEASE_TYPES
     assert set(lists.RELEASE_OUTCOMES) == checks.RELEASE_OUTCOMES
     assert lists.MAX_RELEASE_FINDINGS == checks.RELEASE_FINDINGS
-
-
-def test_the_base_is_the_hubs_text_never_a_stored_none() -> None:
-    """`hub.core_pull.base` is NOT NULL; a row without it is broken and never stored as the text `None`."""
-    assert release_records._base("staging") == "staging"
-    with pytest.raises(TypeError, match="base"):
-        release_records._base(None)
 
 
 def test_the_field_for_each_outcome() -> None:
@@ -451,9 +543,9 @@ def test_the_field_for_each_outcome() -> None:
 
 
 def test_the_release_statements_read_by_keys(writer: psycopg.Connection[Any]) -> None:
-    """ADR-1191: the probe of a release record of a type at a head (`RELEASE_RECORDED`) is one probe of
-    `pull_record_release`, its insert a guarded write of the same index, and the records of a head stay one range of
-    `pull_record_head` each - no sequential scan, no sort."""
+    """ADR-1191: what a task was started to review (`review_runs._OF_TASK`), which every comment asks, is one probe of
+    the primary key, and the records of a head stay one range of `pull_record_head` each - no sequential scan, no
+    sort."""
     scene = make_scene(writer)
     new = store.NewRecord(
         org=scene.org,
@@ -467,13 +559,17 @@ def test_the_release_statements_read_by_keys(writer: psycopg.Connection[Any]) ->
         at=NOW,
         release=store.Release("security_review", "fail", 2, "main"),
     )
+    values = (scene.task, scene.org, scene.wg, scene.repo, "security_review", BASE, SCENE_HEAD, BASE, scene.session)
+    writer.execute(START, (*values, NOW, NOW))
     with writer.transaction():
         for setting in ("enable_seqscan", "enable_bitmapscan"):
             writer.execute(f"SET LOCAL {setting} = off")
         explaining: Any = Explaining(writer)
-        assert not store.release_recorded(explaining, scene.repo, NUMBER, SCENE_HEAD, "security_review")
+        started = review_runs.of_task(explaining, scene.task)
+        assert started is not None
+        assert (started.type, started.head, started.state) == ("security_review", SCENE_HEAD, "running")
+        assert review_runs.running(explaining, [scene.task])
         stored = store.insert_record(explaining, new)
-        assert store.release_recorded(explaining, scene.repo, NUMBER, SCENE_HEAD, "security_review")
         found = store.head_records(explaining, scene.org, scene.repo, NUMBER, SCENE_HEAD)
     assert stored.record.release == new.release
     assert [item.release for item in found] == [new.release]
@@ -481,5 +577,6 @@ def test_the_release_statements_read_by_keys(writer: psycopg.Connection[Any]) ->
     for _query, plan in explaining.plans:
         assert "Seq Scan" not in plan, plan
         assert "Sort" not in plan, plan
-    assert "pull_record_release" in plans[store.RELEASE_RECORDED]
+    assert "release_review_run_pkey" in plans[review_runs._OF_TASK]
+    assert "release_review_run_pkey" in plans[review_runs._ANY_RUNNING]
     assert "pull_record_head" in plans[store.HEAD_RECORDS]
