@@ -1282,22 +1282,20 @@ def test_the_reason_of_a_waiting_build_is_written_once_kept_for_a_refusal_and_cl
 
 
 def test_the_build_is_judged_by_its_own_size_beside_its_workgroups_pending_session_vm(placing: Placing) -> None:
-    """The workgroup's session VM has 12 cores, the build 4: the build is judged by its own disk, and the disk promised
+    """The workgroup's session VM has 8 cores, the build 4: the build is judged by its own disk, and the disk promised
     to the workgroup's own placed session whose VM does not exist yet - a VM of the session size - stays promised with
     what it takes at its start, as for every placement (ADR-2928)."""
-    placing.world.rows("UPDATE hub.wg SET session_vm_cpus = 12 WHERE id = %s RETURNING id", placing.desk.wg)
-    placing.desk.offline(placing.executor)  # the session goes to a build device
+    placing.world.rows("UPDATE hub.wg SET session_vm_cpus = 8 WHERE id = %s RETURNING id", placing.desk.wg)
     _task, session = placing.desk.started()
-    online(placing.central, placing.executor)
     found = placing.world.rows("SELECT device_id::text FROM hub.session WHERE id = %s AND vm_id IS NULL", session)
     holder = next(actor for actor in placing.devices if actor.id == found[0][0])
     other = next(actor for actor in placing.devices if actor.id != holder.id)
-    build, pending = disk.need_mib(4, "M6"), diskroom.start_mib(disk.need_mib(12, "M6"))
+    build, pending = disk.need_mib(4, "M6"), diskroom.start_mib(disk.need_mib(8, "M6"))
     _disk(placing, holder, build + pending - 1)
     _disk(placing, other, 0)
     placing.hub.clock.advance(1)
     build_id = _row(placing, store.WAITING, cpus=4)
-    assert placing.place() == 0  # the session VM of 12 cores keeps its start: a MiB short for the build
+    assert placing.place() == 0  # the session VM of 8 cores keeps its start: a MiB short for the build
     assert placing.row(build_id)[0] == "waiting"
     _disk(placing, holder, build + pending)
     placing.hub.clock.advance(1)
