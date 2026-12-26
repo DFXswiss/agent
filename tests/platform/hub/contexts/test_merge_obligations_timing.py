@@ -631,6 +631,27 @@ def completing(tasks: set[str]) -> dict[str, dict[str, str]]:
     }
 
 
+def reads_only_candidates(owner: psycopg.Connection[Any]) -> None:
+    """The statement of the job `contexts.pulls_done` (`completion._ENDED`) reads the transitions of its candidates
+    alone, by their task, at the volume of `VOLUME`: never those of every task the hub ever had (ADR-1191)."""
+    parameters = {
+        "final": list(completion.FINAL_OUTCOMES),
+        "running": list(completion.RUNNING),
+        "calm": list(completion.NO_AGENT),
+        "limit": completion.RECONCILE_MAX,
+    }
+    row = owner.execute("EXPLAIN (FORMAT JSON) " + completion._ENDED, parameters).fetchone()
+    assert row is not None
+    nodes, read = [row[0][0]["Plan"]], []
+    while nodes:
+        node = nodes.pop()
+        nodes += node.get("Plans", [])
+        if node.get("Relation Name") == "task_transition":
+            read.append(node.get("Index Cond") or node.get("Recheck Cond") or "")
+    assert read, row[0]
+    assert all("task_id" in condition for condition in read), row[0]
+
+
 def closed_by_the_job(checkpoints: Checkpoints, tasks: set[str]) -> None:
     """Every task the pages left `completing` is closed by the job `contexts.pulls_done`, outside the measurement, with
     the switches of the test hub (the job binds `task_todos` from them, as the app does for the route)."""
@@ -734,6 +755,7 @@ def test_a_page_whose_tasks_complete_answers_within_100_ms(
     slow = {case: times for case, times in found.items() if max(times) > BOUND_MS}
     assert not slow, f"pages over {BOUND_MS} ms (tasks per page, reviews): {slow}"
     assert longest.largest * 1000 <= BOUND_MS, f"a statement over {BOUND_MS} ms: {longest}"
+    reads_only_candidates(owner)
     closed_by_the_job(checkpoints, {task for page in pages for _session, _tag, task in page})
 
 
