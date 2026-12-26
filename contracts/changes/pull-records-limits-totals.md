@@ -10,5 +10,5 @@ Every new parameter and field is optional; without the parameters each route ans
 - `api/workgroup-ci-starts.request.json`: `limit` (1 to 50, 20 without it); the cursor stays `before`.
 - `api/workgroup-ci-starts.response.json`: `starts` holds at most 50 instead of 20, and `total`, the starts of the pull request in the workgroup, bounded as the records are.
 
-An older client reads the new fields as unknown fields it ignores and never gets more rows than before, since it sends no `limit`.
-A client on a hub of before this change gets no `total` and must not count the rows it holds in its place.
+A client that sends no `limit` never gets more rows than before.
+The hub image contains the web client's build, so both ship in one release: the web client reads the new fields without a fallback, and its part merges after this one.
