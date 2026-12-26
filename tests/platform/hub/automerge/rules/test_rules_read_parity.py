@@ -161,6 +161,58 @@ def test_what_the_hub_cannot_judge_never_passes_by_itself() -> None:
         _state(_declaring(answers={f"/repos/o/r/git/trees/{TREE}": GitHubError("rate_limited")}))
 
 
+@pytest.mark.parametrize(
+    "answers",
+    [
+        {f"/repos/o/r/git/trees/{TREE}": []},
+        {f"/repos/o/r/git/trees/{TREE}": {"truncated": False, "tree": ["0001_a.sql"]}},
+        {f"/repos/o/r/git/trees/{TREE}": {"truncated": False, "tree": [{"type": "blob"}]}},
+        {f"/repos/o/r/contents/{HUB_DIR.rpartition('/')[0]}": {"type": "file"}},
+        {f"/repos/o/r/contents/{HUB_DIR.rpartition('/')[0]}": ["migrations"]},
+        {f"/repos/o/r/contents/{HUB_DIR.rpartition('/')[0]}": [{"name": f"n{n}", "type": "file"} for n in range(1000)]},
+        {f"/repos/o/r/git/blobs/{NEW_BLOB}": {"encoding": "none", "content": "", "sha": NEW_BLOB, "size": 0}},
+        {f"/repos/o/r/git/blobs/{NEW_BLOB}": {**_blob("SELECT 1;\n"), "size": 1}},
+    ],
+)
+def test_a_malformed_or_limited_answer_holds_the_head(answers: dict[str, Any]) -> None:
+    assert _state(_declaring(answers=answers)) == "missing"
+
+
+def test_a_record_of_a_file_that_misses_a_part_holds_the_head() -> None:
+    """Review 2 of #2914: an edited migration whose record had no status was left out, and the head passed."""
+    edited = {"filename": f"{HUB_DIR}/0001_a.sql", "sha": NEW_BLOB, "changes": 1}
+    assert _state(_declaring(), "success", files=[*ADDED, edited]) == "missing"
+    assert _state(_declaring(), "success", files=[*ADDED, {**edited, "status": "moved"}]) == "missing"
+    assert _state(_declaring(), "success", files=[*ADDED, {"status": "modified"}]) == "missing"
+    assert _state(_declaring(), "success", files=[{**ADDED[0], "sha": None}]) == "missing"
+    assert _state(_declaring(), files=[*ADDED, {"filename": "README.md"}]) == "success"  # no migration
+
+
+def test_a_series_without_a_directory_and_a_link_in_it_hold_no_files() -> None:
+    parent = HUB_DIR.rpartition("/")[0]
+    for answer in (GitHubError("not_found"), []):
+        assert _state(_declaring(answers={f"/repos/o/r/contents/{parent}": answer})) == "success"
+    link = {"path": "20261226120000_z.sql", "type": "blob", "mode": migrations.SYMLINK}
+    linked = {f"/repos/o/r/git/trees/{TREE}": {"truncated": False, "tree": [link]}}
+    assert _state(_declaring(answers=linked)) == "success"
+
+
+def test_the_bounds_of_the_reads(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert _state(_declaring("-- requires: 0001_a, 0002_b\n")) == "failure"  # a malformed requirement
+    monkeypatch.setattr(migrations, "MAX_NEW", 0)
+    assert _state(_declaring()) == "missing"
+    assert _state(_declaring(), "success") == "success"  # what the hub cannot judge keeps the word of the status
+    monkeypatch.setattr(migrations, "MAX_NEW", 1)
+    monkeypatch.setattr(migrations, "REQUIRED_MAX", 1)
+    assert _state(_declaring()) == "success"
+    migrations.REQUIRED["o/r@older"] = ()
+    migrations.REQUIRED.move_to_end("o/r@older", last=False)
+    other = [{**ADDED[0], "sha": TREE}]
+    client = _declaring(answers={f"/repos/o/r/git/blobs/{TREE}": {**_blob("SELECT 1;\n"), "sha": TREE}})
+    assert run(migrations.state(Read(client), "o/r", "develop", [], other)) == "success"
+    assert list(migrations.REQUIRED) == [f"o/r@{TREE}"]
+
+
 def test_the_requirements_of_a_blob_are_read_once() -> None:
     client = _declaring("-- requires: 0001_a\n")
     assert _state(client) == "success"

@@ -19,7 +19,7 @@ The backbone's calls (`agent_hub.automerge.rules.__init__`), through its `read.G
 status `agent/migrations`, so without one a head with a migration waited for ever. `state` judges the files the head
 changes against the base's tip (`judge`) with the rules of the status - `judged` says of the same files what
 `migration_numbers.assess` calls not blocked, but for the tie-break with other open pull requests: the hub merges one
-after the other, and the second one is judged again on the base the first one changed.
+after the other, and the second one is judged again on the base the first one changed (`merging.executor._base_moved`).
 
 - A status that is there and not `success` decides as before: the hub's judgement never lifts it.
 - A head that changes a migration passes only when the hub's judgement passes, also beside a green status, which may
@@ -63,6 +63,10 @@ RELEASE_RE = re.compile(r"[1-9][0-9]{0,5}")
 REQUIRES_LINE_RE = re.compile(r"--[ \t]*requires:[ \t]*\S+")
 EDITS = ("removed", "modified", "changed", "renamed")
 NEW_STATUSES = ("added", "copied", "renamed")
+STATUSES = frozenset({*EDITS, *NEW_STATUSES, "unchanged"})
+"""What GitHub says of a file of a pull request; a record of a migration without one of them is not judged (`judge`)."""
+SYMLINK = "120000"
+"""The mode of a symbolic link in a git tree: no file, as GitHub's contents answer names it."""
 MAX_NEW = 500
 """More new migrations than this are not judged (`judge`): each one costs a counted read of its blob."""
 MAX_LISTED = 1000
@@ -257,15 +261,17 @@ def _requirements_only(patch: object) -> bool:
 
 
 def changes_of(files: Iterable[Mapping[str, Any]]) -> list[Change]:
-    """GitHub's files of a pull request (`GET .../pulls/{n}/files`) as the judgement reads them."""
+    """GitHub's files of a pull request (`GET .../pulls/{n}/files`) as the judgement reads them; a record without a
+    path raises, since it may be a migration."""
     found: list[Change] = []
     for item in files:
         path, status, previous, sha = (item.get(name) for name in ("filename", "status", "previous_filename", "sha"))
-        if isinstance(path, str) and isinstance(status, str):
-            previous, sha = (value if isinstance(value, str) else None for value in (previous, sha))
-            count = item.get("changes")
-            kept = type(count) is int and count == 0
-            found.append(Change(path, status, previous, sha, kept, _requirements_only(item.get("patch"))))
+        if not isinstance(path, str):
+            raise GitHubAppError("invalid_answer")
+        previous, sha = (value if isinstance(value, str) else None for value in (previous, sha))
+        count = item.get("changes")
+        kept = type(count) is int and count == 0
+        found.append(Change(path, str(status), previous, sha, kept, _requirements_only(item.get("patch"))))
     return found
 
 
@@ -400,9 +406,9 @@ async def _listing(read: GitHubRead, repo: str, ref: str, directory: str) -> set
         if error.code == "not_found":
             return set()
         raise
-    if not isinstance(entries, list):
+    if not isinstance(entries, list) or not all(isinstance(item, dict) for item in entries):
         raise GitHubAppError("invalid_answer")
-    found = [item for item in entries if isinstance(item, dict) and item.get("name") == name]
+    found = [item for item in entries if item.get("name") == name]
     if not found or found[0].get("type") != "dir":
         return None if not found and len(entries) >= MAX_LISTED else set()
     tree = await read.get(f"/repos/{repo}/git/trees/{found[0].get('sha')}")
@@ -410,7 +416,9 @@ async def _listing(read: GitHubRead, repo: str, ref: str, directory: str) -> set
         raise GitHubAppError("invalid_answer")
     if tree.get("truncated") is not False:
         return None
-    return {item["path"] for item in tree["tree"] if item.get("type") == "blob"}
+    if not all(isinstance(item, dict) and isinstance(item.get("path"), str) for item in tree["tree"]):
+        raise GitHubAppError("invalid_answer")
+    return {item["path"] for item in tree["tree"] if item.get("type") == "blob" and item.get("mode") != SYMLINK}
 
 
 async def _required(read: GitHubRead, repo: str, sha: str) -> tuple[str, ...] | None:
@@ -444,6 +452,8 @@ async def judge(
     changes = changes_of(files)
     if not relevant(series, [(change.path, change.previous) for change in changes]):
         return None
+    if any(change.status not in STATUSES and relevant(series, [(change.path, change.previous)]) for change in changes):
+        raise GitHubAppError("invalid_answer")
     base: dict[str, set[str]] = {}
     for entry in series:
         names = await _listing(read, repo, base_ref, entry.dir)

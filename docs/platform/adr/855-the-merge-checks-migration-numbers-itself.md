@@ -148,4 +148,5 @@ The owner's order: the hub judges the migrations itself, or whoever should set t
 - A status that is there and not `success` decides as before, and a green one passes only together with the hub's judgement, since it may be older than the base's tip.
 - A judgement that cannot read holds the head until the next build; what the hub cannot judge, such as a list of files GitHub cut, keeps the word of the status.
 - The tie-break between open pull requests that add the same ID (ADR-504 §6) stays with the status: the hub merges one after the other and judges the second one again on the base the first one changed.
-- The hub names no finding, only that the migrations hold the head; `scripts/check_migrations.py` names it in the branch.
+  Right after its own merge, and before the base takes the next request, the executor marks the other open pull requests of the base as changed, but those whose head changes no migration (`merging.executor._base_moved`): no decision takes their older judgement, however late GitHub's push event comes.
+- The hub names no finding, only that the migrations hold the head; `scripts/check_migrations.py` names what the loader refuses, and an edited, renamed or removed migration of the base is restored from the base.

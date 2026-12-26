@@ -1030,6 +1030,30 @@ def test_a_request_assessed_pending_again_goes_back_without_a_second_requeued_ro
     assert writer.calls == []
 
 
+def test_a_merge_makes_the_older_facts_of_the_other_migrations_of_its_base_old(checkpoints: Checkpoints) -> None:
+    """Review 2 of #2914: two pull requests that add the same number are each sound on the base before the merge.
+    Red on the old state: the second one's facts stayed fresh until GitHub's push event came. Now the merge itself
+    makes them old, so the second one waits for a build on the new base; a head without a migration keeps its facts."""
+    engine, writer = Engine(), Writer()
+    first = queued(checkpoints, 93, engine)
+    checkpoints.outbox.hub.clock.advance(1)
+    others = {name: queued(checkpoints, number, engine) for name, number in (("true", 94), ("false", 95), ("null", 96))}
+    desk, now = checkpoints.outbox.desk, checkpoints.outbox.hub.clock()
+    for ident in others.values():
+        built(checkpoints, ident)
+    for name, number in (("true", 94), ("false", 95), ("null", 96)):
+        facts = f'{{"migration_files": {name}}}'
+        desk.execute("UPDATE hub.core_pull_facts SET facts = %s::jsonb WHERE number = %s", facts, number)
+    desk.execute("UPDATE hub.core_pull SET changed_at = %s", now - timedelta(minutes=1))
+    desk.execute("UPDATE hub.core_pull_facts SET source_read_at = %s", now)
+    checkpoints.outbox.hub.clock.advance(1)
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, first)[0] == "merged"
+    assert [state(checkpoints, ident)[0] for ident in others.values()] == ["queued"] * 3
+    old = "SELECT p.number FROM hub.core_pull p JOIN hub.core_pull_facts f USING (repo_id, number)"
+    assert desk.rows(f"{old} WHERE p.changed_at > f.source_read_at ORDER BY 1") == [(94,), (96,)]
+
+
 @dataclass
 class Waiting(Engine):
     """The fake decision engine, answering `facts_pending` for the requests of `waiting` only."""
