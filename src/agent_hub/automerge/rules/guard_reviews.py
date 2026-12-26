@@ -304,7 +304,8 @@ class GuardReviews:
     `missing`), the people of the head (`people`: the author and the posters of the counted comments; None when they
     cannot be read), the head and time of the counted first run, which release a draft hold, and the texts of the
     counted first and second run (`bodies`, the hub's own: the class they confirm, `declared.confirmation`, ADR-1276
-    correction of 2026-12-16; None where none counts)."""
+    correction of 2026-12-16; None where none counts). `carried_review`: one of the two counts only because the visual
+    baseline carry keeps the head it names (`judged` with `carried`), so it is no review of exactly this head."""
 
     review1: str = "missing"
     review2: str = "missing"
@@ -312,6 +313,7 @@ class GuardReviews:
     first_head: str = ""
     first_created_at: str = ""
     bodies: tuple[str | None, str | None] = (None, None)
+    carried_review: bool = False
 
 
 def judged(comment: Mapping[str, Any] | None, head: str, carried: frozenset[str] = frozenset()) -> str:
@@ -439,6 +441,7 @@ async def guard_reviews(
             record.get("first_head", ""),
             record.get("first_created_at", ""),
             (_body(first), _body(second)),
+            any(judged(found, head, carried) != judged(found, head) for found in (first, second)),
         )
     except RateLimited:
         raise
