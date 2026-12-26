@@ -44,6 +44,7 @@ from agent_hub.scheduler import health, load, reach, settings
 from agent_hub.subscriptions import shared
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet, org_device_scene
+from tests.platform.hub.fleet_beat import built
 from tests.platform.hub.orgs.support import World, new_id
 from tests.platform.hub.placement.test_placement import grant_operator
 from tests.platform.hub.quiet import quiet
@@ -53,6 +54,7 @@ from tests.platform.hub.scheduler.test_runner_version_timing import (
     V7,
     HubTime,
     _at_hub,
+    _checkpoint,
     _copied,
     _estate,
     _ok,
@@ -251,7 +253,8 @@ ADMIN_SEEDED = (
 
 
 def _seed(desk: Desk, owner: psycopg.Connection[Any], task: str, session: str) -> None:
-    """The rows of the module docstring on top of `_estate`, through the test's own owner connection."""
+    """The rows of the module docstring on top of `_estate`, through the test's own owner connection, in three steps
+    with a checkpoint between them: written at once they left 55 MB free on the disk of a test VM's database (#3004)."""
     now = desk.hub.clock()
     values: dict[str, Any] = {"task": task, "session": session, "now": now, "owner": desk.scene.writer.id}
     window = health.START_WINDOW_SECONDS
@@ -263,6 +266,8 @@ def _seed(desk: Desk, owner: psycopg.Connection[Any], task: str, session: str) -
         owner.execute(_DECISIONS, values)
         owner.execute(_DECISION_LIMITS, {"since": now - timedelta(seconds=window)})
         owner.execute(_LIMITS, {**values, "org": desk.org, "count": LIMITS})
+    _checkpoint()
+    with owner.transaction():
         found = owner.execute("SELECT seq, hash, at FROM hub.audit ORDER BY seq DESC LIMIT 1").fetchone()
         assert found is not None
         head = {"head": int(found[0]), "hash": str(found[1]), "at": max(found[2], now)}
@@ -272,6 +277,8 @@ def _seed(desk: Desk, owner: psycopg.Connection[Any], task: str, session: str) -
         # its current runner (`reach._ORDERED` reads them all, `reach._REJECTED` those of its window)
         owner.execute("UPDATE hub.device_presence SET connected_at = %s - interval '8 days'", (now,))
         owner.execute(_AUDIT, {**values, **head, **history})
+    _checkpoint()
+    with owner.transaction():
         last = owner.execute("SELECT seq, hash FROM hub.audit ORDER BY seq DESC LIMIT 1").fetchone()
         assert last is not None
         burst = {"head": int(last[0]), "hash": str(last[1]), "at": head["at"]}
@@ -457,6 +464,7 @@ def test_the_subscription_reach_and_the_access_failures_answer_within_100_ms_at_
     figures["GET /v1/orgs/{org}/devices"], _client = _at_hub(
         hub_time, lambda: _ok(browser.get(f"/v1/orgs/{desk.org}/devices"))
     )
+    built(browser)  # the stored answer of the estate (`agent_hub.platform.fleet_store`)
     figures["GET /v1/platform/fleet"], _client = _at_hub(hub_time, lambda: _ok(browser.get("/v1/platform/fleet")))
     # #2397, seeded after the figures above so their statements read the estate they always read
     figures.update(_admin_measured(desk, owner, migrated_db, candidates))

@@ -75,7 +75,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC
 from pathlib import Path
@@ -194,7 +194,7 @@ def register(subparsers: Any) -> None:
     install.add_argument("--quota-gib", type=int, default=None, help=argparse.SUPPRESS)
     install.add_argument("--bandwidth-mbit", type=int, default=BANDWIDTH_MBIT, help="per slot and direction")
     install.add_argument("--plan", action="store_true", help="print what would change, change nothing")
-    install.set_defaults(handler=cmd_install)
+    install.set_defaults(handler=cmd_install, keep_running=False)
     uninstall = actions.add_parser("uninstall", help="remove everything install created and check it is gone (root)")
     uninstall.add_argument("--keep-volume", action="store_true", help="keep the APFS volume of the slot homes")
     uninstall.set_defaults(handler=cmd_uninstall)
@@ -495,7 +495,7 @@ def cmd_install(args: argparse.Namespace, ctx: Any) -> int:
     _require_slots(config)
     machine = default_machine()
     run, out = machine.run, ctx.out
-    planned = _slot_accounts(config)
+    planned = _proven(machine, config) if args.keep_running else _slot_accounts(config)
     names = [account for _, account, _ in planned]
     sudoers_text = accounts.sudoers(args.runner_account, names)
     firewall.render([], None, args.bandwidth_mbit)  # validates the bandwidth before anything changes
@@ -543,6 +543,8 @@ def cmd_install(args: argparse.Namespace, ctx: Any) -> int:
     # blocks them entirely. The running daemon keeps its slot number until it restarts: starts there fail meanwhile.
     retired = _retired(config, run, len(planned))
     wrapped = {slot.account: slot.uid for slot in slots}  # the UIDs written in: no lookup per call
+    if args.keep_running:
+        _refuse_retiring(machine, wrapped, retired)
     machine.write_file(accounts.WRAPPER_PATH, accounts.wrapper_script(wrapped), 0o755)
     out.fact("workvm.install", {"step": "wrapper", "path": accounts.WRAPPER_PATH})
     machine.write_file(accounts.SUDOERS_PATH, sudoers_text, 0o440)
@@ -570,6 +572,108 @@ def cmd_install(args: argparse.Namespace, ctx: Any) -> int:
     return EXIT_OK
 
 
+def _unquota_host(machine: Machine) -> unquota.Host:
+    return unquota.Host(
+        run=machine.run,
+        read_file=lambda path: _read_or_none(machine, path),
+        write_file=machine.write_file,
+        repair=lambda: _repaired(machine),
+    )
+
+
+def _refuse_running(machine: Machine, retired: Sequence[str]) -> None:
+    """An installation no person started ends no VM: `workvm_slots_busy` while a retired account runs one (or anything
+    else but macOS's per-user services, `unquota.running`), also when that cannot be told."""
+    try:
+        busy = unquota.running(_unquota_host(machine), retired)
+    except RunnerError:
+        raise RunnerError("workvm_slots_busy", "unknown") from None
+    if busy:
+        raise RunnerError("workvm_slots_busy", busy[0])
+
+
+def _served(machine: Machine, planned: Sequence[tuple[int, str, int]]) -> Sequence[tuple[int, str, int]]:
+    """The slots an installation no person started keeps: those of `planned` a runner counts at its start
+    (`service.installed_slots`: from the first one on, as the installed wrapper names them). A slot more would load an
+    anchor the runner that just started does not know (`anchor_mismatch`), and it would end every work VM; so more slots
+    come only with `agent-runner workvm install`, before a restart. Without a wrapper those whose account exists, or all
+    of `planned` on a device where none is installed yet. Beside a wrapper that names none of them (another `vm_prefix`)
+    or that has no table (an older installation), nobody can tell which slots serve: `workvm_slots_busy unknown`."""
+    wrapper = _read_or_none(machine, accounts.WRAPPER_PATH)
+    named = accounts.wrapper_accounts(wrapper or "")
+    if wrapper is not None and named is None:
+        raise RunnerError("workvm_slots_busy", "unknown")
+    kept: list[tuple[int, str, int]] = []
+    for slot in planned:
+        if not (slot[1] in named if named is not None else _uid(machine.run, slot[1]) is not None):
+            break
+        kept.append(slot)
+    if not kept and wrapper is not None:
+        raise RunnerError("workvm_slots_busy", "unknown")
+    return kept or planned
+
+
+def _require_known(machine: Machine, found: Mapping[str, int]) -> None:
+    """A lookup without an answer looks like a missing account. `workvm_slots_busy unknown` unless `found` (account:
+    UID) holds every slot the installed wrapper names, with its UID, and every UID the installed anchor blocks: a slot
+    left out would change the boundary without a word."""
+    named = accounts.wrapper_accounts(_read_or_none(machine, accounts.WRAPPER_PATH) or "") or {}
+    blocked = firewall.retired_uids(_read_or_none(machine, firewall.ANCHOR_PATH) or "")
+    if any(found.get(account) != uid for account, uid in named.items()) or not blocked <= set(found.values()):
+        raise RunnerError("workvm_slots_busy", "unknown")
+
+
+def _there(
+    machine: Machine, config: Config, planned: Sequence[tuple[int, str, int]]
+) -> tuple[list[tuple[str, int]], list[tuple[str, int]]]:
+    """The accounts (account, UID) that exist of `planned` and beyond it (`_retired`), proven (`_require_known`)."""
+    slots = [(account, uid) for _, account, _ in planned if (uid := _uid(machine.run, account)) is not None]
+    retired = _retired(config, machine.run, len(planned))
+    _require_known(machine, dict([*slots, *retired]))
+    return slots, retired
+
+
+def _proven(machine: Machine, config: Config) -> Sequence[tuple[int, str, int]]:
+    """The slots of an installation no person started (`_served`), before it changes anything: a slot whose lookup gave
+    no answer would be made anew."""
+    planned = _served(machine, _slot_accounts(config))
+    _there(machine, config, planned)
+    return planned
+
+
+def _refuse_retiring(machine: Machine, slots: Mapping[str, int], retired: Sequence[tuple[str, int]]) -> None:
+    """Right before the boundary changes: the accounts are looked at again, and none that goes runs a VM."""
+    _require_known(machine, {**slots, **dict(retired)})
+    _refuse_running(machine, [account for account, _ in retired])
+
+
+def check_slots(ctx: Any, *, restarts: bool = True) -> int:
+    """Read-only, before a device that updates itself restarts its runner: the new runner counts the installed slots
+    the settings on disk allow (`_served`; a changed memory reserve counts from a restart), and with fewer slots, or
+    with one the loaded anchor blocks as retired, it finds another boundary than its own (`anchor_mismatch`) and ends
+    every work VM until `install` ran. `workvm_slots_busy` while any slot account runs one, also when that cannot be
+    told. Settings that allow more slots than are installed change none (`_served`).
+
+    Without a restart (`restarts` false: the runner already runs the release) `install` would load an anchor the
+    runner, which still counts the slots of its start, does not know: it would end every work VM and start none until
+    a restart. So another number of slots is `workvm_slots_changed` then, whether a VM runs or not."""
+    if not _root(ctx):
+        raise RunnerError("workvm_root_required")
+    config: Config = ctx.config(require=frozenset())
+    _require_slots(config)
+    machine = default_machine()
+    slots, retired = _there(machine, config, _served(machine, _slot_accounts(config)))
+    blocked = firewall.retired_uids(_read_or_none(machine, firewall.ANCHOR_PATH) or "")
+    leaving = [account for account, uid in retired if uid not in blocked]
+    changed = [*leaving, *(account for account, uid in slots if uid in blocked)]
+    if changed and not restarts:
+        raise RunnerError("workvm_slots_changed", changed[0])
+    if changed:
+        _refuse_running(machine, [*(account for account, _ in slots), *leaving])
+    ctx.out.fact("workvm.check", {"result": "ok", "slots": len(slots), "leaving": len(leaving)})
+    return EXIT_OK
+
+
 def _retired(config: Config, run: firewall.Run, count: int) -> list[tuple[str, int]]:
     """The slot accounts beyond the first `count` that exist (account, UID): left by an earlier install with more."""
     found: list[tuple[str, int]] = []
@@ -592,12 +696,7 @@ def cmd_unquota(args: argparse.Namespace, ctx: Any) -> int:
     _require_slots(config)
     machine = default_machine()
     names = [account for _, account, _ in _slot_accounts(config)]
-    host = unquota.Host(
-        run=machine.run,
-        read_file=lambda path: _read_or_none(machine, path),
-        write_file=machine.write_file,
-        repair=lambda: _repaired(machine),
-    )
+    host = _unquota_host(machine)
     out = ctx.out
     if args.rollback:
         uuid = unquota.rollback(host, names)
@@ -838,12 +937,20 @@ def cmd_image_list(_args: argparse.Namespace, ctx: Any) -> int:
 
 def main(argv: Sequence[str]) -> int:
     """`install` alone, without the runner's command line and its packages (module docstring): the facts on stdout, a
-    refusal as `runner.error code=<code> [name=<name>]` on stderr with exit 1."""
+    refusal as `runner.error code=<code> [name=<name>]` on stderr with exit 1. No person started it, so it ends no
+    running VM (`_refuse_running`) and adds no slot (`_served`). With `--check`, or `--check-running` when the
+    runner is not restarted, it changes nothing (`check_slots`)."""
     parser = argparse.ArgumentParser(prog="workvm-install")
     parser.add_argument("--runner-account", required=True)
+    parser.add_argument("--check", action="store_true")
+    parser.add_argument("--check-running", action="store_true")
     given = parser.parse_args(argv)
     args = argparse.Namespace(
-        runner_account=given.runner_account, quota_gib=None, bandwidth_mbit=BANDWIDTH_MBIT, plan=False
+        runner_account=given.runner_account,
+        quota_gib=None,
+        bandwidth_mbit=BANDWIDTH_MBIT,
+        plan=False,
+        keep_running=True,
     )
 
     def fact(name: str, fields: dict[str, object]) -> None:
@@ -855,6 +962,8 @@ def main(argv: Sequence[str]) -> int:
         config=lambda require: load_config(os.environ, platform=sys.platform, require=require),
     )
     try:
+        if given.check or given.check_running:
+            return check_slots(ctx, restarts=not given.check_running)
         return cmd_install(args, ctx)
     except RunnerError as error:
         print(f"runner.error code={error.code}" + (f" name={error.name}" if error.name else ""), file=sys.stderr)

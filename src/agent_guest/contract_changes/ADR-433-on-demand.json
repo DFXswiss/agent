@@ -1,0 +1,13 @@
+{
+  "summary": "read_skill: the session reads its organization's skills on demand, and the harness carries only their names and descriptions (ADR-433).",
+  "parts": [
+    "contracts/guest/journal/record.json",
+    "contracts/guest/sessions-create.request.json",
+    "contracts/mcp/INDEX.json",
+    "contracts/mcp/objects.json",
+    "contracts/mcp/tools-call.params.json",
+    "contracts/mcp/tools-list.result.json",
+    "contracts/mcp/tools/read_skill.input.json",
+    "contracts/mcp/tools/read_skill.output.json"
+  ]
+}

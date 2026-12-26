@@ -8,9 +8,11 @@ import {
   type FullListBodyProps,
   FullListPage,
   type FullListPageProps,
+  FullListSection,
   type ListView,
   type SortDef,
 } from '../../../src/ui/calm/FullListPage';
+import { Info } from '../../../src/ui/calm/Info';
 import { address, mount } from './harness';
 
 interface Sub {
@@ -97,6 +99,44 @@ describe('FullListPage', () => {
     expect(order.slice(0, 3)).toEqual(['HEADER', 'calm.list.intro', 'calm.filter']);
   });
 
+  it('sets the (i) of the caller beside the heading, of a page and of a section', () => {
+    const info = (
+      <Info topic="All subscriptions" testId="list.info">
+        Every subscription you may see.
+      </Info>
+    );
+    const name = 'About “All subscriptions”';
+    const view = mount(page({ info }));
+    const heading = screen.getByRole('heading', { level: 1, name: 'All subscriptions' });
+    expect(heading.parentElement).toContainElement(screen.getByRole('button', { name }));
+    expect(screen.queryByText('Every subscription you may see.')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name }));
+    expect(screen.getByTestId('list.info.text')).toHaveTextContent('Every subscription you may see.');
+    fireEvent.click(screen.getByTestId('list.info.close'));
+    view.update(page());
+    expect(screen.queryByRole('button', { name })).toBeNull();
+    const section = (props: { readonly info?: typeof info }) => (
+      <FullListSection<Sub>
+        id="subs"
+        title="All subscriptions"
+        listId="tasks.list"
+        items={SUBS}
+        getKey={getKey}
+        Row={Row}
+        text={text}
+        empty={null}
+        {...props}
+      />
+    );
+    view.update(section({ info }));
+    // the (i) stands beside the heading, so the name of the section stays the heading's
+    expect(screen.getByRole('region', { name: 'All subscriptions' })).toBe(screen.getByTestId('calm.list'));
+    const second = screen.getByRole('heading', { level: 2, name: 'All subscriptions' });
+    expect(second.parentElement).toContainElement(screen.getByRole('button', { name }));
+    view.update(section({}));
+    expect(screen.queryByRole('button', { name })).toBeNull();
+  });
+
   it('searches through the fragment of the address and says when nothing matches', () => {
     mount(page({ text, filters: FILTERS, matches }), 'en', '/all#q=z');
     const search = screen.getByRole('searchbox', { name: 'Search' });
@@ -128,6 +168,19 @@ describe('FullListPage', () => {
     expect(address()).toBe('/all#q=ignored');
     view.update(page({ text, searchLabel: 'Search subscriptions' }));
     expect(screen.getByRole('searchbox', { name: 'Search subscriptions' })).toBeInTheDocument();
+  });
+
+  it('takes the value of a filter for "All" as not set: no chip, every row, and the address keeps it', () => {
+    mount(page({ filters: [{ ...FILTERS[0]!, all: 'all' }], matches }), 'en', '/all?state=all');
+    expect(screen.getByLabelText('State')).toHaveValue('');
+    expect(screen.queryByTestId('calm.filter.chip')).toBeNull();
+    expect(names()).toHaveLength(3);
+    expect(screen.getByTestId('calm.list.count')).toHaveTextContent(/^3 entries$/);
+    fireEvent.change(screen.getByLabelText('State'), { target: { value: 'paused' } });
+    expect(names()).toEqual(['Atelier Bern']);
+    fireEvent.change(screen.getByLabelText('State'), { target: { value: '' } });
+    expect(address()).toBe('/all?state=all');
+    expect(names()).toHaveLength(3);
   });
 
   it('shows the state of the caller instead of a count and a list while the items are not read', () => {

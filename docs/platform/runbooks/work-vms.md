@@ -160,6 +160,11 @@ sudo AGENT_RUNNER=<path>/agent-runner images/workvm/host-rehearsal.sh \
    Until it restarts it still counts the old slot
    number: its boundary check expects rules for slots the anchor no longer has (`anchor_mismatch`), so it tears
    down its running work VMs at once and starts none (fail-closed; plan the shrink when no work VMs run).
+   A restart of the runner alone, after the setting changed and before `workvm install` ran, does the same from the other side.
+   An update the device started itself therefore asks before its switch: while the number shrank and a work VM runs, it begins none and ends with `workvm_slots_busy` ([platform-release.md §4](platform-release.md#4-faults)).
+   When the runner already runs the release, it changes no slot number at all and ends with `workvm_slots_changed`.
+   It looks at the slots alone, not at their ports: change `WORKVM_SSH_PORT_BASE` only while no work VM runs, and run `workvm install` by hand and restart the runner right afterwards.
+   It never adds slots: after a setting that allows more, run `workvm install` by hand while no work VM runs and restart the runner right afterwards.
 
    What an update does to running work VMs (HOT-57):
    - The pf boundary stays closed in every step: the new anchor is loaded fail-closed before the watcher is reloaded
@@ -301,6 +306,8 @@ its content moves to a volume without one, with supported commands only (`agent_
   - after 10 minutes idle (`decisions.idle.workvm_s`) it is stopped: the slot is free, the disk stays, the next command
     starts it again; a stopped VM is deleted after a day (`decisions.idle.workvm_keep_stopped_s`).
     A stopped VM leaves its disk on the device, an open deviation of rule E-96 (ADR-2020 O-2020-5).
+    The stopped VM of a suspended session that held nothing unsaved is deleted within about a minute of its checkpoint
+    (`session_paused`); `runner.workvm stopped … unsaved=<cause>` says why another one stays (13-work-vm.md §7);
     Slots in use:
     `agent-runner status` (`runner.status.workvm`) and the metrics `agent_runner_workvm_slots{state}` and
     `agent_runner_workvm_requests_waiting` (ADR-059 addendum 4);
