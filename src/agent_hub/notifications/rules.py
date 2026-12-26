@@ -105,7 +105,7 @@ import psycopg
 
 from agent_hub.agents.store import acting_user
 from agent_hub.attention.derive import ASSIGNED, BLOCKED, NEEDS_DECISION, OCCASIONS, QUESTION_TYPES, WG_WIDE
-from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit
+from agent_hub.audit.chain import AuditRow, append_audit, wait_audit_lock
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.notifications import pings, view
@@ -587,7 +587,7 @@ def no_access_rule(connection: Connection, org_id: UUID, until: datetime | None,
     # comes first, as in every placing transaction (a decision that reached `pool` holds it already; a waiting
     # decision that did not - the second program's own step - and the job take it here), so every transaction takes
     # them in one order: audit, then the organization's notice; nothing takes a lock after it (`_write` only inserts)
-    connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+    wait_audit_lock(connection)
     connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s, hashtext(%s))", (NOTICE_LOCK, str(org_id)))
     ref = None if until is None else format_time(until)
     written: list[Notification] = []

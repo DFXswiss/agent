@@ -5,8 +5,8 @@ placement lock serializes grants with session placement and safe session release
 Work requires a live local session. CI also accepts the assigned controller of a linked pull request.
 When the target differs, the session release protocol must complete before that runner can execute anything.
 
-Lock order (`dispatch`): the caller is authenticated without a lock, then the placement lock - the global audit lock,
-`agent_hub.scheduler.occupancy.lock` - is taken while the request holds no row, and only then the task row and the
+Lock order (`dispatch`): the caller is authenticated without a lock, then the placement lock - after the global audit
+lock, `agent_hub.scheduler.occupancy.lock` - is taken while the request holds no row, and only then the task row and the
 session row, each `SKIP LOCKED`, as the jobs that take the audit lock before a task do (`agent_hub.capacity.rebalance`,
 `agent_hub.failover.sweep`). A writer that holds the audit lock and then waits for the task (a registration of
 `agent_hub.operations.register`, a prompt whose event appends its audit row before `lock_task`) and a writer that holds
@@ -1225,7 +1225,7 @@ def dispatch(  # noqa: PLR0911, PLR0912 - closed, refused, run, placed and today
         unjudged = _unjudged(db, device, req, now, task_id=task_id, vm_class=vm_class)
     if unjudged is not None:
         return unjudged
-    occupancy.lock(db)  # the audit lock while the request holds no row (module docstring, "Lock order")
+    occupancy.lock(db)  # both locks while the request holds no row (module docstring, "Lock order")
     task, session = _lock_owner(db, device, req, task_id)
     _task_id, state, task_state, _depth, _moved, _held = session
     if (

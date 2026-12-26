@@ -741,18 +741,18 @@ def _same(placing: Placing, seconds: int, figures: list[dict[str, Any]]) -> None
 
 def _between_plan_and_lock(monkeypatch: pytest.MonkeyPatch, write: Callable[[], object]) -> list[bool]:
     """Run `write` - a write of another connection, committed - once, after the placement pass read its plans and
-    right before it tries the placement's lock (`store._try_lock` with `occupancy.LOCK`); the list it returns names
+    right before it tries the placement's lock (`occupancy.try_lock`); the list it returns names
     that it ran."""
-    real = store._try_lock
+    real = occupancy.try_lock
     ran: list[bool] = []
 
-    def hooked(connection: Any, key: int) -> bool:
-        if key == occupancy.LOCK and not ran:
+    def hooked(connection: Any) -> bool:
+        if not ran:
             ran.append(True)
             write()
-        return real(connection, key)
+        return real(connection)
 
-    monkeypatch.setattr(store, "_try_lock", hooked)
+    monkeypatch.setattr(occupancy, "try_lock", hooked)
     return ran
 
 

@@ -18,18 +18,21 @@ SCHEDULER_HELD = threading.Event()
 
 @contextmanager
 def held() -> Iterator[None]:
-    """The scheduler's worker held until the block ends: what a request leaves for it is not done yet; then it runs
+    """The scheduler's worker (both of its threads) held until the block ends: what a request leaves for it is not done
+    yet; then it runs
     and is drained (`agent_hub.scheduler.signals.wait`). The test client does not wait for it meanwhile
     (`SCHEDULER_HELD`)."""
     from agent_hub.scheduler import signals as scheduler_signals  # noqa: PLC0415 - imported with the app's areas
 
     gate = threading.Event()
-    blocker = scheduler_signals._worker.submit(gate.wait)
+    lanes = (scheduler_signals._PLACING, scheduler_signals._WRITING)
+    blockers = [lane.worker.submit(gate.wait) for lane in lanes]
     SCHEDULER_HELD.set()
     try:
         yield
     finally:
         SCHEDULER_HELD.clear()
         gate.set()
-        blocker.result()
+        for blocker in blockers:
+            blocker.result()
         scheduler_signals.wait()

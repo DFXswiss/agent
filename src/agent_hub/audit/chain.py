@@ -73,6 +73,8 @@ ACTING_AGENT: ContextVar[UUID | None] = ContextVar("agent_hub_acting_agent", def
 """The agent whose request is being processed (set by the request pipeline, ADR-056)."""
 _HELD: ContextVar[tuple[psycopg.Connection[Any], list[AuditRow]] | None] = ContextVar("audit_held", default=None)
 """The connection of the open `held` block and the rows `hold` keeps for it (prepared, `_prepared`)."""
+_WITHOUT: ContextVar[psycopg.Connection[Any] | None] = ContextVar("audit_without_lock", default=None)
+"""The connection of the open `without_audit_lock` block."""
 MAX_DETAIL_KEYS = 32
 MAX_DETAIL_TEXT = 256
 
@@ -429,31 +431,74 @@ class AuditHeld(Exception):
     later (the jobs `autofix.sweep` and `capacity.rebalance`)."""
 
 
+class AuditNeeded(Exception):
+    """A transaction of `without_audit_lock` came to work that belongs under the global audit lock (an audit row to
+    append, an end of a session): the caller rolls it back and does the step again with the lock as its first one
+    (`brief_audit_lock`), so no row is lost and none is appended twice."""
+
+
+@contextmanager
+def without_audit_lock(connection: psycopg.Connection[Any]) -> Iterator[None]:
+    """A block of one transaction on `connection` that takes the global audit lock nowhere (ADR-2964: the placement of a
+    waiting session, `agent_hub.scheduler.reschedule`). `wait_audit_lock` and `try_audit_lock` of the functions the
+    placement shares with writers that hold the lock answer at once and take nothing; what they guarded is guarded by
+    the locks the caller names (`agent_hub.scheduler.occupancy`, "Lock order"). An append raises `AuditNeeded` instead
+    of waiting for the lock."""
+    token = _WITHOUT.set(connection)
+    try:
+        yield
+    finally:
+        _WITHOUT.reset(token)
+
+
+def is_without_audit_lock(connection: psycopg.Connection[Any]) -> bool:
+    """Whether `connection` is inside a block of `without_audit_lock`."""
+    return _WITHOUT.get() is connection
+
+
+def need_audit_lock(connection: psycopg.Connection[Any]) -> None:
+    """Raise `AuditNeeded` inside `without_audit_lock`, before the first write of a step that belongs under the lock."""
+    if is_without_audit_lock(connection):
+        raise AuditNeeded
+
+
+def wait_audit_lock(connection: psycopg.Connection[Any]) -> None:
+    """Take the global audit lock (`AUDIT_LOCK`) for the transaction, waiting for it; nothing inside
+    `without_audit_lock`. A transaction that holds it already gets it again at once."""
+    if not is_without_audit_lock(connection):
+        connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
+
+
+BRIEF_WAIT_MS = 80
+"""The longest wait of a statement of `brief_audit_lock`'s transaction for a lock, below the 100 ms every statement
+keeps (ADR-1191)."""
+BRIEF_WAIT = "SELECT pg_catalog.set_config('lock_timeout', %s, true)"
+"""The bound of every lock wait for the rest of the transaction."""
+
+
+def brief_audit_lock(connection: psycopg.Connection[Any]) -> None:
+    """Take the global audit lock for the transaction, waiting in its queue for at most `BRIEF_WAIT_MS`, else raise
+    `AuditHeld` (the caller rolls back). For a job's step that must get its turn while the lock is busy, where a try
+    finds it held nearly every time. Only as the first lock of a transaction, before any row, so the wait closes no
+    circle. The bound stays for the later locks of the transaction (`psycopg.errors.LockNotAvailable`)."""
+    connection.execute(BRIEF_WAIT, (f"{BRIEF_WAIT_MS}ms",))
+    try:
+        connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
+    except psycopg.errors.LockNotAvailable as held_by_another:
+        raise AuditHeld from held_by_another
+
+
 def try_audit_lock(connection: psycopg.Connection[Any]) -> None:
     """Take the global audit lock (`AUDIT_LOCK`) for the transaction without waiting, else raise `AuditHeld` (ADR-1191:
     a job waits for no lock another transaction holds; every writer of the chain holds it until its commit). A
     transaction that holds it already gets it again at once. Taken right before a step's first audit row or its reads
-    under the lock, so the step holds it only from there to its commit (section 3)."""
+    under the lock, so the step holds it only from there to its commit (section 3). Nothing inside
+    `without_audit_lock`."""
+    if is_without_audit_lock(connection):
+        return
     taken = connection.execute(TRY_AUDIT_LOCK, (AUDIT_LOCK,)).fetchone()
     if not cast(tuple[bool], taken)[0]:
         raise AuditHeld
-
-
-BRIEF_WAIT_MS = 80
-"""The longest wait of `brief_audit_lock`, below the 100 ms every statement keeps (ADR-1191)."""
-
-
-def brief_audit_lock(connection: psycopg.Connection[Any]) -> None:
-    """Take the global audit lock (`AUDIT_LOCK`) for the transaction, waiting in its queue for at most `BRIEF_WAIT_MS`,
-    else raise `AuditHeld` (the caller rolls back). For a step that must get its turn while the lock is busy, where a
-    try finds it held nearly every time. Only as the first lock of a transaction, before any row (the one lock order,
-    `agent_hub.sessions.taskstate`): then the wait closes no circle and holds up nobody. The bound stays for the later
-    locks of the transaction, which end as `psycopg.errors.LockNotAvailable`."""
-    connection.execute("SELECT pg_catalog.set_config('lock_timeout', %s, true)", (f"{BRIEF_WAIT_MS}ms",))
-    try:
-        connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
-    except psycopg.errors.LockNotAvailable as held:
-        raise AuditHeld from held
 
 
 _LOCK_WAITING = "SELECT pg_catalog.current_setting('transaction_isolation'), pg_catalog.pg_advisory_xact_lock(%s)"
@@ -464,9 +509,14 @@ def _append(
     connection: psycopg.Connection[Any], stored_rows: Sequence[AuditRow], *, wait: bool
 ) -> list[StoredAudit] | None:
     """Append prepared rows under the audit lock (`append_audits`); without `wait` None when the lock is held by
-    another transaction (`try_append_audits`)."""
+    another transaction (`try_append_audits`). Inside `without_audit_lock` nothing is appended: `AuditNeeded`, or
+    without `wait` None, as while the lock is held."""
     if not stored_rows:
         return []
+    if is_without_audit_lock(connection):
+        if wait:
+            raise AuditNeeded
+        return None
     found: list[StoredAudit] = []
     # psycopg's own test whether `transaction()` would open a savepoint rather than a transaction
     inside = connection.info.transaction_status != TransactionStatus.IDLE

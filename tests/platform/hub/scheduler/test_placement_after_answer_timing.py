@@ -13,8 +13,9 @@ Measured per route, `TRIES` calls each, and printed (the figures of #2763):
 - the duration at the hub (`HubTime`, ADR-1191 section 2), held to the bound for every single call;
 - the statements and their time by owner (`agent_hub.http.timing`): the route's own, and the worker's
   (`signal scheduler`);
-- how long each transaction holds the global audit lock (`agent_hub.audit.chain.AUDIT_LOCK`, which the placement's
-  `occupancy.lock` is): from the statement that takes it to the `COMMIT` or `ROLLBACK` of its connection, by owner;
+- how long each transaction holds the global audit lock (`agent_hub.audit.chain.AUDIT_LOCK`, which
+  `occupancy.lock` takes first): from the statement that takes it to the `COMMIT` or `ROLLBACK` of its connection, by
+  owner;
 - the delay until the device learns its session: from the call's start at the client to the `session.start` hint
   for that session (`agent_hub.stream.publish`), one hint per call."""
 
