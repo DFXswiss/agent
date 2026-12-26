@@ -921,6 +921,23 @@ describe('situation view', () => {
     expect(within(question).getByTestId('attention.question.reason')).toHaveTextContent(
       'Why a person: a missing right, connection or secret.',
     );
+    // only a sign-in leads to the session's browser, whose page has the button that takes the screen over
+    expect(within(question).queryByTestId('attention.question.browser')).toBeNull();
+    act(() =>
+      putEvents(t.store, t.wg, [
+        verified(
+          t,
+          2,
+          { kind: 'operation.params', ref: OP, author: DEVICE, task: Q },
+          { operation_id: OP, type: 'human.question', params: { question: 'Sign in?', reason: 'sign_in' } },
+        ),
+      ]),
+    );
+    const { main_session_id: session } = t.store.getState().tasks.tasks[Q]!;
+    expect(await within(question).findByTestId('attention.question.browser')).toHaveAttribute(
+      'href',
+      `/o/${t.org}/s/${session}?tab=browser`,
+    );
   });
 
   it('shows a question that is not read yet or cannot be verified', async () => {

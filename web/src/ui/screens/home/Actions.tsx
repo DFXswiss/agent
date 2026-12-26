@@ -62,6 +62,16 @@ export function Question({ task, row }: { readonly task: TaskRow; readonly row: 
           {t(questionReasonKey(question.reason))}
         </p>
       )}
+      {question.status === 'verified' && question.reason === 'sign_in' && task.main_session_id !== null && (
+        // a sign-in mostly waits in the session's platform browser: its page has the button that takes the screen over
+        <Link
+          className="inline-flex min-h-11 items-center text-blue-800 underline"
+          to={`/o/${encodeURIComponent(task.org_id)}/s/${encodeURIComponent(task.main_session_id)}?tab=browser`}
+          data-testid="attention.question.browser"
+        >
+          {t('attention.question.browser')}
+        </Link>
+      )}
       {question.status === 'missing' && <span className="text-gray-600">{t('attention.question.loading')}</span>}
       {question.status === 'unverifiable' && (
         <span className="text-gray-600">{t('attention.question.unverifiable', { code: question.code })}</span>

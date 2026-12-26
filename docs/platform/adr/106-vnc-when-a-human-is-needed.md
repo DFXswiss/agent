@@ -96,6 +96,32 @@ Browser VMs of sessions keep their screen on the runner device; with the last st
     ran out (`timeout`), a record did not open (`broken`), the hub was unreachable (`unreachable`).
     The final response `{step: "done", reason}` names it.
 
+### 3a. The button in the web (amendment of 2026-12-26)
+- The owner (2026-12-26): "ich hätte es gern sauber als vnc verbindung nativ auf diesem macos und ich will einen button auf agent.dfx.swiss mit dem ich im zweifel den vnc über einen button starten kann".
+- **Why the tool alone was not enough**: since [ADR-082](082-agent-own-identity.md) every new pairing gives the agent tool an identity of its own, and section 1 gives an agent no screen.
+  So `agent-platform vnc` refused every tool paired since then, while its guide still named it as the way.
+- **The button** "Bildschirm übernehmen" ("Take over screen") stands in the Browser tab and on the chat card of an open platform browser; a question of a session with the reason `sign_in` links to that tab.
+  It is shown only to the task owner, only while the browser is open.
+- **Who asks**: the person's own web session, signed in as always, sends `vnc.open {kind: "session", id}` itself, so the checks of section 1 at the device and the hub stay as they are; no new passkey is made.
+  The page opens the device's answer and shows the one-time password beside the button, ready to copy.
+- **The pass**: the page then asks the hub for a pass, `POST /v1/vnc/{request}/passes`: 32 random bytes that only the user's own identity gets, for its own active `vnc.open`, valid for 60 s and for one use.
+  The hub keeps only its hash, in its memory next to the pairing; a restart of the hub voids it.
+- **The helper** is the one of [ADR-544](544-window-ssh-tmux-attach.md), not a second one: the page follows `dfx-agent://screen?request=…&pass=…&key=…`, the applet of `agent-platform window install` hands it to `agent-platform window url`, and the tool opens `GET /v1/vnc/{request}/helper` at the hub it is paired with, with the pass in the header `Agent-Screen-Pass` and never in a URL of the hub.
+  The pass alone is the right to that end: the tool does not sign with its own key, because an agent's key gives no screen.
+  The hub spends the pass and joins the helper as the client end.
+  The tool then opens Screen Sharing on its loopback port as in section 4.
+- **The password is never in the link** and never reaches the tool in the clear: the tool hands the device's own VNC challenge to Screen Sharing and the person's answer back to the device, whose server alone decides.
+  A wrong password ends the attempt; the button starts it again.
+- **An agent on the same Mac** cannot use this by itself: the hub refuses its key a `vnc.open` and a pass; a pass it saw in a link is spent by the first use and dead after 60 s; and link and key open nothing without the password, which stands only on the person's page.
+  Limit, as in section 1: a program that controls the person's own account on the Mac (its screen, its signed-in browser) can do what the person can do there.
+- **Missing helper**: when no program takes the link, the page says so and names the one step, `agent-platform window install`.
+  A tool older than this amendment refuses the link; the connection then ends `unpaired`, and the page says to update the tool.
+- **The end** is shown with its reason and a button that starts again.
+- **The command**: `agent-platform vnc --session|--task` of a tool with an identity of its own opens the page with the button in the person's browser; `--login` and `--mac` stay refused for it.
+  A login on the central executor offers no screen (section 2); its picture with clicks stays the way there.
+- **Not built**: the same take-over inside the web page, for computers without the helper.
+  It needs an RFB client in the page (framebuffer decoding, pointer, keyboard layouts and clipboard) or a reviewed dependency such as noVNC, and a browser end of the hub's WebSocket, which today only signed clients open; the encrypted tunnel would stay as it is.
+
 ### 4. The process waits, the platform says so, the owner's control session opens it
 - A login whose root says `vnc: true` (a client that takes screens over; sent only to a device that announced the
   feature `vnc`) answers `{step: "needs_human", vnc_available}` when its check for humans starts – the event "a process
@@ -162,7 +188,7 @@ Browser VMs of sessions keep their screen on the runner device; with the last st
   on the screen (it is the person's work, not the session's).
 
 ## Alternatives considered
-- A link to a web VNC page (noVNC): the client said "kein link".
+- A link to a web VNC page (noVNC): the client said "kein link" (the state of 2026-12-26: section 3a, "Not built").
 - Opening a port of the device or the VM to the internet: no new open port; the signed WebSocket at the hub is the
   existing way between client and device.
 - Relaying through device-request responses: at most 100 responses per request and polling – far too slow for a

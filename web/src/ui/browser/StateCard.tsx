@@ -2,8 +2,8 @@
 // `chat-items/browser.state.tsx` (the start of the app stays within its budget): one card per browser session (the timeline
 // keeps its latest state, `core/chat/workvm.ts`): the state – starting with the countdown to the 10 s target and
 // "Delayed" after it, open, started again or closed with its reason –, whether a browser tool opened it, the current
-// page, the number of actions, when its VM was ready and "Watch live", which opens the session's Browser tab. A body
-// that does not follow the contract is a neutral row with a code, never content.
+// page, the number of actions, when its VM was ready, "Watch live", which opens the session's Browser tab, and "Take
+// over the screen" for the task's owner (`TakeOver.tsx`). A body that does not follow the contract is a neutral row with a code, never content.
 import './texts';
 import { Link, useParams } from 'react-router-dom';
 import { type BrowserState, parseBrowserState } from '../../core/browser/shape';
@@ -18,6 +18,7 @@ import { useI18n } from '../i18n';
 import { EventTime } from '../task-tabs/chat/EventTime';
 import { Invalid } from '../chat-items/workvm.run';
 import { useTaskOrg } from '../task-org';
+import { TakeOver } from './TakeOver';
 
 /** "Browser open", "Browser closed (idle)", … */
 export function useBrowserStateTitle(): (state: BrowserState) => string {
@@ -104,6 +105,9 @@ export default function StateCard({ item }: ChatItemProps) {
         >
           {t(closed ? 'browser.record.open' : 'browser.watch')}
         </Link>
+      )}
+      {sessionId !== null && (
+        <TakeOver session={sessionId} open={state.state === 'open' || state.state === 'restarted'} />
       )}
     </div>
   );

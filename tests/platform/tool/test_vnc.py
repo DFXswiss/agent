@@ -187,7 +187,10 @@ def test_vnc_takes_the_login_screen_over_through_the_tunnel(
     code, login = tool.run("subscriptions", "add", "--name", "Ada", "--automatic", "--wait", "1")
     assert code == 0, login
     assert login["step"] == "needs_human"
-    assert login["next"] == f"a person takes the screen over with `agent-platform vnc --login {login['request_id']}`"
+    assert login["next"] == (
+        'a person answers the check for humans: in the picture in the web ("Meine Abos"), or, where this tool is '
+        f"signed in as the user, on its screen with `agent-platform vnc --login {login['request_id']}`"
+    )
     relay(hub).script["vnc.open"] = [[(OFFER, False)]]
     device = Device(hub)
     seen: list[bytes] = []
@@ -262,9 +265,10 @@ def test_a_screen_the_device_does_not_have_is_its_failure(
 
 def test_only_the_users_own_identity_and_one_target(tool: Tool, hub: HubFake, account: User) -> None:
     agent = SimpleNamespace(identity=None)
-    with pytest.raises(PlatformError) as refused:
-        vnc.command(cast(Any, agent), SimpleNamespace(), cast(Any, None))
-    assert refused.value.fields["reason"] == "human_only"
+    for target in ("login", "mac"):
+        with pytest.raises(PlatformError) as refused:
+            vnc.command(cast(Any, agent), _args(**{target: uuid7()}), cast(Any, None))
+        assert refused.value.fields["reason"] == "human_only"
     with pytest.raises(PlatformError) as refused:
         subscriptions._run_login(cast(Any, agent), SimpleNamespace(vnc=True), cast(Any, None), uuid7(), {})
     assert refused.value.fields["reason"] == "human_only"
@@ -273,6 +277,29 @@ def test_only_the_users_own_identity_and_one_target(tool: Tool, hub: HubFake, ac
         assert (code, wrong["error"], wrong["reason"]) == (1, "invalid_argument", "vnc_target")
     code, wrong = tool.run("vnc", "--login", uuid7(), "--wait", "0")
     assert (code, wrong["error"]) == (1, "invalid_argument")
+
+
+def _args(**given: Any) -> SimpleNamespace:
+    """The options of `agent-platform vnc`: the ones `given`, the others as the command line leaves them."""
+    return SimpleNamespace(**{"login": None, "session": None, "task": None, "mac": None, "wait": 5, **given})
+
+
+def test_a_tool_with_an_identity_of_its_own_opens_the_page_with_the_button(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-106 section 3a: every pairing since ADR-082 has an identity of its own; it takes nothing over and asks no
+    device, the person does it in the web."""
+    session, org = uuid7(), uuid7()
+    shown: list[tuple[Any, str]] = []
+    monkeypatch.setattr(vnc, "session_row", lambda account, found: {"session": {"session_id": found}})
+    monkeypatch.setattr(vnc, "org_of", lambda account, row: org)
+    monkeypatch.setattr(vnc, "show_in_browser", lambda environ, url, what: shown.append((environ, url)))
+    monkeypatch.setattr(vnc, "_open_browser_session", lambda account, task: session)
+    agent = SimpleNamespace(identity=None, origin="https://hub.example/")
+    context = SimpleNamespace(environ={"HOME": "/x"})
+    url = f"https://hub.example/o/{org}/s/{session}?tab=browser"
+    for args in (_args(session=session), _args(task=uuid7())):
+        found = vnc.command(cast(Any, agent), args, cast(Any, context))
+        assert found == {"session_id": session, "opened": "web_page", "url": url}
+    assert shown == [({"HOME": "/x"}, url)] * 2
 
 
 def test_the_session_and_task_targets_name_the_sessions_device(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -305,7 +332,7 @@ def test_a_device_the_user_cannot_address_is_refused(monkeypatch: pytest.MonkeyP
     monkeypatch.setattr(vnc, "device_keys", lambda account, device: None)
     account = SimpleNamespace(identity=object())
     with pytest.raises(PlatformError) as refused:
-        vnc.command(cast(Any, account), SimpleNamespace(wait=5), cast(Any, None))
+        vnc.command(cast(Any, account), _args(session=uuid7()), cast(Any, None))
     assert (refused.value.code, refused.value.fields["reason"]) == ("no_device", "device_not_assigned")
 
 
@@ -586,6 +613,121 @@ def test_a_device_server_that_refuses_the_tools_handshake_is_refused_to_the_view
     if device is not None:
         assert len(device.received) == sent
         assert not device.authenticated
+
+
+def _hand_over(connect: Any, opener: vnc.Opener, **options: Any) -> str:
+    request = uuid7()
+
+    async def main() -> str:
+        VIEWS.clear()
+        url = "ws://hub.test/v1/vnc/" + request
+        result = await vnc.hand_over(url, {}, KEY, request, opener=opener, connect=connect, **options)
+        await asyncio.gather(*VIEWS)  # the viewers saw the end too
+        return result
+
+    return asyncio.run(main())
+
+
+def test_the_buttons_bridge_lets_the_device_decide_the_password_the_person_types() -> None:
+    """ADR-106 section 3a: the helper does not know the one-time password; it passes the device's challenge to the
+    viewer and the viewer's answer to the device."""
+    device, seen = Device(), list[bytes]()
+    assert _hand_over(device.connect, viewer(seen)) == "peer_closed"
+    assert seen == [OK + b"hello"]
+    assert device.authenticated
+    assert device.received[3:] == [b"\x01"]  # the viewer's ClientInit, through the tunnel
+    wrong, seen = Device(), []
+    assert _hand_over(wrong.connect, viewer(seen, "Wr0ngPw1")) == "password"
+    assert seen == [FAILED]  # the viewer says that the password was refused
+    assert not wrong.authenticated
+
+
+def test_the_buttons_bridge_joins_the_first_answer_and_closes_the_others() -> None:
+    got: dict[str, bytes] = {}
+
+    def opener(port: int) -> str:
+        async def silent() -> None:  # connects first and never answers the challenge
+            reader, writer = await asyncio.open_connection(vnc.HOST, port)
+            writer.write(await reader.readexactly(12))
+            await reader.readexactly(2)
+            writer.write(bytes([vnc.VNC_AUTH]))
+            got["silent"] = await _until_closed(reader)
+            writer.close()
+
+        async def person() -> None:
+            await asyncio.sleep(0.2)
+            reader, writer = await asyncio.open_connection(vnc.HOST, port)
+            got["person"] = await rfb_viewer(reader, writer, PASSWORD)
+            writer.close()
+
+        VIEWS.extend(asyncio.ensure_future(view()) for view in (silent, person))
+        return "viewer-double"
+
+    assert _hand_over(Device().connect, opener) == "peer_closed"
+    assert len(got["silent"]) == vnc.CHALLENGE_BYTES  # the challenge, then the end
+    assert got["person"] == OK + b"hello"
+
+
+@pytest.mark.parametrize(
+    ("connect", "local"),
+    [
+        (Device(paired='{"type":"other"}').connect, "unpaired"),
+        (Device(version=b"RFB 003.007\n").connect, "refused"),
+        (Device(types=bytes([1, 30])).connect, "refused"),
+        (Device(close_at=2).connect, "refused"),  # the device closed its end instead of a challenge
+        (_silent_after_paired, "refused"),
+    ],
+)
+def test_the_buttons_bridge_starts_no_viewer_without_the_devices_challenge(connect: Any, local: str) -> None:
+    ports: list[int] = []
+
+    def nobody(port: int) -> None:
+        ports.append(port)
+
+    assert _hand_over(connect, nobody, pair_seconds=0.3) == local
+    assert ports == []
+
+
+@pytest.mark.parametrize("answered", [False, True])
+def test_the_buttons_bridge_ends_when_the_device_goes_after_its_challenge(answered: bool) -> None:
+    """The stream ends while the person types (`answered` false) or instead of the security result (true)."""
+
+    @contextlib.asynccontextmanager
+    async def connect(url: str, headers: Mapping[str, str]) -> AsyncIterator[Any]:
+        async with Device().connect(url, headers) as inner:
+
+            class Socket:
+                received = 0
+                sent = 0
+                answer = asyncio.Event()
+
+                async def recv(self) -> Any:
+                    self.received += 1
+                    if self.received <= 4:  # paired, the version, the security types, the challenge
+                        return await inner.recv()
+                    if answered:
+                        await self.answer.wait()
+                    raise SocketClosed
+
+                async def send(self, record: bytes) -> None:
+                    self.sent += 1
+                    if self.sent == 3:
+                        self.answer.set()
+
+                    await inner.send(record)
+
+            yield Socket()
+
+    seen: list[bytes] = []
+    if answered:
+        assert _hand_over(connect, viewer(seen)) == "refused"
+        assert seen == [UNREACHABLE]
+    else:
+        assert _hand_over(connect, lambda port: None) == "refused"
+
+
+def test_the_buttons_bridge_waits_for_a_viewer_only_so_long() -> None:
+    assert _hand_over(Device().connect, lambda port: None, accept_seconds=0.05) == "not_opened"
 
 
 @pytest.mark.timing  # the hub double closes a connection whose pong is 0.1 s late (CONTRIBUTING: `timing`)

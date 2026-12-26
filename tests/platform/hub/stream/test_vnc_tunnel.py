@@ -16,6 +16,7 @@ from websockets.sync.client import ClientConnection
 from websockets.sync.client import connect as ws_connect
 
 from agent_hub.crypto.ids import uuid7
+from agent_hub.vnc.passes import PASS_SECONDS
 from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.conftest import HubHarness, SigningKey, contracts_registry
 from tests.platform.hub.credentials.support import Desk
@@ -134,6 +135,80 @@ def test_only_the_owners_own_identity_and_the_addressed_device_join(hub: HubHarn
     _refused(live, _user_key(writer), f"/v1/vnc/{request_id}")  # closed
     _refused(live, _device_key(desk, device), f"/v1/device/vnc/{request_id}")
     assert _audit(hub, request_id) == []
+
+
+def _pass(user: Actor, request_id: str) -> str:
+    response = user.browser.post(f"/v1/vnc/{request_id}/passes", json={})
+    assert response.status_code == 200, response.text
+    contracts_registry().validate("api/vnc-pass.response.json", response.json())
+    return str(response.json()["pass"])
+
+
+def _helper(live: LiveHub, request_id: str, token: str | None) -> ClientConnection:
+    """The helper on the person's computer: no signature, only the pass."""
+    opener = ws_connect(
+        f"ws://127.0.0.1:{live.port}/v1/vnc/{request_id}/helper",
+        additional_headers={} if token is None else {"Agent-Screen-Pass": token},
+        open_timeout=10,
+        max_size=2**20,
+    )
+    socket = opener.__enter__()
+    live.opened.append(socket.close)
+    return socket
+
+
+def _helper_refused(live: LiveHub, request_id: str, token: str | None) -> None:
+    with pytest.raises(InvalidStatus) as refused:
+        _helper(live, request_id, token)
+    assert refused.value.response.status_code == 403
+
+
+def test_the_persons_pass_joins_the_helper_with_the_device_once(hub: HubHarness, live: LiveHub, desk: Desk) -> None:
+    """ADR-106 section 3a: the web page's pass opens the client end of exactly this request, for one use."""
+    writer, device = desk.scene.writer, desk.scene.device
+    request_id, other = _open(desk, writer), _open(desk, writer)
+    replaced, token = _pass(writer, request_id), _pass(writer, request_id)
+    for wrong in (None, "", "not-a-pass", replaced):
+        _helper_refused(live, request_id, wrong)
+    _helper_refused(live, other, token)  # the pass of another request
+    _helper_refused(live, "not-a-request", token)
+    device_end = _connect(live, _device_key(desk, device), f"/v1/device/vnc/{request_id}")
+    helper_end = _helper(live, request_id, token)
+    assert device_end.recv(timeout=10) == PAIRED
+    assert helper_end.recv(timeout=10) == PAIRED
+    helper_end.send(b"sealed-record-from-the-helper")
+    assert device_end.recv(timeout=10) == b"sealed-record-from-the-helper"
+    _helper_refused(live, request_id, token)  # used up
+    helper_end.close()
+    with pytest.raises(ConnectionClosed):
+        device_end.recv(timeout=10)
+    assert [(action, actor) for action, actor, _ in _audit(hub, request_id)][:1] == [("vnc.connect", "user")]
+
+
+def test_a_pass_ends_after_a_minute_and_with_its_request(hub: HubHarness, live: LiveHub, desk: Desk) -> None:
+    writer = desk.scene.writer
+    request_id = _open(desk, writer)
+    late = _pass(writer, request_id)
+    live.clock.advance(PASS_SECONDS)
+    _helper_refused(live, request_id, late)
+    token = _pass(writer, request_id)
+    with hub.pool.connection() as connection:
+        connection.execute("UPDATE hub.device_request SET state = 'answered' WHERE id = %s", (request_id,))
+    _helper_refused(live, request_id, token)
+
+
+def test_only_the_person_gets_a_pass(hub: HubHarness, live: LiveHub, desk: Desk) -> None:
+    """E-39: no other user, and no agent - neither with the user's identity nor with its own."""
+    writer, reader = desk.scene.writer, desk.scene.reader
+    request_id = _open(desk, writer)
+    assert reader.browser.post(f"/v1/vnc/{request_id}/passes", json={}).status_code == 404
+    assert writer.browser.post("/v1/vnc/not-a-request/passes", json={}).status_code == 404
+    assert writer.browser.post(f"/v1/vnc/{request_id}/passes", json={"seconds": 600}).status_code == 400
+    agent = stored_agent(hub, uuid.UUID(writer.id), state="active").client(hub)
+    assert agent.post(f"/v1/vnc/{request_id}/passes", json={}).status_code == 403
+    login = desk.request(writer, desk.scene.device, "claude.login", body={"mode": "manual"})
+    assert desk.send(writer, login).status_code == 200
+    assert writer.browser.post(f"/v1/vnc/{login['header']['id']}/passes", json={}).status_code == 404
 
 
 def test_only_a_key_acting_with_the_users_own_identity_holds_the_client_end(

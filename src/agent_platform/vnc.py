@@ -164,9 +164,7 @@ class Viewers:
     """The local connections on a free port of the loopback, until the first one `answer` takes is `chosen`; every
     other one is closed, and once the listening stops no further one is accepted."""
 
-    def __init__(
-        self, answer: Callable[[asyncio.StreamReader, asyncio.StreamWriter], Awaitable[bytes | None]]
-    ) -> None:
+    def __init__(self, answer: Callable[[asyncio.StreamReader, asyncio.StreamWriter], Awaitable[bytes | None]]) -> None:
         self.answer = answer
         self.chosen: asyncio.Future[Chosen] = asyncio.get_running_loop().create_future()
         self.waiting: set[asyncio.StreamWriter] = set()
@@ -230,8 +228,9 @@ class DeviceStream:
 
     async def hold(self, chosen: asyncio.Future[Chosen]) -> Chosen:
         """Read the stream until a connection is `chosen`. The server says only its version before the tool answers
-        it, and nothing between its challenge and the answer; a stream that ends, does not open or says more raises that reason at once (`Refused`, `SocketClosed`,
-        `TunnelBroken`), so the bridge does not wait for a viewer of a device that is gone."""
+        it, and nothing between its challenge and the answer; a stream that ends, does not open or says more raises that
+        reason at once (`Refused`, `SocketClosed`, `TunnelBroken`), so the bridge does not wait for a viewer of a
+        device that is gone."""
         while not chosen.done():
             await asyncio.wait((self._receiving(), chosen), return_when=asyncio.FIRST_COMPLETED)
             if self._receiving().done():

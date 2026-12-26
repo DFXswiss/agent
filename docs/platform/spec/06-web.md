@@ -3358,6 +3358,10 @@ The Browser tab of the session detail (§5.5) shows:
   dropped, a frame older than 30 s shows its age, the picture is scaled to the width (phones included)
   and labelled "Live" with its age; without a live frame no picture is shown (the record holds none: the hub stores
   no pictures, ADR-085 amendment of 2026-12-12); watch only – no input of any kind reaches the page;
+- the button **"Take over screen"** (`src/ui/browser/TakeOver.tsx`, `src/core/browser/takeover.ts`, ADR-106 section 3a), also on the chat card of an open browser, for the task owner only and only while the browser is open:
+  it sends `vnc.open` for this session with the person's own session, shows the one-time password with a copy button, asks for a pass (`POST /v1/vnc/{request}/passes`) and follows `dfx-agent://screen?…`, which the helper of `agent-platform window install` opens in Screen Sharing (`src/ui/window-link.ts`, shared with "tmux starten").
+  When no program takes the link, it names that command; the end of the connection stays visible with its reason and "start again".
+  A question of a session with the reason `sign_in` on the start page links to this tab;
 - the **bandwidth choice** "Economical" (250 kbit/s), "Standard" (1000, default) and "Sharp" (3000), kept in the
   browser (local storage) and sent as `browser_kbps`;
 - the **action record**: the session's `browser.action` events, newest first, loaded page by page

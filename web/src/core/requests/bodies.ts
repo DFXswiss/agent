@@ -10,7 +10,8 @@
 //
 // `telegram.link` (ADR-706): its bodies are checked by `core/credentials/telegram.ts`, which registers itself here
 // (`registerKind`) when its code loads – that code is not part of the first load (06-web.md section 12.2), and no such
-// request is sent before it registered. Without a registration every body of the kind is refused.
+// request is sent before it registered. Without a registration every body of the kind is refused. `vnc.open` (ADR-106
+// section 3a) registers itself the same way (`core/browser/takeover.ts`).
 //
 // Used by WEB-09 (`github.connect`), WEB-10 (`claude.login`, `credential.check`, `mailbox.check`) and the Telegram link
 // (`telegram.link {code_hash}`, answered `done` or failed, `core/credentials/telegram.ts`).
@@ -151,6 +152,10 @@ export interface VerifyImage {
   readonly data: string;
 }
 
+/** Why a VNC connection ended (`reason` of `contracts/requests/vnc.open.response.json`). */
+export const VNC_ENDS = ['ended', 'idle', 'closed', 'unpaired', 'timeout', 'broken', 'unreachable'] as const;
+export type VncEnd = (typeof VNC_ENDS)[number];
+
 export type ResponseBody =
   | {
       readonly step: 'device_code';
@@ -178,7 +183,11 @@ export type ResponseBody =
       readonly identity_id?: string;
       readonly signing?: SigningOutcome;
       readonly body?: GithubBody;
+      /** `vnc.open`: why the connection ended. */
+      readonly reason?: VncEnd;
     }
+  /** `vnc.open`: the screen is offered; `key` encrypts the tunnel, `password` is the one-time password of the viewer. */
+  | { readonly step: 'vnc'; readonly key: string; readonly password: string; readonly idle_seconds: number }
   | { readonly step: 'failed'; readonly code: FailureCode };
 
 export const isRequestKind = (value: unknown): value is RequestKind =>
@@ -286,6 +295,7 @@ export function validRequestBody(kind: RequestKind, body: unknown, followUp: boo
     case 'model.check':
     case 'model.login':
     case 'github.release_review':
+    case 'vnc.open':
       return registered.get(kind)?.request(body, followUp) ?? false;
     case 'program.login':
       // `contracts/requests/program.login.request.json`: the second program's subscription; for an organization's one
@@ -325,12 +335,11 @@ export function validRequestBody(kind: RequestKind, body: unknown, followUp: boo
         (body.email === undefined || (body.mode === 'automatic' && matches(body.email, EMAIL_RE, 254))) &&
         (body.account === undefined || (body.mode === 'automatic' && isAccount(body.account)))
       );
-    case 'vnc.open':
     case 'mac.restore':
     case 'process.profile':
     case 'terminal.attach':
-      // the agent tool opens the remote screen (ADR-106), asks for a DFU restore (ADR-325), a profile (ADR-465) and a
-      // terminal (ADR-544); the browser sends none of them
+      // the agent tool asks for a DFU restore (ADR-325), a profile (ADR-465) and a terminal (ADR-544); the browser
+      // sends none of them
       return false;
   }
 }
@@ -454,6 +463,7 @@ export function checkResponseBody(kind: RequestKind, body: unknown): ResponseBod
       case 'model.check':
       case 'model.login':
       case 'github.release_review':
+      case 'vnc.open':
         return registered.get(kind)?.response(body) ?? false;
       case 'program.login':
         // the device-code login: the address and, where the program shows one, its code; `done` without a token
@@ -464,7 +474,6 @@ export function checkResponseBody(kind: RequestKind, body: unknown): ResponseBod
             (body.user_code === undefined || matches(body.user_code, PROGRAM_CODE_RE, 32))
           );
         return body.step === 'done' && keysAre(body, ['step']);
-      case 'vnc.open':
       case 'mac.restore':
       case 'process.profile':
       case 'terminal.attach':
