@@ -19,8 +19,8 @@ Built in steps: the state of a run, its start and stop by hand and the placement
 
 ## Decision
 
-1. A run belongs to one core repository and one commit: the head of develop whose lists the hub holds when it plans the run, right after the start.
-   A run whose lists the hub does not hold within 15 minutes fails.
+1. A run belongs to one core repository and one commit: the head of develop at the start, as the hub last read it together with its two lists.
+   The hub plans the run right after the start from the lists of exactly this commit: a run whose lists the hub does not hold within 15 minutes, or whose lists changed on develop before the plan, fails and says so.
    At most one run per repository is under way; a second start joins it.
 2. The hub's clock starts at most one run per repository and night, a person any number after each other.
 3. A run is a list of jobs, and a job is one VM: one per test run, one per batch of endpoints, and a last one enters the results.
@@ -34,8 +34,9 @@ Built in steps: the state of a run, its start and stop by hand and the placement
    A VM the platform lost gave no result for its open rows: its job is placed once more for them, and after a second loss they stay as they were and are named as not finished.
    A VM a device refused before it existed ran nothing, so it costs no repetition.
 7. A run with at least one result opens a pull request; a run without any fails and opens none.
-8. The hub keeps the names, results and times of the rows and the two list files with these results entered, until it writes them into the pull request, and no other file or output.
+8. The hub keeps the names, results and times of the rows, and never a file or an output.
    They are the next values of exactly the two lists the owner's exception to [E-67](../KONZEPT.md#e-67) covers ([ADR-2784](2784-the-hub-reads-the-lists-of-test-runs-and-response-times.md) point 6).
+   The list files with the results entered never reach the hub; how they get into the commit comes with the pull request's part.
 9. Only the hub of production opens a real pull request, the first one from a run an administrator starts by hand (owner's decision).
    No other environment gets a real credential for it: there a run goes up to the finished commit and text against the stand-in for GitHub.
 10. A repository joins by its entry in `src/agent_hub/measuring/repositories.json` and by nothing else.
@@ -44,6 +45,8 @@ Built in steps: the state of a run, its start and stop by hand and the placement
     A start writes only the run and answers at once, and a job of the hub plans the VMs.
 12. The VMs belong to a fixed task the administrator names, as the scheduled runs have one (D-12 of [16-ci-runners.md](../spec/16-ci-runners.md)), and run on the platform's runner devices that serve its workgroup.
     People come first: a share of every device's VM memory the administrator sets stays free.
+    A VM that takes the whole memory of its device goes only to a device without any VM, at most one at a time.
+    A placement holds the task and session it was made for; when the task changes before the device starts the VM, the VM is placed again.
 13. A device only hosts a VM: the hub chooses it, names the commit and the rows, and judges every end (E-76).
     The order carries no command; the repository describes at the commit how a row is measured and entered.
 14. A VM that measures endpoints is the only measuring VM of its device and goes to a device with a low load.

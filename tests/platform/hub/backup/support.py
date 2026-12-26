@@ -546,11 +546,6 @@ class Estate:
                 (org, measuring_run, measuring_job, now),
             ),
             (
-                "INSERT INTO hub.measuring_file (org_id, run_id, list, csv, at)"
-                " VALUES (%s, %s, 'test-results', 'a', %s)",
-                (org, measuring_run, now),
-            ),
-            (
                 "INSERT INTO hub.measuring_setting (org_id, task_id, free_percent, set_by, set_at)"
                 " VALUES (%s, %s, 30, %s, %s)",
                 (org, self.task, new_id(), now),

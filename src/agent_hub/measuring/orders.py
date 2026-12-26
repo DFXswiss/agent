@@ -2,9 +2,10 @@
 
 - `listed`: the field `measuring` of its desired state, the job and the number of the placement alone. A job that is
   listed no more has ended or moved on, and the device ends its VM.
-- `order`: what the VM has to do, which the device gets as the answer to its start of the job, once. It names the
-  repository's code by GitHub's archive of the commit, which the VM downloads itself, and the rows to renew by their
-  names. It carries no command: the repository describes at that commit how a row is measured and entered.
+- `order`: what the VM has to do, which the device gets as the answer to its start of the job, once. It names the task
+  and session the placement was made for, the repository's code by GitHub's archive of the commit, which the VM
+  downloads itself, and the rows to renew by their names. It carries no command: the repository describes at that
+  commit how a row is measured and entered.
 """
 
 from __future__ import annotations
@@ -12,8 +13,7 @@ from __future__ import annotations
 from typing import Any
 from uuid import UUID
 
-from agent_hub.centralbuilds.store import owners
-from agent_hub.measuring import rules, settings, store
+from agent_hub.measuring import rules, store
 
 ARCHIVE = "https://codeload.github.com/{repo}/tar.gz/{head}"
 SECONDS = 5280
@@ -29,24 +29,28 @@ def listed(connection: store.Connection, device: UUID) -> list[dict[str, Any]]:
     return [{"job_id": row[0], "placement": row[1]} for row in rows]
 
 
-def order(connection: store.Connection, job_id: UUID) -> dict[str, Any] | None:
-    """The order of a placed job; None when the organization's task bears no VM any more or the hub does not know the
-    repository's name."""
+def order(connection: store.Connection, job_id: UUID, *, first: bool) -> dict[str, Any] | None:
+    """The order of a placed job, for the session its placement was made for: the device was chosen among those that
+    serve its workgroup. A repeated start gets the same order. None when the hub does not know the repository's name,
+    or when at the `first` start the organization's VMs belong to another task by now or to none: then the job is placed
+    again."""
     row = connection.execute(
-        "SELECT j.kind, j.cores, j.run_id, j.org_id, m.head, r.full_name FROM hub.measuring_job j"
-        " JOIN hub.measuring_run m ON m.id = j.run_id JOIN hub.core_repo r ON r.id = m.repo_id WHERE j.id = %s",
+        "SELECT j.kind, j.cores, j.run_id, m.head, r.full_name, j.org_id::text, s.wg_id::text, s.task_id::text,"
+        " s.id::text, b.task_id::text FROM hub.measuring_job j JOIN hub.measuring_run m ON m.id = j.run_id"
+        " JOIN hub.core_repo r ON r.id = m.repo_id JOIN hub.session s ON s.id = j.session_id"
+        " LEFT JOIN hub.measuring_setting b ON b.org_id = j.org_id WHERE j.id = %s",
         (job_id,),
     ).fetchone()
-    if row is None or row[5] is None:
+    if row is None or row[4] is None:
         return None
-    kind, cores, run_id, org_id, head, repo = row
-    setting = settings.read(connection, org_id)
-    owner = None if setting is None else owners(connection, [str(setting.task_id)]).get(str(setting.task_id))
-    if setting is None or owner is None:
+    kind, cores, run_id, head, repo, org_id, wg_id, task_id, session_id, set_task = row
+    if first and set_task != task_id:
         return None
     return {
-        **owner,
-        "task_id": str(setting.task_id),
+        "org_id": org_id,
+        "wg_id": wg_id,
+        "task_id": task_id,
+        "session_id": session_id,
         "kind": kind,
         "cpus": cores,
         "timeout_seconds": SECONDS,

@@ -11,9 +11,12 @@
 -- device gave its start of the VM, `started_at` its time: a second start with another ID is a runner that restarted and
 -- lost the VM. `waits_since` is when the job last began to wait for a device.
 --
--- `hub.measuring_file` holds the two list files of a run with its results entered by the repository's own scripts, until
--- the hub writes them into the pull request. They are the values of exactly the two lists of the exception to E-67
--- (ADR-2784 point 6), and no other file is kept.
+-- `session_id` is the session a placement was made for, the newest main session of the organization's task at that
+-- moment: the device serves its workgroup, and the VM is billed to it, also when the setting changes afterwards.
+--
+-- `hub.measuring_run.lists` are the blob IDs of the two lists at `head`, so that the run is planned from the lists of
+-- its own commit. `hub.core_branch.lists_sha` is the head the pull reader read together with the blob IDs of
+-- `hub.core_list`: a push moves `head_sha` alone, before the reader has seen the lists of the new head.
 --
 -- Additive: every new column has a default, so the previous hub code still inserts its rows.
 
@@ -33,22 +36,14 @@ ALTER TABLE hub.measuring_job
   ADD COLUMN refused_at  timestamptz,
   ADD COLUMN claim       uuid,
   ADD COLUMN started_at  timestamptz,
+  ADD COLUMN session_id  uuid,
   ADD COLUMN waits_since timestamptz NOT NULL DEFAULT transaction_timestamp(),
   ADD CONSTRAINT measuring_job_started CHECK (num_nonnulls(claim, started_at) IN (0, 2));
 
-CREATE TABLE hub.measuring_file (
-  org_id   uuid        NOT NULL,
-  run_id   uuid        NOT NULL REFERENCES hub.measuring_run (id),
-  list     text        NOT NULL CHECK (list IN ('test-results', 'response-times')),
-  csv      text        NOT NULL CHECK (octet_length(csv) BETWEEN 1 AND 1048576),
-  at       timestamptz NOT NULL,
-  PRIMARY KEY (run_id, list)
-);
+ALTER TABLE hub.measuring_run ADD COLUMN lists text[] NOT NULL DEFAULT '{{}}';
+ALTER TABLE hub.core_branch ADD COLUMN lists_sha text;
 
 CREATE TRIGGER measuring_setting_history AFTER UPDATE OR DELETE ON hub.measuring_setting
   FOR EACH ROW EXECUTE FUNCTION hub.keep_row('org', 'org_id', 'org_id', '', '', '');
-CREATE TRIGGER measuring_file_history AFTER UPDATE OR DELETE ON hub.measuring_file
-  FOR EACH ROW EXECUTE FUNCTION hub.keep_row('org', 'org_id', 'run_id,list', '', '', '');
-
-REVOKE ALL ON hub.measuring_setting, hub.measuring_file FROM PUBLIC;
-GRANT SELECT, INSERT, UPDATE ON hub.measuring_setting, hub.measuring_file TO {writer};
+REVOKE ALL ON hub.measuring_setting FROM PUBLIC;
+GRANT SELECT, INSERT, UPDATE ON hub.measuring_setting TO {writer};

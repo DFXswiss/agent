@@ -15,6 +15,7 @@ from tests.platform.hub.pulls.routes.support import SHA_A, SHA_B, Seed
 Json = dict[str, Any]
 CORE, OTHER = "invented-org/core", "invented-org/other"
 BLOB = "e" * 40
+LISTS = ("test-results", "response-times")
 
 
 @pytest.fixture
@@ -24,12 +25,12 @@ def seed(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> Seed:
     monkeypatch.setattr(repositories, "measured", lambda: measured)
     seed = Seed(desk.hub.pool, desk.scene.org, desk.hub.clock())
     core = seed.repo(CORE)
-    seed.branch(core, "develop", head_sha=SHA_A)
+    seed.branch(core, "develop", head_sha=SHA_A, lists_sha=SHA_A)
     seed.branch(core, "staging", head_sha=SHA_B)
     seed.branch(seed.repo(None, alias="back"), "develop")
-    seed.branch(seed.repo(OTHER), "develop", head_sha=SHA_A)  # listed, not measured
+    seed.branch(seed.repo(OTHER), "develop", head_sha=SHA_A, lists_sha=SHA_A)  # listed, not measured
     for branch in ("develop", "staging"):
-        for name in ("test-results", "response-times"):
+        for name in LISTS:
             lists(seed, core, name, branch)
     row(seed, core, "test-results", "long", duration=900, cores=3)
     row(seed, core, "test-results", "never", state="never")
@@ -114,8 +115,10 @@ def test_only_a_measured_repository_is_started(desk: Desk, seed: Seed, repo: str
 
 
 def test_the_hub_plans_the_vms_from_its_lists_of_develop(desk: Desk, seed: Seed) -> None:
-    start(desk, CORE)
+    # a push the reader has not followed yet: the lists the hub holds are those of the commit before it
     seed.run("UPDATE hub.core_branch SET head_sha = %(head)s WHERE name = 'develop'", {"head": SHA_B})
+    start(desk, CORE)
+    seed.run("UPDATE hub.core_branch SET lists_sha = head_sha WHERE name = 'develop'", {})  # with the same lists
     assert planned(desk) == 1
     assert planned(desk) == 0
     vms = desk.fleet.rows(
@@ -129,7 +132,7 @@ def test_the_hub_plans_the_vms_from_its_lists_of_develop(desk: Desk, seed: Seed)
         ("time", 2, 30, ["GET /c"]),
     ]
     [run] = listed(desk)["runs"]
-    assert (run["state"], run["head"]) == ("measuring", SHA_B)  # the commit its lists belong to
+    assert (run["state"], run["head"]) == ("measuring", SHA_A)  # the commit of its start
     assert run["vms"] == {"waiting": 4, "placed": 0, "done": 0, "unfinished": 0}
     assert run["rows"] == {"total": 5, "passed": 0, "failed": 0}
 
@@ -145,13 +148,12 @@ def test_a_repository_that_left_the_file_fails(desk: Desk, seed: Seed, monkeypat
 @pytest.mark.parametrize(
     "gap",
     [
-        "seen_sha = repeat('f', 40)",
-        "seen_sha = NULL",
+        "blob_sha = repeat('f', 40)",
         "blob_sha = NULL, written_at = NULL",
         "failed_at = seen_at",
     ],
 )
-def test_a_run_waits_for_the_lists_of_the_head_and_gives_up(desk: Desk, seed: Seed, gap: str) -> None:
+def test_a_run_waits_for_the_rows_of_its_lists_and_gives_up(desk: Desk, seed: Seed, gap: str) -> None:
     """The rows the hub holds belong to an older commit until the reader has read the new list."""
     start(desk, CORE)
     seed.run(f"UPDATE hub.core_list SET {gap} WHERE branch = 'develop' AND list = 'response-times'", {})
@@ -160,6 +162,21 @@ def test_a_run_waits_for_the_lists_of_the_head_and_gives_up(desk: Desk, seed: Se
     seed.run("UPDATE hub.measuring_run SET created_at = created_at - %(waited)s", {"waited": plan.LISTS_WITHIN})
     assert planned(desk) == 1
     assert ended(desk) == ("failed", "lists_not_read")
+
+
+@pytest.mark.parametrize("seen", ["repeat('f', 40)", "NULL"])
+def test_a_run_whose_lists_changed_before_its_plan_fails(desk: Desk, seed: Seed, seen: str) -> None:
+    """It measures the commit of its start, whose lists the hub will not read any more."""
+    start(desk, CORE)
+    seed.run(f"UPDATE hub.core_list SET seen_sha = {seen} WHERE branch = 'develop' AND list = 'test-results'", {})
+    assert planned(desk) == 1
+    assert ended(desk) == ("failed", "lists_moved")
+    [again] = start(desk, CORE)["runs"]
+    assert (again["joined"], again["reason"]) == (False, "not_read" if seen == "NULL" else None)
+    if again["id"] is not None:
+        stop(desk, again["id"])
+    seed.run("UPDATE hub.core_list SET failed_at = seen_at", {})  # the reader could not read them at this head
+    assert start(desk, CORE)["runs"][0]["reason"] == "not_read"
 
 
 def test_a_list_that_is_being_written_is_left_to_the_next_pass(desk: Desk, seed: Seed) -> None:
@@ -172,15 +189,18 @@ def test_a_list_that_is_being_written_is_left_to_the_next_pass(desk: Desk, seed:
 
 def test_a_run_that_waits_for_its_lists_holds_no_other(desk: Desk, seed: Seed) -> None:
     """A repository the hub knows by its alias alone is planned like the others."""
-    seed.run("UPDATE hub.core_branch SET head_sha = %(head)s WHERE head_sha IS NULL", {"head": SHA_B})
+    seed.run("UPDATE hub.core_branch SET lists_sha = %(head)s WHERE head_sha IS NULL", {"head": SHA_B})
+    [found] = desk.fleet.rows("SELECT id FROM hub.core_repo WHERE alias = 'back'")
+    lists(seed, str(found[0]), LISTS[0])
+    assert start(desk, "back")["runs"][0]["reason"] == "not_read"  # one of its lists is not known yet
+    lists(seed, str(found[0]), LISTS[1])
     core, back = start(desk, None)["runs"]
     assert [run["joined"] for run in (core, back)] == [False, False]
     assert len(audit(desk, "measuring_run.start")) == 2
-    [found] = desk.fleet.rows("SELECT id FROM hub.core_repo WHERE alias = 'back'")
-    for name in ("test-results", "response-times"):
-        lists(seed, str(found[0]), name)
     row(seed, str(found[0]), "test-results", "unit", duration=0, cores=1)
-    seed.run("UPDATE hub.core_list SET seen_sha = NULL WHERE repo_id <> %(back)s", {"back": found[0]})
+    seed.run(
+        "UPDATE hub.core_list SET blob_sha = NULL, written_at = NULL WHERE repo_id <> %(back)s", {"back": found[0]}
+    )
     assert planned(desk) == 1
     states = {run["alias"]: (run["state"], run["head"]) for run in listed(desk)["runs"]}
     assert states == {None: ("listing", SHA_A), "back": ("measuring", SHA_B)}

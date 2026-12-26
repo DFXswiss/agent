@@ -17,7 +17,7 @@ session are `404 not_found`.
 A device starts a job before it obtains the VM and gets its order (`orders.order`), or null: then nothing may start. It
 reports the end once: `done`, `lost` (the platform's fault, with the rows that were finished) or `refused` (no VM ever
 existed). `taken` false says that the report does not fit the job any more; either way the device is done with it. Both
-write only the job, its rows and its files, which are their own record with every change in `hub.row_history`
+write only the job and its rows, which are their own record with every change in `hub.row_history`
 (`agent_hub.audit.generic_routes`), and neither waits for the audit lock (`agent_hub.audit.readwait.MEASURING_ROUTES`).
 """
 
@@ -87,17 +87,11 @@ class JobRow(Closed):
     verdict: StrictStr
 
 
-class JobFile(Closed):
-    list: ListName
-    csv: StrictStr
-
-
 class JobEnd(Closed):
     placement: Annotated[StrictInt, Field(ge=1)]
     outcome: Literal["done", "refused", "lost"]
     reason: Reason | None = None
     rows: Annotated[list[JobRow], Field(max_length=MAX_ROWS)] = Field(default_factory=list)
-    files: Annotated[list[JobFile], Field(max_length=2)] = Field(default_factory=list)
 
 
 async def _run[T](context: HubContext, work: Callable[[Any], T]) -> T:
@@ -227,9 +221,10 @@ async def start_job(id: str, body: JobStart, context: Context, principal: Active
     placement = store.Placement(path_id(id), device_id(principal), body.placement)
 
     def work(connection: Any) -> dict[str, Any]:
-        if not store.claim(connection, placement, path_id(body.claim), now):
+        claimed = store.claim(connection, placement, path_id(body.claim), now)
+        if claimed is None:
             return {"order": None}
-        order = orders.order(connection, placement.job_id)
+        order = orders.order(connection, placement.job_id, first=claimed == "first")
         if order is None:
             store.refused(connection, placement, "no_order", now)
         return {"order": order}
@@ -249,8 +244,7 @@ async def end_job(id: str, body: JobEnd, context: Context, principal: ActiveDevi
         elif body.outcome == "lost":
             taken = store.lost(connection, placement, body.reason or "vm_lost", now, rows)
         else:
-            files: dict[str, str] = {file.list: file.csv for file in body.files}
-            taken = store.finished(connection, placement, rows, now, files=files)
+            taken = store.finished(connection, placement, rows, now)
         return {"taken": taken}
 
     return await _run(context, work)

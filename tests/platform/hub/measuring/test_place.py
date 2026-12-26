@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from datetime import timedelta
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
@@ -29,7 +30,7 @@ HEAD = "a" * 40
 CORE = "invented-org/core"
 UNIT, OTHER = ("test-results", "unit"), ("test-results", "other")
 ME, ORGS = ("response-times", "GET /v1/me"), ("response-times", "GET /v1/orgs")
-FILES = [{"list": "test-results", "csv": "test,last_run\n"}]
+NO_LISTS: list[str] = []
 
 
 @pytest.fixture
@@ -75,8 +76,9 @@ def run_of(scene: Moves, *jobs: store.Planned, name: str | None = CORE) -> UUID:
 
     def begin(connection: store.Connection) -> UUID:
         now, person = scene.now(), UUID(str(scene.desk.scene.writer.id))
-        run = store.start(connection, org_id=UUID(scene.desk.org), repo_id=repo, head=HEAD, now=now, person=person)
-        assert store.planned(connection, run.run_id, HEAD, jobs, now)
+        org = UUID(scene.desk.org)
+        run = store.start(connection, org_id=org, repo_id=repo, head=HEAD, lists=NO_LISTS, now=now, person=person)
+        assert store.planned(connection, run.run_id, jobs, now)
         return run.run_id
 
     return written(scene, begin)
@@ -173,10 +175,9 @@ def test_a_run_is_measured_and_entered_on_the_devices(scene: Moves) -> None:
     order = start(scene, device, job)
     assert (order["kind"], order["cpus"], order["rows"]) == ("enter", 2, [])
     assert [result["line"] for result in order["results"]] == ["line of other", "line of unit"]
-    assert end(scene, device, job, files=FILES)
+    assert end(scene, device, job)
     assert placed(scene) == 0
     assert scene.desk.rows("SELECT id, state FROM hub.measuring_run") == [(run, "publishing")]
-    assert scene.desk.rows("SELECT list, csv FROM hub.measuring_file") == [("test-results", FILES[0]["csv"])]
 
 
 def test_a_vm_that_measures_endpoints_is_alone_on_a_quiet_device(scene: Moves) -> None:
@@ -213,6 +214,36 @@ def test_the_free_share_of_a_device_stays_free(scene: Moves) -> None:
     assert placed(scene) == 1
 
 
+@pytest.mark.parametrize(
+    ("size", "budget", "used", "free", "admitted"),
+    [
+        ((16, "M5"), 98304, 0, 50, True),  # its 48 GiB leave half of 96 GiB
+        ((16, "M5"), 98304, 0, 51, False),
+        ((16, "M5"), 98304, 8192, 50, False),
+        ((12, "M6"), 32768, 0, 90, True),  # the whole device, which holds no VM
+        ((12, "M6"), 32768, 2048, 0, False),
+    ],
+)
+def test_the_memory_of_a_vm_is_that_of_its_class(
+    size: tuple[int, str], budget: int, used: int, free: int, admitted: bool
+) -> None:
+    job = store.Job(UUID(uuid7()), UUID(uuid7()), UUID(uuid7()), rules.TEST, size[0], (), None)
+    capacity = SimpleNamespace(vm_memory_budget_mib=budget, vm_memory_used_mib=used)
+    candidates = [SimpleNamespace(device_id="a", capacity=capacity, load=None)]
+    assert place._admits(job, free, {}, {"a": size[1]})(candidates, {}) == (candidates if admitted else [])
+
+
+def test_at_most_one_device_is_taken_whole(scene: Moves) -> None:
+    run_of(scene, vm(12, UNIT), vm(12, OTHER), vm(2, ("test-results", "small")))
+    assert placed(scene) == 1  # the small one; each device holds a VM
+    for device in (scene.short, scene.room):
+        for job in listed(scene, device):
+            assert end(scene, device, job)
+        scene.desk.online(device, {**ROOM, "vm_memory_used_mib": 0})
+    assert placed(scene) == 1
+    assert sorted(state for _kind, state, _reason in jobs(scene)) == ["done", "placed", "waiting"]
+
+
 def test_a_refused_vm_goes_to_the_next_device_and_waits_when_none_is_left(scene: Moves) -> None:
     run_of(scene, vm(4, UNIT))
     seen = []
@@ -227,6 +258,55 @@ def test_a_refused_vm_goes_to_the_next_device_and_waits_when_none_is_left(scene:
     online(scene)
     assert placed(scene) == 1
     assert host(scene)[1]["placement"] == 3
+
+
+def test_refused_vms_without_a_device_cost_one_try(scene: Moves, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Also after the hold: what found no device once is not tried again for every job of the same kind."""
+    run_of(scene, *(vm(4, ("test-results", f"run {number}")) for number in range(4)))
+    devices = [UUID(scene.short.id), UUID(scene.room.id)]
+    scene.desk.execute("UPDATE hub.measuring_job SET refused = %s, refused_at = %s", devices, scene.now())
+    step, tried = place._step, []
+
+    def counted(context: Any, job: store.Job, until: float) -> store.Placement | None:
+        tried.append(job.id)
+        return step(context, job, until)
+
+    monkeypatch.setattr(place, "_step", counted)
+    assert (placed(scene), len(tried)) == (0, 1)
+    later(scene, timedelta(seconds=refusal_hold()))
+    online(scene)
+    scene.desk.execute("UPDATE hub.measuring_setting SET free_percent = 90")
+    assert (placed(scene), len(tried)) == (0, 2)
+
+
+def test_one_pass_places_a_bounded_number_and_the_next_one_goes_on(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(place, "PER_PASS", 1)
+    run_of(scene, vm(4, UNIT), vm(4, OTHER))
+    assert [placed(scene), placed(scene), placed(scene)] == [1, 1, 0]
+
+
+def test_a_lost_vm_is_repeated_for_its_open_rows(scene: Moves) -> None:
+    run_of(scene, vm(4, UNIT, OTHER))
+    assert placed(scene) == 1
+    device, job = host(scene)
+    assert start(scene, device, job) is not None
+    assert end(scene, device, job, "lost", rows=[line(UNIT)])
+    assert jobs(scene) == [("test", "waiting", "vm_lost")]
+    assert placed(scene) == 1
+    device, job = host(scene)
+    assert start(scene, device, job)["rows"] == [{"list": "test-results", "entry": "other"}]
+
+
+def test_a_job_a_stop_holds_is_not_waited_for(scene: Moves) -> None:
+    """The stop waits for the placement lock next, which the placement holds."""
+    run = run_of(scene, vm(4, UNIT))
+    person = UUID(str(scene.desk.scene.writer.id))
+    with transaction(scene.context.pool) as connection:
+        store.stop(connection, run, person, scene.now(), org_id=UUID(scene.desk.org))
+        assert placed(scene) == 0
+    assert jobs(scene) == [("test", "unfinished", "stopped")]
 
 
 def test_a_vm_nobody_starts_or_ends_is_not_waited_for(scene: Moves) -> None:
@@ -253,6 +333,47 @@ def test_a_vm_nobody_starts_or_ends_is_not_waited_for(scene: Moves) -> None:
     assert jobs(scene) == [("test", "unfinished", "vm_silent")]  # the second loss
     assert not end(scene, device, job, rows=[line(UNIT)])
     assert scene.desk.rows("SELECT state, reason FROM hub.measuring_run") == [("failed", "nothing_measured")]
+
+
+def test_a_start_between_the_read_and_the_end_of_a_placement_counts(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The device starts the VM after the hub read it as not started: it keeps it."""
+    run_of(scene, vm(4, UNIT))
+    assert placed(scene) == 1
+    device, job = host(scene)
+    later(scene, rules.NOT_STARTED)
+    online(scene)
+    read, orders = store.watched, []
+
+    def watched(connection: store.Connection) -> list[store.Placed]:
+        found = read(connection)
+        orders.append(start(scene, device, job))
+        return found
+
+    monkeypatch.setattr(store, "watched", watched)
+    assert placed(scene) == 0
+    assert orders[0] is not None
+    assert jobs(scene) == [("test", "placed", None)]
+
+
+def test_a_vm_belongs_to_the_task_it_was_placed_for(scene: Moves) -> None:
+    """The device was chosen among those of that task's workgroup, so another task gets a placement of its own."""
+    run_of(scene, vm(4, UNIT))
+    assert placed(scene) == 1
+    device, job = host(scene)
+    other, _session = scene.task(state="working")
+    scene.desk.execute("UPDATE hub.measuring_setting SET task_id = %s", other)
+    assert start(scene, device, job) is None
+    assert jobs(scene) == [("test", "waiting", "no_order")]
+    assert placed(scene) == 1
+    device, job = host(scene)
+    claim = uuid7()
+    order = start(scene, device, job, claim)
+    assert order["task_id"] == str(other)
+    third, _session = scene.task(state="working")
+    scene.desk.execute("UPDATE hub.measuring_setting SET task_id = %s", third)
+    assert start(scene, device, job, claim) == order  # its answer was lost; the VM may run already
 
 
 def test_a_held_placement_lock_leaves_the_jobs_to_the_next_pass(
@@ -321,5 +442,4 @@ def test_the_largest_reports_and_orders_fit(scene: Moves) -> None:
     assert placed(scene) == 1
     device, job = host(scene)
     assert len(start(scene, device, job)["results"]) == 2000
-    text = "x" * (store.MAX_FILE_BYTES // 2)
-    assert end(scene, device, job, files=[{"list": name, "csv": text} for name in ("test-results", "response-times")])
+    assert end(scene, device, job)

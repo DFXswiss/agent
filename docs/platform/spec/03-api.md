@@ -5227,7 +5227,7 @@ The agent tool's `deploy pending` and `deploy sign` (ADR-849 step 7) read the op
 
 A measuring run renews every row of the two lists of a core repository at one commit of develop (`agent_hub.measuring`).
 No feature switch: the repositories of `measuring/repositories.json` that the organization lists can be measured.
-A start writes only the run; the job `measuring.plan` plans its VMs outside of the request, once the hub holds both lists of the head of develop.
+A start writes only the run; the job `measuring.plan` plans its VMs outside of the request, once the hub holds both lists of the run's commit, the newest head of develop whose lists the hub knew at the start (`lists_moved`: they changed before the plan, `lists_not_read`: not held within 15 minutes; both end the run).
 The job `measuring.place` puts the VMs on runner devices (spec 16 §18.1b).
 
 - Method and path: `GET /v1/orgs/{org}/measuring-runs?before`
@@ -5237,7 +5237,7 @@ The job `measuring.place` puts the VMs on runner devices (spec 16 §18.1b).
 - Method and path: `POST /v1/orgs/{org}/measuring-runs`
   - Auth, right: browser, `org:admin`
   - Answer: `{repo}` (`owner/name` in any case, the alias, or null for every measured repository) → `{runs:[{repo, alias, id, joined, reason}]}`; `joined` true: a run of the repository was under way and no second one began;
-    `id` null with the reason `not_read`: the hub does not know the head of develop yet, or `no_task`: the organization has no setting yet; a repository that is not measured `404 not_found`; audit `measuring_run.start` per run that began
+    `id` null with the reason `not_read`: the hub does not know the head of develop or its lists yet, or `no_task`: the organization has no setting yet; a repository that is not measured `404 not_found`; audit `measuring_run.start` per run that began
 - Method and path: `POST /v1/orgs/{org}/measuring-runs/{id}/stop`
   - Auth, right: browser, `org:admin`
   - Answer: `{}` → `{id, stopped:true}` (the results it has stay, E-66); an unknown or ended run `404 not_found`; audit `measuring_run.stop`
@@ -5975,12 +5975,11 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
   - Right: device
   - Request → Response: `{placement, claim}` → `{order}`: the start of a VM of a measuring run placed on the caller (field `measuring` of the device state), sent before the device obtains the VM; `placement` is the number the state lists, `claim` an ID the device makes for this start and repeats when the answer was lost.
     The order is `{org_id, wg_id, task_id, session_id, kind, cpus, timeout_seconds, head, url, rows, results}`: whom the VM is billed to, its size, GitHub's archive of the commit, the rows still to renew and, for `enter`, the lines to enter; it names no command.
-    `order` null: nothing may start, because the job ended or moved on, or because another claim shows that the runner restarted and lost its VM.
+    `order` null: nothing may start, because the job ended or moved on, because the organization's VMs belong to another task by now (the job is placed again), or because another claim shows that the runner restarted and lost its VM.
 - Endpoint: `POST /v1/device/measuring-jobs/{id}/end` **(ADR-2852)**
   - Right: device
-  - Request → Response: `{placement, outcome, reason?, rows?, files?}` → `{taken}`: `done`, `lost` (the platform's fault, with the `rows` that were finished) or `refused` (no VM ever existed).
+  - Request → Response: `{placement, outcome, reason?, rows?}` → `{taken}`: `done`, `lost` (the platform's fault, with the `rows` that were finished) or `refused` (no VM ever existed).
     `rows` are `{list, entry, line, verdict}` with the line the repository's own script printed; the hub leaves out a row it cannot keep, which then stays not finished.
-    `files` are the two lists with the results entered, `{list, csv}` of at most 1 MiB each, only of `enter`.
     `taken` false: the report does not fit the job any more; either way the device is done with it.
 - Endpoint: `GET /v1/device/pr-watch` **(ADR-608)**
   - Right: device:wg

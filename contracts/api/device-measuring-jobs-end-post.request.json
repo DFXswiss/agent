@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/device-measuring-jobs-end-post.request.json",
   "title": "POST /v1/device/measuring-jobs/{id}/end request",
-  "description": "body of POST /v1/device/measuring-jobs/{id}/end (03-api.md section 6.1, ADR-2852): the end of a VM of a measuring run on its device - done (it did its work, whatever the results are), lost (the platform's fault, with its reason and the rows that were finished) or refused (no VM ever existed, so nothing ran). rows are the finished rows with the line the repository's own script printed; the hub leaves a row out whose line or verdict it cannot keep, and that row stays not finished. files are the two lists with the results entered, only of a VM of the kind enter",
+  "description": "body of POST /v1/device/measuring-jobs/{id}/end (03-api.md section 6.1, ADR-2852): the end of a VM of a measuring run on its device - done (it did its work, whatever the results are), lost (the platform's fault, with its reason and the rows that were finished) or refused (no VM ever existed, so nothing ran). rows are the finished rows with the line the repository's own script printed; the hub leaves a row out whose line or verdict it cannot keep, and that row stays not finished",
   "type": "object",
   "properties": {
     "placement": {
@@ -53,26 +53,6 @@
           "entry",
           "line",
           "verdict"
-        ],
-        "additionalProperties": false
-      }
-    },
-    "files": {
-      "type": "array",
-      "maxItems": 2,
-      "items": {
-        "type": "object",
-        "properties": {
-          "list": {
-            "$ref": "#/$defs/list"
-          },
-          "csv": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "list",
-          "csv"
         ],
         "additionalProperties": false
       }

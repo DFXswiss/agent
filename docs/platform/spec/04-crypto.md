@@ -2316,7 +2316,7 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
 - Data: The two lists of a core repository, also of a private one, on `develop` and `staging` (ADR-2784, `hub.core_list`, `hub.core_list_row`): per file its fixed path, blob IDs, times and why it was refused;
   per row the name of the test run or endpoint, its time, duration, cores, result and until when it is ignored; never the file itself
   - Purpose: the overview page of a GitHub owner, what is red, due or ignored
-- Data: Of a measuring run of a core repository's develop (ADR-2852, `hub.measuring_run`, `hub.measuring_job`, `hub.measuring_row`, `hub.measuring_file`): the commit, its test runs and endpoints with the lines the repository's own script printed, the two list files with these results (the exception to E-67, ADR-2784 point 6), and the pull request it opened; never another file or a test's output
+- Data: Of a measuring run of a core repository's develop (ADR-2852, `hub.measuring_run`, `hub.measuring_job`, `hub.measuring_row`): the commit, the blob IDs of its two lists, its test runs and endpoints with the lines the repository's own script printed (the exception to E-67, ADR-2784 point 6), and the pull request it opened; never a file or a test's output
   - Purpose: keeping finished results across a restart, entering them in the repository's lists, the page of the runs
 - Data: The routing metadata of handed-over operations (ADR-538 §4b): the routes and the record of the transfer relay (no item, seal or size), and the URL of each central executor's archive channel, an operator's address the executor reports (`hub.central_channel`)
   - Purpose: naming the executor and its channel to the session's device

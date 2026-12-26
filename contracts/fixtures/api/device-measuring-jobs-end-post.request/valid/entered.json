@@ -1,10 +1,4 @@
 {
   "placement": 1,
-  "outcome": "done",
-  "files": [
-    {
-      "list": "test-results",
-      "csv": "test,last_run,duration_seconds,cpu_cores,result,ignored_until\n"
-    }
-  ]
+  "outcome": "done"
 }

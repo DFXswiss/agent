@@ -214,9 +214,6 @@
   "src/agent_hub/measuring/place.py": {
    "MAX_WAITING": "page"
   },
-  "src/agent_hub/measuring/store.py": {
-   "MAX_FILE_BYTES": "size"
-  },
   "src/agent_hub/centralbuilds/store.py": {
    "PUBLISHED_LIMIT": "page",
    "limit": "external"
@@ -5603,7 +5600,6 @@
    "/$defs/order/properties/timeout_seconds/maximum": "time"
   },
   "contracts/api/device-measuring-jobs-end-post.request.json": {
-   "/properties/files/maxItems": "size",
    "/properties/rows/maxItems": "size"
   },
   "contracts/api/repo-watches-add.request.json": {

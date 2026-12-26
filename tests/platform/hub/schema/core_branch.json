@@ -9,7 +9,8 @@
     ["head_sha", "text"],
     ["ci", "text"],
     ["ci_counts", "jsonb"],
-    ["read_at", "timestamp with time zone"]
+    ["read_at", "timestamp with time zone"],
+    ["lists_sha", "text"]
   ],
   "plaintext_allowed": [
     "repo_id"

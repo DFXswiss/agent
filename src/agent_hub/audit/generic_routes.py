@@ -84,8 +84,8 @@ A route belongs here only when a success may leave nothing worth a row of its ow
   an audit row each would only repeat that table. Their write log rows wait for their place in the chain while another
   transaction holds the audit lock (`agent_hub.audit.readwait.GUEST_LINK_ROUTES`), so no request of them waits;
 * it is the start or the end of a VM of a measuring run on its device (ADR-2852, `agent_hub.measuring`): `POST
-  /v1/device/measuring-jobs/{id}/start` and `.../end` are kept in `hub.measuring_job`, `hub.measuring_row` and
-  `hub.measuring_file` (their own record, never deleted, every change in `hub.row_history`), and a night has hundreds
+  /v1/device/measuring-jobs/{id}/start` and `.../end` are kept in `hub.measuring_job` and `hub.measuring_row`
+  (their own record, never deleted, every change in `hub.row_history`), and a night has hundreds
   of such VMs, so an audit row each would only repeat those tables; the start and the stop of a run write their own
   rows. Their write log rows wait for their place in the chain (`agent_hub.audit.readwait.MEASURING_ROUTES`).
 

@@ -17,6 +17,7 @@
     ["refused_at", "timestamp with time zone"],
     ["claim", "uuid"],
     ["started_at", "timestamp with time zone"],
+    ["session_id", "uuid"],
     ["waits_since", "timestamp with time zone"]
   ],
   "indexes": [
@@ -31,7 +32,7 @@
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
     "columns": [
-      "ADR-2852, migration 20261226105500_measuring_runs: one VM of a measuring run; its placement, claim and losses since",
+      "ADR-2852, migration 20261226105500_measuring_runs: one VM of a measuring run; its placement, claim, session and losses since",
       "20261226190000_measuring_placements"
     ],
     "writer": [

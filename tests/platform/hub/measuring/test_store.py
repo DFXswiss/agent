@@ -13,8 +13,8 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.measuring import rules, store
 
 NOW = datetime(2026, 12, 27, 1, 0, tzinfo=UTC)
-HEAD, PLANNED_HEAD = "a" * 40, "d" * 40
-ORG, PERSON, DEVICE, OTHER = (UUID(uuid7()) for _ in range(4))
+HEAD, LISTS = "a" * 40, ["d" * 40, "e" * 40]
+ORG, PERSON, DEVICE, OTHER, SESSION = (UUID(uuid7()) for _ in range(5))
 TASKS, PULLS = ("test-results", "hub/tasks"), ("test-results", "hub/pulls")
 ME, ORGS = ("response-times", "GET /v1/me"), ("response-times", "GET /v1/orgs")
 PLAN = [
@@ -22,7 +22,6 @@ PLAN = [
     store.Planned(rules.TEST, 2, 900, (PULLS,)),
     store.Planned(rules.TIME, 1, 60, (ME, ORGS)),
 ]
-FILES = {"test-results": "test,last_run\n", "response-times": "endpoint,duration_ms\n"}
 
 
 def listed(writer: psycopg.Connection[Any], name: str) -> UUID:
@@ -40,11 +39,12 @@ def repo(writer: psycopg.Connection[Any]) -> UUID:
 
 
 def begin(writer: psycopg.Connection[Any], repo: UUID, **cause: Any) -> store.Started:
-    return store.start(writer, org_id=ORG, repo_id=repo, head=HEAD, now=NOW, **(cause or {"person": PERSON}))
+    cause = cause or {"person": PERSON}
+    return store.start(writer, org_id=ORG, repo_id=repo, head=HEAD, lists=LISTS, now=NOW, **cause)
 
 
 def plan(writer: psycopg.Connection[Any], run_id: UUID, jobs: list[store.Planned] = PLAN) -> bool:
-    return store.planned(writer, run_id, PLANNED_HEAD, jobs, NOW)
+    return store.planned(writer, run_id, jobs, NOW)
 
 
 def stop(writer: psycopg.Connection[Any], run_id: UUID) -> list[UUID] | None:
@@ -53,7 +53,7 @@ def stop(writer: psycopg.Connection[Any], run_id: UUID) -> list[UUID] | None:
 
 def take(writer: psycopg.Connection[Any], device: UUID = DEVICE) -> store.Placement:
     """The next waiting job, placed on the device."""
-    placed = store.place(writer, store.waiting(writer, 1)[0].id, device, NOW)
+    placed = store.place(writer, store.waiting(writer, 1)[0].id, device, NOW, SESSION)
     assert placed is not None
     return placed
 
@@ -99,8 +99,8 @@ def test_a_run_goes_from_its_start_to_its_pull_request(writer: psycopg.Connectio
     assert state(writer, run_id) == ("listing", None)
     assert plan(writer, run_id)
     assert not plan(writer, run_id)  # it has its plan
-    head = writer.execute("SELECT head FROM hub.measuring_run WHERE id = %s", (run_id,)).fetchone()
-    assert head == (PLANNED_HEAD,)  # the commit its lists belong to
+    kept = writer.execute("SELECT head, lists FROM hub.measuring_run WHERE id = %s", (run_id,)).fetchone()
+    assert kept == (HEAD, LISTS)
     assert [found.cores for found in store.waiting(writer, 5)] == [2, 4, 1]  # the longest first
     jobs = {name: take(writer) for name in ("pulls", "tasks", "times")}
     for name, rows in (("pulls", [report(PULLS, "fail")]), ("tasks", [report(TASKS)]), ("times", [report(ME)])):
@@ -113,10 +113,8 @@ def test_a_run_goes_from_its_start_to_its_pull_request(writer: psycopg.Connectio
         ("test-results", "line of hub/pulls"),
         ("test-results", "line of hub/tasks"),
     ]
-    assert store.finished(writer, take(writer), [], NOW, files=FILES)
+    assert store.finished(writer, take(writer), [], NOW)
     assert state(writer, run_id) == ("publishing", None)
-    kept = writer.execute("SELECT list, csv FROM hub.measuring_file WHERE run_id = %s", (run_id,)).fetchall()
-    assert dict(kept) == FILES
     assert store.published(writer, run_id, "b" * 40, 7, NOW)
     assert state(writer, run_id) == ("done", None)
     assert not store.published(writer, run_id, "c" * 40, 8, NOW)
@@ -193,12 +191,9 @@ def test_a_vm_lost_after_its_last_row_is_done(writer: psycopg.Connection[Any], r
     assert state(writer, run_id) == ("entering", None)
 
 
-@pytest.mark.parametrize("files", [None, {"test-results": ""}, {"test-results": "\0"}, {"test-results": "x" * 2**21}])
-def test_the_entering_vm_without_usable_files_is_repeated_once(
-    writer: psycopg.Connection[Any], repo: UUID, files: dict[str, str] | None
-) -> None:
+def test_the_vm_that_enters_the_results_is_repeated_once(writer: psycopg.Connection[Any], repo: UUID) -> None:
     run_id = entering(writer, repo)
-    assert store.finished(writer, take(writer), [], NOW, files=files)
+    assert store.lost(writer, take(writer), "vm_lost", NOW)
     assert state(writer, run_id) == ("entering", None)
     assert store.lost(writer, take(writer), "vm_lost", NOW)
     assert state(writer, run_id) == ("failed", "enter_unfinished")
@@ -222,8 +217,9 @@ def test_a_refused_vm_costs_no_repetition(writer: psycopg.Connection[Any], repo:
 def test_a_start_is_repeated_but_a_restarted_runner_lost_the_vm(writer: psycopg.Connection[Any], repo: UUID) -> None:
     _run_id, jobs = measuring(writer, repo)
     first, claim = jobs["times"], UUID(uuid7())
-    assert store.claim(writer, first, claim, NOW)
-    assert store.claim(writer, first, claim, NOW)  # its answer was lost
+    assert store.claim(writer, first, claim, NOW) == "first"
+    assert not store.refused(writer, first, "not_started", NOW, unstarted=True)
+    assert store.claim(writer, first, claim, NOW) == "again"  # its answer was lost
     assert not store.claim(writer, first, UUID(uuid7()), NOW)
     assert job(writer, first.job_id, "state, reason, losses, claim") == ("waiting", "runner_restarted", 1, None)
 
@@ -270,7 +266,7 @@ def test_results_are_entered_before_the_tests_of_another_run(writer: psycopg.Con
 def test_a_run_whose_pull_request_cannot_be_written_fails(writer: psycopg.Connection[Any], repo: UUID) -> None:
     run_id = entering(writer, repo)
     assert not store.unpublished(writer, run_id, "refused", NOW)  # it is not that far
-    assert store.finished(writer, take(writer), [], NOW, files=FILES)
+    assert store.finished(writer, take(writer), [], NOW)
     assert state(writer, run_id) == ("publishing", None)
     assert store.unpublished(writer, run_id, "refused", NOW)
     assert state(writer, run_id) == ("failed", "refused")
@@ -293,7 +289,7 @@ def test_a_stopped_run_takes_nothing_any_more(writer: psycopg.Connection[Any], r
     assert stop(writer, run_id) == [DEVICE]  # it ends the two VMs it still holds
     assert stop(writer, run_id) is None
     assert store.waiting(writer, 5) == []
-    assert store.place(writer, waits.job_id, DEVICE, NOW) is None
+    assert store.place(writer, waits.job_id, DEVICE, NOW, SESSION) is None
     tasks = jobs["tasks"]
     assert not store.claim(writer, tasks, UUID(uuid7()), NOW)
     assert not store.finished(writer, tasks, [report(TASKS)], NOW)
@@ -305,7 +301,7 @@ def test_a_stopped_run_takes_nothing_any_more(writer: psycopg.Connection[Any], r
 def test_a_report_of_another_device_or_job_changes_nothing(writer: psycopg.Connection[Any], repo: UUID) -> None:
     run_id, jobs = measuring(writer, repo)
     tasks = jobs["tasks"]
-    assert store.place(writer, tasks.job_id, OTHER, NOW) is None
+    assert store.place(writer, tasks.job_id, OTHER, NOW, SESSION) is None
     foreign = store.Placement(tasks.job_id, OTHER, tasks.number)
     assert not store.finished(writer, foreign, [report(TASKS)], NOW)
     assert not store.finished(writer, store.Placement(UUID(uuid7()), DEVICE, 1), [], NOW)
