@@ -793,11 +793,11 @@ The sums per event, with their runs and the basis of each estimate in `tests/pla
 - Push to `main` — 273 s: 249 for `platform tests`, on a measurement from before main held that step, 15 for `web checks and release build`, 4 for `check` and 5 for `static`.
 
 The runs of `web checks and release build` on a pull request replaced its estimate of 202 s with their longest time, 194 s, before ADR-2775; since then it installs `login` and the cached environment, and its cold runs took at most 166 s, so 194 s stays its figure; `tests/platform/test_ci_budget.py` names the run of each figure.
-The sum of a cold pull request update stays within the warning limit of 540 s; the warm figure is measured on the next run of the branch of ADR-2775.
+The sum of a cold pull request update stays within the warning limit of 540 s; the warm run of the branch of ADR-2775 took 364 s with the dispatch (run 51945072520 and its run of `static` 51945074512), named beside the cold figures, which stay.
 `tests/platform/test_ci_budget.py` sums every automatic job of every automatic workflow per event, fails above 600 s and checks that it names exactly the automatic jobs the workflow files run for each event.
 The job `check` of `platform-pr-check` compares the whole event with the budget ([ADR-2775](docs/platform/adr/2775-caches-of-the-light-checks-and-the-budget-of-the-event.md)).
 It sums the running time of the jobs of its run, the static checks included, the jobs of the run of `platform-static` for the same head and event, and the longest measured other automatic work of the event, 13 s for a dispatch and 71 s for a push.
-Where the run of `platform-static` cannot be read, its figure counts: 2 s measured for a dispatch and the merge queue, an estimate of 5 s for a push.
+Where the run of `platform-static` cannot be read, its figure counts: 2 s for a dispatch, measured, and for the merge queue, which is off and so unmeasured, the same figure of a dispatch; an estimate of 5 s for a push.
 It warns when that total passes 540 s; the warning never fails or cancels a job.
 The light jobs that install the platform's Python packages keep that environment in a cache, and `platform tests` also keeps mypy's results ([ADR-2775](docs/platform/adr/2775-caches-of-the-light-checks-and-the-budget-of-the-event.md)).
 A run reads only caches its own ref wrote and, on a branch other than `develop`, `staging` and `main`, those of `develop`; it saves only on a push or a dispatch, under its own ref and after every check passed, so no cache a pull request's branch wrote reaches `develop`, `staging` or `main`.
