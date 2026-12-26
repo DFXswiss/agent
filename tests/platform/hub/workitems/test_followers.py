@@ -568,25 +568,26 @@ def test_a_failure_of_a_replaced_follow_does_not_count_against_the_new_one(
 
 
 def test_a_plain_write_of_a_sub_task_never_waits_for_the_trees(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Review of #1957: a write that names no field of the hierarchy holds the sub-task's row; the parent's move commits
-    while it reads the parent, and a pass of the job then holds the trees' lock and waits for that row. The write leaves
-    the topic as it is - it never takes the trees' lock after its row's - so no circle of waits, and every statement
-    stays within 100 ms (the repository's guard, `statement_budget`)."""
+    """Review of #1957: a write that names no field of the hierarchy holds the audit lock and the sub-task's row (the
+    one lock order, `agent_hub.sessions.taskstate`) and reads the parent, which moved before; a pass of the job then
+    holds the trees' lock and waits for the audit lock. The write leaves the topic as it is - it never takes the trees'
+    lock after its row's - so no circle of waits, and every statement stays within 100 ms (the repository's guard,
+    `statement_budget`). The parent's move cannot commit inside the write: it takes the audit lock as well."""
     a, b = topic(desk), topic(desk)
     story, subs = _story(desk, a, 2)
+    assert fields(desk, story, {"topic_id": b}).status_code == 200
     real = task_fields._parent
     job: list[int] = []
     threads: list[threading.Thread] = []
 
     def parent(connection: Any, task: Any, parent_id: Any) -> Any:
         if str(task.id) == subs[0] and not threads:
-            # the parent's move commits now, between what the write read before and its read of the parent
-            assert fields(desk, story, {"topic_id": b}).status_code == 200
+            # the write holds its locks now; the job's step takes the trees' lock and waits for them
             threads.append(threading.Thread(target=lambda: job.append(_run(desk))))
             threads[0].start()
             deadline = time.monotonic() + 10
             while _waiting(desk) == 0:
-                assert time.monotonic() < deadline, "the job's step never waited for the sub-task's row"
+                assert time.monotonic() < deadline, "the job's step never waited for the write"
                 time.sleep(0.02)
         return real(connection, task, parent_id)
 

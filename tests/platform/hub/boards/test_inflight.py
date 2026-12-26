@@ -9,7 +9,12 @@ its value, and a move "to the end" (after the last task the mover sees) stands b
 
 Each case holds an insert open in a transaction (the previous hub code's insert, ranked by the trigger), runs the move
 through the route, then commits the insert; the model test interleaves random moves with creates, some held open, and
-compares the final order with a model of the rule."""
+compares the final order with a model of the rule.
+
+An insert takes its rank before its row is written and the global audit lock after it (the trigger
+`task_core_pull_titles`), and a move takes the audit lock before it reads its gap. So the two meet in one order only:
+the insert has its rank and still waits for the audit lock the move holds. Every case holds that moment (`ranked_only`);
+`test_concurrency.py` has the other one, a move that waits for an insert that holds the audit lock."""
 
 from __future__ import annotations
 
@@ -17,6 +22,7 @@ import random
 from contextlib import ExitStack
 from typing import Any
 
+import psycopg
 import pytest
 
 from agent_hub.boards import rank
@@ -30,6 +36,13 @@ INSERT = (
     " RETURNING rank"
 )
 FUTURE = 3_000_000_000_000_000  # microseconds since 1970: in the year 2065, ahead of the database's clock
+
+
+@pytest.fixture(autouse=True)
+def ranked_only(owner: psycopg.Connection[Any]) -> None:
+    """An insert stands where it has its rank and does not hold the audit lock yet: the trigger that takes that lock
+    after the row is off in this test's own database (it only prepares the pull requests of the task's title)."""
+    owner.execute("ALTER TABLE hub.task DISABLE TRIGGER task_core_pull_titles")
 
 
 class Held:
