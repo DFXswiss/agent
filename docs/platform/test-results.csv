@@ -317,7 +317,7 @@ runner/github: quota and budgets,2026-12-25T02:53:29Z,179.874,4,pass,
 
 runner/github: watch,2026-12-25T04:32:20Z,69.892,4,pass,
 
-runner/guest link and inbox,2026-12-25T05:37:16Z,112.335,4,pass,
+runner/guest link and inbox,2026-12-26T14:27:44Z,69.453,2,pass,
 
 runner/install and metrics,2026-12-25T04:42:47Z,32.967,4,pass,
 
@@ -347,7 +347,7 @@ runner/sessions,2026-12-24T13:34:30Z,163.356,4,pass,
 
 runner/store pool,2026-12-25T20:33:09Z,80.890,2,pass,
 
-runner/subagents,2026-12-24T13:59:03Z,169.591,4,pass,
+runner/subagents,2026-12-26T14:29:31Z,56.698,2,pass,
 
 runner/sync,2026-12-25T12:15:57Z,103.467,4,pass,
 
