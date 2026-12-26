@@ -20,6 +20,7 @@ import { AppEnvProvider } from '../../../src/ui/shell/context';
 import { putSealed, sealed, setSwitch } from '../../core/work/fixtures';
 import { taskWorld, type TaskWorld } from '../../core/tasks/world';
 import { appStandIn } from '../app-stand-in';
+import { explained } from '../explained';
 
 afterEach(cleanup);
 
@@ -220,7 +221,7 @@ describe('the issue types', () => {
       return { type: ownType(last(target), body) };
     });
     await mount(t, `/o/${t.org}/settings/issue-types`);
-    expect(await screen.findByTestId('workconfig.types.empty')).toHaveTextContent('Add one with "New type"');
+    expect(await screen.findByTestId('workconfig.types.empty')).toHaveTextContent('add one with "New type"');
     fireEvent.click(screen.getByTestId('workconfig.types.new'));
     const dialog = await screen.findByTestId('workconfig.type.dialog');
     expect(dialog).toHaveAccessibleName('New issue type');
@@ -306,6 +307,7 @@ describe('the issue types', () => {
     // the row is stored with its level: the level is no longer a choice, it is said as fixed
     expect(within(dialog).queryByTestId('workconfig.type.level')).toBeNull();
     expect(within(dialog).getByTestId('workconfig.type.level-fixed')).toHaveTextContent('Sub-task level');
+    expect(dialog).toHaveTextContent('The level of a saved type never changes.');
     // a changed icon is stored with the stored level, never another one
     const icons = within(dialog).getAllByTestId('workconfig.type.icon') as HTMLInputElement[];
     fireEvent.click(icons.find((input) => input.value === 'spike')!);
@@ -504,6 +506,8 @@ describe('the issue types', () => {
     types(t, () => [ownType(id(1))]);
     await mount(t, `/o/${t.org}/settings/issue-types`);
     expect(await screen.findByTestId('workconfig.types.readonly')).toBeInTheDocument();
+    expect(explained('workconfig.types.info')).toContain('A task has one of these types.');
+    expect(screen.getByTestId('workconfig.types.built-in')).toHaveTextContent('cannot be changed');
     expect(screen.queryByTestId('workconfig.types.new')).toBeNull();
     expect(screen.queryByTestId('workconfig.type.menu')).toBeNull();
     cleanup();
@@ -577,6 +581,7 @@ describe('the resolutions', () => {
       expect(within(item).getByTestId('workconfig.resolution.menu')).toHaveAttribute('data-flips-up', 'true');
     }
     expect(screen.getByTestId('workconfig.resolutions.built-in')).toHaveTextContent('The built-in resolution "Done"');
+    expect(explained('workconfig.resolutions.info')).toContain('A task takes a resolution when it is done');
     expect(screen.getByTestId('workconfig.resolutions.overview.show-all')).toHaveTextContent('Show all 11');
     expect(screen.getByTestId('workconfig.resolutions.overview.remainder')).toHaveTextContent('(1)');
     expect(t.client.of(`GET /v1/scopes/${t.org}/events`)[0]!.target).toContain('kinds=resolution.profile');

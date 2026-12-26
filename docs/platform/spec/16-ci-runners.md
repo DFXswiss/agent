@@ -2011,7 +2011,7 @@ before the hub's link.
 A job that is not taken is not acquired and stays at GitHub.
 
 ### 17.4 VM, capacity and runner process
-- `capacity`: `WorkVms.can_start(cpus, kind=ci)` (the cores the check names, §7.2) - ready image and boundary, a free slot, the device's one admission (`agent_runner.admission`, kind `ci`, fewest active first) and the measured disk room (no quota since #1855).
+- `capacity`: `WorkVms.can_start(cpus, kind=ci)` (the cores the check names, §7.2) - ready image and boundary, a free slot account, the device's one admission (`agent_runner.admission`, kind `ci`, fewest active first) and the measured disk room (no quota since #1855).
   The controller acquires a job only while this holds (§6.6: no job without capacity); otherwise the check stays queued at the controller and starts here once `can_start` holds.
   When it does not hold, `capacity` also answers what keeps the VM (`reason`, `area.ROOM_REASONS`: `WorkVms.start_refusal` names `image`, `slot`, the admission's reason `cpu`, `memory`, `disk`, `macos` or `turn`, or `disk` for the disk room); a runner before this answers only `fits`.
   When it does not hold and the controller names the owner, `capacity` asks the hub whether another device of the owner's workgroup has room and answers `elsewhere` (ML-20, §18.1a); the check then runs there.
@@ -2484,7 +2484,8 @@ The source's signal is its own: `ci_place` of the device state comes with `ci_pl
 
 1. **Room**: When the controller's device has no room for the check's VM (`capacity` of step 5 names a reason), the controller asks `capacity` again with the head's owner; while the device state names `ci_place` true, the CI area asks the hub (`POST /v1/device/ci-placements/room`) whether an eligible device of the owner's workgroup has room and answers `elsewhere` when one has.
    Eligible are the devices the hub would admit the check's CI VM on (assigned to the workgroup, the pull request's link registered, `agent_hub.capacity.starts._owner`), online, at the minimum runner version, with credit, announcing `ci.placed_check`, whose class offers the cores.
-   Room is a free VM slot and 2 GiB of the VM memory budget per core after the checks placed there whose VM the device's capacity sample cannot show yet (the room the central builds are placed by, §18.8).
+   Room is what the check's VM itself takes: its cores of the free CPU, its RAM of the free RAM and its disk of the free disk ([ADR-2928](../adr/2928-a-device-takes-work-by-what-its-disk-really-holds.md), `agent_hub.capacity.single.short`), after the checks placed there whose VM the device's capacity sample cannot show yet.
+   The central builds are placed by the same room (§18.8); no number of free VMs is asked.
    These are every `placed` check and every `running` one claimed after the sample (`store.SAMPLED_SQL`: the device's own measurement time less 60 s, else when the hub stored the capacity), since the target claims a check before its VM exists (step 3) and the sample shows that VM only from the device's next report after the claim.
    The controller's own device is one candidate like every other, ordered by occupancy (ADR-1452).
    Among devices of equal occupancy the order is that of every other placement since ML-22 (ADR-2020 D-2020-15, `agent_hub.scheduler.core.free_ordered`, `core.free_key`): while the switch `placement_free_figure` is on and every device with room has a stored free figure, the freer device first; else, and always while the switch is off, the lower load score first, as before.
