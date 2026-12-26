@@ -49,6 +49,7 @@ import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { RequestError, requestErrorCode, type RequestsContext } from '../requests/client';
 import type { StoreState } from '../store';
+import { logsIncomplete } from '../store/slices/orgs';
 import { meOrgs } from '../account/session';
 import { adminOrgIds, orgSubscriptionsOn } from '../subscriptions/orgs';
 import { featureOn } from '../work/features';
@@ -118,10 +119,13 @@ export interface KasMoveTargets {
 
 /** The organizations among `orgs` the user joined by its own act: not by `admit` (ADR-060), and by itself or an agent
  *  that no verified log of the user's organizations revokes, or confirmed since (`anchored`) - the tool's
- *  `trust.agreed`. */
+ *  `trust.agreed`. None while the log of any of the user's organizations, a private one too, is missing or blocked
+ *  (`logsIncomplete`): it may hold that agent's revocation. */
 function joinedItself(state: StoreState, orgs: readonly string[]): string[] {
-  const { userId } = state.me;
+  const { userId, profile } = state.me;
   if (userId === null || orgs.length === 0) return [];
+  const all = meOrgs(profile).map((item) => item.org_id);
+  if (logsIncomplete(state.orgs, all)) return [];
   const logs = Object.values(state.orgs.byId).flatMap((entry) =>
     entry.log === null || entry.blocked !== null ? [] : [entry.log.state],
   );

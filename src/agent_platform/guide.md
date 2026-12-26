@@ -2973,10 +2973,11 @@ operation `task.mode` with the quote of your user's instruction).
 The steps of the person - removing a passkey, confirming or revoking an agent, rotating the credential key, the
 person's approvals of held messages, mails and sessions and their settings, and `org catch-up --trust` - run here as on
 your user's own computer, and the hub decides them.
-Making somebody an admin of an organization (`org invite`, `org admit` or `member role` with `--role admin`) is such a
-step here too: your user confirms it first, one admin per request (ADR-1528 section 3).
+Making somebody an admin of an organization (`org invite`, `org admit` or `member role` with `--role admin`) needs your
+user's confirmation as well, but only here, not on your user's own computer: one admin per request (ADR-1528
+section 3).
 While the switch `step_confirmation` is on, every agent of an account with a passkey, local or hosted, gets
-`confirmation_required` for such a step: tell your user to confirm it in the web (Settings, "Confirmations", with the
+`confirmation_required` for a step of the person, and you for a new admin too: tell your user to confirm it in the web (Settings, "Confirmations", with the
 passkey), and the tool waits for the decision and repeats exactly the same request once (ADR-1750 gap G1).
 Only a few steps are still refused here (`not_in_session`, whose `next` lists them): adding a passkey, a new recovery
 code, the laptop bridge and the commands that act on the computer the tool runs on; `agents revoke --all` and

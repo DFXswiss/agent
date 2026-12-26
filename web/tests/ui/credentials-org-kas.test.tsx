@@ -28,7 +28,7 @@ import type { PlatformConfig } from '../../src/core/config/check';
 import { setConfig } from '../../src/core/store/slices/config';
 import { setProfile } from '../../src/core/store/slices/me';
 import { frames as connectionFrames } from '../../src/core/store/slices/connection';
-import { ensureOrg, setLog } from '../../src/core/store/slices/orgs';
+import { blockOrg, ensureOrg, setLog } from '../../src/core/store/slices/orgs';
 import { OVERVIEW_LIMIT } from '../../src/ui/calm/Overview';
 import { CLOCK_MS } from '../../src/ui/calm/TimeLabel';
 import { REFRESH_MS as SUBSCRIPTIONS_REFRESH_MS } from '../../src/ui/subscriptions/useSubscriptions';
@@ -358,6 +358,31 @@ describe('the organization a KAS login moves to', () => {
     expect(await target(joined.org)).toBeChecked();
     expect(await target(w.t.org)).not.toBeChecked();
   });
+
+  it.each(['missing', 'blocked'] as const)(
+    'preselects nothing while the log of another organization of the user is %s: the choice stays possible',
+    async (gap) => {
+      const w = await kasWorld();
+      const own = await addOrg(w, true);
+      if (gap === 'blocked') {
+        blockOrg(w.t.store, own.org, { code: 'signature_invalid', stored: null, served: null, lh: null });
+      } else {
+        w.t.store.update('orgs', (orgs) => ({
+          ...orgs,
+          byId: { ...orgs.byId, [own.org]: { ...orgs.byId[own.org]!, log: null } },
+        }));
+      }
+      await seed(w.t, 'kas', KAS, { id: OWN_RECORD_ID });
+      show(w);
+      expect(await target(w.t.org)).not.toBeChecked();
+      const move = screen.getByTestId('credentials.item.kas.move');
+      expect(move).toBeDisabled();
+      fireEvent.click(await target(w.t.org));
+      expect(move).toBeEnabled();
+      fireEvent.click(move);
+      await waitFor(() => expect(w.kas.stored).not.toBeNull());
+    },
+  );
 
   it('never moves to another organization when the chosen one stops being a target before "Move"', async () => {
     const w = await kasWorld();
