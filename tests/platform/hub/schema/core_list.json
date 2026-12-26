@@ -1,0 +1,38 @@
+{
+  "columns": [
+    ["org_id", "uuid"],
+    ["repo_id", "uuid"],
+    ["branch", "text"],
+    ["list", "text"],
+    ["path", "text"],
+    ["seen_sha", "text"],
+    ["seen_at", "timestamp with time zone"],
+    ["blob_sha", "text"],
+    ["written_at", "timestamp with time zone"],
+    ["refused_sha", "text"],
+    ["refused", "text"]
+  ],
+  "primary_key": ["repo_id", "branch", "list"],
+  "closed": [
+    ["branch", ["develop", "staging"]],
+    ["list", ["test-results", "response-times"]],
+    ["refused", ["unreadable", "too_large"]]
+  ],
+  "plaintext_allowed": [
+    "repo_id",
+    "branch",
+    "path"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "primary_key": [
+      "one list of a core repository on one branch (ADR-2784, migration 20261226090000_core_lists)"
+    ],
+    "plaintext_allowed": [
+      "a core repository, one of two fixed branch names and the fixed path of its list"
+    ],
+    "writer": [
+      "overwritten, never deleted (E-66, migration 20261226090000_core_lists)"
+    ]
+  }
+}

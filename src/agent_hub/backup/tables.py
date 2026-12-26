@@ -338,6 +338,9 @@ RULES: tuple[TableRule, ...] = (
     TableRule("core_repo", ORG_ROWS),
     TableRule("installation_reach", ORG_ROWS),
     TableRule("core_branch", ORG_ROWS),
+    # its lists of test runs and response times, the file before its rows (ADR-2784)
+    TableRule("core_list", ORG_ROWS),
+    TableRule("core_list_row", ORG_ROWS),
     TableRule("core_pull", ORG_ROWS),
     # the records of a pull request, the to-dos of a task they opened and their findings (docs/platform/
     # pull-request-records.md): after the repository and the task rows, before the review rows that name a record; a

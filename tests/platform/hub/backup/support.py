@@ -533,6 +533,17 @@ class Estate:
                 (new_id(), org, core_repo, now, "a" * 40),
             ),
             (
+                # its list of response times on that branch with one ignored row (ADR-2784)
+                "INSERT INTO hub.core_list (org_id, repo_id, branch, list, path, seen_sha, seen_at, blob_sha,"
+                " written_at) VALUES (%s, %s, 'develop', 'response-times', 'docs/response-times.csv', %s, %s, %s, %s)",
+                (org, core_repo, "c" * 40, now, "c" * 40, now),
+            ),
+            (
+                "INSERT INTO hub.core_list_row (org_id, repo_id, branch, list, entry, state, at, duration,"
+                " ignored_until) VALUES (%s, %s, 'develop', 'response-times', 'GET /v1/me', 'run', %s, 12.5, %s)",
+                (org, core_repo, now, now),
+            ),
+            (
                 "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, labels, state, base,"
                 " head, head_sha, created_at, updated_at, review_decision, mergeable, mergeable_head_sha, class,"
                 " counted, merge_ready, release, read_at, written_by) VALUES (%s, %s, %s, 7, 'Fix a typo', 'someone',"
