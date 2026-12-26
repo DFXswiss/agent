@@ -68,7 +68,7 @@ from agent_hub.sessions import review2
 from agent_hub.subscriptions import verdict
 from tests.platform import hub_call_inventory as inventory
 from tests.platform import test_access_candidates_known_over as known_check
-from tests.platform.hub import statement_budget
+from tests.platform.hub import scheduler_hold, statement_budget
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import CAPACITY
 from tests.platform.hub.models.support import Keys
@@ -301,18 +301,19 @@ def _timed(
 ) -> list[tuple[float, float]]:
     """`(hub, client)` seconds of each of `tries` requests: the hub's own measure of the request (module docstring)
     and the client's; `before` runs ahead of each, outside the measure. The placements a request leaves for the
-    scheduler's worker (ADR-2431) are done outside the measure as well: they are no part of its answer, and the worker
-    would hold the audit lock into the next one. Each request decided over every candidate."""
+    scheduler's worker (ADR-2431) are no part of its answer: the worker is held until the client has the answer
+    (`scheduler_hold.held`; otherwise the test client waits for the placement inside the call) and is done before the
+    next one. Each request decided over every candidate."""
     found = []
     for _ in range(tries):
         scheduler_signals.wait()
         before()
         decided = _decided(keys)
         caplog.clear()
-        started = time.perf_counter()
-        call()
-        client = time.perf_counter() - started
-        scheduler_signals.wait()
+        with scheduler_hold.held():
+            started = time.perf_counter()
+            call()
+            client = time.perf_counter() - started
         lines = [line for record in caplog.records if (line := HUB_LINE.search(record.getMessage())) is not None]
         assert len(lines) == 1, [record.getMessage() for record in caplog.records]
         assert _decided(keys) == decided + 1
