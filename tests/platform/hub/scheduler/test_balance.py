@@ -43,9 +43,9 @@ NOW = datetime(2026, 12, 4, 15, 39, 0, tzinfo=UTC)
 
 def roomy(candidates: list[Candidate]) -> tuple[str, ...]:
     """The eligibility, written out a second time: room for the session and not refused (ADR-819 section 5), and of
-    those only the ones without a strain while one of them has none (ADR-910: here a device without a free slot)."""
+    those only the ones without a strain while one of them has none (ADR-910: here a device whose free RAM is short)."""
     found = [item for item in candidates if item.fit().level > 0 and not item.refused]
-    free = [item for item in found if item.capacity.vm_slots_free > 0]
+    free = [item for item in found if item.capacity.host_free_mib * 10 >= item.capacity.vm_memory_budget_mib]
     return tuple(item.device_id for item in (free or found))
 
 
@@ -116,12 +116,11 @@ class World:
         self.stored = {host.device_id: score(self.cpu_use_pct(host, tick), self.memory_use_pct(host)) for host in HOSTS}
 
     def candidate(self, host: Host, wg: str) -> Candidate:
-        stale = any(device == host.device_id for device, _wg in self.refused)
+        free_mib = (host.slots - self.slots_used(host.device_id)) * VM_MIB
         capacity = Capacity(
             vm_memory_budget_mib=host.slots * VM_MIB,
-            vm_slots_total=host.slots,
-            vm_slots_free=0 if stale else host.slots - self.slots_used(host.device_id),
             sessions_per_vm=VM_SESSIONS,
+            optional={"memory_measured_free_mib": free_mib, "memory_free_mib": free_mib},
         )
         own = self.on(host.device_id, wg)
         vms = tuple(
@@ -133,8 +132,9 @@ class World:
             online=True,
             capacity=capacity,
             vms=vms,
-            refused=(host.device_id, wg) in self.refused,
+            refused=any(device == host.device_id for device, _wg in self.refused),
             load=Load(score=self.stored[host.device_id], measured_at=NOW),
+            session_memory_mib=VM_MIB,
         )
 
     def accepts(self, host: Host, wg: str) -> bool:
@@ -262,7 +262,7 @@ def test_a_burst_within_one_interval_lands_on_one_device() -> None:
     placed = [world.place(wg, 0) for _ in range(17)]
     assert placed == [C] * 17
     assert {step.scores[C] for step in world.steps} == {0}  # the same stored score for every one of them
-    assert world.vm_starts == 2  # nine sessions per VM: two of the three slots
+    assert world.vm_starts == 2  # nine sessions per VM: the RAM of two of its three VMs
     # the next measurement does not show them: a session adds CPU only once it works
     world.measure(1)
     assert world.stored[C] < 72
@@ -275,8 +275,8 @@ def test_a_burst_within_one_interval_lands_on_one_device() -> None:
 
 
 def test_a_device_without_room_is_no_candidate_and_the_burst_goes_on_elsewhere() -> None:
-    """What bounds a burst is the room: the small device has three slots, so the sessions of a fourth workgroup go to
-    the next lowest score - the hub knows the slots from the report and nothing is refused."""
+    """What bounds a burst is the room: the small device has RAM for three VMs, so the sessions of a fourth workgroup
+    go to the next lowest score - the hub knows the free RAM from the report and nothing is refused."""
     world = start()
     world.measure(0)
     placed = [world.place(wg, 0) for wg in WORKGROUPS[:5]]
@@ -286,12 +286,12 @@ def test_a_device_without_room_is_no_candidate_and_the_burst_goes_on_elsewhere()
 
 
 def test_a_refusal_holds_until_the_next_report() -> None:
-    """A device that refuses a session for lack of room is no candidate for that workgroup, and has no free slot for
-    any workgroup, until its next heartbeat; then it is judged from its report like every other device."""
+    """A device that refuses a session for lack of room is no candidate for any workgroup
+    until its next heartbeat; then it is judged from its report like every other device."""
     world = start()
     world.measure(0)
     world.refused.add((C, WORKGROUPS[0]))
     assert world.place(WORKGROUPS[0], 0) == B  # the refused workgroup: C is no candidate
-    assert world.place(WORKGROUPS[1], 0) == B  # another workgroup: C has no free slot and no VM of it
+    assert world.place(WORKGROUPS[1], 0) == B  # another workgroup: the same
     world.measure(1)
     assert world.place(WORKGROUPS[0], 1) == C

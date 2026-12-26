@@ -166,8 +166,8 @@ CONTROL_SCRIPTS = {
     "scripts/heavy_results_check.py": "f428e1c086bb10f532e2b0fe213474fb89560df900159b0a2dd2f53ab0d3d1ba",
     "scripts/heavy_tests.py": "d74b82d9a50aa4b4917fe19ea4145044f6aa40dede17d17a6d3ef361e79f4b77",
     "scripts/last_test_results.py": "138a7eb941c4bb2b06f7af515e95a35bc11f64684774f7fe62c9b181a367beba",
-    "scripts/measure_response_time.py": "58b57884902f38e9e8cf6b69c9fc8b1e0e08f21755f74b5cd6fcb9860c18cdf4",
-    "scripts/response_times.py": "c518ee0393c8b8ea7db81b380664803730a6107125c11f65b1c1d8d58e52896a",
+    "scripts/measure_response_time.py": "5ad4b0a397794c5129a13d604234d27929a83f9a4711831bf4f873bc11d39705",
+    "scripts/response_times.py": "5af0417e1414d5b45ab2b358e61939ec21ab983fc9bf02bf9272e01510f9fdbf",
     "scripts/response_times_check.py": "34a12ba5be07c963c35ee03d8e5ec28a76f3e6e6b767161134e30208626e573c",
     "scripts/response_times_recorder.py": "29c0dc827adfc8fdb1283a9217da2361bede03b558ce17805e19436963decbb2",
     "tests/platform/hub_call_inventory.py": "a2c7f131311035e4c2af899f091b4d363050bab5eb095dad7fb5cdc5d29e317f",
@@ -189,7 +189,7 @@ SCRIPT = re.compile(
 """A path of a repository script in a command."""
 WF = ".github/workflows/"
 CONTROL_FILE_PINS = {
-    f"{WF}ci-after-review-1.yml": "389077a7c5db695df250ec3ab2f822e5518db065e97a1cddeaefdcccf924dfd8",
+    f"{WF}ci-after-review-1.yml": "9281e6acb5b22d60b9e7a85c931f6d548d23194604a8d176ed02bf33079bfd23",
     f"{WF}ci-cancel.yml": "fd670803a0737b160a50c2133b68332ba166e8092f55e4a4ea2843efb803dde6",
     f"{WF}ci-cancel-test.yml": "c235e196adcce7163a125049754cce0d9492f04497aa64299f6876d8fb48dbcf",
     f"{WF}ci-cancel-platform-runner.yml": "a4b1e28bbccec9b0c7306e7cd03d699c425f76c8f53770ed64d6ab682775c14e",
@@ -211,7 +211,7 @@ pin here is updated, so every change shows as a visible pin update in the pull r
 `platform-static` and `platform-pr-check` are not pinned whole; their structural checks stay."""
 RUNNERS = frozenset({"ubuntu-latest"})
 """The only runner of an automatically started light, control or gate job: a standard GitHub runner, no larger size."""
-GATE_SCRIPT_SHA256 = "c9aa56f5045d4e77e7387ccf789b35c2fbe286990ffed354fd7bd0de8bf68e18"
+GATE_SCRIPT_SHA256 = "cd8ca46eb2045df4831baffbfd93a2c0b3856521e1468f22e2fbd0bf0ad23a10"
 """SHA-256 of the exact text of the gate step's script (`run`, ADR-902): the whole script is pinned, so no part of it
 - its light-workflow list, its one dispatch, its checks of the review, the draft, the state and the head - can change
 without the owner's review and a new pin here. Its behaviour is tested by running it with a fake `gh`."""
@@ -4293,13 +4293,20 @@ def test_only_the_head_with_the_report_step_gets_the_pending(tmp_path: Path) -> 
     # the committed platform-static.yml names no context since ADR-2775, so it is its own copy without the report
     files = {"platform-static.yml": _without_report("platform-static.yml")}
     assert files["platform-static.yml"] == (WORKFLOWS / "platform-static.yml").read_text(encoding="utf-8")
-    calls = run_gate(tmp_path, comments=[review_comment()], workflow_files=files, writes=writes)
+    output: list[str] = []
+    calls = run_gate(tmp_path, comments=[review_comment()], workflow_files=files, writes=writes, output=output)
     by_name = {call[2]: call for call in calls}
     assert writes == [
         _status("platform-pr-check.yml", "pending", PENDING),
         by_name["platform-pr-check.yml"],
         by_name["platform-static.yml"],
     ]
+    # the gate's line names who posts the context instead (ADR-2775), not a branch from before ADR-2111 alone
+    assert (
+        f"ci after review 1: platform-static.yml at {HEAD} posts no commit status itself: the part `platform` of "
+        f"platform-pr-check posts {dispatch_status.STATIC_CONTEXT} "
+        "(ADR-2775; a branch from before ADR-2111 posts none)"
+    ) in output[0]
 
 
 @pytest.mark.parametrize(
