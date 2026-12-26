@@ -36,8 +36,8 @@ async function aMilestone(volume: VolumeUser): Promise<string> {
 }
 
 async function create(volume: VolumeUser, page: Page): Promise<string> {
-  // a pull request of the volume workgroup: the first row of its view
-  await volume.open(orgPath(volume.data, `/w/${volume.data.wg}/pulls`));
+  // a pull request of the volume workgroup, of any person and age: the first row of its view
+  await volume.open(orgPath(volume.data, `/w/${volume.data.wg}/pulls?person=all&age=all`));
   const pull = await page.getByTestId('pulls.item').first().getAttribute('data-pull', { timeout: 60_000 });
   await volume.open(orgPath(volume.data, '/milestones/new'));
   const form = page.getByTestId('milestone.new.form');

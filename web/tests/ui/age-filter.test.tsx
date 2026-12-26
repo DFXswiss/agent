@@ -160,7 +160,7 @@ describe('the order of the one page: the filter, directly below it the chart', (
     const answers: { give: (value: unknown) => void; fail: (reason: Error) => void }[] = [];
     const path = `GET /v1/orgs/${t.org}/pulls/open-history`;
     t.client.on(path, () => new Promise((give, fail) => answers.push({ give, fail })));
-    mount(t, ROUTES, `/o/${t.org}/pulls${people ? '' : `?person=${t.me.id}`}`);
+    mount(t, ROUTES, `/o/${t.org}/pulls?person=${people ? 'all' : t.me.id}${aged ? '&age=all' : ''}`);
     // the chart loads, the numbers of the page stand
     await waitFor(() => expect(screen.getByTestId('pulls.summary.figure.open')).toHaveTextContent('2'));
     if (people) expect(await screen.findByTestId('pulls.one.people')).toBeInTheDocument();
@@ -190,7 +190,7 @@ describe('the order of the one page: the filter, directly below it the chart', (
     await scene(t);
     switches(t, true);
     t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [], next_cursor: null }));
-    mount(t, ROUTES, `/o/${t.org}/pulls`);
+    mount(t, ROUTES, `/o/${t.org}/pulls?person=all&age=all`);
     expect(await screen.findByTestId('uplot')).toBeInTheDocument();
     expect(await screen.findByTestId('pulls.all')).toBeInTheDocument();
     expectOrder(true);
@@ -203,7 +203,7 @@ describe('the age filter (switch on)', () => {
     const t = await taskWorld();
     await scene(t);
     switches(t, true);
-    const { router } = mount(t, ROUTES, `/o/${t.org}/pulls`);
+    const { router } = mount(t, ROUTES, `/o/${t.org}/pulls?person=all&age=all`);
     const group = await screen.findByTestId('open-pulls.age.choice');
     // the four choices, "All" chosen, in the row of the person filter, and the sentence names both filters
     expect(
@@ -220,10 +220,10 @@ describe('the age filter (switch on)', () => {
     expect(await screen.findByTestId('pulls.one.person')).toBeInTheDocument();
     expect(screen.queryByTestId('pulls.one.person.stale')).toBeNull();
     expect(screen.queryByText(/should be 0/)).toBeNull();
-    // no read sends an age before a choice
-    expect([...reads(t, '/pr-links?'), ...reads(t, '/open-counts'), ...reads(t, '/open-history')].map(ageIn)).toEqual(
-      expect.arrayContaining(['']),
-    );
+    // no read sends an age with "All", and none sends the address's `all`
+    const before = [...reads(t, '/pr-links?'), ...reads(t, '/open-counts'), ...reads(t, '/open-history')];
+    expect(before.length).toBeGreaterThan(0);
+    expect(before.filter((target) => ageIn(target) !== '')).toEqual([]);
     for (const choice of AGE_CHOICES) {
       fireEvent.click(within(group).getByTestId(`open-pulls.age.choice.${choice}`));
       await waitFor(() => expect(new URLSearchParams(router.state.location.search).get('age')).toBe(choice));
@@ -244,9 +244,9 @@ describe('the age filter (switch on)', () => {
     }
     // the list holds the rows of the chosen age only, as the hub answers them
     await waitFor(() => expect(within(screen.getByTestId('pulls.all')).getAllByTestId('pulls.item')).toHaveLength(1));
-    // "All" removes the age from the address, and back brings the choice again
+    // "All" is named in the address, and back brings the choice again
     fireEvent.click(within(screen.getByTestId('open-pulls.age.choice')).getByTestId('open-pulls.age.choice.'));
-    await waitFor(() => expect(new URLSearchParams(router.state.location.search).has('age')).toBe(false));
+    await waitFor(() => expect(new URLSearchParams(router.state.location.search).get('age')).toBe('all'));
     await act(() => router.navigate(-1));
     await waitFor(() => expect(new URLSearchParams(router.state.location.search).get('age')).toBe('7d'));
   });

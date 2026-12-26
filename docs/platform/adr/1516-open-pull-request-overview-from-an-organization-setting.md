@@ -9,6 +9,7 @@ Amended 2026-12-21 by the owner's second order (section 9): the filter "Responsi
 Amended 2026-12-22 by the owner's order of a complete view of every open pull request (section 10): the full list holds every open pull request of the setting's repositories, also those linked to no task.
 Amended 2026-12-22 by the owner's order of the age filter (section 11, the feature `pulls_age_filter`): "> 24h", "> 3d" and "> 7d" beside the person filter replace the figure "Older than 24 h", and the chart counts per age.
 Amended 2026-12-26 (section 9): the chart stands directly below the filter, and the numbers per responsible person of the amendments before stand below the chart.
+Amended 2026-12-26 (sections 6, 9 and 11): the one page starts with the reader's own pull requests older than 24 hours, "All" has a value of its own in the address, and one sentence offers "Show all" when nothing matches.
 
 - [KONZEPT](../KONZEPT.md): [E-58](../KONZEPT.md#e-58), [E-61](../KONZEPT.md#e-61), [E-66](../KONZEPT.md#e-66), [E-70](../KONZEPT.md#e-70), [E-83](../KONZEPT.md#e-83), [E-88](../KONZEPT.md#e-88), [E-93](../KONZEPT.md#e-93)
 - Deviates from DESIGN.md: no
@@ -128,6 +129,7 @@ This section is the owner's decision of 2026-12-19.
 This section is the owner's decision of 2026-12-19; the semantics were decided by the task's orchestrator on the owner's standing rule.
 
 - The landing page, the sub-page of every repository and the page of one repository offer "Responsible person" (default "All") in the calm filter bar (C5, a chip with "Reset" while chosen); the choice stands in the address as `?person=<user ID>` (or `mine`) and goes with "Show all", the repository links, the loaded pages and the live reads.
+- Amended 2026-12-26: the default "All" holds for the page of one repository and, with the one page off, for the former pages; the one page of section 9 starts with "Mine".
 - The page of one repository is a full-list sub-page in the shared shell (C4) with search and orders; "Load more" reads the next page of 50 and the number of loaded pages stands in the address (`?pages=`, at most 20), so a reload, a link and back show the same rows and a live read reads the same pages again.
 - The default workgroup's former sub-pages `/o/:org/pulls/all`, `/o/:org/pulls/people` and `/o/:org/pulls/obligations` lead to the same pages of the default workgroup (`/o/:org/w/:wg/pulls/...`), query and fragment kept.
 - The hub filters `open-counts` and `open-list` by `person`: a pull request counts for the responsible person of its responsible task (ADR-1137 section 6), the task's person, else its owner, an agent read as its user - the rule `agent_hub.tasks.people.PERSON_SQL` that the workgroup's pages fall back to.
@@ -167,6 +169,21 @@ It puts the filter at the very top of the page, and the first order's section "B
 Amended 2026-12-26: the chart stands directly below the filter.
 Nothing stands between the filter and the chart, at any width, with any choice of the filter, also while the chart loads and when its read fails.
 The numbers per responsible person, which stood in the filter until then, follow directly below the chart, and the sentence what the filter filters stands behind the (i) in the filter's row.
+
+Amended 2026-12-26: the page starts with the reader's own pull requests older than 24 hours, for every person and every workgroup.
+
+- An address that names no person means "Mine", and one that names no age means "> 24h"; each filter takes its default for itself, and an empty or unknown value names nothing.
+- A filter the address names always wins over its default.
+- "All" is the value `all` of either key (`?person=all`, `?age=all`), so it stays with a reload, back and forward and a shared link; it is a value of the address only, and the reads of the hub send no `person` and no `age` for it.
+- The controls show the default as chosen, and opening the page writes nothing into the address.
+- Every choice is written into the address, the default as well; removing the person's chip and "Reset" write `person=all`.
+- No part of the page reads anything without the default: while the signed-in person is not known yet, the page reads nothing but the chart, which asks the hub for the caller's own.
+- With the feature `pulls_age_filter` off the page has no age and only the default of the person; with `pulls_one_page` off the former pages have no default.
+- The links from the page to one repository, to another workgroup and to a person name both choices, "All" included, and so does the way back from one repository; the page of one repository itself has no default.
+- An address inside the platform that promises every pull request names `all` for each filter it does not carry: the former sub-pages of the workgroup and `/o/:org/pulls/repos`, the way from one pull request to its workgroup's pull requests and the way from the setting to the page.
+- The navigation entry, the tab of a workgroup and the former landing pages open the page with its defaults.
+- When nothing matches the filters, one sentence with the control "Show all" stands directly below the chart; the control names both filters as `all` in one entry of the history.
+- The sentence follows from the hub's answers alone: no open pull request in the repositories of the setting with every count current, none in the workgroup's open list and none in its list of the merged ones; it never stands while an answer is missing, after a failed read, while the workgroup is locked or with both filters on "All".
 
 - `/o/:org/pulls` shows every view of the pull requests on one page, top to bottom, first the heading with the time of the newest read.
 - Directly below it stands the one filter "Responsible person" of the whole page.
@@ -223,9 +240,9 @@ The owner's order of 2026-12-22 about the choices "älter als 24 h 318 · sollte
 The change is behind the feature switch `pulls_age_filter` (`src/agent_hub/features.json`, contracts/changes/PULLS-AGE-FILTER.md); while it is off, section 9 stands as it is.
 The web client shows and sends the age only while `pulls_one_page` is on as well, so with the one page off the former pages of sections 4 to 6 show no age control and send no `age`, whatever the address says.
 
-- Beside "Responsible person" at the very top stands the filter "Age": All (the default), > 24h, > 3d, > 7d, one choice at a time, always visible, one click (the segmented control of the calm blocks).
+- Beside "Responsible person" at the very top stands the filter "Age": All, > 24h (the default of the one page since the amendment of 2026-12-26, section 9), > 3d, > 7d, one choice at a time, always visible, one click (the segmented control of the calm blocks).
 - Age and person combine, and both act on everything the person filter acts on: the chart, the figures, the numbers per person, the repository table, the list of every open pull request, the workgroup's list and the merged pull requests, and the page of one repository; the sentence behind the (i) of the filters names both.
-- The choice stands in the address as `age` (`24h`, `3d`, `7d`) and goes with the links between the pages, so a reload, back and a shared link show it again; the former `age=stale` of the figure "Older than 24 h" reads as `24h`.
+- The choice stands in the address as `age` (`24h`, `3d`, `7d`, and `all` for "All") and goes with the links between the pages, so a reload, back and a shared link show it again; the former `age=stale` of the figure "Older than 24 h" reads as `24h`.
 - The figure "Older than 24 h" with its "should be 0", the old pull requests in the numbers per person and the list's own filter "Age" leave the page: the age filter replaces them.
 - The hub filters and counts: every read of the page takes the query `age`, and the web client counts nothing (E-58).
 - One definition of age for the whole page: the time since GitHub opened the pull request, as the central synchronizer stored it (`hub.core_pull.created_at`).

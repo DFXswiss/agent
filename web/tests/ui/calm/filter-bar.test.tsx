@@ -57,6 +57,23 @@ describe('FilterBar', () => {
     expect(onChange).toHaveBeenLastCalledWith('q', 'max');
   });
 
+  it('gives the caller the value of a filter for "All", from the select and from its chip', () => {
+    const { node, onChange } = bar({
+      filters: [{ ...OWNER, all: 'all' }, STATE],
+      values: { owner: 'me', state: 'open' },
+    });
+    mount(node);
+    fireEvent.change(screen.getByLabelText('Owner'), { target: { value: '' } });
+    expect(onChange).toHaveBeenLastCalledWith('owner', 'all');
+    fireEvent.change(screen.getByLabelText('State'), { target: { value: '' } });
+    expect(onChange).toHaveBeenLastCalledWith('state', '');
+    const [owner, state] = screen.getAllByTestId('calm.filter.chip');
+    fireEvent.click(owner!);
+    expect(onChange).toHaveBeenLastCalledWith('owner', 'all');
+    fireEvent.click(state!);
+    expect(onChange).toHaveBeenLastCalledWith('state', '');
+  });
+
   it('puts the filters that do not fit behind "More filters" with the number of active ones', async () => {
     const user = userEvent.setup();
     const { node, onChange } = bar({

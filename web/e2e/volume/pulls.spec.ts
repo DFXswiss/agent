@@ -26,7 +26,8 @@ export const COVERS = [
 test('route:/o/:org/w/:wg/pulls', async ({ volume }, info) => {
   await openView(volume, info, {
     id: 'route:/o/:org/w/:wg/pulls',
-    path: orgPath(volume.data, `/w/${volume.data.wg}/pulls`),
+    // every pull request: without the two filters the page starts with the reader's own older than 24 hours
+    path: orgPath(volume.data, `/w/${volume.data.wg}/pulls?person=all&age=all`),
     ready: (page) => page.getByTestId('pulls.item').first(),
     primary: (page) => page.getByTestId('pulls.link.open'),
   });

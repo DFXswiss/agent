@@ -1,0 +1,62 @@
+// The effective choice of the two filters of the pull request pages (ADR-1516 sections 6, 9 and 11; what a value of the
+// address means: `core/pulls/filters.ts`). Every part of these pages - the controls, the chart, the figures, the lists,
+// the links - takes the choice from here and none reads the address by itself. The one page `/o/:org/pulls` wraps its
+// parts in `PageDefaults`: there an address that names no person means "Mine" and one that names no age "> 24h". On
+// every other page an absent value is "All".
+import { createContext, useContext } from 'react';
+import { AGE_KEY, type AgeChoice } from '../../../core/pulls/age';
+import { ALL, DEFAULT_AGE, DEFAULT_PERSON, MINE, namedAge, namedPerson, PERSON_KEY } from '../../../core/pulls/filters';
+import { pullsAgeFilterActive, pullsOnePageOn } from '../../../core/work/features';
+import { useQueryParam } from '../../calm/useQuery';
+import { useStore } from '../../hooks/useStore';
+import { useAppEnv } from '../../shell/context';
+
+/** Whether the defaults of the one page apply to the parts below (module comment). */
+export const PageDefaults = createContext(false);
+
+export interface PersonChoice {
+  /** '' for "All", `mine` or a user ID. */
+  readonly choice: string;
+  /** The user ID the reads send, null for "All" (and for "Mine" while `ready` is false). */
+  readonly person: string | null;
+  /** False while "Mine" is chosen and the signed-in user is not known yet: a page with the defaults reads nothing then,
+   *  never everyone's pull requests in between. */
+  readonly ready: boolean;
+}
+
+/** The chosen responsible person (module comment). */
+export function usePersonChoice(): PersonChoice {
+  const { app } = useAppEnv();
+  const defaults = useContext(PageDefaults);
+  const [value] = useQueryParam(PERSON_KEY);
+  const me = useStore((state) => state.me.userId, app.store);
+  // on a page without the defaults any other value stays as it is, for the hub to refuse
+  const choice = namedPerson(value) ?? (defaults ? DEFAULT_PERSON : value);
+  const person = choice === '' ? null : choice === MINE ? me : choice;
+  return { choice, person, ready: choice === '' || person !== null };
+}
+
+/** The chosen age (module comment): `choice` is '' for "All", `age` the query of the reads (null for "All"). Always
+ *  "All" while the hub has the feature `pulls_age_filter` or the one page `pulls_one_page` off
+ *  (`pullsAgeFilterActive`), so every read and every part of the pages stay as before. */
+export function useAgeChoice(): { readonly choice: '' | AgeChoice; readonly age: AgeChoice | null } {
+  const { app } = useAppEnv();
+  const on = useStore(pullsAgeFilterActive, app.store);
+  const defaults = useContext(PageDefaults);
+  const [value] = useQueryParam(AGE_KEY);
+  const choice = on ? (namedAge(value) ?? (defaults ? DEFAULT_AGE : '')) : '';
+  return { choice, age: choice === '' ? null : choice };
+}
+
+/** Both choices as a link between the pages of the pull requests names them, "All" as `all`, so nothing changes on the
+ *  way to or from the one page and its defaults. '' adds nothing: the age while the page has no age filter, and "All"
+ *  while the hub has the one page off. */
+export function useNamedChoices(): { readonly person: string; readonly age: string } {
+  const { app } = useAppEnv();
+  const on = useStore(pullsOnePageOn, app.store);
+  const aged = useStore(pullsAgeFilterActive, app.store);
+  const { choice: person } = usePersonChoice();
+  const { choice: age } = useAgeChoice();
+  const named = (choice: string) => (choice === '' ? ALL : choice);
+  return { person: on ? named(person) : person, age: aged ? named(age) : '' };
+}

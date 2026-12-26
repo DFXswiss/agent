@@ -368,6 +368,8 @@
   "one.summary.open": "Open, linked to tasks",
   "one.differ": "The two figures of open pull requests count different things: per repository every pull request open on GitHub in the repositories of the setting, below only the open pull requests linked to tasks of the chosen workgroup. A pull request without a task, or in a repository outside the setting, counts in one of them only.",
   "one.list.all": "Load all",
+  "one.nothing": "Nothing matches these filters.",
+  "one.nothing.all": "Show all",
   "one.person.hint": "The responsible person filters everything this page shows: the chart, the figures, the repositories, the lists and the merged pull requests; \"Who worked on a pull request?\", \"Link a pull request\" and the production release are not filtered.",
   "one.filters.hint": "The responsible person and the age filter everything this page shows: the chart, the figures, the repositories, the lists and the merged pull requests; \"Who worked on a pull request?\", \"Link a pull request\" and the production release are not filtered.",
   "one.people.label": "Open pull requests of {wg} by responsible person",

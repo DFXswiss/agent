@@ -368,6 +368,8 @@
   "one.summary.open": "Offen, mit Tasks verknüpft",
   "one.differ": "Die beiden Zahlen offener Pull Requests zählen Verschiedenes: pro Repository jeden auf GitHub offenen Pull Request der Repositories der Einstellung, darunter nur die offenen Pull Requests, die mit Tasks der gewählten Workgroup verknüpft sind. Ein Pull Request ohne Task oder in einem Repository ausserhalb der Einstellung zählt nur in einer der beiden.",
   "one.list.all": "Alle laden",
+  "one.nothing": "Nichts passt zu diesen Filtern.",
+  "one.nothing.all": "Alle anzeigen",
   "one.person.hint": "Die verantwortliche Person filtert alles, was diese Seite zeigt: den Verlauf, die Zahlen, die Repositories, die Listen und die gemergten Pull Requests; „Wer hat an einem Pull Request gearbeitet?“, „Pull Request verknüpfen“ und das Produktions-Release werden nicht gefiltert.",
   "one.filters.hint": "Die verantwortliche Person und das Alter filtern alles, was diese Seite zeigt: den Verlauf, die Zahlen, die Repositories, die Listen und die gemergten Pull Requests; „Wer hat an einem Pull Request gearbeitet?“, „Pull Request verknüpfen“ und das Produktions-Release werden nicht gefiltert.",
   "one.people.label": "Offene Pull Requests von {wg} nach verantwortlicher Person",

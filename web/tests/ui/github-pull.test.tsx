@@ -231,6 +231,24 @@ describe('the overview of one pull request', () => {
     expect(await screen.findByTestId('wg-pulls')).toBeInTheDocument();
   });
 
+  it('leads to every pull request of the workgroup: the link names both filters of the one page as all', async () => {
+    const t = await taskWorld();
+    profile(t);
+    base(t, [t.wg]);
+    oneRead(t, [[t.wg, await linkIn(t, t.wg, TASK, EXAMPLE)]]);
+    act(() =>
+      t.store.update('config', (config) => ({
+        ...config,
+        config: { ...config.config, features: { pulls_one_page: true, pulls_age_filter: true } } as never,
+      })),
+    );
+    mount(t, SCREEN, PATH);
+    expect(await screen.findByTestId('deeplink.place')).toHaveAttribute(
+      'href',
+      `/o/${t.org}/w/${t.wg}/pulls?person=all&age=all`,
+    );
+  });
+
   it('finds the same pull request for another spelling of owner and name, and a trailing slash', async () => {
     const t = await taskWorld();
     profile(t);
