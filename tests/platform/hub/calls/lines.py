@@ -48,6 +48,7 @@ CALLS: dict[str, Call] = {
     "GET /v1/device/guest-links": Call("platform", "guest", answer={"links": ...}),
     "GET /v1/device/images": Call("platform", "images_built", answer={"images": ..., "builds": ...}),
     "GET /v1/device/launcher/orders": Call("platform", "launcher", answer={"orders": ...}),
+    "GET /v1/device/release-update": Call("platform", "release_update", answer={"update": ...}),
     "GET /v1/device/workgroups/{wg}/audit": Call("device", "samples", answer={"rows": ...}),
     "GET /v1/device/workgroups/{wg}/metrics": Call(
         "device",
@@ -127,6 +128,11 @@ CALLS: dict[str, Call] = {
     ),
     "POST /v1/device/minted-handovers/confirm": Call(
         "executor", "minted", body={"handover_id": "{handover}", "outcome": "kept"}
+    ),
+    "POST /v1/device/release-update/report": Call(
+        "platform",
+        "release_update",
+        body={"request": "{request}", "state": "started", "reason": None, "exit": None, "runner": None},
     ),
     "POST /v1/device/renewal-handovers/confirm": Call(
         "executor", "renewal", body={"handover_id": "{handover}", "outcome": "written"}
