@@ -134,6 +134,11 @@ describe('workgroup screen', () => {
     // no device to choose, also with devices assigned
     expect(screen.queryByTestId('workgroups.placement.device')).toBeNull();
     expect(screen.queryByTestId('workgroups.placement.vm')).toBeNull();
+    // saving deletes the old default for good: a warning on the dialog, not behind the (i)
+    expect(screen.getByTestId('workgroups.placement.clears')).toHaveTextContent(
+      'Careful: an old default device is still stored here. Saving removes it for good, even if you change nothing.',
+    );
+    expect(explained('workgroups.placement.info')).toBe('The platform chooses the device for every task.');
     fireEvent.click(screen.getByTestId('workgroups.placement.save'));
     await waitFor(() =>
       expect(screen.getByTestId('workgroups.placement.error')).toHaveAttribute('data-code', 'unavailable'),
@@ -146,6 +151,20 @@ describe('workgroup screen', () => {
       vm_id: null,
       vm_per_task: false,
     });
+  });
+
+  it('warns in German before saving deletes an old default device for good', async () => {
+    const { w, one } = await wgWorld();
+    w.client.on(`GET /v1/workgroups/${w.world.defaultWg}`, () => ({ devices: [], placement: null }));
+    w.client.on(`GET /v1/workgroups/${one}`, () => ({ devices: [], placement: null, default_stale: true }));
+    names(w, {}, { [one]: 'One' });
+    mount(w, at, `/o/${w.org}/workgroups`, {}, 'de');
+    const row = screen.getAllByTestId('workgroups.item').find((item) => item.dataset.wg === one)!;
+    fireEvent.click(within(opened(row)).getByTestId('workgroups.placement.open'));
+    expect(await screen.findByTestId('workgroups.placement.clears')).toHaveTextContent(
+      'Achtung: Hier ist noch ein altes Standardgerät gespeichert. Speichern entfernt es für immer, auch wenn du nichts änderst.',
+    );
+    expect(explained('workgroups.placement.info')).toBe('Die Plattform wählt das Gerät für jede Aufgabe.');
   });
 
   it('shows the placement the hub serves, also one that names a device (CONTRIBUTING, database truth)', async () => {
@@ -208,7 +227,9 @@ describe('workgroup screen', () => {
     const box = await screen.findByTestId('workgroups.placement.vm_per_task');
     expect(box).not.toBeChecked();
     expect(box).toHaveAccessibleName('Test workgroup: a VM of its own per task');
-    expect(explained('workgroups.placement.info')).toContain('The platform chooses the device');
+    // no old default is stored: nothing is lost, so nothing warns
+    expect(screen.queryByTestId('workgroups.placement.clears')).toBeNull();
+    expect(explained('workgroups.placement.info')).toBe('The platform chooses the device for every task.');
     expect(explained('workgroups.placement.vm_per_task.info')).toContain('a fresh VM of the current version');
     fireEvent.click(box);
     expect(box).toBeChecked();

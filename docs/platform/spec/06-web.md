@@ -4122,6 +4122,7 @@ The measured values open by themselves only for the warnings of the host beside 
 - **Where the tasks of a workgroup run** (`PUT /v1/workgroups/{wg}/placement`, writers): always "Automatic" (rule
   E-78: a workgroup has no default device); the dialog offers only the test workgroup's "a VM of its own per task"
   (ADR-112), and saving sends no device, which clears a default stored before.
+  While one is stored (`default_stale`), the dialog warns above "Save" that saving removes it for good, also without a change: a warning, never behind the i symbol (C15).
 - **Unassign** from a workgroup / **Unpair** (remove from org): confirmation ("the device loses access to new
   content; content it already read stays on the device") + automatic rotation batch (§7.1).
 - **Retired devices** ([ADR-1006](../adr/1006-retiring-a-device-that-will-not-return.md)): a device of the log whose
@@ -5928,6 +5929,7 @@ The parts are `web/src/ui/screens/topic-settings/` and their reads and writes `w
   organization's issue types, whose live own types the first list starts from (the default one) -, the action is
   applied by its type, never by a place of the page's earlier read, and it is refused in words ("changed meanwhile")
   when the type is no longer in the list or the action no longer applies.
+  A topic keeps its first list for good, so before the first change both pages warn an admin of it, never behind the i symbol (C15).
   The hub keeps no version of the list, so a write landing between that read and the page's write is still lost; only
   a version on the hub route closes that window (a hub follow-up).
   A type is not hidden when no offered entry the hub counts would remain: a built-in type or a live own type.

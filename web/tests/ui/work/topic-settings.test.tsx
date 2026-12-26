@@ -164,7 +164,9 @@ describe('the settings of a topic', () => {
     expect(screen.getByTestId('topicconfig.key.numbers')).toHaveTextContent('not started yet');
     expect(explained('topicconfig.key.info')).toContain('for example PAY-1');
     expect(screen.getByTestId('topicconfig.types.default')).toHaveTextContent('no list of its own yet');
-    expect(explained('topicconfig.types.info')).toContain('starts its own list');
+    expect(explained('topicconfig.types.info')).toMatch(/the built-in types and every live own type\.$/);
+    // who cannot change the list is not warned of the first change
+    expect(screen.queryByTestId('topicconfig.types.first')).toBeNull();
     expect(screen.queryByTestId('topicconfig.types.fallback')).toBeNull();
     // the five built-in types and the six live own types: ten shown, the rest behind "Show all"
     expect(screen.getAllByTestId('topicconfig.types.list.item')).toHaveLength(10);
@@ -559,6 +561,27 @@ describe('the settings of a topic', () => {
       ['subtask', false],
       ['custom', true],
     ]);
+    // the list is there now: the warning of the first change goes
+    await waitFor(() => expect(screen.queryByTestId('topicconfig.types.first')).toBeNull());
+  });
+
+  it.each([
+    [
+      'en',
+      'Careful: your first change here gives the topic a list of its own for good. A new own type is then offered only after you add it here.',
+    ],
+    [
+      'de',
+      'Achtung: Deine erste Änderung hier gibt dem Thema für immer eine eigene Liste. Ein neuer eigener Typ wird danach erst angeboten, wenn du ihn hier hinzufügst.',
+    ],
+  ] as const)('warns on both pages before the first change starts a list for good (%s)', async (locale, text) => {
+    const t = await world();
+    hub(t);
+    for (const path of [settings(t), `${settings(t)}/types`]) {
+      mount(t, path, locale);
+      expect(await screen.findByTestId('topicconfig.types.first')).toHaveTextContent(text);
+      cleanup();
+    }
   });
 
   it('adds a type the list does not name, offered at its end, and Cancel adds nothing', async () => {
