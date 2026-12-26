@@ -372,6 +372,9 @@ class Decision:
     since the decision; None when none opens a to-do (module docstring, "To-dos from findings")."""
     run: review_runs.Run | None = None
     """The review a person started whose result the release record is (`agent_hub.release.review_runs`), held."""
+    slotless: bool = False
+    """The dedupe slot does not decide the registration (`agent_hub.operations.dedupe`): the comment of a started
+    review's task, which the review itself keeps to one result (`agent_hub.operations.release_records`)."""
 
 
 def misplaced(operation_type: str, local_check: str, named: Mapping[str, object | None]) -> str | None:

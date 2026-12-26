@@ -160,7 +160,15 @@
                 "type": "object",
                 "properties": {
                   "task_id": {
-                    "$ref": "../common.json#/$defs/uuid"
+                    "anyOf": [
+                      {
+                        "$ref": "../common.json#/$defs/uuid"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "null unless the caller reads the workgroup of that review or may start one (start_in is not empty)"
                   },
                   "head_sha": {
                     "type": "string",

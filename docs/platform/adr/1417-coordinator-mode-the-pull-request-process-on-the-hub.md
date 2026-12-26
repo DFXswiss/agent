@@ -503,6 +503,7 @@ Everything below holds only while the switch `hub_leads_pulls` (`src/agent_hub/f
   Before each pass, `coordinator.sweep` switches the mode on for the responsible task of every open pull request in a listed, coordinated core repository (`agent_hub.coordinator.enrol`; `hub.core_pull.responsible_task`, [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) section 6).
   The record names the way `hub` and the task's owner as its chooser, and the audit row `task.mode_on` has the hub as its actor.
   A task whose mode a person switched off stays off, and so does a task with the mode `monitor` or a pull request that waits for a person by its label `waits-for:<login>`.
+  The task of a running review of a release takes no working mode at all ([pull request records](../pull-request-records.md), "How a release is recorded").
   A device reads the way `inherited` for it, because an older device does not know the value `hub`.
 - **Quick checks before Review 1.**
   The first job of a head is `quick_checks`: lint, format and types with `test.run` on exactly the head, in DFXswiss/agent also `tests/platform/test_ci_plan.py` (`light.QUICK_TESTS`).

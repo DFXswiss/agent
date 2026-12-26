@@ -25,6 +25,15 @@ Otherwise the record is stored for the head the review was started for, also whe
 transaction (`review_records.record`, `review_runs.finish`), and the comment is not posted
 (`{accepted: true, post: false}`), also while `records_decide` is off.
 
+**No dedupe slot.** The slot of a `github.comment` knows only its repository, number and text, so the same words of
+two reviews - of another head or type, or of the review after a failed one - would make the second a `duplicate`
+whose record nobody stored. A comment of a started review neither asks nor takes a slot (`Decision.slotless`): the
+review has one result (`release_recorded`), and a repetition of the same operation answers as everywhere.
+
+**Every repository.** The hub sees the repository of a comment only in the facts of a record: the parameters are
+sealed, and a plain registration names none. So it cannot tell a comment on another repository's pull request from
+one on the reviewed release, and refuses both, also after the review ended.
+
 **Every other task** stores no release record: nobody started a review with it. While `taken` holds, a registration
 that names one is checked in this order (ADR-1191: one statement by key each, no call to GitHub), otherwise the field
 is ignored and the comment posted as without it:
@@ -40,8 +49,10 @@ is ignored and the comment posted as without it:
 
 `not_core` and `not_kept` refuse nothing here: the comment is posted as before and the answer names the reason
 (`{refused}` with an accepted comment). Every other reason refuses the registration (`rejected` with `params_invalid`),
-after the dedupe slot, so the same comment repeated under a new operation ID is a `duplicate`; the runner passes a
-reason its version does not know on in general words (`agent_runner.operations.release_record.message`).
+after the dedupe slot, so the same comment repeated under a new operation ID is a `duplicate`.
+
+The runner passes a reason its version does not know on in general words
+(`agent_runner.operations.release_record.message`).
 
 The decision is a `review_records.Decision` of the field `release_record`, so the registration refuses, stores, keeps
 and answers it on the one path of every kind ("One path for every kind" of `agent_hub.operations.review_records`). Its
@@ -133,7 +144,7 @@ def decide(
     named = facts if taken(switches) else None
     run = review_runs.of_task(connection, task)
     if run is not None:
-        found = _started(run, named, session=session, main=main, now=now)
+        found = replace(_started(run, named, session=session, main=main, now=now), slotless=True)
     elif named is None:
         return None
     else:

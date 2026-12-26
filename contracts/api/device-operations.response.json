@@ -378,7 +378,7 @@
           ]
         },
         "release_record": {
-          "description": "github.comment (docs/platform/pull-request-records.md, kind release), only to a registration that named release_record while the hub's switches pull_records and pull_records_release are on, also on a repetition: accepted - the hub stored the release record in the transaction that accepted the registration, and post says whether the device still posts the comment (true while records_decide is off; false while it is on: the record alone counts and the device posts nothing); refused - the comment is accepted and posted, but the hub stored no record, because the repository is no listed core repository of the organization (not_core) or the hub keeps no row of the pull request (not_kept)",
+          "description": "github.comment (docs/platform/pull-request-records.md, kind release), only to a registration that named release_record while the hub's switches pull_records and pull_records_release are on, also on a repetition: accepted - the hub stored the release record as the result of the review a person started with the session's task, in the transaction that accepted the registration, and post is false: the device posts nothing (true only on a repetition of a registration of an earlier hub); refused - the comment is accepted and posted, but the hub stored no record, because the repository is no listed core repository of the organization (not_core) or the hub keeps no row of the pull request (not_kept)",
           "oneOf": [
             {
               "type": "object",

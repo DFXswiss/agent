@@ -37,7 +37,6 @@ in_addition = pytest.mark.parametrize("switches", [IN_ADDITION], ids=["records-i
 CONTRACT = Path(__file__).resolve().parents[4] / "contracts" / "api" / "device-operations.response.json"
 ALONE = ("accepted", None, {"accepted": True, "post": False}, False)
 PLAIN = ("accepted", None, None, False)
-DUPLICATE = ("duplicate", None, None, False)
 BASE = "e" * 40
 """The tip of `main` the reviews of these tests start from."""
 START = (
@@ -207,14 +206,17 @@ def test_no_other_comment_leaves_a_started_review(ops: Ops, taken: bool) -> None
 
 @in_addition
 def test_a_review_has_one_result(ops: Ops) -> None:
-    """The same comment under a new operation ID is the first one's `duplicate`; another one is refused, whatever it
-    says, and changes nothing. The other type is a review of its own."""
+    """Every later comment is refused, whatever it says, also the same one under a new operation ID, and changes
+    nothing. The other type is a review of its own."""
     task, session = review(ops)
     other_task, other = ops.session()
     [(repo,)] = ops.desk.rows("SELECT id FROM hub.core_repo WHERE full_name = %s", REPO)
     start(ops, repo, other_task, type="security_review")
-    assert told(ops.register(comment(ops, session, dedupe="one", outcome="fail", findings=2)).json()) == ALONE
-    assert told(ops.register(comment(ops, session, dedupe="one", outcome="fail", findings=2)).json()) == DUPLICATE
+    first = comment(ops, session, dedupe="one", outcome="fail", findings=2)
+    assert told(ops.register(first).json()) == ALONE
+    same = comment(ops, session, dedupe="one", outcome="fail", findings=2)
+    assert told(ops.register(same).json()) == refused("release_recorded")
+    assert told(ops.register(first).json()) == again(ALONE)  # the same operation answers as before
     assert told(ops.register(comment(ops, session, dedupe="two")).json()) == refused("release_recorded")
     assert run(ops, task) == ("failed", 2, True)
     assert told(ops.register(comment(ops, other, type="security_review")).json()) == ALONE
@@ -222,7 +224,7 @@ def test_a_review_has_one_result(ops: Ops) -> None:
     assert [row[2:5] for row in records(ops)] == [("release_review", "fail", 2), ("security_review", "pass", 0)]
     assert audited(ops) == [
         ("operation.accepted", "alone", None),
-        ("operation.duplicate", None, None),
+        ("operation.rejected", "release_recorded", None),
         ("operation.rejected", "release_recorded", None),
         ("operation.accepted", "alone", None),
     ]
@@ -238,6 +240,35 @@ def test_a_second_review_of_a_head_after_a_failed_one_stores_its_own_record(ops:
     assert told(ops.register(comment(ops, following)).json()) == ALONE
     assert sorted(row[3] for row in records(ops)) == ["fail", "pass"]
     assert run(ops, next_task) == ("passed", 0, True)
+
+
+@in_addition
+@pytest.mark.parametrize("other", ["type", "head", "second-run"])
+def test_the_same_words_are_the_result_of_each_review(ops: Ops, other: str) -> None:
+    """The dedupe tag knows only repository, number and text: the same words of another type, of a review of the next
+    head or of the one after a failed review are its result, never the first one's `duplicate`."""
+    _task, session = review(ops)
+    failed: dict[str, Any] = {"outcome": "fail", "findings": 1}
+    assert told(ops.register(comment(ops, session, dedupe="words", **failed)).json()) == ALONE
+    next_task, following = ops.session()
+    [(repo,)] = ops.desk.rows("SELECT id FROM hub.core_repo WHERE full_name = %s", REPO)
+    changes: dict[str, dict[str, Any]] = {"type": {"type": "security_review"}, "head": {"head": "b" * 40}}
+    change = changes.get(other, {})
+    start(ops, repo, next_task, **change)
+    named = {"head_sha" if name == "head" else name: value for name, value in change.items()}
+    assert told(ops.register(comment(ops, following, dedupe="words", **failed, **named)).json()) == ALONE
+    assert run(ops, next_task) == ("failed", 1, True)
+    assert len(records(ops)) == 2
+
+
+@in_addition
+def test_a_comment_of_a_review_takes_no_slot_from_another_task(ops: Ops) -> None:
+    """An ordinary comment of the same tag is decided by the slots of ordinary comments alone."""
+    _task, session = review(ops)
+    (_first, plain), (_second, later) = ops.session(), ops.session()
+    assert told(ops.register(comment(ops, session, dedupe="words")).json()) == ALONE
+    assert told(ops.register(ops.request(plain, TYPE, dedupe="words")).json()) == PLAIN
+    assert ops.register(ops.request(later, TYPE, dedupe="words")).json()["state"] == "duplicate"
 
 
 @in_addition

@@ -24,10 +24,10 @@ own `staging` (`_Pull.own`).
 
 **The start** (`start`): the person has a live grant to merge the repository into `main` in the task's workgroup (`403
 forbidden`, `no_grant`), the pull request is open and known to be the repository's own (`409 conflict`, `not_open`), the
-request names exactly what `view` answers now (`stale_head`), no review of the type runs or passed at the head
-(`exists`), and the hub takes release records (`records_off`: without them the session could only post its text). An
-unfinished review is ended and its task closed. Who may ask at all - a person, never an agent - is the caller's check
-(`agent_hub.tasks.service`).
+request names the present head (`stale_head`) and the base, the range and the earlier review `view` answers now
+(`stale_base`), no review of the type runs or passed at the head (`exists`), and the hub takes release records
+(`records_off`: without them the session could only post its text). An unfinished review is ended and its task closed.
+Who may ask at all - a person, never an agent - is the caller's check (`agent_hub.tasks.service`).
 
 **Lock order** as everywhere: the global audit lock, the replaced review's task, the pull request's row, the reviews.
 All starts hold the audit lock, so of two at once the second finds the first; the index `release_review_running` says
@@ -115,10 +115,15 @@ _ALIVE = (
 """What a review's task does now: its state, its newest main session's, whether a subagent works, whether an operation
 is open, and when a session changed and an operation finished last."""
 _START_IN = (
-    "SELECT DISTINCT g.wg_id FROM hub.wg w JOIN hub.merge_grant g ON g.wg_id = w.id AND g.person_id = %(person)s"
-    " AND g.repo = %(repo)s AND g.base = 'main' AND g.revoked_at IS NULL AND (g.until IS NULL OR g.until > %(now)s)"
-    " WHERE w.org_id = %(org)s ORDER BY g.wg_id LIMIT %(limit)s"
+    "SELECT w.id FROM hub.wg_access a JOIN hub.wg w ON w.id = a.wg_id AND w.org_id = %(org)s"
+    " WHERE a.user_id = %(person)s AND a.access = 'write' AND a.revoked_seq IS NULL AND w.archived_seq IS NULL"
+    " AND EXISTS (SELECT 1 FROM hub.merge_grant g WHERE g.wg_id = w.id AND g.person_id = %(person)s"
+    " AND g.repo = %(repo)s AND g.base = 'main' AND g.revoked_at IS NULL AND (g.until IS NULL OR g.until > %(now)s))"
+    " ORDER BY w.id LIMIT %(limit)s"
 )
+"""The first workgroups the person may write and has a live grant in (`wg_access_user`, `merge_grant_open`): the write
+access before the limit, so a grant in a workgroup the person only reads takes no place. `rights.can` stays the rule
+of who writes (`_start_in`)."""
 _ASKED = (
     "SELECT r.full_name, v.number, v.type, v.head_sha, v.base_sha, v.from_sha, v.builds_on"
     " FROM hub.release_review_run v JOIN hub.core_repo r ON r.id = v.repo_id WHERE v.task_id = %s"
@@ -232,13 +237,15 @@ def view(
 ) -> dict[str, Any]:
     """The answer of `GET /v1/orgs/{org}/release-reviews` (module docstring); `404 not_found` when the hub keeps no such
     release pull request `staging` -> `main` of a listed, coordinated core repository. Every member reads the states;
-    the task and the record of a review only who may read its workgroup."""
+    the task and the record of a review only who may read its workgroup. The task of the review the next one builds on
+    also who may start one, because the start names it."""
     pull = _pull(connection, org, repo, number)
     if pull is None:
         raise HubError("not_found")
     found = _reviews(connection, pull, now)
-    shown = list({item.shown.wg for item in found if item.shown is not None})
-    readable = rights.readable_wgs(connection, user, shown) if shown else {}
+    named = list({row.wg for item in found for row in (item.shown, item.builds_on) if row is not None})
+    readable = rights.readable_wgs(connection, user, named) if named else {}
+    start_in = _start_in(connection, org, user, pull.full_name, now)
     startable = pull.open and pull.own and pull.base_sha is not None and kinds.stored(switches, "release")
     return {
         "repo": pull.full_name,
@@ -246,8 +253,8 @@ def view(
         "open": pull.open,
         "head_sha": pull.head,
         "base_sha": pull.base_sha,
-        "start_in": _start_in(connection, org, user, pull.full_name, now),
-        "reviews": [_json(item, readable=readable, startable=startable) for item in found],
+        "start_in": start_in,
+        "reviews": [_json(item, readable=readable, startable=startable, starts=bool(start_in)) for item in found],
     }
 
 
@@ -257,9 +264,11 @@ def _start_in(connection: Connection, org: UUID, user: UUID, repo: str, now: dat
     return [str(wg) for (wg,) in rows if rights.can(connection, user, rights.WG_WRITE, wg_id=wg)]
 
 
-def _json(review: _Review, *, readable: dict[UUID, UUID], startable: bool) -> dict[str, Any]:
-    """One review of the answer; `at` is when a finished review got its result, else when it was started."""
+def _json(review: _Review, *, readable: dict[UUID, UUID], startable: bool, starts: bool) -> dict[str, Any]:
+    """One review of the answer; `at` is when a finished review got its result, else when it was started. `starts`: the
+    caller may start one somewhere."""
     row, built = review.shown, review.builds_on
+    earlier = None if built is None or not (starts or built.wg in readable) else str(built.task)
     found: dict[str, Any] = {
         "type": review.type,
         "state": review.state,
@@ -270,7 +279,7 @@ def _json(review: _Review, *, readable: dict[UUID, UUID], startable: bool) -> di
         "task": None,
         "record_id": None,
         "from_sha": review.from_sha,
-        "builds_on": None if built is None else {"task_id": str(built.task), "head_sha": built.head},
+        "builds_on": None if built is None else {"task_id": earlier, "head_sha": built.head},
     }
     if row is None:
         return found
@@ -331,8 +340,10 @@ def start(
     review = _reviews(connection, pull, now)[place]
     built = None if review.builds_on is None else review.builds_on.task
     facts = Asked(pull.full_name, pull.number, asked.type, pull.head, pull.base_sha or "", review.from_sha or "", built)
-    if facts != asked:
+    if asked.head_sha != pull.head:
         raise _refuse("stale_head")
+    if facts != asked:
+        raise _refuse("stale_base")
     if review.state not in STARTABLE:
         raise _refuse("exists")
     if not kinds.stored(switches, "release"):

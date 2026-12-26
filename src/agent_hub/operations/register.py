@@ -122,8 +122,9 @@ registration runs in one transaction:
      (`agent_hub.operations.release_records`, `agent_hub.release.review_runs`): the release record its main session
      names in `release_record` is stored as the review's result and answers `release_record: {accepted: true, post:
      false}`, so the device posts no comment; every other comment of the task is refused with `params_invalid` and its
-     reason. While `pull_records` and `pull_records_release` are on, a `github.comment` of any other task that names one
-     is refused with its reason, or accepted with `{refused: not_core|not_kept}` and posted as before.
+     reason; none of them asks or takes a dedupe slot (H5/H6). While `pull_records` and `pull_records_release` are
+     on, a `github.comment` of any other task that names one is refused with its reason, or accepted with `{refused:
+     not_core|not_kept}` and posted as before.
      A visual review record (`visual_record` of a `review.verdict`, the kind `visual_review`) is decided as a review
      record without `review_recorded` while `pull_records` and `pull_records_visual_review` are on, and with
      `records_decide` on as well answers `review_record: {accepted: true, decides: true}`; a `github.comment` that
@@ -1600,7 +1601,7 @@ def _decide(
     if refused is not None:
         return refused[0], refused[1], None, False
     held = None
-    if request.dedupe is not None:
+    if request.dedupe is not None and not (recorded is not None and recorded.slotless):
         slot = dedupe.Slot(wg_id=task.wg_id, epoch=request.dedupe.epoch, tag=request.dedupe.tag)
         held = dedupe.claim(connection, slot, UUID(request.operation_id), now + window(request.type), now)
     if held is not None:

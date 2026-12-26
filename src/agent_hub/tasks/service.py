@@ -583,7 +583,8 @@ def _check_review(
 ) -> None:
     """The form of a task that is a review of a release (`review_page`), nothing for every other one: an ordinary task
     with its prompt like a canary (`_canary_of`), which is no canary itself and takes no working mode, whose driver
-    would write into it, and no to-dos, whose texts its session reads (`400 request_invalid` with the pointer). Only a
+    would write into it, no to-dos, whose texts its session reads, and no orchestrator session, when the request names
+    one; without a name it is handled by one session (`400 request_invalid` with the pointer). Only a
     person's own click starts one: every agent - of a platform session, the hosted orchestrator, one connected by a
     person - is refused (`403 mode_needs_instruction`)."""
     if given.release_review is None:
@@ -704,7 +705,13 @@ def create_task(
         checked = None if analysis is None else analysis_request.parse(analysis, now)
         check_model(context.config.model_catalog, model_id)
         org_id, stored_handling = _org_handling(
-            connection, wg_id, named, captured=captured, special=orchestrator or analysis is not None, switches=switches
+            connection,
+            wg_id,
+            named,
+            captured=captured,
+            # a review of a release is one session's work, whatever the organization preselects
+            special=orchestrator or analysis is not None or release_review is not None,
+            switches=switches,
         )
         pinned, model_id = _pin_for_new_task(
             context,

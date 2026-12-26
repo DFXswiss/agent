@@ -38,8 +38,9 @@ Per event, in order (the first failing check gives the code, 03-api.md section 1
    the same transaction (`created_tasks`) the workgroup it creates it in, is the header's `scope_id`, and no stored
    event of another scope names a task that is not stored yet (`400 header_invalid` otherwise); such a creation holds
    `TASK_CREATE_LOCK` of the task ID;
-8. a new `prompt` names no running review of a release (`agent_hub.release.review_runs.require_none`, `409 conflict`
-   with the reason `release_review_running`): whoever writes it, by whichever way.
+8. a new event of `agent_hub.release.review_runs.WORDS` (`prompt`, `whiteboard.entry`, `whiteboard.edit`, `task.todo`)
+   names no running review of a release (`review_runs.require_none`, `409 conflict` with the reason
+   `release_review_running`): whoever writes it, by whichever way.
 
 What these checks read is read for every event of the call at once, not per event (ADR-1191): the stored events with
 the call's IDs (E9, one read, `_known`), the platform state (once per call, `_Logs`), and the sessions of its session
@@ -1024,9 +1025,10 @@ def _ready(
         )
         for index, event, header, flag in pending
     }
-    # nobody puts words into a running review of a release (a replayed prompt stands already)
-    prompted = {item[2]["task"] for item in pending if item[2]["kind"] == "prompt"} - set(created_tasks or ())
-    review_runs.require_none(connection, prompted)
+    # nobody puts words into a running review of a release (a replayed event stands already; a whiteboard entry above
+    # the task level names no task)
+    told = {item[2]["task"] for item in pending if item[2]["kind"] in review_runs.WORDS and item[2]["task"]}
+    review_runs.require_none(connection, told - set(created_tasks or ()))
     # every row is built before the first scope head is locked: under the locks only the statements run
     prepared = {index: _prepare(item, now=now, origin_seq=origins[index]) for index, item in checked.items()}
     return Ready(results, checked, prepared)

@@ -20,15 +20,18 @@
     },
     {
       "type": "security_review",
-      "state": "not_started",
+      "state": "outdated",
       "can_start": true,
-      "findings": null,
-      "at": null,
-      "head_sha": null,
+      "findings": 0,
+      "at": "2026-12-25T09:00:00.000Z",
+      "head_sha": "cccccccccccccccccccccccccccccccccccccccc",
       "task": null,
       "record_id": null,
-      "from_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-      "builds_on": null
+      "from_sha": "cccccccccccccccccccccccccccccccccccccccc",
+      "builds_on": {
+        "task_id": null,
+        "head_sha": "cccccccccccccccccccccccccccccccccccccccc"
+      }
     }
   ]
 }

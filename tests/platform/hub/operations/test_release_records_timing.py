@@ -14,8 +14,8 @@ The scene of the per-call proof (ADR-1191; no measurement at production's volume
 earlier heads of the same and `BUSY_LINKS` links of other tasks; `REVIEWS` finished reviews of its earlier heads.
 
 Measured, `ROUNDS` times, each on a new head of the measured pull request with a new review of each type: an accepted
-result, its repetition, the same comment under a new operation ID (`duplicate`), a second result (`release_recorded`),
-the same session's comment without a record (`record_required`), the other type (accepted), and of a task nobody
+result, its repetition, the same comment under a new operation ID and another result (both `release_recorded`), the
+same session's comment without a record (`record_required`), the other type (accepted), and of a task nobody
 started a review with a record of the head (`not_started`), of an earlier head (`stale_head`) and of a pull request the
 hub keeps no row of (`not_kept`, `not_synced` while the record alone counts: the same statements) - every single
 request through the hub app, and at the hub (`agent_hub.http.timing`): every request and every statement of the route
@@ -36,7 +36,6 @@ from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.operations.test_release_records import (
     ALONE,
-    DUPLICATE,
     TYPE,
     again,
     comment,
@@ -172,7 +171,7 @@ def _measured_round(
     cases: list[tuple[str, dict[str, Any], tuple[Any, ...]]] = [
         ("accepted", first, ALONE),
         ("accepted repeated", first, again(ALONE)),
-        ("duplicate", comment(ops, session, head_sha=head, dedupe=f"round-{round_}"), DUPLICATE),
+        ("same comment", comment(ops, session, head_sha=head, dedupe=f"round-{round_}"), refused("release_recorded")),
         ("release_recorded", second, refused("release_recorded")),
         ("record_required", ops.request(session, TYPE), refused("record_required")),
         ("other type", comment(ops, other, head_sha=head, type="security_review"), ALONE),

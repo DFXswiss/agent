@@ -8,9 +8,11 @@ task was started for, `finish` writes the result in the transaction that stores 
 
 **No words from outside.** While a review runs, nobody may put words into its session, so that nobody talks it into a
 result: `require_none` refuses with `409 conflict` and the reason `release_review_running`. Asked by the one way every
-prompt takes into the hub (`agent_hub.events.store.append_events`) and by the switching on of a working mode, whose
-driver writes prompts; a person's terminal of such a session only shows it (`running`,
-`agent_hub.terminal.routes.client_side`). The platform's own continuations of the task take none of these ways.
+event takes into the hub (`agent_hub.events.store.append_events`) for the kinds of `WORDS` that name the task - a
+prompt, an entry of its whiteboard or the edit of one, the text of a to-do -, and by the switching on of a working
+mode, whose driver writes prompts; a person's terminal of such a session only shows it (`running`,
+`agent_hub.terminal.routes.client_side`). The platform's own continuations of the task take none of these ways, and
+neither does a to-do its own sessions add: its text is the sealed `operation.params` of their `task.todo_add`.
 
 This module imports no other area of the hub, because the event store asks it. Lock order: the global audit lock before
 a review's row, which every writer here holds already (`agent_hub.sessions.taskstate`, module docstring).
@@ -35,7 +37,9 @@ Connection = psycopg.Connection[Any]
 AUDIT = "pr.release_review_run"
 RUNNING, PASSED, FAILED, ENDED = "running", "passed", "failed", "ended"
 IS_RUNNING = "release_review_running"
-"""The reason of a refused prompt or working mode (module docstring)."""
+"""The reason of refused words or a refused working mode (module docstring)."""
+WORDS = frozenset({"prompt", "whiteboard.entry", "whiteboard.edit", "task.todo"})
+"""The kinds of events by which a person puts words before the sessions of a task."""
 
 _ANY_RUNNING = "SELECT 1 FROM hub.release_review_run WHERE task_id = ANY(%s::uuid[]) AND state = 'running' LIMIT 1"
 _OF_TASK = (

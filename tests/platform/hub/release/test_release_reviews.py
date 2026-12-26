@@ -23,7 +23,8 @@ from psycopg.types.json import Jsonb
 from agent_hub import features
 from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK
 from agent_hub.features import Switches
-from agent_hub.release import review_runs
+from agent_hub.handling import settings as handling_settings
+from agent_hub.release import review_page, review_runs
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, error
 from tests.platform.hub.lock_waits import until_waiting
 from tests.platform.hub.merging.support import (
@@ -521,6 +522,23 @@ def test_a_review_is_no_special_task(page: Page, kind: str) -> None:
         assert body["detail"]["pointers"] == [pointer], extra
 
 
+def test_a_review_is_handled_by_one_session_whatever_the_organization_preselects(page: Page) -> None:
+    """The organization handles its tasks with an orchestrator session: a review that names no handling, or one
+    session, starts all the same as one session; only a named `orchestrator` is refused."""
+    admin = page.desk.scene.admin
+    setting = {**handling_settings.DEFAULTS, "default_handling": handling_settings.ORCHESTRATOR}
+    status, answer = error(admin.browser.put(f"/v1/orgs/{page.desk.org}/task-handling", json=setting))
+    assert status == 200, answer
+    status, body = page.refused({**page.body(page.asked()), "handling": "orchestrator"})
+    assert (status, body["detail"]["pointers"]) == (400, ["/handling"])
+    cases: tuple[tuple[str, dict[str, Any]], ...] = ((RELEASE, {}), (SECURITY, {"handling": "session"}))
+    for kind, extra in cases:
+        status, made = page.post({**page.body(page.asked(kind)), **extra})
+        assert status == 200, made
+        task = made["task"]["task_id"]
+        assert page.desk.rows("SELECT handling FROM hub.task WHERE id = %s", task) == [("session",)]
+
+
 def test_a_review_takes_no_todos(page: Page) -> None:
     """Its session would read their texts: words from outside, like a prompt."""
     body = page.body(page.asked())
@@ -534,18 +552,34 @@ def test_a_review_takes_no_todos(page: Page) -> None:
 
 
 @pytest.mark.parametrize(
-    "change",
-    [{"head_sha": NEXT}, {"base_sha": MOVED}, {"from_sha": NEXT}, {"builds_on": new_id()}],
-    ids=["head", "base", "from", "builds-on"],
+    ("change", "reason"),
+    [
+        ({"head_sha": NEXT}, "stale_head"),
+        ({"head_sha": NEXT, "base_sha": MOVED}, "stale_head"),
+        ({"base_sha": MOVED}, "stale_base"),
+        ({"from_sha": NEXT}, "stale_base"),
+        ({"builds_on": new_id()}, "stale_base"),
+    ],
+    ids=["head", "head-and-base", "base", "from", "builds-on"],
 )
-def test_a_start_names_exactly_what_the_page_shows(page: Page, change: dict[str, Any]) -> None:
-    assert page.refused(page.body(page.asked(SECURITY, **change))) == conflict("stale_head")
+def test_a_start_names_exactly_what_the_page_shows(page: Page, change: dict[str, Any], reason: str) -> None:
+    assert page.refused(page.body(page.asked(SECURITY, **change))) == conflict(reason)
+
+
+def test_an_earlier_review_that_finished_meanwhile_moves_the_range(page: Page) -> None:
+    """The review of an older head gets its result after the page was read: the next one builds on it."""
+    _task, session = page.start(SECURITY)
+    page.head(NEXT)
+    asked = page.asked(SECURITY)
+    assert asked["builds_on"] is None
+    page.result(session, SECURITY)
+    assert page.refused(page.body(asked)) == conflict("stale_base")
 
 
 def test_a_click_on_a_page_that_is_behind_starts_nothing(page: Page) -> None:
     asked = page.asked()
     page.branch("main", MOVED)
-    assert page.refused(page.body(asked)) == conflict("stale_head")
+    assert page.refused(page.body(asked)) == conflict("stale_base")
     assert page.read()["base_sha"] == MOVED
     asked = page.asked()
     page.head(NEXT)
@@ -569,7 +603,7 @@ def test_the_tip_of_main_is_the_one_the_hub_keeps(page: Page) -> None:
     unknown = page.read()
     assert (unknown["base_sha"], [item["can_start"] for item in unknown["reviews"]]) == (None, [False, False])
     assert [item["from_sha"] for item in unknown["reviews"]] == [None, None]
-    assert page.refused(page.body(asked)) == conflict("stale_head")
+    assert page.refused(page.body(asked)) == conflict("stale_base")
     set_pull(page.checkpoints, NUMBER, mergeable_base_sha=MOVED, mergeable_current=True)
     assert page.read()["base_sha"] == MOVED
     set_pull(page.checkpoints, NUMBER, mergeable_current=False)
@@ -649,6 +683,29 @@ def test_only_a_live_release_grant_starts_a_review(checkpoints: Checkpoints) -> 
     page.start()
 
 
+def test_a_grant_where_the_person_may_not_write_hides_no_workgroup(page: Page) -> None:
+    """More workgroups than the answer names, all before the scene's one: the person has a grant in each, but only
+    reads them, or they are archived."""
+    desk, person = page.desk, page.writer.id
+    for place in range(review_page.START_IN_MAX + 2):
+        wg = f"00000000-0000-7000-8000-{place:012d}"
+        archived = place % 2 == 1
+        desk.execute(
+            "INSERT INTO hub.wg (id, org_id, is_default, created_seq, archived_seq) VALUES (%s, %s, false, 1, %s)",
+            *(wg, desk.org, 1 if archived else None),
+        )
+        desk.execute(
+            "INSERT INTO hub.wg_access (wg_id, user_id, access, granted_seq) VALUES (%s, %s, %s, 1)",
+            *(wg, person, "write" if archived else "read"),
+        )
+        desk.execute(
+            "INSERT INTO hub.merge_grant (id, org_id, wg_id, person_id, repo, base, release, set_by, set_at)"
+            " VALUES (%s, %s, %s, %s, 'dfxswiss/agent', 'main', true, %s, now())",
+            *(new_id(), desk.org, wg, person, desk.scene.admin.id),
+        )
+    assert page.read()["start_in"] == [desk.wg]
+
+
 @pytest.mark.parametrize("client", [session_client, local_client, hosted_client])
 def test_no_agent_starts_a_review(page: Page, client: Callable[[Checkpoints, str], Any]) -> None:
     """Not the agent of a session, not one a person connected, not the hosted orchestrator, all of the person with the
@@ -675,6 +732,25 @@ def test_a_member_without_the_workgroup_sees_the_state_but_no_task(page: Page) -
     assert page.get(scene.stranger)[0] in (403, 404)
 
 
+def test_the_review_the_next_one_builds_on_names_its_task_to_whom_it_concerns(page: Page) -> None:
+    """Who reads its workgroup and who may start the next one, which names it; every other member reads its head."""
+    scene = page.desk.scene
+    member = scene.world.user()
+    scene.world.join(scene.draft, member)
+    task, session = page.start(SECURITY)
+    page.result(session, SECURITY)
+    page.head(NEXT)
+    known, hidden = {"task_id": task, "head_sha": HEAD}, {"task_id": None, "head_sha": HEAD}
+    assert page.shown(SECURITY, member)["builds_on"] == hidden
+    assert page.shown(SECURITY, scene.reader)["builds_on"] == known
+    # a review of a workgroup nobody of these reads: only the person who may start the next one gets the ID
+    page.desk.execute("UPDATE hub.release_review_run SET wg_id = %s", new_id())
+    assert page.shown(SECURITY, scene.reader)["builds_on"] == hidden
+    shown = page.shown(SECURITY)
+    assert (shown["builds_on"], shown["task"]) == (known, None)
+    page.start(SECURITY)
+
+
 # ------------------------------------------------------------------------------------------------ no words from outside
 
 
@@ -692,6 +768,31 @@ def test_nobody_puts_words_into_a_running_review(page: Page) -> None:
     assert page.desk.rows("SELECT count(*) FROM hub.task_mode WHERE task_id = %s", task) == [(0,)]
     page.result(session)
     assert error(page.desk.prompt(page.writer, task))[0] == 200
+
+
+@pytest.mark.parametrize("kind", ["whiteboard.entry", "whiteboard.edit", "task.todo"])
+def test_nobody_leaves_words_beside_a_running_review(page: Page, kind: str) -> None:
+    """On its whiteboard or in its to-do list, which its sessions read. The workgroup's own board stays open, and after
+    the result so does the task's."""
+    scene, running = page.desk.scene, conflict(review_runs.IS_RUNNING)
+    task, session = page.start()
+    for author in (page.writer, scene.admin):
+        words = scene.wg_event(author, kind, task=task, ref=new_id())
+        assert error(scene.post(author, words)) == running
+    assert page.desk.rows("SELECT count(*) FROM hub.event WHERE kind = %s", kind) == [(0,)]
+    assert error(scene.post(page.writer, scene.wg_event(page.writer, "whiteboard.entry", ref=new_id())))[0] == 200
+    page.result(session)
+    assert error(scene.post(page.writer, scene.wg_event(page.writer, kind, task=task, ref=new_id())))[0] == 200
+
+
+def test_a_running_review_keeps_its_own_todos(page: Page) -> None:
+    """A session's to-do is an operation of its own, no words from outside."""
+    task, session = page.start()
+    device = page.device(session)
+    body = {**page.ops.request(session, "task.todo_add", device=device), "task_todo": {}}
+    response = page.ops.register(body, device)
+    assert (response.status_code, response.json()["state"]) == (200, "accepted"), response.text
+    assert page.desk.rows("SELECT open_todos FROM hub.task WHERE id = %s", task) == [(1,)]
 
 
 # ---------------------------------------------------------------------------------------------------- the audit trail

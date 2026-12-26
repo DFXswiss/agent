@@ -115,7 +115,7 @@ Its kind comes from a closed list.
 | `review` | Review 1 and Review 2 comments, with or without findings | the reviewing session or subagent |
 | `local_ci` | the local CI report | the session that ran the tests |
 | `visual_review` | the visual review of screenshot baselines | the reviewing session |
-| `release` | the release records a session prepares for a release pull request | the session that prepared the release |
+| `release` | the release review and the security review of a release pull request | the main session of the task a person started for the review |
 | `closing` | the coordinator's closing comment | the hub |
 | `notice` | waits, blocks, cancelled or hand-started runs, lifecycle | the hub; a session for the reason of a wait or a close |
 
@@ -290,17 +290,23 @@ A person starts both reviews, the release review and the security review, on the
 - Only a person with a live grant to merge the repository into `main` starts one, never an agent of any kind, and nothing starts by itself.
 - A pull request of a fork is no release, also when its branch is named `staging`.
   The hub knows it from the facts it kept of any head; before it has any, a review starts only while the head is the tip of the repository's own `staging`.
-- One review of a type runs per head: a second click, a second person or a reload finds the first (`release_review_running`).
+- One review of a type runs per head: a second click, a second person or a reload finds the first (`409 conflict`, `exists`).
   After a failed one a person may start another at the same head, and the newest counts.
 - A review without a result whose task was closed, whose main session failed or was stopped, or in which nothing happened for 15 minutes is `unfinished`, never passed.
   Starting it again ends it and closes its task.
-- Nobody talks a running review into a result: its creation takes no to-dos, a prompt into its task and a working mode are refused (`409 conflict`, `release_review_running`), and a terminal of its sessions only reads.
+- A start whose page is behind is refused: `stale_head` when the head moved, `stale_base` when only the tip of `main`, the range or the earlier review did.
+- One session handles a review, whatever the organization preselects for its tasks.
+- The task of the review the next one builds on is named to who reads its workgroup or may start one; every other member reads only its head.
+- Nobody talks a running review into a result: its creation takes no to-dos; a prompt into its task, an entry on its whiteboard, a to-do a person adds and a working mode are refused (`409 conflict`, `release_review_running`), also the mode the hub switches on by itself; and a terminal of its sessions only reads.
+  Its own sessions still add to-dos.
 
 The result is the release record its main session gives:
 
 - The session gives it with a `github.comment` whose optional parameter `release_record` names the facts, and its runner names them in clear as `release_record` beside the sealed parameters, only toward a hub that publishes `limits.release_record` true.
 - The sealed half is the comment's text, the sealed parameters of the operation; the hub never reads it, and it is never posted: the text of a security review never reaches GitHub.
   Every `github.comment` of the task is stored as the result or refused, whatever the switches say; one without the facts, or while the hub takes none, is `record_required`.
+  That holds for a comment on every repository, also after the review ended: the hub does not see where a sealed comment goes, so it cannot let one pass to another pull request.
+- The dedupe slot decides none of these comments, because the same text may be the result of two reviews: a second comment of a review is `release_recorded`, also the same one under a new operation ID.
 - The clear facts are the head, the type, the outcome and the count of findings the review reports against the head.
   The type is `release_review` or `security_review`, the outcome `pass` or `fail`, the count at most 1000, and a `pass` names no findings (`release_facts` otherwise).
   The base is the base branch of the review, never one the session names.
@@ -313,10 +319,10 @@ A session of any other task gives no release record, also when its task has a li
 
 - Its comment that names one is refused with `not_started`, or with the first of `release_facts`, `not_release` (no release pull request) and `stale_head` (not the head the hub keeps) that holds.
 - Where the hub keeps no row (`not_core`, `not_kept`), the comment is accepted and posted as without the facts, and the answer names the reason; while the record alone counts, `not_synced` refuses it instead of `not_kept`, and the session repeats it once the hub keeps the pull request.
+- The same comment given again under a new operation ID is the `duplicate` of the first, because the hub decides it after the dedupe slot.
 
 For both:
 
-- The same comment given again under a new operation ID is the `duplicate` of the first, because the hub decides the record after the dedupe slot.
 - The decision keeps what the check decided (the detail `release_record` of the decision's audit row), and a repetition answers exactly that.
 - The kind has its own switch, `pull_records_release`, beside `pull_records`, and no phase of comparison (decided by the owner on 2026-12-23).
   With either of the two off the hub publishes `limits.release_record` false and stores no release record, so no review can be started (`records_off`), and a comment of an ordinary task is posted as before.
@@ -418,7 +424,7 @@ With `records_decide` and `pull_records_visual_review` on but `pull_records` off
 - What people write there by hand; the hub keeps reading it, and no rule of the platform depends on a comment, except the three below.
 - A repository's own release gate reads the release records people write there by hand; four coordinated repositories have one, DFXswiss/agent, DFXswiss/app, DFXswiss/wallet-api and one private repository.
   Such a record counts only when a listed recorder with write access wrote it as a person; a record of a bot never counts.
-  The kind `release` records what the platform's session prepared, and those gates keep reading the person's comment.
+  The kind `release` records the result of the reviews a person started on the platform, which is never posted as a comment, and those gates keep reading the person's comment.
   A replacement of those gates is the decision of the repository's admins and no precondition of ending the platform's comments.
 - The review rule of the guard holds a pull request while a review thread is unresolved, unless the newest decision marker of a thread a person opened allows it.
   A review thread is what people write by hand, so the rule keeps reading it; no record replaces it.
@@ -1285,7 +1291,7 @@ Each kind is built behind its own switch, and every kind starts in the one activ
 - The release gate reads the release review record and the Cloudflare security review record from comments of listed recorders, and posts the status `release gate`, which `docs/platform/runbooks/ci-rules/main.json` requires for `main`.
   At `.github/workflows/platform-release-gate.yml:162`, `.github/workflows/platform-release-gate.yml:190`, `.github/workflows/platform-release-gate.yml:245` and `.github/workflows/platform-release-gate.yml:388`.
   A record counts only when a listed recorder wrote it as a person, never through an App.
-  Replaced by: nothing; the gate keeps reading the records people write by hand (section "What stays on GitHub"), and the `release` record keeps what the session prepared.
+  Replaced by: nothing; the gate keeps reading the records people write by hand (section "What stays on GitHub"), and the `release` record keeps the result of the reviews a person started on the platform.
   Precondition: none of the platform; a replacement of the gate is the decision of the repository's admins.
 
 #### The guard's workflow code
