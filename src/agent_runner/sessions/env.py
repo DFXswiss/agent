@@ -24,6 +24,7 @@ from agent_runner.sessions.extensions import FirstPrompt, RequestAmender, no_fir
 from agent_runner.sessions.gate import StartGate
 from agent_runner.sessions.records import Outbox, time_text
 from agent_runner.store.pool import reader
+from agent_runner.sync.confirm import Confirmations
 from agent_runner.sync.outbox import deferred
 from agent_runner.vm.lifecycle import Bond
 from agent_runner.vm.records import VmRow
@@ -97,6 +98,9 @@ class SessionEnv:
     """The last desired state of an active device (platform budget)."""
     watchers: list[Callable[[VmRow], None]] = field(default_factory=list)
     """Called with the VM of a session as soon as it is ready (the journal task starts reading it)."""
+    confirm: Confirmations | None = None
+    """The hub's confirmation a start waits for before it creates its guest session (`sync.confirm`, ADR-2928); the
+    daemon's always has it, None only where no push runs (tests)."""
     gate: StartGate = field(default_factory=StartGate)
     """The queue of the starts and resumes of this daemon (`sessions.gate`, HOT-42)."""
 

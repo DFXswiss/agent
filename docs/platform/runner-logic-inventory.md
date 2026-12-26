@@ -6563,6 +6563,8 @@ covers that.
   - Items: none - transport reconnect backoff
 - Module: `src/agent_runner/sync/codes.py`
   - Items: none - copied closed lists
+- Module: `src/agent_runner/sync/confirm.py`
+  - Items: none - waits for the hub's answer to a start, the hub decides whether the session goes on here (ADR-2928)
 - Module: `src/agent_runner/sync/extensions.py`
   - Items: none - registry discovery only
 - Module: `src/agent_runner/sync/hints.py`

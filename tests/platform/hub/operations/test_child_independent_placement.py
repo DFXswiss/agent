@@ -60,8 +60,8 @@ def test_a_strained_parent_and_a_strained_other_are_ordered_alike(placed: Any) -
     """The parent's device had to be free of strain to keep a child; another device was taken strained. Now both pass
     the same key (`room_key`): of two strained devices with room the less strained takes it, wherever the parent
     runs."""
-    one_queued = device(STUDIO, studio(vms_queued=1), 5)
-    three_queued = device(ULTRA, studio(vms_queued=3), 1)
+    one_queued = device(STUDIO, studio(memory_queued_mib=2048), 5)
+    three_queued = device(ULTRA, studio(memory_queued_mib=6144), 1)
     assert _each_parent(placed, one_queued, three_queued) == {UUID(STUDIO)}
 
 
@@ -105,7 +105,8 @@ def test_fewer_eligible_devices(placed: Any) -> None:
 
 def test_a_workgroup_of_one_device_never_lets_a_child_wait(placed: Any) -> None:
     """Review 2 of #1845, defect 1: with no other device of the workgroup that takes a remote child, nothing could ever
-    start a waiting child (the parent's device takes no child placed later), so the answer is not routable and the
+    start a waiting child (the parent's device takes no child placed later before `subagent.beside`), so the
+    answer is not routable and the
     registration denies the request instead of leaving the parent's `subagent.request` waiting for good."""
     stale = replace(device(STUDIO, studio(), 10), load=None)
     full = device(STUDIO, studio(memory_free_mib=1024, memory_measured_free_mib=1024), 10)
@@ -116,6 +117,15 @@ def test_a_workgroup_of_one_device_never_lets_a_child_wait(placed: Any) -> None:
     other = device(ULTRA, studio(memory_free_mib=1024, memory_measured_free_mib=1024), 10)
     assert placed(STUDIO, full, other, outdated=(ULTRA,)) == placement.Waits("capacity_exhausted", routable=False)
     assert placed(STUDIO, full, other) == placement.Waits("capacity_exhausted", routable=True)
+
+
+def test_a_workgroup_of_one_current_device_lets_a_child_wait_for_it(placed: Any) -> None:
+    """ADR-2928: a parent's device that starts a child placed later (`subagent.beside`) can take it once it has room, so
+    the child waits also where no other device could; one that cannot follow a remote child still denies it."""
+    full = device(STUDIO, studio(memory_free_mib=1024, memory_measured_free_mib=1024), 10)
+    assert placed(STUDIO, full, takes=(STUDIO,)) == placement.Waits("capacity_exhausted", routable=True)
+    older = placed(STUDIO, full, takes=(STUDIO,), outdated=(STUDIO,))
+    assert older == placement.Waits("capacity_exhausted", routable=False)
 
 
 def test_eligible_devices_that_take_no_remote_child_are_named_as_the_reason(placed: Any) -> None:

@@ -438,6 +438,9 @@
       "BASE_S": "transport",
       "CAP_S": "transport"
     },
+    "agent_runner.sync.confirm": {
+      "ASK_S": "transport"
+    },
     "agent_runner.sync.http": {
       "BULK_DEADLINE_S": "transport",
       "CLOSE_WAIT_S": "transport",

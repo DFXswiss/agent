@@ -48,7 +48,8 @@ Every path of the hub that gives a device work, and what this decision does with
     That judgment is stricter than `placement.order`, which judges without the strain point and without the expected work VMs (`capacity.room.eligible`).
     `choose` leaves out a strained device while an unstrained one passed the points before it (point 7), counts in a device's room the work VMs a new session lets expect (ML-22: their disk and their RAM, `Candidate.fit` with `expect_work`), and prefers the devices that open a subscription the session may run on (point 2a).
     So an unstrained device that took a child's first placement may be full for the sweep; the sweep then takes another device it judges with room, or the child waits (`test_child_independent_placement.py`, the scene of the expected work VMs).
-    Both still leave the parent's device out (its runner starts no child it did not request, an open part of V5).
+    Both judge the parent's device like any other once its runner announced `subagent.beside` ([ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.md)); an older one is left out, because it starts no child it did not request in that moment.
+    The attempt leaves the device its start failed on out while another one has room.
 - Path: a move of ADR-631 off a short device and the queue moves of ADR-953 and ADR-1284 (`capacity.room.plan`, `pick`)
   - Now: the targets in the occupancy order; the moves themselves and their rules are unchanged.
 - Path: a central image build (`centralbuilds.store.device_for`)

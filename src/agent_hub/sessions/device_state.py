@@ -162,7 +162,9 @@
   refused yet while their operation is `accepted` or `executing` (never a `subagent.stop`, at most `LIST_MAX`), and
   `jobs: true` while the hub keeps a job of it reported running (`agent_hub.operations.remote.with_jobs`), and to a
   device that announced `subagent.retry` `retry_of` of the hub's next attempt of a refused child
-  (`agent_hub.sessions.child_retry`): the first child of the chain, whose ID the parent's instructions name.
+  (`agent_hub.sessions.child_retry`): the first child of the chain, whose ID the parent's instructions name. A child
+  the hub placed on its parent's own device after its registration carries `child_prompts` and `retry_of` alike,
+  without `parent_elsewhere`, only to a device that announced `subagent.beside` (ADR-2928).
 - per session, only when an area registers it (ADR-820, work package WP-00): the fields of
   `<area>/session_decisions.py:FIELDS` (`agent_hub.device.decisions.session_fields`), each read once for all entries.
 """
@@ -183,7 +185,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.db.arrays import uuid_array
 from agent_hub.device import decisions, runner_version
 from agent_hub.device import row as device_row
-from agent_hub.device.features import SUBAGENT_RETRY
+from agent_hub.device.features import SUBAGENT_BESIDE, SUBAGENT_RETRY
 from agent_hub.device.state import Section, StateRequest
 from agent_hub.features import WARM_VM_POOL
 from agent_hub.models import access
@@ -312,21 +314,24 @@ def _orders(request: StateRequest, sessions: list[dict[str, Any]]) -> None:
 
 
 def _placed(request: StateRequest, sessions: list[dict[str, Any]], below: bool) -> None:
-    """`parent_elsewhere` and `child_prompts` of each child whose parent runs on another device (module docstring);
-    no `child_prompts` while they are withheld (`agent_hub.device.runner_version.withheld`)."""
+    """`parent_elsewhere` and `child_prompts` of each child whose parent runs on another device (module docstring), and
+    `child_prompts` alone of a child the hub placed beside its parent, for a device that starts one
+    (`subagent.beside`); no `child_prompts` while they are withheld (`agent_hub.device.runner_version.withheld`)."""
     children = [item["session_id"] for item in sessions if item["depth"] > 0]
     if not children:  # no child here: every read below is of an empty list (ADR-1191, V1)
         return
-    found = remote.placed(request.connection, children)
-    if not found:  # no child whose parent runs elsewhere
+    beside = request.announced(SUBAGENT_BESIDE)
+    found = {child: item for child, item in remote.handed(request.connection, children).items() if item[0] or beside}
+    if not found:  # no child the hub placed itself
         return
     running = remote.with_jobs(request.connection, list(found))
     chains = _chains(request, list(found))
     for item in sessions:
-        prompts_of = found.get(item["session_id"])
-        if prompts_of is None:
+        if item["session_id"] not in found:
             continue
-        item["parent_elsewhere"] = True
+        apart, prompts_of = found[item["session_id"]]
+        if apart:
+            item["parent_elsewhere"] = True
         if prompts_of and not runner_version.withheld(below, item["state"]):
             item["child_prompts"] = prompts_of
         if item["session_id"] in running:

@@ -32,6 +32,7 @@ Answer handling:
   and counts in `rejected` (the metric `agent_runner_device_outbox_rejected_total` and its alert). For a refused
   `session_transition` the session's full current state follows as a new item (`sync.resync`), so a refusal never
   leaves the hub's state wrong for good.
+- The answer to a session's `vm_ready` releases or ends the start that waits for it (`sync.confirm`, ADR-2928).
 - `409 origin_seq_gap` rewinds to `detail.expected` and resends from there. When the outbox no longer holds
   `expected` (a hub restored from an export older than the retention of acknowledged items, KOR-10) and the hub's
   `GET /v1/device/state` confirms the position, the stored items from there on are renumbered to follow it and the
@@ -83,6 +84,7 @@ from agent_runner.crypto.errors import CryptoError
 from agent_runner.sync import outbox, resync
 from agent_runner.sync.backoff import Backoff
 from agent_runner.sync.codes import HUB_ERROR_CODES, SESSION_STATES
+from agent_runner.sync.confirm import CONFIRMED_BY, Confirmations
 from agent_runner.sync.http import HubClient, HubRefusal, HubTransportError, encode_body
 from agent_runner.sync.seal import Sealer
 
@@ -190,6 +192,8 @@ class Pusher:
         self.wall = wall
         # items the hub acknowledged as `rejected` since the daemon started (metric and alert, HOT-44)
         self.rejected = 0
+        # the starts that wait until the hub took their `vm_ready` (ADR-2928)
+        self.confirmations = Confirmations(lambda: client.request("GET", STATE_TARGET))
         self._answer_times: deque[float] = deque(maxlen=HEDGE_WINDOW)
         self._last_hedge: float | None = None
         # origin_seq -> refused epoch of items the hub answered with `reseal` (lost on restart: the hub asks again).
@@ -530,6 +534,7 @@ class Pusher:
             status = result.get("status")
             if status not in STATUSES or (status == "reseal" and seq != acked + 1):
                 raise HubTransportError("response_invalid")
+            self._confirm(batch.wire[seq - first], result)
             if status == "rejected":
                 self._rejected(seq, batch.wire[seq - first], result, refused)
             elif status == "reseal" and seq in batch.epochs:
@@ -544,6 +549,12 @@ class Pusher:
         reported = await self._resync(refused) if refused else False
         more = resealed or reported or (acked > pushed and batch.waiting is None)
         return PushOutcome(sent=len(batch.wire), acked_through=acked, more=more)
+
+    def _confirm(self, entry: dict[str, Any], result: dict[str, Any]) -> None:
+        """Tell a waiting start how the hub answered its `vm_ready` (`agent_runner.sync.confirm`)."""
+        body = entry["body"]
+        if entry["item_kind"] == resync.SESSION_TRANSITION and body.get("state") == CONFIRMED_BY:
+            self.confirmations.answered(str(body.get("session_id")), str(result["status"]), result.get("state"))
 
     def _rejected(
         self, seq: int, entry: dict[str, Any], result: dict[str, Any], refused: dict[str, dict[str, Any]]

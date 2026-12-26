@@ -319,6 +319,18 @@ LOKI_PENDING = "loki.pending"
 body (ADR-1191 section 4, contracts/changes/LOKI-PENDING.md): the hub then runs the query after the request
 (`agent_hub.loki.pending`). An older runner ends the operation at that answer, so its request waits for the log
 store."""
+START_CONFIRMED = "start.confirmed"
+"""The runner opens a session in its new VM only after the hub took its `vm_ready` (ADR-2928,
+`agent_runner.sync.confirm`): when the hub ended the session meanwhile, the start ends there and never runs an
+agent. So the hub may place a session that got no VM in a short time on another device
+(`agent_hub.failover.watchdog.PLACE_SECONDS`) and is certain that the first device does not start it later. For a
+device without it the hub waits the long limit (`agent_hub.failover.watchdog.MAX_SECONDS`), as before."""
+SUBAGENT_BESIDE = "subagent.beside"
+"""The runner starts a subagent the hub placed on its parent's own device after the registration (ADR-2928, gap V5 (a)
+of ADR-1774): the entry of `sessions` carries `child_prompts` without `parent_elsewhere`, and the runner takes the
+child over as one its session requested (`agent_runner.subagents.remote.BESIDE`). With it the parent's device is
+a candidate of a waiting child like every other one (`agent_hub.sessions.child_retry.taking`); a device without it
+refuses such a child (`subagent_not_requested`), so the hub places none there."""
 MAX_FEATURES = 60
 """Room for every token a runner announces (its history: 44 with `central.revocation`, ADR-538 step P4,
 `code.runner_outdated` (`agent_hub.compat.KNOWS_CODE`), `subagent.retry`, the owner's order of 2026-12-15,
@@ -380,10 +392,12 @@ before (`tests/platform/hub/device/test_features.py` names them). The booking a 
 the item says itself that the runner metered it towards `billing.api >= 4` (`names_booking`,
 contracts/changes/MAC-BOOKING-RUNTIME.md).
 
-Since `loki.pending` (ADR-1191, contracts/changes/LOKI-PENDING.md) `agent_runner.sync.ws.FEATURES` holds 41, so the
-largest valid announcement is 57 tokens and 60 still leaves room for three. The token sorts early and stays; a hub of 56
-cuts only `wait.self_pull`, which it reads: until that hub is updated it sends a fully configured central executor every
-hint. A hub of 52 and one of 48 cut one more token each (`tests/platform/hub/device/test_features.py` names them)."""
+Since `loki.pending` (ADR-1191, contracts/changes/LOKI-PENDING.md), `start.confirmed` and `subagent.beside` (ADR-2928)
+`agent_runner.sync.ws.FEATURES` holds 43, so the largest valid announcement is 59 tokens and 60 still leaves room for
+one. A hub of 56 cuts the last three sorted tokens of a fully configured central executor, `vm.cpus`, `vnc` and
+`wait.self_pull`: until that hub is updated it offers that device no screen and no size of a VM and sends it every hint.
+A hub of 52 and one of 48 cut three more tokens each than before them (`tests/platform/hub/device/test_features.py`
+names them)."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 

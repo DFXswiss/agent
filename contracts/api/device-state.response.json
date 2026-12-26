@@ -866,11 +866,11 @@
               },
               "retry_of": {
                 "$ref": "../common.json#/$defs/uuid",
-                "description": "SUBAGENT-RETRY: this child placed here is the hub's next attempt of a subagent a device refused for lack of capacity; the first child of the chain, whose session ID the parent's subagent.instruct may name. Absent for every other session"
+                "description": "SUBAGENT-RETRY: this child placed here is the hub's next attempt of a subagent a device refused for lack of capacity or whose start there did not come up (START-CONFIRMED); the first child of the chain, whose session ID the parent's subagent.instruct may name. Absent for every other session"
               },
               "child_prompts": {
                 "type": "array",
-                "description": "ADR-631 section 7, only with parent_elsewhere: the instructions of this child that its device has neither accepted nor refused yet, while their operation is accepted or executing, oldest first (common.json#/$defs/child_prompt); the device hands them over one per turn and answers each with the outbox item child_prompt (step accepted). Absent: none",
+                "description": "ADR-631 section 7, only with parent_elsewhere, or without it for a child the hub placed on its parent's own device after the registration (START-CONFIRMED, only to a device that announced subagent.beside): the instructions of this child that its device has neither accepted nor refused yet, while their operation is accepted or executing, oldest first (common.json#/$defs/child_prompt); the device hands them over one per turn and answers each with the outbox item child_prompt (step accepted). Absent: none",
                 "items": {
                   "$ref": "../common.json#/$defs/child_prompt"
                 },
@@ -2192,7 +2192,7 @@
               },
               "reason": {
                 "$ref": "../common.json#/$defs/error_code",
-                "description": "SUBAGENT-RETRY: why the child failed (its failure reason) or waits without a device (capacity_exhausted for the hub's next attempt; for a first child that waits since its registration because no usable eligible device had room, rule E-92, the scheduler's typed reason: capacity_exhausted, device_outdated, device_offline, load_unknown, credit_exhausted or keys_pending). Listed only to a device that announced subagent.retry"
+                "description": "SUBAGENT-RETRY: why the child failed (its failure reason) or waits without a device: the scheduler's typed reason of its last judgment (capacity_exhausted, device_outdated, device_offline, load_unknown, credit_exhausted or keys_pending), for the hub's next attempt as for a first child that waits since its registration (rule E-92); absent while no pass could judge it (START-CONFIRMED). Listed only to a device that announced subagent.retry"
               }
             },
             "required": [
@@ -2206,7 +2206,7 @@
         },
         "refused_children": {
           "type": "array",
-          "description": "SUBAGENT-RETRY: the children of this device's sessions that have not ended that a device refused with capacity_exhausted before they worked, listed as long as their parent has not ended, each with the hub's next attempt (attempt_id, also listed in remote_children with retry_of) or without one: then no attempt follows. Sent only to a device that announced subagent.retry. Absent: an older hub, or a device without the feature",
+          "description": "SUBAGENT-RETRY: the children of this device's sessions that have not ended that a device refused with capacity_exhausted, or whose start the hub ended because it did not come up (stalled, START-CONFIRMED), before they worked, listed as long as their parent has not ended, each with the hub's next attempt (attempt_id, also listed in remote_children with retry_of) or without one: then no attempt follows. Sent only to a device that announced subagent.retry. Absent: an older hub, or a device without the feature",
           "items": {
             "type": "object",
             "properties": {

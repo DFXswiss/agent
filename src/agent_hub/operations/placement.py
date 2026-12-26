@@ -23,7 +23,8 @@ already holds the global audit lock (`agent_hub.operations.register`), so two re
   warning is on has no room;
 - **No room**: with no usable eligible candidate that has room - all full, none eligible at all, or none that may take
   a remote child - no device is named (`Waits`, with the scheduler's typed reason): never a full or ineligible device,
-  and never the parent's device for want of another. When the parent's runner announced `capacity.move` and another
+  and never the parent's device for want of another. When the parent's runner announced `capacity.move` and either
+  announced `subagent.beside` too (it starts the child itself once it has room, ADR-2928) or another
   device of the workgroup did as well that the scheduler's conditions on a candidate that do not depend on the moment
   let through and that runs the program the task is pinned to (`other_mover`,
   `agent_hub.scheduler.load.other_structural`: one that could ever start the child), while the parent's task has
@@ -54,10 +55,9 @@ tied to the parent's device is protocol or ownership, never the order:
   split) or of a task whose dedicated Mac its parent's device steers (ADR-325) stays with its parent;
 - a parent whose runner has not announced `capacity.move` can take its child only on its own device, and only when
   the order finds that device eligible with room;
-- a child placed later (`Waits` above, and the attempt after a refusal, `agent_hub.sessions.child_retry`) never goes
-  to its parent's device: the parent's runner starts only a child it requested itself (`subagent_not_requested`), so
-  that device is no candidate of a placement after the registration until a runner feature lets it start a child the
-  hub placed there (ADR-1774 gap V5 (a), open).
+- a child placed later (`Waits` above, and the attempt after a refusal, `agent_hub.sessions.child_retry`) goes to its
+  parent's device like to every other one once that runner announced `subagent.beside` (ADR-2928); an older runner
+  starts only a child it requested itself (`subagent_not_requested`) and is no candidate of such a placement.
 
 **The switch `child_anywhere`** (ADR-2020 package ML-17, ADR-1774 gap V5, `agent_hub.scheduler.load.child_anywhere`):
 everything above holds while the hub switch is on (`src/agent_hub/features.json` names where it is on). While it is
@@ -143,6 +143,7 @@ from agent_hub.device import runner_version
 from agent_hub.device.features import (
     CAPACITY_MOVE,
     MODEL_ACCESS_ORDER,
+    SUBAGENT_BESIDE,
     TASK_MODEL,
     announced,
     outdated_devices,
@@ -352,12 +353,20 @@ def _by_order(
     if chosen is not None:
         return UUID(chosen.device_id)
     # no usable eligible device with room: never a full or ineligible device, and never the parent's for want of one.
-    # The child waits only where a device could ever start it: another device of the workgroup that takes a remote
-    # child, runs the program the task is pinned to and that the scheduler could ever take for it (`other_mover`; the
-    # parent's own device never takes a child placed later, gap V5 (a)), only a child of its task's program
-    # (`other_mover` does not ask whether that device runs a child's own program, ADR-1882), and only below the bounds
-    # of the hub settings on waiting children (`waiting_full`, `Waits.full`); else it is denied
-    could = moving and runtime is None and other_mover(connection, task.wg_id, parent_device, task.id)
+    # The child waits only where a device could ever start it: the parent's own, whose session runs there, once its
+    # runner takes a child placed later (`subagent.beside`, ADR-2928), or another device of the workgroup that takes a
+    # remote child, runs the program the task is pinned to and that the scheduler could ever take for it
+    # (`other_mover`), only a child of its task's program (neither asks whether that device runs a child's own program,
+    # ADR-1882), and only below the bounds of the hub settings on waiting children (`waiting_full`, `Waits.full`); else
+    # it is denied
+    could = (
+        moving
+        and runtime is None
+        and (
+            announced(connection, parent_device, SUBAGENT_BESIDE)
+            or other_mover(connection, task.wg_id, parent_device, task.id)
+        )
+    )
     full = waiting_full(connection, task.id, parent_device) if could else None
     reason = waiting_reason(candidates, eligible, ordered, now)
     return Waits(reason, routable=could and full is None, full=full)

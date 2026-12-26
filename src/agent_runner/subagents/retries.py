@@ -7,6 +7,10 @@ A device fails a child `failed` with `capacity_exhausted` when it has no room fo
 and lists it in `remote_children` with `retry_of` - the first child of the chain, the session ID the parent holds -,
 its `operation_id` and the `reason` it waits. This area follows the chain:
 
+- the hub withdraws a start that does not end in time the same way (`stalled`, ADR-2928): the child before it never
+  ran, and the hub decides about it as about a refused one (`RETRIED`);
+- the hub may place an attempt on the parent's own device too (ADR-2928): `remote.Remote` starts it by the request of
+  its own operation, and it is a session row here besides its row of the chain (`adopt`);
 - `record` (from `remote.Remote.reconcile`): a listed attempt of a child of a session here becomes a
   `runner.remote_child` row with `retry_of`, and the request moves to it as its first instruction (its row of
   `runner.subagent_instruction`), as for a child the hub placed on another device at once;
@@ -43,6 +47,10 @@ from agent_runner.subagents import guest_features
 FEATURE = "subagent.retry"
 """The device feature this runner announces (`sync.ws.FEATURES`): it follows the hub's attempts of a refused child."""
 REASON = "capacity_exhausted"
+STALLED = "stalled"
+RETRIED = frozenset({REASON, STALLED})
+"""The reasons of a child that never worked which the hub follows with an attempt: a device had no room for it, or its
+start did not end in time and the hub withdrew it (ADR-2928, `agent_runner.sessions.start`)."""
 FIELD = "refused_children"
 """The hub's decisions about refused children in the device state (contracts/changes/SUBAGENT-RETRY.md)."""
 CAUSE_WAITING = (
@@ -55,6 +63,14 @@ CAUSE_WAITING_DEVICE = (
 )
 """A child that waits since its registration for another reason than capacity (rule E-92, contracts/changes/E-92-V5.md):
 the hub's typed reason, never a device without room it did not have."""
+CAUSE_WAITING_STALLED = (
+    "The subagent did not start in time on its device ({code}); the platform starts it on another device as soon as one"
+    " has room."
+)
+CAUSE_UNDECIDED_STALLED = (
+    "The subagent did not start in time on its device ({code}); the hub has not decided yet whether another device"
+    " takes it."
+)
 CAUSE_UNDECIDED = (
     "The device had no {what} for this subagent ({code}); the hub has not decided yet whether another device takes it."
 )
@@ -65,8 +81,9 @@ WHAT = {"disk": "disk space", "memory": "memory", "turn": "room while requests o
 
 
 def refused(child: LocalSession) -> bool:
-    """A child that a device refused for capacity before it ever started (module docstring)."""
-    return child.depth > 0 and child.failure_reason == REASON and child.ready_at is None
+    """A child that a device refused for capacity, or whose start the hub withdrew, before it ever started (module
+    docstring, `RETRIED`)."""
+    return child.depth > 0 and child.failure_reason in RETRIED and child.ready_at is None
 
 
 def decisions(desired: Mapping[str, Any] | None) -> dict[str, str | None] | None:
@@ -154,8 +171,11 @@ def cause_of(code: str, detail: str | None, *, waiting: bool, single: bool = Fal
     """`cause` of an answer: one English sentence, two for a refused child no other device can take (`single`); for a
     refused child the hub has not decided about yet (`undecided`) one that promises no retry. For a child that waits
     the sentence is chosen only from the code the hub sent: `capacity_exhausted` (`REASON`) the one of a device without
-    room, any other code the one that names it (`CAUSE_WAITING_DEVICE`)."""
+    room, `stalled` the one of a start that did not end, any other code the one that names it
+    (`CAUSE_WAITING_DEVICE`)."""
     what = WHAT.get(detail or "", "room")
+    if code == STALLED and (undecided or waiting):
+        return (CAUSE_UNDECIDED_STALLED if undecided else CAUSE_WAITING_STALLED).format(code=code)
     if undecided:
         return CAUSE_UNDECIDED.format(what=what, code=code if not detail else f"{code}, {detail}")
     if waiting and code != REASON:
@@ -214,24 +234,35 @@ async def record(conn: AsyncConnection[Any], listed: Mapping[str, Mapping[str, A
     IDs recorded now. An attempt whose parent is no session here, or whose operation is no `subagent.request` of that
     parent, is left out."""
     recorded: list[str] = []
-    at = datetime.fromtimestamp(wall, UTC)
     for child_id, item in listed.items():
         first, operation = item.get("retry_of"), item.get("operation_id")
         if not isinstance(first, str) or not isinstance(operation, str):
             continue
-        cursor = await conn.execute(
-            "INSERT INTO runner.remote_child (session_id, parent_id, task_id, org_id, wg_id, operation_id, created_at,"
-            " retry_of) SELECT %s, s.id, s.task_id, s.org_id, s.wg_id, o.id, %s, %s FROM runner.session s"
-            " JOIN runner.operation o ON o.session_id = s.id AND o.id = %s AND o.type = 'subagent.request'"
-            " WHERE s.id = %s ON CONFLICT (session_id) DO NOTHING RETURNING session_id",
-            (child_id, at, first, operation, item.get("parent_session_id")),
-        )
-        if await cursor.fetchone() is None:
-            continue
-        # the request is the attempt's first instruction: the refused child never got it
-        await conn.execute(
-            "UPDATE runner.subagent_instruction SET child_session_id = %s WHERE operation_id = %s",
-            (child_id, operation),
-        )
-        recorded.append(child_id)
+        if await adopt(
+            conn, child_id, first=first, operation=operation, parent_id=item.get("parent_session_id"), wall=wall
+        ):
+            recorded.append(child_id)
     return recorded
+
+
+async def adopt(
+    conn: AsyncConnection[Any], child_id: str, *, first: str, operation: str, parent_id: object, wall: float
+) -> bool:
+    """Record the attempt `child_id` of the chain of `first` for the `subagent.request` `operation` of the session
+    `parent_id` here, once: its row with `retry_of` (`current` follows it), and the request as its first instruction -
+    the child before it never got it. Of an attempt on another device (`record`), and of one the hub placed beside its
+    parent (`remote.Remote._start`), which becomes a session row here as well. False when it was recorded before or its
+    operation is no request of that parent."""
+    cursor = await conn.execute(
+        "INSERT INTO runner.remote_child (session_id, parent_id, task_id, org_id, wg_id, operation_id, created_at,"
+        " retry_of) SELECT %s, s.id, s.task_id, s.org_id, s.wg_id, o.id, %s, %s FROM runner.session s"
+        " JOIN runner.operation o ON o.session_id = s.id AND o.id = %s AND o.type = 'subagent.request'"
+        " WHERE s.id = %s ON CONFLICT (session_id) DO NOTHING RETURNING session_id",
+        (child_id, datetime.fromtimestamp(wall, UTC), first, operation, parent_id),
+    )
+    if await cursor.fetchone() is None:
+        return False
+    await conn.execute(
+        "UPDATE runner.subagent_instruction SET child_session_id = %s WHERE operation_id = %s", (child_id, operation)
+    )
+    return True
