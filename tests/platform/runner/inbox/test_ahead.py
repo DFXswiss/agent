@@ -417,6 +417,38 @@ def test_a_pull_and_a_fetch_that_check_one_event_side_by_side_hand_it_over_once(
     asyncio.run(body())
 
 
+def test_a_pull_and_a_fetch_that_refuse_one_event_side_by_side_audit_it_once(rig: Rig) -> None:
+    """Both found the signature invalid before either audited it: the second one passes the place."""
+
+    async def body() -> None:
+        world, spec, head = history(3)
+        wg = spec.default_wg
+        async with rig.env(world) as env:
+            inbox, recorder = await begun(env)
+            world.add_event(wg, head + 1, {**mine(spec, "forged"), "sig": mine(spec, "other")["sig"]})
+            original, checked, both = inbox._verify, 0, asyncio.Event()
+
+            async def verify(*args: Any, **kwargs: Any) -> Any:
+                nonlocal checked
+                result = await original(*args, **kwargs)
+                checked += 1
+                if checked == 2:
+                    both.set()
+                await asyncio.wait_for(both.wait(), 30)
+                return result
+
+            inbox._verify = verify  # type: ignore[method-assign]
+            handled = len(recorder.seen)
+            fetch = inbox.fetch(wg, ("prompt",), task=TASK, after=head, upto=head + 1, ahead=True)
+            await asyncio.wait_for(asyncio.gather(inbox.pull_all(), fetch), 60)
+            assert checked == 2
+            assert len(recorder.seen) == handled
+            assert await rejections(env) == [(f"{wg}:{head + 1}", "signature_invalid")]
+            assert (await cursors(env))[wg] == head + 1
+
+    asyncio.run(body())
+
+
 def test_a_hand_over_holds_back_no_other_event(rig: Rig) -> None:
     """While the pull hands one event over, a fetch brings another one."""
 
