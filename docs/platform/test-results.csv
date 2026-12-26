@@ -193,13 +193,13 @@ hub/records,2026-12-26T18:14:37Z,86.393,2,pass,
 
 hub/requests,2026-12-25T08:04:42Z,84.630,2,pass,
 
-hub/scheduler,2026-12-26T12:53:22Z,437.961,2,fail,2027-01-09T00:00:00Z
+hub/scheduler,2026-12-26T18:35:47Z,292.608,2,pass,
 
 hub/scheduler: occupancy,2026-12-25T03:45:44Z,77.904,4,pass,
 
-hub/scheduler: placement and reach,2026-12-26T18:07:54Z,148.927,4,fail,2027-01-10T00:00:00Z
+hub/scheduler: placement and reach,2026-12-26T18:48:31Z,221.051,2,fail,2027-01-09T00:00:00Z
 
-hub/sessions,2026-12-26T18:15:58Z,71.501,2,pass,
+hub/sessions,2026-12-26T18:33:00Z,54.010,2,pass,
 
 hub/sessions: device state and recovery,2026-12-25T17:36:39Z,115.404,2,pass,
 
