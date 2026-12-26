@@ -14,6 +14,10 @@ Amended 2026-12-15 by rule E-88 ([ADR-1316](1316-hub-work-runs-only-on-the-hub.m
 Superseded in part by [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (work package P9a, #1965, decision D-4): the branch keeper is gone, so no keeper round waits below the reserve or skips while an operation waits for GitHub (§4);
 the conflict watch (and the moved-target check until ADR-1316 P9b) read in its place under the meter type `keeper`, and at a low quota (`client.low()`) the watch skips a link for the round (`checking`, reason `quota`) instead of waiting, as ADR-798's status line says.
 `Pipeline.github_waiting` was removed with its only caller, the keeper (`skipped reason=github_waiting`).
+Superseded in part on 2026-12-26 by rule [E-96](../KONZEPT.md#e-96) ([ADR-2020](2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md)): a runner device only hosts Lima VMs and looks the same after every one of them, so no archive is kept on it (§2, "Archives" and "Contents of a merge").
+Every `github.checkout` downloads its commit into the scratch directory of the operation (one counted request, where a kept archive cost none), and a merge that misses more than 20 contents downloads the archive of the base, then of the head.
+The rule of 2026-12-01 this decision quotes named no scarcity of storage; the rule of 2026-12-26 is the later one and decides what lies on a device.
+A cache of archives, should the meter show that it is needed, belongs to the central executor (ADR-538 P4).
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no

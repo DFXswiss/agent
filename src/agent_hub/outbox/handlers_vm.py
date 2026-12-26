@@ -10,13 +10,16 @@ of the reported state; the row is kept for `deleted` VMs (the scheduler and the 
 `session.vm_id`: a device with the feature `vm.choice` (ADR-075) names the VM in its `session_transition` items.
 A device without it runs one VM per workgroup (05-runner.md section 3) and names none, so a VM reported as
 `assigning`/`running` for a workgroup becomes the VM of the open sessions (`ended_at` NULL) of that device and
-workgroup; `link_session_vm` covers the opposite order.
+workgroup; `link_session_vm` covers the opposite order. Those session rows are written after the global audit lock
+(`agent_hub.sessions.taskstate`, module docstring): the push stored its events before (org rows, scope heads), and the
+VM row comes before the audit lock as in every writer of a VM row that audits (`agent_hub.vmswitch.service`).
 """
 
 from __future__ import annotations
 
 from typing import Any
 
+from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK
 from agent_hub.device.features import VM_CHOICE, outdated_devices
 from agent_hub.errors import HubError
 from agent_hub.outbox.base import ItemContext, moment
@@ -64,6 +67,11 @@ def handle(item: ItemContext, body: VmStateBody) -> None:
     if row is None:
         raise HubError("forbidden")
     if body.wg_id is not None and body.state in ACTIVE_STATES and not chooses_vms(item.connection, item.device):
+        # the session rows after the global audit lock, the one order of `agent_hub.sessions.taskstate`: a session's
+        # transition holds the audit lock and waits for its row. The event phase of the push took the scope heads
+        # before (`agent_hub.outbox.process`, rule 2), and the VM row above comes before the audit lock, as in
+        # `agent_hub.vmswitch.service.request_switch`, which holds the VM row and then audits.
+        item.connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
         item.connection.execute(
             "UPDATE hub.session SET vm_id = %s WHERE device_id = %s AND wg_id = %s AND ended_at IS NULL"
             " AND vm_id IS DISTINCT FROM %s",

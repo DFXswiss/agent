@@ -34,7 +34,7 @@ from agent_runner.store.migrate import migrate
 from agent_runner.store.pool import open_pool
 from agent_runner.vm import capacity
 from agent_runner.vm import records as vm_records
-from agent_runner.vm.lima import Lima, LimactlRun
+from agent_runner.vm.lima import Lima, LimactlRun, LimaError
 from agent_runner.workvm import accounts, firewall, records, service
 from agent_runner.workvm.jobs import WorkVmError
 from agent_runner.workvm.manager import VOLUME_POLL, Identity, Settings, WorkVms
@@ -527,12 +527,15 @@ def test_base_template_of_the_real_work_template() -> None:
 @dataclass
 class FakeLimactl:
     """`limactl list --json NAME`, `create` and `delete -f` of one slot's Lima home; `disks` names the disk in GiB of an
-    instance (else none listed), `delete_fails` makes a deletion fail."""
+    instance (else none listed), `delete_fails` and `create_fails` make that call fail; `specs` holds the text and the
+    mode of each template at its `create`."""
 
     instances: set[str] = field(default_factory=set)
     calls: list[list[str]] = field(default_factory=list)
     disks: dict[str, int] = field(default_factory=dict)
     delete_fails: bool = False
+    create_fails: bool = False
+    specs: list[tuple[str, int]] = field(default_factory=list)
 
     def __call__(self, argv: Sequence[str], timeout: float) -> subprocess.CompletedProcess[str]:
         self.calls.append(list(argv))
@@ -544,6 +547,10 @@ class FakeLimactl:
             line = f'{{"name": "{name}", "status": "Stopped", "dir": "/l/{name}"{disk}}}\n'
             return subprocess.CompletedProcess(list(argv), 0, line, "")
         if argv[0] == "create":
+            if self.create_fails:
+                return subprocess.CompletedProcess(list(argv), 1, "", 'level=fatal msg="boom"')
+            spec = Path(argv[3])
+            self.specs.append((spec.read_text(encoding="utf-8"), spec.stat().st_mode & 0o777))
             self.instances.add(argv[2].removeprefix("--name="))
         if argv[0] == "delete":
             if self.delete_fails:
@@ -574,37 +581,30 @@ def test_bases_with_slot_accounts_create_one_base_per_slot(tmp_path: Path) -> No
     homes = {0: FakeLimactl(), 1: FakeLimactl()}
     bases = Bases(FakeCommand(("agentwvm00", "agentwvm01"), homes=homes), "agent-", template, tmp_path / "images")
     name = "agent-wbase-" + hashlib.sha256(b"agent-wimg-1").hexdigest()[:8]
-    spec = tmp_path / "images" / "agent-wimg-1.yaml"
+    text = f'images:\n- location: "{tmp_path}/images/agent-wimg-1.img"\n  arch: aarch64\ncpus: 4\n'
+    specs = [str(tmp_path / "images" / f".agent-wimg-1.{slot}.yaml") for slot in (0, 1)]
 
     assert asyncio.run(bases(0, "agent-wimg-1")) == name
-    assert spec.read_text(encoding="utf-8") == (
-        f'images:\n- location: "{tmp_path}/images/agent-wimg-1.img"\n  arch: aarch64\ncpus: 4\n'
-    )
-    assert spec.stat().st_mode & 0o777 == 0o644
-    assert homes[0].calls == [["list", "--json", name], ["create", "-y", f"--name={name}", str(spec)]]
+    assert homes[0].calls == [["list", "--json", name], ["create", "-y", f"--name={name}", specs[0]]]
+    assert homes[0].specs == [(text, 0o644)]
 
     # the base exists: nothing is created again
     assert asyncio.run(bases(0, "agent-wimg-1")) == name
     assert homes[0].calls[2:] == [["list", "--json", name]]
 
-    # another slot creates its own base; a spec that differs from what it would write (one from before) is written again
-    spec.write_text("old\n", encoding="utf-8")
+    # another slot creates its own base from a template of its own; no template stays beside the exported disk
     assert asyncio.run(bases(1, "agent-wimg-1")) == name
-    assert homes[1].calls == [["list", "--json", name], ["create", "-y", f"--name={name}", str(spec)]]
-    assert spec.read_text(encoding="utf-8") == (
-        f'images:\n- location: "{tmp_path}/images/agent-wimg-1.img"\n  arch: aarch64\ncpus: 4\n'
-    )
-    assert sorted(path.name for path in (tmp_path / "images").iterdir()) == ["agent-wimg-1.img", "agent-wimg-1.yaml"]
+    assert homes[1].calls == [["list", "--json", name], ["create", "-y", f"--name={name}", specs[1]]]
+    assert homes[1].specs == [(text, 0o644)]
+    assert [path.name for path in (tmp_path / "images").iterdir()] == ["agent-wimg-1.img"]
 
-    # a slot creates its base again while the spec is what it would write: the spec is used as it is, not touched
-    homes[1].instances.clear()
-    homes[1].calls.clear()
-    written = spec.read_text(encoding="utf-8")
-    touched = spec.stat().st_mtime_ns
-    assert asyncio.run(bases(1, "agent-wimg-1")) == name
-    assert homes[1].calls == [["list", "--json", name], ["create", "-y", f"--name={name}", str(spec)]]
-    assert (spec.read_text(encoding="utf-8"), spec.stat().st_mtime_ns) == (written, touched)
-    assert sorted(path.name for path in (tmp_path / "images").iterdir()) == ["agent-wimg-1.img", "agent-wimg-1.yaml"]
+
+def test_a_base_that_cannot_be_created_leaves_no_template(tmp_path: Path) -> None:
+    bases, home = base_world(tmp_path, 3)
+    home.create_fails = True
+    with pytest.raises(LimaError):
+        asyncio.run(bases(0, "agent-wimg-1"))
+    assert [path.name for path in (tmp_path / "images").iterdir()] == ["agent-wimg-1.img"]
 
 
 def test_base_template_sets_the_disk_of_the_base() -> None:
@@ -622,7 +622,7 @@ def test_the_smallest_disk_of_a_class_comes_from_the_catalogue() -> None:
     assert service.smallest_disk_gib(vm_size.M5) == 15
 
 
-def base_world(tmp_path: Path, image_gib: int, *, vm_class: str = vm_size.M6) -> tuple[Bases, FakeLimactl, Path]:
+def base_world(tmp_path: Path, image_gib: int, *, vm_class: str = vm_size.M6) -> tuple[Bases, FakeLimactl]:
     """`Bases` of one slot whose image has an exported (sparse) disk of `image_gib` and a template of 50 GiB."""
     images = tmp_path / "images"
     images.mkdir()
@@ -632,7 +632,7 @@ def base_world(tmp_path: Path, image_gib: int, *, vm_class: str = vm_size.M6) ->
     template.write_text('images:\n- location: "https://x"\n  arch: aarch64\ndisk: 50GiB\n', encoding="utf-8")
     home = FakeLimactl()
     bases = Bases(FakeCommand(("agentwvm00",), homes={0: home}), "agent-", template, images, vm_class=vm_class)
-    return bases, home, images / "agent-wimg-1.yaml"
+    return bases, home
 
 
 @pytest.mark.parametrize(
@@ -644,10 +644,10 @@ def test_a_base_has_the_smallest_disk_of_the_class_but_not_less_than_its_image(
 ) -> None:
     """Lima creates no disk smaller than its source image ("specified size ... is smaller than the original image
     size"): an image built with 50 GiB keeps its bases at 50 GiB."""
-    bases, home, spec = base_world(tmp_path, image_gib, vm_class=vm_class)
+    bases, home = base_world(tmp_path, image_gib, vm_class=vm_class)
     assert asyncio.run(bases.disk_gib("agent-wimg-1")) == wanted
     asyncio.run(bases(0, "agent-wimg-1"))
-    assert f"\ndisk: {wanted}GiB\n" in spec.read_text(encoding="utf-8")
+    assert f"\ndisk: {wanted}GiB\n" in home.specs[0][0]
     assert [call[0] for call in home.calls] == ["list", "create"]
 
 
@@ -664,18 +664,17 @@ def test_the_disk_of_a_base_without_its_image_or_in_self_mode(tmp_path: Path) ->
 
 
 def test_a_base_of_a_larger_disk_is_replaced(tmp_path: Path) -> None:
-    bases, home, spec = base_world(tmp_path, 3)
+    bases, home = base_world(tmp_path, 3)
     lines: list[str] = []
     bases.log = lines.append
     name = "agent-wbase-" + hashlib.sha256(b"agent-wimg-1").hexdigest()[:8]
     home.instances.add(name)
     home.disks[name] = 50
-    spec.write_text("disk: 50GiB\n", encoding="utf-8")  # the spec of before
 
     assert asyncio.run(bases(0, "agent-wimg-1")) == name
     assert [call[0] for call in home.calls] == ["list", "delete", "create"]
     assert lines == ["runner.workvm.base.replaced slot=0 from_gib=50 to_gib=15"]
-    assert "\ndisk: 15GiB\n" in spec.read_text(encoding="utf-8")
+    assert "\ndisk: 15GiB\n" in home.specs[0][0]
 
     # a base of the wanted disk (or less) stays
     home.calls.clear()
@@ -685,7 +684,7 @@ def test_a_base_of_a_larger_disk_is_replaced(tmp_path: Path) -> None:
 
 
 def test_a_base_whose_deletion_fails_stays_for_the_clone(tmp_path: Path) -> None:
-    bases, home, _spec = base_world(tmp_path, 3)
+    bases, home = base_world(tmp_path, 3)
     lines: list[str] = []
     bases.log = lines.append
     name = "agent-wbase-" + hashlib.sha256(b"agent-wimg-1").hexdigest()[:8]

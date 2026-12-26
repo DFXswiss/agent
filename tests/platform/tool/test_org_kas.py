@@ -759,6 +759,34 @@ def test_the_list_names_the_signature_checks_the_hub_has_not_made_yet(hub: Hub) 
         assert ("unchecked" in listed) is (named is not None)
 
 
+@pytest.mark.parametrize(
+    "unchecked",
+    [
+        None,
+        "none",
+        {},
+        {"count": 0},
+        {"subscriptions": []},
+        {"count": 2, "subscriptions": ["one"]},
+        {"count": 1, "subscriptions": [7]},
+        {"count": 1, "subscriptions": "one"},
+    ],
+)
+def test_a_malformed_list_of_open_checks_is_refused_like_every_malformed_answer(
+    hub: Hub, monkeypatch: pytest.MonkeyPatch, unchecked: Any
+) -> None:
+    alice, answered = person(hub, "alice"), hub.call
+
+    def malformed(caller: Person, method: str, path: str, body: Any = None) -> Json:
+        answer = answered(caller, method, path, body)
+        return {**answer, "unchecked": unchecked} if path.endswith("?records=sealed") else answer
+
+    monkeypatch.setattr(hub, "call", malformed)
+    with pytest.raises(PlatformError) as refusal:
+        orgsubs.org_list(cast(Any, alice), SimpleNamespace(org=hub.org), cast(Any, None))
+    assert refusal.value.fields["reason"] == "response_invalid"
+
+
 def test_a_kas_login_whose_author_left_is_read_and_rotated_by_the_remaining_admin(hub: Hub) -> None:
     """The admin who stored the KAS login is demoted by a log entry: it was a reader of the organization's key in an
     earlier state of the verified log, so the remaining admin still shows and reveals the record and rotates the key
