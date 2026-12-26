@@ -24,7 +24,7 @@ import httpx
 import psycopg
 import pytest
 
-from agent_hub.costs import kept, pages, periods, read, value
+from agent_hub.costs import kept, openers, pages, periods, read, value
 from agent_hub.crypto.encoding import format_time
 from agent_hub.jobs import Job
 from agent_hub.registry import JOBS, concat_sequences
@@ -70,7 +70,7 @@ def _run(ai: Value) -> int:
 def _state(admin: Admin, org: str) -> tuple[Any, ...]:
     found = admin.execute("SELECT state, cursor_day, drifts FROM hub.cost_day_org WHERE org_id = %s", (org,)).fetchone()
     assert found is not None
-    return found
+    return tuple(found)
 
 
 def _source(ai: Value, period: str = "30d") -> str:
@@ -258,9 +258,9 @@ def test_a_statement_leaves_its_difference_in_its_own_transaction(ai: Value, adm
     admin.execute(ADD_ROW, (hour, "tokens", "m", 0, 5, 1, False, session))
     admin.execute(ADD_ROW, (hour, "tokens", "m", 0, 0, 0, False, session))
     admin.execute("UPDATE hub.cost_hour SET quantity = quantity WHERE session_id = %s", (session,))
-    with pytest.raises(psycopg.errors.DivisionByZero), admin.transaction():
+    with admin.transaction(force_rollback=True):
         admin.execute("DELETE FROM hub.cost_hour WHERE session_id = %s", (session,))
-        admin.execute("SELECT 1 / 0")
+        assert len(admin.execute(changed).fetchall()) == 3
     assert admin.execute(changed).fetchall() == [(10, 7, 0), (5, 1, 0)]
     # a resource without a price is a quantity without an amount, until one statement gives it its price
     (price,) = admin.execute("SELECT id FROM hub.market_price WHERE resource = 'vcpu' ORDER BY id LIMIT 1").fetchall()
@@ -434,6 +434,7 @@ def test_the_pieces_cover_each_whole_hour_once_in_its_bucket(zone: str) -> None:
         assert bucket == sum(edge <= moment for edge in span.edges) - 1
 
 
-def test_the_job_is_registered() -> None:
+def test_the_jobs_are_registered() -> None:
     found = {job.name: job for job in concat_sequences(JOBS) if isinstance(job, Job)}
     assert (found["costs.days"].interval_seconds, found["costs.days"].run) == (10, kept.run)
+    assert (found["costs.openers"].interval_seconds, found["costs.openers"].run) == (86_400, openers.run)

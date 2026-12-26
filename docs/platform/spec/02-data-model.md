@@ -266,6 +266,9 @@ Size limits from `04-crypto.md` E8.
 - Table: child, a preference likewise)
   - Columns: title only in `task.meta` events, the main agent's name only in `task.agent_name` events
   - Columns: `open_todos` integer NOT NULL default 0, CHECK `task_open_todos` 0 to 200 (migration `20261223134000_pull_records`, [pull request records](../pull-request-records.md)): the open rows of `task_todo_item` of the task, changed only by `agent_hub.records.store` in the transaction of the to-do, so no read counts
+  - Column `opener_id` uuid NULL (ADR-1010 section 3, hub migration `20261226141110_task_opener`): the author of the task's first `task.meta` by a user or an agent in its workgroup, written with the task and never changed; no foreign key, as `owner_id`.
+    NULL for a task captured by `person.request`, for one without such an event and for an older one until the job `costs.openers` has entered it (`agent_hub.costs.openers`, 200 tasks per transaction); the reads of the costs then look the event up.
+    Exported with the task.
 - Table: `org_task_handling`
   - Columns: `org_id` PK (no FK), `orchestrator_model`, `executor_model`, `session_model` (model IDs, 1-128 characters), `default_handling` CHECK in (`todo`,`session`,`orchestrator`), `set_by`, `set_at`; writer grants SELECT, INSERT, UPDATE; history trigger `org_task_handling_history` (hub migration `20261212092241_task_handling`, ADR-1012 §4)
   - Notes: the organization's role models and preselected handling; no row = DFX's defaults; written only by `agent_hub.handling.settings`; exported with the org

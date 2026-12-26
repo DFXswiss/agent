@@ -334,7 +334,8 @@ def pieces(span: Span, *, buckets: bool = True) -> list[tuple[date, int, int, in
     first, end = (hour(moment) for moment in whole_days(span))
     starts = [max(first, hour(edge)) for edge in span.edges] if buckets else [first]
     found = []
-    for bucket, start in enumerate(starts):
+    for bucket, first_hour in enumerate(starts):
+        start = first_hour
         until = min(end, starts[bucket + 1]) if bucket + 1 < len(starts) else end
         while start < until:
             day, since = divmod(start, DAY_HOURS)

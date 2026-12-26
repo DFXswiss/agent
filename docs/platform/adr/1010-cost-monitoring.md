@@ -130,7 +130,7 @@ shares of a flat fee, not costs; the page links "Who used how much" for them.
 ### 3. The responsible person
 
 Every task belongs to exactly one person, computed by the hub at read time from stored data (a change of the assignee
-moves the task's costs at the next read; nothing is copied):
+moves the task's costs at the next read; nothing that can change is copied):
 
 ```sql
 -- acting(x): the person of an agent, else x itself (agent_hub.agents.store.acting_user)
@@ -148,6 +148,14 @@ responsible(t) = COALESCE(
 An assignee that is an
 account of an agent alone (ADR-071, no person behind it) stays that account: it is a member of the organization with
 its own name in the member list.
+
+**The opener is kept with the task.**
+The author of a task's first `task.meta` never changes: events are only added, in the order of `scope_seq`, and a task never leaves its workgroup.
+Looking it up in `hub.event` for every task without an assignee took 15 to 17 ms for the 18,400 tasks of one request, so the hub keeps it in `hub.task.opener_id` (hub migration `20261226141110_task_opener`).
+It is written in the statement that creates the task, by the same SQL as the lookup (`agent_hub.costs.attribution.first_meta`).
+The migration fills nothing: the job `costs.openers` goes over all tasks once a day, 200 per transaction, and enters the opener where it is missing (4.5 ms per step in the median and 21 ms at most, with a pause of 50 ms after each step that entered one).
+Until then the read looks the event up as before, so every answer is right at any time and the same to the byte.
+A captured task and a task without such an event keep no opener.
 
 Real charges without a task (the share of a per-device DFX key no session reported, 12-billing.md; `charge.task_id`
 null) belong to no person.
@@ -297,6 +305,8 @@ In a work VM with 1 core and PostgreSQL 16, 276,000 hour rows, 18,400 tasks of t
 - a person's costs 137 and 42 ms; those of one person responsible for every task 359 and 52 ms;
 - those of a person with 45 per cent of the tasks, the slowest share, 65 ms after;
 - the AI value overview with every person and task 102 and 36 ms.
+
+Without an assignee on any task, and with the opener kept (section 3), these requests take as long as with one: the overview 56 ms, 72 with the lookup, and the AI value 39 ms, 54 with it.
 
 With sessions of eight hours (6,900 tasks) the overview with every person and task takes 33 ms instead of 172.
 Of 5,040 requests four took longer than 100 ms, the slowest 134 ms, and so did three of 5,040 runs of a statement of 47 ms that reads no table, measured in turn with them (slowest 107 ms).

@@ -26,6 +26,7 @@ import psycopg
 
 from agent_hub.costs.periods import invalid
 from agent_hub.events import paging
+from agent_hub.events.routes import parse_count
 
 TOTAL_MAX = 10_000
 """The most rows a total counts exactly; a total of `TOTAL_MAX` + 1 says "more than `TOTAL_MAX`"."""
@@ -59,7 +60,7 @@ def asked(parts: Sequence[str], *, part: str | None, before: str | None, limit: 
         return None
     if part is not None and part not in parts:
         raise invalid("/part")
-    count = paging.parse_count(limit, paging.LIST_DEFAULT, 1, paging.LIST_MAX)
+    count = parse_count(limit, paging.LIST_DEFAULT, 1, paging.LIST_MAX)
     if before is None:
         return Wanted(part, count)
     found = None if part is None else (_DIGEST if part == MODELS else _UUID).fullmatch(before)

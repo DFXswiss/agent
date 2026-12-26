@@ -29,6 +29,7 @@ A request without one of the new parameters gets exactly the answer of before.
 - The hub keeps the sums of the computed costs per UTC day (ADR-1010 section 4a, hub migration `20261226115850_cost_day`), and the three routes read whole days from them.
   With 25 sessions around the clock a span of 92 days otherwise took about 210 ms.
   Every answer is byte for byte the one summed from the hour rows; until the hub has summed the stored hours of an organization it reads the hour rows as before.
+- The hub keeps the person who opened a task with it (`hub.task.opener_id`, hub migration `20261226141110_task_opener`), so the figures per person look up no event for a task without an assignee; a job enters it for the tasks stored before, and no answer changes.
 
 ## Compatibility
 - An older client works with a newer hub: it sends none of the parameters.
@@ -36,6 +37,8 @@ A request without one of the new parameters gets exactly the answer of before.
 
 ## Fixtures
 - `org-costs.request`, `org-costs-person.request` and `org-costs-value.request`: `valid/limited.json`, `valid/part.json`, `valid/part-models.json`, `invalid/part-unknown.json`, `invalid/limit-over.json`.
-- `org-costs.response`: `valid/limited.json`, `valid/page-people.json`, `valid/page-tasks.json`, `valid/page-models.json`, `invalid/page-without-total.json`, `invalid/page-total-over-bound.json`, `invalid/page-part-unknown.json`.
-- `org-costs-person.response`: `valid/page-tasks.json`, `valid/page-models.json`, `invalid/page-of-people.json`, `invalid/page-total-over-bound.json`.
-- `org-costs-value.response`: `valid/page-tasks.json`, `valid/page-people.json`, `valid/page-models.json`, `valid/page-subscriptions.json`, `invalid/page-without-next.json`, `invalid/page-total-over-bound.json`, `invalid/page-part-unknown.json`.
+- `org-costs.response`: `valid/limited.json`, `invalid/page-without-total.json`, `invalid/page-total-over-bound.json`, `invalid/page-part-unknown.json`.
+- `org-costs-person.response`: `invalid/page-of-people.json`, `invalid/page-total-over-bound.json`.
+- `org-costs-value.response`: `invalid/page-without-next.json`, `invalid/page-total-over-bound.json`, `invalid/page-part-unknown.json`.
+- The valid pages come with the web part: `web/tests/core/costs` reads every valid answer of the three routes with the web client's parser, which knows no page before it.
+  Until then `tests/platform/hub/costs/test_lists.py` checks the hub's own pages against the contracts.

@@ -22,7 +22,7 @@ import psycopg
 import pytest
 
 from agent_hub.consumption import prices
-from agent_hub.costs import kept, pages, read, routes, value
+from agent_hub.costs import kept, openers, pages, read, routes, value
 from agent_hub.crypto.encoding import format_time
 from tests.platform.hub import statement_budget
 from tests.platform.hub.billing.support import Bill
@@ -248,9 +248,13 @@ def _refused(response: httpx.Response, pointer: str) -> None:
     ("params", "pointer"),
     [
         ({"part": "series"}, "/part"),
+        ({"part": ""}, "/part"),
+        ({"limit": ""}, "/limit"),
         ({"limit": "0"}, "/limit"),
         ({"limit": "201"}, "/limit"),
         ({"part": "tasks", "limit": "many"}, "/limit"),
+        ({"part": "tasks", "limit": ""}, "/limit"),
+        ({"part": "tasks", "before": ""}, "/before"),
         ({"part": "tasks", "before": "1_2_3"}, "/before"),
         ({"part": "tasks", "before": DIGEST}, "/before"),
         ({"part": "models", "before": CURSOR}, "/before"),
@@ -428,6 +432,28 @@ def one_for_half(many: Value, migrated_db: HubDatabase, owner: psycopg.Connectio
     return many
 
 
+@pytest.fixture
+def without_assignee(many: Value, migrated_db: HubDatabase, owner: psycopg.Connection[Any]) -> Value:
+    """`many` with no assignee at all: one `task.meta` event per task by the person who was its assignee, and every
+    opener entered by the job (`costs.openers`), as the hub writes it with a new task."""
+    with statement_budget.fixture_setup("without_assignee"):
+        owner.execute(
+            "INSERT INTO hub.event (scope_id, scope_seq, id, scope, org_id, wg_id, task_id, author_id, author_kind,"
+            " kind, ref, epoch, ts, lh, header_text, ct, sig, size, received_at) SELECT t.wg_id, s.last + t.number,"
+            " ('01930000-0000-7000-9005-' || lpad(to_hex(t.number), 12, '0'))::uuid, 'wg', t.org_id, t.wg_id, t.id,"
+            " coalesce(t.assignee_id, t.owner_id), 'user', 'task.meta', '', 1, t.created_at, 0, '{}',"
+            " '\\x00'::bytea, %s, 1, t.created_at FROM hub.task t CROSS JOIN"
+            " (SELECT coalesce(max(e.scope_seq), 0) AS last FROM hub.event e) s WHERE t.number > 100000",
+            (bytes(64),),
+        )
+        owner.execute("UPDATE hub.task SET assignee_id = NULL")
+        openers.run(many.costs.hub.app.state.hub, sleep=lambda _seconds: None)
+        entered = owner.execute("SELECT count(opener_id) FROM hub.task WHERE number > 100000").fetchone()
+        assert entered == (2 * VOLUME_TASKS,)
+    quiet(migrated_db, "hub.task", "hub.event")
+    return many
+
+
 def _slowest(ai: Value, ask: Callable[..., dict[str, Any]], choices: list[dict[str, str]], tasks: int) -> None:
     """Ten requests of every choice over the longest span in two zones and over 30 days, each within the bound; the
     figures beside a shortened list are those of the whole span."""
@@ -478,3 +504,14 @@ def test_a_person_responsible_for_half_of_the_tasks_is_read_within_100_ms(one_fo
     """The slowest share of a person: with more tasks than half, the hub takes the others' tasks off the whole."""
     own = sum(number % 100 < HALF for number in range(1, VOLUME_TASKS + 1))
     _slowest(one_for_half, partial(one_for_half.costs.person, PERSON), _choices(read.PERSON_PARTS), own)
+
+
+@pytest.mark.timing
+def test_tasks_without_an_assignee_are_read_within_100_ms(without_assignee: Value) -> None:
+    """The person of every task is its opener, which the hub keeps with the task (ADR-1010 section 3): the reads look
+    no event up."""
+    ai = without_assignee
+    _slowest(ai, ai.costs.overview, _choices(read.PARTS, WHOLE), VOLUME_TASKS)
+    _slowest(ai, ai.read, _choices(value.PARTS, WHOLE), VOLUME_TASKS)
+    own = len(range(1, VOLUME_TASKS + 1, 31))
+    _slowest(ai, partial(ai.costs.person, PERSON), _choices(read.PERSON_PARTS), own)
