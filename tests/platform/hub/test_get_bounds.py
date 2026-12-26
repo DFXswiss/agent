@@ -101,8 +101,9 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/pulls/open-counts": "capped:50",
     # the owner's decision of 2026-12-19: a page of one repository's open pull requests (`overview.OPEN_LIST_MAX`)
     "/v1/orgs/{org}/pulls/open-list": "capped:50",
-    # ADR-1516 section 10: a page of every open pull request of the setting's repositories (`every.OPEN_ALL_MAX`)
-    "/v1/orgs/{org}/pulls/open-all": "capped:50",
+    # ADR-1516 section 10: a page of every open pull request of the setting's repositories, `after` and `limit` (at most
+    # `every.OPEN_ALL_MAX`, 50)
+    "/v1/orgs/{org}/pulls/open-all": "paged",
     # ADR-1516 section 8: one point per slot of 30 minutes of a window of at most 30 days (`pulls.history`)
     "/v1/orgs/{org}/pulls/open-history": "capped:1440",
     # ADR-1035 amendment 1: the caller's own ignored pull requests, `pulls.ignores.IGNORE_MAX` per person and org

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/pulls-open-counts.request.json",
   "title": "GET /v1/orgs/{org}/pulls/open-counts request",
-  "description": "query parameters of GET /v1/orgs/{org}/pulls/open-counts (03-api.md section 4.20, ADR-1516 section 3): per repository of the organization's open pull request overview setting, in its order, the pull requests GitHub lists as open; person (optional, a user ID) counts only the open pull requests whose responsible task, in a workgroup the caller reads, is that person's (ADR-1516 section 6); age (optional, only while the feature pulls_age_filter is on, off: no parameter of the route, 400 request_invalid) counts only the open pull requests GitHub opened more than 24 hours, 3 days or 7 days before the hub's time, alone or with person (ADR-1516 section 11, contracts/changes/PULLS-AGE-FILTER.md)",
+  "description": "query parameters of GET /v1/orgs/{org}/pulls/open-counts (03-api.md section 4.20, ADR-1516 section 3): per repository of the organization's open pull request overview setting, in its order, the pull requests GitHub lists as open; person (optional, a user ID) counts only the open pull requests whose responsible task, in a workgroup the caller reads, is that person's (ADR-1516 section 6); age (optional, only while the feature pulls_age_filter is on, off: no parameter of the route, 400 request_invalid) counts only the open pull requests GitHub opened more than 24 hours, 3 days or 7 days before the hub's time, alone or with person (ADR-1516 section 11, contracts/changes/PULLS-AGE-FILTER.md); limit (optional, 1 to 50) answers only the first repositories of the setting beside repos_total, total and uncounted still over the whole setting (contracts/changes/LISTS-OPEN-PULLS.md)",
   "type": "object",
   "properties": {
     "person": {
@@ -12,6 +12,10 @@
     "age": {
       "type": "string",
       "enum": ["24h", "3d", "7d"]
+    },
+    "limit": {
+      "type": "string",
+      "pattern": "^([1-9]|[1-4][0-9]|50)$"
     }
   },
   "required": [],

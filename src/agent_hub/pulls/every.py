@@ -37,8 +37,10 @@ those without a responsible task, `tasks.none_where`), `age` (`AGES`: open for l
 while the feature `pulls_age_filter` is on instead `PAGE_AGES`, the page's age filter at the top: longer than 24 hours,
 3 days or 7 days, ADR-1516 section 11 - one definition of age, the time since GitHub opened the pull request) and the
 order `sort` (`SORTS`: `newest` and `oldest` by GitHub's creation time, `changed` by the newest change,
-`state` by the order of precedence of `state`, then newest first). A page holds at most `OPEN_ALL_MAX` rows; `after`
-is the ID of the last row of the page before (keyset paging in the chosen order).
+`state` by the order of precedence of `state`, then newest first). A page holds at most `OPEN_ALL_MAX` rows, or the
+`limit` of the request (1 to `OPEN_ALL_MAX`: the preview of a page reads 10, contracts/changes/LISTS-OPEN-PULLS.md);
+`after` is the ID of the last row of the page before (keyset paging in the chosen order). `total` counts the whole
+list whatever the page holds.
 
 One statement reads the page and the total over the open pull requests of the setting's current repositories (the
 partial index `core_pull_open_number`); the responsible task is joined only to the page's rows. Beside it the request
@@ -151,6 +153,8 @@ class Filter:
     age: str | None = None
     sort: str = "newest"
     after: UUID | None = None
+    limit: int | None = None
+    """The rows of the page, 1 to `OPEN_ALL_MAX` (the route checks it); None: `OPEN_ALL_MAX`."""
 
 
 @cache
@@ -322,12 +326,13 @@ def open_all(
     if found.after is not None and connection.execute(KNOWN, (found.after, org_id)).fetchone() is None:
         raise HubError("request_invalid", detail={"pointers": ["/after"]})
     wgs = overview.readable(connection, org_id, user)
+    size = OPEN_ALL_MAX if found.limit is None else found.limit
     params: dict[str, Any] = {
         "org": org_id,
         "now": now,
         "stale": overview.STALE_SECONDS,
         "release": found.kind == "release",
-        "limit": OPEN_ALL_MAX + 1,
+        "limit": size + 1,
         "name": found.repo,
         "after": found.after,
         **review_source.params(records),
@@ -360,8 +365,8 @@ def open_all(
     if found.repo is not None and named == 0:
         raise HubError("not_found")
     readable = frozenset(str(wg) for wg in wgs)
-    page = [_row(item, readable) for item in items[:OPEN_ALL_MAX]]
-    more = len(items) > OPEN_ALL_MAX
+    page = [_row(item, readable) for item in items[:size]]
+    more = len(items) > size
     return {
         "total": int(total),
         "uncounted": int(uncounted),
