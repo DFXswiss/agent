@@ -151,11 +151,22 @@ class Moves:
         )
 
     def task(self, *, state: str = "idle", away: tuple[Actor, ...] = ()) -> tuple[str, str]:
-        """A task whose main session runs on `S` and is `state` (`idle`, `working`), with a work VM."""
+        """A task whose main session runs on `S` and is `state` (`idle`, `working`), with a work VM. `S`
+        has room while the session is placed there (a full device takes none, ADR-2928), then its capacity from
+        before."""
         others = [self.room, *away]
         for other in others:
             self.desk.offline(other)
+        stored = "SELECT capacity, updated_at FROM hub.device WHERE id = %s"
+        [(capacity, updated)] = self.desk.rows(stored, self.short.id)
+        self.desk.set_capacity(self.short, ROOM)
         task, session = self.desk.started()
+        self.desk.execute(
+            "UPDATE hub.device SET capacity = %s, updated_at = %s WHERE id = %s",
+            Jsonb(capacity),
+            updated,
+            self.short.id,
+        )
         self.desk.walk(session, "vm_assigning", "prompt_delivering", "working")
         if state != "working":
             self.desk.transition(session, state)
