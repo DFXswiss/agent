@@ -22,6 +22,7 @@
   ],
   "primary_key": ["task_id"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
+  "plaintext_allowed": ["repo_id"],
   "notes": {
     "columns": [
       "a release or security review of a release pull request a person started (migration 20261226105959_release_review_run)",

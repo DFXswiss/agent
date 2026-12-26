@@ -31,7 +31,8 @@ export interface ReleaseReview {
   readonly task: { readonly id: string; readonly wg_id: string } | null;
   readonly record_id: string | null;
   readonly from_sha: string | null;
-  readonly builds_on: { readonly task_id: string; readonly head_sha: string } | null;
+  /** The earlier run a security review adds to; its task is null for a person who reads neither it nor may start. */
+  readonly builds_on: { readonly task_id: string | null; readonly head_sha: string } | null;
 }
 
 export interface ReleaseReviews {
@@ -53,8 +54,8 @@ const orNull = <T>(value: unknown, is: (value: unknown) => value is T): value is
 const isTask = (value: unknown): value is { id: string; wg_id: string } =>
   isRecord(value) && isUuid(value.id) && isUuid(value.wg_id);
 
-const isBuildsOn = (value: unknown): value is { task_id: string; head_sha: string } =>
-  isRecord(value) && isUuid(value.task_id) && isSha(value.head_sha);
+const isBuildsOn = (value: unknown): value is { task_id: string | null; head_sha: string } =>
+  isRecord(value) && orNull(value.task_id, isUuid) && isSha(value.head_sha);
 
 const isFindings = (value: unknown): value is number =>
   Number.isSafeInteger(value) && (value as number) >= 0 && (value as number) <= MAX_RELEASE_FINDINGS;

@@ -354,6 +354,14 @@ export function releasePull(target: string, org: string, head: string, tree: str
       `r.org_id = ${q(org)} AND r.full_name = 'dfxswiss/agent' ON CONFLICT (repo_id, number) DO UPDATE SET ` +
       `head_sha = EXCLUDED.head_sha, state = 'open', updated_at = now(), read_at = now()`,
   );
+  // the tips of both branches: where a review of the release starts and that the head is the repository's own
+  sql(
+    target,
+    `INSERT INTO hub.core_branch (id, org_id, repo_id, name, listed_at, head_sha) SELECT b.id, ${q(org)}, r.id, b.name, ` +
+      `now(), b.sha FROM hub.core_repo r CROSS JOIN (VALUES (${q(uuid7())}::uuid, 'main', ${q(BASE)}), ` +
+      `(${q(uuid7())}::uuid, 'staging', ${q(head)})) AS b(id, name, sha) WHERE r.org_id = ${q(org)} AND ` +
+      `r.full_name = 'dfxswiss/agent' ON CONFLICT (repo_id, name) DO UPDATE SET head_sha = EXCLUDED.head_sha`,
+  );
   sql(
     target,
     `INSERT INTO hub.release_fact (org_id, number, head_sha, main_sha, merge_sha, parent_base, parent_head, tree, ` +

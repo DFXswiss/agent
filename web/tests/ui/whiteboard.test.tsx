@@ -87,6 +87,14 @@ describe('org board', () => {
     fireEvent.change(within(entry).getByTestId('whiteboard.editor.text'), { target: { value: 'Second' } });
     fireEvent.click(within(entry).getByTestId('whiteboard.editor.save'));
     expect(await within(entry).findByTestId('whiteboard.editor.error')).toHaveAttribute('data-code', 'forbidden');
+    // the task of a running review of a release takes no words, and the refusal says so
+    w.client.on('POST /v1/events', () => {
+      throw new HubError('conflict', 409, { reason: 'release_review_running' });
+    });
+    fireEvent.click(within(entry).getByTestId('whiteboard.editor.save'));
+    expect(
+      await within(entry).findByText(/^This task is a review of a release that is still running\./),
+    ).toHaveAttribute('data-code', 'conflict');
     serve(w);
     fireEvent.click(within(entry).getByTestId('whiteboard.editor.save'));
     await waitFor(() => expect(within(entry).getByTestId('whiteboard.item.edited')).toBeInTheDocument());

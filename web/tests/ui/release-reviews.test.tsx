@@ -1,7 +1,7 @@
 // "Release-Review" and "Security-Review" on the page of a release pull request in jsdom (`ui/release/ReleaseReviews.tsx`):
 // every state in words with its links, the button only where the hub offers a start, a double click, a refusal, a lost
-// answer, the refresh, several organizations and a failed read. That the page asks for them only on a release pull
-// request is tested with the page (`github-pull.test.tsx`). Every call is one of the hub's routes - never GitHub.
+// answer, the refresh, several organizations and a failed read. What the page of a pull request shows of them, linked by
+// a task or not, is tested with the page (`github-pull.test.tsx`). Every call is one of the hub's routes - never GitHub.
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
@@ -28,6 +28,7 @@ import { sessionRow, taskRow, taskWorld, type TaskWorld } from '../core/tasks/wo
 import { mount } from './chat-world';
 
 const PULL = { repo: REPO, number: NUMBER };
+const LATER = AT.replace(/^\d{4}/, '2027');
 const OTHER_ORG = '0190f000-0000-7000-8000-0000000000f2';
 const REPORT = 'https://github.com/example-org/reports/blob/main/report.md';
 const route = (org: string) => `GET /v1/orgs/${org}/release-reviews`;
@@ -43,7 +44,11 @@ const profile = (t: TaskWorld, orgs: readonly string[]) =>
 /** The section with the hub's answer `given.now`, which a test replaces between two reads. */
 async function section(
   build: (t: TaskWorld) => Answer,
-  { orgs, locale }: { orgs?: (t: TaskWorld) => string[]; locale?: 'en' | 'de' } = {},
+  {
+    orgs,
+    locale,
+    release = false,
+  }: { orgs?: (t: TaskWorld) => string[]; locale?: 'en' | 'de'; release?: boolean } = {},
 ) {
   const t = await taskWorld();
   profile(t, orgs?.(t) ?? [t.org]);
@@ -54,7 +59,7 @@ async function section(
     const { task_id } = body as { task_id: string };
     return { task: taskRow(t, { task_id }), session: sessionRow(t, { task_id }), events: [] };
   });
-  mount(t, [{ path: '/', element: <ReleaseReviews pull={PULL} /> }], '/', locale);
+  mount(t, [{ path: '/', element: <ReleaseReviews pull={PULL} release={release} /> }], '/', locale);
   return { t, given, posts: () => t.client.of('POST /v1/tasks') };
 }
 
@@ -108,8 +113,13 @@ describe('the reviews of a release', () => {
 
   it('shows the states without a button to a person without a grant', async () => {
     const without = { can_start: false };
-    await section((t) => answer(t.wg, { start_in: [] }, without, { ...without, state: 'failed', findings: 2 }));
-    expect(await rows()).toHaveLength(2);
+    // the hub does not name the task of the earlier run to a member who neither reads it nor may start
+    const adds = { from_sha: OLD, builds_on: { task_id: null, head_sha: OLD } };
+    await section((t) =>
+      answer(t.wg, { start_in: [] }, without, { ...without, ...adds, state: 'failed', findings: 2 }),
+    );
+    expect((await rows()).map((row) => row.getAttribute('data-state'))).toEqual(['not_started', 'failed']);
+    expect(screen.queryByTestId('release.reviews.unread')).toBeNull();
     expect(screen.queryByTestId('release.reviews.start')).toBeNull();
   });
 
@@ -151,6 +161,8 @@ describe('the reviews of a release', () => {
   it('says why a start was refused, with the states the hub knows now', async () => {
     const refusals: [HubError, string, Partial<Answer>][] = [
       [new HubError('conflict', 409, { reason: 'stale_head' }), 'The release has a new head.', { head_sha: OLD }],
+      [new HubError('conflict', 409, { reason: 'stale_base' }), 'The state of main or the earlier', { base_sha: OLD }],
+      [new HubError('conflict', 409, { reason: 'records_off' }), 'The hub takes no results of reviews', {}],
       [new HubError('forbidden', 403, { reason: 'no_grant' }), 'You have no release grant', { start_in: [] }],
       [new HubError('conflict', 409, { reason: 'not_open' }), 'no longer open', { open: false }],
     ];
@@ -165,7 +177,9 @@ describe('the reviews of a release', () => {
       expect(await screen.findByTestId('release.reviews.failed')).toHaveTextContent(words);
       expect(t.client.of(route(t.org))).toHaveLength(2);
       expect(row).toBeInTheDocument(); // the section never leaves the page between the read and the reason
-      expect(within(row!).queryAllByTestId('release.reviews.start')).toHaveLength(changes.head_sha ? 1 : 0);
+      expect(within(row!).queryAllByTestId('release.reviews.start')).toHaveLength(
+        changes.start_in || changes.open === false ? 0 : 1,
+      );
       expect(screen.queryAllByTestId('release.reviews.gate')).toHaveLength(changes.open === false ? 0 : 1);
       cleanup();
     }
@@ -189,6 +203,58 @@ describe('the reviews of a release', () => {
     );
     expect(screen.getByTestId('release.reviews.failed').textContent).not.toContain('something_new');
     expect(JSON.stringify(posts()[1]!.body)).toBe(JSON.stringify(posts()[0]!.body));
+  });
+
+  it('forgets a lost answer for good once a read shows what became of the start', async () => {
+    const lost = { state: 'failed', findings: 1, at: AT } as const;
+    const cases: Partial<ReleaseReview>[][] = [
+      [
+        { state: 'running', can_start: false, at: LATER },
+        { state: 'passed', findings: 0, can_start: false, at: LATER },
+      ],
+      [{ state: 'passed', findings: 0, can_start: false, at: LATER }],
+      // a newer run that did not pass either, seen only after it ended
+      [{ ...lost, at: LATER }],
+      [{ state: 'running', can_start: false }, lost],
+    ];
+    for (const steps of cases) {
+      const { t, given } = await section((w) => answer(w.wg, {}, lost));
+      t.client.on('POST /v1/tasks', () => {
+        throw new HubError('unavailable', 0);
+      });
+      const [row] = await rows();
+      fireEvent.click(within(row!).getByTestId('release.reviews.start'));
+      await screen.findByTestId('release.reviews.failed');
+      // a read that shows the same run again answers nothing
+      again();
+      await settled(t, 3);
+      await act(async () => undefined);
+      expect(screen.getByTestId('release.reviews.failed')).toBeVisible();
+      for (const step of steps) {
+        given.now = () => answer(t.wg, {}, step);
+        again();
+        await waitFor(() => expect(row).toHaveAttribute('data-state', step.state));
+        await waitFor(() => expect(screen.queryByTestId('release.reviews.failed')).toBeNull());
+      }
+      cleanup();
+    }
+  });
+
+  it('says a failed first read only where the page knows that it is a release', async () => {
+    const fails = (): Answer => {
+      throw new HubError('unavailable', 503);
+    };
+    await section(fails, { release: true });
+    expect(await screen.findByTestId('release.reviews.unread')).toBeVisible();
+    cleanup();
+    const { t, given } = await section(fails);
+    await settled(t, 1);
+    await act(async () => undefined);
+    expect(screen.queryByTestId('release.reviews')).toBeNull();
+    // it is asked again all the same
+    given.now = () => answer(t.wg);
+    again();
+    expect(await rows()).toHaveLength(2);
   });
 
   it('reads again while visible, drops the old answer after a failed read and recovers', async () => {
@@ -242,7 +308,7 @@ describe('the reviews of a release', () => {
     expect(within(shown).queryByRole('heading')).toBeNull();
     t.client.on(route(OTHER_ORG), () => answer(t.wg));
     cleanup();
-    mount(t, [{ path: '/', element: <ReleaseReviews pull={PULL} /> }], '/');
+    mount(t, [{ path: '/', element: <ReleaseReviews pull={PULL} release={false} /> }], '/');
     await waitFor(() => expect(screen.getAllByTestId('release.reviews.org')).toHaveLength(2));
     const orgs = screen.getAllByTestId('release.reviews.org');
     expect(orgs.map((item) => item.getAttribute('data-org'))).toEqual([OTHER_ORG, t.org]);
@@ -274,7 +340,7 @@ describe('the reviews of a release', () => {
       },
     );
     cleanup();
-    mount(t, [{ path: '/', element: <ReleaseReviews pull={PULL} /> }], '/');
+    mount(t, [{ path: '/', element: <ReleaseReviews pull={PULL} release={false} /> }], '/');
     const link = await screen.findByTestId('release.reviews.report');
     expect(link).toHaveAttribute('href', REPORT);
     expect(link).toHaveAttribute('rel', 'noopener noreferrer');

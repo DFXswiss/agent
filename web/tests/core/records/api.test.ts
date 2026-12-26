@@ -1090,6 +1090,9 @@ describe('the to-dos of a task', () => {
     expect(todoErrorReason(new HubError('quota_exceeded', 413, { reason: 'open_todos_limit' }))).toBe(
       'open_todos_limit',
     );
+    expect(todoErrorReason(new HubError('conflict', 409, { reason: 'release_review_running' }))).toBe(
+      'release_review_running',
+    );
     expect(todoErrorReason(new HubError('conflict', 409, { reason: 'other' }))).toBeNull();
     expect(todoErrorReason(new Error('x'))).toBeNull();
   });

@@ -266,7 +266,9 @@
   "reviews.failed": "Das Review wurde nicht gestartet.",
   "reviews.reason.no_grant": "Du hast gerade keine Release-Berechtigung für dieses Repository.",
   "reviews.reason.stale_head": "Das Release hat einen neuen Stand. Die Angaben hier gelten jetzt für ihn.",
+  "reviews.reason.stale_base": "Der Stand von main oder das frühere Review, auf dem dieses aufbaut, hat sich geändert. Die Angaben hier sind jetzt die neuen.",
   "reviews.reason.not_open": "Der Pull Request ist nicht mehr offen.",
+  "reviews.reason.records_off": "Der Hub nimmt gerade keine Ergebnisse von Reviews an, deshalb lässt sich kein Review starten.",
   "reviews.no_base": "Der Hub kennt den Stand von main noch nicht; bis dahin lässt sich kein Review starten.",
   "reviews.gate": "Die Release-Freigabe zählt diese Ergebnisse noch nicht: Nach beiden Reviews postet eine dafür eingetragene Person weiterhin die zwei Record-Kommentare auf dem Pull Request.",
   "reviews.unread": "Die Reviews dieses Releases konnten nicht gelesen werden. Die Seite versucht es von selbst erneut."

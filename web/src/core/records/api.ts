@@ -393,8 +393,10 @@ export async function reopenTodo(context: Pick<Client, 'client'>, task: string, 
   return written(answer, task, todo);
 }
 
-/** The reasons of a refused to-do write that have words of their own (`records.reason.<reason>`). */
-export const TODO_REASONS = ['todo_state', 'todo_exists', 'open_todos_limit'] as const;
+/** The refusal of a to-do's text while the task is a running review of a release (`task.review_running`). */
+export const REVIEW_RUNNING = 'release_review_running';
+/** The reasons of a refused to-do write that have words of their own (`records.reason.<reason>`, or the above). */
+export const TODO_REASONS = ['todo_state', 'todo_exists', 'open_todos_limit', REVIEW_RUNNING] as const;
 
 /** The reason of a refusal the hub names (`detail.reason` of `409 conflict` or `413 quota_exceeded`), else null. */
 export function todoErrorReason(error: unknown): string | null {

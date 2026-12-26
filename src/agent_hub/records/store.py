@@ -408,7 +408,7 @@ HEAD_RECORDS: LiteralString = (
 )
 """The review record of each run, the release record of each type and the newest record of every other kind at a
 head: at most eight rows, each the first of a range of `pull_record_head` (a review range holds at most its two runs,
-a release range at most its two types)."""
+a release range the reviews of its two types)."""
 HEAD_RECORDS_OUTSIDE: LiteralString = (
     "SELECT r.* FROM unnest(%(kinds)s::text[], %(runs)s::smallint[], %(types)s::text[]) AS k(kind, run, type)"
     " CROSS JOIN LATERAL (SELECT " + READ_COLUMNS + " FROM hub.pull_record p WHERE p.pull_id = %(repo)s"

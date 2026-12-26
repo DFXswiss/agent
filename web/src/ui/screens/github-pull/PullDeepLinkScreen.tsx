@@ -15,8 +15,8 @@
 // - For the release pull request `staging` -> `main` of DFXswiss/agent, the one release action of each workgroup that
 //   links it (`release/ReleaseSection.tsx`, ADR-1821), to a person with a live release grant there only.
 // - For an open release pull request `staging` -> `main` the states of its release review and security review with their
-//   start (`release/ReleaseReviews.tsx`), only once the hub's row the records below have read says that it is one: every
-//   other pull request, and one no task links, asks nothing and shows nothing of it.
+//   start (`release/ReleaseReviews.tsx`), also when no task links it. One read per organization of the user asks for
+//   them; on every other pull request the hub answers `404`, and nothing of it is shown.
 // - Per organization that links it, what the platform's records say of it - the stored decision once served, the
 //   reviews of its head, its tasks with their to-dos, the other records and the earlier heads (`records/
 //   PullRecords.tsx`, docs/platform/pull-request-records.md "The page") - only while the hub has `pull_records` or
@@ -345,7 +345,7 @@ function Found({
         <PullRecords pull={pull} hits={hits} onBranches={setBranches} />
         <CiStartSections pull={pull} hits={hits} />
         <ReleaseSections pull={pull} hits={hits} />
-        {branches?.base === 'main' && branches.head === 'staging' && <ReleaseReviews pull={pull} />}
+        <ReleaseReviews pull={pull} release={branches?.base === 'main' && branches.head === 'staging'} />
         {tasks.map(({ org, responsible }) => (
           <section key={org} className={CARD_SECTION} data-testid="deeplink.tasks" data-org={org}>
             <OrgName org={org} />

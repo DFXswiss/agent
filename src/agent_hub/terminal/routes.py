@@ -16,10 +16,11 @@ request's device and has not ended, and the user may read its task (`task:read`,
 access is `write` when the user may write the task (`task:write`, a support `write` release included, as for prompts),
 else `read`; it is `read` for every session of a running review of a release, into which nobody puts words
 (`agent_hub.release.review_runs`). Both ends learn session and access in their pairing message,
-`{"type":"paired","session","access"}`; the device checks that it names the session of its request and attaches read-only
-for `read`. Anything else is closed with a policy violation before anything is relayed: an unknown or ended request,
-another user's, another kind, a follow-up, a session that is unknown, ended or on another device, or a task the user may not read. Every session of a task can be
-attached, a subagent's as well as the main session (KONZEPT E-56, change of 2026-12-04): its rights are its task's.
+`{"type":"paired","session","access"}`; the device checks that it names the session of its request and attaches
+read-only for `read`. Anything else is closed with a policy violation before anything is relayed: an unknown or ended
+request, another user's, another kind, a follow-up, a session that is unknown, ended or on another device, or a task
+the user may not read. Every session of a task can be attached, a subagent's as well as the main session (KONZEPT
+E-56, change of 2026-12-04): its rights are its task's.
 
 The right is not only checked when the client end joins: every `RECHECK_SECONDS` the hub checks it again, and when the
 user may no longer read the task, or the access is no longer the one granted (a writer who lost `task:write`, a

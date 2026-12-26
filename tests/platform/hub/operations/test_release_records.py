@@ -576,9 +576,10 @@ def test_the_field_for_each_outcome() -> None:
 
 def test_the_release_statements_read_by_keys(writer: psycopg.Connection[Any], owner: psycopg.Connection[Any]) -> None:
     """ADR-1191: what a task was started to review (`review_runs._OF_TASK`), which every comment asks, is one probe of
-    the primary key, and the records of a head stay one range of `pull_record_head` each - no sequential scan, no
-    sort. The pull request has records of many earlier heads: on an almost empty table every index costs the same and
-    the plan says nothing (`tests/platform/hub/records/test_store.py`)."""
+    the primary key, whether one of some tasks is a running review reads that key or the few running reviews, and the
+    records of a head stay one range of `pull_record_head` each - no sequential scan, no sort. The pull request has
+    records of many earlier heads: on an almost empty table every index costs the same and the plan says nothing
+    (`tests/platform/hub/records/test_store.py`)."""
     scene = make_scene(writer)
     writer.execute(
         "INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, at) SELECT gen_random_uuid(),"
@@ -617,5 +618,6 @@ def test_the_release_statements_read_by_keys(writer: psycopg.Connection[Any], ow
         assert "Seq Scan" not in plan, plan
         assert "Sort" not in plan, plan
     assert "release_review_run_pkey" in plans[review_runs._OF_TASK]
-    assert "release_review_run_pkey" in plans[review_runs._ANY_RUNNING]
+    running = plans[review_runs._ANY_RUNNING]
+    assert "release_review_run_pkey" in running or "release_review_running" in running
     assert "pull_record_head" in plans[store.HEAD_RECORDS]
