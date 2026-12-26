@@ -355,7 +355,7 @@ runner/task wipe and vault,2026-12-24T21:15:24Z,88.406,1,pass,
 
 runner/telegram,2026-12-24T13:34:27Z,315.296,4,pass,
 
-runner/terminal and vnc,2026-12-24T13:38:41Z,6.416,4,pass,
+runner/terminal and vnc,2026-12-26T13:14:29Z,6.236,2,pass,
 
 runner/vm,2026-12-24T13:45:13Z,139.889,4,pass,
 
@@ -365,7 +365,7 @@ runner/vm: pool and placement,2026-12-24T13:45:26Z,97.112,4,pass,
 
 runner/workvm,2026-12-24T13:45:57Z,189.346,4,pass,
 
-runner/workvm: browser,2026-12-24T14:46:20Z,36.014,4,pass,
+runner/workvm: browser,2026-12-26T13:24:48Z,56.272,2,pass,
 
 runner/workvm: manager and remote shell,2026-12-25T03:02:50Z,75.890,4,pass,
 
