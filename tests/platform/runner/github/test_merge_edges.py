@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import gzip
 import io
+import re
 import tarfile
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -36,7 +37,19 @@ from agent_runner.sessions import records as session_records
 from agent_runner.store.pool import open_pool
 
 from .conftest import REPO
-from .run10_kit import R10, FilesGuest, MockDouble, PublicHost, known_user, no_fetch, refused, run10
+from .run10_kit import (
+    R10,
+    FilesGuest,
+    MockDouble,
+    PublicHost,
+    known_user,
+    no_fetch,
+    no_git,
+    no_pushes,
+    refused,
+    rest,
+    run10,
+)
 from .test_merge_base import APP, advance, root_of, world
 
 F, X, L = gitobj.FILE_MODE, gitobj.EXEC_MODE, gitobj.LINK_MODE
@@ -212,6 +225,8 @@ def test_a_remembered_commit_that_github_cannot_place(
             return httpx.Response(compare[0], json=compare[1])
         if request.url.path.endswith(f"/git/trees/{HEAD}"):
             return httpx.Response(200, json={"sha": TREE, "truncated": False, "tree": []})
+        if request.url.path.endswith("/git/ref/heads/work"):
+            return httpx.Response(200, json={"object": {"sha": "f" * 40}})
         return mock()(request)
 
     async def body(r: R10) -> None:
@@ -365,7 +380,9 @@ def test_executor_refusals(
     advance(github, "main", {APP: "x = 3\n", "CLAUDE.md": "a\nb\nC\n"})
     if answer(httpx.Request("GET", "https://x/repos/o/r/tarball/x")) is not None:
         monkeypatch.setattr(merge_base, "BLOB_READS_CHEAP", 0)  # the contents come from archives (HOT-52)
+        no_git(monkeypatch)
     monkeypatch.setattr(objects, "fetch", no_fetch)  # the refusals are those of the reads after a fetch without blobs
+    no_pushes(monkeypatch)  # and the upload's is the one over REST
 
     async def body(r: R10) -> None:
         r.ok.env.context.github_options = GitHubOptions(wall=github.clock, transport=Intercept(github.url, answer))
@@ -414,10 +431,8 @@ def test_a_base_that_only_deletes_needs_no_archive(store_dsn: str, start_github:
         start = len(r.journal())
         op = await r.run(sid, "github.merge_base", {"repo": REPO, "number": 1})
         assert op.state == "succeeded", op.answer
-        # the contents of the head come with one Git fetch, which GitHub does not count
-        assert len([line for line in r.journal()[start:] if "/tarball/" in line]) == 0
-        assert len([line for line in r.journal()[start:] if "/git-upload-pack" in line]) == 1
-        assert not [line for line in r.journal()[start:] if "/git/blobs/" in line]
+        # commits, trees and contents come over the Git protocol, which GitHub does not count
+        assert not [line for line in rest(r.journal()[start:]) if re.search(r"/(git|compare|commits|tarball)/", line)]
         assert not (root_of(r, sid) / "README.md").exists()
         assert (root_of(r, sid) / APP).read_text() == "x = 2\n"
 

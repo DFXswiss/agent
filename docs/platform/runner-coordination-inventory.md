@@ -272,7 +272,7 @@ Every module the guard finds (a GitHub API path, a GraphQL call or an identity c
 | `github/budgets.py`, `github/events.py` | P12 |
 | `ci/repos.py` (configuration paths only) | execution:CI |
 | `github/app.py`, `github/device_flow.py` | credential |
-| `github/client.py`, `github/ops.py`, `github/quota.py` | execution:support |
+| `github/client.py`, `github/ops.py`, `github/quota.py`, `github/objects.py`, `github/gitdata.py` | execution:support |
 | `agent_cli.a38_review`, `agent_cli.readme_only` (the A38 check of `github.comment`) | execution:session |
 | the other 31 modules of `github/` and `skills/fetch.py` | execution:session (session operations) |
 
