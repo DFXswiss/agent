@@ -119,6 +119,7 @@
   },
   "src/agent_hub/dfx_app/binding.py": {
    "MAX_CHOICES": "answer",
+   "MAX_FURTHER_CHOICES": "answer",
    "MAX_HEAD_READ_CHOICES": "answer"
   },
   "src/agent_hub/dfx_app/identity.py": {
@@ -802,7 +803,8 @@
   },
   "src/agent_hub/github/identities.py": {
    "MAX_DETAIL_DEVICES": "answer",
-   "MAX_ENABLED": "answer"
+   "MAX_ENABLED": "answer",
+   "MAX_FURTHER": "answer"
   },
   "src/agent_hub/github/routes.py": {
    "MAX_SAFE_INTEGER": "integer"
@@ -3730,11 +3732,17 @@
   },
   "contracts/api/github-installation-put.request.json": {
    "/properties/account_id/oneOf/0/maximum": "integer",
+   "/properties/further/items/properties/account_id/maximum": "integer",
+   "/properties/further/items/properties/installation_id/maximum": "integer",
+   "/properties/further/maxItems": "answer",
    "/properties/installation_id/oneOf/0/maximum": "integer"
   },
   "contracts/api/github-installation-put.response.json": {
    "/properties/account_id/oneOf/0/maximum": "integer",
    "/properties/app_id/maximum": "integer",
+   "/properties/further/items/properties/account_id/maximum": "integer",
+   "/properties/further/items/properties/installation_id/maximum": "integer",
+   "/properties/further/maxItems": "answer",
    "/properties/installation_id/oneOf/0/maximum": "integer"
   },
   "contracts/audit/github.installation.json": {
