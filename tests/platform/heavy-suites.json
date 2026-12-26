@@ -1267,6 +1267,13 @@
       ]
     },
     {
+      "name": "linux/harness evals",
+      "kind": "linux as root",
+      "paths": [
+        "tests/platform/harness_evals/test_isolation_linux.py"
+      ]
+    },
+    {
       "name": "linux/terminal and installation",
       "kind": "linux as root",
       "paths": [
@@ -1370,6 +1377,13 @@
       "kind": "platform",
       "paths": [
         "tests/platform/contracts/"
+      ]
+    },
+    {
+      "name": "repository/harness evals",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/harness_evals/test_*"
       ]
     },
     {
@@ -2511,6 +2525,12 @@
     }
   ],
   "code": {
+    "evals/harness/": [
+      "tests/platform/harness_evals/"
+    ],
+    "scripts/harness_evals/": [
+      "tests/platform/harness_evals/"
+    ],
     "src/agent_cli/": [
       "tests/"
     ],
@@ -2766,6 +2786,7 @@
       "tests/platform/guest/test_profiles.py",
       "tests/platform/guest/hooks/test_question_rule.py",
       "tests/platform/guest/sessions/test_codex_lifecycle.py",
+      "tests/platform/hub/agents/test_orchestrator_mission.py",
       "tests/platform/tool/test_telegram_files.py"
     ],
     "src/agent_guest/scanner.py": [
@@ -3114,6 +3135,8 @@
     {
       "tests": [
         "tests/platform/doubles/model/test_claude_live.py::test_claude_code_runs_the_e2e_tools_scenario",
+        "tests/platform/harness_evals/test_live.py::test_the_pinned_program_works_through_a_case",
+        "tests/platform/harness_evals/test_live.py::test_the_pinned_program_works_through_a_case_of_each_role",
         "tests/platform/runner/ci/test_signing_registry.py::test_push_sign_verify_and_read_back_the_digest"
       ],
       "reason": "marker `live`: needs a real agent program or a real registry, which no hosted suite has"
