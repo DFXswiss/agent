@@ -35,11 +35,11 @@ hub/autofix,2026-12-26T21:25:01Z,115.988,2,pass,
 
 hub/automation,2026-12-25T00:17:37Z,125.786,4,pass,
 
-hub/automerge,2026-12-26T19:34:28Z,356.605,2,pass,
+hub/automerge,2026-12-26T22:42:19Z,284.373,2,pass,
 
 hub/automerge: decided and handover reports,2026-12-25T02:23:28Z,126.377,4,pass,
 
-hub/automerge: decisions of the hub,2026-12-26T18:41:40Z,291.093,2,pass,
+hub/automerge: decisions of the hub,2026-12-26T22:36:53Z,214.303,2,pass,
 
 hub/automerge: read reasons,2026-12-26T18:23:51Z,233.771,2,pass,
 
@@ -71,7 +71,7 @@ hub/ci start,2026-12-26T20:40:23Z,175.660,2,pass,
 
 hub/community and invites,2026-12-26T16:52:48Z,55.358,2,pass,
 
-hub/contexts,2026-12-26T19:25:13Z,219.667,2,pass,
+hub/contexts,2026-12-26T22:35:55Z,74.463,2,pass,
 
 hub/contexts: core reads and reviews,2026-12-26T09:50:14Z,120.968,4,pass,
 
@@ -169,7 +169,7 @@ hub/operations: child sessions,2026-12-26T17:00:28Z,438.743,2,fail,2026-12-28T00
 
 hub/operations: records,2026-12-26T20:58:44Z,207.123,2,pass,
 
-hub/operations: register and dispatch,2026-12-26T21:21:46Z,236.791,2,pass,
+hub/operations: register and dispatch,2026-12-26T22:39:19Z,217.846,2,pass,
 
 hub/organizations,2026-12-26T16:53:23Z,171.568,2,pass,
 
@@ -181,7 +181,7 @@ hub/platform,2026-12-26T17:56:06Z,83.640,4,fail,2027-01-09T00:00:00Z
 
 hub/profiles and reports,2026-12-26T16:55:05Z,141.345,2,pass,
 
-hub/pull request flow,2026-12-26T18:46:32Z,147.677,4,pass,
+hub/pull request flow,2026-12-26T22:34:10Z,130.488,2,pass,
 
 hub/pulls,2026-12-26T20:12:56Z,291.843,4,pass,
 
@@ -315,13 +315,13 @@ runner/github: app and connection,2026-12-26T19:17:34Z,199.045,2,pass,
 
 runner/github: commits and checkouts,2026-12-26T21:30:46Z,166.585,4,pass,
 
-runner/github: merges,2026-12-26T21:29:37Z,166.443,4,pass,
+runner/github: merges,2026-12-26T22:06:18Z,119.756,2,pass,
 
-runner/github: pull requests and reviews,2026-12-25T12:08:24Z,119.408,4,pass,
+runner/github: pull requests and reviews,2026-12-26T22:05:36Z,60.876,2,pass,
 
 runner/github: quota and budgets,2026-12-26T21:30:17Z,115.875,4,pass,
 
-runner/github: watch,2026-12-26T21:31:45Z,73.452,4,pass,
+runner/github: watch,2026-12-26T22:07:26Z,64.701,2,pass,
 
 runner/guest link and inbox,2026-12-26T19:09:37Z,231.931,2,pass,
 
