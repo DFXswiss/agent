@@ -32,6 +32,12 @@
       "items": {
         "$ref": "../common.json#/$defs/label_color"
       }
+    },
+    "total": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100,
+      "description": "the own types of the whole list, whatever the page; absent from a hub before #2893"
     }
   },
   "required": [

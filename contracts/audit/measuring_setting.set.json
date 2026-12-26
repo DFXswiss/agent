@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/measuring_setting.set.json",
+  "title": "audit detail measuring_setting.set",
+  "description": "detail of audit rows with action measuring_setting.set: an org admin (actor_id) set with PUT /v1/orgs/{org}/measuring-setting (ADR-2852) the task (task_id of the row) the VMs of the organization's measuring runs belong to and the percentage of every device's VM memory they leave free; an unchanged setting writes none. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "free_percent": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 90
+    }
+  },
+  "required": [
+    "free_percent"
+  ],
+  "additionalProperties": false
+}
