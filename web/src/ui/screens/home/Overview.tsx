@@ -102,8 +102,22 @@ function TileCount({ name, count, pressed, onShow }: TileProps) {
 }
 
 /** What a situation means (its hint): the one text of it, behind the (i) of the heading of the shown list and of "More
- *  situations", which names every situation with it. */
-export const tileHint = (t: I18n['t'], name: Tile): string => t(`attention.overview.hint.${name}`);
+ *  situations", which names every situation with it. The keys are written out, so the test of the explanations sees that
+ *  they stand behind the symbol only. */
+const HINTS: Readonly<Record<Tile, string>> = {
+  answer: 'attention.overview.hint.answer',
+  person: 'attention.overview.hint.person',
+  merge: 'attention.overview.hint.merge',
+  decision: 'attention.overview.hint.decision',
+  stuck: 'attention.overview.hint.stuck',
+  paused: 'attention.overview.hint.paused',
+  pull: 'attention.overview.hint.pull',
+  result: 'attention.overview.hint.result',
+  todo: 'attention.overview.hint.todo',
+  working: 'attention.overview.hint.working',
+  done: 'attention.overview.hint.done',
+};
+export const tileHint = (t: I18n['t'], name: Tile): string => t(HINTS[name]);
 
 /**
  * How the list of a situation in `org` relates to the number of its tile (06-web.md section 4.0), as the hub counted

@@ -23,6 +23,7 @@ from agent_cli.a38_errors import RateLimitError
 from agent_hub.automerge.rules import guard_copy as copy
 from agent_hub.automerge.rules import guard_reviews as hub
 from agent_hub.automerge.rules import review as review_rule
+from agent_hub.automerge.rules import visual_copy
 from agent_hub.pulls import a38_reviews as pulls
 from agent_runner.github import review_rule as device_review_rule
 from tests.platform.hub.automerge.rules import device_original as device
@@ -614,6 +615,54 @@ def test_the_facts_of_a_failing_read_and_a_rate_limit() -> None:
             guard_user_id=GUARD,
             model=None,
         )
+
+
+def test_a_review_the_visual_carry_keeps_counts_for_the_merge_and_is_named(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-1525 while the switch `records_decide` is off: a review comment of an earlier head the visual baseline carry
+    keeps counts as before, and `carried_review` says that it is none of exactly the head, so that no approval of a
+    fork's held runs counts it (ADR-1661 step 5). Either run alone is enough; a review of the head itself is none."""
+
+    def covered(*_args: Any, **_kwargs: Any) -> Any:
+        yield f"/repos/{REPO}/commits/{HEAD}"  # one read, as the plan of a cover asks its reads
+        return visual_copy.COVERED
+
+    monkeypatch.setattr(visual_copy, "cover", covered)
+    answers: dict[str, Any] = {
+        RULES: (200, {}),
+        f"/repos/{REPO}/commits/{HEAD}": commit(COMMITTED),
+        f"/repos/{REPO}/commits/{OTHER}": commit("2026-12-15T08:00:00Z"),
+        f"/repos/{REPO}/compare/{OTHER}...{HEAD}": compare("ahead", (PY,)),
+        f"/repos/{REPO}/compare/{BASE}...{OTHER}": compare("ahead", ()),
+    }
+
+    def reviews(*bodies: str) -> hub.GuardReviews:
+        found: hub.GuardReviews = H.guard_reviews(
+            Api(answers).aget,
+            REPO,
+            HEAD,
+            hub.Snapshot(AUTHOR, HEAD, BASE),
+            comments=[
+                {"id": index, "user": {"id": AUTHOR}, "created_at": f"2026-12-15T1{index}:00:00Z", "body": body}
+                for index, body in enumerate(bodies, start=1)
+            ],
+            files=[PY],
+            guard_user_id=GUARD,
+            model=None,
+        )
+        return found
+
+    first = (FIXTURES / "first-no-defect.txt").read_text(encoding="utf-8")
+    seconds = [body for body in BODIES if HEAD in body and guard._lane_ids_of(body) == set(guard.RUNS[1])]
+    second = next(body for body in seconds if reviews(first, body).review2 == "clean")
+    earlier_first, earlier_second = first.replace(HEAD, OTHER), second.replace(HEAD, OTHER)
+    for bodies, carried in (
+        ((first, second), False),
+        ((earlier_first, second), True),
+        ((first, earlier_second), True),
+        ((earlier_first, earlier_second), True),
+    ):
+        found = reviews(*bodies)
+        assert (found.review1, found.review2, found.carried_review) == ("clean", "clean", carried)
 
 
 def test_the_judgement_and_the_people_agree() -> None:

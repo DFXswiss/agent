@@ -1294,6 +1294,10 @@
       "group": "read_session"
     },
     {
+      "action": "read.session.read_skill",
+      "group": "read_session"
+    },
+    {
       "action": "read.session.get_operation",
       "group": "read_session"
     },

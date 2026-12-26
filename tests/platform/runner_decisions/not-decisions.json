@@ -256,6 +256,10 @@
     "agent_runner.install.release": {
       "FEED_MAX_DAYS": "crypto"
     },
+    "agent_runner.install.release_order": {
+      "OPEN_S": "transport",
+      "PERIOD_S": "transport"
+    },
     "agent_runner.install.root": {
       "STATUS_POLL_S": "transport",
       "UNLOAD_POLL_S": "transport",
@@ -288,6 +292,10 @@
     },
     "agent_runner.logstamp": {
       "CLOSE_S": "bound"
+    },
+    "agent_runner.loki.executors": {
+      "ASK_SECONDS": "transport",
+      "WAIT_SECONDS": "transport"
     },
     "agent_runner.mac.box": {
       "ACCOUNT_TIMEOUT": "transport",
@@ -587,6 +595,11 @@
     "agent_runner.workvm.testrun": {
       "ANSWER_MARGIN": "transport",
       "POLL_SECONDS": "transport"
+    },
+    "agent_runner.workvm.unsaved": {
+      "FIND_TIMEOUT": "transport",
+      "LOOK_SECONDS": "transport",
+      "PACK_TIMEOUT": "transport"
     },
     "agent_runner.model.provision": {
       "platform_policy": "format"
