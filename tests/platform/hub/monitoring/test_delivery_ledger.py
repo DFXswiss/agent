@@ -789,6 +789,19 @@ def test_the_own_requests_are_counted_per_identity_and_forgotten_after_an_hour(s
     assert (len(stats.sent[HOOK]), len(stats.sent["app:1"])) == (0, 1)
 
 
+def test_with_a_reading_the_own_requests_older_than_an_hour_are_forgotten_too(scene: Scene) -> None:
+    """With a reading no pass asks for the count of the last hour (`_Pass.budget`), so sending itself keeps it to the
+    last 60 minutes: passes over two and a half hours leave only the requests of the last one."""
+    assert scene.source.left == READING
+    scene.push()
+    sent = []
+    for _ in range(16):
+        scene.later(600)
+        sent.append(scene.watch.hub.clock())
+    assert scene.source.pages == 16  # each pass sent one request
+    assert list(ledger.STATS.sent[HOOK]) == sent[-6:]  # the one exactly an hour old is gone
+
+
 def test_the_operator_route_shows_each_hook_and_the_newest_open_gaps(scene: Scene) -> None:
     scene.down = True
     lost = scene.push()

@@ -13,6 +13,8 @@ from __future__ import annotations
 from datetime import timedelta
 from typing import Any
 
+import pytest
+
 from agent_hub.sessions import pull_repos
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.orgs.support import World, new_id
@@ -124,9 +126,11 @@ def test_a_main_session_names_them_in_every_state(world: World, fleet: Fleet) ->
     assert entries(fleet, desk)[main]["pull_repos"] == ["example-org/api"]
 
 
-def test_the_read_is_driven_from_the_open_pull_requests_of_the_organizations(world: World) -> None:
-    """One statement over the open pull requests of the listed sessions' organizations; a task that is not listed, an
-    organization that is not, and no task name nothing."""
+def test_the_read_is_driven_from_the_open_pull_requests_of_the_organizations(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One statement over the open pull requests of the listed sessions' organizations: every task of them with one,
+    each repository once and sorted; an organization that is not listed, and no organization name nothing."""
     desk = org_desk(world)
     task, _main = desk.started()
     other, _other_main = desk.started()
@@ -135,15 +139,19 @@ def test_the_read_is_driven_from_the_open_pull_requests_of_the_organizations(wor
     link(desk, api, 1, task, "created")
     pull(desk, api, 2)
     link(desk, api, 2, other, "created")
+    for number, name in enumerate(("web", "app", "docs"), start=3):  # more than one: sorted by name
+        repo_id = repo(desk, f"example-org/{name}")
+        for twice in (number, number + 10):  # two open pull requests of one repository name it once
+            pull(desk, repo_id, twice)
+            link(desk, repo_id, twice, other, "created")
+    named = ["example-org/api", "example-org/app", "example-org/docs", "example-org/web"]
     with desk.hub.pool.connection() as conn:
-        assert pull_repos.of_tasks(conn, [desk.org], [task]) == {task: ["example-org/api"]}
-        assert pull_repos.of_tasks(conn, [desk.org], [task, other]) == {
-            task: ["example-org/api"],
-            other: ["example-org/api"],
-        }
-        assert pull_repos.of_tasks(conn, [new_id()], [task]) == {}  # another organization's core repositories
-        assert pull_repos.of_tasks(conn, [desk.org], []) == {}
-        assert pull_repos.of_tasks(conn, [desk.org], [new_id()]) == {}
+        assert pull_repos.of_tasks(conn, {desk.org}) == {task: ["example-org/api"], other: named}
+        assert pull_repos.of_tasks(conn, {desk.org, new_id()}) == {task: ["example-org/api"], other: named}
+        assert pull_repos.of_tasks(conn, {new_id()}) == {}  # another organization's core repositories
+        assert pull_repos.of_tasks(conn, set()) == {}
+        monkeypatch.setattr(pull_repos, "MAX_REPOS", 2)
+        assert pull_repos.of_tasks(conn, {desk.org}) == {task: ["example-org/api"], other: named[:2]}
 
 
 def test_an_open_pull_request_of_a_repository_off_the_core_list_names_nothing(world: World, fleet: Fleet) -> None:
@@ -166,4 +174,4 @@ def test_an_open_pull_request_of_a_repository_off_the_core_list_names_nothing(wo
     desk.execute("UPDATE hub.core_repo SET unlisted_at = %s WHERE id = %s", desk.hub.clock(), api)
     assert "pull_repos" not in entries(fleet, desk)[main]
     with desk.hub.pool.connection() as conn:
-        assert pull_repos.of_tasks(conn, [desk.org], [task]) == {}
+        assert pull_repos.of_tasks(conn, {desk.org}) == {}

@@ -64,7 +64,7 @@ import httpx
 from agent_guest import profiler
 from agent_runner.bulkio import in_turn
 from agent_runner.guestlink.errors import GuestProtocolError, GuestRefused, GuestUnauthorized, GuestUnreachable
-from agent_runner.httpshare import guest_transport
+from agent_runner.httpshare import AsyncClient, guest_transport
 
 DEFAULT_TIMEOUT_S = 10.0
 # Long poll: the guest waits at most 25 s (03-api.md section 7.1); the read limit adds a margin for the answer.
@@ -225,7 +225,7 @@ class GuestClient:
         self.socket_path = socket_path
         # The socket's shared transport (HOT-63, `httpshare`): a client per call builds no TLS context and no
         # connection pool. No environment: no proxy transport (with a TLS context of its own) for a Unix socket.
-        self._client = httpx.AsyncClient(
+        self._client = AsyncClient(
             transport=transport if transport is not None else guest_transport(socket_path),
             base_url=BASE_URL,
             headers={"Authorization": f"Bearer {token}"},
