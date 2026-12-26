@@ -100,31 +100,29 @@ of which ends with the transaction:
   (`tests/platform/hub/device/test_state_plans.py`)."""
 
 
-async def _read[T](context: HubContext, work: Callable[[Any], T]) -> T:
-    """`work(connection)` in a worker thread inside one repeatable-read transaction."""
+async def _read[T](context: HubContext, work: Callable[[Any], T], begin: str = SNAPSHOT) -> T:
+    """`work(connection)` in a worker thread inside one repeatable-read transaction (`begin`)."""
 
     def run() -> T:
         with context.pool.connection() as connection, connection.transaction():
-            connection.execute(SNAPSHOT, prepare=False)
+            connection.execute(begin, prepare=False)  # `STATE_SNAPSHOT` holds two commands, which nothing prepares
             return work(connection)
 
     return await asyncio.to_thread(run)
 
 
 async def _read_state(context: HubContext, device: UUID, kind: str | None) -> dict[str, Any]:
-    """The state of an active device at the hub clock of now, in a worker thread inside one transaction
-    (`STATE_SNAPSHOT`). Its statements are prepared at their first use (`agent_hub.db.pool.prepared_at_first_use`): a
-    connection without them - the pool opened it while the hub serves, or a transaction or savepoint on it rolled back -
-    plans them in the first request that reads the state on it, not in each of the first five (V1 of the hub call
-    inventory, ADR-1191)."""
+    """The state of an active device at the hub clock of now, in one transaction (`STATE_SNAPSHOT`). Its statements are
+    prepared at their first use (`agent_hub.db.pool.prepared_at_first_use`): a connection without them - the pool opened
+    it while the hub serves, or a transaction or savepoint on it rolled back - plans them in the first request that
+    reads the state on it, not in each of the first five (V1 of the hub call inventory, ADR-1191)."""
     now = context.clock()
 
-    def run() -> dict[str, Any]:
-        with context.pool.connection() as connection, prepared_at_first_use(connection), connection.transaction():
-            connection.execute(STATE_SNAPSHOT, prepare=False)  # several commands, which nothing prepares
+    def work(connection: Any) -> dict[str, Any]:
+        with prepared_at_first_use(connection):
             return state.active_state(connection, device, context.config, now, device_kind=kind)
 
-    return await asyncio.to_thread(run)
+    return await _read(context, work, STATE_SNAPSHOT)
 
 
 async def _write[T](context: HubContext, work: Callable[[Any], T]) -> T:
