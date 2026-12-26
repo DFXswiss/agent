@@ -49,7 +49,7 @@ hub/backup: restore,2026-12-26T14:45:19Z,782.718,2,pass,
 
 hub/backup: split and memory,2026-12-26T10:23:28Z,275.665,4,pass,
 
-hub/basics,2026-12-26T18:24:46Z,256.010,2,pass,
+hub/basics,2026-12-26T22:27:09Z,454.318,2,pass,
 
 hub/billing and costs,2026-12-26T14:33:18Z,152.389,2,pass,
 
@@ -67,7 +67,7 @@ hub/capacity: work start,2026-12-26T15:16:29Z,650.828,2,fail,2027-01-24T00:00:00
 
 hub/central,2026-12-25T08:38:17Z,230.657,2,pass,
 
-hub/ci start,2026-12-26T13:46:05Z,279.720,2,fail,2027-01-24T00:00:00Z
+hub/ci start,2026-12-26T22:31:44Z,312.237,2,fail,2027-01-24T00:00:00Z
 
 hub/community and invites,2026-12-25T00:56:26Z,50.348,4,pass,
 
@@ -187,9 +187,9 @@ hub/pulls,2026-12-26T18:02:23Z,217.555,2,fail,2027-01-05T00:00:00Z
 
 hub/pulls: open counts and age filter,2026-12-25T03:38:03Z,135.444,4,pass,
 
-hub/pulls: routes,2026-12-26T14:10:40Z,247.860,2,pass,
+hub/pulls: routes,2026-12-26T22:37:29Z,462.400,2,pass,
 
-hub/records,2026-12-26T18:14:37Z,86.393,2,pass,
+hub/records,2026-12-26T22:43:33Z,157.115,2,pass,
 
 hub/requests,2026-12-25T08:04:42Z,84.630,2,pass,
 
