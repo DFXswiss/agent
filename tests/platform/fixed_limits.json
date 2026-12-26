@@ -205,6 +205,9 @@
    "MAX_EVENTS_BYTES": "size",
    "WINDOW_LIMIT": "page"
   },
+  "src/agent_hub/measuring/rules.py": {
+   "MAX_ATTEMPTS": "retry"
+  },
   "src/agent_hub/centralbuilds/store.py": {
    "PUBLISHED_LIMIT": "page",
    "limit": "external"
