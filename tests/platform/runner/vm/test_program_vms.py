@@ -101,11 +101,9 @@ def test_after_a_restart_of_the_runner_the_hubs_entry_names_the_program(host: Ha
 def test_an_ended_session_frees_the_vm_and_a_suspended_one_does_not(host: Harness, state: str) -> None:
     """A suspended session comes back to its VM, so the VM stays with its program until the session ended."""
     vm, session_id = vm_of(host, CLAUDE, state)
-    assert place(host, CODEX, task_id=TASK).id != vm.id
-    host.sql("UPDATE runner.session SET state = 'stopped' WHERE vm_id <> %s", (vm.id,))
+    assert place(host, CODEX, prefer=[vm.id]).id != vm.id
     set_state(host, session_id, "stopped")
-    host.physical_mib = ONE_SLOT
-    assert vm.id in {place(host, CODEX).id, place(host, CODEX).id}
+    assert place(host, CODEX, prefer=[vm.id]).id == vm.id
 
 
 def test_a_child_leaves_its_parents_vm_of_another_program(host: Harness) -> None:
