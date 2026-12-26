@@ -707,10 +707,12 @@ commands and options as `agent-platform <group> --help` lists them):
     the hub's `admins`, `owner`, `admins_login`, `owner_login` (cleared by a login with a new account), `outside` (one of the pool in an organization without a platform operator as a member); the reader's `unopened`, `unloaded`, `none`, `unverifiable`, `program`, `file` (a token file), `gone`
     The hub's `absent` names a verified record whose login names no address, for example a setup token; the owner's next login with the account's login stores one.
     `outside` also names one whose owning operator is no longer a member of the organization; no other operator stores it, and an admin asks the platform's support, naming the ID, to add that operator as a member.
-    Every subscription row of `summary`, of its `not_recovering` and `owner_requests` and of the `held` of `history --preview` carries the same `title` and `address_missing`, beside `name`, the same text as `title` for earlier readers.
+    `address_fallback` stands beside the address of a login of the second program whose token cannot be decoded, so that the address is the one its record keeps; it names the reason (`token_unreadable`), never a part of the token, and a logged-out login, which has no token, carries none.
+    Every subscription row of `summary`, of its `not_recovering` and `owner_requests` and of the `held` of `history --preview` carries the same `title`, `address_missing` and `address_fallback`, beside `name`, the same text as `title` for earlier readers; a line that names such a login puts `[address_fallback: token_unreadable]` behind its name, also in `summary` of `list`.
 - Command: `subscriptions org --org`, `subscriptions transfer --org (--id [--dry-run | --back] | --domain [--dry-run] | --program [--dry-run] | --job [--back])`, `subscriptions org-rotate --org`, `subscriptions addresses [--org]` (ADR-1892)
   - Effect: `org` lists the organization's subscriptions opened with its credential key from one request (`?records=sealed`, never a read per row), each with its `title`, `rotation_due`, and the organization's subscriptions of the second program (`program_subscriptions`, the primary one first: kind, ID and version, never a secret; ADR-1882 as amended on 2026-12-24);
     each entry of `program_subscriptions` is opened with the organization's key and carries `title` (the address of its login, or why none with `address_missing`), `status` (`logged_in`, `not_logged_in`), its `name` and `note`, and `primary`, `state` and `need` as the hub names them, never its body;
+    `address_fallback` (above) also stands in an entry of `written` or `skipped` of `addresses`, in the answer of `logout`, and beside `same_account_as`, `same_account` and `same_account_login` when the kept address of either login decided the comparison;
     `unchecked`, only while there are any, names the IDs of the subscriptions whose signature the hub has not checked yet, so it does not say whether they wait for a login; the hub makes the checks right after the answer (ADR-1882, "Built: a limit per program" point 7);
     `same_account_as` names an earlier entry that is a login of the same account: the same address in the same account of the provider, so both share one quota (ADR-1882, amendment of 2026-12-25);
     `subscriptions add --for-org <org_id>` (its admins) adds a subscription the organization owns, of the first program or with `--program` of the second (`--name` and `--note` optional there; the login continues with `program login --request <id>`);
@@ -1033,7 +1035,7 @@ commands and options as `agent-platform <group> --help` lists them):
     a run's cores and memory from the hub's `sizes`), the reserved capacity as the hub's `vcpu` and `memory` quantities of the USD equivalent (`total.equivalent.resources`), and the USD equivalent at market prices; per session also the Claude subscriptions that served it, named as in `session show` (ADR-103 §5);
     `--order` by a consumption figure lists the largest first with the six figures per row (`core_time` and `memory_peak` null when never measured, last).
     The category `stalled` (DFXswiss/agent#1258, `agent_platform.stalled`) is found by the person's own client, never by a device or the hub (ADR-820):
-    an `idle` task whose main session is `idle` or `suspended`, whose attention record names the situation `result` or `merge` (or no record),
+    an `idle` task whose main session is `idle` or `suspended`, whose attention record names the situation `result`, `merge` or `pull` (or no record),
     that has no `human.question`, `human.approval` or `person.request` that is not final, no question the hub keeps open and no task captured by its `person.request` that is not closed,
     and either an own operation that is not final (`operation`) or a newest main-session text whose last three lines announce further own work
     (`announced`, English and German phrases such as "I'll continue once", "waiting for", "ich warte auf",
@@ -1135,7 +1137,7 @@ reads the chat page by page for the pull requests and its answer, the newest out
 The answer of `task wait` is the newest output of a main session, never a subagent's.
 A task that waits after a turn is waited for until its main session's final message of that turn (an output whose `stop_reason` does not hand the turn on to a tool) reached the hub, at most 300 seconds.
 When that message did not arrive in time, `timed_out` is true.
-`task wait` names `agent_state` and `next_action` of the task's attention record, as `task show` does.
+`task wait` names `agent_state`, `agent_reason` (the record's `reason`: for `pull` what the pull request lacks) and `next_action` of the task's attention record, as `task show` does.
 A task that no longer works (`idle`, `waiting`, `failed`, `closed`) and whose record waits for a person's answer (`next_action` `answer` or `approve`: an open question or approval, ADR-076 addendum 2026-12-14) has settled at once and is not held for the final message of its turn.
 Its queue is read as for every waiting task: a prompt still in it holds the wait, and `prompt_pending` is true when the time runs out first.
 While the task still works with such an open question (its agent works on in a turn the platform started), `task wait` waits as for every task and names the two fields once the task settled.

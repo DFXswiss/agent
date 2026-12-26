@@ -1679,8 +1679,8 @@ For a pull request the platform merges by itself (one in a class or one a person
 and never switch auto-merge on for another task or pull request (only the hosted orchestrator does so for its user,
 on its user's word, ADR-1528).
 A release pull request, a
-pull request from a fork and a change of the merge rules themselves (workflows, `.github/pr-guard.json`,
-`.github/a38.json`, `.agent/ci.json`, the guard) stay with a person.
+pull request from a fork, a change of any file below `.github/` and a change of the merge rules themselves
+(`.agent/ci.json`, the guard, the auto-merge code) stay with a person.
 The task's pull request page shows why a pull
 request still waits ("Auto-merge: waiting - <reason>").
 The platform records each new reason on the task, except `workgroup_off` and `no_merge_account`, which only the page
