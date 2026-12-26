@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -113,6 +114,7 @@ class DeviceClient:
 
     def __init__(self, world: World) -> None:
         self.world = world
+        self.cache_key = uuid.uuid4().hex  # one of its own: no kept answer of another world (`absent.contents`)
 
     async def request(self, method: str, path: str, *, body: Any = None, params: Any = None, **_: Any) -> Answer:
         if method != "GET":
