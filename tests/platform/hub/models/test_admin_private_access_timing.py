@@ -23,7 +23,9 @@ together with the other costs of a first call, and measures the state right afte
 not the warm state the bound of these tests is about: on 174dbc0 that first `POST /v1/tasks` was the slowest of its 20
 in every one of ten runs (84.3 to 202.9 ms; the others 36.6 to 88.4 ms). So each scene runs the job's work,
 `verdict.warm` over every stored record (`_warmed`), after its seed and before the first timed call, and every timed
-call still must stay below `BOUND`.
+call still must stay below `BOUND`. For the same reason it then builds the prepared candidate lists as a start does
+before it serves and as the write path does after its answer (`_started`, the job `access.candidate_rows`, ADR-1963):
+without them the first request built three lists in the request (97 to 123 ms, tr-a09b0f6ef0fb).
 
 **The state before the job.** `test_a_new_task_of_the_private_organization_before_the_signature_job` measures that
 state on its own: `BEFORE_JOB` requests of `POST /v1/tasks`, each right after `_restart` of #1942's timing test (the
@@ -54,7 +56,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 from agent_hub.device.features import ADMIN_PRIVATE, MODEL_ACCESS_ORDER, TASK_MODEL
 from agent_hub.http import timing
-from agent_hub.models import access
+from agent_hub.models import access, jobs
 from agent_hub.operations import placement
 from agent_hub.scheduler import load, reach, settings
 from agent_hub.subscriptions import shared, verdict
@@ -133,6 +135,15 @@ def _warmed(keys: Keys, records: int = ADMIN_ORGS * RELEASED) -> None:
     job's; at least `records` are judged."""
     judged = verdict.warm(lambda: transaction(keys.hub.pool), keys.hub.config.platform_root_key)
     assert judged >= records, judged
+    _started(keys)
+
+
+def _started(keys: Keys) -> None:
+    """The prepared candidate lists built as production builds them before a timed request: the pass of the job
+    `access.candidate_rows` that a start runs before the hub serves (`at_start`, ADR-1963 section 2) and the write
+    path's rebuild after its answer - the scenes write with SQL, so neither ran for them. A list of the scene the pass
+    does not build leaves its candidates to the request, which the bound then judges."""
+    jobs.candidate_rows_pass(keys.hub)
 
 
 def _admin_org(keys: Keys, owner: str) -> str:
@@ -483,7 +494,9 @@ def test_a_new_task_of_the_private_organization_before_the_signature_job(
 ) -> None:
     """`POST /v1/tasks` in the private organization's workgroup right after a restart before the job
     `subscriptions.warm_signatures` has run (module docstring, "The state before the job"): each of `BEFORE_JOB`
-    requests after `_restart`, so its decision checks every candidate's signature itself. Each request is judged by the
+    requests after `_restart` and the pass a start runs before it serves (`_started`: the job `access.candidate_rows`,
+    `at_start`), so no kept signature check helps it and its decision reads the prepared lists, whose stored verdicts
+    need no signature check (ADR-1963 section 3). Each request is judged by the
     hub's own measure and must stay below `BOUND`, strict, as every other timed request of this file. As in the warm
     test, the other device is offline and each request's decision must have the source `shared`."""
     writer, desk = keys.bill.scene.writer, keys.bill.meter.desk
@@ -495,7 +508,12 @@ def test_a_new_task_of_the_private_organization_before_the_signature_job(
         kinds.append(response.json()["task"]["combination"]["access_kind"])
 
     _only_scene_device(keys)
-    found = _hub_each(created, caplog, BEFORE_JOB, lambda: _restart(keys), _each_decided_shared(keys))
+
+    def restarted() -> None:
+        _restart(keys)
+        _started(keys)  # what a start runs before it serves (`at_start`), not the signature job
+
+    found = _hub_each(created, caplog, BEFORE_JOB, restarted, _each_decided_shared(keys))
     figure = max(hub for hub, _client in found)
     print(
         f"\nE-87 POST /v1/tasks (private organization), after a restart before the job: hub {figure * 1000:.1f} ms"

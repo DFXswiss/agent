@@ -2622,6 +2622,10 @@
    "MAX_GIVEN_FINDINGS": "answer",
    "MAX_GIVEN_COUNT": "answer"
   },
+  "src/agent_hub/automerge/holds.py": {
+   "ANSWER_MAX": "size",
+   "NUMBERS_MAX": "size"
+  },
   "src/agent_hub/automerge/hubfacts.py": {
    "MAX_AGE_S": "time",
    "MAX_APPROVALS": "external",

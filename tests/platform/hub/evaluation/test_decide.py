@@ -19,7 +19,7 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.automerge import review_columns
+from agent_hub.automerge import holds, review_columns
 from agent_hub.crypto.encoding import format_time
 from agent_hub.evaluation import decide
 from agent_hub.evaluation.jobs import JOBS
@@ -218,8 +218,8 @@ def test_the_statement_of_the_switch_off_is_the_one_from_before_and_the_switched
     """Review 2 of #2296, defect 4: with the switch off the job reads exactly the statement from before the switch
     (`_ROW`, `REVIEWS` columns); only with it on does it read `_ROW_RECORDED`, the same statement with the review
     columns appended (`review_columns.COLUMNS`)."""
-    columns, rest = decide._ROW.split(" FROM ", 1)
-    assert len(columns.split(",")) == decide.REVIEWS
+    columns, rest = decide._ROW.split(" FROM hub.", 1)
+    assert len(columns.replace(holds.FACTS, "facts").split(",")) == decide.REVIEWS
     assert "review" not in columns
     assert "open_blockers" not in decide._ROW + decide._ROW_RECORDED
     # the switch-off statement reads no record; the switched one reads them only through the review columns, which test
@@ -228,7 +228,7 @@ def test_the_statement_of_the_switch_off_is_the_one_from_before_and_the_switched
     assert "pull_record" not in decide._ROW_RECORDED.replace(review_columns.COLUMNS, "")
     assert "merge_freeze" not in decide._ROW + decide._ROW_BLOCKERS
     assert "decision_revision" not in decide._ROW + decide._ROW_BLOCKERS
-    assert columns + ", " + review_columns.COLUMNS + FREEZE + " FROM " + frozen(rest) == decide._ROW_RECORDED
+    assert columns + ", " + review_columns.COLUMNS + FREEZE + " FROM hub." + frozen(rest) == decide._ROW_RECORDED
     assert decide.row_statement(classes=False, records=False) == decide._ROW
     assert decide.row_statement(classes=False, records=True) == decide._ROW_RECORDED
 
@@ -255,11 +255,11 @@ def test_the_statements_of_finding_classes_add_open_blockers_before_the_review_c
     of the review records at the head it reads (`HEAD_BLOCKERS`, the executor's own expression), at `OPEN_BLOCKERS`,
     never the kept `p.open_blockers`; the review columns of `records_decide` follow it (`reviews_at`), then the freeze
     (`frozen_at`, ADR-2363) and the repository's revision (`repo_revision_at`)."""
-    columns, rest = decide._ROW.split(" FROM ", 1)
+    columns, rest = decide._ROW.split(" FROM hub.", 1)
     assert engine.HEAD_BLOCKERS == HEAD_BLOCKERS
-    assert decide.row_statement(classes=True, records=False) == columns + ", " + HEAD_BLOCKERS + " FROM " + rest
+    assert decide.row_statement(classes=True, records=False) == columns + ", " + HEAD_BLOCKERS + " FROM hub." + rest
     assert decide.row_statement(classes=True, records=True) == (
-        columns + ", " + HEAD_BLOCKERS + ", " + review_columns.COLUMNS + FREEZE + " FROM " + frozen(rest)
+        columns + ", " + HEAD_BLOCKERS + ", " + review_columns.COLUMNS + FREEZE + " FROM hub." + frozen(rest)
     )
     assert all("open_blockers" not in statement for statement in ROWS)
     assert decide.OPEN_BLOCKERS == decide.REVIEWS

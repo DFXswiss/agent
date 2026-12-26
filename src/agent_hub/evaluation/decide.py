@@ -76,7 +76,7 @@ from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
-from agent_hub.automerge import review_columns
+from agent_hub.automerge import holds, review_columns
 from agent_hub.db.pool import transaction
 from agent_hub.features import (
     E93_AGENT_DB_AUTHORITY,
@@ -129,7 +129,9 @@ _OPEN = (
 )
 """Step 1: the next open pull requests after the position, on `core_pull_open_number`."""
 _COLUMNS = (
-    "SELECT r.default_branch, p.head, p.head_sha, f.head_sha, f.facts, f.checks_read, f.failure, f.built_at,"
+    "SELECT r.default_branch, p.head, p.head_sha, f.head_sha, "
+    + holds.FACTS
+    + ", f.checks_read, f.failure, f.built_at,"
     " f.source_read_at, p.changed_at, r.reader, r.read_error, r.read_failure, r.id, p.number,"
     " r.org_id, r.full_name, p.base, p.state, (r.unlisted_at IS NULL AND r.coordinated)"
 )

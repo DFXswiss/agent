@@ -414,10 +414,10 @@ def _record_only(owner: psycopg.Connection[Any]) -> tuple[store.Pull, store.Pull
 def test_the_switch_off_reads_the_statements_from_before_the_switch() -> None:
     """Review 2 of #2296, defect 4: with the switch off every assessor reads exactly its statement from before the
     switch; only with it on the same statement with the review columns (`review_columns.COLUMNS`, `NAMED`)."""
-    columns, rest = facts._FACTS.split(" FROM ", 1)
+    columns, rest = facts._FACTS.split(" FROM hub.", 1)
     assert "review" not in columns
     scope = ", (r.unlisted_at IS NULL AND r.coordinated)"
-    assert columns + ", " + review_columns.COLUMNS + scope + " FROM " + rest == facts._FACTS_RECORDED
+    assert columns + ", " + review_columns.COLUMNS + scope + " FROM hub." + rest == facts._FACTS_RECORDED
     off, on = hubfacts._KEPT_MANY, hubfacts._KEPT_MANY_RECORDED
     assert "review" not in off.split(" FROM ", 1)[0]
     assert (

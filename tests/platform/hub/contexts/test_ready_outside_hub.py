@@ -182,6 +182,7 @@ def test_the_draft_events_of_the_account_the_operation_acts_as_hold_nothing(ops:
         ({**CLEAN, "draft": False}, "facts_unavailable"),
         ({**CLEAN, "ready_hold": {"state": "held", "holder": None, "else": "held", "ready": None}}, "draft_hold"),
         ({**CLEAN, "ready_hold": None}, "facts_unavailable"),
+        ({**CLEAN, "waits_for": True}, "waits_for"),
         ({**CLEAN, "checks": "pending"}, "checks_not_green"),
         ({**CLEAN, "checks": "failure"}, "checks_not_green"),
         ({**CLEAN, "checks": "none"}, "no_checks"),
@@ -197,6 +198,38 @@ def test_the_hubs_read_refuses_with_its_reason(ops: Ops, facts: dict[str, Any] |
     assert ops.register(request).json() == refusal(reason)
     assert marks(ops) == [(None, None, None, False)]
     assert ops.register(request).json() == {**refusal(reason), "replayed": True}
+
+
+def test_an_open_earlier_pull_request_refuses_until_it_is_closed(ops: Ops) -> None:
+    """ADR-695, addendum of 2026-12-25: the line `Merge order` names #543, which the hub keeps a row of; #542
+    has none and holds nothing."""
+    _task, session = kept(ops)
+    read(ops, {**CLEAN, "after_pulls": [542, 543]})
+    ops.desk.execute(
+        "INSERT INTO hub.pull_record_pull (id, org_id, wg_id, repo, number, task_id, head_sha, head_at, updated_at,"
+        " created_at, state) SELECT %s, org_id, wg_id, repo, 543, task_id, head_sha, head_at, updated_at, created_at,"
+        " 'open' FROM hub.pull_record_pull WHERE number = %s",
+        str(uuid4()),
+        NUMBER,
+    )
+    assert asked(ops, session, target()) == refusal("earlier_open")
+    ops.desk.execute("UPDATE hub.pull_record_pull SET state = 'closed' WHERE number = 543")
+    assert asked(ops, session, target())["state"] == "accepted"
+
+
+def test_the_read_keeps_what_holds_the_pull_request_only_while_something_does() -> None:
+    pull = ANSWER["repository"]["pullRequest"]
+    named = {
+        **pull,
+        "body": "EN: x\n\n## Depends on\n\n- Merge order: after #543\n",
+        "labels": {"nodes": [{"name": "bug"}, {"name": "waits-for:dev-one"}]},
+    }
+    _state, facts = outside_read.facts_of({"repository": {"guard": None, "pullRequest": named}}, REPO, NUMBER)
+    assert facts is not None
+    assert (facts["waits_for"], facts["after_pulls"]) == (True, [543])
+    _state, facts = outside_read.facts_of({"repository": {"guard": None, "pullRequest": pull}}, REPO, NUMBER)
+    assert facts is not None
+    assert not {"waits_for", "after_pulls"} & set(facts)
 
 
 def test_an_old_read_or_a_closed_pull_request_refuses(ops: Ops) -> None:
