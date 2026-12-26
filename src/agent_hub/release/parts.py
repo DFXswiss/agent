@@ -4,7 +4,8 @@ A request of `GET /v1/workgroups/{wg}/release-overview` with `limit` alone is an
 hold at most `limit` entries, each with its total. The short list of the checks (`exception.shown`) begins with those
 that did not pass and names beside it how many there are. One with `part` is answered with a page of that one list
 instead (`page`), in the order of the overview, at most `limit` entries behind the cursor `before`. Every page of the
-checks also says whole what a person confirms there: the open checks, the exception and the lock (`overview._page`).
+checks (`overview._checks_page`) also says whole what a person confirms there: the open checks, the exception and the
+lock (`overview._confirmed`).
 
 The cursor is the sort key of the last entry (`key`), not its position: an entry that comes or goes between two pages
 moves no other one out of the reader's sight. A check whose state changes between two pages changes its own key: it may
@@ -27,7 +28,9 @@ from agent_hub.events.routes import parse_count
 PULLS, MIGRATIONS, SWITCHES, CHECKS = "pulls", "migrations", "switches", "checks"
 PARTS = (PULLS, MIGRATIONS, SWITCHES, CHECKS)
 NAME_BYTES = 150
-"""How much of a name a key holds: a cursor stays within the 256 characters of the contract."""
+"""How much of a name a key holds: a cursor stays within `CURSOR_MAX`."""
+CURSOR_MAX = 256
+"""The longest cursor of the contract; a longer one is refused before anything of it is decoded."""
 
 
 @dataclass(frozen=True)
@@ -41,10 +44,10 @@ class Asked:
 
 def _cursor(text: str) -> bytes:
     try:
-        found = b64u_decode(text)
+        found = b64u_decode(text) if len(text) <= CURSOR_MAX else b""
     except CryptoError:
         found = b""
-    if not found:  # an empty cursor would read the first page again
+    if not found:  # too long or malformed; an empty cursor would read the first page again
         raise HubError("request_invalid", detail={"pointers": ["/before"]})
     return found
 

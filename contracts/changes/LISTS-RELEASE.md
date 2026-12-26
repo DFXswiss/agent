@@ -54,6 +54,7 @@ Both ship in one hub image and one release, so there is no separate deployment a
 ## Fixtures
 
 - `api/workgroup-release-overview.request`: `valid/short.json`, `page.json`; `invalid/limit-over-200.json`, `part-unknown.json`.
-- `api/workgroup-release-overview.response`: `valid/short.json`, `short-unread.json`, `page-checks.json`, `page-migrations.json`, `page-unread.json`; `invalid/page-without-cursor.json`, `overview-with-cursor.json`.
+- `api/workgroup-release-overview.response`: `valid/short.json`, `short-unread.json`, `page-pulls.json`, `page-migrations.json`, `page-switches.json`, `page-checks.json`, `page-unread.json`;
+  `invalid/page-without-cursor.json`, `page-of-another-list.json`, `page-of-pulls-with-lock.json`, `page-of-checks-without-lock.json`, `overview-with-cursor.json`.
 - `api/deploy-targets-list.request`: `valid/total.json`; `invalid/total-false.json`.
 - `api/deploy-targets-list.response`: `valid/total.json`; `invalid/total-over-bound.json`.

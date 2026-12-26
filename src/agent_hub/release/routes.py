@@ -67,7 +67,7 @@ async def get_release_approvals(
 
 
 def _overview(
-    context: HubContext, user: UUID, wg: UUID, repo: str, number: int, ask: parts.Asked | None
+    context: HubContext, user: UUID, wg: UUID, repo: str, number: int, *, ask: parts.Asked | None
 ) -> dict[str, Any]:
     with context.pool.connection() as connection:
         return overview.view(connection, user, wg, repo=repo, number=number, now=context.clock(), ask=ask)
@@ -82,12 +82,13 @@ async def get_release_overview(
     wg: str,
     repo: Repo,
     number: Number,
+    *,
     part: str | None = None,
     before: str | None = None,
     limit: str | None = None,
 ) -> dict[str, Any]:
     ask, user = parts.asked(part, before, limit), cast(UUID, principal.principal_id)
-    return await asyncio.to_thread(_overview, context, user, path_id(wg), repo, number, ask)
+    return await asyncio.to_thread(_overview, context, user, path_id(wg), repo, number, ask=ask)
 
 
 def _approve(context: HubContext, principal: Principal, wg: UUID, body: ApprovalBody) -> dict[str, Any]:

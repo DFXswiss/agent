@@ -352,16 +352,84 @@
     },
     {
       "type": "object",
-      "description": "with part: one page of one list; checks_state, open, exception and lock on every page of checks and on no other",
+      "description": "with part=pulls: one page of that list",
       "properties": {
         "pull": {},
         "head": {},
         "base": {},
         "read_at": {},
-        "part": {},
+        "part": {
+          "const": "pulls"
+        },
         "pulls": {},
+        "total": {},
+        "next_before": {}
+      },
+      "required": [
+        "part",
+        "pulls",
+        "total",
+        "next_before"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "with part=migrations: one page of that list",
+      "properties": {
+        "pull": {},
+        "head": {},
+        "base": {},
+        "read_at": {},
+        "part": {
+          "const": "migrations"
+        },
         "migrations": {},
+        "total": {},
+        "next_before": {}
+      },
+      "required": [
+        "part",
+        "migrations",
+        "total",
+        "next_before"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "with part=switches: one page of that list",
+      "properties": {
+        "pull": {},
+        "head": {},
+        "base": {},
+        "read_at": {},
+        "part": {
+          "const": "switches"
+        },
         "switches": {},
+        "total": {},
+        "next_before": {}
+      },
+      "required": [
+        "part",
+        "switches",
+        "total",
+        "next_before"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "with part=checks: one page of that list, on every page with what a person confirms there",
+      "properties": {
+        "pull": {},
+        "head": {},
+        "base": {},
+        "read_at": {},
+        "part": {
+          "const": "checks"
+        },
         "checks": {},
         "checks_state": {},
         "open": {},
@@ -372,6 +440,11 @@
       },
       "required": [
         "part",
+        "checks",
+        "checks_state",
+        "open",
+        "exception",
+        "lock",
         "total",
         "next_before"
       ],

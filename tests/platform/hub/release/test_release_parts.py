@@ -24,7 +24,6 @@ from tests.platform.hub.release.support import (
     NUMBER,
     check,
     overview_row,
-    pull_facts,
     red_checks,
     release_pull,
     scene_release,
@@ -65,7 +64,8 @@ def filled(checkpoints: Checkpoints) -> None:
 
 def pages(checkpoints: Checkpoints, part: str, limit: int) -> tuple[list[Any], list[Any]]:
     """The entries of every page of a list, and the total each page names."""
-    found, totals, before = [], [], {}
+    found, totals = [], []
+    before: dict[str, str] = {}
     for _ in range(50):
         body = read(checkpoints, part=part, limit=str(limit), **before)
         confirmed = CONFIRMED if part == "checks" else ()
@@ -243,6 +243,7 @@ def test_a_pair_the_hub_has_not_read_names_no_total(checkpoints: Checkpoints) ->
         ({"part": "files"}, ["/part"]),
         ({"before": "AAAA"}, ["/part"]),
         ({"part": "checks", "before": "*"}, ["/before"]),
+        ({"part": "checks", "before": "A" * (parts.CURSOR_MAX + 4)}, ["/before"]),  # well formed but too long
         ({"part": ""}, ["/part"]),
         ({"part": "checks", "before": ""}, ["/before"]),
         ({"limit": ""}, None),

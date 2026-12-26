@@ -26,5 +26,16 @@
       "run": 8
     }
   ],
+  "checks_state": "missing",
+  "open": [
+    "platform / unit",
+    "release gate",
+    "static"
+  ],
+  "exception": {
+    "reason": null,
+    "checks": []
+  },
+  "lock": "checks_missing",
   "total": 44
 }

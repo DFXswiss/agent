@@ -199,6 +199,7 @@ def _confirmed(
     user: UUID,
     row: tuple[Any, ...],
     found: exception.Found | None,
+    *,
     now: datetime,
 ) -> dict[str, Any]:
     """What a person confirms with the approval, whole: the one state of the checks, the open ones an exception names,
@@ -282,7 +283,7 @@ def view(
     if ask is not None and ask.part not in (None, parts.CHECKS):
         return {**pair, **_page(connection, row, ask)}
     found = exception.read(connection, org, number, now, wg)
-    confirmed = _confirmed(connection, org, user, row, found, now)
+    confirmed = _confirmed(connection, org, user, row, found, now=now)
     if ask is not None and ask.part is not None:
         return {**pair, **_checks_page(found, ask), **confirmed}
     unread = dict.fromkeys(("pulls", "pulls_total", "migrations", "switches"))

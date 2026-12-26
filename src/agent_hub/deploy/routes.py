@@ -164,6 +164,7 @@ async def list_targets(
     wg: str,
     context: Context,
     principal: CurrentPrincipal,
+    *,
     before: str | None = None,
     limit: str | None = None,
     total: str | None = None,
