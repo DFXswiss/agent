@@ -443,6 +443,8 @@ There is no feature switch.
   The owner's exception of 2026-12-26 to rule [E-93](../KONZEPT.md#e-93) (point 11), granted with the words „mach alles vollständig!“ to the question whether the runner devices may fetch their approved update directly from GitHub, only for that:
   a runner device of the platform downloads its own approved release directly from GitHub, checks its signature and checksum before it installs, and gets nothing else from GitHub.
   - The release is the commit, fetched by its full hash: Git names every file by its checksum, and the signature of the approval covers the commit's parents and its file tree.
+  - The device never loads another branch: a clone that is not there yet starts empty and gets this commit alone.
+    Only the commit itself can show its parents and its tree, so the device fetches it once the signature is proved, and installs nothing before both are the approved ones.
   - The service's own script comes as one file of the same commit and is refused unless its checksum is the one the commit names (`update_checksum`).
   - The second agent program's login program, which the release command keeps at its pin, stays as it is in such an update (`program=left`).
   - A golden image still loads its two pinned archives of other projects inside its build VM (rows X-234 and X-235 of the [inventory](../github-request-inventory/other-components.md)), as before; the exception neither covers nor changes that.
@@ -460,7 +462,7 @@ There is no feature switch.
   Its own root-owned configuration names the approval keys it accepts, the device's ID and the two paths it reads; an operator's release command wrote it.
 - **What it proves, all before anything is installed:**
   - the order names this device, and this device did not try this request before;
-  - the text is a release text of section 3, issued in the past, and the present lies before its `not-after`;
+  - the text is a release text of section 3, issued in the past (a device clock up to five minutes behind is accepted), and the present lies before its `not-after`; both are checked again right before the installation, so an approval that runs out during the download starts nothing;
   - at least one approval verifies over exactly this text, in the form and the namespace of section 4, with the person present and verified, by a key the operators named; any other signature neither helps nor harms;
   - the commit GitHub serves is the merge of exactly the approved base and head, with exactly the approved tree;
   - the commit contains the release installed now, and the last one this service started to install, however that ended: an old approval never brings an older release back.
@@ -471,6 +473,10 @@ There is no feature switch.
   Exactly one command: `runner_update.py` of the proven commit with `all --commit <commit> --exact`: the runner ends on this commit, also when the release changes nothing it loads.
   No field of the order becomes an argument, a path or an address, except that commit after its proof.
   That script is the existing update: it waits for the operations, keeps the running VMs and their sessions, and goes back to the previous release by itself when the new one does not come up.
+- **What runs as root.**
+  Only files root fetched itself.
+  The work VM part of the host (`workvm install`) runs from the service's own clone of the proven commit, in a directory of root's, with the service's Python and without the packages of the release's environment, which belongs to the runner account (`workvm_source` when it cannot be read).
+  The release command, which an operator runs, takes it from the release's directory as before.
 - **The result.**
   The service writes `started`, then `done` or `failed`, bound to the digest of the order and, once it started, to the request; the runner posts it to `POST /v1/device/release-update/report`.
   `done` is the device's claim: the command answers 0 only when the device is also connected and its runner names exactly the ordered commit.

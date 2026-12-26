@@ -5844,6 +5844,8 @@ covers that.
   - Items: EB-04, EB-06
 - Module: `src/agent_runner/loki/window.py`
   - Items: EB-05
+- Module: `src/agent_runner/loopselect.py`
+  - Items: none - the event loop's selector looks a file object up by its descriptor (process mechanics)
 - Module: `src/agent_runner/mac/__init__.py`
   - Items: none - docstring only
 - Module: `src/agent_runner/mac/billing_vms.py`
