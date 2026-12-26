@@ -425,6 +425,8 @@ There is no count of VM slots (ADR-364): admission follows the memory the host r
   Every module of the runner therefore takes `AsyncClient` or `Client` of `agent_runner.httpshare`, whose answers let
   their stream go when it is closed; `tests/platform/runner/test_httpshare.py` refuses httpx's own client and a call
   that is still held without a garbage collection.
+  A failure named in the frame that raises it keeps that frame and every body in it the same way, so the packages that
+  call other services drop the name (`finally: del <name>`), which the same file checks.
 - Each VM's host share is counted by the device admission when the VM is admitted (§3.8): workgroup VMs (in the
   capacity, in flight and in a refused session's hold), work, browser and test VMs and pool entries
   (`vm.capacity.vm_footprint_mib`).

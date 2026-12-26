@@ -24,8 +24,10 @@ import pytest
 from agent_runner import httpshare
 from agent_runner.dfxdebug import client as dfxdebug_client
 from agent_runner.dfxdebug.access import SignIn
+from agent_runner.github import access, ops
 from agent_runner.github.client import GitHubClient, GitHubError, RateGate
 from agent_runner.guestlink.client import GuestClient
+from agent_runner.operations.extensions import CheckFailed, OperationFailed
 from agent_runner.orchestrator.journal import Relay, forward
 from agent_runner.quota import reader
 
@@ -272,6 +274,117 @@ def test_a_refused_github_download_leaves_nothing(download: str) -> None:
         await client.aclose()
 
     asyncio.run(body())
+
+
+@pytest.mark.parametrize("path", ["/refused", "/repos/o/closed"])
+def test_a_refused_operation_leaves_nothing(path: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The executor's own failure keeps GitHub's as its context, with the frames that hold both bodies: a name of it in
+    the executor's frame would keep them all."""
+    client = GitHubClient(
+        api_url="https://api.example", web_url="https://example", token="t", wall=time.time, sleep=asyncio.sleep,
+        gate=RateGate(), transport=httpx.MockTransport(answer),
+    )  # fmt: skip
+
+    @contextlib.asynccontextmanager
+    async def opened(*_args: object) -> AsyncIterator[GitHubClient]:
+        yield client
+
+    async def write(_ctx: object, github: GitHubClient) -> dict[str, Any]:
+        await github.request("POST", path, body={"content": "sent"})
+        raise AssertionError("the refusal passed")
+
+    monkeypatch.setattr(ops, "data_client", opened)
+    log = SimpleNamespace(write=lambda _line: None)
+    ctx: Any = SimpleNamespace(
+        context=SimpleNamespace(log=log), operation=SimpleNamespace(id="o1"), data={}, params={"repo": "o/closed"}
+    )
+    run = ops.executor(write)
+
+    async def call() -> None:
+        with contextlib.suppress(OperationFailed):
+            await run(ctx)
+
+    async def body() -> None:
+        await call()
+        with nothing_kept():
+            for _ in range(CALLS):
+                await call()
+        await client.aclose()
+
+    asyncio.run(body())
+
+
+def test_a_refused_read_of_a_precheck_leaves_nothing() -> None:
+    async def call(client: GitHubClient) -> None:
+        with contextlib.suppress(CheckFailed):
+            await access.repository(client, "o/closed")
+            raise AssertionError("the refusal passed")
+
+    async def body() -> None:
+        client = GitHubClient(
+            api_url="https://api.example", web_url="https://example", token="t", wall=time.time, sleep=asyncio.sleep,
+            gate=RateGate(), transport=httpx.MockTransport(answer),
+        )  # fmt: skip
+        await call(client)
+        with nothing_kept():
+            for _ in range(CALLS):
+                await call(client)
+        await client.aclose()
+
+    asyncio.run(body())
+
+
+def kept_names(source: str) -> list[int]:
+    """The lines of `source` that raise a failure the function named by an assignment and does not drop in a `finally`
+    around the `raise`; the name of an `except` clause Python drops itself."""
+    found: list[int] = []
+    for function in ast.walk(ast.parse(source)):
+        if not isinstance(function, ast.FunctionDef | ast.AsyncFunctionDef):
+            continue
+        nodes = list(ast.walk(function))
+        named = {
+            name.id
+            for node in nodes
+            if isinstance(node, ast.Assign)
+            for target in node.targets
+            for name in ast.walk(target)
+            if isinstance(name, ast.Name)
+        }
+        dropped = {
+            (inner, target.id)
+            for node in nodes
+            if isinstance(node, ast.Try)
+            for last in node.finalbody
+            if isinstance(last, ast.Delete)
+            for target in last.targets
+            if isinstance(target, ast.Name)
+            for statement in node.body
+            for inner in ast.walk(statement)
+        }
+        found += [
+            node.lineno
+            for node in nodes
+            if isinstance(node, ast.Raise)
+            and isinstance(node.exc, ast.Name)
+            and node.exc.id in named
+            and (node, node.exc.id) not in dropped
+        ]
+    return found
+
+
+@pytest.mark.parametrize("package", ["cfpages", "dfxdebug", "github", "loki", "mail", "telegram", "vaultuse"])
+def test_no_module_that_calls_out_keeps_the_name_of_a_failure_it_raises(package: str) -> None:
+    kept_one = "def f():\n    code, e = 1, E()\n    raise e\n"
+    dropped = "def f():\n    e = E()\n    try:\n        raise e\n    finally:\n        del e\n"
+    caught = "def f():\n    try:\n        g()\n    except E as e:\n        raise e\n"
+    assert [kept_names(source) for source in (kept_one, dropped, caught)] == [[3], [], []]
+    folder = ROOT / "src" / "agent_runner" / package
+    found = {
+        f"{path.relative_to(folder)}:{line}"
+        for path in folder.rglob("*.py")
+        for line in kept_names(path.read_text(encoding="utf-8"))
+    }
+    assert found == set(), "`try: raise <name>` with `finally: del <name>`: its traceback holds the frame (HOT-63)"
 
 
 def test_a_guest_call_leaves_nothing_over_its_socket() -> None:

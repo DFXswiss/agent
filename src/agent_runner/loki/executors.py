@@ -97,7 +97,10 @@ async def _asked_again(sync: Any, body: Mapping[str, Any]) -> Mapping[str, Any]:
                 answered = True
     except TimeoutError:
         if unreached is not None and not answered:
-            raise unreached from None
+            try:
+                raise unreached from None
+            finally:  # no cycle with its traceback (`GitHubClient._ask`)
+                del unreached
         raise OperationFailed("timeout", retryable=True, message=SLOW) from None
 
 
