@@ -471,6 +471,13 @@ There is no feature switch.
 - **A refusal changes nothing.**
   The first check that fails ends the order with its reason, the hub stores it, the command prints it in one sentence, and the rollout stops at that device.
   The other devices stay as they are.
+- **What passes ends no order.**
+  A failed fetch, a check command that hung or was ended, a clock before the approval and a fault of a file say nothing of the order.
+  Before the update began, the service then looks again every minute, for six minutes in all (`waiting.json` beside its configuration), and only after that the order ends with the reason, before the hub gives it up.
+  While another release run holds the device's lock, the update waits for it for up to 20 minutes and then ends as `busy`.
+  A service that is not ready is reported only once that held for three minutes.
+- **What changed meanwhile counts.**
+  Right before the update the service reads the order, the time and its own configuration again: when the hub gave the order up, or a release command changed the keys or noted another release, nothing starts and the next run checks anew.
 - **What it runs.**
   Exactly one command: `runner_update.py` of the proven commit with `all --commit <commit> --exact`: the runner ends on this commit, also when the release changes nothing it loads.
   No field of the order becomes an argument, a path or an address, except that commit after its proof.
@@ -497,12 +504,13 @@ There is no feature switch.
   The hub names it for 13 minutes, and the service starts only an order the runner confirmed with the hub within the last minute, so none starts after it failed.
   An update that does not report its end within 70 minutes after its start fails as `not_ended`: its state is unknown, and the rollout stops.
   A report after one of these limits ends the update by the limit, also when the command did not ask since.
-  A run that was cut off ends as `interrupted` and is never resumed.
+  A run that was cut off ends as `interrupted` and is never resumed; while its update still goes on without the service, which the lock shows, it is not called ended.
   The service ends an update that still runs after two hours with every process it started (`update_timeout`), so it takes the next order.
   An update that did not reach its switch within an hour begins none (`switch_too_late`), and every command of a switch and its way back ends within a minute, the drain within six, so the switch itself starts the old runner again when one hangs.
   A launchd that does not answer counts neither as a stopped nor as a running runner: the store is not touched, and before the switch the start of the old runner is tried.
   Should that end, or an update that broke off (exit 3) or that a signal ended, still meet a stopped runner, the service starts it, except while a switch is unfinished (`.switch-pending`): the store may then be half moved, and a person looks first.
   It does so only while it holds the device's release lock, so it never starts the runner while a release command copies the store.
+  While another run holds that lock, or the look got no answer or the start failed, the service keeps the look open (the file `runner-owed` beside its configuration) and repeats it every minute, also after it ended itself during the update.
 - **The first device.**
   The first device of the rollout updates, runs the canary task of section 13 and only then the next device is ordered.
 - **Installed once by an operator.**

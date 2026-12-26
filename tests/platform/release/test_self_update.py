@@ -17,11 +17,15 @@ stub that writes down how it was called; every refusal is proven by that it was 
 | an order the hub no longer names, before or during the checks | nothing runs, nothing is stored |
 | an approval that expires during the checks | refused |
 | a command or an update that hangs | ended with every process it started; the next order counts |
+| a fetch, a command, the clock or a file fails before the update | looked at again for `RETRY`, then refused |
+| the keys or the floor change during the checks | nothing runs; the next run checks with the new ones |
+| another release run works on the device | the update waits for it |
 | the release's update fails | its reason and exit code; nothing is tried again |
 """
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import fcntl
 import functools
@@ -196,6 +200,18 @@ class Bench:
         assert (found["floor"], found["request"]) == (None, None)
         assert self.run(order) is None  # and it is not tried again
 
+    def waits(self, order: dict[str, Any], reason: str) -> None:
+        """What stops the order may pass: each run looks again, and only after `RETRY` it ends with the reason."""
+        assert self.run(order) is None
+        assert not self.place.result.exists()
+        self.now += su.RETRY - timedelta(seconds=1)
+        assert self.run(order) is None
+        self.now += timedelta(seconds=1)
+        found = self.run(order)
+        assert (found["state"], found["reason"], found["exit"], found["request"]) == ("failed", reason, None, None)
+        assert self.calls() == []
+        assert self.run(order) is None
+
 
 @pytest.fixture
 def bench(tmp_path: Path) -> Bench:
@@ -317,8 +333,15 @@ def test_an_approval_that_expires_during_the_checks(bench: Bench, monkeypatch: p
 
 
 def test_an_approval_from_the_future(bench: Bench) -> None:
-    bench.now = ISSUED - su.SKEW - timedelta(seconds=1)
-    bench.refused(bench.ask(), "approval_future")
+    bench.now = ISSUED - su.SKEW - su.RETRY - timedelta(seconds=1)
+    bench.waits(bench.ask(), "approval_future")
+
+
+def test_a_clock_that_is_right_again_ends_no_order(bench: Bench) -> None:
+    bench.now = ISSUED - timedelta(days=9)
+    assert bench.run(bench.ask()) is None
+    bench.now = NOW
+    assert bench.run(bench.ask())["state"] == "done"
 
 
 def test_an_approval_that_runs_out_during_the_checks_starts_nothing(
@@ -366,7 +389,127 @@ def test_another_tree(bench: Bench) -> None:
 
 
 def test_a_commit_github_does_not_have(bench: Bench) -> None:
-    bench.refused({**bench.ask(), "commit": "d" * 40}, "fetch_failed")
+    bench.waits({**bench.ask(), "commit": "d" * 40}, "fetch_failed")
+
+
+@pytest.mark.parametrize("hangs", ["ssh-keygen", "show", "merge-base"])
+def test_a_check_without_an_answer_refuses_nothing(bench: Bench, monkeypatch: pytest.MonkeyPatch, hangs: str) -> None:
+    """A command that hung or was ended says nothing of the signature, the commit or the installed release."""
+    command = su.command
+
+    def silent(place: Any, argv: Any, stdin: bytes = b"") -> Any:
+        if any(str(word).endswith(hangs) for word in argv):
+            return subprocess.CompletedProcess(argv, su.TIMED_OUT if hangs == "show" else -9, b"", b"")
+        return command(place, argv, stdin)
+
+    order = bench.ask()
+    with monkeypatch.context() as patched:
+        patched.setattr(su, "command", silent)
+        assert bench.run(order) is None
+        bench.now += su.RETRY
+        assert bench.run(order)["reason"] == "check_unanswered"
+    bench.place.result.unlink()
+    assert bench.run(order)["state"] == "done"
+
+
+def test_a_fault_of_a_file_before_the_update_ends_no_order(bench: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A full disk for a moment: the order waits, and a service that cannot even note that is not ready."""
+    write, full = su.write_file, [bench.place.script]
+
+    def wrote(path: Path, content: bytes, mode: int) -> None:
+        if path in full:
+            raise OSError("no space")
+        write(path, content, mode)
+
+    monkeypatch.setattr(su, "write_file", wrote)
+    order = bench.ask()
+    assert bench.run(order) is None
+    full.append(bench.place.waiting)
+    bench.place.waiting.unlink()
+    with pytest.raises(OSError, match="no space"):
+        bench.run(order)
+    full[:] = [bench.place.result]
+    assert bench.run(order) is None
+    assert bench.calls() == []
+    full.clear()
+    assert bench.run(order)["state"] == "done"
+
+
+@pytest.mark.parametrize("passes", [True, False])
+def test_the_result_of_an_update_is_stored_in_more_than_one_try(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch, passes: bool
+) -> None:
+    write, fails = su.write_file, [1] if passes else [1] * su.STORE_TRIES
+
+    def wrote(path: Path, content: bytes, mode: int) -> None:
+        if path == bench.place.result and b'"done"' in content and fails:
+            fails.pop()
+            raise OSError("no space")
+        write(path, content, mode)
+
+    monkeypatch.setattr(su, "write_file", wrote)
+    if passes:
+        assert bench.run(bench.ask())["state"] == "done"
+    else:
+        with pytest.raises(OSError, match="no space"):
+            bench.run(bench.ask())
+    assert json.loads(bench.place.result.read_bytes())["state"] == ("done" if passes else "started")
+
+
+@pytest.mark.parametrize("change", ["keys", "floor"])
+def test_a_configuration_that_changed_during_the_checks_starts_nothing(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    """An operator withdrew the key, or installed a newer release, after the service had read its configuration."""
+    checked, order = su.check, bench.ask()
+    newer = bench.commit("newer", bench.merge, bench.commit("next", bench.head))
+
+    def slow(*args: Any) -> Any:
+        found = checked(*args)
+        if change == "keys":
+            bench.configure(Authenticator())
+        else:
+            su.write_file(bench.place.floor, newer.encode(), 0o644)
+        return found
+
+    with monkeypatch.context() as patched:
+        patched.setattr(su, "check", slow)
+        assert bench.run(order) is None
+    assert not bench.place.result.exists()
+    reason = "key_not_allowed" if change == "keys" else "older_than_installed"
+    assert bench.run(order)["reason"] == reason
+    assert bench.calls() == []
+
+
+@pytest.mark.parametrize("ends", [True, False])
+def test_an_update_waits_for_another_release_run(bench: Bench, monkeypatch: pytest.MonkeyPatch, ends: bool) -> None:
+    line = "release.red phase=all reason=busy exit=1"
+    merge = bench.commit("busy", bench.base, bench.head, code=1, line=line)
+    pauses: list[float] = []
+
+    def pause(seconds: float) -> None:
+        pauses.append(seconds)
+        if ends and len(pauses) == 2:
+            bench.place.script.write_text("", encoding="utf-8")  # the other run ended: this one is green
+
+    bench.place.sleep = pause
+    found = bench.run(bench.ask(merge))
+    assert (found["state"], found["reason"], found["exit"]) == (("done", None, 0) if ends else ("failed", "busy", 1))
+    assert pauses == [su.BUSY_PAUSE_S] * (2 if ends else su.BUSY_TRIES)
+    assert not bench.place.owed.exists()
+
+
+def test_an_update_that_goes_on_without_its_service_is_not_called_interrupted(bench: Bench) -> None:
+    """It holds the release lock: what became of it is known only when it ended, and no other order starts before."""
+    bench.run(bench.ask())
+    done = json.loads(bench.place.result.read_bytes())
+    su.store_result(bench.place, {**done, "state": "started"})
+    held = os.open(bench.place.lock, os.O_RDWR | os.O_CREAT, 0o600)
+    fcntl.flock(held, fcntl.LOCK_EX)
+    assert su.run(bench.place) is None
+    assert json.loads(bench.place.result.read_bytes())["state"] == "started"
+    os.close(held)
+    assert su.run(bench.place)["reason"] == "interrupted"
 
 
 # ------------------------------------------------------------------------------------------- an older release, a replay
@@ -497,8 +640,8 @@ def test_an_order_given_up_during_the_checks_is_not_started(
 
 
 def test_every_try_of_a_fetch_ends_before_the_hub_gives_the_order_up() -> None:
-    longest = su.FETCH_TRIES * su.COMMAND_S + (su.FETCH_TRIES - 1) * su.FETCH_PAUSE_S
-    assert longest + 2 * 60 < update.SERVE_MAX.total_seconds()  # two minutes until the service looked
+    last = su.RETRY.total_seconds() + 60 + su.COMMAND_S  # the last try begins a minute after one that still waited
+    assert last + 2 * 60 < update.SERVE_MAX.total_seconds()  # two minutes until the service looked
     assert update.SERVE_MAX + su.FRESH < update.START_MAX
 
 
@@ -545,6 +688,24 @@ def test_a_number_that_belongs_to_another_process_by_now_is_not_ended() -> None:
         other.kill()
 
 
+def test_a_number_that_changes_hands_before_the_signal_is_not_ended(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The noted process ended after the last look, and another one has its number: it is stopped for a moment, seen to
+    be another one, and goes on."""
+    look = su.descendants
+    with (
+        subprocess.Popen(["/bin/sleep", "60"], start_new_session=True) as root,
+        subprocess.Popen(["/bin/sleep", "60"], start_new_session=True) as other,
+    ):
+        looks = [{other.pid: "Thu Jan 1 00:00:00 1970"}]
+        monkeypatch.setattr(su, "descendants", lambda *args: looks.pop() if looks else look(*args))
+        su.end(root.pid, {})
+        assert root.wait(10) == -9
+        state = Path(f"/proc/{other.pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
+        assert other.poll() is None
+        assert state in "RSD"  # it runs or sleeps, and is not stopped (T)
+        other.kill()
+
+
 def test_what_a_command_reads_and_writes_is_whole_when_it_is_looked_at_meanwhile(
     bench: Bench, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -572,11 +733,14 @@ def test_a_command_that_hangs_ends_with_its_group_when_the_processes_cannot_be_l
 def test_a_clone_whose_making_or_fetch_failed_is_made_anew(bench: Bench) -> None:
     broken = bench.place.git
     bench.place.git = "/usr/bin/false"
-    assert bench.run(bench.ask())["reason"] == "fetch_failed"
+    assert bench.run(bench.ask()) is None
     assert [path.name for path in bench.place.base.iterdir() if "repo" in path.name] == []
     bench.place.git = broken
-    assert bench.run({**bench.ask(), "commit": "d" * 40})["reason"] == "fetch_failed"
-    assert not bench.place.repo.exists()
+    unknown = {**bench.ask(), "commit": "d" * 40}
+    assert bench.run(unknown) is None
+    assert bench.place.repo.exists()  # once may be the network
+    assert bench.run(unknown) is None
+    assert [path.name for path in bench.place.base.iterdir() if "repo" in path.name] == []
     assert bench.run(bench.ask())["state"] == "done"
     kept = _git(bench.place.repo, "--git-dir", str(bench.place.repo), "rev-parse", su.KEPT)
     assert kept == bench.merge
@@ -792,7 +956,7 @@ BOUNDED = su.bounded
 @pytest.mark.parametrize("ends", [False, True])
 def test_no_runner_is_started_while_a_release_command_runs(bench: Bench, tmp_path: Path, ends: bool) -> None:
     """The release command stopped it to copy the store and has not marked its switch yet; once it ended, the service
-    looks again, with the lock of its own."""
+    looks again, with the lock of its own, also in a later run when it held the lock for all the looks of this one."""
     log, program = tmp_path / "launchctl.log", tmp_path / "launchctl"
     program.write_text(LAUNCHCTL.format(log=log, code=113), encoding="utf-8")
     program.chmod(0o755)
@@ -807,15 +971,68 @@ def test_no_runner_is_started_while_a_release_command_runs(bench: Bench, tmp_pat
             fcntl.flock(held, fcntl.LOCK_UN)
 
     bench.place.sleep = pause
-    su.start_runner(bench.place, su.load_config(bench.place))
-    os.close(held)
+    bench.place.owed.touch()
+    assert su.run(bench.place) is None  # there is no order, only what an update before it left
     calls = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
-    assert len(calls) == (4 if ends else 0)
+    assert (len(calls), bench.place.owed.exists()) == ((4, False) if ends else (0, True))
+    os.close(held)
+    su.run(bench.place)
+    assert (len(log.read_text(encoding="utf-8").splitlines()), bench.place.owed.exists()) == (4 if ends else 6, False)
     with su.release_lock(bench.place) as ours, su.release_lock(bench.place) as again:
         assert (ours, again) == (True, False)
     bench.place.lock = tmp_path  # a directory: nobody can tell, so nothing is started
     with su.release_lock(bench.place) as ours:
         assert not ours
+
+
+@pytest.mark.parametrize("silent", ["launchctl", "the mark of a switch"])
+def test_a_look_without_an_answer_settles_nothing(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, silent: str
+) -> None:
+    program = tmp_path / "launchctl"
+    program.write_text("#!/bin/sh\nexit 5\n" if silent == "launchctl" else "#!/bin/sh\n", encoding="utf-8")
+    program.chmod(0o755)
+    bench.place.launchctl = str(program)
+    lstat = Path.lstat
+
+    def broken(path: Path) -> os.stat_result:
+        if path.name == su.SWITCH_PENDING:
+            raise PermissionError
+        return lstat(path)
+
+    bench.place.owed.touch()
+    with monkeypatch.context() as patched:
+        if silent != "launchctl":
+            patched.setattr(Path, "lstat", broken)
+        su.run(bench.place)
+    assert bench.place.owed.exists()
+    program.write_text("#!/bin/sh\n", encoding="utf-8")
+    su.run(bench.place)
+    assert not bench.place.owed.exists()
+
+
+@pytest.mark.parametrize("before", [False, True])
+@pytest.mark.parametrize("code", [0, 1, None])
+def test_the_look_at_the_runner_is_owed_from_before_the_update_on(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch, before: bool, code: int | None
+) -> None:
+    """A service that ends with its update (None) looks in its next run; a refused update settles no older debt."""
+
+    def update_ends(*args: Any) -> Any:
+        if args[3] != su.INSTALL_S:
+            return BOUNDED(*args)
+        assert bench.place.owed.exists()
+        if code is None:
+            raise KeyboardInterrupt
+        return subprocess.CompletedProcess([], code, b"", b"")
+
+    monkeypatch.setattr(su, "bounded", update_ends)
+    place, config = bench.place, su.load_config(bench.place)
+    if before:
+        place.owed.touch()
+    with contextlib.suppress(su.Refused, KeyboardInterrupt):
+        su.install(place, config, bench.merge)
+    assert place.owed.exists() is (code is None or (before and code == 1))
 
 
 def test_the_service_and_the_release_command_take_the_same_lock_and_configuration() -> None:

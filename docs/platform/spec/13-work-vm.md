@@ -866,7 +866,7 @@ refused address-independently; private ranges are in the table.
   An installation the device started itself (`agent_runner.workvm.cli` `main`, ADR-1821 section 14) refuses instead while such an account runs a VM (`workvm_slots_busy`).
   With `--check` it changes nothing and answers, before the runner restarts, whether the settings give the device fewer slots than are installed, or one the anchor blocks, while a slot account runs a VM.
   With `--check-running`, for a runner that is not restarted, it refuses such a change whether a VM runs or not (`workvm_slots_changed`).
-  It never adds a slot: it keeps to those the installed wrapper names, which are the ones a runner counts at its start; when that wrapper names none of the slots of the settings or is an older one without a UID table, it refuses with `workvm_slots_busy` and `unknown`.
+  It never adds a slot: it keeps to those the installed wrapper names, which are the ones a runner counts at its start; when that wrapper names none of the slots of the settings or is an older one without a UID table, or is gone while the anchor is installed, it refuses with `workvm_slots_busy` and `unknown`.
   It refuses the same way unless every account the wrapper names and every UID the anchor blocks is found, because a lookup that fails looks like a missing account.
   `check` accepts such
   block-all rules of accounts that are not slots.

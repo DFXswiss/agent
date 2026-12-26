@@ -406,15 +406,22 @@ def _install_group(run: firewall.Run, prefix: str, used: set[int]) -> tuple[str,
 
 
 def _install_accounts(
-    machine: Machine, planned: Sequence[tuple[int, str, int]], group: str, gid: int, used: set[int]
+    machine: Machine,
+    planned: Sequence[tuple[int, str, int]],
+    group: str,
+    gid: int,
+    used: set[int],
+    *,
+    known: Mapping[str, int],
 ) -> tuple[list[firewall.Slot], int]:
-    """The slots (present accounts kept, missing ones created) and the number created. A present account's
+    """The slots (present accounts kept, missing ones created) and the number created. An account of `known` is there
+    with that UID (`_proven`) and never looked up again, so no lookup that fails makes it anew. A present account's
     `lima/_config` is given to the account again (`accounts.give_lima_config`, installations before HOT-18)."""
     run = machine.run
     slots: list[firewall.Slot] = []
     created = 0
     for index, account, port in planned:
-        uid = _uid(run, account)
+        uid = known[account] if account in known else _uid(run, account)
         home = f"{accounts.HOME_ROOT}/{account}"
         if uid is None:
             uid = accounts.free_uid(used)
@@ -495,7 +502,7 @@ def cmd_install(args: argparse.Namespace, ctx: Any) -> int:
     _require_slots(config)
     machine = default_machine()
     run, out = machine.run, ctx.out
-    planned = _proven(machine, config) if args.keep_running else _slot_accounts(config)
+    planned, known = _proven(machine, config) if args.keep_running else (_slot_accounts(config), {})
     names = [account for _, account, _ in planned]
     sudoers_text = accounts.sudoers(args.runner_account, names)
     firewall.render([], None, args.bandwidth_mbit)  # validates the bandwidth before anything changes
@@ -532,7 +539,7 @@ def cmd_install(args: argparse.Namespace, ctx: Any) -> int:
     used.add(gid)
     out.fact("workvm.install", {"step": "group", "action": action, "name": group, "gid": gid})
 
-    slots, created = _install_accounts(machine, planned, group, gid, used)
+    slots, created = _install_accounts(machine, planned, group, gid, used, known=known)
     out.fact("workvm.install", {"step": "accounts", "count": len(slots), "created": created})
 
     if not accounts.sudoers_check(machine.run_input, sudoers_text):
@@ -598,10 +605,11 @@ def _served(machine: Machine, planned: Sequence[tuple[int, str, int]]) -> Sequen
     anchor the runner that just started does not know (`anchor_mismatch`), and it would end every work VM; so more slots
     come only with `agent-runner workvm install`, before a restart. Without a wrapper those whose account exists, or all
     of `planned` on a device where none is installed yet. Beside a wrapper that names none of them (another `vm_prefix`)
-    or that has no table (an older installation), nobody can tell which slots serve: `workvm_slots_busy unknown`."""
+    or that has no table (an older installation), or beside an installed boundary whose wrapper is gone, nobody can tell
+    which slots serve: `workvm_slots_busy unknown`."""
     wrapper = _read_or_none(machine, accounts.WRAPPER_PATH)
     named = accounts.wrapper_accounts(wrapper or "")
-    if wrapper is not None and named is None:
+    if named is None and (wrapper is not None or machine.exists(firewall.ANCHOR_PATH)):
         raise RunnerError("workvm_slots_busy", "unknown")
     kept: list[tuple[int, str, int]] = []
     for slot in planned:
@@ -633,12 +641,12 @@ def _there(
     return slots, retired
 
 
-def _proven(machine: Machine, config: Config) -> Sequence[tuple[int, str, int]]:
-    """The slots of an installation no person started (`_served`), before it changes anything: a slot whose lookup gave
-    no answer would be made anew."""
+def _proven(machine: Machine, config: Config) -> tuple[Sequence[tuple[int, str, int]], dict[str, int]]:
+    """The slots of an installation no person started (`_served`) and the UIDs of those that are there, before it
+    changes anything: a slot whose lookup gave no answer would be made anew."""
     planned = _served(machine, _slot_accounts(config))
-    _there(machine, config, planned)
-    return planned
+    slots, _ = _there(machine, config, planned)
+    return planned, dict(slots)
 
 
 def _refuse_retiring(machine: Machine, slots: Mapping[str, int], retired: Sequence[tuple[str, int]]) -> None:

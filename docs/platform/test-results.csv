@@ -289,7 +289,7 @@ repository/contracts,2026-12-26T15:59:27Z,109.838,2,pass,
 
 repository/harness evals,2026-12-26T19:41:43Z,64.658,2,pass,
 
-repository/images and migrations,2026-12-26T19:24:37Z,106.322,2,pass,
+repository/images and migrations,2026-12-26T20:44:26Z,93.137,2,pass,
 
 runner/assignments and catch-up,2026-12-25T12:08:37Z,67.764,4,pass,
 
@@ -325,7 +325,7 @@ runner/github: watch,2026-12-25T04:32:20Z,69.892,4,pass,
 
 runner/guest link and inbox,2026-12-26T19:09:37Z,231.931,2,pass,
 
-runner/install and metrics,2026-12-26T19:25:49Z,86.587,2,pass,
+runner/install and metrics,2026-12-26T20:45:28Z,52.147,2,pass,
 
 runner/login,2026-12-25T02:58:33Z,215.116,2,pass,
 
@@ -369,7 +369,7 @@ runner/vm: golden image,2026-12-26T10:38:01Z,162.296,4,pass,
 
 runner/vm: pool and placement,2026-12-24T13:45:26Z,97.112,4,pass,
 
-runner/workvm,2026-12-26T19:26:56Z,443.728,2,pass,
+runner/workvm,2026-12-26T20:46:10Z,224.763,2,pass,
 
 runner/workvm: browser,2026-12-26T18:50:49Z,56.358,4,pass,
 
