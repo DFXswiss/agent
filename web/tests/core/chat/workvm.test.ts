@@ -197,12 +197,13 @@ describe('latestRuns', () => {
   });
 
   it('keeps the latest item of a test run, and keeps jobs and runs apart', () => {
-    const test = (state: string) => ({ ...testRunBody(), state });
+    // no name that starts with `test`: `vitest list` would name its calls as tests
+    const runIn = (state: string) => ({ ...testRunBody(), state });
     const items = [
-      { kind: 'test.run', body: test('running'), id: 1 },
+      { kind: 'test.run', body: runIn('running'), id: 1 },
       { kind: 'workvm.run', body: run(), id: 2 },
       { kind: 'test.run', body: { broken: true }, id: 3 },
-      { kind: 'test.run', body: test('failed'), id: 4 },
+      { kind: 'test.run', body: runIn('failed'), id: 4 },
     ];
     expect(latestRuns(items).map((item) => item.id)).toEqual([2, 3, 4]);
   });

@@ -8,7 +8,11 @@ wrap and that the caller may create (W1/W2, `agent_hub.log.catchup`):
   caller's own self-wraps after `accept`);
 - the caller's own `cred` scope for the principals of this org that are entitled to it (the devices assigned to a
   workgroup in which the caller has access, 04-crypto.md section 5.2a: "the user's existing CK is wrapped for the org's
-  devices by catch-up"); other users' `cred` scopes are never listed (only their owners and eligible devices hold them).
+  devices by catch-up"); other users' `cred` scopes are never listed (only their owners and eligible devices hold them);
+- the org's own `cred` scope for a caller that reads it (an active admin or an admin's agent, KM-35 as amended by
+  ADR-1892): every epoch the caller has a wrap of that a current reader made, for each of its readers without one, so
+  an admin added later opens every record of the organization. At most `ORG_CRED_MAX` per answer, the newest epochs
+  when there are more; the next catch-up gets the rest.
 
 For an own-identity agent (ADR-082) the caller is the agent and the `cred` scope is its user's (`owner`): the agent
 fills every slot its user may fill and the slots of its user's entitlement for itself (every epoch the user holds,
@@ -17,18 +21,24 @@ section 9.4). Decertified platform devices are no recipients. The list is sorted
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+from itertools import islice
 from typing import Any
 from uuid import UUID
 
 import psycopg
 
 from agent_hub.log.catchup import missing_cred_wraps, missing_wraps
-from agent_hub.log.wraps import CRED, WrapSlot
+from agent_hub.log.state import OrgState
+from agent_hub.log.wraps import CRED, WrapSlot, cred_readers
 from agent_hub.orgs import logs
 from agent_hub.support import store as support
 from agent_hub.wraps.rules import cred_epoch
 
 Connection = psycopg.Connection[Any]
+
+ORG_CRED_MAX = 200
+"""Slots of an org's own `cred` scope in one answer (the runner's bound per reconcile, `catchup.plan.MAX_WRAPS`)."""
 
 
 def _existing(connection: Connection, org: UUID, wgs: list[str]) -> set[WrapSlot]:
@@ -47,6 +57,24 @@ def _existing_cred(connection: Connection, owner: str) -> set[WrapSlot]:
     return {WrapSlot(CRED, owner, row[0], str(row[1])) for row in rows}
 
 
+def _missing_org_cred(connection: Connection, state: OrgState, caller: str, excluded: Iterable[str]) -> list[WrapSlot]:
+    """The slots of the org's own `cred` scope the caller may fill (module docstring): a reader wraps for every other
+    reader (W2, `may_wrap_cred`), and only an epoch it has a wrap of itself that a current reader made: every client
+    refuses another one (`check_cred_wrap`), so its slots would be offered for good. None for anybody else."""
+    readers = cred_readers([state], state.org, excluded)
+    if caller not in readers:
+        return []
+    have = _existing_cred(connection, state.org)
+    rows = connection.execute(
+        "SELECT epoch FROM hub.key_wrap WHERE scope = 'cred' AND scope_id = %s AND recipient_id = %s"
+        " AND wrapped_by = ANY(%s::uuid[]) ORDER BY epoch DESC",
+        (state.org, caller, sorted(readers)),
+    )
+    held = [int(row[0]) for row in rows]
+    slots = (WrapSlot(CRED, state.org, epoch, reader) for epoch in held for reader in sorted(readers))
+    return list(islice((slot for slot in slots if slot not in have), ORG_CRED_MAX))
+
+
 def catch_up(
     connection: Connection, org: logs.OrgRow, caller: str, root_key: bytes, *, owner: str | None = None
 ) -> list[WrapSlot]:
@@ -60,6 +88,7 @@ def catch_up(
     existing = _existing(connection, org.id, sorted(state.workgroups))
     # the support persons are recipients of every epoch of a released workgroup (ADR-096)
     found = missing_wraps(log, caller, existing, excluded, support.roster(platform))
+    found += _missing_org_cred(connection, state, caller, excluded)
     epoch = cred_epoch(connection, owner)
     if epoch is not None:
         member_logs = [logs.verified_log(connection, row, platform) for row in logs.member_orgs(connection, owner)]

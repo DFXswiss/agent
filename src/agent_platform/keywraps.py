@@ -4,8 +4,11 @@ of `web/src/core/jobs/catch-up.ts` and `confirmedSlots` of `web/src/core/log/cat
 `org catch-up --org`: `GET /v1/orgs/{org}/catch-up` lists the slots of the current epochs without a wrap that the
 user may create. Only what the verified logs confirm is wrapped: `org`/`wg` slots of the current epoch whose
 recipient is entitled now and that the user may wrap (W1/W2), with the scope key the user holds; the user's own `cred`
-slots of the newest `CK` epoch for devices the verified logs entitle to it. Recipient keys come from the verified log,
-never from the hub. The wraps go out in one `POST /v1/wraps`; nothing is sent when nothing is left.
+slots of the newest `CK` epoch for devices the verified logs entitle to it; for an admin the organization's `cred` slots
+of every epoch the actor opens, for the readers of the verified log (its admins, their agents and its assigned devices,
+ADR-1892), so an admin added later reads the organization's subscriptions and its KAS login. Recipient keys come from
+the verified log, never from the hub. The wraps go out one `POST /v1/wraps` after another, at most
+`WRAPS_PER_REQUEST` each, so the hub answers each within 100 ms (ADR-1191); nothing is sent when nothing is left.
 
 `--trust "<org name>"` (ADR-082 section 9.1 as amended, `trust.org_trust`): first the person's explicit confirmation of
 the org, by its exact verified name - the `trust` entry, only while the org waits for it because the agent that joined
@@ -19,6 +22,7 @@ the keys of their root certification, so a person that joined support later gets
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Any
 
 from agent_platform import trust
@@ -33,6 +37,9 @@ from agent_runner.crypto.encoding import b64u_decode
 from agent_runner.crypto.log.state import ORG, WG, OrgState, Roster
 from agent_runner.crypto.log.verify import VerifiedLog
 from agent_runner.crypto.log.wraps import CRED, WrapSlot, may_wrap, may_wrap_cred
+
+WRAPS_PER_REQUEST = 20
+"""The wraps of one `POST /v1/wraps` (module docstring; as `WRAPS_PER_REQUEST` of the web client's `catch-up.ts`)."""
 
 
 def offered(answer: dict[str, Any]) -> list[WrapSlot]:
@@ -75,6 +82,19 @@ def _cred_wraps(account: Account, mine: list[WrapSlot]) -> list[dict[str, object
     ]
 
 
+def _org_cred_wraps(
+    account: Account, log: VerifiedLog, offer: list[WrapSlot], skip: Iterable[str]
+) -> list[dict[str, object]]:
+    """The organization's `cred` slots of the epochs the actor opens, for the readers of its verified log (ADR-1892)."""
+    keys = account.org_cred_keys(log.state.org)
+    states = [log.state]
+    return [
+        make_wrap(account.signer, slot, _kem(states, slot.recipient), keys[slot.epoch])
+        for slot in offer
+        if slot.epoch in keys and may_wrap_cred(states, slot, account.actor, slot.epoch, skip)
+    ]
+
+
 def support_roster(account: Account, state: OrgState) -> Roster:
     """The support roster of the verified platform log for an org with an active release (empty otherwise or without
     a platform root key)."""
@@ -111,8 +131,11 @@ def org_catch_up(account: Account, org: str) -> dict[str, Any]:
     mine = [slot for slot in slots if slot.scope == CRED and slot.scope_id == account.user_id]
     if mine:
         wraps += _cred_wraps(account, mine)
-    if wraps:
-        account.call("POST", "/v1/wraps", {"wraps": wraps})
+    shared = [slot for slot in slots if slot.scope == CRED and slot.scope_id == state.org]
+    if shared:
+        wraps += _org_cred_wraps(account, log, shared, skip)
+    for start in range(0, len(wraps), WRAPS_PER_REQUEST):
+        account.call("POST", "/v1/wraps", {"wraps": wraps[start : start + WRAPS_PER_REQUEST]})
     return {"org_id": org, "offered": len(slots), "wrapped": len(wraps)}
 
 

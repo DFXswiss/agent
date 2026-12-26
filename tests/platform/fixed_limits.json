@@ -1088,6 +1088,9 @@
   "src/agent_hub/workgroups/read.py": {
    "DEVICES_MAX": "page"
   },
+  "src/agent_hub/wraps/catchup.py": {
+   "ORG_CRED_MAX": "answer"
+  },
   "src/agent_hub/wraps/routes.py": {
    "MAX_EPOCH": "integer"
   },

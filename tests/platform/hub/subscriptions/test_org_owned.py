@@ -31,6 +31,7 @@ from agent_hub.requests import store as requests_store
 from agent_hub.subscriptions import orgowned, store
 from agent_hub.usage import polling
 from agent_hub.vnc import routes as vnc_routes
+from agent_hub.wraps import catchup
 from tests.platform.hub.central.test_central import root_public
 from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.github.support import Studio
@@ -157,6 +158,44 @@ def test_a_second_admin_reads_the_mailbox_and_logs_the_subscription_in_again(des
     # and removes it like the owner
     assert second.browser.delete(f"/v1/subscriptions/{record_id}").status_code == 200
     assert studio.rows("SELECT count(*) FROM hub.credential WHERE id = %s", record_id) == [(0,)]
+
+
+def test_the_catch_up_offers_a_new_admin_every_epoch_of_the_organizations_key(
+    desk: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    studio = _studio(desk)
+    scene = studio.scene
+    admin = scene.admin
+
+    def offered(caller: Actor) -> list[tuple[int, str]]:
+        answer = caller.browser.get(f"/v1/orgs/{studio.org}/catch-up")
+        assert answer.status_code == 200, answer.text
+        missing = answer.json()["missing"]
+        return [(s["epoch"], s["recipient_id"]) for s in missing if (s["scope"], s["scope_id"]) == ("cred", studio.org)]
+
+    assert offered(admin) == []  # no key yet
+    _first_key(studio)
+    assert _key_epoch(studio, 2, [scene.device, scene.other_device, admin]).status_code == 200
+    assert offered(admin) == []  # every reader has both epochs
+    second = studio.promote(scene.writer)
+    # the new admin holds nothing it could pass on, and a member that is no admin is never asked
+    assert offered(second) == []
+    assert offered(scene.reader) == []
+    assert offered(admin) == [(1, second.id), (2, second.id)]
+    # the bound of one answer keeps the newest epoch, the one new records are sealed under
+    monkeypatch.setattr(catchup, "ORG_CRED_MAX", 1)
+    assert offered(admin) == [(2, second.id)]
+    monkeypatch.undo()
+    # an epoch whose wrap for the caller comes from somebody who reads the key no more opens in no client: not offered
+    made_by = "UPDATE hub.key_wrap SET wrapped_by = %s WHERE scope = 'cred' AND scope_id = %s AND recipient_id = %s"
+    studio.execute(f"{made_by} AND epoch = 1", scene.reader.id, studio.org, admin.id)
+    assert offered(admin) == [(2, second.id)]
+    studio.execute(made_by, admin.id, studio.org, admin.id)
+    # what is offered is stored, and then nothing is missing for anybody
+    wraps = [studio.wrap(admin, epoch, second) for epoch in (1, 2)]
+    assert admin.browser.post("/v1/wraps", json={"wraps": wraps}).json() == {"stored": 2, "ignored": 0}
+    assert offered(admin) == []
+    assert offered(second) == []
 
 
 def test_a_member_that_is_no_admin_gets_nothing(desk: Any) -> None:

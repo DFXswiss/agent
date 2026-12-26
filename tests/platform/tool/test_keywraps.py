@@ -2,11 +2,21 @@
 
 from __future__ import annotations
 
+import secrets
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from agent_platform import keywraps
+from agent_platform.batch import make_wrap
 from agent_runner.crypto.ids import uuid7
+from agent_runner.crypto.log.wraps import WrapSlot
+from agent_runner.crypto.wrap import unwrap_key
 
 from .conftest import Tool
 from .hubfake import HubFake, User
-from .seeding import assign_device
+from .seeding import assign_device, reader
 
 
 def test_catch_up_wraps_what_the_logs_confirm(tool: Tool, hub: HubFake, account: User) -> None:
@@ -44,6 +54,52 @@ def test_catch_up_without_a_credential_key(tool: Tool, hub: HubFake, account: Us
     hub.wraps[:] = [wrap for wrap in hub.wraps if wrap["recipient_id"] != device and wrap["scope"] != "cred"]
     done = tool.run("org", "catch-up", "--org", org)[1]
     assert (done["offered"], done["wrapped"]) == (4, 2)
+
+
+def test_a_promoted_member_gets_every_epoch_of_the_organizations_key(
+    tool: Tool, hub: HubFake, account: User, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1892, "Admin added": no step of a person. The command that promotes the member delivers the organization's
+    credential key right after it (`upkeep.follow_up`), in every epoch the promoting admin opens."""
+    _other, bob, org, _wg = reader(tool, hub, tmp_path)
+    keys = {epoch: secrets.token_bytes(32) for epoch in (1, 2)}
+    for epoch, key in keys.items():
+        slot = WrapSlot("cred", org, epoch, account.id)
+        wrap = make_wrap(account.identity, slot, account.identity.kem_public(), key)
+        hub.wraps.append({**wrap, "wrapped_by": account.id, "created_at": "2026-12-26T12:00:00.000Z"})
+
+    def delivered() -> dict[int, bytes]:
+        found = [w for w in hub.wraps if (w["scope"], w["scope_id"], w["recipient_id"]) == ("cred", org, bob.id)]
+        return {
+            w["epoch"]: unwrap_key(
+                bob.identity.kem, scope="cred", scope_id=org, epoch=w["epoch"], recipient=bob.id, wrap=w["wrap"]
+            )
+            for w in found
+        }
+
+    # a member that is no admin gets none of it, whatever the hub asks for
+    slots = [{"scope": "cred", "scope_id": org, "epoch": epoch, "recipient_id": bob.id} for epoch in (1, 2, 3)]
+    hub.hooks[("GET", f"/v1/orgs/{org}/catch-up")] = lambda body, request: (200, {"missing": slots})
+    assert tool.run("org", "catch-up", "--org", org)[1]["wrapped"] == 0
+    del hub.hooks[("GET", f"/v1/orgs/{org}/catch-up")]
+    assert delivered() == {}
+    code, done = tool.run("member", "role", "--org", org, "--user", bob.id, "--role", "admin")
+    assert code == 0, done
+    assert delivered() == keys
+    # an epoch the promoting admin does not hold is never sent
+    hub.wraps[:] = [w for w in hub.wraps if w["scope_id"] != org or w["scope"] != "cred" or w["recipient_id"] != bob.id]
+    hub.hooks[("GET", f"/v1/orgs/{org}/catch-up")] = lambda body, request: (200, {"missing": slots})
+    # and each request carries at most `WRAPS_PER_REQUEST` wraps, so the hub answers it within 100 ms (ADR-1191)
+    sizes: list[int] = []
+
+    def counted(body: Any, _request: Any) -> None:
+        sizes.append(len(body["wraps"]))
+
+    hub.hooks[("POST", "/v1/wraps")] = counted
+    monkeypatch.setattr(keywraps, "WRAPS_PER_REQUEST", 1)
+    assert tool.run("org", "catch-up", "--org", org)[1] == {"ok": True, "org_id": org, "offered": 3, "wrapped": 2}
+    assert sizes == [1, 1]
+    assert delivered() == keys
 
 
 def test_catch_up_skips_orgs_whose_log_fails(tool: Tool, hub: HubFake, account: User) -> None:
