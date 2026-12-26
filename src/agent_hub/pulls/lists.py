@@ -1,0 +1,325 @@
+"""The two lists of a core repository in the hub: its test runs and its response times (ADR-2784).
+
+A core repository keeps one row per test run and one per endpoint in two CSV files (`images/harness/RULES.md`, "What a
+pull request tests and measures"; the column `ignored_until` is ADR-2777). The pull reader (`agent_hub.pulls.reader`)
+asks for the blob IDs of both files on the branches `BRANCHES` in its reconciliation query and reads a file only when
+its ID is another one than the hub holds.
+
+- `specs`: the files of a repository, by its listed branches; `PATHS` where they lie elsewhere than `DEFAULT`.
+- `see`: keeps the IDs GitHub names now (`hub.core_list.seen_sha`, None for a file the branch does not have), marks
+  a file GitHub failed on (`failed_at`) and answers the files still to read.
+- `reserve`: whether the content may be asked for now, kept before the request (`asked_at`).
+- `parse`: the rows of a file. A row that has another form, or stands twice, is kept as `unreadable`, never left out; a
+  file with another header, or a row without a name the hub can keep, is refused as a whole (`ListUnreadable`).
+- `write`: the rows of a file into `hub.core_list_row`; a row the file no longer has gets `gone_at` and stays (E-66).
+- `refuse`: a file that was not taken over; the rows of the last one that was stay.
+
+Nothing here judges a row: whether a run is due or red depends on the time of the question, so the reads of the hub
+decide it. The hub keeps the values as the file has them.
+"""
+
+from __future__ import annotations
+
+import csv
+import io
+import math
+import re
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from types import MappingProxyType
+from typing import Any
+
+from agent_hub.pulls.derive import storable
+
+TESTS = "test-results"
+TIMES = "response-times"
+LISTS = (TESTS, TIMES)
+BRANCHES = ("develop", "staging")
+"""The branches whose lists the hub keeps: the pull requests renew the rows on `develop`, and the release into `main` is
+judged on `staging`."""
+DEFAULT: Mapping[str, str] = MappingProxyType({TESTS: "docs/test-results.csv", TIMES: "docs/response-times.csv"})
+PATHS: Mapping[str, Mapping[str, str]] = MappingProxyType(
+    {
+        "dfxswiss/agent": MappingProxyType(
+            {
+                TESTS: "docs/platform/test-results.csv",
+                TIMES: "docs/platform/measurements/response-times.csv",
+            }
+        )
+    }
+)
+"""The repositories whose files lie elsewhere than `DEFAULT`, by their lower-case name."""
+HEADERS: Mapping[str, tuple[str, ...]] = MappingProxyType(
+    {
+        TESTS: ("test", "last_run", "duration_seconds", "cpu_cores", "result", "ignored_until"),
+        TIMES: ("endpoint", "duration_ms", "measured_at", "ignored_until"),
+    }
+)
+"""The columns of each list; a file or a row from before the last one is read as well (ADR-2777 point 1)."""
+MAX_ROWS = 5000
+"""The rows of a file the hub takes; a longer file is refused as `too_large`."""
+MAX_ENTRY_BYTES = 1024
+MAX_DURATION = 1e12
+MAX_CORES = 100_000
+BATCH = 250
+"""The rows one statement writes or marks as gone, so that each stays far below 100 ms: the history keeps every one."""
+RUN, NEVER, UNREADABLE = "run", "never", "unreadable"
+NO_TIME = frozenset({"", "0"})
+"""A time that stands for none: the run or the measurement never was (`images/harness/RULES.md`)."""
+RESULTS = frozenset({"pass", "fail"})
+REFUSALS = frozenset({"unreadable", "too_large"})
+_UNTIL = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", re.ASCII)
+_CORES = re.compile(r"[0-9]{1,6}")
+
+
+class ListUnreadable(ValueError):
+    """The file is no list the hub knows; `code` is one of `REFUSALS`."""
+
+    def __init__(self, code: str = "unreadable") -> None:
+        super().__init__(code)
+        self.code = code
+
+
+@dataclass(frozen=True)
+class Spec:
+    """One file of a repository: its branch, its list and its path."""
+
+    branch: str
+    list: str
+    path: str
+
+    @property
+    def expression(self) -> str:
+        """The file as a Git revision expression, for GitHub's `object(expression:)`."""
+        return f"refs/heads/{self.branch}:{self.path}"
+
+
+@dataclass(frozen=True)
+class Wanted:
+    """A file still to read, with the blob ID GitHub named for it."""
+
+    spec: Spec
+    sha: str
+
+
+@dataclass(frozen=True)
+class Row:
+    """One row of a list. `state` is `run` (a run or a measurement), `never` (`0` in the file) or `unreadable`;
+    `duration` is in seconds for a test run and in ms for an endpoint; `result` and `cores` only a test run has."""
+
+    entry: str
+    state: str
+    at: datetime | None = None
+    duration: float | None = None
+    cores: int | None = None
+    result: str | None = None
+    ignored_until: datetime | None = None
+    ignored_unreadable: bool = False
+
+
+def specs(full_name: str | None, branches: Sequence[str]) -> tuple[Spec, ...]:
+    """The files of a repository with these listed branches, in a stable order."""
+    paths = PATHS.get(str(full_name).lower(), DEFAULT)
+    return tuple(Spec(branch, name, paths[name]) for branch in BRANCHES if branch in branches for name in LISTS)
+
+
+def _time(text: str) -> datetime | None:
+    """The UTC time of an ISO 8601 text with a time zone, else None."""
+    try:
+        found = datetime.fromisoformat(text)
+        return None if found.tzinfo is None else found.astimezone(UTC)
+    except (ValueError, OverflowError):
+        return None
+
+
+def _duration(text: str) -> float | None:
+    try:
+        found = float(text)
+    except ValueError:
+        return None
+    return found if math.isfinite(found) and 0 <= found <= MAX_DURATION else None
+
+
+def _test(entry: str, values: Sequence[str]) -> Row:
+    last_run, seconds, cores, result = values
+    if last_run in NO_TIME and not result:  # some lists keep a 0 in the other columns as well
+        return Row(entry, NEVER)
+    at = _time(last_run)
+    known = result if result in RESULTS else None
+    return Row(
+        entry,
+        UNREADABLE if at is None or known is None else RUN,
+        at,
+        None if at is None else _duration(seconds),
+        int(cores) if _CORES.fullmatch(cores) and int(cores) <= MAX_CORES else None,
+        known,
+    )
+
+
+def _measurement(entry: str, values: Sequence[str]) -> Row:
+    ms, measured_at = values
+    if measured_at in NO_TIME and ms in NO_TIME:
+        return Row(entry, NEVER)
+    at, duration = _time(measured_at), _duration(ms)
+    if at is None or duration is None:
+        return Row(entry, UNREADABLE)
+    return Row(entry, RUN, at, duration)
+
+
+def _ignored(text: str) -> tuple[datetime | None, bool]:
+    """The time of an `ignored_until`, and whether the text is none (the checks fail on it, ADR-2777 point 2)."""
+    if not text:
+        return None, False
+    found = _time(text) if _UNTIL.fullmatch(text) else None
+    return found, found is None
+
+
+def _row(name: str, fields: Sequence[str]) -> Row:
+    entry, header = fields[0], HEADERS[name]
+    if len(fields) not in (len(header), len(header) - 1):
+        return Row(entry, UNREADABLE)
+    values = fields[1 : len(header) - 1]
+    found = _test(entry, values) if name == TESTS else _measurement(entry, values)
+    until, wrong = _ignored(fields[len(header) - 1] if len(fields) == len(header) else "")
+    return Row(entry, found.state, found.at, found.duration, found.cores, found.result, until, wrong)
+
+
+def parse(name: str, text: str) -> tuple[Row, ...]:
+    """The rows of the file `text` of the list `name`, in its order (module docstring)."""
+    header = HEADERS[name]
+    found: dict[str, Row] = {}
+    count = 0
+    try:
+        reader = csv.reader(io.StringIO(text, newline=""), strict=True)
+        if tuple(next(reader, ())) not in (header, header[:-1]):
+            raise ListUnreadable
+        for fields in reader:
+            if not fields:
+                continue
+            count += 1
+            if count > MAX_ROWS:
+                raise ListUnreadable("too_large")
+            entry = fields[0]
+            if not storable(entry) or not 1 <= len(entry.encode()) <= MAX_ENTRY_BYTES:
+                raise ListUnreadable
+            found[entry] = Row(entry, UNREADABLE) if entry in found else _row(name, fields)
+    except csv.Error:
+        raise ListUnreadable from None
+    return tuple(found.values())
+
+
+def see(
+    connection: Any, repo: Any, files: Sequence[Spec], found: Mapping[Spec, str | None], now: datetime
+) -> tuple[bool, tuple[Wanted, ...]]:
+    """Keep the blob IDs GitHub names now for the `files` of `repo` (module docstring): whether one changed, and the
+    files whose content the hub neither holds nor refused. An unchanged ID writes nothing. A file that is not in `found`
+    is one GitHub failed on: it stays as it is, with the time of the first failure (`failed_at`) until GitHub answers it
+    again."""
+    rows = connection.execute(
+        "SELECT branch, list, path, seen_sha, seen_at, failed_at, blob_sha, refused_sha FROM hub.core_list"
+        " WHERE repo_id = %s",
+        (repo.id,),
+    ).fetchall()
+    stored = {(row[0], row[1]): tuple(row[2:]) for row in rows}
+    changed = False
+    wanted = []
+    for spec in files:
+        path, seen, seen_at, failed_at, blob, refused = stored.get((spec.branch, spec.list), (None,) * 6)
+        if spec not in found:
+            if failed_at is None:
+                connection.execute(
+                    "INSERT INTO hub.core_list (org_id, repo_id, branch, list, path, failed_at)"
+                    " VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (repo_id, branch, list) DO UPDATE SET"
+                    " failed_at = EXCLUDED.failed_at",
+                    (repo.org_id, repo.id, spec.branch, spec.list, spec.path, now),
+                )
+                changed = True
+            continue
+        sha = found[spec]
+        same = path == spec.path and seen == sha and seen_at is not None
+        if not same or failed_at is not None:
+            connection.execute(
+                "INSERT INTO hub.core_list (org_id, repo_id, branch, list, path, seen_sha, seen_at)"
+                " VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (repo_id, branch, list) DO UPDATE SET"
+                " path = EXCLUDED.path, seen_sha = EXCLUDED.seen_sha, seen_at = EXCLUDED.seen_at, failed_at = NULL",
+                (repo.org_id, repo.id, spec.branch, spec.list, spec.path, sha, seen_at if same else now),
+            )
+            changed = True
+        if sha is not None and sha not in (blob, refused):
+            wanted.append(Wanted(spec, sha))
+    return changed, tuple(wanted)
+
+
+def reserve(connection: Any, repo: Any, now: datetime, wait: timedelta) -> bool:
+    """Whether the hub may ask GitHub for the content of the lists of `repo` at `now`: its last question lies `wait`
+    back. The time of this one is kept before the request, so that neither a failed read nor a restart shortens the
+    wait."""
+    kept = connection.execute(
+        "UPDATE hub.core_list SET asked_at = %s WHERE repo_id = %s AND NOT EXISTS"
+        " (SELECT FROM hub.core_list x WHERE x.repo_id = %s AND x.asked_at > %s)",
+        (now, repo.id, repo.id, now - wait),
+    )
+    return bool(kept.rowcount)
+
+
+_VALUES = ("state", "at", "duration", "cores", "result", "ignored_until", "ignored_unreadable", "gone_at")
+_WRITE = (
+    "INSERT INTO hub.core_list_row AS r (org_id, repo_id, branch, list, entry, state, at, duration, cores, result,"
+    " ignored_until, ignored_unreadable) SELECT %s, %s, %s, %s, n.* FROM unnest(%s::text[], %s::text[],"
+    " %s::timestamptz[], %s::double precision[], %s::integer[], %s::text[], %s::timestamptz[], %s::boolean[]) AS n"
+    " ON CONFLICT (repo_id, branch, list, entry) DO UPDATE SET "
+    + ", ".join(f"{column} = EXCLUDED.{column}" for column in _VALUES)
+    + " WHERE ("
+    + ", ".join(f"r.{column}" for column in _VALUES)
+    + ") IS DISTINCT FROM ("
+    + ", ".join(f"EXCLUDED.{column}" for column in _VALUES)
+    + ")"
+)
+"""The rows of one batch; an unchanged row is not written, one that came back loses its `gone_at`."""
+
+
+def write(connection: Any, repo: Any, wanted: Wanted, rows: Sequence[Row], now: datetime) -> None:
+    """Take over the rows of the file `wanted` (module docstring)."""
+    spec = wanted.spec
+    key = (repo.id, spec.branch, spec.list)
+    for start in range(0, len(rows), BATCH):
+        part = rows[start : start + BATCH]
+        connection.execute(
+            _WRITE,
+            (
+                repo.org_id,
+                *key,
+                [row.entry for row in part],
+                [row.state for row in part],
+                [row.at for row in part],
+                [row.duration for row in part],
+                [row.cores for row in part],
+                [row.result for row in part],
+                [row.ignored_until for row in part],
+                [row.ignored_unreadable for row in part],
+            ),
+        )
+    held = connection.execute(
+        "SELECT entry FROM hub.core_list_row WHERE repo_id = %s AND branch = %s AND list = %s AND gone_at IS NULL", key
+    ).fetchall()
+    gone = sorted({row[0] for row in held} - {row.entry for row in rows})
+    for start in range(0, len(gone), BATCH):
+        connection.execute(
+            "UPDATE hub.core_list_row SET gone_at = %s WHERE repo_id = %s AND branch = %s AND list = %s"
+            " AND entry = ANY(%s)",
+            (now, *key, gone[start : start + BATCH]),
+        )
+    connection.execute(
+        "UPDATE hub.core_list SET blob_sha = %s, written_at = %s, refused_sha = NULL, refused = NULL"
+        " WHERE repo_id = %s AND branch = %s AND list = %s",
+        (wanted.sha, now, *key),
+    )
+
+
+def refuse(connection: Any, repo: Any, wanted: Wanted, code: str) -> None:
+    """Keep that the file `wanted` was not taken over, and why (`REFUSALS`); its ID is not read again."""
+    connection.execute(
+        "UPDATE hub.core_list SET refused_sha = %s, refused = %s WHERE repo_id = %s AND branch = %s AND list = %s",
+        (wanted.sha, code, repo.id, wanted.spec.branch, wanted.spec.list),
+    )

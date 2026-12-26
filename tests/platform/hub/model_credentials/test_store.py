@@ -360,6 +360,21 @@ def test_no_subscription_record_of_the_relayed_family_is_taken_until_the_owner_d
     assert desk.client(device).get(f"/v1/device/model-credentials/{user.id}/{kind}").status_code == 403
 
 
+def test_the_executor_that_answers_a_login_stores_its_record(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The write the hub refuses until the owner decides (ADR-1027 section 12): a stored request becomes a login and
+    the hold is lifted, so the only successful answer of `PUT /v1/device/model-credentials/{owner}/{kind}` is here."""
+    user, central, kind = desk.scene.writer, executor(desk), sealed.GOOGLE_SUBSCRIPTION
+    request = send(desk, user, central, "model.check", {"kind": kind}).json()["request_id"]
+    desk.world.rows("UPDATE hub.device_request SET kind = 'model.login' WHERE id = %s RETURNING id", request)
+    monkeypatch.setattr(store, "OPEN_KINDS", frozenset())
+    body = {"record": record(desk, user, [central], kind=kind, author=central), "expected_version": 0}
+    answer = desk.client(central).put(
+        f"/v1/device/model-credentials/{user.id}/{kind}", json={**body, "request_id": request}
+    )
+    assert (answer.status_code, answer.json()) == (200, {"version": 1})
+    assert [row[1:3] for row in rows(desk, user)] == [(kind, 1)]
+
+
 def test_the_model_access_purpose_names_central_executors_only() -> None:
     rows_in = [
         {"device_id": "a-runner", "online": True, "org_id": "o", "can": [], "wg_ids": [], "kind": "platform"},

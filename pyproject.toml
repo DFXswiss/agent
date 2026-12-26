@@ -56,7 +56,8 @@ hub = [
   "fastapi>=0.115.0",
   "uvicorn[standard]>=0.32.0",
   "psycopg[binary]>=3.2",
-  "psycopg-pool>=3.2",
+  # pinned exactly: `agent_hub.db.opener` and `HubPool` rely on its behaviour (tests/platform/hub/db/test_opener.py)
+  "psycopg-pool==3.3.4",
   "cryptography>=50",
   "httpx>=0.27.0",
   "websockets>=13",
@@ -74,6 +75,8 @@ platform-test = [
   "mypy==2.4.1",
   "types-jsonschema",
   "types-PyYAML",
+  # the version of the extra `hub`, so that the tests run with what the hub runs with
+  "psycopg-pool==3.3.4",
 ]
 # Mailbox and login automation of the runner (docs/platform/spec/05-runner.md section 11).
 login = ["playwright>=1.65"]
