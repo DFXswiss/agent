@@ -5,8 +5,10 @@ section 9).
 request of a core repository comes from the hub's reader while it keeps it fresh (`hubpull.brief`, ADR-1417 amendment
 of 2026-12-21: no request to GitHub, `hub_read_at` names its age), else it is read with one GraphQL query
 (`pullquery.brief`, on the `graphql` budget), with the REST reads below as the fallback, and is the same either way.
-The full answer: `GET /repos/{r}/pulls/{n}`,
-`GET /repos/{r}/pulls/{n}/files` and `GET /repos/{r}/issues/{n}/comments` (both paginated). Patches are included
+The full answer: the pull request and its comments from the hub's mirror while the hub keeps them current, and its
+files from the comparison of its two commits, which is asked once per head (`mirror`, ADR-2032 S9b); each part the hub
+does not answer from GitHub: `GET /repos/{r}/pulls/{n}`, `GET /repos/{r}/pulls/{n}/files` and
+`GET /repos/{r}/issues/{n}/comments` (both paginated). Patches are included
 while their total stays within 1 MiB **and** the whole result within `RESULT_BUDGET` bytes of body JSON (the bound of
 the session's answer; the `operation.result` event carries only the stored form without patches,
 `operations.contentfree.result`, owner decision of 2026-12-12); every patch left out sets `truncated`.
@@ -65,7 +67,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from agent_runner.crypto.encoding import body_json
-from agent_runner.github import app, hubpull, merge, ops, pull_page, pullbatch, pullquery
+from agent_runner.github import app, hubpull, merge, mirror, ops, pull_page, pullbatch, pullquery
 from agent_runner.github.client import GitHubClient, GitHubError, ReadyRefused, TextRefused
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.operations.rules import branch_valid
@@ -243,6 +245,21 @@ async def _brief_read(ctx: OperationContext, client: GitHubClient, repo: str, nu
     return await _brief(client, repo, result, cut_title, state)
 
 
+async def _changed_files(client: GitHubClient, repo: str, number: int, kept: dict[str, Any] | None) -> list[Any]:
+    """The changed files of the pull request: of `kept`, the hub's, from the comparison of its commits (`mirror.files`),
+    else its own list at GitHub."""
+    found = None if kept is None else await mirror.files(client, repo, kept)
+    return await client.items(f"/repos/{repo}/pulls/{number}/files") if found is None else found
+
+
+async def _written_comments(
+    ctx: OperationContext, client: GitHubClient, repo: str, number: int, kept: dict[str, Any] | None
+) -> list[Any]:
+    """The comments of the pull request: the hub's when it answered the pull request (`kept`), else GitHub's list."""
+    found = None if kept is None else await mirror.comments(ctx, repo, number)
+    return await client.items(f"/repos/{repo}/issues/{number}/comments") if found is None else found
+
+
 async def get_pull_request(ctx: OperationContext, client: GitHubClient) -> dict[str, Any]:
     repo, number = str(ctx.params["repo"]), int(ctx.params["number"])
     if app.brief_read(ctx.params):
@@ -250,8 +267,10 @@ async def get_pull_request(ctx: OperationContext, client: GitHubClient) -> dict[
     offset = int(ctx.params.get("body_offset", 0))
     # one read of the pull request, no wait for `mergeable` (module docstring); a continuation reads no files,
     # comments or patches
-    pull = await read_pull(client, repo, number, settled=False)
+    kept = await mirror.pull(ctx, repo, number)
+    pull = await read_pull(client, repo, number, settled=False) if kept is None else kept
     result, cut_title, cut_body = _header(pull)
+    client.saw_commit(repo, result["head"]["sha"])
     result.update(mergeability(pull))
     result.update(review2_of(repo, result, _task_of(ctx)))
     truncated = cut_title or cut_body
@@ -263,14 +282,14 @@ async def get_pull_request(ctx: OperationContext, client: GitHubClient) -> dict[
         fit(result, ("body", "title"), continued="body")
         return follow(result, text)
     files: list[tuple[dict[str, Any], str | None]] = []
-    for item in await client.items(f"/repos/{repo}/pulls/{number}/files"):
+    for item in await _changed_files(client, repo, number, kept):
         found = _file(item)
         if found is None or len(files) >= MAX_FILES:
             truncated = True
             continue
         files.append(found)
     comments: list[dict[str, Any]] = []
-    for item in await client.items(f"/repos/{repo}/issues/{number}/comments"):
+    for item in await _written_comments(ctx, client, repo, number, kept):
         made = comment_entry(item)
         if made is None or len(comments) >= MAX_COMMENTS:
             truncated = True

@@ -2914,7 +2914,7 @@ Deltas of different subscriptions are not merged.
   A covered link whose assignment names no state of it any more (its reader's state is no longer served) is read as before, unless the hub named its merge: the hub books nothing for it then and takes the device's report again.
   A covered link the assignment no longer names at all is read as before too, unless the hub named its merge: the hub books its end without the watch's report then.
   The round logs `pr_outcome_uncovered` with the reason `hub_not_assigned`, `hub_not_serving` or `hub_not_covering` once when such a coverage ends; an assignment that cannot be asked ends none.
-  The first round after a start waits for the watch's first assignment, at most one round, and the review facts of a covered merge take its head and base from the hub; the head, base and rule of the base are read once per merged head.
+  The first round after a start waits for the watch's first assignment, at most one round, and the review facts of a covered merge take its head and base from the hub; the head, base and rule of the base are read once per merged head, and the repository's rule once per round and identity (#3054).
   A merged one carries its A38 review facts at the merged head (`reviews`, ADR-1153): `unread` until the hub's answer
   asked for them (`read_reviews`) and the device read them with the same identity after that report, both `none` for a
   base whose rule asks no A38 reviews; the hub names the session that gets the instruction of a merge obligation
@@ -4844,9 +4844,10 @@ which the watch reports as it is, with no read of the pull request for its state
 A `conflict` of such a link needs no confirmation and no read at all: it is told on exactly the head and base tip the hub names (ADR-1316 P9a).
 The device reads GitHub with the task's identity only while the hub's `text_due` holds (its head, base, base tip or GitHub's `updated_at` moved since the mark of the last judgement): the pull request for its title and text, the base tip, the rule on a new tip and the changed files when the text changed;
 that judgement goes back with the hub's `text_mark`, and a failure of that read changes no state.
+Where the item names the hub's own judgement that the title and text keep the rule (`text_kept`, #3054), the watch reports no code under the hub's mark and reads nothing at GitHub (`watch._hub_kept`).
 Once the identity is picked and its client exists, that read is named to the round's GraphQL query of that client's key alone (`BackgroundPulls`, ADR-809 §3; `pullbatch.want`), and a link whose identity is ruled out names nothing.
 The pull request is taken from that query only when the query holds it, the answer holds the title, the text and the changed file count, and its author is a user or a bot (`pullbatch.pull` with `text`), else read with REST as before; the base tip comes from the query where it names the base branch.
-While GitHub computes the merge state the query's count of changed files is unknown: a text judged before needs none, and a new one reads it from the query asked again, then with one REST read (`pulls.read_counted`, ADR-2032 S11).
+While GitHub computes the merge state the query's count of changed files is unknown: a text judged before needs none, and a new one takes the count the item names for exactly that head (`changed_files`, #3054), else reads it from the query asked again, then with one REST read (`pulls.read_counted`, ADR-2032 S11).
 A covered link whose item carries no `pull` is `checking` and read nowhere (ADR-1316 section 5, no device fallback), also one whose named pull request the hub's records do not tie to the link's task (the hub names `untied` past the bound; an `unbound` of an older hub is ignored).
 A link the reader does not cover (another organization, a repository it does not read, an older hub without `core_repos`) is read as above.
 A conflict the hub reports as told (`told_key`) is not told again.
@@ -5319,6 +5320,11 @@ Pipeline for every `request_operation`:
     For `kept` true the answer is the hub's state with `hub_read_at` and no request to GitHub; a guest without `HUB-PULL-STATE` gets it without `hub_read_at`.
     For `kept` false, and for `404` of a hub of before the route, the brief read goes to GitHub as described above.
     A hub out of reach, `429` or `5xx` fails the read `hub_unreachable` (retried); another refusal or an answer outside the contract fails it `upstream_error`.
+    A full read asks the hub's mirror the same way (ADR-2032 S9b, #3054, `github.mirror`): the pull request from `GET /v1/device/github-mirror/{owner}/{name}/pulls/{number}`, its comments from `.../issues/{number}/comments`.
+    Its files with their patches then come from `GET /repos/{r}/compare/{base}...{head}` with both commits named by their SHA, which the response cache keeps for good, so one head costs one request and a second read none;
+    a comparison that does not list exactly the pull request's `changed_files`, or a pull request of more than 300, is read from `/files` as before.
+    `github.list_reviews` takes the head and GitHub's reviews from the mirror (`.../pulls/{number}/reviews`, S9c).
+    Each part the hub does not answer is read at GitHub as described above; `projecting` is asked again after 1 s and 2 s first.
 - Type: `github.create_branch`
   - Steps: `GET /repos/{r}/git/ref/heads/{from}` (or commit sha) → `POST /repos/{r}/git/refs`; through the fork (HOT-33, below): `POST /repos/{r}/forks` when there is none yet → `POST /repos/{fork}/merge-upstream {branch: from}` (a `from` that names a branch) → `POST /repos/{fork}/git/refs`;
     with a company account's GitHub App the token asks for `workflows: write` only when the new ref brings a change below `.github/workflows/` against the default branch or holds a file there that differs from the default branch's (`push.app_widens_new_ref`, ADR-681 §2)
@@ -5433,6 +5439,8 @@ Pipeline for every `request_operation`:
 - Type: `github.get_job_logs` (ADR-552)
   - Steps: the runs: `GET /repos/{r}/actions/runs/{run_id}`, or the head of `GET /pulls/{n}` / the commit of `GET /commits/{ref}` → `GET /actions/runs?head_sha=<sha>` (newest 20) → per run `GET /actions/runs/{id}/jobs` (paginated), the failed jobs (at most 20) → per job `GET /actions/jobs/{id}/logs`:
     GitHub's redirect to the plain text log followed once without the token (any `https` URL without credentials, `client.log_allowed`), streamed into the excerpts (`github.joblogs`) in pieces off the event loop (`bulkio.run`), at most 64 MiB per log; `404`/`410` of a log → `log: "missing"`
+    With `number` or `ref` the head and its runs come from the hub first (`GET /v1/device/github-mirror/{owner}/{name}/actions/runs`, ADR-2032 S9e, #3054, `github.mirror`), and the jobs are then asked only for the runs the hub names `failed`.
+    What the hub does not answer, and `run_id`, is read at GitHub as described above.
 - Type: `github.rerun` (ADR-552)
   - Steps: pre-check: `GET /repos/{r}` → `GET /actions/runs/{run_id}` (finished) → the pull requests of the task (`results.task_pulls`: this device's `github.create_pull_request` operations, then the hub's registration) → `GET /pulls/{n}` until one's head repository and branch (or head commit) are the run's;
     the run's attempt is a dedupe field · executor: `GET /actions/runs/{run_id}` again (a higher attempt: started already, success) → `POST /actions/runs/{run_id}/rerun-failed-jobs` or `…/rerun`; `403` without an access step, `409`, `422` → `rights_denied`
@@ -5495,6 +5503,7 @@ Since 2026-12-23 (#2272) a `push` ends every kept answer of the repository excep
 fallback time (10 min live, else 60 s), and answers `wait_ended` `finished`, `no_checks` (a commit without checks is waited for until a read after the fallback
 time still finds none), `timed_out` or `restart` (a drain began;
 checked at least every 30 s).
+Each read of the checks, also the ones of the wait, asks the hub's mirror first (`GET /v1/device/github-mirror/{owner}/{name}/checks`, ADR-2032 S9e, #3054) and GitHub only for what the hub does not answer.
 Error mapping of every GitHub type: `401` → `github_not_connected` (token revoked or expired; in a formal check that
 reaches GitHub this holds the operation for a new connection, §12 step 3); `404` → `not_found`; `410` (issues disabled in the repository) → `not_found` with
 "Issues are disabled in this repository."; `403` with `x-github-sso: required…` → `upstream_error` with a message

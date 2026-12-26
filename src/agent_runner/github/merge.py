@@ -1,6 +1,7 @@
 """Reviews, checks and the merge of a pull request (KOR-51, ADR-094 sections 4-6; 03-api.md section 9).
 
-- `github.list_reviews`: `GET /repos/{r}/pulls/{n}` (the head) and `GET …/pulls/{n}/reviews` (GitHub's reviews, the
+- `github.list_reviews`: the head and GitHub's reviews from the hub's mirror while it keeps them current (`mirror`,
+  ADR-2032 S9c), else `GET /repos/{r}/pulls/{n}` (the head) and `GET …/pulls/{n}/reviews` (GitHub's reviews, the
   newest `REVIEWS_SHOWN`; bodies cut to the contract's length), and the platform verdicts this device knows for the
   pull request (the newest `VERDICTS_SHOWN`; `truncated` when either list had more) within the session's reach (its
   task for reach `task`, its workgroup otherwise; `reviews.store`), and every verdict of the session's task for the pull
@@ -8,7 +9,8 @@
   task's operations and their signed results: a review subagent placed on another device, an earlier session of the
   task elsewhere), each once; `truncated` also when such verdicts could not all be read (the hub did not answer, or a
   registered verdict did not open), so a missing verdict is never silent.
-- `github.get_checks`: `GET …/commits/{ref}/check-runs` (every page, up to `CHECKS_SHOWN` runs; a commit with more is
+- `github.get_checks`: the hub's mirror while it keeps the checks current (`mirror.checks`, ADR-2032 S9d), else
+  `GET …/commits/{ref}/check-runs` (every page, up to `CHECKS_SHOWN` runs; a commit with more is
   an `invalid_response`, so no run beyond the first page is ever missed, ADR-692) and `GET …/commits/{ref}/status` of
   the commit `ref` names: every check run `{name, status, conclusion}` and the newest status per context
   `{context, state}` (at most `CHECKS_SHOWN` each, `truncated`) and one `state`: `failure` when a finished run or a
@@ -74,6 +76,7 @@ from agent_runner.github import (
     events,
     migration_note,
     migration_numbers,
+    mirror,
     ops,
     pull_text,
     push,
@@ -154,9 +157,12 @@ def _review(item: object) -> tuple[dict[str, Any], tuple[str | None, str, str | 
     return entry, (author, state, commit)
 
 
-async def _reviews(github: GitHubClient, repo: str, number: int) -> list[tuple[dict[str, Any], Any]]:
-    items = await github.items(f"/repos/{repo}/pulls/{number}/reviews")
+def _review_entries(items: list[Any]) -> list[tuple[dict[str, Any], Any]]:
     return [found for found in map(_review, items) if found is not None]
+
+
+async def _reviews(github: GitHubClient, repo: str, number: int) -> list[tuple[dict[str, Any], Any]]:
+    return _review_entries(await github.items(f"/repos/{repo}/pulls/{number}/reviews"))
 
 
 def checks_state(runs: list[dict[str, Any]], statuses: list[dict[str, Any]]) -> str:
@@ -227,6 +233,23 @@ async def checks_of(github: GitHubClient, repo: str, ref: str, *, suites: bool =
     }
 
 
+async def session_checks(ctx: OperationContext, github: GitHubClient, repo: str, ref: str) -> dict[str, Any]:
+    """The checks of `ref` as `checks_of` answers them, from the hub's mirror while it keeps them current (`mirror`,
+    ADR-2032 S9d), else from GitHub."""
+    kept = await mirror.checks(ctx, repo, ref)
+    if kept is None:
+        return await checks_of(github, repo, ref)
+    sha = ops.text(kept.get("head_sha"), ops.SHA_RE)
+    github.saw_commit(repo, sha)
+    runs = [{**ops.obj(run), "name": str(ops.obj(run).get("name"))[:NAME_LENGTH]} for run in kept["check_runs"]]
+    statuses = [
+        {**ops.obj(status), "context": str(ops.obj(status).get("context"))[:NAME_LENGTH] or "default"}
+        for status in kept["statuses"]
+    ]
+    state = checks_state(runs, statuses)
+    return {"sha": sha, "state": state, "check_runs": runs, "statuses": statuses, "truncated": False}
+
+
 async def _with_task_verdicts(
     ctx: OperationContext, local: list[store.Verdict], repo: str, number: int
 ) -> tuple[list[store.Verdict], bool]:
@@ -269,8 +292,11 @@ async def _with_task_verdicts(
 
 async def list_reviews(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
     repo, number = str(ctx.params["repo"]), int(ctx.params["number"])
-    pull = await _pull(github, repo, number)
-    found = [entry for entry, _key in await _reviews(github, repo, number)]
+    kept = await mirror.pull(ctx, repo, number)
+    head = ops.text(kept["head"]["sha"], ops.SHA_RE) if kept else (await _pull(github, repo, number))["head_sha"]
+    listed = None if kept is None else await mirror.reviews(ctx, repo, number)
+    items = await github.items(f"/repos/{repo}/pulls/{number}/reviews") if listed is None else listed
+    found = [entry for entry, _key in _review_entries(items)]
     reach = await profile_check.reach(ctx.context.pool, ctx.session.id, ctx.session.parent_id)
     async with store_session(ctx.context.pool) as conn:
         verdicts = await store.verdicts(
@@ -279,7 +305,7 @@ async def list_reviews(ctx: OperationContext, github: GitHubClient) -> dict[str,
     verdicts, complete = await _with_task_verdicts(ctx, verdicts, repo, number)
     return {
         "number": number,
-        "head_sha": pull["head_sha"],
+        "head_sha": head,
         "reviews": found[-REVIEWS_SHOWN:],
         "verdicts": [verdict.as_json(_time(verdict.created_at)) for verdict in verdicts[-VERDICTS_SHOWN:]],
         "truncated": len(found) > REVIEWS_SHOWN or len(verdicts) > VERDICTS_SHOWN or not complete,
@@ -295,7 +321,7 @@ async def _draining(pool: Any, now: datetime) -> bool:
 
 
 async def get_checks(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
-    """The checks of `ref` (`checks_of`); with `wait_seconds` (ADR-798 A1.5) the operation waits while they are
+    """The checks of `ref` (`session_checks`); with `wait_seconds` (ADR-798 A1.5) the operation waits while they are
     `pending` for GitHub to tell the hub of a change of the commit's checks (`events.wait`; of the commit the last read
     named - a branch's head may move, and the wait follows it), reads them again after such an event or after the
     fallback time without one (`events.fallback_s`), and answers once they are no longer `pending`, the
@@ -307,10 +333,10 @@ async def get_checks(ctx: OperationContext, github: GitHubClient) -> dict[str, A
     repo, ref = str(ctx.params["repo"]), str(ctx.params["ref"])
     wait = float(ctx.params.get("wait_seconds", 0))
     if wait <= 0:
-        return await checks_of(github, repo, ref)
+        return await session_checks(ctx, github, repo, ref)
     context, meter = ctx.context, github.meter
     start = github.wall()
-    found, sha, since = await _read_checks(context, github, repo, ref)
+    found, sha, since = await _read_checks(ctx, github, repo, ref)
     last_read = github.wall()
     ended, polled = "finished", False
     while found["state"] == "pending" or (found["state"] == "none" and not polled):
@@ -329,7 +355,7 @@ async def get_checks(ctx: OperationContext, github: GitHubClient) -> dict[str, A
             continue
         meter.webhook("woken_event" if came else "woken_poll")
         polled = not came  # a read after the fallback time: `none` now means the commit runs no CI
-        found, sha, since = await _read_checks(context, github, repo, ref)
+        found, sha, since = await _read_checks(ctx, github, repo, ref)
         last_read = github.wall()
     if ended == "finished" and found["state"] == "none":
         ended = "no_checks"
@@ -337,12 +363,13 @@ async def get_checks(ctx: OperationContext, github: GitHubClient) -> dict[str, A
 
 
 async def _read_checks(
-    context: Any, github: GitHubClient, repo: str, ref: str
+    ctx: OperationContext, github: GitHubClient, repo: str, ref: str
 ) -> tuple[dict[str, Any], str, events.Since]:
     """One read of the checks of `ref` for a wait: the answer, the commit it names - a branch's may move between two
     reads, and the wait follows it - and what the next wait compares (`events.Since`)."""
+    context = ctx.context
     before = events.generation(context, repo)
-    found = await checks_of(github, repo, ref)
+    found = await session_checks(ctx, github, repo, ref)
     sha = str(found["sha"])
     return found, sha, events.Since(before, events.sha_generation(context, repo, sha))
 

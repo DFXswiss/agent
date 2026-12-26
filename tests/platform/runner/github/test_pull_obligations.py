@@ -311,7 +311,9 @@ def test_the_fallback_model_the_hub_names_reaches_the_read_of_the_facts(monkeypa
     assert obligations.kept(env).owed["op"].fallback == "base-1"
     asked: list[Any] = []
 
-    async def merged_of(client: Any, repo: str, number: int, pulled: Any = None) -> obligations.Merged:
+    async def merged_of(
+        client: Any, repo: str, number: int, pulled: Any = None, *, rules: Any = None
+    ) -> obligations.Merged:
         return obligations.Merged("a" * 40, "develop", None)
 
     async def facts_at(client: Any, repo: str, number: int, merged: Any, *, fallback: str | None = None) -> Any:

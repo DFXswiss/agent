@@ -458,6 +458,11 @@ AUDIT_ACTIONS = frozenset(
         "read.device.core_local_ci",  # pull request records, `agent_hub.records.device_local_ci`
         "read.device.core_repos",
         "read.device.core_pull",  # ADR-1417 amendment of 2026-12-21
+        "read.device.github_mirror_pull",  # ADR-2032 S9b and S9c, `agent_hub.ghmirror.sessionread`
+        "read.device.github_mirror_comments",
+        "read.device.github_mirror_reviews",
+        "read.device.github_mirror_checks",  # ADR-2032 S9d and S9e, `agent_hub.ghmirror.sessionchecks`
+        "read.device.github_mirror_runs",
         "read.device.core_reviews",  # pull request records, `agent_hub.pulls.device_reviews`
         "read.device.attachment.chunk",
         "read.workgroup.attachment.chunk",

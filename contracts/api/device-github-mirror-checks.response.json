@@ -1,0 +1,97 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-github-mirror-checks.response.json",
+  "title": "GET /v1/device/github-mirror/{owner}/{name}/checks response",
+  "description": "The checks of a commit as the hub's mirror holds them while the pull reader found the same state (ADR-2032 S9d, agent_hub.ghmirror.sessionchecks): the latest check runs and each status context at its newest status. The commit is named by ref, a full SHA or a branch name, or by number, a pull request's (exactly one); head_sha is that commit.  kept false carries only the reason: session (the named session is not placed on this device), access (the operation is not one of this session that this read serves), scope (another organization or no listed core repository), not_current (the reader or the mirror is behind, or they disagree), projecting (a stored delivery of the repository is not in the mirror yet: ask again shortly with through, the last such delivery), incomplete (the mirror does not hold everything), written (the session's task has a write the hub may not have read). The device then reads GitHub as before.",
+  "type": "object",
+  "properties": {
+    "kept": {
+      "type": "boolean"
+    },
+    "reason": {
+      "type": "string",
+      "enum": [
+        "session",
+        "access",
+        "scope",
+        "not_current",
+        "projecting",
+        "incomplete",
+        "written"
+      ]
+    },
+    "through": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "as_of": {
+      "$ref": "../common.json#/$defs/time"
+    },
+    "head_sha": {
+      "type": "string",
+      "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+    },
+    "check_runs": {
+      "type": "array",
+      "maxItems": 300,
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "status": {
+            "type": "string",
+            "pattern": "^[a-z_]{1,64}$"
+          },
+          "conclusion": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z_]{1,64}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "status",
+          "conclusion"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "statuses": {
+      "type": "array",
+      "maxItems": 300,
+      "items": {
+        "type": "object",
+        "properties": {
+          "context": {
+            "type": "string",
+            "maxLength": 1024
+          },
+          "state": {
+            "type": "string",
+            "pattern": "^[a-z_]{1,64}$"
+          }
+        },
+        "required": [
+          "context",
+          "state"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "kept"
+  ],
+  "additionalProperties": false
+}

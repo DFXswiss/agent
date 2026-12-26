@@ -1,0 +1,158 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-github-mirror-pull.response.json",
+  "title": "GET /v1/device/github-mirror/{owner}/{name}/pulls/{number} response",
+  "description": "One pull request of a core repository as the delivery the hub's mirror names holds it (ADR-2032 S9b, agent_hub.ghmirror.sessionread); as_of is GitHub's time of it, mergeable the reader's for the present head, null while GitHub computes it, and ci the reader's word for the checks of that head. kept false carries only the reason: session (the named session is not placed on this device), access (the operation is not one of this session that this read serves), scope (another organization or no listed core repository), not_current (the reader or the mirror is behind, or they disagree), projecting (a stored delivery of the repository is not in the mirror yet: ask again shortly with through, the last such delivery), incomplete (the mirror does not hold everything), written (the session's task has a write the hub may not have read). The device then reads GitHub as before.",
+  "type": "object",
+  "properties": {
+    "kept": {
+      "type": "boolean"
+    },
+    "reason": {
+      "type": "string",
+      "enum": [
+        "session",
+        "access",
+        "scope",
+        "not_current",
+        "projecting",
+        "incomplete",
+        "written"
+      ]
+    },
+    "through": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "as_of": {
+      "$ref": "../common.json#/$defs/time"
+    },
+    "pull": {
+      "type": "object",
+      "properties": {
+        "number": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 1024
+        },
+        "body": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 1048576
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "open",
+            "closed"
+          ]
+        },
+        "draft": {
+          "type": "boolean"
+        },
+        "html_url": {
+          "type": "string",
+          "maxLength": 2048
+        },
+        "changed_files": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "head": {
+          "type": "object",
+          "properties": {
+            "ref": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255
+            },
+            "sha": {
+              "type": "string",
+              "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+            }
+          },
+          "required": [
+            "ref",
+            "sha"
+          ],
+          "additionalProperties": false
+        },
+        "base": {
+          "type": "object",
+          "properties": {
+            "ref": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255
+            },
+            "sha": {
+              "type": "string",
+              "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+            }
+          },
+          "required": [
+            "ref",
+            "sha"
+          ],
+          "additionalProperties": false
+        },
+        "mergeable": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ci": {
+          "type": "string",
+          "enum": [
+            "success",
+            "failure",
+            "pending",
+            "none"
+          ]
+        }
+      },
+      "required": [
+        "number",
+        "title",
+        "body",
+        "state",
+        "draft",
+        "html_url",
+        "changed_files",
+        "head",
+        "base",
+        "mergeable",
+        "ci"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "kept"
+  ],
+  "additionalProperties": false
+}

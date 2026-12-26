@@ -34,6 +34,8 @@ class Call(NamedTuple):
     answer: Mapping[str, Any] = NONE
 
 
+READING: Mapping[str, str] = {"session": "{session}", "operation": "{operation}"}
+
 CALLS: dict[str, Call] = {
     "GET /v1/community": Call("member", "community", answer={"epoch": ..., "wrap": ...}),
     "GET /v1/device/core-local-ci/{owner}/{name}/{number}": Call(
@@ -44,6 +46,24 @@ CALLS: dict[str, Call] = {
     ),
     "GET /v1/device/core-reviews/{owner}/{name}/{head}": Call(
         "device", "pull", query={"number": "{number}"}, answer={"records": True, "review1": ..., "review2": ...}
+    ),
+    "GET /v1/device/github-mirror/{owner}/{name}/pulls/{number}": Call(
+        "device", "mirrored", query=READING, answer={"kept": True, "pull": ...}
+    ),
+    "GET /v1/device/github-mirror/{owner}/{name}/issues/{number}/comments": Call(
+        "device", "mirrored", query=READING, answer={"kept": True, "comments": ...}
+    ),
+    "GET /v1/device/github-mirror/{owner}/{name}/pulls/{number}/reviews": Call(
+        "device", "mirrored", query={**READING, "operation": "{listing}"}, answer={"kept": True, "reviews": ...}
+    ),
+    "GET /v1/device/github-mirror/{owner}/{name}/checks": Call(
+        "device", "mirrored_checks", query={**READING, "number": "{number}"}, answer={"kept": True, "check_runs": ...}
+    ),
+    "GET /v1/device/github-mirror/{owner}/{name}/actions/runs": Call(
+        "device",
+        "mirrored_checks",
+        query={**READING, "operation": "{listing}", "number": "{number}"},
+        answer={"kept": True, "runs": ...},
     ),
     "GET /v1/device/guest-links": Call("platform", "guest", answer={"links": ...}),
     "GET /v1/device/images": Call("platform", "images_built", answer={"images": ..., "builds": ...}),

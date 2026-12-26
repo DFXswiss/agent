@@ -252,12 +252,22 @@ def parse_released(text: str) -> Released:
     return Released(stems, int(seed["release"]))
 
 
-def _requirements_only(patch: object) -> bool:
-    """Whether every changed line of a file's `patch` is a `-- requires:` line."""
+REQUIREMENTS_ONLY = "requirements_only"
+"""The key of a changed file kept without its patch (`agent_hub.automerge.hubfacts.AppRead`): what
+`requirements_only` said of it while the patch was read."""
+
+
+def requirements_only(item: Mapping[str, Any]) -> bool:
+    """Whether every changed line of the file's `patch` is a `-- requires:` line."""
+    patch = item.get("patch")
     if not isinstance(patch, str):
         return False
     changed = [line[1:] for line in patch.splitlines() if line[:1] in ("+", "-")]
     return bool(changed) and all(REQUIRES_LINE_RE.fullmatch(line.strip()) for line in changed)
+
+
+def _only_requirements(item: Mapping[str, Any]) -> bool:
+    return item.get(REQUIREMENTS_ONLY) is True or requirements_only(item)
 
 
 def changes_of(files: Iterable[Mapping[str, Any]]) -> list[Change]:
@@ -271,7 +281,7 @@ def changes_of(files: Iterable[Mapping[str, Any]]) -> list[Change]:
         previous, sha = (value if isinstance(value, str) else None for value in (previous, sha))
         count = item.get("changes")
         kept = type(count) is int and count == 0
-        found.append(Change(path, str(status), previous, sha, kept, _requirements_only(item.get("patch"))))
+        found.append(Change(path, str(status), previous, sha, kept, _only_requirements(item)))
     return found
 
 

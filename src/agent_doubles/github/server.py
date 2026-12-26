@@ -327,6 +327,7 @@ ROUTES = (
     Route("GET", "/repos/{owner}/{repo}/commits/{ref}", "api", "commit"),
     Route("GET", "/repos/{owner}/{repo}/tarball/{ref}", "api", "tarball"),
     Route("GET", "/repos/{owner}/{repo}/contents/{path}", "api", "contents"),
+    Route("GET", "/repos/{owner}/{repo}/contents", "api", "contents"),
     Route("GET", "/codeload/{owner}/{repo}/legacy.tar.gz/{ref}", "codeload", "codeload"),
     Route("GET", "/repos/{owner}/{repo}/git/ref/{ref}", "api", "get_ref"),
     Route("POST", "/repos/{owner}/{repo}/git/refs", "api", "create_ref"),
@@ -1589,7 +1590,7 @@ class _Handler(DoubleHandler):
         sha = repo.resolve(call.query.get("ref") or repo.default_branch)
         if sha is None:
             raise not_found()
-        path = call.params["path"].strip("/")
+        path = call.params.get("path", "").strip("/")
         tree = repo.tree_of(sha)
         files = repo.objects.files(tree)
         if path in files:

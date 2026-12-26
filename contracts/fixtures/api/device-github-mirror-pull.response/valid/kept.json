@@ -1,0 +1,23 @@
+{
+  "kept": true,
+  "as_of": "2026-12-26T20:10:00.000Z",
+  "pull": {
+    "number": 7,
+    "title": "Fewer GitHub requests",
+    "body": "What it does.",
+    "state": "open",
+    "draft": false,
+    "html_url": "https://github.com/example-org/repo/pull/7",
+    "changed_files": 3,
+    "head": {
+      "ref": "feature",
+      "sha": "1111111111111111111111111111111111111111"
+    },
+    "base": {
+      "ref": "develop",
+      "sha": "2222222222222222222222222222222222222222"
+    },
+    "mergeable": null,
+    "ci": "pending"
+  }
+}

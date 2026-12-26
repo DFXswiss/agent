@@ -1,0 +1,17 @@
+{
+  "kept": true,
+  "total": 1,
+  "version": 41,
+  "next": null,
+  "as_of": "2026-12-26T20:10:00.000Z",
+  "reviews": [
+    {
+      "id": 9002,
+      "user": null,
+      "state": "APPROVED",
+      "commit_id": "1111111111111111111111111111111111111111",
+      "submitted_at": "2026-12-26T20:00:00Z",
+      "body": ""
+    }
+  ]
+}

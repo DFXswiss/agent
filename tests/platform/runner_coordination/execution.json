@@ -199,6 +199,13 @@
     "agent_runner.github.hubpull": {
       "/v1/device/core-pulls/{owner}/{name}/{number}?session={session}": "execution:session"
     },
+    "agent_runner.github.mirror": {
+      "/v1/device/github-mirror/{owner}/{name}/actions/runs?session={session}&operation={operation}&{key}={value}": "execution:session",
+      "/v1/device/github-mirror/{owner}/{name}/checks?session={session}&operation={operation}&{key}={value}": "execution:session",
+      "/v1/device/github-mirror/{owner}/{name}/issues/{number}/comments?session={session}&operation={operation}&after={after}": "execution:session",
+      "/v1/device/github-mirror/{owner}/{name}/pulls/{number}/reviews?session={session}&operation={operation}&after={after}": "execution:session",
+      "/v1/device/github-mirror/{owner}/{name}/pulls/{number}?session={session}&operation={operation}": "execution:session"
+    },
     "agent_runner.github.release_review": {
       "/v1/device/requests/{}/release-review": "execution:support"
     },
@@ -349,6 +356,7 @@
     "agent_runner.github.a38": "execution:session",
     "agent_runner.github.access": "execution:session",
     "agent_runner.github.actions": "execution:session",
+    "agent_runner.github.absent": "execution:support",
     "agent_runner.github.app": "credential",
     "agent_runner.github.archives": "execution:session",
     "agent_runner.github.branches": "execution:session",
@@ -364,6 +372,7 @@
     "agent_runner.github.merge": "execution:session",
     "agent_runner.github.merge_base": "execution:session",
     "agent_runner.github.migration_numbers": "execution:session",
+    "agent_runner.github.mirror": "execution:session",
     "agent_runner.github.objects": "execution:support",
     "agent_runner.github.ops": "execution:support",
     "agent_runner.github.people": "execution:session",

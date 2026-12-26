@@ -1,0 +1,12 @@
+{
+  "kept": true,
+  "as_of": "2026-12-26T20:10:00.000Z",
+  "head_sha": "1111111111111111111111111111111111111111",
+  "check_runs": [],
+  "statuses": [
+    {
+      "context": "deploy",
+      "state": "SUCCESS"
+    }
+  ]
+}

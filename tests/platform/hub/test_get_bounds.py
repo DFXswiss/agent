@@ -142,6 +142,14 @@ BOUNDS: dict[str, str] = {
     # repositories its installation reaches, at most `agent_hub.pulls.tasks.DEVICE_LIST_MAX` (`pulls.tasks.device_list`)
     "/v1/device/core-repos": "capped:1000",
     "/v1/device/core-pulls/{owner}/{name}/{number}": ONE,  # ADR-1417 addendum of 2026-12-21 (`pulls.device_pull`)
+    # ADR-2032 S9b and S9c: one pull request; pages of its comments and reviews (`ghmirror.sessionread.PAGE`, 100)
+    "/v1/device/github-mirror/{owner}/{name}/pulls/{number}": ONE,
+    "/v1/device/github-mirror/{owner}/{name}/issues/{number}/comments": "capped:100",
+    "/v1/device/github-mirror/{owner}/{name}/pulls/{number}/reviews": "capped:100",
+    # ADR-2032 S9d and S9e: a head with more checks than `ghmirror.ci.MAX_ROWS` is not answered; the newest runs
+    # (`ghmirror.sessionchecks.RUNS_SHOWN`)
+    "/v1/device/github-mirror/{owner}/{name}/checks": "capped:300",
+    "/v1/device/github-mirror/{owner}/{name}/actions/runs": "capped:20",
     "/v1/device/moved-target-rule": "structural: the fixed text rule of the release (`movedtarget.rule.RULE`)",
     "/v1/device/core-reviews/{owner}/{name}/{head}": ONE,  # pull request records (`pulls.device_reviews`)
     "/v1/device/github-events": "capped:500",  # ADR-798 A1.3: a page of deliveries after a seq, `more` for the next

@@ -1,0 +1,18 @@
+{
+  "kept": true,
+  "as_of": "2026-12-26T20:10:00.000Z",
+  "head_sha": "1111111111111111111111111111111111111111",
+  "total": 1,
+  "runs": [
+    {
+      "id": 9003,
+      "name": "ci",
+      "event": "pull_request",
+      "status": "completed",
+      "conclusion": "failure",
+      "run_attempt": 1,
+      "html_url": "https://github.com/example-org/repo/actions/runs/9003",
+      "failed": true
+    }
+  ]
+}
