@@ -952,6 +952,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   With an older hub, which sends no `owner_requests`, both are the rows whose status asks their owner (`asksOwner`).
   ADR-1892 (switch `org_subscriptions`): an active admin of an organization also finds, on `/subscriptions` (the first ten, then "Show all {n}") and on `/subscriptions/all?waiting=1` (all of them), one section per organization "Waiting for your login or check as an admin of the organization" (`ui/subscriptions/OrgSubscriptions.tsx`).
   It holds exactly the organization's subscriptions the hub names in `owner_requests` of `GET /v1/orgs/{org}/subscriptions`, the cases the tile "Needs a decision" adds for the admin, each with its name and address opened with the organization's key, what it needs and since when.
+  While the hub has not checked the signature of some records yet (`unchecked`), the section also says how many checks are open and offers "Read again", because one of them can wait as well (ADR-1882, "Built: a limit per program" point 7).
   Each has "Log in now", one of the first agent program also "Own mailbox": the login goes to a device the hub names for the organization's key and its verified log confirms (`orgLoginDevices`), names the organization (`owner`, `org_id`), and its check for humans is shown and clicked here with the admin's own identity like an own one.
   The own mailbox is set, removed and checked under the organization's key.
   A subscription of the second agent program is logged in with its link and code, as on "Manage subscriptions" (`OrgProgramLogin`).
@@ -1638,8 +1639,12 @@ workgroup uploads nothing again and re-sends the identical prompt.
 
 ### 4.4 Countdown panel
 
-- Starts at `min(estimate_ms, 10000)` from the `POST /v1/tasks` response, counting down in whole seconds (tenths
-  below 3 s), rendered as large digits with a progress ring.
+- Starts at `min(estimate_ms, 10000)`, counting down in whole seconds (tenths below 3 s), rendered as large digits
+  with a progress ring.
+  The `POST /v1/tasks` response names the main session waiting without an estimate, because the scheduler's worker
+  places it right after the answer (`03-api.md` §4.6.1, ADR-2431 decision 9 as amended): the countdown starts from
+  the moment the session's `estimate_ms` arrives (SSE `session` frame, `GET /v1/sessions/{id}`; `estimatedAt` in
+  the store), or from the response when it already names one; until then the panel shows the waiting state below.
   **No spinner** anywhere in this panel.
 - Below: **status step list** built from `session_transition` rows (SSE `session` frames, `GET /v1/sessions/{id}`):
   `requested`, `vm_assigning`, `vm_ready`, `sandbox_ready`, `agent_starting`, `prompt_delivering`, `working`, each
@@ -6112,10 +6117,10 @@ The board is the hub's (`core/work/board.ts`): the client counts nothing of its 
   The focus stays on the control the move came from: on a phone the column switch follows the card to the column it waits in and stays there, and after a refusal it shows the card's old column.
   A card holds its handle, its link, the arrows and "Move to …" (three dots, named by the shared menu) in one line where the column is wide enough, else the controls stand below the link, so ten cards of a column keep the desktop page within the height of a calm page (C2).
 - **The hub's routes and the 100 ms rule** ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md)).
-  The page reads `GET /v1/orgs/{org}/topics/{topic}/boards` (not measured), `GET …/boards/{board}/view` (violation V21), `GET …/columns/{column}/cards` and `GET …/lanes` (violation V32) and `GET /v1/tasks/{task}/transitions` (not measured).
+  The page reads `GET /v1/orgs/{org}/topics/{topic}/boards` (partly measured, P-PR2817), `GET …/boards/{board}/view` (violation V21), `GET …/columns/{column}/cards` and `GET …/lanes` (violation V32) and `GET /v1/tasks/{task}/transitions` (partly measured, P-PR2900).
   It reads the sealed names through `GET /v1/scopes/{scope}/events` with `kinds=board.profile` (not measured: the route is open in the hub-call inventory, and its measurement M-PR2241 holds only the reads of `rule.profile`) and an epic of a lane through `GET /v1/tasks/{task}` (violation V60).
-  A quick filter that names a task by its key has the key resolved by the query module through `GET /v1/orgs/{org}/topics/{topic}/keys/{number}` (not measured), on the board and on both of its lists.
-  It writes with `PUT /v1/tasks/{task}/fields` (violation V39) and `POST /v1/tasks/rank` (not measured).
+  A quick filter that names a task by its key has the key resolved by the query module through `GET /v1/orgs/{org}/topics/{topic}/keys/{number}` (partly measured, P-PR2900), on the board and on both of its lists.
+  It writes with `PUT /v1/tasks/{task}/fields` (violation V39) and `POST /v1/tasks/rank` (partly measured, P-PR2817).
   It never reads one board alone (`GET /v1/orgs/{org}/boards/{board}`).
 - **The full list of a column** `/o/:org/topics/:topic/board/columns/:column` (list id `topic.board.cards`, the sub-page shell): every card of the column in the hub's order, of the board, the lane and the quick filters of the address, read in pages of 50 (`GET …/columns/{column}/cards`, "Load more"), with a search over key and title.
 - **The list of the lanes** `/o/:org/topics/:topic/board/lanes` (list id `topic.board.lanes`, the sub-page shell): every lane of the board's swimlane in the hub's order with its count, read in pages of 50 (`GET …/lanes`), each leading to its lane on the board.
@@ -6209,7 +6214,7 @@ The backlog and the sprints are the hub's (`core/work/sprints.ts`, [03-api.md](0
   Another topic clears the sprint chosen: the form never sends a sprint of another topic, which the hub refuses with the whole write of the fields.
 - **The hub's routes and the 100 ms rule** ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md)).
   The backlog, its parts, the sprints of a board, one sprint and the acts on a sprint are the violation V31; the board view stays V21, its column lists and lanes with `?sprint=` V32, and the fields route V39.
-  `POST /v1/tasks/rank`, `GET /v1/orgs/{org}/topics/{topic}/boards` and the read of the sealed names (`GET /v1/scopes/{scope}/events` with `kinds=sprint.profile`) are not measured.
+  `POST /v1/tasks/rank` and `GET /v1/orgs/{org}/topics/{topic}/boards` are partly measured (P-PR2817); the read of the sealed names (`GET /v1/scopes/{scope}/events` with `kinds=sprint.profile`) is not measured.
 
 ### 12.2 Performance budget
 
