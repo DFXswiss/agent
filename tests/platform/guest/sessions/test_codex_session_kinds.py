@@ -18,7 +18,7 @@ from typing import Any, cast
 
 import pytest
 
-from agent_guest import orchestrator, relay, sessions
+from agent_guest import harness, orchestrator, relay, sessions
 from agent_guest.control import ControlContext
 from agent_guest.prompts import PromptRegistry
 from agent_guest.sandbox import unit
@@ -190,6 +190,24 @@ def test_a_resume_continues_the_thread_and_the_first_prompt_carries_the_notice(
     assert manager.submit_codex(SESSION, FOLLOW_UP, "Next.") is True
     wait_for(lambda: len(records(context, "session.output")) == 2)
     assert turns(launcher)[1] == "Next."
+    manager.stop(SESSION)
+
+
+def test_the_first_prompt_carries_every_text_of_a_long_notice(
+    manager: sessions.SessionManager, context: ControlContext
+) -> None:
+    """Review 2 of #2945: only the first prompt hands the notice to this program, so it carries all of its texts."""
+    launcher = ThreadLauncher()
+    enable(manager, launcher)  # type: ignore[arg-type]
+    facts = [f"- fact {i:03d} " + "f" * 90 for i in range(200)]
+    manager.create(codex_request(resume_claude_session_id=THREAD, harness={"context_markdown": "\n".join(facts)}))
+    assert manager.start(SESSION) is True
+    wait_for(lambda: len(records(context, "session.output")) == 1)
+    [first] = turns(launcher)
+    assert first.count(harness.NOTICE_PREFIX) > 2
+    assert [line for line in first.split("\n") if line.startswith("- fact ")] == facts
+    assert first.endswith("\n\nSummarise the repository.")
+    assert manager.take_notice(SESSION) is None
     manager.stop(SESSION)
 
 

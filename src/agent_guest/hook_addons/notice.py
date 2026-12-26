@@ -7,11 +7,11 @@ yet therefore reach it through the hook path Claude Code does add to the convers
 ``PostToolUse`` and an accepted ``UserPromptSubmit`` (``call.decorate``; normally the resumed prompt itself) the
 addon asks the control process for the pending notice (api.sock op ``session.notice``), which is handed out once and
 becomes ``additionalContext`` (``contracts/mcp/objects.json#/$defs/session_notice``). It also tells what changed in the
-organization's skills (ADR-433 section 4, ``harness.skills_notice``), bounded so that the texts of one answer stay
-within the 10 000 characters Claude Code adds of a hook's context. It runs before the ping addon (module order), so a
-ping notice follows it after a blank line. ``Stop`` is never listed and a blocked prompt consumes nothing (GST-03: only
-consume what can be delivered). A failure of the op is counted by ``hooks.py`` as ``guest.error hook_handler_failed``;
-the notice then stays pending for the next answer.
+organization's skills (ADR-433 section 4). It is bounded (``harness.NOTICE_CHARS``) so that the texts of one answer
+stay within the 10 000 characters Claude Code adds of a hook's context; a longer one goes on in the next answers. It
+runs before the ping addon (module order), so a ping notice follows it after a blank line. ``Stop`` is never listed
+and a blocked prompt consumes nothing (GST-03: only consume what can be delivered). A failure of the op is counted by
+``hooks.py`` as ``guest.error hook_handler_failed``; the notice then stays pending for the next answer.
 """
 
 from __future__ import annotations

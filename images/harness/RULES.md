@@ -70,7 +70,7 @@ started with that set, pinned to one commit; the chat of the task names the comm
 The name and the description of every skill
 are under the heading `# Organization skills` of your instructions, one line each.
 Read a skill with `mcp__platform__read_skill` before work its description fits, and the files its `SKILL.md` names when
-you need them.
+you need them; a file that is not text, such as an image, comes as base64.
 When a session notice of the
 platform says that the skills changed, it replaces what your instructions and your earlier reads say about them;
 `mcp__platform__read_skill` without arguments lists the current ones.

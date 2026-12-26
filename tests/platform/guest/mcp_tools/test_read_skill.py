@@ -43,6 +43,11 @@ def md(name: str, description: str = "What it is for.", body: str = "") -> bytes
     return f"---\nname: {name}\ndescription: {description}\n---\n{body}".encode()
 
 
+def long_paths(char: str) -> list[str]:
+    """63 file paths of nearly the longest length, folders of at most 248 bytes."""
+    return ["/".join([f"{i:02d}", *[char * 62] * 4]) for i in range(63)]
+
+
 def _encoded(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).decode("ascii").rstrip("=")
 
@@ -108,7 +113,14 @@ def test_a_session_lists_reads_a_skill_and_a_file_it_names(
     }
     body = answer(mcp.tool("read_skill", {"skill": "review"}))
     files = ["SKILL.md", "notes/list.md"]
-    assert body == {"skill": "review", "path": "SKILL.md", "text": SKILL_MD, "next_offset": None, "files": files}
+    assert body == {
+        "skill": "review",
+        "path": "SKILL.md",
+        "text": SKILL_MD,
+        "next_offset": None,
+        "files": files,
+        "next_files_offset": None,
+    }
     named = answer(mcp.tool("read_skill", {"skill": "review", "path": "notes/list.md"}))
     assert named == {"skill": "review", "path": "notes/list.md", "text": "- tests\n", "next_offset": None}
     for value in (listed, body, named):
@@ -184,8 +196,10 @@ def test_every_unknown_name_gets_the_same_refusal_without_a_path_of_the_machine(
         {"skill": "\ud800"},
         {"skill": "review\udfff", "path": "SKILL.md"},
         {"skill": "review", "path": "\ud800.md"},
+        {"skill": "nothing", "files_offset": 0},
+        {"skill": "\ud800", "files_offset": 0},
     ]
-    code, message = read_skill.REFUSALS["not_found"]
+    code, message = read_skill.NOT_FOUND
     for arguments in asked:
         found = refused(mcp.tool("read_skill", arguments))
         assert found == {"error": code, "message": message}, arguments
@@ -195,17 +209,88 @@ def test_every_unknown_name_gets_the_same_refusal_without_a_path_of_the_machine(
     assert records(context, "platform.read") == []
 
 
-def test_a_file_that_is_no_text_and_a_path_without_a_skill_are_refused_with_the_reason(
+@pytest.mark.parametrize(
+    "data",
+    [
+        b"\x89PNG\r\n\x1a\n\x00\xff",
+        "Gr\u00fcezi\n".encode("latin-1"),
+        b"\xff" * skills.RAW_BYTES,
+        b"\xff" * (skills.RAW_BYTES + 1),
+        b"text " * 8000 + b"\xc3",
+        bytes(range(256)) * (skills.MAX_FILE_BYTES // 256),
+    ],
+    ids=["png", "latin-1", "one-page", "one-byte-more", "cut-character", "largest"],
+)
+def test_a_file_that_is_not_utf_8_comes_as_base64_pages_that_rebuild_it_exactly(
+    mcp: McpClient, install: Install, context: ControlContext, schemas: SchemaSet, data: bytes
+) -> None:
+    """Review 2 of #2945: a session can read every file of a skill."""
+    install({"review": {"SKILL.md": SKILL_MD.encode(), "logo.png": data}})
+    text, rebuilt, pages = "", b"", 0
+    offset: int | None = 0
+    while offset is not None:
+        assert offset == len(rebuilt)  # offsets count bytes of the file
+        page = answer(mcp.tool("read_skill", {"skill": "review", "path": "logo.png", "offset": offset}))
+        assert schemas.errors("mcp/tools/read_skill.output.json", page) == []
+        assert page["encoding"] == "base64"
+        assert len(page["text"]) <= skills.PAGE_CHARS
+        assert skills.encoded(page) <= skills.PAGE_BYTES
+        rebuilt += base64.b64decode(page["text"], validate=True)
+        text, offset, pages = text + page["text"], page["next_offset"], pages + 1
+    assert rebuilt == data
+    assert text == base64.b64encode(data).decode("ascii")
+    assert pages == -(-len(data) // skills.RAW_BYTES)
+    # any byte is a valid offset, one at or beyond the end an empty last page
+    odd = answer(mcp.tool("read_skill", {"skill": "review", "path": "logo.png", "offset": 1}))
+    assert base64.b64decode(odd["text"]) == data[1 : 1 + skills.RAW_BYTES]
+    end = answer(mcp.tool("read_skill", {"skill": "review", "path": "logo.png", "offset": len(data)}))
+    assert (end["text"], end["next_offset"], end["encoding"]) == ("", None, "base64")
+    assert "encoding" not in answer(mcp.tool("read_skill", {"skill": "review"}))
+    assert records(context, "platform.refused") == []
+
+
+def test_the_file_list_of_a_skill_goes_on_at_files_offset(
+    mcp: McpClient, install: Install, context: ControlContext, schemas: SchemaSet
+) -> None:
+    """Review 2 of #2945: the first answer for a skill names as many files as fit and says where the rest follows."""
+    named = long_paths("\U0001f600")
+    install({"review": {"SKILL.md": SKILL_MD.encode(), **dict.fromkeys(named, b"x")}})
+    first = answer(mcp.tool("read_skill", {"skill": "review"}))
+    assert first["text"] == SKILL_MD
+    assert schemas.errors("mcp/tools/read_skill.output.json", first) == []
+    listed, offset = list(first["files"]), first["next_files_offset"]
+    counts = [1]
+    while offset is not None:
+        found = answer(mcp.tool("read_skill", {"skill": "review", "files_offset": offset}))
+        assert set(found) == {"skill", "files", "next_files_offset"}
+        assert schemas.errors("mcp/tools/read_skill.output.json", found) == []
+        assert skills.encoded(found) <= skills.PAGE_BYTES
+        listed, offset = listed + found["files"], found["next_files_offset"]
+        counts.append(len(found["files"]))
+    assert listed == sorted(["SKILL.md", *named])
+    assert len(counts) > 2
+    assert records(context, "platform.read") == [{"tool": "read_skill", "result_count": count} for count in counts]
+    assert answer(mcp.tool("read_skill", {"skill": "review", "path": listed[-2]}))["text"] == "x"
+
+
+def test_arguments_that_do_not_go_together_are_refused_with_the_reason(
     mcp: McpClient, install: Install, context: ControlContext
 ) -> None:
-    install({"review": {"SKILL.md": SKILL_MD.encode(), "logo.png": b"\x89PNG\xff"}})
-    found = refused(mcp.tool("read_skill", {"skill": "review", "path": "logo.png"}))
-    assert (found["error"], found["message"]) == read_skill.REFUSALS["not_text"]
-    assert "UTF-8" in found["message"]
+    install({"review": {"SKILL.md": SKILL_MD.encode()}})
     found = refused(mcp.tool("read_skill", {"path": "SKILL.md"}))
     assert (found["error"], found["message"]) == ("params_invalid", read_skill.PATH_ALONE)
-    assert refused(mcp.tool("read_skill", {"offset": -1}))["error"] == "params_invalid"
-    assert records(context, "platform.refused") == [{"code": "params_invalid", "tool": "read_skill"}] * 3
+    alone: list[dict[str, Any]] = [
+        {"files_offset": 0},
+        {"skill": "review", "path": "SKILL.md", "files_offset": 0},
+        {"skill": "review", "offset": 0, "files_offset": 0},
+    ]
+    for arguments in alone:
+        found = refused(mcp.tool("read_skill", arguments))
+        assert (found["error"], found["message"]) == ("params_invalid", read_skill.FILES_OFFSET_ALONE)
+    outside: list[dict[str, Any]] = [{"offset": -1}, *({"skill": "review", "files_offset": n} for n in (-1, 65))]
+    for arguments in outside:
+        assert refused(mcp.tool("read_skill", arguments))["error"] == "params_invalid"
+    assert records(context, "platform.refused") == [{"code": "params_invalid", "tool": "read_skill"}] * 7
 
 
 def test_a_session_reads_only_its_own_set(mcp: McpClient, install: Install, other_session: Session) -> None:
@@ -217,7 +302,7 @@ def test_a_session_reads_only_its_own_set(mcp: McpClient, install: Install, othe
 
 def test_the_op_checks_its_arguments(api_client: ApiClient, install: Install) -> None:
     install({})
-    good: dict[str, Any] = {"session_id": SESSION_ID, "skill": None, "path": None, "offset": 0}
+    good: dict[str, Any] = {"session_id": SESSION_ID, "skill": None, "path": None, "offset": 0, "files_offset": None}
     assert api_client.call("skill.read", good) == {"result": {"skills": [], "next_offset": None}}
     changes: list[dict[str, Any]] = [
         {"session_id": 5},
@@ -225,6 +310,9 @@ def test_the_op_checks_its_arguments(api_client: ApiClient, install: Install) ->
         {"path": 5},
         {"offset": -1},
         {"offset": True},
+        {"files_offset": -1},
+        {"files_offset": True},
+        {"files_offset": "0"},
         {"more": 1},
     ]
     for change in changes:
@@ -264,7 +352,8 @@ def test_every_read_of_the_largest_file_of_the_largest_set_stays_within_100_ms(
     mcp: McpClient, install: Install, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """The rule of 100 ms per call: 64 skills of 64 files with long, deep paths, 1 MiB together, with one file of
-    256 KiB whose characters take the most work to cut into pages; every page and every other read, each on its own."""
+    256 KiB whose characters take the most work to cut into pages; every page and every other read, each on its own.
+    Then the same with a skill whose file list needs pages and one of 256 KiB that is not UTF-8."""
     slow = "\x01\U0001f600"
     largest = (slow * (skills.MAX_FILE_BYTES // len(slow.encode()))).encode()
     largest += b"x" * (skills.MAX_FILE_BYTES - len(largest))
@@ -280,7 +369,7 @@ def test_every_read_of_the_largest_file_of_the_largest_set_stays_within_100_ms(
     assert {len(files) for files in found.values()} == {64}
     install(found)
     others: list[dict[str, Any]] = [{}, {"skill": name}, {"skill": list(found)[-1], "path": "zz.md"}]
-    worst = {"list, SKILL.md and a small file": 0.0, "largest file": 0.0}
+    worst = {"list, SKILL.md and a small file": 0.0, "largest file": 0.0, "file list": 0.0, "base64": 0.0}
 
     def timed(kind: str, arguments: dict[str, Any]) -> Any:
         started = time.perf_counter()
@@ -296,6 +385,20 @@ def test_every_read_of_the_largest_file_of_the_largest_set_stays_within_100_ms(
         page = timed("largest file", {"skill": name, "path": last, "offset": offset})
         text, offset, pages = text + page["text"], page["next_offset"], pages + 1
     assert text.encode() == largest
+    binary = b"\xff" * skills.MAX_FILE_BYTES
+    found[name] = {"SKILL.md": md(name, "d" * 100), **dict.fromkeys(long_paths("\U0001f600"), b"x")}
+    second = list(found)[1]
+    found[second] = {"SKILL.md": md(second, "d" * 100), "logo.png": binary}
+    install(found)
+    for _ in range(10):
+        page = timed("file list", {"skill": name})
+        while (at := page["next_files_offset"]) is not None:
+            page = timed("file list", {"skill": name, "files_offset": at})
+    rebuilt, offset = b"", 0
+    while offset is not None:
+        page = timed("base64", {"skill": second, "path": "logo.png", "offset": offset})
+        rebuilt, offset = rebuilt + base64.b64decode(page["text"]), page["next_offset"]
+    assert rebuilt == binary
     with capsys.disabled():
         shown = ", ".join(f"{kind} {value:.1f} ms" for kind, value in worst.items())
         print(f"\nread_skill, slowest single call through the MCP server ({pages} pages): {shown}")

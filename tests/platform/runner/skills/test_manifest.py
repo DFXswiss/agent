@@ -325,13 +325,16 @@ def a_set(*skills: Skill) -> SkillSet:
 
 def test_a_set_fits_the_guest_or_fails_with_its_code() -> None:
     """Review 1 of #433: the guest's own check runs on the runner, so a set the guest would refuse (a harness block over
-    `MAX_BLOCK_CHARS`, too long paths) fails the start `skills_unavailable`, never `sandbox_failed`."""
+    `MAX_BLOCK_CHARS`) fails the start `skills_unavailable`, never `sandbox_failed`. 64 files with the longest names
+    fit in every script (review 2 of #2945)."""
     fits = a_set(*(one(f"s{i}", "x" * 60_000, "d" * 1000) for i in range(15)))
     assert manifest.fits_guest(fits) is fits
     over = a_set(*(one(f"s{i}", description="d" * 1000) for i in range(17)))
     assert code(manifest.fits_guest, over) == "size_exceeded"
-    long_paths = tuple(SkillFile("é" * 250 + f"{i:02d}", b"x") for i in range(60))
-    assert code(manifest.fits_guest, a_set(Skill("a", (*one("a").files, *long_paths)))) == "size_exceeded"
+    for char in ("é", "\U0001f600"):
+        long_paths = tuple(SkillFile("/".join([f"{i:02d}", *[char * 62] * 4]), b"x") for i in range(63))
+        named = a_set(Skill("a", (*one("a").files, *long_paths)))
+        assert manifest.fits_guest(named) is named
     assert code(manifest.fits_guest, a_set(Skill("a", (SkillFile("notes.md", b"x"),)))) == "skill_invalid"
 
 

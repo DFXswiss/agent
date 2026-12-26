@@ -147,6 +147,12 @@
           "minimum": 0,
           "maximum": 262144,
           "description": "the next_offset of the answer before (absent: 0)"
+        },
+        "files_offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 64,
+          "description": "the next_files_offset of the answer before: lists the next files of the skill instead of a page; only with skill, without path and offset"
         }
       },
       "additionalProperties": false
@@ -1257,7 +1263,7 @@
         },
         {
           "type": "object",
-          "description": "a page of a file: at most 20000 characters from offset on, less when they take more than 36000 bytes; next_offset counts characters",
+          "description": "a page of a file: at most 20000 characters from offset on, less when they take more than 36000 bytes; offset and next_offset count characters, with encoding base64 bytes of the file",
           "properties": {
             "skill": {
               "$ref": "../skills/manifest.json#/$defs/skill_name"
@@ -1283,13 +1289,30 @@
             },
             "files": {
               "type": "array",
-              "description": "every file of the skill; only with the first page of its SKILL.md",
+              "description": "the files of the skill, as many as fit; only with the first page of its SKILL.md",
               "items": {
                 "$ref": "../skills/manifest.json#/$defs/skill_file_path"
               },
               "minItems": 1,
               "maxItems": 64,
               "uniqueItems": true
+            },
+            "next_files_offset": {
+              "description": "with files: the files_offset of the next files of the skill, null when files names the last one",
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 64
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "encoding": {
+              "description": "only for a file that is not UTF-8: text is the base64 (RFC 4648 section 4) of at most 15000 bytes of it; the pages joined are the base64 of the file",
+              "const": "base64"
             }
           },
           "required": [
@@ -1297,6 +1320,42 @@
             "path",
             "text",
             "next_offset"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "the files of a skill without the first files_offset ones, as many as fit 36000 bytes",
+          "properties": {
+            "skill": {
+              "$ref": "../skills/manifest.json#/$defs/skill_name"
+            },
+            "files": {
+              "type": "array",
+              "items": {
+                "$ref": "../skills/manifest.json#/$defs/skill_file_path"
+              },
+              "minItems": 0,
+              "maxItems": 64,
+              "uniqueItems": true
+            },
+            "next_files_offset": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 64
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "skill",
+            "files",
+            "next_files_offset"
           ],
           "additionalProperties": false
         }
@@ -1973,7 +2032,7 @@
     },
     "session_notice": {
       "type": "string",
-      "description": "platform session notice of a resumed or restored session (ADR-072 section 7, 05-runner.md section 5.5): what changed and the current session facts, attached once to the first decorated hook answer after the resume; it also tells which of the organization's skills changed (ADR-433 section 4) in at most 3000 characters, less when the facts leave less room, so it fits Claude Code's 10 000 characters of a hook's context next to the other texts of that answer; a ping notice may follow after a blank line",
+      "description": "platform session notice of a resumed or restored session (ADR-072 section 7, 05-runner.md section 5.5): what changed and the current session facts, attached once to the first decorated hook answer after the resume; it also tells which of the organization's skills changed (ADR-433 section 4); it holds at most 5000 characters, so it fits Claude Code's 10 000 characters of a hook's context next to the other texts of that answer, and facts that do not fit follow in the next hook answers, each a notice of its own; a ping notice may follow after a blank line",
       "minLength": 1,
       "maxLength": 131072,
       "pattern": "^agent\\.dfx\\.swiss session notice: (.|\\n)+$"

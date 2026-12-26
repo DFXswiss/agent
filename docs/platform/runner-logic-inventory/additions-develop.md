@@ -69,11 +69,11 @@ Line numbers refer to fc9d22e.
 - risk: medium
 
 ### AD-04  The guest's last check of the skill set it installs
-- where: `src/agent_guest/skills.py` `check` (168), `imitates` (111)
+- where: `src/agent_guest/skills.py` `check` (167), `imitates` (110)
 - names: `agent_guest.skills:check`, `agent_guest.skills:imitates`, `agent_guest.skills:MAX_FILE_BYTES`, `agent_guest.skills:MAX_SET_BYTES`, `agent_guest.skills:MAX_BLOCK_CHARS`,
-  `agent_guest.skills:MAX_DESCRIPTION`, `agent_guest.skills:MAX_PATHS_BYTES`
+  `agent_guest.skills:MAX_DESCRIPTION`
 - kind: policy-check
-- decides: that the guest refuses a set with duplicate names or paths, a protected path segment, content that is not canonical, files, a set, a description, the paths of a skill or the harness block over the bounds, or a `SKILL.md` that imitates a line only the platform writes.
+- decides: that the guest refuses a set with duplicate names or paths, a protected path segment, content that is not canonical, files, a set, a description or the harness block over the bounds, or a `SKILL.md` that imitates a line only the platform writes.
 - inputs: the `harness.skills` of the session request.
 - hub knows today: the outcome of the start.
 - two devices differ: guests of different goldens refuse different sets, so a set starts on one VM and fails on another.

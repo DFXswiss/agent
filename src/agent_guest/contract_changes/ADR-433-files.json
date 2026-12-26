@@ -1,0 +1,7 @@
+{
+  "summary": "read_skill names every file of a skill in pages (files_offset) and gives a file that is not UTF-8 as base64, and a long session notice is told whole in several texts.",
+  "parts": [
+    "contracts/guest/sessions-create.request.json",
+    "contracts/mcp/objects.json"
+  ]
+}

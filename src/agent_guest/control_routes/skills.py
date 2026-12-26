@@ -1,11 +1,11 @@
 """The reads of the organization's skills on ``api.sock`` (ADR-433 section 4; ``skills.py``, the tool ``read_skill``).
 
-* op ``skill.read {session_id, skill?, path?, offset} -> {result} | {refused}``: from the set installed at this start of
-  the session, without the runner or the hub. Without ``skill`` the names and descriptions (``skills.listing``), with it
-  a page of its ``SKILL.md`` or of the file ``path`` (``skills.page``). ``refused`` is ``not_found`` for a skill or path
-  the set does not have and ``not_text`` for a file that is not UTF-8; neither names a path of the machine.
-  Every answered read is journaled as ``platform.read {tool, result_count}`` - the number of skills listed, or 1 for a
-  page - and never the skill, the path or the text.
+* op ``skill.read {session_id, skill?, path?, offset, files_offset?} -> {result} | {refused}``: from the set installed
+  at this start of the session, without the runner or the hub. Without ``skill`` the names and descriptions
+  (``skills.listing``), with it a page of its ``SKILL.md`` or of the file ``path`` (``skills.page``), with
+  ``files_offset`` the next of its file paths (``skills.paths``). ``refused`` is ``not_found`` for a skill or path the
+  set does not have; it names no path of the machine. Every answered read is journaled as ``platform.read {tool,
+  result_count}`` - the number of skills or paths listed, or 1 for a page - and never the skill, the path or the text.
 """
 
 from __future__ import annotations
@@ -24,12 +24,16 @@ def _text(value: object) -> bool:
     return value is None or isinstance(value, str)
 
 
+def _count(value: object) -> bool:
+    return type(value) is int and value >= 0
+
+
 def read(context: ControlContext, args: dict[str, Any]) -> dict[str, Any]:
-    session_id, offset = args.get("session_id"), args.get("offset")
+    session_id, offset, files_offset = args.get("session_id"), args.get("offset"), args.get("files_offset")
     skill, path = args.get("skill"), args.get("path")
-    if set(args) != {"session_id", "skill", "path", "offset"} or not isinstance(session_id, str):
+    if set(args) != {"session_id", "skill", "path", "offset", "files_offset"} or not isinstance(session_id, str):
         raise StateError("request_invalid")
-    if not _text(skill) or not _text(path) or type(offset) is not int or offset < 0:
+    if not _text(skill) or not _text(path) or not _count(offset) or not (files_offset is None or _count(files_offset)):
         raise StateError("request_invalid")
     if context.state.session(session_id) is None:
         raise StateError("not_found")
@@ -37,13 +41,15 @@ def read(context: ControlContext, args: dict[str, Any]) -> dict[str, Any]:
     try:
         if skill is None:
             result = skills.listing(base, offset)
+            count = len(result["skills"])
+        elif files_offset is not None:
+            result = skills.paths(base, skill, files_offset)
+            count = len(result["files"])
         else:
             result = skills.page(base, skill, skills.SKILL_FILE if path is None else path, offset)
+            count = 1
     except skills.Unknown:
         return {"refused": "not_found"}
-    except skills.NotText:
-        return {"refused": "not_text"}
-    count = len(result["skills"]) if skill is None else 1
     with context.journal.transaction() as db:
         context.journal.insert(db, READ, {"tool": TOOL, "result_count": count}, session_id)
     return {"result": result}

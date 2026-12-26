@@ -2,7 +2,7 @@
 
 The runner sends the skills it pinned, read and checked (`agent_runner.skills`); the guest checks them once more
 (`check`, before anything of the session is created), installs them at every create, resume and restore (`install`) and
-answers the session's reads of them (`listing`, `page`):
+answers the session's reads of them (`listing`, `page`, `paths`):
 
 - `<base>/skills` of the session (`Paths.session_dir`), for every agent program: `index.json` with the name, the
   description and the file paths of every skill, and `<name>/<path>` for every file. Directories are 0700 and files
@@ -16,14 +16,14 @@ answers the session's reads of them (`listing`, `page`):
   has none.
 
 `check` refuses (`ValueError`) two skills of one name, a path twice in a skill, a path whose segment is a protected
-name (`.claude`, `CLAUDE.md`, ...), content that is not canonical base64url, a file over `MAX_FILE_BYTES`, a set over
-`MAX_SET_BYTES` decoded bytes and a skill whose paths take more than `MAX_PATHS_BYTES` in an answer; a skill without a
-UTF-8 `SKILL.md`, whose frontmatter is not exactly its name and a description of one line of at most `MAX_DESCRIPTION`
-characters (`description`), or whose `SKILL.md` holds a copy of a line only the platform writes (`imitates`,
-`PLATFORM_LINES`: the sender line, a session notice, the ping notice); and a set whose harness block (`block`: names
-and descriptions) is over `MAX_BLOCK_CHARS` or reads like such a line. The contract already bounds the counts and the
-path characters. The runner runs this same check before it sends a set (`agent_runner.skills.manifest.fits_guest`), so
-a set the guest would refuse fails the start `skills_unavailable` with the admins told, never `sandbox_failed`.
+name (`.claude`, `CLAUDE.md`, ...), content that is not canonical base64url, a file over `MAX_FILE_BYTES` and a set
+over `MAX_SET_BYTES` decoded bytes; a skill without a UTF-8 `SKILL.md`, whose frontmatter is not exactly its name and a
+description of one line of at most `MAX_DESCRIPTION` characters (`description`), or whose `SKILL.md` holds a copy of a
+line only the platform writes (`imitates`, `PLATFORM_LINES`: the sender line, a session notice, the ping notice); and a
+set whose harness block (`block`: names and descriptions) is over `MAX_BLOCK_CHARS` or reads like such a line. The
+contract already bounds the counts and the path characters. The runner runs this same check before it sends a set
+(`agent_runner.skills.manifest.fits_guest`), so a set the guest would refuse fails the start `skills_unavailable` with
+the admins told, never `sandbox_failed`.
 
 `listed` gives the name and the description of every skill for the harness (block "Organization skills" of
 `harness.py`); the session reads the rest on demand with the platform tool `read_skill` (`mcp_tools/read_skill.py`,
@@ -31,8 +31,9 @@ answered by the control process, `control_routes/skills.py`). `digests` is what 
 digest per skill, so the notice of a resumed one names what changed (`sessions.notice_keys`).
 
 An answer holds at most `PAGE_CHARS` characters of a file and `PAGE_BYTES` bytes as the program may see it; the rest
-follows from its `next_offset`. A read looks a skill and a path up in the index and never opens a name the session
-sent, so nothing outside the set is reachable (`Unknown`).
+follows from its `next_offset`, and the rest of a skill's file paths from its `next_files_offset`. A file that is not
+UTF-8 comes as base64 (`encoding`), its offsets counting bytes. A read looks a skill and a path up in the index and
+never opens a name the session sent, so nothing outside the set is reachable (`Unknown`).
 """
 
 from __future__ import annotations
@@ -58,14 +59,16 @@ MAX_BLOCK_CHARS = 16 * 1024
 """The harness block of a set, names and descriptions: it is in the system prompt of every conversation of the
 organization (about 4 000 tokens at most), room for 64 skills with descriptions of about 180 characters."""
 MAX_DESCRIPTION = 1024
-MAX_PATHS_BYTES = 17_000
-"""The paths of one skill as they stand in the first page of its `SKILL.md` (`encoded`): 64 ASCII paths of the longest
-length fit, so only a skill with many very long names in other scripts is refused, and the page always has room for
-text next to them."""
 PAGE_CHARS = 20_000
 PAGE_BYTES = 36_000
 """One answer as the program may see it (`encoded`): the second program cuts a tool's output at 10 000 tokens, which it
 counts as four bytes each, and a text cut there would be lost without a word."""
+FIRST_PATHS_BYTES = 17_000
+"""The part of the first page of a `SKILL.md` its file paths may take (`encoded`), so text always stands next to them:
+64 ASCII paths of the longest length fit, the rest of longer ones follows (`paths`)."""
+RAW_BYTES = PAGE_CHARS // 4 * 3
+"""The bytes of a file one page holds as base64: `PAGE_CHARS` characters without padding, so the pages of a file joined
+are its base64."""
 SKILL_FILE = "SKILL.md"
 INDEX_FILE = "index.json"
 """The index next to the skills' folders; no skill has this name (`skill_name` of the contract holds no dot)."""
@@ -94,10 +97,6 @@ Decoded = Sequence[tuple[str, Sequence[tuple[str, bytes]]]]
 
 class Unknown(LookupError):
     """The set has no such skill, or the skill no such file."""
-
-
-class NotText(ValueError):
-    """The file is not UTF-8 text."""
 
 
 def fold(text: str) -> str:
@@ -187,8 +186,6 @@ def check(skills: Sequence[Mapping[str, Any]] | None) -> list[tuple[str, list[tu
             if len(data) > MAX_FILE_BYTES or total > MAX_SET_BYTES:
                 raise ValueError("size")
             files.append((path, data))
-        if encoded(sorted(paths)) > MAX_PATHS_BYTES:
-            raise ValueError("size")
         text = dict(files).get(SKILL_FILE)
         if text is None:
             raise ValueError("skill")
@@ -335,34 +332,65 @@ def listing(base: str, offset: int = 0) -> dict[str, Any]:
     """`{skills: [{name, description}], next_offset}`: the installed set without its first `offset` skills, as many as
     one answer holds (`PAGE_BYTES`); `next_offset` is null with the last one."""
     entries = [{"name": entry["name"], "description": entry["description"]} for entry in _index(base)]
-    shown: list[dict[str, Any]] = []
-    used = encoded({"skills": [], "next_offset": len(entries)})
+    room = PAGE_BYTES - encoded({"skills": [], "next_offset": len(entries)})
+    shown, after = _entries(entries, offset, room)
+    return {"skills": shown, "next_offset": after}
+
+
+def _entries(entries: list[Any], offset: int, room: int) -> tuple[list[Any], int | None]:
+    """The entries from `offset` on that fit `room` bytes (`encoded`), and the offset of the next one, None after the
+    last. At least one fits every caller's room: a description (`MAX_DESCRIPTION`) and a path are bounded."""
+    shown: list[Any] = []
     for entry in entries[offset:]:
-        used += encoded(entry)
-        if used > PAGE_BYTES:
-            break  # never the first one: a description is bounded (`MAX_DESCRIPTION`)
+        room -= encoded(entry)
+        if room < 0:
+            break
         shown.append(entry)
     after = offset + len(shown)
-    return {"skills": shown, "next_offset": after if after < len(entries) else None}
+    return shown, after if after < len(entries) else None
+
+
+def _installed(base: str, skill: str) -> list[str]:
+    """The file paths of the installed `skill`, sorted; `Unknown` for one the set does not have."""
+    for entry in _index(base):
+        if entry["name"] == skill:
+            found: list[str] = entry["files"]
+            return found
+    raise Unknown
+
+
+def paths(base: str, skill: str, offset: int) -> dict[str, Any]:
+    """`{skill, files, next_files_offset}`: the file paths of the installed skill without its first `offset` ones, as
+    many as one answer holds (`PAGE_BYTES`); `next_files_offset` is null with the last one. `Unknown` as for `page`."""
+    files = _installed(base, skill)
+    room = PAGE_BYTES - encoded({"skill": skill, "files": [], "next_files_offset": len(files)})
+    shown, after = _entries(files, offset, room)
+    return {"skill": skill, "files": shown, "next_files_offset": after}
 
 
 def page(base: str, skill: str, path: str = SKILL_FILE, offset: int = 0) -> dict[str, Any]:
-    """`{skill, path, text, next_offset, files?}`: the text of the file `path` of the installed skill from the character
-    `offset` on, at most `PAGE_CHARS` characters and `PAGE_BYTES` bytes (`encoded`), at least one character;
-    `next_offset` is null with the end of the file. The first page of `SKILL.md` names every file of the skill
-    (`files`). `Unknown` for a skill or path the set does not have, `NotText` for a file that is not UTF-8."""
-    entry = next((entry for entry in _index(base) if entry["name"] == skill), None)
-    if entry is None or path not in entry["files"]:
+    """`{skill, path, text, next_offset, files?, next_files_offset?, encoding?}`: the text of the file `path` of the
+    installed skill from the character `offset` on, at most `PAGE_CHARS` characters and `PAGE_BYTES` bytes (`encoded`),
+    at least one character; `next_offset` is null with the end of the file. The first page of `SKILL.md` names the
+    files of the skill (`files`, at most `FIRST_PATHS_BYTES`; `next_files_offset` leads to the rest, `paths`). A file
+    that is not UTF-8 has `encoding` `base64`: `text` is the base64 of at most `RAW_BYTES` bytes from the byte `offset`
+    on. `Unknown` for a skill or path the set does not have."""
+    files = _installed(base, skill)
+    if path not in files:
         raise Unknown
     with _opened(f"{base}/{DIRECTORY}") as root:
         data = _read(root, f"{skill}/{path}")
+    answer: dict[str, Any] = {"skill": skill, "path": path, "text": "", "next_offset": MAX_FILE_BYTES}
     try:
         text = data.decode("utf-8")
     except UnicodeDecodeError:
-        raise NotText from None
-    answer: dict[str, Any] = {"skill": skill, "path": path, "text": "", "next_offset": MAX_FILE_BYTES}
+        after = offset + RAW_BYTES
+        answer["encoding"] = "base64"
+        answer["text"] = base64.b64encode(data[offset:after]).decode("ascii")
+        answer["next_offset"] = after if after < len(data) else None
+        return answer
     if path == SKILL_FILE and offset == 0:
-        answer["files"] = entry["files"]
+        answer["files"], answer["next_files_offset"] = _entries(files, 0, FIRST_PATHS_BYTES)
     answer["text"] = _fitting(text[offset : offset + PAGE_CHARS], PAGE_BYTES - encoded(answer))
     after = offset + len(answer["text"])
     answer["next_offset"] = after if after < len(text) else None

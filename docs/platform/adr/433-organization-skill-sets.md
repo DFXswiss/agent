@@ -117,8 +117,7 @@ organization the team's skills, the same for everybody, pinned and visible.
      `prompts.speaker`) - is `skill_invalid` too: its description reaches the hook context of a resumed conversation right
      after the real sender line, and whoever can push to the source would otherwise speak as a person or the platform; at most 64 skills, 64 files per skill, 256 KiB per file, 1 MiB per set, 64 KiB per manifest,
      a harness block of the names and descriptions of at most 16 Ki characters (section 4; `agent_guest.skills.
-     MAX_BLOCK_CHARS`) and paths of one skill of at most 17 000 bytes in an answer (`MAX_PATHS_BYTES`; 64 ASCII paths of
-     the longest length fit) (`size_exceeded`).
+     MAX_BLOCK_CHARS`) (`size_exceeded`).
      Last, the runner runs the guest's own check on the set
      (`manifest.fits_guest`): a set the guest would refuse fails here, with the admins told, and never as a refused
      `POST /v1/sessions`.
@@ -167,16 +166,19 @@ organization the team's skills, the same for everybody, pinned and visible.
    - **What the session reads on demand: the tool `read_skill`.**
      The session sandbox denies the `Skill` tool (managed settings, `--disallowedTools`, the attack ATK-07) and every
      read below the session's home ([ADR-008](008-session-isolation-in-shared-vm.md)), and that stays so.
-     The platform tool `read_skill {skill?, path?, offset?}` (03-api.md section 8.1) gives the text instead: without
+     The platform tool `read_skill {skill?, path?, offset?, files_offset?}` (03-api.md section 8.1) gives the text instead: without
      arguments the names and descriptions of the current set, with a skill its `SKILL.md` and the paths of its files,
      with a path that file.
      The control process answers it from the installed set, without the runner or the hub, in every rights profile and
      for every agent program.
      A page holds at most 20 000 characters and 36 000 bytes as the program may see them (JSON inside JSON), because
      the second program cuts a tool's output at 10 000 tokens; `next_offset` leads to the rest and is null at the end.
+     The paths of a skill take at most 17 000 bytes of the first page, so text always stands next to them; when some are
+     left out, `next_files_offset` says so, and `read_skill` with it as `files_offset` lists the next ones.
      A read looks the skill and the path up in the index and never opens a name the session sent; an unknown skill, an
      unknown path and a path outside the skill get one and the same refusal, which names no path of the machine.
-     A file that is not UTF-8 text is refused with a sentence that says so.
+     A file that is not UTF-8 (an image, a Latin-1 text) comes as base64 with `encoding` `base64`, at most 15 000 bytes
+     of it per page, with offsets that count its bytes; the `SKILL.md` itself is always UTF-8 (section 3).
      A read is journaled like `get_notifications`: the tool and a count, never the skill or its text, so the audit row
      `read.session.read_skill` and the event `platform.read` tell that a session read, not what.
    - **A resumed or restored conversation is told what changed.**
@@ -191,11 +193,13 @@ organization the team's skills, the same for everybody, pinned and visible.
      When what the conversation knows is unknown - after a restore, or by a meta file of an earlier guest, which kept
      one digest for the whole block - the notice carries the whole list and says that it replaces every earlier block.
      Claude Code (2.1.89 and later) adds at most 10 000 characters of a hook's context to the conversation, shared with
-     the sender line, the draft pull request notice, the waiting instruction and a ping notice, so the part about the
-     skills takes at most 3 000 characters, and less when the facts leave less of 5 000.
-     What does not fit gives way to a sentence that asks to list the current set with `read_skill`; that sentence and
-     the first one are told even when the facts leave less room than they need.
-     A program without hooks gets the notice with its first prompt.
+     the sender line, the draft pull request notice, the waiting instruction and a ping notice, so every session
+     notice holds at most 5 000 characters (`harness.notices`).
+     The part about the skills takes what the facts leave of them, at most 3 000; its first sentence and the one that
+     asks to list the current set with `read_skill` when a skill is left out have their room reserved before the facts.
+     It is always whole in the first notice, and only with that notice the digests of this start's set count as known.
+     Facts that do not fit follow in the next notice, and the one before says so; none is cut without a word.
+     A program without hooks gets all of it with its first prompt.
      The current set is always what `read_skill` lists, also after a compaction.
 5. **Recorded, and loud on failure.**
    Every start records its outcome in one transaction:
@@ -280,8 +284,8 @@ The GitHub client's own timeout
 ## Consequences
 - No existing rule is superseded.
   Extended: the closed lists of event kinds, session failure reasons, attention
-  reasons, outbox audit actions and notification kinds; the guest contract (changes `ADR-433-skills` and
-  `ADR-433-on-demand`); the platform tools of a session (`read_skill`); the harness rules.
+  reasons, outbox audit actions and notification kinds; the guest contract (changes `ADR-433-skills`,
+  `ADR-433-on-demand` and `ADR-433-files`); the platform tools of a session (`read_skill`); the harness rules.
 - Every start of a session in an organization with a source costs one GitHub request of the owner's connection (a
   conditional one for a branch, none for a pinned SHA); the set itself is read once per commit and device.
 - A workgroup VM whose guest lacks the change `ADR-433-skills` cannot run sessions of an organization with a source
@@ -366,8 +370,20 @@ The sections above state the decision as amended; this section names what change
 - Roll-out: hub (the audit action), then the runners (the journal records), then the goldens (guest change
   `ADR-433-on-demand`).
   A guest of the change on an older runner works, but its reads of skills reach no event and no audit row.
-  On such a pair a set within the old limits but over the new ones (names and descriptions over 16 384 characters, or
-  paths of one skill over 17 000 bytes) fails the start `sandbox_failed` without the admins being told, which the order
-  hub, runners, goldens avoids.
+  On such a pair a set within the old limits but over the new one (names and descriptions over 16 384 characters) fails
+  the start `sandbox_failed` without the admins being told, which the order hub, runners, goldens avoids.
   An older guest on a newer runner keeps pasting every `SKILL.md`; a set over that guest's bounds fails the start
   `guest_outdated` (`manifest.fits_pasting_guest`) instead of a refused request.
+
+## Amendment 2026-12-26: every file of a skill can be read
+The sections above state the decision as amended; this section names what changed and why (#3045, after the second review of #2945).
+- #2945 refused a set whose paths of one skill took over 17 000 bytes, so sets that were valid before (64 files with long
+  names in another script) would have failed every start.
+  The limit is gone; the list of paths comes in pages like every other long answer.
+- A reference file that is not UTF-8 was installed and listed but refused by `read_skill`; it now comes as base64.
+- A long restore note next to long facts pushed the notice over the 10 000 characters a hook adds, and the skills it
+  told counted as known although the session may never have seen them.
+  Every notice is bounded now, the skills' part has its room first, and facts that do not fit follow in the next notice.
+- Rejected: naming `get_context` for facts that do not fit, because it does not hold every fact line; and cutting a
+  long line, because the session could not know what is missing.
+- Roll-out: guest change `ADR-433-files`, in any order, since the guest answers `read_skill` itself.

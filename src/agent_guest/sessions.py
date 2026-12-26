@@ -106,7 +106,8 @@ conversation knows (``skills``), and a start whose set differs puts what changed
 the new and changed skills with their descriptions and the removed ones by name, or the whole set when what the
 conversation knows is unknown. The session reads the skills themselves with ``read_skill``.
 ``take_notice`` (api.sock op ``session.notice``, ``hook_addons/notice.py``) hands the notice out once - the first
-decorated hook answer after the start - and records its facts as known; the meta file is root-only and replaced
+decorated hook answer after the start - and records its facts as known; what does not fit one answer
+(``harness.NOTICE_CHARS``) waits as ``notice.rest`` for the next ones. The meta file is root-only and replaced
 atomically, so a restart of the control process neither loses nor repeats it. Repeating the request of an
 active session answers again (the runner may retry; a pending start lost with a restart of the control process is
 prepared again when the request arrives before the start-up hook ended the session, see ``reattach``); a different
@@ -1447,9 +1448,8 @@ class SessionManager:
             submitted = f"{submitted}\n\n{speaker}"
         if running is not None and running.start.resume is not None and not running.noticed:
             running.noticed = True
-            notice = self.take_notice(session_id)
-            if notice:
-                submitted = f"{notice}\n\n{submitted}"
+            # every text at once: a prompt has no limit like that of a hook's context
+            submitted = "\n\n".join([*iter(partial(self.take_notice, session_id), None), submitted])
         result = protocol.turn(prompt_id, submitted)
         if result.record is not None:
             self.context.journal.append(result.record.kind, result.record.body, session_id)
@@ -1691,11 +1691,13 @@ class SessionManager:
         return True
 
     def _add_notice(self, session_id: str, sentence: str) -> None:
-        """Add ``sentence`` to the pending session notice (one without changed facts when there is none yet)."""
+        """Add ``sentence`` to the pending session notice (one without changed facts when there is none yet); one whose
+        first texts were handed out starts again, so nothing of it is lost."""
         meta = self._meta(session_id)
         pending = meta.get("notice")
         if not isinstance(pending, dict):
             pending = {"sentences": [], "facts": _lines(meta.get("facts")) or []}
+        pending.pop("rest", None)
         pending["sentences"] = [*(_lines(pending.get("sentences")) or []), sentence]
         meta["notice"] = pending
         self._write_meta(session_id, meta)
@@ -1732,22 +1734,30 @@ class SessionManager:
             return self._deferred.pop(session_id, None)
 
     def take_notice(self, session_id: str) -> str | None:
-        """The pending session notice (see the module docstring), handed out once; its facts and the skills it tells
-        become known."""
+        """The next text of the pending session notice (see the module docstring), each handed out once. The first
+        tells the skills (``harness.notices``), which become known with it; the facts become known with the last, so a
+        start in between tells them again."""
         with self._lock:
             meta = self._meta(session_id)
             pending = meta.get("notice")
             if not isinstance(pending, dict):
                 return None
             current = _lines(pending.get("facts")) or []
-            told = pending.get("skills")
-            told = told if isinstance(told, dict) else None  # an earlier guest kept a text: unknown to the next start
-            change = None if told is None else harness.SkillsChange(**told["change"])
-            text = harness.notice(_lines(pending.get("sentences")) or [], current, _lines(meta.get("facts")), change)
-            del meta["notice"]
-            meta["facts"] = current
-            if told is not None:
-                meta["skills"] = told["digests"]
+            texts = _lines(pending.pop("rest", None))
+            if not texts:
+                told = pending.pop("skills", None)
+                told = told if isinstance(told, dict) else None  # an earlier guest's text: unknown to the next start
+                change = None if told is None else harness.SkillsChange(**told["change"])
+                sentences = _lines(pending.get("sentences")) or []
+                texts = harness.notices(sentences, current, _lines(meta.get("facts")), change)
+                if told is not None:
+                    meta["skills"] = told["digests"]
+            text, *rest = texts
+            if rest:
+                pending["rest"] = rest
+            else:
+                del meta["notice"]
+                meta["facts"] = current
             self._write_meta(session_id, meta)
             return text
 
