@@ -337,8 +337,9 @@ def _scans(connection: Any, sql: str, params: Any, table: str = "gh_delivery_gap
     return scans
 
 
-def _plans(now: Any) -> dict[str, tuple[str, Any, str]]:
-    """Each gap statement of `store` with parameters of the measurement and the index its rows are found by."""
+def _plans(now: Any) -> dict[str, tuple[Any, ...]]:
+    """Each gap statement of `store` with parameters of the measurement and the index its rows are found by (each of
+    them, where the database may choose between two that both hold only rows of the hook)."""
     window = now - timedelta(seconds=ledger.WINDOW_SECONDS)
     after = {"after": RAW - FAILED, "n": store.STORED_BATCH, "hook": HOOK, "settled": now, "now": now}
     return {
@@ -375,14 +376,15 @@ def _plans(now: Any) -> dict[str, tuple[str, Any, str]]:
         ),
         "DUE": (askstore.DUE, {"hook": HOOK, "now": now, "n": 1}, "gh_delivery_gap_due"),
         "TAKE_GAP": (askstore.TAKE_GAP, {"hook": HOOK, "delivery": f"raw-{RAW - 1}", "now": now, "next": now}, KEY),
-        "ANSWER_GAP": (askstore.ANSWER_GAP, _answer(f"raw-{RAW - 1}", now), "gh_delivery_gap_pending"),
+        "ANSWER_GAP": (askstore.ANSWER_GAP, _answer(f"raw-{RAW - 1}", now), "gh_delivery_gap_pending", KEY),
         "RECOVER_PENDING": (askstore.RECOVER_PENDING, {"hook": HOOK, "n": store.BATCH}, "gh_delivery_gap_pending"),
     }
 
 
 KEY = "gh_delivery_gap_hook_delivery_id_key"
-"""The unique `(hook, delivery_id)`; `ANSWER_GAP` reads the hook's pending asks instead (`gh_delivery_gap_pending`, the
-asks of one hook whose answer is not recorded: one while a pass waits for GitHub's answer)."""
+"""The unique `(hook, delivery_id)`: at most the one row of a delivery. `ANSWER_GAP` reads it or the hook's pending asks
+(`gh_delivery_gap_pending`, the asks of one hook whose answer is not recorded: one while a pass waits for GitHub's
+answer), as the statistics of the moment say."""
 
 
 def _answer(delivery: str, now: Any, *, outcome: str = "asked", hook: str = HOOK) -> dict[str, Any]:
@@ -406,15 +408,15 @@ def test_every_gap_statement_reads_only_the_hook_s_own_rows(
     _seed(watch, owner)
     quiet(migrated_db, *SEEDED)
     with watch.hub.app.state.hub.pool.connection() as connection:
-        for name, (sql, params, index) in _plans(watch.hub.clock()).items():
+        for name, (sql, params, *indexes) in _plans(watch.hub.clock()).items():
             scans = _scans(connection, sql, params)
             assert scans, name
             assert all(kind in ("Index Scan", "Index Only Scan", "Bitmap Index Scan") for kind, _, _ in scans), (
                 name,
                 scans,
             )
-            assert any(found == index and "hook" in cond for _, found, cond in scans), (name, scans)
-            others = [(found, cond) for _, found, cond in scans if found != index]
+            assert any(found in indexes and "hook" in cond for _, found, cond in scans), (name, scans)
+            others = [(found, cond) for _, found, cond in scans if found not in indexes]
             assert all(found == "gh_delivery_gap_pkey" and "id" in cond for found, cond in others), (name, scans)
         _, stored_params, _ = _plans(watch.hub.clock())["CLOSE_STORED"]
         raw = _scans(connection, store.CLOSE_STORED, stored_params, "github_delivery_raw")
