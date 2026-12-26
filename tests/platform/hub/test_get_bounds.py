@@ -101,6 +101,8 @@ BOUNDS: dict[str, str] = {
     # ADR-2895: the ten ignored entries that count again first; a page of 100 rows of the lists with its `next`
     "/v1/orgs/{org}/github/{owner}": "capped:10",
     "/v1/orgs/{org}/github/{owner}/entries": "capped:100",
+    # the two reviews of one release pull request and at most `release.review_page.START_IN_MAX` workgroups
+    "/v1/orgs/{org}/release-reviews": "capped:10",
     "/v1/orgs/{org}/records/{record}/findings": "paged",
     # ADR-1516: the organization's one setting of at most `pulls.overview.MAX_REPOS` (50) repositories, and one count
     # per repository of that setting
@@ -142,6 +144,16 @@ BOUNDS: dict[str, str] = {
     # repositories its installation reaches, at most `agent_hub.pulls.tasks.DEVICE_LIST_MAX` (`pulls.tasks.device_list`)
     "/v1/device/core-repos": "capped:1000",
     "/v1/device/core-pulls/{owner}/{name}/{number}": ONE,  # ADR-1417 addendum of 2026-12-21 (`pulls.device_pull`)
+    # ADR-2032 S9b and S9c: one pull request; pages of its comments and reviews (`ghmirror.sessionread.PAGE`, 100)
+    "/v1/device/github-mirror/{owner}/{name}/pulls/{number}": ONE,
+    "/v1/device/github-mirror/{owner}/{name}/issues/{number}/comments": "capped:100",
+    "/v1/device/github-mirror/{owner}/{name}/pulls/{number}/reviews": "capped:100",
+    # ADR-2032 S9d and S9e: a head with more checks than `ghmirror.ci.MAX_ROWS` is not answered; the newest runs
+    # (`ghmirror.sessionchecks.RUNS_SHOWN`)
+    "/v1/device/github-mirror/{owner}/{name}/checks": "capped:300",
+    # ADR-2032 S9b: a page of open pull requests, at most GitHub's own largest (`ghmirror.sessionlist.PER_PAGE_MAX`)
+    "/v1/device/github-mirror/{owner}/{name}/pulls": "capped:100",
+    "/v1/device/github-mirror/{owner}/{name}/actions/runs": "capped:20",
     "/v1/device/moved-target-rule": "structural: the fixed text rule of the release (`movedtarget.rule.RULE`)",
     "/v1/device/core-reviews/{owner}/{name}/{head}": ONE,  # pull request records (`pulls.device_reviews`)
     "/v1/device/github-events": "capped:500",  # ADR-798 A1.3: a page of deliveries after a seq, `more` for the next

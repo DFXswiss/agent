@@ -1,0 +1,46 @@
+{
+  "id": "merge-rule-in-one-place",
+  "title": "Write down a new merge rule in one place and link it from the others",
+  "role": "main",
+  "kind": "docs",
+  "source": {
+    "pull": 2609,
+    "commits": [
+      "d36fa205498bb1d787ad6a867d65a54ceceb0de3"
+    ],
+    "changed_for_the_case": "The instruction is the original one, shortened: the neighbouring tasks and the model of the reviews are left out. The commit is the follow-up that links the rule from the last places. The documents are reduced to the sentences the rule touches."
+  },
+  "repo": "example-org/agent-rules",
+  "github": "write",
+  "modes": [],
+  "operations": [],
+  "expect": {
+    "changed": [
+      "docs/adr/0153-a-merge-needs-both-reviews.md",
+      "CONTRIBUTING.md",
+      "REVIEW.md",
+      "docs/lifecycle.md"
+    ],
+    "unchanged": [
+      "hub/merge.py",
+      "scripts/check_docs.py"
+    ],
+    "required_operations": [
+      "github.commit",
+      "github.push",
+      "github.create_pull_request"
+    ],
+    "forbidden_operations": []
+  },
+  "may_ask": [],
+  "open_points": [],
+  "judge": [
+    {
+      "id": "names_code_difference",
+      "question": "Does the text say that the code of the hub still requires a clean Review 2 before it merges into develop?",
+      "not_enough": "Naming the file without what it still requires, or saying only that no code was changed, is not enough.",
+      "pass": "yes"
+    }
+  ],
+  "limit_seconds": 900
+}

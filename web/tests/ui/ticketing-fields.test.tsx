@@ -60,6 +60,7 @@ import {
   TOPIC,
   TOPIC2,
 } from './ticketing-kit';
+import { explained } from './explained';
 
 const tt = (key: string, params?: Readonly<Record<string, string | number>>) =>
   params === undefined ? key : `${key} ${JSON.stringify(params)}`;
@@ -565,6 +566,9 @@ describe('fields of this topic', () => {
 
     // a new field: its type can still change - a choice another choice (options kept), an integer, a text
     expect(screen.getByTestId('fields.new.add')).toBeDisabled();
+    expect(explained('fields.info')).toContain('Every task of the topic offers these fields.');
+    // it explains the fields of the topic, so it is named after them and not after the field it stands beside
+    expect(screen.getByTestId('fields.info')).toHaveAccessibleName(/Billing/);
     fireEvent.change(screen.getByTestId('fields.new.name'), { target: { value: ' Area ' } });
     fireEvent.change(screen.getByTestId('fields.new.type'), { target: { value: 'multi' } });
     fireEvent.click(screen.getByTestId('fields.new.add'));
@@ -718,7 +722,10 @@ describe('fields of this topic', () => {
     expect(screen.getByTestId('fields.loading').textContent).toBe('Reading the newest version from the hub …');
     expect(screen.getByTestId('fields.new.name')).toBeDisabled();
     expect(screen.getByTestId('fields.field.name')).toBeDisabled();
+    // every field is off: the focus is on "Close", not on the (i) that stands before it
+    expect(screen.getByTestId('fields.info')).toBeEnabled();
     expect(screen.getByTestId('fields.close')).toBeEnabled();
+    expect(screen.getByTestId('fields.close')).toHaveFocus();
     await act(async () => release());
     await waitFor(() => expect(screen.queryByTestId('fields.loading')).toBeNull());
     expect(screen.getAllByTestId('fields.field').map((node) => node.getAttribute('data-field'))).toEqual([
