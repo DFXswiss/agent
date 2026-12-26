@@ -16,7 +16,7 @@ import re
 import secrets
 from datetime import timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import pytest
@@ -28,6 +28,7 @@ from agent_hub.agents import scope
 from agent_hub.agents.routes import AgentConfirm
 from agent_hub.errors import HubError
 from agent_hub.features import Switches
+from agent_hub.orgs import appoint
 from agent_hub.orgs import routes as org_routes
 from agent_hub.stepconfirm import gate
 from agent_hub.vault.routes import VmBody
@@ -35,7 +36,11 @@ from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.auth.authenticator import FakeAuthenticator, FakeCredential, point_of
 from tests.platform.hub.conftest import HubHarness, SignedClient, uuid7
 from tests.platform.hub.contexts.support import Checkpoints
+from tests.platform.hub.invites.support import expires_in, package_of
 from tests.platform.hub.merging.support import hosted_client, local_client, session_client
+from tests.platform.hub.orgs.test_admit import Anchors
+from tests.platform.hub.orgs.test_admit import _admit as add_admit
+from tests.platform.hub.orgs.test_admit import _wraps as admit_wraps
 
 NO_CONTRACT = {"contract": False}
 WITHOUT_STEP = Switches(features.LOCAL, frozenset(features.FEATURES) - {features.STEP_CONFIRMATION})
@@ -248,14 +253,15 @@ def test_every_default_a_step_fills_in_is_shown_to_the_person() -> None:
 
 def test_every_field_a_step_can_show_has_words_in_the_web_client() -> None:
     """Every decisive field a step of the person can show (a top-level property of its request contract that can be a
-    boolean, an integer, null or a UUID) is named in the web client's `FIELD_WORDS` and has words in both catalogs, so
-    the person never reads an internal name; a new field is red here until it has words."""
+    boolean, an integer, null or a UUID) and every one the hub adds for a request that makes an admin (`appoint.SHOWN`)
+    is named in the web client's `FIELD_WORDS` and has words in both catalogs, so the person never reads an internal
+    name; a new field is red here until it has words."""
     decisive = {
         name
         for kinds, _required in _step_properties().values()
         for name, kind in kinds.items()
         if kind and kind <= DECISIVE_TYPES
-    }
+    } | appoint.SHOWN
     source = (REPO / "web" / "src" / "core" / "account" / "stepConfirmations.ts").read_text(encoding="utf-8")
     listed = source.split("FIELD_WORDS", 1)[1].split("]);", 1)[0]
     words = set(re.findall(r"'([a-z_]+)'", listed))
@@ -451,6 +457,137 @@ def test_org_catch_up_trust_end_to_end(checkpoints: Checkpoints, side: str) -> N
     draft.add("trust", admin, subject=admin.id)
     assert required(draft.post(admin, client=again)) != ident
     draft.drop_pending()
+
+
+APPOINTING = ("invite", "admit", "role")
+"""The three entries that make an admin of an organization (`agent_hub.orgs.appoint`)."""
+
+
+class Appointment:
+    """The scene's admin makes an admin with an entry of `kind`; `body` is the request, sent byte for byte again."""
+
+    def __init__(self, checkpoints: Checkpoints, kind: str, role: str = "admin") -> None:
+        scene = checkpoints.scene
+        admin, draft = scene.admin, scene.draft
+        self.draft, self.kind = draft, kind
+        self.owner = Person(checkpoints.outbox.hub, admin.id, admin.browser)
+        self.path = f"/v1/orgs/{draft.id}/{'invites' if kind == 'invite' else 'log'}"
+        self.account: str | None = None
+        if kind == "invite":
+            found = draft.invite(admin, role=role, expires=expires_in(draft.world, 3600))
+            self.body: dict[str, Any] = {
+                "entry": draft.entries[-1],
+                "package_ct": package_of(draft, found, [draft.default_wg]),
+            }
+            return
+        wraps: list[dict[str, Any]] = []
+        if kind == "admit":
+            with self.owner.hub.pool.connection() as connection:  # every runner of the org reads `admit`
+                connection.execute("UPDATE hub.device SET features = array_append(features, 'log.admit')")
+            anchors = Anchors(draft.world)
+            by_seq, seq = anchors.certify(admin), anchors.certify(scene.stranger)
+            add_admit(draft, admin, by_seq, scene.stranger, seq, role=role)
+            wraps = admit_wraps(draft, admin, scene.stranger)
+            self.account = scene.stranger.id
+        else:
+            draft.add("role", admin, subject=scene.writer.id, role=role)
+            self.account = scene.writer.id
+        self.body = {"expected_seq": draft.submitted, "entries": draft.pending(), "wraps": wraps, "events": []}
+
+    def send(self, client: Any) -> Any:
+        return client.post(self.path, json=self.body)
+
+    def appended(self) -> int:
+        """How many entries of this request the organization's log holds."""
+        query = "SELECT count(*) FROM hub.membership_entry WHERE org_id = %s AND seq >= %s"
+        return int(rows(self.owner.hub, query, UUID(self.draft.id), self.draft.submitted)[0][0])
+
+
+HUMAN_ONLY = {"error": "forbidden", "detail": {"reason": "human_only"}}
+
+
+@pytest.mark.parametrize("kind", APPOINTING)
+def test_the_hosted_orchestrator_makes_an_admin_with_the_persons_confirmation(
+    checkpoints: Checkpoints, kind: str
+) -> None:
+    """An entry that makes an admin (ADR-1528 section 3, `orgs.routes.admin_gate`): the hosted orchestrator's request is
+    refused and nothing appended until the person, who sees that it makes an admin and of which account, confirmed
+    exactly it; then it is appended once."""
+    made = Appointment(checkpoints, kind)
+    agent = hosted_client(checkpoints, made.owner.user_id)
+    ident = required(made.send(agent))
+    assert required(made.send(agent)) == ident
+    assert made.appended() == 0
+    [listed] = made.owner.browser.get("/v1/me/step-confirmations").json()["confirmations"]
+    assert (listed["confirmation_id"], listed["target"]) == (ident, made.path)
+    fields = {name: listed["fields"][name] for name in appoint.SHOWN & set(listed["fields"])}
+    assert fields == {"makes_admin": True} | ({} if made.account is None else {"account": made.account})
+    assert made.owner.confirm(ident).status_code == 200
+    response = made.send(agent)
+    assert response.status_code == 200, response.text
+    assert made.appended() == 1
+
+
+@pytest.mark.parametrize("kind", APPOINTING)
+def test_another_session_makes_no_admin_and_the_person_and_a_local_agent_as_before(
+    checkpoints: Checkpoints, kind: str
+) -> None:
+    """An agent of a session that is no hosted orchestrator is refused (E-72); a local agent (for an invitation the
+    browser session follows with one of its own) needs no confirmation, as before."""
+    made = Appointment(checkpoints, kind)
+    refused = made.send(session_client(checkpoints, made.owner.user_id))
+    assert (refused.status_code, refused.json()) == (403, HUMAN_ONLY)
+    assert made.appended() == 0
+    response = made.send(local_client(checkpoints, made.owner.user_id))
+    assert response.status_code == 200, response.text
+    assert made.appended() == 1
+    assert rows(made.owner.hub, "SELECT count(*) FROM hub.step_confirmation") == [(0,)]
+
+
+@pytest.mark.parametrize("kind", APPOINTING)
+def test_the_browser_session_makes_an_admin_as_before(checkpoints: Checkpoints, kind: str) -> None:
+    made = Appointment(checkpoints, kind)
+    response = made.send(made.owner.browser)
+    assert response.status_code == 200, response.text
+    assert rows(made.owner.hub, "SELECT count(*) FROM hub.step_confirmation") == [(0,)]
+
+
+@pytest.mark.parametrize("kind", ["invite", "admit"])
+def test_a_session_still_adds_a_member(checkpoints: Checkpoints, kind: str) -> None:
+    made = Appointment(checkpoints, kind, role="member")
+    response = made.send(session_client(checkpoints, made.owner.user_id))
+    assert response.status_code == 200, response.text
+
+
+@pytest.mark.parametrize("switches", [WITHOUT_STEP], ids=["step-confirmation-off"])
+@pytest.mark.parametrize("kind", APPOINTING)
+def test_without_a_possible_confirmation_the_hosted_orchestrator_makes_no_admin(
+    checkpoints: Checkpoints, kind: str
+) -> None:
+    made = Appointment(checkpoints, kind)
+    refused = made.send(hosted_client(checkpoints, made.owner.user_id))
+    assert (refused.status_code, refused.json()) == (403, HUMAN_ONLY)
+    assert made.appended() == 0
+    assert made.send(local_client(checkpoints, made.owner.user_id)).status_code == 200
+
+
+def test_one_confirmation_decides_one_admin() -> None:
+    """A second admin or a `trust` entry in the batch and a subject that is no account ID are refused; an entry of any
+    other shape makes no admin here (the log rules judge it)."""
+    ident = "0193d5c4-8f00-7000-8000-000000000001"
+    role = {"type": "role", "subject": ident, "role": "admin"}
+    assert appoint.shown([{"type": "wg_rename"}, role]) == {"makes_admin": True, "account": ident}
+    assert appoint.shown([{"type": "invite", "role": "admin"}]) == {"makes_admin": True}
+    for bodies in ([], [None], [{"type": ["role"], "role": "admin"}], [dict(role, role="member")]):
+        assert appoint.shown(cast(list[object], bodies)) is None
+    for bodies, index in (
+        ([role, role], 1),
+        ([{"type": "trust"}, role], 0),
+        ([{"type": "wg_rename"}, dict(role, subject="x")], 1),
+    ):
+        with pytest.raises(HubError) as refused:
+            appoint.shown(cast(list[object], bodies))
+        assert (refused.value.code, refused.value.detail) == ("request_invalid", {"pointers": [f"/entries/{index}"]})
 
 
 def test_the_hosted_orchestrator_needs_no_more_than_a_local_agent(checkpoints: Checkpoints) -> None:

@@ -21,7 +21,7 @@ import pytest
 from agent_runner.cli import run_cli
 from agent_runner.errors import RunnerError
 from agent_runner.vm.lima import Lima
-from agent_runner.workvm import accounts, firewall, volume
+from agent_runner.workvm import accounts, firewall, service, unquota, volume
 from agent_runner.workvm import cli as workvm_cli
 
 SUDO = (firewall.SUDO, "-n")
@@ -166,6 +166,8 @@ class FakeMachine:
             if self.fstab is None:
                 raise FileNotFoundError(path)
             return self.fstab
+        if path == accounts.WRAPPER_PATH:  # nothing is installed yet
+            raise FileNotFoundError(path)
         return self.pf_conf
 
     def is_mount(self, path: str) -> bool:
@@ -495,6 +497,197 @@ def test_install_with_fewer_slots_ends_the_retired_accounts_first(
     assert anchor.index(retired) < anchor.index("user unknown")  # the unattributed guard comes last
     assert "wvm02" not in fake.files[accounts.SUDOERS_PATH][0]
     assert "wvm02" not in fake.files[accounts.WRAPPER_PATH][0]
+
+
+def _pgrep(account: str) -> tuple[str, ...]:
+    return (unquota.SH, "-c", unquota.PROBE_SCRIPT, "sh", unquota.PGREP, "-l", "-u", account)
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        ((0, f"41 distnoted\n42 limactl\n\n{unquota.EXIT_MARK}0\n"), "wvm02"),
+        ((1, ""), "unknown"),  # no answer is never idle
+        ((0, f"41 distnoted\n\n{unquota.EXIT_MARK}0\n"), None),
+        ((0, f"\n{unquota.EXIT_MARK}1\n"), None),
+    ],
+    ids=["a VM", "no answer", "per-user services", "nothing"],
+)
+def test_an_installation_no_person_started_ends_no_running_vm(
+    fake: FakeMachine,
+    monkeypatch: pytest.MonkeyPatch,
+    runner_home: Path,
+    capsys: pytest.CaptureFixture[str],
+    case: tuple[tuple[int, str], str | None],
+) -> None:
+    """The memory reserve grew, so the device has fewer slots: a VM of a retired slot runs on, and `main` says so."""
+    answer, name = case
+    monkeypatch.setenv("AGENT_RUNNER_HOME", str(runner_home))
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    fake.mounted = True
+    fake.uids.update({"wvm00": 602, "wvm01": 603, "wvm02": 604})
+    fake.answers[_pgrep("wvm02")] = answer
+    code = workvm_cli.main(["--runner-account", "runner"])
+    kills = [call for call in fake.calls if call[0] == firewall.PKILL]
+    if name is None:
+        assert (code, kills) == (0, [(firewall.PKILL, "-KILL", "-u", "wvm02")])
+        return
+    assert (code, kills) == (1, [])
+    assert capsys.readouterr().err == f"runner.error code=workvm_slots_busy name={name}\n"
+    # what lets the runner reach that VM stays as it is
+    kept = (accounts.WRAPPER_PATH, accounts.SUDOERS_PATH, firewall.ANCHOR_PATH)
+    assert not any(path in fake.files for path in kept)
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        (3, [], "wvm00", "wvm00"),  # a slot goes: the VMs of the slots that stay would end as well
+        (3, [], "wvm02", "wvm02"),
+        (3, [], None, None),
+        (3, [604], "wvm00", None),  # the installation already retired that slot
+        (2, [], "wvm00", None),  # as many slots as before
+        (2, [603], "wvm00", "wvm00"),  # a slot comes back that the loaded anchor blocks
+    ],
+)
+def test_the_check_before_a_restart_names_a_vm_the_new_runner_would_end(
+    fake: FakeMachine,
+    monkeypatch: pytest.MonkeyPatch,
+    runner_home: Path,
+    capsys: pytest.CaptureFixture[str],
+    case: tuple[int, list[int], str | None, str | None],
+) -> None:
+    """Each case: the slot accounts that exist, the UIDs the loaded anchor blocks, the account of the VM, the answer."""
+    accounts_there, blocked, running, name = case
+    monkeypatch.setenv("AGENT_RUNNER_HOME", str(runner_home))
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    names = [f"wvm{index:02d}" for index in range(accounts_there)]
+    fake.uids.update({account: 602 + index for index, account in enumerate(names)})
+    fake.files[firewall.ANCHOR_PATH] = (firewall.render([], None, 500, blocked), 0o644)
+    before = dict(fake.files)
+    for account in names:
+        fake.answers[_pgrep(account)] = (0, f"\n{unquota.EXIT_MARK}1\n")
+    if running is not None:
+        fake.answers[_pgrep(running)] = (0, f"42 limactl\n\n{unquota.EXIT_MARK}0\n")
+    code = workvm_cli.main(["--runner-account", "runner", "--check"])
+    out, err = capsys.readouterr()
+    if name is None:
+        assert (code, err) == (0, "")
+        assert out.startswith("runner.workvm.check result=ok slots=2 ")
+    else:
+        assert (code, out, err) == (1, "", f"runner.error code=workvm_slots_busy name={name}\n")
+    # a runner that is not restarted knows no other slots, whether a VM runs or not
+    other = "wvm02" if accounts_there == 3 and not blocked else "wvm01" if blocked == [603] else None
+    assert workvm_cli.main(["--runner-account", "runner", "--check-running"]) == (0 if other is None else 1)
+    err = capsys.readouterr().err
+    assert err == ("" if other is None else f"runner.error code=workvm_slots_changed name={other}\n")
+    assert fake.files == before
+    assert not any(call[0] in (firewall.PKILL, firewall.PFCTL, firewall.LAUNCHCTL) for call in fake.calls)
+    monkeypatch.setattr(os, "geteuid", lambda: 501)
+    assert workvm_cli.main(["--runner-account", "runner", "--check"]) == 1
+    assert capsys.readouterr().err == "runner.error code=workvm_root_required\n"
+
+
+@pytest.mark.parametrize("table", [True, False], ids=["a wrapper with a table", "no wrapper"])
+def test_an_installation_no_person_started_adds_no_slot(
+    fake: FakeMachine,
+    monkeypatch: pytest.MonkeyPatch,
+    runner_home: Path,
+    capsys: pytest.CaptureFixture[str],
+    table: bool,
+) -> None:
+    """The settings allow two slots, one is installed and runs a VM: the runner that just started counts one, so the
+    boundary it checks (`service.boundary_status`) must still be the one of that slot, and the VM stays."""
+    monkeypatch.setenv("AGENT_RUNNER_HOME", str(runner_home))
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    fake.mounted = True
+    fake.uids["wvm00"] = 602
+    if table:
+        fake.files[accounts.WRAPPER_PATH] = (accounts.wrapper_script({"wvm00": 602}), 0o755)
+    fake.answers[_pgrep("wvm00")] = (0, f"42 limactl\n\n{unquota.EXIT_MARK}0\n")
+    monkeypatch.setattr(service, "installed", lambda slots: slots[0][1] in fake.uids)
+    possible = accounts.slot_accounts("", 2, 47200)
+    served = service.installed_slots(possible, lambda: fake.files.get(accounts.WRAPPER_PATH, ("", 0))[0])
+    assert workvm_cli.main(["--runner-account", "runner", "--check"]) == 0
+    assert capsys.readouterr().out == "runner.workvm.check result=ok slots=1 leaving=0\n"
+    assert workvm_cli.main(["--runner-account", "runner"]) == 0
+    assert capsys.readouterr().out.splitlines()[-1] == "runner.workvm.install result=ok slots=1"
+    assert "wvm01" not in fake.uids
+    assert not any(call[0] == firewall.PKILL for call in fake.calls)
+    found = service.boundary_status(served, fake.run, fake.watcher_state)
+    assert found is not None
+    assert found.problems == ()
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        (wrapper, words)
+        for wrapper in (accounts.wrapper_script({"xwvm00": 602}), "#!/bin/sh\n")
+        for words in (["--check"], ["--check-running"], [])
+    ],
+)
+def test_slots_nobody_can_tell_are_never_taken_for_none(
+    fake: FakeMachine,
+    monkeypatch: pytest.MonkeyPatch,
+    runner_home: Path,
+    capsys: pytest.CaptureFixture[str],
+    case: tuple[str, list[str]],
+) -> None:
+    """A wrapper is installed, but names none of the slots of the settings, or is an older one without a table, beside
+    which a lookup that fails would look like a slot less: an installation no person started changes nothing."""
+    wrapper, words = case
+    monkeypatch.setenv("AGENT_RUNNER_HOME", str(runner_home))
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    fake.mounted = True
+    fake.uids["wvm00"] = 602
+    fake.files[accounts.WRAPPER_PATH] = (wrapper, 0o755)
+    before = dict(fake.files)
+    assert workvm_cli.main(["--runner-account", "runner", *words]) == 1
+    assert capsys.readouterr().err == "runner.error code=workvm_slots_busy name=unknown\n"
+    assert fake.files == before
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        (silent, words)
+        for silent in ("a slot that would go", "a slot that stays", "a slot retired before")
+        for words in (["--check"], ["--check-running"], [])
+    ],
+)
+def test_a_lookup_without_an_answer_is_no_missing_account(
+    fake: FakeMachine,
+    monkeypatch: pytest.MonkeyPatch,
+    runner_home: Path,
+    capsys: pytest.CaptureFixture[str],
+    case: tuple[str, list[str]],
+) -> None:
+    """The settings allow two slots, three are there: what the wrapper names and the anchor blocks must all answer."""
+    silent, words = case
+    monkeypatch.setenv("AGENT_RUNNER_HOME", str(runner_home))
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    fake.mounted = True
+    there = {"wvm00": 602, "wvm01": 603, "wvm02": 604}
+    fake.uids.update(there)
+    before_that = silent == "a slot retired before"
+    named = {name: uid for name, uid in there.items() if not (before_that and uid == 604)}
+    fake.files[accounts.WRAPPER_PATH] = (accounts.wrapper_script(named), 0o755)
+    fake.files[firewall.ANCHOR_PATH] = (firewall.render([], None, 500, [604] if before_that else []), 0o644)
+    for account in there:
+        fake.answers[_pgrep(account)] = (0, f"\n{unquota.EXIT_MARK}1\n")
+    fake.answers[(workvm_cli.ID, "-u", "wvm01" if silent == "a slot that stays" else "wvm02")] = (1, "")
+    before = dict(fake.files)
+    assert workvm_cli.main(["--runner-account", "runner", *words]) == 1
+    assert capsys.readouterr().err == "runner.error code=workvm_slots_busy name=unknown\n"
+    assert fake.files == before
+    changing = (firewall.PKILL, firewall.PFCTL, firewall.LAUNCHCTL, "/bin/mkdir")
+    assert not any(call[0] in changing and call not in firewall.READ_COMMANDS for call in fake.calls)
 
 
 def test_uninstall_removes_the_retired_accounts_too(

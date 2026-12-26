@@ -113,6 +113,7 @@ export const metPoints = (): RawEntry[] => [
       leaf('github_approvals', 'not_needed', 'not_asked', settings),
     ]),
     leaf('switch', 'met', 'switch_on', settings),
+    leaf('by_admin', 'met', 'from_admin'),
     leaf('account', 'met', 'account_set', settings),
     leaf('not_set_off', 'met', 'not_set_off'),
     group('extra', [

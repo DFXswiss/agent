@@ -31,6 +31,8 @@ SHA = "e" * 40
 SETTING = "01a23652-0000-7000-8000-000000000009"
 SOURCE = Source("example-org/team-skills", "main", "skills.json")
 SET = SkillSet(SOURCE, SHA, (Skill("review-rules", (SkillFile("SKILL.md", b"---\n"),)),))
+LARGE = SkillSet(SOURCE, SHA, (Skill("review-rules", (SkillFile("SKILL.md", b"x" * 60_000),)),))
+"""A set only a guest takes that keeps the texts out of the harness (`ADR-433-on-demand`)."""
 
 
 @dataclass
@@ -89,6 +91,7 @@ def prepared(
     found: Setting | Unreadable | None,
     *,
     guest: bool = True,
+    reads: bool = True,
     loaded: SkillSet | fetch.Failed = SET,
     caught_up: bool = True,
     after_pull: Setting | Unreadable | None = None,
@@ -107,8 +110,9 @@ def prepared(
         return caught_up
 
     async def current(_pool: object, vm: str | None, version: Feature) -> bool:
-        assert (vm, version) == ("vm-00000001", Change("ADR-433-skills"))
-        return guest
+        assert vm == "vm-00000001"
+        assert version in {Change("ADR-433-skills"), Change("ADR-433-on-demand")}
+        return guest if version == Change("ADR-433-skills") else reads
 
     async def load_set(
         _context: object, owner: str, source: Source, *, scope: tuple[str, str], note: object = None
@@ -267,6 +271,27 @@ def test_a_source_gives_the_pinned_set_and_records_it(monkeypatch: pytest.Monkey
     ]
     assert env.transactions == 1
     assert env.lines == [f"skills loaded session_id={local().id} origin=wg sha={SHA} error=None"]
+
+
+def test_a_guest_that_pastes_the_skills_takes_a_set_within_its_bounds_and_no_larger_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """ADR-433 section 4: a set over the bounds of a guest without the change `ADR-433-on-demand` fails the start
+    `guest_outdated` instead of a request the guest refuses; every other set starts there as before."""
+    request: dict[str, Any] = {"harness": {"context_markdown": "c"}}
+    prepared(monkeypatch, Setting("org", SETTING, SOURCE), reads=False)
+    amend(request)
+    assert request["harness"]["skills"] == SET.body()
+    env, _events = prepared(monkeypatch, Setting("org", SETTING, SOURCE), reads=False, loaded=LARGE)
+    request = {"harness": {"context_markdown": "c"}}
+    with pytest.raises(StartFailed):
+        amend(request)
+    assert "skills" not in request["harness"]
+    detail = env.outbox.items[0][1]["detail"]
+    assert (detail["error"], detail["sha"]) == ("guest_outdated", SHA)
+    prepared(monkeypatch, Setting("org", SETTING, SOURCE), loaded=LARGE)
+    amend(request)
+    assert request["harness"]["skills"] == LARGE.body()
 
 
 @pytest.mark.parametrize(

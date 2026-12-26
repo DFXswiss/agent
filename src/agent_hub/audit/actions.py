@@ -261,6 +261,8 @@ AUDIT_ACTIONS = frozenset(
         "read.task.todos",
         "read.org.pull_todos",
         "read.org.repairs",  # ADR-2778
+        "read.org.github",  # ADR-2895
+        "read.org.github_entries",  # ADR-2895
         "task.due",
         "read.org.topic.timeline",
         "task.model_consent",
@@ -543,6 +545,7 @@ AUDIT_ACTIONS = frozenset(
         "read.session.list_audit",
         "read.session.list_workgroup_operations",
         "read.session.get_notifications",
+        "read.session.read_skill",
         "read.session.get_operation",
         "read.session.get_subagent_result",
         "read.session.get_task",
