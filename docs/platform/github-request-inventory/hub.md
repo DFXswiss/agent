@@ -100,7 +100,7 @@ It is a `ScopedReaderApp` over E2 when the settings of the DFX Agent App exist, 
   With the role `coordinator` and the existing operation `actions.dispatch` it sends H-77, `POST /repos/{o}/{r}/actions/workflows/{file}/dispatches`, once per light workflow of a marked intent `ci_dispatch` or `ci_recover`, and nothing else (`Dispatcher._call`); it reads nothing at GitHub.
   Each marked intent is sent at most once (`prflow.live` leaves it out), at most `LIMIT` 100 per page and `PAGES` 10 pages per pass every 30 s; no new exit.
 - Amended on 2026-12-26: #2810 adds one caller to E2, the job `workflowruns.send` (`agent_hub.workflowruns.sender.Sender`, role `coordinator`, operations `actions.dispatch` and `actions.runs`).
-  It sends H-100 or H-101 once per request a user's agent stored (contracts/changes/WORKFLOW-RUNS.md), at most `LIMIT` 20 per pass every 5 s, and reads nothing at GitHub; no new exit.
+  It sends H-101 or H-102 once per request a user's agent stored (contracts/changes/WORKFLOW-RUNS.md), at most `LIMIT` 20 per pass every 5 s, and reads nothing at GitHub; no new exit.
 - Amended on 2026-12-24: #2490 adds one caller to the reader client (E1 and E2), the job `release.overview` (`agent_hub.release.overview.run_pass` → `read_one`), only while the switch `merge_requests` is on.
   For an open release pull request of DFXswiss/agent it asks GraphQL once per pair of its head and the head of `main`: one query per 100 commits `main` does not have (`PAGES` 40 at most) and one for the names of the migrations and the feature switches at both commits.
   The client's rate guard is asked before each read, every answer carries `rateLimit`, and a failed read is asked again after `RETRY` 60 seconds at the earliest.
@@ -238,8 +238,9 @@ One row per distinct call site: one endpoint in one function.
 | H-97 | src/agent_hub/records/outside_read.py | `_read` | GraphQL | `outside_read.QUERY` (note 15) | `pulls.read` pass, switch `pull_records_outside_hub` | ≤ 5 rows per pass, ≤ 360 per hour (note 15) | Reader guard, GraphQL points (note 1) | The row's read in `hub.pull_record_pull` | 60 s busy, 30 min quiet |
 | H-98 | src/agent_hub/automerge/release_hold.py | `_blocked` | REST | `GET …/rules/branches/main?per_page=100&page=` | Facts build of the release pull request into `main` of DFXswiss/agent while GitHub answers `blocked` (#2486) | Once per such build × pages ≤ `RULE_PAGES` 10 | Reader, core bucket, 304 free (note 1) | Fact `review_hold`: whether the missing review alone holds the merge | Minutes |
 | H-99 | src/agent_hub/automerge/release_hold.py | `_blocked` | REST | `GET …/pulls/{n}/reviews?per_page=100&page=` | The same build, only once its approvals reach what the rules require (#2486) | Once per such build × pages ≤ 10 | Reader, core bucket, 304 free (note 1) | Fact `review_hold`: whether the newest approval is younger than `SETTLE_SECONDS` 120 s | Seconds after a review |
-| H-100 | src/agent_hub/workflowruns/sender.py | `send` | REST | `POST …/actions/workflows/{file}/dispatches` | `workflowruns.send` for a stored start | Once per request, never retried | WRITE; `actions.dispatch` | Start a permitted workflow | Not replaceable |
-| H-101 | src/agent_hub/workflowruns/sender.py | `send` | REST | `POST …/actions/runs/{id}/rerun-failed-jobs` or `…/rerun` | `workflowruns.send` for a stored re-run | Once per request, never retried | WRITE; `actions.runs` | Run a finished run again | Not replaceable |
+| H-100 | src/agent_hub/pulls/reader.py | `read_lists` | GraphQL | `Lists`: the content of the changed lists of test runs and response times by blob ID (note 17, #2784) | `pulls.read` pass, once H-10 named another blob ID | ≤ 12 per hour per repository with a list (`LISTS_SECONDS` 300) | Reader guard, GraphQL points (note 1) | The rows of `hub.core_list_row` | Minutes |
+| H-101 | src/agent_hub/workflowruns/sender.py | `send` | REST | `POST …/actions/workflows/{file}/dispatches` | `workflowruns.send` for a stored start | Once per request, never retried | WRITE; `actions.dispatch` | Start a permitted workflow | Not replaceable |
+| H-102 | src/agent_hub/workflowruns/sender.py | `send` | REST | `POST …/actions/runs/{id}/rerun-failed-jobs` or `…/rerun` | `workflowruns.send` for a stored re-run | Once per request, never retried | WRITE; `actions.runs` | Run a finished run again | Not replaceable |
 
 Notes:
 
@@ -259,6 +260,7 @@ Notes:
    Before #2576, at most `PER_PASS` 5 builds ran per pass of 1 s.
    Amended on 2026-12-24 (#2576): a pass builds the changes first, up to `URGENT_PER_PASS` 24, then up to `PER_PASS` 24 of all, `CONCURRENT` 4 builds at once, each taking the next due pull when it starts.
    A pull that cannot be merged as it is ages after `REBUILD_UNMERGEABLE_S` 480 instead of `REBUILD_S` 300.
+   Amended on 2026-12-26 (#2864): every second build takes a pull with two clean reviews whose build is older than `RENEW_S` 420 before the mere changes of others; the number of builds stays.
    While the guard is slow (below `SLOW_BELOW`), one build reads at a time and only changes are built.
    The builds read in the lane `read` of the hub's meter, REST only (resource `core`), and the floors of the executors' lanes do not hold them; only the guard's `PAUSE_BELOW` and GitHub's rate limits do.
    Amended on 2026-12-24 (follow-up of #2576): with the client of the one App of DFX Agent, whose requests are synchronous, one build reads at a time (`hubfacts.at_once`), and each call of `build_due` starts new builds for at most `PASS_S` 30 s.
@@ -302,6 +304,8 @@ Notes:
     A row never built goes first, then the oldest build; a build held for good (its head asked already, `held:release_base`, `held:person`, and since #2687 `held:stage`) is built again only once the row changed, and a row out of scope spends no build (#2598).
     Each build is the requests of H-14 to H-56 of one build of a core pull request, mostly conditional, so they add at most 30 builds an hour to B.
     `tests/platform/hub/contexts/test_merge_outside_hub.py` holds the hour's bound.
+17. The lists of test runs and response times (#2784): the first page of `Reconcile` (H-10) also asks the blob ID of both files on `develop` and `staging`, which adds no request.
+    H-100 reads the content of all changed files of a repository in one query, at most every 300 s, so six repositories with a list add at most 72 requests an hour.
 
 ## 3. Timers and constants
 
@@ -312,6 +316,7 @@ Notes:
 | `SLOW_BELOW`, `PAUSE_BELOW` | `pulls/github_app.py` | 1000, 200 points | Guard: stretch the reconciliation, or stop every query until the reset |
 | `HOLD_SECONDS`, `MAX_WAIT_SECONDS` | `pulls/github_app.py` | 60 s, 24 h | Hold after a rate-limit answer without a time; cap of a named time |
 | `GUARD_SECONDS` | `pulls/reader.py` | 600 s | The `guardFile` part of H-10 |
+| `LISTS_SECONDS` | `pulls/reader.py` | 300 s | H-100 per repository (#2784) |
 | `MERGEABLE_DELAYS` | `pulls/reader.py` | 2, 4, 8, 16, 30 s, then 30 s | Re-read of a pull while `mergeable` is `UNKNOWN` |
 | `TAKE` | `pulls/reader.py` | 100 | Queue keys read per pass |
 | `DEFAULT_MIN_INTERVAL`, `DEFAULT_BOUND` | `pulls/queue.py` | 3.0 s, 10,000 | Minimum gap between two reads of one key; queue size |
@@ -442,6 +447,7 @@ A rebuild of a head that did not move sends none of the commit and comparison re
 | H-71 to H-82 | 0 (not wired) |
 | H-83 to H-92 | One per call of the named legacy route |
 | H-93 to H-96 | One per command |
+| H-100 | ≤ 12 per hour × repositories with a list, 0 while no list changes |
 
 Notes to the formulas:
 
@@ -629,8 +635,9 @@ The packages are those of ADR-2032 section 9; `-` means the row stays unchanged.
 | H-97 | `b` | `pull_request`, `check_suite`, `status`, `push` to the default branch | The read on its interval until the mirror serves those facts | S6 |
 | H-98 | `c-event` | `repository_ruleset`, `branch_protection_rule`, `branch_protection_configuration` | The kept read of H-53 | S6 |
 | H-99 | `a` | `pull_request_review` | The kept reviews of H-43 | S8 |
-| H-100 | `none` | A user's order; its run arrives as `workflow_run` | None; a write confirmed by `workflow_run` | - |
-| H-101 | `none` | A user's order; its attempt arrives as `workflow_run` | None; a write confirmed by `workflow_run` | - |
+| H-100 | `c-key` | No delivery carries a blob | Once per blob, its rows kept (#2784) | - |
+| H-101 | `none` | A user's order; its run arrives as `workflow_run` | None; a write confirmed by `workflow_run` | - |
+| H-102 | `none` | A user's order; its attempt arrives as `workflow_run` | None; a write confirmed by `workflow_run` | - |
 
 Notes to the verdicts:
 
@@ -683,6 +690,7 @@ Notes to the verdicts:
 - H-83 to H-96: a person's call or command; each has the verdict of its kind and is not planned, so its package is `-`.
 - Package: H-03, H-08 and H-09 are S5, H-10 and H-11 are S7.
   A row of H-12 to H-63 whose verdict is only `c-key` or `c-event` is S6, every other one S8, except H-31 (`none`), which is `-`.
+  H-100 reads each blob once already, so it is `-`.
   Every other row is `-`.
 
 ### Rows that end with the records
@@ -704,9 +712,9 @@ A row that ends gets no new work in any package; its verdict and package above s
 | `a + c-key` | 1 |
 | `b` | 8 |
 | `c-event` | 6 |
-| `c-key` | 20 |
+| `c-key` | 21 |
 | `c-content` | 0 |
 | `c-token` | 10 |
 | `write` | 7 |
 | `none` | 12 |
-| Total | 93 |
+| Total | 94 |

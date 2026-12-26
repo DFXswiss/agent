@@ -74,6 +74,7 @@ from uuid import UUID
 
 from fastapi import Response
 from pydantic import BaseModel, ConfigDict, Field
+from starlette.background import BackgroundTask
 
 from agent_hub.agents.notify import account_change
 from agent_hub.agents.scope import session_paired
@@ -99,7 +100,7 @@ from agent_hub.orgs.logs import platform_state
 from agent_hub.orgs.routes import parse_id, user_id
 from agent_hub.requests.store import authorizes_write, bind_record, bound_record, login_record
 from agent_hub.sessions.effects import Effects
-from agent_hub.subscriptions import addresses, hours, orgowned, refusals, store, summary, tokens, usage
+from agent_hub.subscriptions import addresses, checks, hours, orgowned, refusals, store, summary, tokens, usage
 from agent_hub.urgency import store as urgency
 from agent_hub.workgroups.routes import path_id
 
@@ -682,13 +683,15 @@ async def get_org_subscriptions(
     record itself, which an admin's client opens with the organization's key and seals again with every rotation of it;
     after them its KAS login, ADR-418 as amended on 2026-12-23, `orgkas.listed`), whether its credential key waits for a
     rotation (`rotation_due`) and which of them wait for an admin's login or check (`owner_requests`, the rule of the
-    tile "Needs a decision", `summary.org_owner_keys`, so the page lists exactly the cases the tile counts): every
-    active admin reads the same; anybody else `404 not_found`. With `records=sealed` also every subscription record
-    sealed as stored (`records`, `orgowned.org_sealed`, ADR-1892 amendment of 2026-12-23), so an admin's client opens
-    them in one request, and their addresses sealed for the members with the ones that are due (`addresses`,
-    `addresses.org_addresses`, ADR-1892 section 6c), which that client then writes. An admin's agent paired to a
-    platform session never gets the KAS login (`agent_hub.credentials.orgkas`, "Never to a session"): its `kas` item is
-    left out."""
+    tile "Needs a decision", `summary.org_asking`, so the page lists exactly the cases the tile counts): every
+    active admin reads the same; anybody else `404 not_found`. The request checks no signature: a record whose check is
+    not made yet is named in `unchecked` instead, never in `owner_requests`, and the hub makes the check right after the
+    answer (`agent_hub.subscriptions.checks`, ADR-1882 "Built: a limit per program" point 7). With `records=sealed` also
+    every subscription record sealed as stored (`records`, `orgowned.org_sealed`, ADR-1892 amendment of 2026-12-23), so
+    an admin's client opens them in one request, and their addresses sealed for the members with the ones that are due
+    (`addresses`, `addresses.org_addresses`, ADR-1892 section 6c), which that client then writes. An admin's agent
+    paired to a platform session never gets the KAS login (`agent_hub.credentials.orgkas`, "Never to a session"): its
+    `kas` item is left out."""
     user, found, now = user_id(principal), path_id(org), context.clock()
     root, session = context.config.platform_root_key, session_paired(principal)
     if records not in (None, "sealed"):
@@ -709,7 +712,8 @@ async def get_org_subscriptions(
         due = orgowned.rotation_due(connection, found, root)
         if not session:
             program += orgkas.listed(connection, found)
-        asking = summary.org_owner_keys(connection, found, platform_state(connection, root), now, programs=programs)
+        platform = platform_state(connection, root)
+        asking, unchecked = summary.org_asking(connection, found, platform, now, programs=programs)
         return {
             "subscriptions": rows,
             "program_records": program,
@@ -723,9 +727,14 @@ async def get_org_subscriptions(
             ),
             "rotation_due": due,
             "owner_requests": {"count": len(asking), "subscriptions": asking},
+            "unchecked": {"count": len(unchecked), "subscriptions": unchecked},
         }
 
-    return await _encoded(await _in_transaction(context, work))
+    body = await _in_transaction(context, work)
+    answer = await _encoded(body)
+    missing = [UUID(record) for record in body["unchecked"]["subscriptions"]]
+    answer.background = BackgroundTask(checks.answered, context, found, missing)  # runs after the answer's last byte
+    return answer
 
 
 class TransferBody(BaseModel):
