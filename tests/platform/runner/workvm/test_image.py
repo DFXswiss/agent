@@ -218,6 +218,38 @@ def test_build_with_slot_accounts_exports_the_disk(rig: Rig, disk: str) -> None:
     assert built.export.stat().st_mode & 0o777 == 0o644
     assert sorted(path.name for path in rig.exports.iterdir()) == [f"{PREFIX}wimg-v1.img"]
     assert [values["step"] for _, values in rig.facts][-2:] == ["export", "register"]
+    assert rig.fake.instances == {}  # the device holds the image once: the slots clone from the exported disk
+
+
+def test_a_build_instance_that_cannot_be_deleted_goes_with_the_next_build(runner_dsn: str, rig: Rig) -> None:
+    """The image is ready all the same; an instance beside an exported disk, also one of an earlier version of the
+    runner, is deleted after the next build. Without the exported disk it stays: it is the only copy then."""
+    assert migrate(runner_dsn).status == "applied"
+    name, alone = f"{PREFIX}wimg-v1", f"{PREFIX}wimg-alone"
+    rig.fake.fail["delete"] = (1, "busy\n")
+    assert rig.builder(export=True).build("v1").name == name
+    assert rig.facts[-1] == ("workvm.image.instance_kept", {"name": name})
+    assert rig.registered == [(name, AT)]
+    assert rig.fake.instances == {name: "Stopped"}
+    del rig.fake.fail["delete"]
+    image.register_ready(runner_dsn, name, AT)
+    image.register_ready(runner_dsn, alone, AT.replace(hour=11))
+    _instance(rig, alone)
+    assert image.retire_superseded(runner_dsn, rig.fake.lima(), rig.exports) == [name]
+    assert rig.fake.instances == {alone: "Stopped"}
+    assert list(rig.exports.iterdir()) == []
+
+
+def test_the_kept_image_loses_an_instance_beside_its_exported_disk(runner_dsn: str, rig: Rig) -> None:
+    """An earlier version of the runner kept the build instance beside the exported disk."""
+    assert migrate(runner_dsn).status == "applied"
+    name = f"{PREFIX}wimg-v1"
+    image.register_ready(runner_dsn, name, AT)
+    _instance(rig, name)
+    (rig.exports / f"{name}.img").write_bytes(DISK)
+    assert image.retire_superseded(runner_dsn, rig.fake.lima(), rig.exports) == []
+    assert rig.fake.instances == {}
+    assert (rig.exports / f"{name}.img").read_bytes() == DISK
 
 
 @pytest.mark.parametrize(
@@ -227,6 +259,7 @@ def test_build_with_slot_accounts_exports_the_disk(rig: Rig, disk: str) -> None:
         (None, "no_source", ("workvm_image_source_missing", None)),
         (None, "no_exports", ("workvm_not_installed", "images")),
         ("v1", "exists", ("workvm_image_exists", None)),
+        ("v1", "exported", ("workvm_image_exists", None)),
     ],
 )
 def test_build_refusals(rig: Rig, suffix: str | None, setup: str | None, error: tuple[str, str | None]) -> None:
@@ -236,6 +269,8 @@ def test_build_refusals(rig: Rig, suffix: str | None, setup: str | None, error: 
         rig.exports.rmdir()
     if setup == "exists":
         rig.fake.instances[f"{PREFIX}wimg-v1"] = "Stopped"
+    if setup == "exported":
+        (rig.exports / f"{PREFIX}wimg-v1.img").write_bytes(DISK)
     with pytest.raises(RunnerError) as caught:
         rig.builder(export=True).build(suffix)
     assert (caught.value.code, caught.value.name) == error
@@ -362,10 +397,10 @@ def _instance(rig: Rig, name: str) -> None:
     rig.fake.instances[name] = "Stopped"
 
 
-def test_superseded_images_are_retired_and_the_two_newest_stay(runner_dsn: str, rig: Rig) -> None:
-    """HOT-60 review: every build of the root maintenance kept its instance and its exported disk; after a build only
-    the `KEEP_READY` newest ready images stay, the older ones lose instance, disk and clone template and are `retired`
-    (oldest first). An image already retired and a name outside the runner's prefix are handled too."""
+def test_superseded_images_are_retired_and_only_the_newest_stays(runner_dsn: str, rig: Rig) -> None:
+    """HOT-60 review, KONZEPT E-96: after a build a device keeps one work image, however many were built; the older ones
+    lose instance, disk and clone template and are `retired` (oldest first). An image already retired and a
+    name outside the runner's prefix are handled too."""
     assert migrate(runner_dsn).status == "applied"
     names = [f"{PREFIX}wimg-{letter}" for letter in "abcde"]
     foreign = "other-wimg-x"
@@ -385,20 +420,37 @@ def test_superseded_images_are_retired_and_the_two_newest_stay(runner_dsn: str, 
 
     retired = image.retire_superseded(runner_dsn, rig.fake.lima(), rig.exports, lambda n, f: facts.append((n, f)))
 
-    assert retired == [foreign, *names[:3]]
+    assert retired == [foreign, *names[:4]]
     assert facts == [("workvm.image.retired", {"name": name}) for name in retired]
     assert sorted(rig.fake.instances) == []
     assert sorted(path.name for path in rig.exports.iterdir()) == sorted(
-        f"{name}{suffix}" for name in names[3:] for suffix in (".img", ".yaml")
+        f"{names[4]}{suffix}" for suffix in (".img", ".yaml")
     )
     assert _states(runner_dsn) == {
         foreign: "retired",
         gone: "retired",
-        **dict.fromkeys(names[:3], "retired"),
-        **dict.fromkeys(names[3:], "ready"),
+        **dict.fromkeys(names[:4], "retired"),
+        names[4]: "ready",
     }
     assert ["delete", "-f", foreign] not in rig.fake.calls
     assert image.retire_superseded(runner_dsn, rig.fake.lima(), rig.exports) == []
+
+
+def test_sources_built_again_on_one_day_are_the_newest_image(runner_dsn: str, rig: Rig) -> None:
+    """An image's name holds its day and its sources, so a way back on the same day builds a retired name again: the
+    device keeps that image and retires the one between."""
+    assert migrate(runner_dsn).status == "applied"
+    first, second = f"{PREFIX}wimg-a", f"{PREFIX}wimg-b"
+    for hour, (name, retired) in enumerate(((first, []), (second, [first]), (first, [second])), start=8):
+        built = rig.builder(
+            export=True,
+            now=lambda hour=hour: AT.replace(hour=hour),
+            register=lambda name, at: image.register_ready(runner_dsn, name, at),
+        ).build(name.removeprefix(f"{PREFIX}wimg-"))
+        assert built.name == name
+        assert image.retire_superseded(runner_dsn, rig.fake.lima(), rig.exports) == retired
+        assert [path.name for path in rig.exports.iterdir()] == [f"{name}.img"]
+    assert _states(runner_dsn) == {first: "ready", second: "retired"}
 
 
 def test_an_image_that_cannot_be_removed_stays_ready(runner_dsn: str, rig: Rig) -> None:
@@ -408,7 +460,7 @@ def test_an_image_that_cannot_be_removed_stays_ready(runner_dsn: str, rig: Rig) 
     # `blocked` and `old` are outside the runner's prefix: Lima is not asked, so only the disk can fail
     stuck, kept = f"{PREFIX}wimg-stuck", f"{PREFIX}wimg-kept"
     blocked, old = "other-wimg-blocked", "other-wimg-old"
-    for hour, name in enumerate((stuck, blocked, old, kept, f"{PREFIX}wimg-new"), start=1):
+    for hour, name in enumerate((stuck, blocked, old, kept), start=1):
         image.register_ready(runner_dsn, name, AT.replace(hour=hour))
     _instance(rig, stuck)
     (rig.exports / f"{blocked}.img").mkdir()  # a directory in the way: unlink fails

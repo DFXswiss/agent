@@ -8,6 +8,8 @@ Amended 2026-12-21 by the owner's order of one complete page (section 9, the fea
 Amended 2026-12-21 by the owner's second order (section 9): the filter "Responsible person" with its numbers per person stands at the very top, above the chart, and filters the whole page.
 Amended 2026-12-22 by the owner's order of a complete view of every open pull request (section 10): the full list holds every open pull request of the setting's repositories, also those linked to no task.
 Amended 2026-12-22 by the owner's order of the age filter (section 11, the feature `pulls_age_filter`): "> 24h", "> 3d" and "> 7d" beside the person filter replace the figure "Older than 24 h", and the chart counts per age.
+Amended 2026-12-26 by the owner's order of at most ten entries per list (section 12): it replaces the whole lists, "Load more" and "Load all" of sections 9 and 10; each list of `/o/:org/pulls` has ten entries and a list page of its own.
+Amended 2026-12-26 by the owner's order on explaining texts (the amendment at the end of the decision): the explaining sentences of sections 4, 9 and 11 stand behind the i symbol.
 
 - [KONZEPT](../KONZEPT.md): [E-58](../KONZEPT.md#e-58), [E-61](../KONZEPT.md#e-61), [E-66](../KONZEPT.md#e-66), [E-70](../KONZEPT.md#e-70), [E-83](../KONZEPT.md#e-83), [E-88](../KONZEPT.md#e-88), [E-93](../KONZEPT.md#e-93)
 - Deviates from DESIGN.md: no
@@ -94,6 +96,7 @@ The owner's order of 2026-12-19 adds the one exception of the chart of section 8
 
 - The landing page `/o/:org/open-pulls` (category "Tasks", after "Repositories"; since section 5 `/o/:org/pulls`, the entry "Pull Requests") is built from the calm building blocks and keeps every criterion of [06-web.md section 12.3c](../spec/06-web.md#123c-calm-pages) but that one exception.
 - It opens with its heading "Open pull requests", one sentence that says what the count counts, the chart of section 8 open below the heading, and then its summary (C14): the figures "Open pull requests" (`total` of section 3, a dash while it is null) and "Repositories without a current count" (`uncounted`).
+  Amended 2026-12-26: what the count counts stands behind the i symbol beside the heading.
 - Below the summary stand the first ten repositories of the setting, in its order, in one `ResponsiveTable` with the columns "Organization", "Repository" and "Open PRs" (C3).
 - The columns "Organization" and "Repository" are the hub's `owner/name` split at its first slash for display only, in the casing the hub answers; the count stands at the end of its row.
 - Every key, `data-repo` and the search of the sub-page keep the full `owner/name`, and the rows of the sub-page show the same three parts.
@@ -107,6 +110,7 @@ The owner's order of 2026-12-19 adds the one exception of the chart of section 8
 - That look replaces the prototype's tiles, search card, sorting and "Manage the list" on the landing page; the search stays on the sub-page and the setting in the navigation of the organization.
 - E-61 holds without an exception: the count of this page is GitHub's count of open pull requests of the setting's repositories, and no other page shows it.
 - The count "Open" of the repositories page of ADR-1137 is another figure (the pull requests from a feature branch into the counting base, without release pull requests and without those the reader ignores) of another list of repositories; neither page shows the other's figure, and the sentence of each page names what it counts.
+  Amended 2026-12-26: that sentence stands behind the i symbol of each page.
 - The setting stays the one place of the list of repositories (section 1), and the counts stay the organization's own rows (section 3).
 
 ### 5. One entry "Pull Requests"
@@ -163,6 +167,8 @@ The change is behind the feature switch `pulls_one_page` (`src/agent_hub/feature
 The owner's second order of 2026-12-21, verbatim: "Nach verantwortlicher Person muss ganz oben sein, das ist ja ein filter der sich auf alles auswirkt was auf der website dargestellt wird, inkl des diagramms".
 It sets the order of the page below and moves the numbers per responsible person into the filter at the top; the first order's section "By responsible person" further down is gone.
 
+Amended 2026-12-26: section 12 replaces what this section says about whole lists, "no cut at ten rows", "Load more", "Load all", the page that shows everything (`data-calm-page="full-list"`) and the former sub-pages that lead to the one page.
+
 - `/o/:org/pulls` shows every view of the pull requests on one page, top to bottom, first the heading with the time of the newest read.
 - Directly below it, above the chart, stands the one filter "Responsible person" of the whole page.
 - While no person is chosen, the hub's numbers of the chosen workgroup per person stand below it: each person with their open pull requests and those older than 24 hours, "should be 0" in the bad tone while there are any.
@@ -172,10 +178,12 @@ It sets the order of the page below and moves the numbers per responsible person
   Figures loaded before the choice are still read anew with the other loaded lists after a link changes.
   Choosing a person there moves the focus to the filter, because the numbers leave the page with the link.
 - One sentence beside the filter says what it filters: the chart, the figures, the repositories, the list and the merged pull requests; "Who worked on a pull request?", "Link a pull request" and the production release are actions and lookups and stay unfiltered.
+  Amended 2026-12-26: this sentence is not visible; what the filter filters stands behind the i symbol beside it.
 - Then the chart of section 8.
 - Then the pull requests of the chosen workgroup: the workgroup in the address as `wg` (the default workgroup without it), the workgroups the reader reads as tabs, and the five figures of the hub (open, with a conflict, not told or not read, auto-merge waiting, older than 24 hours with "should be 0").
 - Each figure filters the list on the same page instead of leading to a sub-page.
 - Then the table of section 4 with every repository of the setting, no cut at ten rows, and one sentence why its count and the workgroup's "Open" may differ.
+  Amended 2026-12-26: this sentence is not visible; why the two may differ stands behind the i symbol beside the table's heading.
 - Then the whole list of the workgroup's open pull requests with search, filters, order, every row with its actions, "Load more" and "Load all".
 - Then the merged pull requests with reviews or fixes pending, "Who worked on a pull request?", the production release and, for a writer, "Link a pull request".
 - The two counts are labelled by what they count: the table's "Open on GitHub, repositories of the setting" counts GitHub's open pull requests of the setting's repositories (section 3), the workgroup's "Open, linked to tasks" counts the open pull requests linked to tasks of the chosen workgroup.
@@ -192,6 +200,7 @@ It sets the order of the page below and moves the numbers per responsible person
 The owner's order of 2026-12-22, verbatim: "die aller oberste prio muss sein eine vollständig profesionelle übersicht über alle offenen pr zu bekommen, das ist das was mit abstand am dringendsten ist".
 Until then the full list of section 9 held only the pull requests linked to tasks of the chosen workgroup, so the page gave no complete view.
 It is part of the one page of section 9 and follows its switch `pulls_one_page` (contracts/changes/PULLS-EVERY-OPEN.md).
+Amended 2026-12-26: on the page each of the two lists has at most ten entries, and the complete view is its list page; section 12 replaces "Load more" and "Load all" below.
 
 - The one page shows "Every open pull request" (`#open`) right after the table of the repositories: every open pull request GitHub lists of a repository of the setting whose read is current, exactly the rows the counts of section 3 count, also those linked to no task and those of other authors.
 - The hub answers it (`GET /v1/orgs/{org}/pulls/open-all`, `agent_hub.pulls.every`) from what the central synchronizer stored (`hub.core_pull`, ADR-1137, [KONZEPT E-93](../KONZEPT.md#e-93)); the page reads only that answer.
@@ -220,6 +229,7 @@ The web client shows and sends the age only while `pulls_one_page` is on as well
 
 - Beside "Responsible person" at the very top stands the filter "Age": All (the default), > 24h, > 3d, > 7d, one choice at a time, always visible, one click (the segmented control of the calm blocks).
 - Age and person combine, and both act on everything the person filter acts on: the chart, the figures, the numbers per person, the repository table, the list of every open pull request, the workgroup's list and the merged pull requests, and the page of one repository; the sentence beside the filters names both.
+  Amended 2026-12-26: that sentence stands behind the i symbol beside the filters, one symbol for both.
 - The choice stands in the address as `age` (`24h`, `3d`, `7d`) and goes with the links between the pages, so a reload, back and a shared link show it again; the former `age=stale` of the figure "Older than 24 h" reads as `24h`.
 - The figure "Older than 24 h" with its "should be 0", the old pull requests per person in the choices of the person filter and the list's own filter "Age" leave the page: the age filter replaces them.
 - The hub filters and counts: every read of the page takes the query `age`, and the web client counts nothing (E-58).
@@ -238,7 +248,73 @@ The web client shows and sends the age only while `pulls_one_page` is on as well
 - One parameter with the set chosen by the switch, rather than a second parameter beside the list's own, keeps one age per read, and the request schema names both sets.
 - #2045 reached `develop` second, so it made this connection.
 
+### 12. At most ten entries per list
+
+Amendment of 2026-12-26.
+The owner's order of that day, about the page `/o/:org/pulls`, verbatim:
+
+> "hier werden mehr als 50 einträge oder so geladen, das ist viel zu viel.
+> listen dürfen maximal 10 einträge enthalten, ausser die website hat keine andere aufgabe als eine liste anzuzeigen, dann gilt die begrenzung nicht.
+> das muss als repo regel erfasst aufgenommen werden und in einem separaten pr auf das gesamte repo umgesetzt werden.
+> sowas wie 50 weitere Einträge – anzeigen darf es nicht geben, dafür soll es die listen subpages geben."
+
+It replaces section 9 where that section puts whole lists on one complete page with "Load more" and "Load all", and what section 10 says about the same controls.
+The order of the page and its explaining sentences are not part of this amendment.
+
+The rule, for the whole web client ([ADR-796](796-calm-pages.md) section 12, [06-web.md section 12.3c](../spec/06-web.md#123c-calm-pages)):
+
+- A list on a page that shows anything else as well has at most 10 entries, and no more than these are loaded from the Agent API.
+- If there are more, one link with the total leads to a page of its own for this list ("Alle 137 anzeigen" / "Show all 137"), which keeps the chosen filters.
+- Only two views have no limit of 10: a page whose single purpose is one list, which has search, filters and order (`web/src/ui/calm/FullListPage`), and a conversation.
+- A list page may also carry the actions on its own list, the one that adds an entry included, because they serve only that list; anything else (another list, figures that do not filter it, other content) makes it a mixed page.
+- A conversation (chat, transcript, messages) is the single purpose of its view; its older entries come while scrolling.
+- A control such as "50 weitere Einträge – anzeigen", "Load more", "Load all" or "Search further" exists nowhere.
+- The rule holds for tables, cards, trees and lists in dialogs alike; a selection field with search is no list.
+
+The decision how a list page brings further entries, for the whole client: it loads while scrolling and has no numbered pages.
+
+- The shared `WindowedList` already keeps a bounded window of rows, the reading position, the focus and `aria-setsize`/`aria-posinset`, and the hub's lists page by cursor, which knows no page number.
+- A failed read shows its error with "Try again"; that is no control for more.
+- The hub does the filter, the order or the grouping wherever it can.
+- Only where the content is sealed or the hub has no such order does a list page read the further pages by itself, one request at a time, and say how many it has read.
+- A search in sealed texts goes on by itself while scrolling, in bounded steps, and says how far it has searched.
+
+What it means for `/o/:org/pulls`, as the pull request of that area brings it; until then the built page is the one of sections 9 to 11:
+
+- The lists of every open pull request (the feature and the release ones), of the pull requests linked to tasks, of the merged ones, of the repositories and of the persons have at most ten entries each on the page.
+- Each has one link "Show all {n}" with the hub's total to its list page, which keeps the chosen workgroup, person, age and filters.
+- The former sub-pages are real list pages again and no longer lead to the one page: `/o/:org/pulls/repos`, `/o/:org/w/:wg/pulls/all`, `/o/:org/w/:wg/pulls/people` and `/o/:org/w/:wg/pulls/obligations`; the addresses of the default workgroup lead to its list pages as in section 6.
+- The list page of every open pull request is `/o/:org/pulls/open`, the release ones with `?kind=release`; its rows, filters, orders and totals are those of section 10.
+- The workgroup's landing page `/o/:org/w/:wg/pulls` still leads to the one page.
+- The page is no longer a page that shows everything and does not carry `data-calm-page="full-list"`; C3 holds for each of its lists.
+- It may be higher than C2 allows, because it holds every view of the pull requests; its exceptions to C6 and C14 stay.
+- The list page of one repository (section 6) reads its next page of 50 while scrolling in place of "Load more".
+
+No feature switch belongs to the rule.
+The web client is brought to it area by area, and the guard's list of open places only shrinks.
+
+### Amendment 2026-12-26: the explaining sentences stand behind the i symbol
+
+The owner's order of 2026-12-26, verbatim:
+
+> „die website beinhaltet sehr viel erklär text, sowas wie Die verantwortliche Person und das Alter filtern alles, was diese Seite zeigt: den Verlauf, die Zahlen, die Repositories, die Listen und die gemergten Pull Requests;
+> „Wer hat an einem Pull Request gearbeitet?“, „Pull Request verknüpfen“ und das Produktions-Release werden nicht gefiltert.
+> erklärtexte gehören in eine i symbol versteckt.
+> das einmal als pr als neue regel hinzufügen und einmal als pr im gesamten repo flächendeckend anwenden“
+
+The rule is criterion C15 of [06-web.md section 12.3c](../spec/06-web.md#123c-calm-pages) ([ADR-796](796-calm-pages.md#amendment-2026-12-26-explanations-stand-behind-the-i-symbol)).
+On the pages of this ADR it replaces the visible sentences as follows; the text behind each symbol is short and repeats nothing the page shows.
+
+- What the filters "Responsible person" and "Age" filter, and what stays unfiltered (sections 9 and 11): behind one i symbol beside the filters.
+- Why the count of a repository and the workgroup's "Open" may differ (section 9): behind the i symbol beside the heading of the table.
+- What the count counts (section 4): behind the i symbol beside the heading of the page.
+
+These sentences stay visible, because they are states: the sentence of a setting without a repository, a failed read with its reason, and since when the chart has its figures (sections 4, 8 and 11).
+The pages follow in a pull request of their own.
+
 ## Rejected alternatives
+
+- Numbered pages for the list pages: the hub's lists page by cursor, so a page number would need a count and an offset the hub does not have, and a live list would move its rows between the pages.
 
 - The setting as the reader's only list, without `core_repos.json`: it would switch off A38 coordination for every core repository the setting leaves out.
 - A second reader for the setting's repositories: it would read GitHub twice for the same repositories with the same App's budget.

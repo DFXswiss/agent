@@ -12,8 +12,9 @@ subscriptions of the pages so far and the last page's is the course of all of th
 same order of the rows, as one answer computes it:
 
 - The pass fixes, at its first page, the subscriptions the course counts in the order of the rows (`identity`: key,
-  source, category, provider and the key of the name of every row that verifies), the lines, the hub's now the grid
-  is evaluated at (`stepcourse.grid`) and with it the span the tables hold for the one asked for (`stepcourse.held`);
+  source, category, provider and the key of the name of every row that verifies), the lines, the span (one asked
+  for without `until` ends at the first page's time, for the pages after it too), the hub's now the grid is
+  evaluated at (`stepcourse.grid`) and with it the span the tables hold for the one asked for (`stepcourse.held`);
   a page reads the next `PAGE` of those rows.
 - `history_page` of the answer names how far the pass is: `next` (the cursor of the next page, null after the last),
   `counted` (the subscriptions of the pages so far), `total`, `restarted` and `prepared` (false while the backfill of
@@ -69,6 +70,8 @@ class Pass:
     asked: tuple[Any, ...]
     identity: Identity
     lines: list[tuple[str, str]]
+    span: Any
+    """The span of the first page (`history.Query`), which every page reads."""
     now: datetime
     position: int
     used: float
@@ -110,8 +113,10 @@ def identity_of(rows: Sequence[Any]) -> Identity:
     return tuple((row.key, row.source, row.category, row.provider, row.name) for row in rows)
 
 
-def _asked(span: Any, variants: tuple[bool, ...], names: dict[str, str]) -> tuple[Any, ...]:
-    return (span.since, span.until, span.step, variants, tuple(sorted(names.items())))
+def _asked(span: Any, open_end: bool, variants: tuple[bool, ...], names: dict[str, str]) -> tuple[Any, ...]:
+    """What a page and the pass it continues must agree on. The end of a span asked for without `until` moves with the
+    clock, so only that it was asked for so counts."""
+    return (span.since, None if open_end else span.until, span.step, variants, tuple(sorted(names.items())))
 
 
 def _drop_old(now: float) -> None:
@@ -124,6 +129,7 @@ def select(
     cursor: tuple[str, int] | None,
     *,
     span: Any,
+    open_end: bool,
     variants: tuple[bool, ...],
     names: dict[str, str],
     countable: Sequence[Any],
@@ -132,7 +138,7 @@ def select(
 ) -> Page:
     """The page a request reads (module docstring): the next one of the cursor's pass, else the first of a new pass.
     The pass moves on to the page's end at once, so the same cursor asked again starts a new pass."""
-    asked, identity, clock = _asked(span, variants, names), identity_of(countable), monotonic()
+    asked, identity, clock = _asked(span, open_end, variants, names), identity_of(countable), monotonic()
     with _LOCK:
         _drop_old(clock)
         run = None if cursor is None else _PASSES.get(cursor[0])
@@ -149,7 +155,7 @@ def select(
         else:
             if run is not None:
                 del _PASSES[run.id]
-            run = Pass(secrets.token_urlsafe(16), user, asked, identity, list(lines), now, 0, clock)
+            run = Pass(secrets.token_urlsafe(16), user, asked, identity, list(lines), span, now, 0, clock)
             _PASSES[run.id] = run
             while len(_PASSES) > PASSES:
                 _PASSES.popitem(last=False)

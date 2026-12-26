@@ -46,7 +46,10 @@ task (the per-task prompt lock of `agent_hub.tasks.service`, then the task row):
 The answer is `{state}`; the audit row `prompt.withdraw {state}` names the author and the prompt event, and the
 `session` frame of the holding session tells the browsers to read the queue again.
 
-The queue lists at most `QUEUE_MAX` prompts, the oldest; a longer one adds `truncated: true` (ADR-086 section 2).
+The queue lists at most `QUEUE_MAX` prompts, the oldest; a longer one adds `truncated: true` (ADR-086 section 2). A
+caller that names a `limit` (1 to `PAGE_MAX`, #2825) gets that many and never `truncated`. Either way `next_after` is
+the `scope_seq` to pass as `after` for the next page (null at the end) and `total` the length of the whole queue, the
+same on every page while nothing is delivered or sent.
 """
 
 from __future__ import annotations
@@ -78,6 +81,8 @@ from agent_hub.tasks.service import PROMPT_LOCK, Outcome
 Connection = psycopg.Connection[Any]
 WITHDRAWALS_MAX = 100
 QUEUE_MAX = 10_000
+PAGE_MAX = 200
+"""The largest `limit` of a page of the queue (`q_limit_list` of `contracts/common.json`)."""
 UNDELIVERED_AFTER = timedelta(seconds=watchdog.PROMPT_SECONDS)
 """A prompt still in the queue this long after the hub received it is shown as not delivered, with its reason: the
 period after which the watchdog takes an idle or suspended session's undelivered prompt to a next attempt (reused, so
@@ -146,40 +151,45 @@ def undelivered_reason(state: str, session: tuple[str, bool] | None) -> str:
     return REASON_OF_STATE.get(session_state, "session_ending")
 
 
-def queue_json(connection: Connection, task_id: UUID, now: datetime, window: int) -> dict[str, Any]:
-    """The answer of `GET /v1/tasks/{task}/queue` (module docstring)."""
+def queue_json(
+    connection: Connection, task_id: UUID, now: datetime, window: int, *, after: int = 0, limit: int | None = None
+) -> dict[str, Any]:
+    """The answer of `GET /v1/tasks/{task}/queue` (module docstring): the prompts behind the `scope_seq` `after`, at
+    most `limit` (default `QUEUE_MAX`). Everything read per prompt is read for the page alone."""
     held, queue = queued(connection, task_id)
-    shown = queue[:QUEUE_MAX]
-    ids = [prompt.event_id for prompt, _session, _device in shown]
-    agent, withdrawing = prompts.via_agent(connection, ids), prompts.withdrawing(connection, ids)
-    online = presence.online_devices(
-        connection, [device for _p, _s, device in shown if device is not None], now, window
-    )
-    late = [session for prompt, session, _device in shown if now - prompt.received_at >= UNDELIVERED_AFTER]
-    states = session_states(connection, late, now) if late else {}
+    size = QUEUE_MAX if limit is None else limit
+    rest = [entry for entry in queue if entry[0].scope_seq > after]
+    shown = rest[:size]
+    agent = prompts.via_agent(connection, [prompt.event_id for prompt, _session, _device in shown])
+    withdrawing = prompts.withdrawing_of_task(connection, task_id)
+    devices = {device for _prompt, _session, device in shown if device is not None}
+    online = presence.online_devices(connection, list(devices), now, window)
+    overdue = now - UNDELIVERED_AFTER
+    late = {session for prompt, session, _device in shown if prompt.received_at <= overdue}
+    states = session_states(connection, list(late), now) if late else {}
+    # what every prompt of a session shares is worked out once per session, not per prompt (up to `QUEUE_MAX`)
+    holding: dict[str, tuple[str | None, str, str]] = {}
+    for session, device in {session: device for _prompt, session, device in shown}.items():
+        state = "waiting" if device in online else "waiting_for_device"
+        reason = undelivered_reason(state, states.get(session))
+        holding[session] = (None if device is None else str(device), state, reason)
     entries = []
-    for prompt, session, device in shown:
-        if prompt.event_id in withdrawing:
-            state = "withdrawing"
-        elif device is None or device not in online:
-            state = "waiting_for_device"
-        else:
-            state = "waiting"
+    for prompt, session, _device in shown:
+        device_text, state, reason = holding[session]
+        event, received = prompt.event_id, prompt.received_at
+        taken_back = event in withdrawing
         entry: dict[str, Any] = {
-            "event_id": prompt.event_id,
+            "event_id": event,
             "author_id": prompt.author_id,
-            "via_agent": prompt.event_id in agent,
+            "via_agent": event in agent,
             "scope_seq": prompt.scope_seq,
-            "received_at": format_time(prompt.received_at),
+            "received_at": format_time(received),
             "session_id": session,
-            "device_id": None if device is None else str(device),
-            "state": state,
+            "device_id": device_text,
+            "state": "withdrawing" if taken_back else state,
         }
-        if state != "withdrawing" and now - prompt.received_at >= UNDELIVERED_AFTER:
-            entry["undelivered"] = {
-                "since": format_time(prompt.received_at + UNDELIVERED_AFTER),
-                "reason": undelivered_reason(state, states.get(session)),
-            }
+        if not taken_back and received <= overdue:
+            entry["undelivered"] = {"since": format_time(received + UNDELIVERED_AFTER), "reason": reason}
         entries.append(entry)
     withdrawals = connection.execute(
         "SELECT event_id, requested_at, withdrawn_at FROM hub.prompt_withdrawal WHERE task_id = %s"
@@ -189,6 +199,8 @@ def queue_json(connection: Connection, task_id: UUID, now: datetime, window: int
     return {
         "task_id": str(task_id),
         "prompts": entries,
+        "next_after": shown[-1][0].scope_seq if len(rest) > size else None,
+        "total": len(queue),
         "withdrawals": [
             {
                 "event_id": str(event),
@@ -197,18 +209,21 @@ def queue_json(connection: Connection, task_id: UUID, now: datetime, window: int
             }
             for event, requested, withdrawn in withdrawals
         ],
-        **({"truncated": True} if len(queue) > QUEUE_MAX else {}),
+        **({"truncated": True} if limit is None and len(rest) > size else {}),
     }
 
 
-def read_queue(context: HubContext, user: UUID, task_id: UUID) -> dict[str, Any]:
+def read_queue(
+    context: HubContext, user: UUID, task_id: UUID, *, after: int = 0, limit: int | None = None
+) -> dict[str, Any]:
     """`GET /v1/tasks/{task}/queue`: `404 not_found` for an unknown task or one the user may not read."""
     with context.pool.connection() as connection:
         found = connection.execute("SELECT wg_id FROM hub.task WHERE id = %s", (task_id,)).fetchone()
         if found is None:
             raise HubError("not_found")
         rights.require(connection, user, rights.TASK_READ, wg_id=found[0])
-        return queue_json(connection, task_id, context.clock(), context.config.device_online_seconds)
+        window = context.config.device_online_seconds
+        return queue_json(connection, task_id, context.clock(), window, after=after, limit=limit)
 
 
 def _repeat(connection: Connection, task_id: UUID, event_id: str, withdrawn_at: datetime | None) -> str:

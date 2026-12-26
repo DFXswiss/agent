@@ -937,6 +937,8 @@ def test_every_read_is_audited_and_timed(desk: Desk, seed: Seed) -> None:
         "records": 0,
         "findings": 0,
         "repairs": 0,
+        "github": 0,
+        "github_entries": 0,
     }
     found = desk.fleet.rows("SELECT action FROM hub.audit WHERE action LIKE %s", "read.org.pull%")
     actions = {row[0] for row in found}
