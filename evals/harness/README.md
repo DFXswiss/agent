@@ -14,13 +14,11 @@ This set measures whether sessions work better or worse after a change of the se
 
 `cases/<id>/` holds:
 
-| Path | Content |
-|---|---|
-| `case.json` | the facts of the case, by `case.schema.json` |
-| `prompt.md` | the instruction as the person gave it, without names |
-| `start/` | the starting state: only the files the task needs, taken from the commit before the real change |
-| `check.py` | the mechanical check: exit code 0 is pass, 1 is fail, anything else is a broken check |
-| `reference/` | a known good result: `workspace/` (the files it changes), `final.md` (its last answer) and `operations.json` (the operations it requested) |
+- `case.json`: the facts of the case, by `case.schema.json`.
+- `prompt.md`: the instruction as the person gave it, without names; where it was reconstructed from the pull request, `source.changed_for_the_case` says so.
+- `start/`: the starting state, only the files the task needs, taken from the commit before the real change.
+- `check.py`: the mechanical check.
+- `reference/`: a known good result: `workspace/` (the files it changes, left out when it changes none), `final.md` (its last answer) and `operations.json` (the operations it requested).
 
 The start is always a fixture and never a commit of the history, because a session that can read the later history can read the answer.
 `source` names the real commits, so the origin stays checkable.
@@ -37,6 +35,10 @@ Rules for a case:
 `check.py` is called as `python3 -I check.py <workspace> <trial.json>`.
 `<workspace>` is the session's workspace after its last turn, `<trial.json>` holds `operations` (each `{type, params, status}`), `final` (the last answer), `turns` (each `{prompt_from, final}`) and `pushed` (each `{branch, files}`).
 It prints one line per failed expectation.
+Exit code 0 is pass; exit code 1 with at least one printed line is fail; everything else, also exit code 1 without a line, is a broken check and never a fail of the session.
+It is run in its place, because it reads the shared helper `graders/checklib.py`.
+
+An entry of `operations` with the type `get_subagent_result` and the parameter `session_id` scripts the answer of a subagent.
 
 ## What is measured
 
