@@ -1,0 +1,43 @@
+{
+  "description": "Endpoints of the claim, the leads and the watched tasks of a user's orchestrators (contracts/changes/ORCHESTRATOR-CLAIM.md, 03-api.md section 4.1).",
+  "rights": [
+    "user"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/me/orchestration",
+      "rights": [
+        "user"
+      ],
+      "section": "4.1"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/me/orchestration/claim",
+      "rights": [
+        "user"
+      ],
+      "section": "4.1"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/me/orchestration/leads",
+      "rights": [
+        "user"
+      ],
+      "section": "4.1"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/me/orchestration/watched",
+      "rights": [
+        "user"
+      ],
+      "section": "4.1"
+    }
+  ]
+}

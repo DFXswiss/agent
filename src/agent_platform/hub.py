@@ -60,6 +60,11 @@ CONFIRM_POLL_S = 3.0
 """How often `AgentClient.call` looks whether the person decided a step confirmation it waits for."""
 CONFIRM_WAIT_MAX_S = 300.0
 """How long `AgentClient.call` waits for the person's decision at most: the time a confirmation stays open."""
+ORCHESTRATION_REASONS = frozenset(
+    {"claim_held", "claim_not_held", "led_by_other", "lead_not_held", "lead_name_missing"}
+)
+"""The hub's refusals among the orchestrators of a user, shown with who holds the claim or the lead and until when
+(`agent_platform.missionclaim`)."""
 TIME = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z")
 
 
@@ -93,6 +98,9 @@ def refused(
             extra["expires_at"] = expires
     if code == "forbidden" and found.get("reason") == "confirmation_declined":
         extra["reason"] = "confirmation_declined"
+    if code == "conflict" and found.get("reason") in ORCHESTRATION_REASONS:
+        extra["reason"] = found["reason"]
+        extra.update({name: found[name] for name in ("holder", "until") if name in found})
     error = PlatformError("hub_refused", hub_error=code, status=status, **extra)
     error.detail = dict(found)
     return error
@@ -170,6 +178,8 @@ class AgentClient:
             hub_key=hub_key,
             transport=relay.transport(),
         )
+        self.lead: str | None = None
+        """The name this session declared among the user's orchestrators (`lead_as`)."""
         self._on_revoked = on_revoked
         self._revoked_lock = threading.Lock()
         """Held around `on_revoked`; shared with every `twin`, so a client and its twins never run it at once."""
@@ -188,7 +198,14 @@ class AgentClient:
         at once; it deletes only while the revoked agent is still the one stored. The caller closes it."""
         made = AgentClient(*self._made, on_revoked=self._on_revoked)
         made._revoked_lock = self._revoked_lock
+        if self.lead is not None:
+            made.lead_as(self.lead)
         return made
+
+    def lead_as(self, name: str) -> None:
+        """Declare this session's name with every request (`agent_platform.missionclaim.declare`)."""
+        self.lead = name
+        self._client.unsigned_headers["Agent-Lead"] = name
 
     def close(self) -> None:
         """Close the client and its event loop (once; a second call does nothing); asynchronous generators still open

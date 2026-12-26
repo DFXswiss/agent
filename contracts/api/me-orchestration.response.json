@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/me-orchestration.response.json",
+  "title": "GET /v1/me/orchestration response",
+  "description": "Body of a successful response to GET /v1/me/orchestration (ADR-2807): the caller's own holder (null without a name), the live claim on the passes (null while they are free), the live leads, the one that ends first at the top, and the watched tasks, the newest first, each at most 500; a cut field is true when more exist. With repo and number only the deciding lead of that pull request is listed.",
+  "type": "object",
+  "properties": {
+    "caller": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/orchestrator_holder"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "claim": {
+      "anyOf": [
+        {
+          "$ref": "objects.json#/$defs/orchestration_claim"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "leads": {
+      "type": "array",
+      "items": {
+        "$ref": "objects.json#/$defs/orchestration_lead"
+      },
+      "maxItems": 500
+    },
+    "leads_cut": {
+      "type": "boolean"
+    },
+    "watched": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "since": {
+            "$ref": "../common.json#/$defs/time"
+          }
+        },
+        "required": [
+          "task_id",
+          "since"
+        ],
+        "additionalProperties": false
+      },
+      "maxItems": 500
+    },
+    "watched_cut": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "caller",
+    "claim",
+    "leads",
+    "leads_cut",
+    "watched",
+    "watched_cut"
+  ],
+  "additionalProperties": false
+}

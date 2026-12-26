@@ -13621,6 +13621,109 @@
       ],
       "additionalProperties": false,
       "description": "the counts of the records of a pull request (hub.core_pull): merge blockers at the head, to-dos left and open to-dos of the tasks a release contains"
+    },
+    "orchestration_claim": {
+      "type": "object",
+      "description": "ADR-2807: the live claim on the user's passes: its holder, whether that is the caller (own), since when, when it expires without a renewal, and how the holder got it",
+      "properties": {
+        "holder": {
+          "$ref": "../common.json#/$defs/orchestrator_holder"
+        },
+        "own": {
+          "type": "boolean"
+        },
+        "since": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "expires_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "way": {
+          "type": "string",
+          "enum": [
+            "taken",
+            "handed_over"
+          ]
+        }
+      },
+      "required": [
+        "holder",
+        "own",
+        "since",
+        "expires_at",
+        "way"
+      ],
+      "additionalProperties": false
+    },
+    "orchestration_lead": {
+      "type": "object",
+      "description": "ADR-2807: a live lead: the orchestrator that leads a task or a pull request, whether that is the caller (own), since when and until when, and how it got the lead",
+      "properties": {
+        "target": {
+          "description": "a task, or a pull request by its repository (lower case) and number",
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "task_id": {
+                  "$ref": "../common.json#/$defs/uuid"
+                }
+              },
+              "required": [
+                "task_id"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "repo": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9-]{0,38}/[a-z0-9._-]{1,100}$"
+                },
+                "number": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 2147483647
+                }
+              },
+              "required": [
+                "repo",
+                "number"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "holder": {
+          "$ref": "../common.json#/$defs/orchestrator_holder"
+        },
+        "own": {
+          "type": "boolean"
+        },
+        "since": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "until": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "way": {
+          "type": "string",
+          "enum": [
+            "set",
+            "handed_over"
+          ]
+        }
+      },
+      "required": [
+        "target",
+        "holder",
+        "own",
+        "since",
+        "until",
+        "way"
+      ],
+      "additionalProperties": false
     }
   }
 }

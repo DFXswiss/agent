@@ -1,0 +1,17 @@
+{
+  "columns": [
+    ["user_id", "uuid"],
+    ["task_id", "uuid"],
+    ["since", "timestamp with time zone"],
+    ["ended_at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the tasks the user's orchestrators watch (migration 20261226100731_orchestrator_claim_and_leads)"
+    ],
+    "writer": [
+      "ended, never deleted (E-66, migration 20261226100731_orchestrator_claim_and_leads)"
+    ]
+  }
+}

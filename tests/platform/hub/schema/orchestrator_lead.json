@@ -1,0 +1,24 @@
+{
+  "columns": [
+    ["user_id", "uuid"],
+    ["target", "text"],
+    ["task_id", "uuid"],
+    ["repo", "text"],
+    ["number", "integer"],
+    ["holder_agent", "uuid"],
+    ["holder_name", "text"],
+    ["since", "timestamp with time zone"],
+    ["until", "timestamp with time zone"],
+    ["way", "text"],
+    ["ended_at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the leads of the user's orchestrators (migration 20261226100731_orchestrator_claim_and_leads)"
+    ],
+    "writer": [
+      "ended, never deleted (E-66, migration 20261226100731_orchestrator_claim_and_leads)"
+    ]
+  }
+}
