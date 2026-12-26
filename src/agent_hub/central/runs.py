@@ -31,8 +31,8 @@ Connection = relay.Connection
 GRANTED = "granted"
 LIMIT = 100
 """The runs one device state lists (`contracts/api/device-state.response.json`): those with a grant first, because the
-executor ends the grant of a run it no longer finds, then the oldest; a later one follows when one of them ended. 500
-of them took the device state over the 100 ms of ADR-1191."""
+executor ends the grant of a run it no longer finds, then the oldest; a later one follows when one of them ended. As
+many as one post of grants takes."""
 
 LIVE_RUNS = (
     "SELECT p.id, p.session_id, s.org_id, s.owner_id, k.run_key, a.models, a.max_tokens, s.bound_family,"

@@ -59,8 +59,6 @@ RELAY = "relay"
 FEATURE = "central.relay"
 RUNNER_FEATURE = "model.relay"
 NOT_CENTRAL, NOT_LISTED, STALE_KEY = "not_central", "not_listed", "stale_key"
-ENDED = ("stopped", "failed")
-"""A session in any other state is live (the rule of `agent_hub.sessions.device_state`)."""
 FAMILY_OF_GATEWAY = {"anthropic": "claude", "openrouter": "openrouter"}
 """The provider family (ADR-791) of a gateway upstream of `agent_hub.models.access.GATEWAY`, for a session the hub has
 not bound yet."""
@@ -90,8 +88,11 @@ LIVE_FROM = (
     " FROM hub.session s JOIN hub.device d ON d.id = s.device_id"
     " LEFT JOIN hub.task_combination c ON c.task_id = s.task_id"
     " LEFT JOIN hub.session_combination sc ON sc.session_id = s.id"
-    " WHERE s.state <> ALL(%s) AND d.kind = 'platform' AND %s = ANY(d.features)"
+    " WHERE s.state NOT IN ('stopped', 'failed') AND d.kind = 'platform' AND %s = ANY(d.features)"
 )
+"""The live sessions of platform devices that announced a feature. The ended states are written out: they are the
+predicate of the partial index `session_live`, so the list reads the live sessions and not every session ever kept
+(ADR-1191)."""
 LIVE_SESSIONS = f"SELECT {SESSION_COLUMNS}{LIVE_FROM} AND s.id > %s ORDER BY s.id LIMIT %s"
 """One page of the live sessions the relay may serve, after the session ID `%s` (keyset paging: every row is read)."""
 LIVE_SESSION = f"SELECT {SESSION_COLUMNS}{LIVE_FROM} AND s.id = %s"
@@ -173,7 +174,7 @@ def _live_rows(connection: Connection) -> list[Any]:
     rows: list[Any] = []
     after = FIRST
     while True:
-        page = connection.execute(LIVE_SESSIONS, (list(ENDED), RUNNER_FEATURE, after, PAGE)).fetchall()
+        page = connection.execute(LIVE_SESSIONS, (RUNNER_FEATURE, after, PAGE)).fetchall()
         rows.extend(page)
         if len(page) < PAGE:
             return rows
@@ -298,7 +299,7 @@ def _current_grant(connection: Connection, session_id: str) -> Grant | None:
         session = UUID(session_id)
     except ValueError:
         return None
-    row = connection.execute(LIVE_SESSION, (list(ENDED), RUNNER_FEATURE, session)).fetchone()
+    row = connection.execute(LIVE_SESSION, (RUNNER_FEATURE, session)).fetchone()
     if row is None:
         return None
     found = _current_keys(connection, [session]).get(session)

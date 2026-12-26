@@ -32,7 +32,7 @@ The central model relay ([ADR-538](538-a-runner-is-only-hardware.md) section 3a)
    The target of the attempt names the public key with its report `alive` (`run_key`); the hub takes it from no other device and only one per attempt (`hub.run_relay_key`).
 4. **One grant per attempt, for good.**
    The hub lists the attempt to the central executors in `central.relay.runs`, with the models, the limit and the current access order of the session.
-   One device state lists at most 100 attempts, those with a grant first, then the oldest; a longer list took the call over 100 ms ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md)).
+   One device state lists at most 100 attempts, those with a grant first, then the oldest: as many as one post of grants takes.
    An executor issues one grant, sealed to the run's key, and posts it (`POST /v1/device/run-relay-grants`, `hub.run_relay_grant`).
    The tables are the run's own, so the grant of a session is never replaced by one of its runs.
 5. **The answer to the report carries the ciphertext.**
