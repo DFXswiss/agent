@@ -262,6 +262,15 @@ def _default_json(row: Iterable[Any]) -> dict[str, Any]:
     }
 
 
+LISTED_WHERE = (
+    "kind = 'github' AND ((owner_kind = 'user' AND owner_id = %(user)s::uuid)"
+    " OR (owner_kind = 'org' AND owner_id = ANY(%(orgs)s::uuid[])))"
+)
+"""The records the list shows: the own ones of `user` and the company records of `orgs`, also of the paged list
+(`agent_hub.github.listing`). The kind of owner is part of it: a caller names the ID of a new organization, so an
+organization the caller is a member of may have the ID of another person, whose records it must never show."""
+
+
 def list_for(connection: Connection, user: UUID) -> dict[str, Any]:
     """`GET /v1/me/github-identities`: the own records and the company records of the user's organizations (newest
     change first, then ID descending), the defaults of those organizations and of their workgroups the user reads
@@ -272,10 +281,8 @@ def list_for(connection: Connection, user: UUID) -> dict[str, Any]:
     client and the agent tool show these and compute neither)."""
     orgs = member_orgs(connection, user)
     rows = connection.execute(
-        f"SELECT {IDENTITY_COLUMNS} FROM hub.credential WHERE kind = 'github'"
-        " AND ((owner_kind = 'user' AND owner_id = %s) OR (owner_kind = 'org' AND owner_id = ANY(%s::uuid[])))"
-        " ORDER BY updated_at DESC, id DESC",
-        (user, orgs),
+        f"SELECT {IDENTITY_COLUMNS} FROM hub.credential WHERE {LISTED_WHERE} ORDER BY updated_at DESC, id DESC",
+        {"user": user, "orgs": orgs},
     ).fetchall()
     listed = [identity_of(row) for row in rows]
     return {

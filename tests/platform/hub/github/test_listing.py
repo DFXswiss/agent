@@ -144,6 +144,21 @@ def test_other_values_are_refused(studio: Studio, params: dict[str, str], pointe
     assert (response.status_code, response.json()) == (400, {"error": "request_invalid", **named})
 
 
+def test_an_organization_with_a_persons_id_shows_none_of_their_records(studio: Studio) -> None:
+    """The founder names a new organization's ID, so it may be another user's: the kind of owner tells them apart."""
+    scene = studio.scene
+    own = studio.created(scene.writer)["header"]["id"]
+    draft = studio.desk.world.org(scene.stranger)
+    draft.id = scene.writer.id
+    created = draft.create()
+    assert created.status_code == 200, created.text
+    company = studio.raw_identity(draft.id, owner_kind="org")
+    for caller, record in ((scene.stranger, company), (scene.writer, own)):
+        assert _ids(_get(caller)) == [record]
+        for page in (_get(caller, limit="10"), _get(caller, owner=scene.writer.id)):
+            assert (_ids(page), page["total"], page["next_before"]) == ([record], 1, None)
+
+
 def test_a_foreign_owner_is_not_found(studio: Studio) -> None:
     scene = studio.scene
     studio.created(scene.writer)

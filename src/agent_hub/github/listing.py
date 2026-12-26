@@ -31,25 +31,26 @@ from agent_hub.github import identities
 LISTED = totals.Listing(
     table="hub.credential",
     columns=IDENTITY_COLUMNS,
-    where="kind = 'github' AND owner_id = ANY(%(owners)s::uuid[])",
+    where=identities.LISTED_WHERE,
     at="updated_at",
     rank="CASE WHEN is_primary OR id = ANY(%(org)s::uuid[]) THEN 2 WHEN id = ANY(%(wg)s::uuid[]) THEN 1 ELSE 0 END",
 )
-"""The records of the owners by an index that leads with the owner, at most 20 of each
+"""The records `list_for` shows, by the same condition, over an index that leads with the owner, at most 20 of each
 (`agent_hub.credentials.records`); several owners have no common order in an index, so their few records are sorted."""
 
 
 def page_for(
     connection: psycopg.Connection[Any], user: UUID, *, owner: UUID | None, window: paging.Window
 ) -> dict[str, Any]:
-    """The paged answer (module docstring): `{identities, defaults, enablement, next_before, total}`."""
+    """The paged answer (module docstring): `{identities, defaults, enablement, next_before, total}`. `owner` narrows
+    each half of the condition for itself: an organization's ID never selects a person's records, nor the reverse."""
     orgs = identities.member_orgs(connection, user)
-    owners = [user, *orgs]
+    shown: dict[str, Any] = {"user": user, "orgs": orgs}
     if owner is not None:
-        if owner not in owners:
+        shown = {"user": user if owner == user else None, "orgs": [org for org in orgs if org == owner]}
+        if shown["user"] is None and not shown["orgs"]:
             raise HubError("not_found")
-        owners = [owner]
-    page = totals.read(connection, LISTED, {"owners": owners, **identities.default_ids(connection, user, orgs)}, window)
+    page = totals.read(connection, LISTED, {**shown, **identities.default_ids(connection, user, orgs)}, window)
     listed = [identity_of(row) for row in page.rows]
     company = [item for item in listed if item.owner.kind == ORG]
     return {
