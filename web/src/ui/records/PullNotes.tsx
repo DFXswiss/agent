@@ -3,7 +3,8 @@
 // another task's -, which it writes to the hub instead of a comment on GitHub.
 //
 // Each note shows its class, the head it refers to, its author's task, when it was written and its text; a long text
-// shows its beginning and folds the whole. The newest ten first (calm pages, C3), ten more on request up to the oldest.
+// shows its beginning and folds the whole (`NoteFacts.tsx`). The card reads and shows the newest ten (calm pages, C3); with
+// more, one link with the hub's total leads to the list page of all (`PullNotesAll.tsx`).
 // The clear facts come from the Agent API (`core/records/notes.ts`), the texts from the events of the authors'
 // workgroups, opened in the browser; a note of a workgroup the reader does not read says that its text cannot be
 // opened. A pull request without a note, and one the hub keeps no row of, has no card.
@@ -15,36 +16,22 @@ import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { PullRef } from '../../core/pulls/address';
 import type { DeepLinkFound } from '../../core/pulls/deeplink';
+import { formatNumber } from '../../core/i18n';
 import { HubError } from '../../core/net/signedFetch';
-import type { NoteClass, PullNote } from '../../core/records/model';
 import { type NotePage, readNotes } from '../../core/records/notes';
-import { readNoteTexts } from '../../core/records/sealed';
 import { requestErrorCode } from '../../core/requests/client';
 import { CARD_SECTION, CARD_TITLE } from '../calm/Card';
-import { Disclosure } from '../calm/Disclosure';
 import { Info, InfoRow } from '../calm/Info';
 import { OVERVIEW_LIMIT } from '../calm/Overview';
-import { StateLabel } from '../calm/StateLabel';
-import { TimeLabel } from '../calm/TimeLabel';
-import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { BUTTON as KIT_BUTTON } from '../screens/members/ActionDialog';
 import { useDirectory } from '../screens/tasks/hooks';
 import { useAppEnv } from '../shell/context';
+import { NoteFacts, notesPath, useNoteTexts } from './NoteFacts';
 
 const BUTTON = `${KIT_BUTTON} self-start disabled:opacity-50`;
-const SHORT = 12;
-/** The most characters of a text shown without its fold. */
-export const LEAD = 280;
 /** How often a visible page looks for a newer note. */
 export const NOTES_FRESH_MS = 30_000;
-
-const TONE: Readonly<Record<NoteClass, 'bad' | 'warn' | 'neutral'>> = {
-  merge_blocker: 'bad',
-  task_todo: 'warn',
-  hint: 'neutral',
-  measurement: 'neutral',
-};
 
 /** The cards of the organizations that link or name the pull request (module comment). */
 export function PullNotes({ pull, found }: { readonly pull: PullRef; readonly found: DeepLinkFound }) {
@@ -59,18 +46,9 @@ export function PullNotes({ pull, found }: { readonly pull: PullRef; readonly fo
   );
 }
 
-interface Shown {
-  /** Every note read so far, newest first. */
-  readonly notes: readonly PullNote[];
-  readonly next: string | null;
-  /** How many of them the card shows. */
-  readonly count: number;
-}
+const EMPTY: NotePage = { notes: [], next: null, total: 0 };
 
-const EMPTY: Shown = { notes: [], next: null, count: 0 };
-const first = (page: NotePage): Shown => ({ ...page, count: OVERVIEW_LIMIT });
-
-/** A first page; a pull request the hub keeps no row of (or a hub before the route) has no notes. */
+/** The newest page; a pull request the hub keeps no row of (or a hub before the route) has no notes. */
 const orNone = (caught: unknown): NotePage => {
   if (caught instanceof HubError && caught.code === 'not_found') return EMPTY;
   throw caught;
@@ -78,23 +56,21 @@ const orNone = (caught: unknown): NotePage => {
 
 function OrgNotes({ org, pull, several }: { readonly org: string; readonly pull: PullRef; readonly several: boolean }) {
   const { app } = useAppEnv();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const heading = useId();
   const directory = useDirectory(org, true);
-  const [shown, setShown] = useState<Shown>(EMPTY);
-  const [texts, setTexts] = useState<ReadonlyMap<string, string | null>>(new Map());
+  const [shown, setShown] = useState<NotePage>(EMPTY);
   const [fresh, setFresh] = useState<NotePage | null>(null);
   const [code, setCode] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
   const [attempt, setAttempt] = useState(0);
 
-  const newest = useCallback(() => readNotes(app.tasks, org, pull, null).catch(orNone), [app, org, pull]);
+  const newest = useCallback(() => readNotes(app.tasks, org, pull, OVERVIEW_LIMIT).catch(orNone), [app, org, pull]);
   useEffect(() => {
     let live = true;
     newest().then(
       (page) => {
         if (!live) return;
-        setShown(first(page));
+        setShown(page);
         setCode(null);
       },
       (caught: unknown) => live && setCode(requestErrorCode(caught)),
@@ -113,7 +89,7 @@ function OrgNotes({ org, pull, several }: { readonly org: string; readonly pull:
         (page) => {
           const id = page.notes[0]?.id ?? null;
           if (!live || id === null || id === top) return;
-          if (top === null) setShown(first(page));
+          if (top === null) setShown(page);
           else setFresh(page);
         },
         // a failed look keeps the page as it is
@@ -126,39 +102,10 @@ function OrgNotes({ org, pull, several }: { readonly org: string; readonly pull:
     };
   }, [newest, top]);
 
-  const rows = useMemo(() => shown.notes.slice(0, shown.count), [shown]);
-  useEffect(() => {
-    // a text is looked for once per read of the page (`null`: not readable here)
-    const wanted = rows.filter((note) => !texts.has(note.id));
-    if (wanted.length === 0) return undefined;
-    let live = true;
-    void readNoteTexts(app.tasks, org, pull.repo, wanted).then((found) => {
-      if (live)
-        setTexts((known) => new Map([...known, ...wanted.map((note) => [note.id, found.get(note.id) ?? null] as const)]));
-    });
-    return () => {
-      live = false;
-    };
-  }, [app, org, pull, rows, texts]);
-
-  const more = async () => {
-    const count = shown.count + OVERVIEW_LIMIT;
-    if (shown.next === null || shown.notes.length >= count) {
-      setShown({ ...shown, count });
-      return;
-    }
-    setBusy(true);
-    try {
-      const page = await readNotes(app.tasks, org, pull, shown.next);
-      setShown({ notes: [...shown.notes, ...page.notes], next: page.next, count });
-      setCode(null);
-    } catch (caught) {
-      setCode(requestErrorCode(caught));
-    }
-    setBusy(false);
-  };
+  const rows = shown.notes;
+  const texts = useNoteTexts(org, pull.repo, rows);
   const apply = () => {
-    setShown(first(fresh!));
+    setShown(fresh!);
     setFresh(null);
   };
 
@@ -201,7 +148,9 @@ function OrgNotes({ org, pull, several }: { readonly org: string; readonly pull:
           data-testid="notes.list"
         >
           {rows.map((note) => (
-            <Note key={note.id} org={org} note={note} text={texts.get(note.id)} />
+            <li key={note.id} className="min-w-0 border-t border-gray-200 pt-3" data-calm-item="">
+              <NoteFacts org={org} note={note} text={texts.get(note.id)} />
+            </li>
           ))}
         </ul>
       )}
@@ -220,84 +169,18 @@ function OrgNotes({ org, pull, several }: { readonly org: string; readonly pull:
           )}
         </div>
       )}
-      {(shown.next !== null || shown.notes.length > rows.length) && (
-        <button type="button" className={BUTTON} disabled={busy} onClick={() => void more()} data-testid="notes.more">
-          {t('records.load_more')}
-        </button>
+      {shown.next !== null && (
+        <Link
+          className="inline-flex min-h-11 items-center self-start text-sm text-blue-800 underline"
+          to={notesPath(pull, org)}
+          data-testid="notes.show-all"
+          data-total={shown.total ?? ''}
+        >
+          {shown.total === null
+            ? t('records.notes.show-all.more')
+            : t('records.notes.show-all', { count: formatNumber(shown.total, locale) })}
+        </Link>
       )}
     </section>
-  );
-}
-
-/** The beginning of a text: its first line, at most `LEAD` characters. */
-function leadOf(text: string): string {
-  const line = text.trim().split('\n', 1)[0]!;
-  const characters = [...line];
-  return characters.length <= LEAD ? line : `${characters.slice(0, LEAD).join('')} …`;
-}
-
-/** One note (module comment); `text` undefined while it is read, null when it cannot be opened here. */
-function Note({
-  org,
-  note,
-  text,
-}: {
-  readonly org: string;
-  readonly note: PullNote;
-  readonly text: string | null | undefined;
-}) {
-  const { app } = useAppEnv();
-  const { t } = useI18n();
-  const number = useStore((state) => state.tasks.tasks[note.task_id]?.number ?? null, app.store);
-  const lead = typeof text === 'string' ? leadOf(text) : null;
-  return (
-    <li
-      className="flex min-w-0 flex-col gap-1 border-t border-gray-200 pt-3"
-      data-calm-item=""
-      data-testid="notes.note"
-      data-note={note.id}
-      data-class={note.class}
-      data-head={note.head_sha}
-    >
-      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-sm text-gray-700">
-        <StateLabel label={t(`records.class.${note.class}`)} tone={TONE[note.class]} wrap testId="notes.class" />
-        <span>
-          {t('records.record.col.head')}{' '}
-          <code className="font-mono text-xs" data-testid="notes.head">
-            {note.head_sha.slice(0, SHORT)}
-          </code>
-        </span>
-        <Link
-          className="inline-flex min-h-11 min-w-0 items-center text-blue-800 underline [overflow-wrap:anywhere]"
-          to={`/o/${encodeURIComponent(org)}/t/${encodeURIComponent(note.task_id)}`}
-          data-testid="notes.task"
-        >
-          {number === null ? t('records.task.unnumbered') : t('records.task.number', { number: String(number) })}
-        </Link>
-        <TimeLabel at={Date.parse(note.at)} testId="notes.at" />
-      </div>
-      {text === undefined && (
-        <p role="status" className="m-0 text-sm text-gray-600" data-testid="notes.loading">
-          {t('records.notes.loading')}
-        </p>
-      )}
-      {text === null && (
-        <p className="m-0 text-xs text-gray-500" data-testid="notes.sealed">
-          {t('records.notes.sealed')}
-        </p>
-      )}
-      {lead !== null && (
-        <p className="m-0 text-sm text-gray-900 [overflow-wrap:anywhere]" data-testid="notes.text">
-          {lead}
-        </p>
-      )}
-      {typeof text === 'string' && lead !== text.trim() && (
-        <Disclosure summary={t('records.notes.whole')} testId="notes.whole">
-          <p className="m-0 whitespace-pre-wrap text-sm [overflow-wrap:anywhere]" data-testid="notes.whole.text">
-            {text}
-          </p>
-        </Disclosure>
-      )}
-    </li>
   );
 }

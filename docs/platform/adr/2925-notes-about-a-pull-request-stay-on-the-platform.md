@@ -30,8 +30,8 @@ Status: Accepted (2026-12-26), on the owner's order of 2026-12-26.
 5. The task responsible for the pull request when the note is written gets it as a notice of the kind `note`, once its main session has ended its turn.
    The author's own task is told nothing, and a pull request without a responsible task keeps the note on its page alone.
    The notice names pull request, head and class; the session reads the texts itself, because the hub cannot open them.
-6. The number of notes has no limit; every read is one page of one index range.
-7. The page of the pull request reads the notes through one endpoint with the right `org:member`; a member opens the texts of the workgroups they read.
+6. The number of notes has no limit; every read is one page of one index range, and their number is counted up to 1000 only.
+7. The page of the pull request shows the newest ten and links to a list page of all, both read from one endpoint with the right `org:member`; a member opens the texts of the workgroups they read.
 8. A `github.comment` that is a note and nothing else is refused with `note_instead` on a pull request of a listed and coordinated core repository.
    The device names such a comment and the hub decides (E-76).
    A comment on an issue, in a repository the hub does not coordinate, and one that a check or another part of the platform reads is decided as before.

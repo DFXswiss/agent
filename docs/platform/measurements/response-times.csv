@@ -25,6 +25,8 @@ GET /github/{owner}/{repo}/pull/{number}/all,0.5,2026-12-26T09:30:36.613Z,
 
 GET /github/{owner}/{repo}/pull/{number}/ci-starts/{wg},0.7,2026-12-26T09:30:36.614Z,
 
+GET /github/{owner}/{repo}/pull/{number}/notes/{org},0,0,
+
 GET /icons/{name},0.4,2026-12-26T10:15:19.631Z,
 
 GET /invite,0.6,2026-12-26T09:30:36.487Z,

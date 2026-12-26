@@ -4579,7 +4579,8 @@
    "/properties/notes/maximum": "page"
   },
   "contracts/api/pull-notes.response.json": {
-   "/properties/notes/maxItems": "page"
+   "/properties/notes/maxItems": "page",
+   "/properties/total/anyOf/0/maximum": "answer"
   },
   "contracts/audit/pr.unattended.json": {
    "/properties/number/maximum": "integer"

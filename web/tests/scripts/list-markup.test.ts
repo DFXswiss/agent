@@ -774,7 +774,7 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 2,
     reason:
       'the notes card per organisation that links or names the pull request (a handful) and its notes, the newest ' +
-      'OVERVIEW_LIMIT = 10, ten more only on request (ADR-2925)',
+      'OVERVIEW_LIMIT = 10, the others on its list page, the WindowedList pulls.notes (ADR-2925)',
   },
   'src/ui/release/RolloutSteps.tsx': {
     count: 1,

@@ -67,12 +67,14 @@ The notes tasks wrote about a pull request (ADR-2925; no switch):
 
 | Route | Right |
 |---|---|
-| `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/notes?before` | `org:member`: read resource `org.pull_notes` |
+| `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/notes?before&limit` | `org:member`: read resource `org.pull_notes` |
 
-It answers `{notes, next}`, the clear facts of the notes, newest first, `notes.PAGE` a page; `before` is the `next` of
-the page before, the ID of its last note. The pull request is one the hub keeps (`notes.place_of`: at most three rows by
-key, `404 not_found` otherwise), then one range of `pull_note_by_pull` or `pull_note_outside_by_pull`. The text of a
-note is the sealed event with its ID as `ref` in the workgroup the note names, which the client reads and opens itself.
+It answers `{notes, next, total}`, the clear facts of the notes, newest first, `limit` a page (at most `notes.PAGE`,
+the default); `before` is the `next` of the page before, the ID of its last note, and `total` the number of all of
+them, null beyond `notes.TOTAL_MAX`. The pull request is one the hub keeps (`notes.place_of`: at most three rows by
+key, `404 not_found` otherwise), then two bounded reads of one range of `pull_note_by_pull` or
+`pull_note_outside_by_pull`. The text of a note is the sealed event with its ID as `ref` in the workgroup the note
+names, which the client reads and opens itself.
 
 Outside the core repositories (switch `pull_records_all_repositories`, `agent_hub.records.outside`): for a pull request
 of no listed coordinated core repository, `records` probes whether the organization lists the repository at all
@@ -471,15 +473,18 @@ async def get_notes(
     name: str,
     number: str,
     before: str | None = None,
+    limit: str | None = None,
 ) -> dict[str, Any]:
     full_name, wanted = _pull_key(owner, name, number)
     cursor = None if before is None else _cursor(before)
+    size = parse_count(limit, notes.PAGE, 1, notes.PAGE)
     every = outside.on(context.config.features)
 
     def work(connection: Any, org_id: UUID, _user: UUID) -> dict[str, Any]:
         place = notes.place_of(connection, org_id, full_name, wanted, beyond=every)
         if place is None:
             raise HubError("not_found")
-        return notes.page(connection, place, cursor).api()
+        shown = notes.page(connection, place, cursor, size=size)
+        return {**shown.api(), "total": notes.total(connection, place)}
 
     return await pull_routes.read_route(context, principal, org, "notes", work)

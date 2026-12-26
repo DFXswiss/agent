@@ -55,7 +55,9 @@ CLASSES = ("merge_blocker", "task_todo", "hint", "measurement")
 SESSION_PAGE = 10
 """The notes of one answer to a session, whose device fetches the sealed text of each."""
 PAGE = 50
-"""The notes of one page of the pull request's page."""
+"""The most notes of one page of the pull request's page (`limit`); its card asks for fewer."""
+TOTAL_MAX = 1000
+"""The most notes `total` counts; a pull request with more has no total."""
 NOTICE_HINT = "notice_now"
 """`agent_hub.notices.routes.NOTICE_HINT`, which imports this module (a test holds both equal)."""
 REPO_RE = r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$"
@@ -85,6 +87,12 @@ PAGES: dict[tuple[bool, bool], LiteralString] = {
 }
 """A page by (outside the core repositories, after another page): one range of `pull_note_by_pull` or
 `pull_note_outside_by_pull`."""
+TOTALS: dict[bool, LiteralString] = {
+    False: "SELECT count(*) FROM (SELECT 1 FROM hub.pull_note WHERE repo_id = %(place)s AND number = %(number)s"
+    " LIMIT %(size)s) kept",
+    True: "SELECT count(*) FROM (SELECT 1 FROM hub.pull_note WHERE pull_id = %(place)s LIMIT %(size)s) kept",
+}
+"""The number of notes by outside the core repositories: at most `TOTAL_MAX` + 1 entries of the same range."""
 TOLD_DEVICE: LiteralString = (
     "SELECT device_id FROM hub.session WHERE task_id = %s AND depth = 0 ORDER BY created_at DESC, id DESC LIMIT 1"
 )
@@ -252,3 +260,11 @@ def page(connection: Connection, place: Place, before: UUID | None, *, size: int
     rows = [Note(*row) for row in connection.execute(PAGES[place.outside, before is not None], params).fetchall()]
     shown = rows[:size]
     return Page(shown, str(shown[-1].id) if len(rows) > size else None)
+
+
+def total(connection: Connection, place: Place) -> int | None:
+    """The number of notes of the pull request, None beyond `TOTAL_MAX`."""
+    params = {"place": place.id, "number": place.number, "size": TOTAL_MAX + 1}
+    row = connection.execute(TOTALS[place.outside], params).fetchone()
+    found = 0 if row is None else int(row[0])
+    return found if found <= TOTAL_MAX else None

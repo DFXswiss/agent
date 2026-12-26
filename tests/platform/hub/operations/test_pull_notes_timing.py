@@ -1,8 +1,8 @@
-"""E-87 / ADR-1191 for the notes of tasks about a pull request (ADR-2925): `POST /v1/device/operations` that writes a note,
-repeats it, lists notes and refuses a plain comment, `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/notes` at its
-first page and one from the middle, and `GET /v1/device/notices` and `POST /v1/device/notices/{id}` with the notes a task
-was not told yet, within 100 ms, each single request and each statement, at a volume beyond production's (where the table
-is new and empty).
+"""E-87 / ADR-1191 for the notes of tasks about a pull request (ADR-2925): `POST /v1/device/operations` that writes a
+note, repeats it, lists notes and refuses a plain comment, `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/notes` at
+its first page, one from the middle and the ten of the card, each with its bounded count, and `GET /v1/device/notices`
+and `POST /v1/device/notices/{id}` with the notes a task was not told yet, within 100 ms, each single request and each
+statement, at a volume beyond production's (where the table is new and empty).
 
 The volume, seeded as marked fixture setup (`tests/platform/hub/statement_budget.py`): `ROWS` notes of the measured
 repository, `OWN` of them about the measured pull request, told to its task and not delivered; the others about further
@@ -101,8 +101,13 @@ def test_the_notes_answer_within_100_ms_at_volume(
             ("github.comment refused", plain, "rejected"),
         ):
             assert clock(f"{REGISTER} {name}", partial(ops.register, body))["state"] == state, name
-        for name, params in (("first", {}), ("middle", {"before": middle})):
-            assert len(clock(f"{READ} {name}", partial(writer.get, path, params=params))["notes"]) == notes.PAGE
+        for name, params, size in (
+            ("first", {}, notes.PAGE),
+            ("middle", {"before": middle}, notes.PAGE),
+            ("card", {"limit": "10"}, 10),
+        ):
+            read = clock(f"{READ} {name}", partial(writer.get, path, params=params))
+            assert (len(read["notes"]), read["total"]) == (size, None)  # more than the hub counts
         listed = clock(NOTICES, partial(device.get, "/v1/device/notices"))["notices"]
         [notice] = [item for item in listed if item["kind"] == note_notice.KIND]
         assert (notice["session_id"], len(notice["covers"])) == (told, note_notice.BATCH)

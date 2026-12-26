@@ -5064,9 +5064,10 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
     A later page and a core repository's answer carry neither `pull` nor `head_records`.
     With that switch off such a pull request is `404 not_found`, as before.
   - With the switch off it answers as an unknown route.
-- Method and path: `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/notes?before` **(new, [ADR-2925](../adr/2925-notes-about-a-pull-request-stay-on-the-platform.md))**
+- Method and path: `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/notes?before&limit` **(new, [ADR-2925](../adr/2925-notes-about-a-pull-request-stay-on-the-platform.md))**
   - Auth, right: browser, `org:member`, members only also for a public repository (read resource `org.pull_notes`)
-  - Answer: `{notes:[{id, wg_id, class, head_sha, session_id, task_id, at}], next}` the notes of tasks about the pull request, newest first, 50 a page (`before` the `next` of the page before, the ID of its last note); the pull request by key and one range of `pull_note_by_pull` or `pull_note_outside_by_pull`.
+  - Answer: `{notes:[{id, wg_id, class, head_sha, session_id, task_id, at}], next, total}` the notes of tasks about the pull request, newest first, `limit` a page (1-50, default 50; `before` the `next` of the page before, the ID of its last note)
+  - `total` is the number of all of them, null beyond 1000, so its count reads at most 1001 entries; the pull request by key and two bounded reads of one range of `pull_note_by_pull` or `pull_note_outside_by_pull`.
   - No answer holds a text: it is the `operation.params` event with `ref` = `id` of the workgroup `wg_id`, which the browser reads and opens.
   - A pull request the hub keeps no row of is `404 not_found`; the route has no switch, and one outside the core repositories is found while `pull_records_all_repositories` is on.
 - Method and path: `GET /v1/orgs/{org}/records/{record}/findings` **(pull request records, switch `pull_records`)**

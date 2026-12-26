@@ -312,7 +312,7 @@ This part is built and active without a switch.
 - It is no kind of `hub.pull_record`: a record is never changed, while a note carries its delivery, and a loaded web client refuses an answer with a kind it does not know.
 - The task responsible for the pull request gets the notes of other tasks as a notice of the kind `note` (`agent_hub.notices.note`).
 - A note holds no merge and opens no to-do: only a review record does, and the responsible task judges the note on its merits.
-- The page shows the notes in a card of their own (`ui/records/PullNotes.tsx`), and a session reads them with `pull.note_list`.
+- The page shows the notes in a card of their own (`ui/records/PullNotes.tsx`), the newest ten and a link to the list page of all (`ui/records/PullNotesAll.tsx`), and a session reads them with `pull.note_list`.
 - A `github.comment` that is a note and nothing else is refused on a pull request of a listed, coordinated core repository (`note_instead`).
   Comments that another part of the platform or a check reads keep their own rules: review comments, local CI reports, visual review comments, release records and the commands of the CI controller.
 - Comments posted before stay on GitHub.
@@ -681,7 +681,7 @@ Clear columns only; every text is a sealed event.
 |---|---|---|
 | `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` (exists) | also: the stored decision, the counts, the review record of each run at the head, the newest record of each other kind | two rows by key, then at most seven rows, each the first of an index range named above |
 | `GET …/pulls/{owner}/{name}/{number}/records` | the records, newest first, 50 per page; outside the core repositories also its row of `hub.pull_record_pull` | the repository's organization by key, then one index range, and one row by key |
-| `GET …/pulls/{owner}/{name}/{number}/notes` | the notes of tasks, newest first, 50 per page (section "The notes of tasks") | the repository and the pull request by key, then one index range |
+| `GET …/pulls/{owner}/{name}/{number}/notes` | the notes of tasks, newest first, at most 50 per page, with their number up to 1000 (section "The notes of tasks") | the repository and the pull request by key, then two bounded reads of one index range |
 | `GET …/pulls/{owner}/{name}/{number}/todos` | the to-dos this pull request left, with their state, 50 per page | the repository's organization by key, then one index range |
 | `GET /v1/orgs/{org}/records/{record}/findings` | the record and its findings, at most 50 | one row by key, its repository and organization by key, then one index range |
 | `GET /v1/tasks/{task}/todos` | the to-dos of a task, 50 per page | the task's organization by key, then one index range |

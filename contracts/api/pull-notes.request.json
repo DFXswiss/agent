@@ -2,11 +2,16 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/pull-notes.request.json",
   "title": "GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/notes request",
-  "description": "query parameters: before, the next of the page before",
+  "description": "query parameters: before, the next of the page before; limit, the notes of the page (1-50, 50 without it)",
   "type": "object",
   "properties": {
     "before": {
       "$ref": "../common.json#/$defs/uuid"
+    },
+    "limit": {
+      "type": "string",
+      "pattern": "^([1-9]|[1-4][0-9]|50)$",
+      "description": "query parameter text"
     }
   },
   "additionalProperties": false

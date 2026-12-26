@@ -189,7 +189,8 @@ def test_a_pull_request_outside_the_core_repositories_takes_notes(ops: Ops) -> N
         (None, row, owner_task)
     ]
     assert [note["id"] for note in _list(ops, session)["notes"]] == [key]
-    assert [note["id"] for note in _page(ops)["notes"]] == [key]
+    outside = _page(ops)
+    assert ([note["id"] for note in outside["notes"]], outside["total"]) == ([key], 1)
     with ops.hub.pool.connection() as connection:
         found = notes.place_of(connection, UUID(ops.desk.org), REPO, NUMBER, beyond=False)
     assert found is None  # while the hub does not keep them (`outside.on`)
@@ -198,9 +199,7 @@ def test_a_pull_request_outside_the_core_repositories_takes_notes(ops: Ops) -> N
 # ------------------------------------------------------------------------------------------------------- the reading
 
 
-def test_the_notes_are_read_newest_first_a_page_at_a_time(
-    ops: Ops, repo: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_the_notes_are_read_newest_first_a_page_at_a_time(ops: Ops, repo: str, monkeypatch: pytest.MonkeyPatch) -> None:
     task, session = ops.session()
     keys = sorted((_written(ops, session, cls) for cls in ("hint", "task_todo", "measurement")), reverse=True)
     monkeypatch.setattr(notes, "SESSION_PAGE", 2)
@@ -220,19 +219,25 @@ def test_the_notes_are_read_newest_first_a_page_at_a_time(
         "at": "",
     }
     assert [note["id"] for note in _page(ops, before=keys[0])["notes"]] == keys[1:]
+    short = _page(ops, limit="2")
+    assert ([note["id"] for note in short["notes"]], short["next"], short["total"]) == (keys[:2], keys[1], 3)
+    monkeypatch.setattr(notes, "TOTAL_MAX", 2)
+    assert _page(ops, before=keys[1])["total"] is None  # more than the hub counts, on every page
 
 
 def test_the_page_is_for_members_of_the_organization(ops: Ops, repo: str) -> None:
     _task, session = ops.session()
     key = _written(ops, session)
     assert [note["id"] for note in _page(ops, ops.scene.reader)["notes"]] == [key]
-    assert ops.scene.stranger.browser.get(
-        f"/v1/orgs/{ops.desk.org}/pulls/{REPO}/{NUMBER}/notes"
-    ).status_code in {403, 404}
+    assert ops.scene.stranger.browser.get(f"/v1/orgs/{ops.desk.org}/pulls/{REPO}/{NUMBER}/notes").status_code in {
+        403,
+        404,
+    }
     _page(ops, repo="example-org/unknown", status=404)
     path = f"/v1/orgs/{ops.desk.org}/pulls/{REPO}/{NUMBER}/notes"
-    wrong = ops.scene.reader.browser.get(path, params={"before": "no-id"}, extensions={"contract": False})
-    assert wrong.status_code == 400, wrong.text
+    for params in ({"before": "no-id"}, {"limit": "0"}, {"limit": str(notes.PAGE + 1)}):
+        wrong = ops.scene.reader.browser.get(path, params=params, extensions={"contract": False})
+        assert wrong.status_code == 400, wrong.text
 
 
 # -------------------------------------------------------------------------------------------------------- the notice
@@ -284,9 +289,7 @@ def test_a_closed_task_and_an_older_session_get_no_notice(ops: Ops, repo: str) -
     assert _post(ops, key, owner, [key]).status_code == 404
 
 
-def test_one_notice_carries_a_bounded_number_of_notes(
-    ops: Ops, repo: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_one_notice_carries_a_bounded_number_of_notes(ops: Ops, repo: str, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(note_notice, "BATCH", 2)
     owner_task, owner = ops.session()
     _ours(ops, repo, owner_task)
