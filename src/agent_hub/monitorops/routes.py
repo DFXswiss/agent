@@ -26,7 +26,7 @@ from pydantic import Field, StrictBool, StrictInt
 
 from agent_hub.auth.fields import Empty, Strict, Uuid7, b64u_text, decode
 from agent_hub.crypto.encoding import b64u_encode, format_time
-from agent_hub.device.access import device_view
+from agent_hub.device.access import DeviceView, device_view
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
 from agent_hub.http.context import Context, HubContext
@@ -93,15 +93,29 @@ async def _in_transaction[T](context: HubContext, work: Callable[[Any], T]) -> T
     return await asyncio.to_thread(run)
 
 
-def _readable(connection: Any, context: HubContext, device: UUID, task_id: UUID) -> None:
+def _readable(connection: Any, view: DeviceView, task_id: UUID) -> None:
     found = connection.execute("SELECT wg_id FROM hub.task WHERE id = %s", (task_id,)).fetchone()
-    if found is None or not device_view(connection, device, context.config.platform_root_key).reads_wg(found[0]):
+    if found is None or not view.reads_wg(found[0]):
         raise HubError("not_found")
 
 
 def _task(connection: Any, context: HubContext, device: UUID, task_id: UUID) -> TaskRow:
-    _readable(connection, context, device, task_id)
+    _readable(connection, device_view(connection, device, context.config.platform_root_key), task_id)
     return cast(TaskRow, lock_task(connection, task_id))
+
+
+async def _read(
+    context: HubContext, principal: Any, task_id: UUID, work: Callable[[Any], dict[str, Any]]
+) -> dict[str, Any]:
+    """`work(connection)` of a task the device reads, each statement on its own (`contexts.routes._device_read`,
+    ADR-1191): a check version never changes and a run is one row, so they need no snapshot with the task's row."""
+    from agent_hub.contexts.routes import _device_read  # noqa: PLC0415 - as `autofix.routes`: no import cycle
+
+    def run(connection: Any, view: DeviceView, _device: UUID) -> dict[str, Any]:
+        _readable(connection, view, task_id)
+        return work(connection)
+
+    return await _device_read(context, principal, run)
 
 
 def _sealed(text: str) -> bytes:
@@ -136,14 +150,8 @@ async def put_check(context: Context, principal: ActiveDevice, task: str, body: 
     read_resource="device.monitor.check",
 )
 async def get_check(context: Context, principal: ActiveDevice, task: str, version: str) -> dict[str, Any]:
-    device, task_id, number = device_id(principal), path_id(task), version_of(version)
-
-    def run() -> dict[str, Any]:
-        with context.pool.connection() as connection:
-            _readable(connection, context, device, task_id)
-            return store.check(connection, task_id, number)
-
-    found = await asyncio.to_thread(run)
+    task_id, number = path_id(task), version_of(version)
+    found = await _read(context, principal, task_id, lambda connection: store.check(connection, task_id, number))
     return {**found, "sealed": b64u_encode(found["sealed"])}
 
 
@@ -154,14 +162,8 @@ async def get_check(context: Context, principal: ActiveDevice, task: str, versio
     read_resource="device.monitor.run",
 )
 async def get_run(context: Context, principal: ActiveDevice, task: str, run: str) -> dict[str, Any]:
-    device, task_id, run_id = device_id(principal), path_id(task), path_id(run)
-
-    def work() -> dict[str, Any]:
-        with context.pool.connection() as connection:
-            _readable(connection, context, device, task_id)
-            return store.run(connection, task_id, run_id)
-
-    found = await asyncio.to_thread(work)
+    task_id, run_id = path_id(task), path_id(run)
+    found = await _read(context, principal, task_id, lambda connection: store.run(connection, task_id, run_id))
     return {
         **found,
         "run_id": str(found["run_id"]),
