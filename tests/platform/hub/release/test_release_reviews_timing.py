@@ -8,8 +8,8 @@ request at earlier heads, `GRANTS` merge grants of other persons; the running re
 
 Measured, `CALLS` times each after `WARM`: `GET /v1/orgs/{org}/release-reviews` while both reviews run, and
 `POST /v1/tasks` with `release_review`, alternating a start after a replaced review and one that itself replaces a
-review whose session failed. The notification worker closes the task of a replaced review right after the answer
-(`agent_hub.release.review_close`): each of its statements is held to the same bound. The time of a request is taken
+review whose session failed. The job `release.review_close` closes the task of the replaced review, run here after each
+start as the hub's jobs run it: each of its statements is held to the same bound. The time of a request is taken
 around the whole app (`Timer`) and at the hub (`agent_hub.http.timing`), that of a statement at the hub; no percentile
 and no second round (ADR-1191 section 2).
 Marked `timing`: CI runs it without coverage tracing (CONTRIBUTING, "Tests marked `timing`")."""
@@ -24,6 +24,7 @@ import pytest
 
 from agent_hub.http import limits, timing
 from agent_hub.notifications import signals as worker
+from agent_hub.release import review_close
 from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, Timer, figures, ok
 from tests.platform.hub.conftest import HubDatabase, real_decisions
 from tests.platform.hub.contexts.support import Checkpoints
@@ -39,7 +40,8 @@ REVIEWS, EARLIER, GRANTS = 50_000, 2_000, 5_000
 SUBAGENTS, OPERATIONS, ELSEWHERE = 60, 5_000, 200_000
 SEEDED = ("hub.release_review_run", "hub.merge_grant", "hub.session", "hub.session_transition", "hub.operation")
 ROUTES = {"GET /v1/orgs/{org}/release-reviews", "POST /v1/tasks"}
-OWNERS = ROUTES | {WORKER}
+JOB = "release.review_close"
+OWNERS = ROUTES | {f"job {JOB}"}
 VOLUME = f"""
 INSERT INTO hub.release_review_run (task_id, org_id, wg_id, repo_id, number, type, base, base_sha, head_sha, from_sha,
   person_id, state, reason, created_at, updated_at)
@@ -111,10 +113,11 @@ def test_every_request_of_the_review_buttons_stays_below_100_ms(
         assert page.states() == ("running", "running")
         if count >= WARM:
             measured["GET release-reviews"].append(timer.seen[-1])
+    close = timing.owned("job", JOB, review_close.drain)
     with real_decisions(hub.app.state.hub):
         for count in range(WARM + CALLS):
             # the review before: half of the time already ended, half of the time with a failed session, to be replaced
-            # (its task closes after the answer)
+            # (the job closes its task)
             replacing = count % 2 == 1
             if replacing:
                 owner.execute(
@@ -133,12 +136,13 @@ def test_every_request_of_the_review_buttons_stays_below_100_ms(
             ok(browser.post("/v1/tasks", json=body))
             if count >= WARM:
                 measured["POST tasks (replacing)" if replacing else "POST tasks"].append(timer.seen[-1])
-            worker.wait()  # the task of the replaced review closes after the answer, outside its measure
+            worker.wait()  # the work after the answer and the job run outside the measure of a request
+            assert close(hub.app.state.hub) == int(replacing)
     assert page.desk.rows("SELECT count(*) FROM hub.release_review_run WHERE closing") == [(0,)]
 
     snapshot = kept.snapshot()
-    statements = [item for item in snapshot.statements if item.owner in OWNERS]
-    assert {item.owner for item in statements} == OWNERS
+    statements = [item for item in snapshot.statements if item.owner in OWNERS | {WORKER}]
+    assert {item.owner for item in statements} >= OWNERS
     for name, durations in measured.items():
         longest, p99, median = figures(durations)
         print(f"{name}: {len(durations)} requests, slowest {longest:.1f} ms, p99 {p99:.1f}, median {median:.1f}")

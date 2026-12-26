@@ -15,8 +15,8 @@
   (`HubConfig.release_trust_dir`, `trust.reload`) into memory; the only reader of those files in the hub (the
   command `agent-hub release canary` reads them in its own process). A failed read leaves no trust in memory
   (fail-closed) and is logged with its code only.
-- `release.review_close` every `INTERVAL_SECONDS`, first at once, closes the tasks of replaced reviews that a stopped
-  hub or a failure left (`review_close.drain`); the notification worker closes every other one right after the answer.
+- `release.review_close` every `INTERVAL_SECONDS`, first at once, closes the tasks of replaced reviews
+  (`review_close.drain`), which the start that replaced them only marked.
 """
 
 from __future__ import annotations

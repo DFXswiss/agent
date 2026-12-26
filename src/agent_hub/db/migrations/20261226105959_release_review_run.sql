@@ -13,8 +13,7 @@
 --   `findings`, or `ended` with a `reason` when a person started a new review in the place of an unfinished one. That a
 --   running review is unfinished is no state: the hub reads it from its task.
 -- - `closing`: the task of a replaced review still has to be closed and its sessions stopped. The request that replaced
---   it sets it with the end, and the hub closes the task right after the answer (`agent_hub.release.review_close`);
---   the mark is what a restart in between leaves for the job `release.review_close`.
+--   it sets it with the end, and the job `release.review_close` closes the task (`agent_hub.release.review_close`).
 --
 -- At most one review of a kind runs per head (`release_review_running`); a failed one may be followed by another at the
 -- same head, and the newest decides.
