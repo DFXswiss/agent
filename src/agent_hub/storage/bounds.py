@@ -313,6 +313,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row: how far the one-time backfill of the step tables and the newest figures reached"
             " (20261224093006_subscription_step_fill, 20261224221700_subscription_newest)",
         ),
+        "fleet_answer": (
+            "latest",
+            "one row: the newest answer of the platform overview the hub built (20261226085904_fleet_answer)",
+        ),
         "subscription_usage_hour_fill": (
             "latest",
             "one row: from which hour on the token use per hour is complete (20261225031248_subscription_usage_hour)",
@@ -1203,8 +1207,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "record",
             "one per placement of a work VM start on a device (ML-18, 20261222222426_work_placement), ended once"
             " (ended, refused, lost or cancelled) and never deleted (E-66); grows with the placed work VMs, at most one"
-            " live per ticket; readers load one ticket's placements or the live ones of one target (indexes"
-            " work_placement_live, work_placement_target)",
+            " live per ticket; readers load one ticket's placements, the live ones of one target or probe a session's"
+            " on one device (indexes work_placement_live, work_placement_target, work_placement_session)",
         ),
         "vm_image_build": (
             "record",

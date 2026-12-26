@@ -96,8 +96,8 @@ def refused(
             extra["confirmation_id"] = ident
         if isinstance(expires, str) and TIME.fullmatch(expires):
             extra["expires_at"] = expires
-    if code == "forbidden" and found.get("reason") == "confirmation_declined":
-        extra["reason"] = "confirmation_declined"
+    if code == "forbidden" and found.get("reason") in ("confirmation_declined", "human_only"):
+        extra["reason"] = found["reason"]
     if code == "conflict" and found.get("reason") in ORCHESTRATION_REASONS:
         extra["reason"] = found["reason"]
         extra.update({name: found[name] for name in ("holder", "until") if name in found})
