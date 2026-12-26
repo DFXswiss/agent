@@ -291,7 +291,8 @@ def account_plans(
         rows, values = account_rows_statement(user, keys)
         connection.execute(READ_AHEAD)
         connection.execute("SET LOCAL enable_seqscan = off")  # the audit of this test is small
-        numbered = "".join(part + f"${n}" for n, part in enumerate(rows.split("%s")[:-1], 1)) + rows.split("%s")[-1]
+        *parts, end = rows.split("%s")
+        numbered = "".join(f"{part}${n}" for n, part in enumerate(parts, 1)) + end
         connection.execute(f"PREPARE account_rows AS {numbered}")
         try:
             given = sql.SQL(", ").join(sql.Literal(value) for value in values)
@@ -337,7 +338,8 @@ def test_the_account_audit_reads_its_indexes_and_the_rows_of_its_page(
                 assert set(re.findall(r"(?:using|Index Scan on) (audit_\w+)", found)) == ACCOUNT_INDEXES, found
                 assert re.search(r"(?<!Only )Scan (?:Backward )?(?:using \w+ )?on audit\b", found) is None, found
                 used = re.findall(r"(?:using|Index Scan on) (audit_\w+)", read)
-                assert len(used) == count and set(used) <= ACCOUNT_INDEXES, read
+                assert len(used) == count, read
+                assert set(used) <= ACCOUNT_INDEXES, read
                 assert count == 1 or read.count("Bitmap Heap Scan on audit") == 1, read
 
 
@@ -496,14 +498,15 @@ def test_the_time_window_of_the_account_audit(watch: Watch) -> None:
 
 def test_the_account_audit_answers_at_both_ends_of_the_calendar(watch: Watch) -> None:
     """A window that begins in the last month a date can name or ends in the first one holds no whole month: it answers
-    the rows of its days, here none, and is no error."""
-    now = watch.now()
-    seq = add(watch, "auth.login", watch.member, account=True, at=now)
-    late = add(watch, "auth.login", watch.member, account=True, at=datetime(9999, 12, 15, tzinfo=UTC))
+    the rows of its days, here none, and is no error. The row at the end of the calendar is another user's, so no window
+    asks for every month between it and a row of today."""
+    other = watch.world.user()
+    seq = add(watch, "auth.login", watch.member, account=True, at=watch.now())
+    late = add(watch, "auth.login", other, account=True, at=datetime(9999, 12, 15, tzinfo=UTC))
     start, end = "0001-01-01T00:00:00.000Z", "9999-12-31T23:59:59.999Z"
 
-    def answer(**query: str) -> dict[str, Any]:
-        response = watch.member.browser.get("/v1/me/audit", params=query)
+    def answer(actor: Actor, /, **query: str) -> dict[str, Any]:
+        response = actor.browser.get("/v1/me/audit", params=query)
         assert response.status_code == 200, response.text
         return dict(response.json())
 
@@ -518,14 +521,17 @@ def test_the_account_audit_answers_at_both_ends_of_the_calendar(watch: Watch) ->
         {"to": "0001-02-28T23:59:59.999Z"},  # the month before can be named: one whole month
     ]
     for window in empty:
-        assert answer(**window) == {"rows": [], "next_before": None}, window
-        assert answer(**window, limit="10") == {"rows": [], "next_before": None, "total": 0}, window
+        assert answer(watch.member, **window) == {"rows": [], "next_before": None}, window
+        page = answer(watch.member, **window, limit="10")
+        assert page == {"rows": [], "next_before": None, "total": 0}, window
     for first in ("9999-12-01T00:00:00.000Z", "9999-11-30T23:59:59.999Z"):
-        page = answer(**{"from": first, "limit": "10"})
+        page = answer(other, **{"from": first, "limit": "10"})
         assert (seqs(page["rows"]), page["next_before"], page["total"]) == ([late], None, 1), first
-        assert seqs(answer(**{"from": first})["rows"]) == [late], first
+        assert seqs(answer(other, **{"from": first})["rows"]) == [late], first
     for whole in ({"from": start}, {"from": start, "to": end}, {"to": end}):
-        assert {seq, late} <= set(seqs(answer(**whole, limit="200")["rows"])), whole
+        found = seqs(answer(watch.member, **whole, limit="200")["rows"])
+        assert seq in found, whole
+        assert late not in found, whole
 
 
 def test_paging(watch: Watch) -> None:

@@ -102,7 +102,7 @@ async def get_audit_verify(context: Context, principal: CurrentPrincipal, org: s
 
 
 def _account(
-    context: HubContext, user: UUID, before: str | None, limit: int, window: query.Window, counted: bool
+    context: HubContext, user: UUID, *, before: str | None, limit: int, window: query.Window, counted: bool
 ) -> dict[str, Any]:
     with context.pool.connection() as connection:
         return query.list_account_audit(connection, user, before=before, limit=limit, window=window, counted=counted)
@@ -123,4 +123,6 @@ async def get_account_audit(
     window = query.parse_window(start, end)
     counted = before is not None or limit is not None  # a request for a page names the total, one without none
     user = cast(UUID, principal.principal_id)
-    return await asyncio.to_thread(_account, context, user, before, count, window, counted)
+    return await asyncio.to_thread(
+        functools.partial(_account, context, user, before=before, limit=count, window=window, counted=counted)
+    )

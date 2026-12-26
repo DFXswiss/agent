@@ -80,8 +80,8 @@ def test_a_limit_names_the_first_profiles_and_the_total_of_all(ops: Ops) -> None
     for limit in (1, 2, 200):
         first = _listing(ops, ops.scene.reader, params={"limit": str(limit)}).json()
         assert first == {**whole, "profiles": whole["profiles"][:limit], "total": len(names)}
-    for limit in ("", "0", "201", "x", "1" * 4301):  # the last one has more digits than Python converts
-        response = _listing(ops, ops.scene.reader, params={"limit": limit}, extensions={"contract": False})
+    for refused in ("", "0", "201", "x", "1" * 4301):  # the last one has more digits than Python converts
+        response = _listing(ops, ops.scene.reader, params={"limit": refused}, extensions={"contract": False})
         assert (response.status_code, response.json()["error"]) == (400, "request_invalid")
 
 

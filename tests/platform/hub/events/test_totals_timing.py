@@ -12,7 +12,7 @@ holds the harness's own check of every answer and is printed only."""
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from datetime import timedelta
 from typing import Any
 from uuid import UUID
@@ -122,11 +122,11 @@ class Estate:
 
 
 @pytest.fixture
-def estate(world: World, owner: psycopg.Connection[Any]) -> Iterator[Estate]:
+def estate(world: World, owner: psycopg.Connection[Any]) -> Estate:
     """The seeded lists; their bulk inserts are the test's own SQL (`tests/platform/hub/statement_budget.py`)."""
     with statement_budget.fixture_setup("estate"):
         found = Estate(world, owner)
-    yield found
+    return found
 
 
 Measure = Callable[..., Any]
