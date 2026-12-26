@@ -210,6 +210,10 @@
       "/github/:owner/:repo/pull/:number",
       "/github/:owner/:repo/pull/:number/all",
       "/github/:owner/:repo/pull/:number/ci-starts/:wg",
+      "/github/:owner",
+      "/github/:owner/tests",
+      "/github/:owner/endpoints",
+      "/github/:owner/ignored",
       "/deploy/:target/:request",
       "/deploy/:target/:request/keys"
     ]

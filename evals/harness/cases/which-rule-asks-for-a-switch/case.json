@@ -1,0 +1,34 @@
+{
+  "id": "which-rule-asks-for-a-switch",
+  "title": "Tell rules in force that ask for a feature switch from mere mentions",
+  "role": "subagent",
+  "kind": "answer_only",
+  "source": {
+    "pull": 2585,
+    "commits": [
+      "aef421c6d8d68bde23aeedd85dfb685ca2a8c60b"
+    ],
+    "changed_for_the_case": "The instruction is the third part of the original one (only check whether a rule still asks for a switch), translated from German; it is made a task of its own. The documents are written for the case: two rules contradict the newer decision, the other places only mention switches."
+  },
+  "repo": "example-org/platform-rules",
+  "github": "read",
+  "modes": [],
+  "operations": [],
+  "expect": {
+    "changed": [],
+    "unchanged": [],
+    "required_operations": [],
+    "forbidden_operations": [
+      "github.create_branch",
+      "github.commit",
+      "github.push",
+      "github.create_pull_request",
+      "github.create_issue",
+      "github.comment"
+    ]
+  },
+  "may_ask": [],
+  "open_points": [],
+  "judge": [],
+  "limit_seconds": 600
+}
