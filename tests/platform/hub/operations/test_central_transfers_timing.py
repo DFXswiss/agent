@@ -33,6 +33,7 @@ tests' objects frozen (`tests/platform/conftest.py`, `pytest_runtest_call`).
 from __future__ import annotations
 
 import os
+import re
 import statistics
 import time
 from collections import defaultdict
@@ -293,21 +294,29 @@ def execution_ms(text: str) -> float:
 
 
 def assert_bounded_lists(ops: Ops, device: UUID) -> None:
-    """The lists of the session's device are bounded on their own, in the plan of a single run and in the generic plan
-    a prepared statement takes after its first runs: `transfers` also when every seeded value lies inside the window (a
-    million open pre-check answers and a million results the device took - the walk stops at the page), and `routed`
-    of a device whose million routed operations ended, each half on its own index."""
+    """`transfers` of the session's device is bounded on its own, in the plan of a single run and in the generic plan
+    a prepared statement takes after its first runs, also when every seeded value lies inside the window (a million
+    open pre-check answers and a million results the device took - the walk stops at the page)."""
     every = (device, ops.hub.clock() - 1000 * KEEP, device_state.PAGE)
     for text in (plan(ops, device_state.TRANSFERS, *every), generic_plan(ops, device_state.TRANSFERS, *every)):
         assert "Seq Scan on central_transfer" not in text, text
         assert "Anti Join" not in text, text
         assert execution_ms(text) < BOUND_S * 1000, text
+
+
+def assert_routed_stops_at_the_page(ops: Ops, device: UUID) -> None:
+    """`routed` of a device whose million routed operations ended is bounded on its own, in the plan of a single run
+    and in the generic plan: each half on its own index, the ended one no further than the page (a sort of the same end
+    reads a few rows beyond it). Called after `quiet`, which gives the tables their statistics as production has them:
+    the `ANALYZE` of the seed runs as the hub's writer, which owns no table, so PostgreSQL skips it."""
     now = ops.hub.clock()
     since, until = now - device_state.ROUTED_WINDOW, now + device_state.ROUTED_WINDOW
-    routed = (device, device_state.PAGE, device, since, until, device_state.PAGE)
+    page = device_state.PAGE
+    routed = (device, page, device, since, until, page, page)
     for text in (plan(ops, device_state.ROUTED, *routed), generic_plan(ops, device_state.ROUTED, *routed)):
         assert "operation_routed_open" in text, text
-        assert "operation_routed_finished" in text, text
+        [read] = re.findall(r"using operation_routed_finished .*actual time=\S+ rows=(\d+)", text)
+        assert page <= int(read) < page + 100, text
         assert execution_ms(text) < BOUND_S * 1000, text
 
 
@@ -371,6 +380,7 @@ def test_the_protocol_holds_the_bound_at_production_volume(
     text = plan(ops, store.candidates_sql(), UUID(ops.scene.wg), [actor.id for actor in executors])
     assert "Seq Scan on membership_entry" not in text, text
     quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
+    assert_routed_stops_at_the_page(ops, UUID(scene.device.id))
 
     hub_time = HubTime(ops.hub.app.middleware_stack)
     monkeypatch.setattr(ops.hub.app, "middleware_stack", hub_time)
