@@ -108,6 +108,9 @@ CONTENT: dict[str, frozenset[str]] = {
     # a device's hardware name its runner proposes (model and chip, maker and model, else the host name; 04-crypto.md
     # section 7): words with spaces, never a label (labels are sealed in `device.profile`)
     "hardware": frozenset({"text"}),
+    # the name of an ignored entry of a core repository's lists - a test run or an endpoint -, in the clear so that a
+    # page shows who repairs it (ADR-2778; 04-crypto.md section 7): words with spaces
+    "entry": frozenset({"text"}),
 }
 CHECKED = ("code", "codes", "json", "lines")
 TOKEN = r"^[A-Za-z0-9_.:/+=-]*$"
@@ -169,6 +172,8 @@ credential_notice: credentials | device_id:uuid owner_id:uuid kind:code changed_
 central_credential: credentials | id:uuid owner_id:uuid kind:code version:number header_text:json
   ct:bytes@ciphertext sig:bytes recipients:codes created_at:time updated_at:time removed_at:time
 dedupe_slot: operations | wg_id:uuid epoch:number tag:code operation_id:uuid expires_at:time
+entry_repair: operations | org_id:uuid repo_id:uuid list:code entry:entry task_id:uuid number:number
+  asking_task_id:uuid operation_id:uuid assigned_at:time
 device: logs | id:uuid@ids kind:code kem_pub:bytes sig_pub:bytes owner_org:uuid state:code enrolled_at:time
   certified_seq:number agent_version:code@metrics os:code@metrics arch:code@metrics capacity:json@metrics
   updated_at:time features:codes@metrics offline_since:time@metrics name_hint:hardware@metrics

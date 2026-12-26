@@ -8,7 +8,8 @@ them on every request. Before the first binding the defaults apply (they only ma
 
 The placement of a session and the creation of a child session decide the session's model access
 (`agent_hub.models.access.decide`, ADR-818 section 1) and get no configuration either: `bind` also keeps what that
-decision needs of it (`access()`: the platform root key, which verifies the platform log, and the model catalog).
+decision needs of it (`access()`: the platform root key, which verifies the platform log, the model catalog and the
+key of the stored record verdicts, `agent_hub.models.verdict_key`, derived once per process).
 Before the first binding there is none, and no decision is made (the log line `access.undecided`).
 """
 
@@ -25,6 +26,8 @@ from agent_hub.config import (
     ModelCatalog,
 )
 from agent_hub.features import OFF, Switches
+from agent_hub.models import verdict_key
+from agent_hub.models.verdict_key import VerdictKey
 
 _lock = threading.Lock()
 _state: dict[str, Any] = {}
@@ -38,14 +41,18 @@ class AccessSettings:
     catalog: ModelCatalog
     features: Switches = OFF
     """The hub's feature switches: whether a task's pinned combination holds (ADR-1027, `agent_hub.agents.pinning`)."""
+    verdict_key: VerdictKey | None = field(default=None, repr=False)
+    """The MAC key of the stored record verdicts (`agent_hub.models.verdict_key`, ADR-1963); None: no stored verdict
+    is read or written, every candidate is judged in the request."""
 
 
 def bind(config: HubConfig) -> None:
     """Keep the settings of the running hub (module docstring)."""
+    key = verdict_key.derive(config.signing_key, config.hub_key_id)
     with _lock:
         _state["refusals"] = config.capacity_refusals
         _state["hold"] = config.refusal_hold_seconds
-        _state["access"] = AccessSettings(config.platform_root_key, config.model_catalog, config.features)
+        _state["access"] = AccessSettings(config.platform_root_key, config.model_catalog, config.features, key)
 
 
 def unbind() -> None:

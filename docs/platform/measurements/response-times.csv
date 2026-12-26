@@ -475,7 +475,7 @@ GET /v1/device/notices,9.6,2026-12-24T22:14:45.498Z,
 
 POST /v1/device/notices/{id},337.3,2026-12-24T08:58:05.583Z,
 
-POST /v1/device/operations,768.1,2026-12-24T08:58:08.345Z,
+POST /v1/device/operations,2.0,2026-12-25T14:44:25.824Z,
 
 POST /v1/device/orchestrator-pairings,7.4,2026-12-24T20:54:20.072Z,
 
@@ -940,6 +940,8 @@ GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/todos,3.2,2026-12-24T18:48:37.1
 GET /v1/orgs/{org}/quotas,3.4,2026-12-24T20:35:36.832Z,
 
 GET /v1/orgs/{org}/records/{record}/findings,4.0,2026-12-24T19:16:06.431Z,
+
+GET /v1/orgs/{org}/repairs/{owner}/{name},3.1,2026-12-25T14:54:40.206Z,
 
 GET /v1/orgs/{org}/repo-overview,4.4,2026-12-24T20:31:41.078Z,
 
