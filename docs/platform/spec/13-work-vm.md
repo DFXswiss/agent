@@ -594,6 +594,8 @@ The runner runs every command over Lima's SSH (vsock) as `sudo /usr/local/sbin/w
   opening, and `/workspace`, `/tmp`, `/var/tmp`, `/root`, `/home`, the container runtime's directories, `/var/lib/workvm`
   (the jobs, `workvm-browse` screenshots) and `/var/lib/workvm-browser` (the platform browser's state) bind-mounted onto
   it; docker, containerd and the platform browser stop while their directories move.
+  The loop device under the volume writes with direct I/O, set before each mount: through the page cache of the VM's disk a commit on the volume waited for what every other process had written, more than 100 ms under load (measured on 2026-12-26).
+  A device that does not take direct I/O is refused (`direct_io`).
   What the task installs - `/usr`, `/opt`, `/srv`, `/var/cache`, `/var/lib/apt`, `/var/lib/dpkg` - is overlaid with its
   upper layer on the volume (the image's tree below, nothing copied), so the task's installs and its files share one
   encrypted pool; beside the volume grow only the journal (capped at 256 MiB by the image), the other logs, `/etc` and
