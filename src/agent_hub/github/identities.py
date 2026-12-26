@@ -40,7 +40,9 @@ operation names.
   `installation_id` and `account_id` of `hub.github_app`; both or neither). Only a company record of an organization
   that is not private and that holds an App; a version of the record with another App clears it. Every change appends
   `github.installation` (target the record). The hub's provider of the one App verifies the choice against GitHub in
-  the background and mints nothing for an organization without it.
+  the background and mints nothing for an organization without it. With the choice, the admin may name further
+  installations of the same App on other GitHub accounts (ADR-2842, the column `further_installations`), through which
+  the hub acts for the repositories of those accounts.
 - **Head read installation** (ADR-1778 section 9, only while the switch `head_read_installation` is on): with the same
   rights an active admin of the owning organization authorizes, on the same record, one more installation of the same
   App on another GitHub account for the central builds' head read alone (`set_head_read_installation`, the columns
@@ -59,6 +61,7 @@ from typing import Any, cast
 from uuid import UUID
 
 import psycopg
+from psycopg.types.json import Jsonb
 
 from agent_hub.audit import readwait
 from agent_hub.audit.chain import AuditRow, append_audit
@@ -87,6 +90,9 @@ MEMBER_ROLES = frozenset({"admin", "member"})
 MAX_DETAIL_DEVICES = 64
 MAX_ENABLED = 1000
 """Workgroups one enablement list names at most (`contracts/api/github-enablement-put.request.json`)."""
+MAX_FURTHER = 4
+"""The further installations a record names at most (`contracts/api/github-installation-put.request.json`, the check of
+migration `20261226102800_github_app_further_installations`)."""
 _MEMBER_ORGS = (
     "SELECT org_id FROM hub.org_member WHERE principal_id = %s AND removed_seq IS NULL AND role IN ('admin', 'member')"
 )
@@ -451,11 +457,13 @@ def set_installation(
     identity_id: UUID,
     installation_id: int | None,
     account_id: int | None,
+    further: list[dict[str, int]] | None = None,
     user: UUID,
     now: datetime,
 ) -> dict[str, Any]:
     """`PUT /v1/github-identities/{id}/installation` (module docstring, "Installation"): the organization's choice of
-    the installation of its record's GitHub App, `{installation_id, account_id}` (both None clears it). Only an active
+    the installation of its record's GitHub App, `{installation_id, account_id}` (both None clears it), and the whole
+    list of its further installations (`further`, None keeps the list, a cleared choice empties it). Only an active
     admin of the owning organization (`403 forbidden`), only for a company record of an organization that is not
     private and that holds an App (`403 identity_forbidden`); a record the caller cannot see is `404 not_found`. The
     hub checks the choice against GitHub in the background (`agent_hub.dfx_app.provider`), never in this request."""
@@ -467,19 +475,25 @@ def set_installation(
     if is_private(connection, org):
         raise HubError("identity_forbidden")
     row = connection.execute(
-        "SELECT app_id, installation_id, account_id FROM hub.github_app WHERE identity_id = %s FOR UPDATE",
+        "SELECT app_id, installation_id, account_id, further_installations FROM hub.github_app"
+        " WHERE identity_id = %s FOR UPDATE",
         (identity_id,),
     ).fetchone()
     if row is None:
         raise HubError("identity_forbidden")
+    wanted = _further(installation_id, account_id, row[3] if further is None else further, named=further is not None)
     chosen = {"app_id": int(row[0]), "installation_id": installation_id, "account_id": account_id}
-    if (row[1], row[2]) == (installation_id, account_id):
+    if (row[1], row[2], row[3]) == (installation_id, account_id, wanted):
         unchanged()
-        return chosen
+        return {**chosen, "further": wanted}
     connection.execute(
-        "UPDATE hub.github_app SET installation_id = %s, account_id = %s WHERE identity_id = %s",
-        (installation_id, account_id, identity_id),
+        "UPDATE hub.github_app SET installation_id = %s, account_id = %s, further_installations = %s"
+        " WHERE identity_id = %s",
+        (installation_id, account_id, Jsonb(wanted), identity_id),
     )
+    # the audit detail is flat: the list as `<installation>:<account>`, named when there is or was one
+    names = ",".join(f"{item['installation_id']}:{item['account_id']}" for item in wanted)
+    detail = {**chosen, "further": names} if wanted or row[3] else chosen
     append_audit(
         connection,
         AuditRow(
@@ -491,10 +505,29 @@ def set_installation(
             org_id=org,
             target_kind="credential",
             target_id=str(identity_id),
-            detail=chosen,
+            detail=detail,
         ),
     )
-    return chosen
+    return {**chosen, "further": wanted}
+
+
+def _further(
+    installation_id: int | None, account_id: int | None, items: list[dict[str, int]], *, named: bool
+) -> list[dict[str, int]]:
+    """The further installations as they are stored, sorted; `400 request_invalid` (`/further`) for one named twice, for
+    the chosen installation or its account again (they are never a second way to it), and for a list the request itself
+    names (`named`) while it clears the choice."""
+    if installation_id is None and not named:
+        return []
+    found = sorted(
+        ({"installation_id": item["installation_id"], "account_id": item["account_id"]} for item in items),
+        key=lambda item: item["installation_id"],
+    )
+    for key, own in (("installation_id", installation_id), ("account_id", account_id)):
+        values = [item[key] for item in found]
+        if own in values or len(set(values)) != len(values) or (own is None and values):
+            raise HubError("request_invalid", detail={"pointers": ["/further"]})
+    return found
 
 
 def set_head_read_installation(

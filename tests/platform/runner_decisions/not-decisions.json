@@ -125,7 +125,8 @@
       "WATCHED_POLL_SECONDS": "transport"
     },
     "agent_runner.bulkio": {
-      "IDLE_S": "bound"
+      "IDLE_S": "bound",
+      "_Turns.schedule": "bound"
     },
     "agent_runner.central.operations": {
       "KEEP_S": "format"
@@ -200,6 +201,9 @@
     },
     "agent_runner.enroll.platform": {
       "TIMEOUT_S": "transport"
+    },
+    "agent_runner.github.app": {
+      "JWT_KEEP_S": "crypto"
     },
     "agent_runner.github.budgets": {
       "APPS_S": "transport",
