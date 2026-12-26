@@ -471,11 +471,11 @@ def _list(
             options = {**options, "where": asked.where(user, options["now"], readable), "sort": asked.sort}
         with task_query.bounded(connection, asked is not None):
             body = read.list_tasks(connection, wg, **options)
-            return _with_readers(context, connection, user, body, asked, options["now"])
+            return _with_readers(context, connection, user, body, asked, now=options["now"])
 
 
 def _with_readers(
-    context: HubContext, connection: Any, user: UUID, body: dict[str, Any], asked: Asked | None, now: datetime
+    context: HubContext, connection: Any, user: UUID, body: dict[str, Any], asked: Asked | None, *, now: datetime
 ) -> dict[str, Any]:
     """`body`, a task list, with the `readers` of its rows while `work_management` is on: what depends on the caller
     stands beside the rows, never in them (`agent_hub.tasks.reader`), for the reader's day of the request's `tz` (UTC
@@ -769,7 +769,7 @@ def _org_list(
         joined = read.NO_JOINED_CONDITION if asked is None else asked.joined(user, now, readable)
         with task_query.bounded(connection, asked is not None):
             body = read.list_org_tasks(connection, org, listed, ticket=ticket, joined=joined, **options)
-            return _with_readers(context, connection, user, body, asked, now)
+            return _with_readers(context, connection, user, body, asked, now=now)
 
 
 @router.get(
