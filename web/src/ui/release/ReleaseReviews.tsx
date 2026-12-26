@@ -57,7 +57,7 @@ const RING: Readonly<Record<ReviewState, RingKind>> = {
   outdated: 'wait',
 };
 /** The hub's refusals of a start with a sentence of their own; every other failure says its catalog text. */
-const REASONS: readonly string[] = ['no_grant', 'stale_head', 'stale_base', 'not_open'];
+const REASONS: readonly string[] = ['no_grant', 'stale_head', 'stale_base', 'not_open', 'records_off'];
 
 /** The newest read of one organization; `answer` null after a failed one, `kept` once one of its answers named the
  *  release. */

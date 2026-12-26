@@ -113,8 +113,13 @@ describe('the reviews of a release', () => {
 
   it('shows the states without a button to a person without a grant', async () => {
     const without = { can_start: false };
-    await section((t) => answer(t.wg, { start_in: [] }, without, { ...without, state: 'failed', findings: 2 }));
-    expect(await rows()).toHaveLength(2);
+    // the hub does not name the task of the earlier run to a member who neither reads it nor may start
+    const adds = { from_sha: OLD, builds_on: { task_id: null, head_sha: OLD } };
+    await section((t) =>
+      answer(t.wg, { start_in: [] }, without, { ...without, ...adds, state: 'failed', findings: 2 }),
+    );
+    expect((await rows()).map((row) => row.getAttribute('data-state'))).toEqual(['not_started', 'failed']);
+    expect(screen.queryByTestId('release.reviews.unread')).toBeNull();
     expect(screen.queryByTestId('release.reviews.start')).toBeNull();
   });
 
@@ -157,6 +162,7 @@ describe('the reviews of a release', () => {
     const refusals: [HubError, string, Partial<Answer>][] = [
       [new HubError('conflict', 409, { reason: 'stale_head' }), 'The release has a new head.', { head_sha: OLD }],
       [new HubError('conflict', 409, { reason: 'stale_base' }), 'The state of main or the earlier', { base_sha: OLD }],
+      [new HubError('conflict', 409, { reason: 'records_off' }), 'The hub takes no results of reviews', {}],
       [new HubError('forbidden', 403, { reason: 'no_grant' }), 'You have no release grant', { start_in: [] }],
       [new HubError('conflict', 409, { reason: 'not_open' }), 'no longer open', { open: false }],
     ];
@@ -172,7 +178,7 @@ describe('the reviews of a release', () => {
       expect(t.client.of(route(t.org))).toHaveLength(2);
       expect(row).toBeInTheDocument(); // the section never leaves the page between the read and the reason
       expect(within(row!).queryAllByTestId('release.reviews.start')).toHaveLength(
-        changes.head_sha || changes.base_sha ? 1 : 0,
+        changes.start_in || changes.open === false ? 0 : 1,
       );
       expect(screen.queryAllByTestId('release.reviews.gate')).toHaveLength(changes.open === false ? 0 : 1);
       cleanup();
