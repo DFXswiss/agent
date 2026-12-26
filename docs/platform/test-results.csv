@@ -365,7 +365,7 @@ runner/vm: golden image,2026-12-26T10:38:01Z,162.296,4,pass,
 
 runner/vm: pool and placement,2026-12-24T13:45:26Z,97.112,4,pass,
 
-runner/workvm,2026-12-26T16:25:36Z,294.042,2,pass,
+runner/workvm,2026-12-26T17:31:20Z,298.097,2,pass,
 
 runner/workvm: browser,2026-12-24T14:46:20Z,36.014,4,pass,
 
