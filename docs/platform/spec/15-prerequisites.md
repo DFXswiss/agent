@@ -391,6 +391,12 @@ packages that add them.
   - Why it is needed: the registry does not name back the digest the executor pushed and signed (ADR-538 §4c point 11)
   - Handling: the step the platform starts (E-05): the hub shows the build as `error`; the operator checks the registry, then signs the rule again to judge the head again (runbook central-executor.md section 9)
   - Started by: operator
+- Code: `entry_invalid`
+  - Where: reader of a deploy mailbox (`agent_hub.deploy.approval`, the agent tool's `deploy pending` and `deploy sign`, ADR-849 §3.4, §7)
+  - Class: `third_party`
+  - Why it is needed: an entry does not open with the reader key, names another target, or its header does not match its signed text; a person must never sign a text the reader could not check (ADR-849 §3.4)
+  - Handling: the step the platform starts (E-05): the entry is left out and listed with its reason; `deploy sign` refuses with `deploy_refused` and tells the person to inform the target's operators
+  - Started by: agent tool, operator
 - Code: `epoch_stale`
   - Where: request
   - Class: `input`
@@ -409,6 +415,12 @@ packages that add them.
   - Why it is needed: the runner device's verified platform log or the central certificates do not confirm the executor the hub named for a build, or its channel is no `https` URL (D-538-6)
   - Handling: the step the platform starts (E-05): the device reports the build `failed` with `error`; the hub places it again; the operator checks the executor's certificate and channel (central-executor.md section 10)
   - Started by: operator
+- Code: `fingerprint_mismatch`
+  - Where: reader of a deploy mailbox (`agent_hub.deploy.approval`, the agent tool's `deploy pending` and `deploy sign`, ADR-849 §3.4, §7)
+  - Class: `third_party`
+  - Why it is needed: a signature entry names another key fingerprint than the key inside its signature; counting it would count a key twice or under a false name (ADR-849 T7)
+  - Handling: the step the platform starts (E-05): the signature is not counted and is listed with its reason; nothing else changes
+  - Started by: agent tool
 - Code: `forbidden`
   - Where: request
   - Class: `rights`
@@ -573,6 +585,18 @@ packages that add them.
   - Why it is needed: the signing key was revoked or the device decertified; only the account's own keys may act for it
   - Handling: the step the platform starts (E-05): the client signs in again or re-signs the request; an agent uses its own key (E-27)
   - Started by: client
+- Code: `key_signed`
+  - Where: `agent-platform deploy sign` (reader checks of `agent_hub.deploy.approval`, ADR-849 §7)
+  - Class: `input`
+  - Why it is needed: this key has signed the request already; the gate needs signatures of distinct keys, so a second one of the same key adds nothing (ADR-849 T7)
+  - Handling: the step the platform starts (E-05): nothing is stored; the refusal tells the person that a second signature needs another key
+  - Started by: person who holds the key
+- Code: `key_type_unsupported`
+  - Where: reader of a deploy mailbox (`agent_hub.deploy.approval`, the agent tool's `deploy pending` and `deploy sign`, ADR-849 §3.4, §7)
+  - Class: `input`
+  - Why it is needed: the platform verifies only Ed25519 keys and approval passkeys itself; a signature of another key type cannot be checked before it is counted or made
+  - Handling: the step the platform starts (E-05): such a signature is not counted; `deploy sign` refuses and tells the person to sign with an Ed25519 key or with a passkey in the web client
+  - Started by: person who holds the key
 - Code: `key_unknown`
   - Where: request authentication
   - Class: `third_party`
@@ -734,6 +758,12 @@ packages that add them.
     when DFX access would be available the card `quota_choice` offers "Continue with DFX access" (the task's consent) and, to the owner, "Always" (`fallback.own_to_dfx`), also as `agent-platform task model-consent` and `settings set --fallback on`; a new subagent session fails and its parent learns it (ADR-081 §3);
     a running subagent's turn waits and is continued once its access is free (§4 point 4, `model.retry`)
   - Started by: runner (fallback, wait, continuation), web client and agent tool (card)
+- Code: `namespace_invalid`
+  - Where: reader of a deploy mailbox (`agent_hub.deploy.approval`, the agent tool's `deploy pending` and `deploy sign`, ADR-849 §3.4, §7)
+  - Class: `third_party`
+  - Why it is needed: a signature was made in another SSHSIG namespace than `dfx-deploy-prd`; the gate would not take it, so it must not count as an approval (ADR-849 T3)
+  - Handling: the step the platform starts (E-05): the signature is not counted and is listed with its reason; nothing else changes
+  - Started by: agent tool
 - Code: `no_changes`
   - Where: operation
   - Class: `input`
@@ -927,6 +957,18 @@ packages that add them.
   - Why it is needed: the guest refused the prompt delivery
   - Handling: the step the platform starts (E-05): a follow-up prompt starts a new session
   - Started by: user
+- Code: `proposal_signature_invalid`
+  - Where: reader of a deploy mailbox (`agent_hub.deploy.approval`, the agent tool's `deploy pending` and `deploy sign`, ADR-849 §3.4, §7)
+  - Class: `third_party`
+  - Why it is needed: the device's signature over a proposal does not verify with the target's device key; only the receiving device may propose a deploy, so a person must not sign such a text (ADR-849 §3.4)
+  - Handling: the step the platform starts (E-05): the proposal is not listed; `deploy sign` refuses and tells the person not to sign it and to inform the target's operators
+  - Started by: agent tool, operator
+- Code: `proposal_unknown`
+  - Where: reader of a deploy mailbox (`agent_hub.deploy.approval`, the agent tool's `deploy pending` and `deploy sign`, ADR-849 §3.4, §7)
+  - Class: `third_party`
+  - Why it is needed: a signature names a request no accepted proposal of the target holds; there is no checked text it could approve
+  - Handling: the step the platform starts (E-05): the signature is not counted and is listed with its reason; nothing else changes
+  - Started by: agent tool
 - Code: `quota_exceeded`
   - Where: request
   - Class: `option`
@@ -987,6 +1029,12 @@ packages that add them.
   - Why it is needed: the request does not fit the API
   - Handling: the step the platform starts (E-05): the client corrects the request (it is built by the platform's own clients; a person never sees it as a precondition)
   - Started by: client
+- Code: `request_unknown`
+  - Where: `agent-platform deploy sign` (reader checks of `agent_hub.deploy.approval`, ADR-849 §7)
+  - Class: `input`
+  - Why it is needed: no target the person reads holds a proposal with this request ID; there is no checked text to sign
+  - Handling: the step the platform starts (E-05): nothing is signed; the person takes the request ID from `agent-platform deploy pending` or from the approval page
+  - Started by: person who holds the key
 - Code: `revision_tag_bound`
   - Where: step of a central image build (`POST /v1/device/central-builds/steps`, reason of `error`, or of `failed` for a check of the built image)
   - Class: `technical`
@@ -1131,12 +1179,24 @@ packages that add them.
   - Why it is needed: the attestation statement is malformed; the passkey is the account's protection against others
   - Handling: the step the platform starts (E-05): the browser starts the ceremony again (E-12: a passkey without PRF is refused at registration with the clear hint)
   - Started by: browser
+- Code: `status_invalid`
+  - Where: reader of a deploy mailbox (`agent_hub.deploy.approval`, the agent tool's `deploy pending` and `deploy sign`, ADR-849 §3.4, §7)
+  - Class: `third_party`
+  - Why it is needed: a status entry is not signed by the target's device or does not name the target; only the device's signed status may close a request as deployed (ADR-849 §3.4)
+  - Handling: the step the platform starts (E-05): the status is ignored and listed with its reason; the request stays as the accepted entries say
+  - Started by: agent tool
 - Code: `subscription_duplicate_account`
   - Where: request (`PUT /v1/me/credentials/claude_subscription` with `account_ref`)
   - Class: `input`
   - Why it is needed: the uploaded Claude login belongs to an account that is already a subscription of one of the user's organizations; as an own subscription it would come first in the selection and spend the same quota twice (HOT-39, ADR-081 §8)
   - Handling: the step the platform starts (E-05): nothing is stored; `claude sync`, `claude connect` and `claude watch` say so once and stop storing that account, `claude service install` installs nothing; the user's sessions are served by the organization's subscription
   - Started by: agent tool
+- Code: `target_mismatch`
+  - Where: reader of a deploy mailbox (`agent_hub.deploy.approval`, the agent tool's `deploy pending` and `deploy sign`, ADR-849 §3.4, §7)
+  - Class: `third_party`
+  - Why it is needed: a proposal names another repository, environment, branch or gate target than the target it was found in; signing it would approve a deploy the target was not set up for (ADR-849 §3.4)
+  - Handling: the step the platform starts (E-05): the proposal is not listed; `deploy sign` refuses and tells the person not to sign it and to inform the target's operators
+  - Started by: agent tool, operator
 - Code: `time_skew`
   - Where: request authentication
   - Class: `third_party`

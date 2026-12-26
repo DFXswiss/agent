@@ -105,8 +105,59 @@
     },
     {
       "adaptations": [],
+      "copy": "src/agent_runner/crypto/deploy/__init__.py",
+      "sha256": "e6242d0c338d68ff490df30d903f557509659326f78cb9523cd33998c1334e23",
+      "source": "src/agent_hub/deploy/__init__.py"
+    },
+    {
+      "adaptations": [
+        {
+          "copy": "from agent_hub.deploy import gate, mailbox\nfrom agent_hub.crypto.deploysig import sshsig\nfrom agent_hub.crypto.errors import CryptoError\n",
+          "reference": "from agent_hub.crypto.errors import CryptoError\nfrom agent_hub.deploy import gate, mailbox, sshsig\n"
+        }
+      ],
+      "copy": "src/agent_runner/crypto/deploy/approval.py",
+      "sha256": "2a0d65fbb972d5a4a53ac10fb4f08bcbb8be4b6c38ec63edc68c34d705e3abad",
+      "source": "src/agent_hub/deploy/approval.py"
+    },
+    {
+      "adaptations": [],
+      "copy": "src/agent_runner/crypto/deploy/gate.py",
+      "sha256": "996ccaf63a7d89df26051603d8c381729424cdcb9d48beb0abb73fee9b6a07f3",
+      "source": "src/agent_hub/deploy/gate.py"
+    },
+    {
+      "adaptations": [
+        {
+          "copy": "from agent_hub.crypto.deploysig import sshsig\nfrom agent_hub.crypto.encoding import P, b64u_decode, b64u_encode, body_json, canonical, parse_json, require_keys\nfrom agent_hub.crypto.errors import fail\n",
+          "reference": "from agent_hub.crypto.encoding import P, b64u_decode, b64u_encode, body_json, canonical, parse_json, require_keys\nfrom agent_hub.crypto.errors import fail\nfrom agent_hub.deploy import sshsig\n"
+        }
+      ],
+      "copy": "src/agent_runner/crypto/deploy/mailbox.py",
+      "sha256": "75c234e0c49ad2261b98fc8b2224a92503c1bdf942ed433958bee692237150d5",
+      "source": "src/agent_hub/deploy/mailbox.py"
+    },
+    {
+      "adaptations": [],
+      "copy": "src/agent_runner/crypto/deploy/record.py",
+      "sha256": "26650b6d9e78f6debbeff96734d44edcb32f5294d725cf9a91fc89552cbdec80",
+      "source": "src/agent_hub/deploy/record.py"
+    },
+    {
+      "adaptations": [
+        {
+          "copy": "from agent_hub.deploy import mailbox\nfrom agent_hub.crypto.deploysig import sshsig\nfrom agent_hub.crypto.encoding import b64u_decode, b64u_encode, body_json, canonical\nfrom agent_hub.crypto.errors import CryptoError\nfrom agent_hub.crypto.keys import ed25519_private, ed25519_public_raw, x25519_private, x25519_public_raw\nfrom agent_hub.crypto.vectors import Section, fixed, fixed_id\n",
+          "reference": "from agent_hub.crypto.encoding import b64u_decode, b64u_encode, body_json, canonical\nfrom agent_hub.crypto.errors import CryptoError\nfrom agent_hub.crypto.keys import ed25519_private, ed25519_public_raw, x25519_private, x25519_public_raw\nfrom agent_hub.crypto.vectors import Section, fixed, fixed_id\nfrom agent_hub.deploy import mailbox, sshsig\n"
+        }
+      ],
+      "copy": "src/agent_runner/crypto/deploy/vectors.py",
+      "sha256": "de7490eb53bc0841bd22959e22af1e8a284826ab01ab61c237c38687834d89cf",
+      "source": "src/agent_hub/deploy/vectors.py"
+    },
+    {
+      "adaptations": [],
       "copy": "src/agent_runner/crypto/deploysig/sshsig.py",
-      "sha256": "12121c4208ebb76d5ba03b881643e87c687e48d3a1a031f375a866414f216fc4",
+      "sha256": "865ce9e8677becc8c1cbad7599f08c20a905c78bf4afd3ae2a0ceaacf190462f",
       "source": "src/agent_hub/deploy/sshsig.py"
     },
     {
@@ -370,6 +421,42 @@
       "copy_sha256": "f0d0e291bb23abd9cc2bc54799d99b71f6aed65cdbfaaf5df6c635d68458217c",
       "sha256": "f0d0e291bb23abd9cc2bc54799d99b71f6aed65cdbfaaf5df6c635d68458217c",
       "source": "tests/platform/hub/crypto/data/spike_d_e2ee.json"
+    },
+    {
+      "copy": "tests/platform/runner/crypto/deploy/test_approval.py",
+      "copy_sha256": "a702ee1f28c7273a36356ed32e4e0b02439aa0f78c6af3682305f05e716291f7",
+      "sha256": "b0adb45461e10dc02467f7b0187618b8560a7ed8d5f9be5b96f7e394a182ee0c",
+      "source": "tests/platform/hub/deploy/test_approval.py"
+    },
+    {
+      "copy": "tests/platform/runner/crypto/deploy/test_gate.py",
+      "copy_sha256": "ecc60bbd26725f52ab04e0ba0123c4f03583e7be652dffa969c9e236ee0f858f",
+      "sha256": "8bf39429fe6898a16d61e0984938716936d468bd5eee4c0ab6be01dffc5357cd",
+      "source": "tests/platform/hub/deploy/test_gate.py"
+    },
+    {
+      "copy": "tests/platform/runner/crypto/deploy/test_mailbox.py",
+      "copy_sha256": "781c9cd9fd97b340464fe4664b4bc8dee64af3989a2f6666ba032c998165ca06",
+      "sha256": "03fc2bcb00a4bc7170fb4c6bb333b8f03c872050adf9d0ba236bbda572e0397d",
+      "source": "tests/platform/hub/deploy/test_mailbox.py"
+    },
+    {
+      "copy": "tests/platform/runner/crypto/deploy/test_passkey.py",
+      "copy_sha256": "2b686c5b16a439bb8727319ce07c9169ab69ca794dd10dbaec1b867fb7347c5f",
+      "sha256": "719c6b9aa068812309ff696498978f3c779131cacb14c8d9e0c61db22769259b",
+      "source": "tests/platform/hub/deploy/test_passkey.py"
+    },
+    {
+      "copy": "tests/platform/runner/crypto/deploy/test_record.py",
+      "copy_sha256": "4104c471b5fac9019eba32bda949cae615ecb508475d2125281fbf09d65345ff",
+      "sha256": "f00c2187007d948fc6b059fbd8946ba34b6b0a9bdbd7e6f3175c1bbf7ae497f6",
+      "source": "tests/platform/hub/deploy/test_record.py"
+    },
+    {
+      "copy": "tests/platform/runner/crypto/deploy/test_refusals.py",
+      "copy_sha256": "d2b5aea41b0400ec29804bc1f9d571c7c73761e7d828f546c3f64fd045170633",
+      "sha256": "0423b3baff8a98bc94564cc891f3dbc64f74ef96fcf6c70dc189c9fe78e4ab0a",
+      "source": "tests/platform/hub/deploy/test_refusals.py"
     },
     {
       "copy": "tests/platform/runner/crypto/log/conftest.py",

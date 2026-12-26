@@ -2553,6 +2553,8 @@ agent-platform deploy targets --wg=<wg>                          # deploy target
 agent-platform deploy target-add --wg=<wg> --label=<label> --repository=<owner/name> --target=<gate target> --device-sig="<ssh-ed25519 line>" --device-kem=<b64u> --check
 agent-platform deploy target-ask --wg=<wg> --id=<target> --ask=<person>   # or --nobody; at the version read
 agent-platform deploy target-retire --wg=<wg> --id=<target>      # kept readable, takes no entry any more
+agent-platform deploy pending [--wg=<wg>]                        # open production deploy requests and their signatures
+agent-platform deploy sign <request_id> --key=<private key file> [--wg=<wg>]  # checks, shows the text, asks; your user confirms
 agent-platform agents list                                       # your connected AI agents (--org: main agents of tasks)
 agent-platform agents revoke --id <agent_id>                     # or --all; revoking yourself ends your access
 agent-platform confirmations list                                # steps of the person waiting for your user's passkey confirmation
@@ -2583,7 +2585,9 @@ a further choice only your user can make.
 `release keys` lists both, each with its `kind` (`sign_in` or `dedicated`); a key counts once an operator added its line
 to the target's allowlist by hand, after comparing the fingerprint with your user outside the platform.
 When your user removes a sign-in passkey whose line is allowlisted, an operator must remove that line by hand as well.
-`deploy pending` and `deploy sign` of ADR-849 are not built yet; say so instead of looking for them.
+`deploy pending` lists the open requests of every target your user reads, checked as the approval page checks them;
+`deploy sign` signs one with your user's SSH key only after your user confirms it on a terminal, so a session never
+signs (`no_terminal`).
 The approval page of a deploy request (`/deploy/<target>/<request ID>`) and the notification `deploy.attention`, which
 tells each person asked once per open request and opens that page, are built.
 The audit names a deploy target only by its ID (`deploy.target`, `deploy.entry`, `deploy.auth_refused`), never its
