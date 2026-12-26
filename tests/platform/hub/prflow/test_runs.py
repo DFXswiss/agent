@@ -129,6 +129,17 @@ def test_an_unlinked_run_counts_only_for_an_unchanged_cycle_and_a_base_never_rew
     assert found == runs.Selection((1,) if code is None else (), code)
 
 
+@pytest.mark.parametrize(("changed", "code"), [(-1, None), (0, None), (1, "run_before_cycle")])
+def test_a_linked_run_of_an_earlier_open_cycle_is_refused_although_the_head_stayed_the_same(
+    changed: int, code: str | None
+) -> None:
+    """The link names the pull request, its head and its base, all of which a reopening at the same commit keeps."""
+    found = pull(run(1), changed_at=MADE + timedelta(seconds=changed))
+    assert runs.approved(found, TARGET, SINCE) == runs.Selection((1,) if code is None else (), code)
+    again = pull(run(1), run(2, created_at=MADE + timedelta(seconds=2)), changed_at=MADE + timedelta(seconds=changed))
+    assert runs.approved(again, TARGET, SINCE) == runs.Selection((1, 2) if code is None else (2,), code)
+
+
 def test_an_unlinked_run_beside_an_ended_pull_request_of_the_same_branch_and_head_is_refused() -> None:
     """The held run may have been made for the pull request that ended meanwhile, for another base: only a run that
     names this pull request is approved."""
@@ -210,7 +221,6 @@ def test_a_cancellation_takes_only_runs_that_still_go() -> None:
 
 
 LIGHT = ".github/workflows/pr-check.yml"
-BEGUN = (MADE, MADE + timedelta(seconds=2))
 
 
 def dispatched(ident: int, seconds: int = 1, **changes: Any) -> Run:
@@ -220,32 +230,28 @@ def dispatched(ident: int, seconds: int = 1, **changes: Any) -> Run:
 
 
 @pytest.mark.parametrize(
-    ("found", "starts", "expected"),
+    ("found", "expected"),
     [
-        ([dispatched(1)], [], runs.Selection((), "run_starter")),  # no record of the hub: a person may have started it
-        ([dispatched(1)], [BEGUN], runs.Selection((1,))),
-        ([dispatched(1), dispatched(2)], [BEGUN], runs.Selection((), "run_starter")),  # one of two: neither is proven
-        ([dispatched(1), dispatched(2, 600)], [BEGUN], runs.Selection((1,), "run_starter")),
-        ([dispatched(1, -6)], [BEGUN], runs.Selection((), "run_starter")),
-        ([dispatched(1, 63)], [BEGUN], runs.Selection((), "run_starter")),
-        ([dispatched(1, created_at=None)], [BEGUN], runs.Selection((), "run_starter")),
-        ([dispatched(1, event=None)], [BEGUN], runs.Selection((), "run_unread")),
-        ([dispatched(1, event="pull_request")], [], runs.Selection((1,))),
+        ([dispatched(1)], ((), "run_starter")),
+        ([dispatched(1), dispatched(2, workflow_file=".github/workflows/static.yml")], ((), "run_starter")),
+        ([dispatched(1, attempt=2)], ((), "run_starter")),
+        ([dispatched(1, event=None)], ((), "run_unread")),
+        ([dispatched(1, event="pull_request")], ((1,), None)),
+        ([dispatched(1), dispatched(2, event="pull_request")], ((2,), "run_starter")),
     ],
 )
-def test_a_dispatched_run_is_cancelled_only_when_the_hub_s_records_prove_it_started_it(
-    found: list[Run], starts: list[tuple[datetime, datetime]], expected: runs.Selection
+def test_a_dispatched_run_is_never_cancelled_for_nothing_kept_says_who_started_it(
+    found: list[Run], expected: tuple[tuple[int, ...], str | None]
 ) -> None:
-    kept = pull(*found)
-    assert runs.cancelled(kept, 7, ["pr-check.yml"], runs.started(kept, starts)) == expected
+    """GitHub names no run when it accepts a dispatch, and a person may start one in the same second as the hub."""
+    assert runs.cancelled(pull(*found), 7, ["pr-check.yml", "static.yml"]) == runs.Selection(*expected)
 
 
-def test_a_start_proves_one_run_of_each_workflow() -> None:
-    other = dispatched(2, workflow_file=".github/workflows/static.yml")
-    assert runs.started(pull(dispatched(1), other), [BEGUN]) == {1, 2}
+def test_the_mirror_knows_what_an_attempt_did_two_minutes_after_its_end() -> None:
+    attempt = (MADE, MADE + timedelta(seconds=2))
     assert runs.closed([], MADE)
-    assert not runs.closed([BEGUN], BEGUN[1] + timedelta(seconds=120))
-    assert runs.closed([BEGUN], BEGUN[1] + timedelta(seconds=121))
+    assert not runs.closed([attempt], attempt[1] + timedelta(seconds=120))
+    assert runs.closed([attempt], attempt[1] + timedelta(seconds=121))
 
 
 @pytest.mark.parametrize(

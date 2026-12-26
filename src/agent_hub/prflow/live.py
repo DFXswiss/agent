@@ -58,7 +58,9 @@ Each intent is carried out at most once:
    facts do not say it, it waits like one without an assessment), a dispatch or recovery a clean Review 1 and missing
    light checks (the second start after a time limit, a recovery with the detail `reason` =
    `plan.TIME_LIMIT`, needs light checks that only their time limit ended instead, `_time_limited`), a re-run failed
-   light checks, the approval of a fork's held runs `fork_approval_allowed`. An assessment of exactly the head that
+   light checks that may be re-run, a clean Review 1 and no hold (`_rerunnable`), the approval of a fork's held runs
+   `fork_approval_allowed`, no hold and the open cycle it was planned in (`_left`). A re-run the coordinator ordered of
+   a session is `stale` as well (`_ordered`): a red head is re-run on one path. An assessment of exactly the head that
    refuses makes the intent `stale`; without one (the facts are not fresh, the assessor failed or answered another head)
    nothing is recorded and the intent is tried again by the next pass, until `LIVE_WINDOW` ends (`deferred`). The write
    then gets what it names from kept data only (`_filled`): the node ID the central reader keeps, and the runs `runs.py`
@@ -133,7 +135,7 @@ from datetime import datetime, timedelta
 from typing import Any, Protocol, cast
 from uuid import UUID
 
-from agent_hub.coordinator import light
+from agent_hub.coordinator import light, machine
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.features import HUB_PR_LIVE, HUB_PR_ORCHESTRATION
@@ -206,6 +208,12 @@ def _time_limited(assessment: Assessment) -> bool:
     return assessment.review1 == "clean" and assessment.light == "failed" and assessment.light_timed_out
 
 
+def _rerunnable(assessment: Assessment) -> bool:
+    """What the planner asks of a re-run (`plan._transitions`, `plan._red`), still true."""
+    red = assessment.light == "failed" and assessment.light_rerunnable
+    return red and assessment.review1 == "clean" and not assessment.holds
+
+
 def restarts(kind: str, detail: Mapping[str, Any]) -> bool:
     """The intent is the second start of a light run that only its time limit ended (`plan.TIME_LIMIT`). It and the
     recovery of a lost start never stand for each other, so a head gets one start for one reason (`_time_limited`)."""
@@ -216,8 +224,8 @@ RECHECK: Mapping[str, Callable[[Assessment], bool | None]] = {
     "draft_hold": lambda assessment: assessment.send_back if assessment.holds else False,
     "ci_dispatch": _light_missing,
     "ci_recover": _light_missing,
-    "ci_rerun": lambda assessment: assessment.light == "failed",
-    "ci_approve": lambda assessment: assessment.fork_approval_allowed,
+    "ci_rerun": _rerunnable,
+    "ci_approve": lambda assessment: assessment.fork_approval_allowed and not assessment.holds,
 }
 """The writes decided on the assessment of the head, and what the assessment must still say right before the write
 (module docstring, step 1), None where it does not say it yet; the second start after a time limit has a check of its
@@ -244,15 +252,23 @@ NEWEST = (
 )
 """The newest status planned for the head, by the index `core_pull_intent_pull`: any older one is outdated, also when
 the newer one is a `shadow` record of a time the switch was off."""
-STARTED = (
-    "SELECT c.ran_at, d.ran_at FROM hub.core_pull_intent i"
+RERAN = (
+    "SELECT max(c.ran_at) FROM hub.core_pull_intent i"
     " JOIN hub.core_pull_intent_run c ON c.org_id = i.org_id AND c.key = i.key AND c.outcome = 'claimed'"
-    " JOIN hub.core_pull_intent_run d ON d.org_id = i.org_id AND d.key = i.key AND d.outcome = 'done'"
-    " WHERE i.repo_id = %s AND i.number = %s AND i.head_sha = %s AND i.org_id = %s"
-    " AND i.kind IN ('ci_dispatch', 'ci_recover')"
+    " WHERE i.repo_id = %s AND i.number = %s AND i.head_sha = %s AND i.kind = 'ci_rerun'"
+    " AND NOT EXISTS (SELECT 1 FROM hub.core_pull_intent_run u WHERE u.org_id = i.org_id AND u.key = i.key"
+    "   AND u.outcome LIKE 'refused:unsent%%')"
 )
-"""The claim and the outcome of every start of the light checks of the head the hub carried out itself (`runs.started`),
-by the indexes `core_pull_intent_pull` and `core_pull_intent_run_key`."""
+"""When this job claimed the newest re-run of the head that may have reached GitHub (`reran_at`), by the indexes
+`TRIED` reads."""
+ORDERED = (
+    "SELECT tm.driver_state FROM hub.core_pull_task ct JOIN hub.task_mode tm ON tm.task_id = ct.task_id"
+    " WHERE ct.repo_id = %s AND ct.number = %s AND tm.mode = 'coordinator'"
+)
+"""The driver states of the coordinator of every task of the pull request (`_ordered`); with `LOCKED` it holds them."""
+LOCKED = " FOR SHARE OF tm SKIP LOCKED"
+"""A decision of the coordinator takes the row `FOR UPDATE SKIP LOCKED` (`coordinator.store.ROW`), so while the claim
+holds it, that task is decided later and reads the claim (`RERAN`)."""
 TRIED = (
     "SELECT c.ran_at, d.ran_at FROM hub.core_pull_intent i"
     " JOIN hub.core_pull_intent_run c ON c.org_id = i.org_id AND c.key = i.key AND c.outcome = 'claimed'"
@@ -261,7 +277,7 @@ TRIED = (
     " AND (i.detail ->> 'cycle') IS NOT DISTINCT FROM %s::text"
 )
 """The claim and the outcome of the head's earlier attempts of a kind in an open cycle that GitHub may have carried out
-(`store.AGAIN`), by the indexes `STARTED` reads."""
+(`store.AGAIN`), by the indexes `core_pull_intent_pull` and `core_pull_intent_run_key`."""
 NODE = "SELECT node_id FROM hub.core_pull WHERE repo_id = %s AND number = %s"
 """GitHub's node ID of the pull request as the central reader keeps it (`agent_hub.pulls.graphql.Pull.node_id`, E-93;
 the primary key of the reader's row)."""
@@ -608,18 +624,6 @@ def _light_files(connection: Any, write: Write, repo_id: UUID) -> tuple[str, ...
     return (trusted or listed) if write.kind in RUN_KINDS else (listed or trusted)
 
 
-def _cancelling(
-    connection: Any, write: Write, repo_id: UUID, now: datetime, found: mirror_runs.PullRuns
-) -> Write | str:
-    """The write with the runs a cancellation names: of the dispatched ones only those the hub's own records prove it
-    started (`runs.started`); `DEFERRED` while a start is so recent that the mirror may not know its run yet."""
-    begun = connection.execute(STARTED, (repo_id, write.number, write.head_sha, write.org)).fetchall()
-    if not runs.closed(begun, now):
-        return DEFERRED
-    going = runs.cancelled(found, write.number, write.workflows, runs.started(found, begun))
-    return replace(write, runs=going.ids, unproven=going.refused)
-
-
 def _picked(connection: Any, write: Write, repo_id: UUID, now: datetime, *, mirror: bool) -> Write | str:
     """The write with the runs the kept data names for it (`runs`); `DEFERRED` while the mirror does not answer, holds
     no run of a head whose runs a re-run or an approval names, or an approval has nothing to decide yet
@@ -628,7 +632,8 @@ def _picked(connection: Any, write: Write, repo_id: UUID, now: datetime, *, mirr
     if found is None:
         return DEFERRED
     if write.kind == "ci_cancel":
-        return _cancelling(connection, write, repo_id, now, found)
+        going = runs.cancelled(found, write.number, write.workflows)
+        return replace(write, runs=going.ids, unproven=going.refused)
     if not found.runs or (write.kind == "ci_approve" and runs.awaited(found, now)):
         return DEFERRED
     if write.kind == "ci_rerun":
@@ -687,7 +692,35 @@ def _left(row: Sequence[Any], view: Any, now: datetime) -> str | None:
     # a cancellation is for a head the pull request left or a closed one: stale once it is open at that head again
     if at_head == (kind == "ci_cancel") or (kind == "draft_hold" and view.draft):
         return "stale"
+    # an approval is of the open cycle it was planned in: reopened, the pull request gets one of its own
+    if kind == "ci_approve" and str(dict(row[6]).get("cycle", "0")) != str(view.cycle):
+        return "stale"
     return DEFERRED if _gated(row, now) else None
+
+
+def reruns(switches: Any, org: UUID) -> bool:
+    """This job alone re-runs the red light checks of the organization's pull requests: both its switches are on and the
+    organization has a registered writer, as the planner asks for the mode `live` (`jobs.sweep`). The coordinator then
+    orders no job `rerun` (`coordinator.machine._red`)."""
+    on = switches is not None and switches.enabled(HUB_PR_ORCHESTRATION) and switches.enabled(HUB_PR_LIVE)
+    return on and WRITER[0].registered(org)
+
+
+def reran_at(connection: Any, repo_id: UUID, number: int, head_sha: str) -> datetime | None:
+    """When the hub claimed its newest re-run of the head that may have reached GitHub, whatever the switches say now
+    (`RERAN`); None without one."""
+    return cast("datetime | None", connection.execute(RERAN, (repo_id, number, head_sha)).fetchone()[0])
+
+
+def _ordered(connection: Any, repo_id: UUID, number: int, head_sha: str) -> bool | None:
+    """A session already got, or gets, the coordinator's job `rerun` for the head (`machine.ordered_rerun`), so this job
+    does not re-run it as well; None while a decision of the coordinator holds one of those states. The rows stay
+    shared until the claim commits, so of the two only one can decide first."""
+    states = connection.execute(ORDERED, (repo_id, number)).fetchall()
+    held = connection.execute(ORDERED + LOCKED, (repo_id, number)).fetchall()
+    if len(held) < len(states):
+        return None
+    return any(machine.ordered_rerun(row[0], head_sha) for row in held)
 
 
 def _revalidated(
@@ -708,6 +741,9 @@ def _revalidated(
     if left is not None:
         return left
     allowed = _allowed(connection, pull, row, assessor)
+    if allowed and kind == "ci_rerun":
+        ordered = _ordered(connection, cast(UUID, repo_id), int(number), str(head_sha))
+        allowed = None if ordered is None else not ordered
     if allowed is None:
         return DEFERRED
     if not allowed:

@@ -482,6 +482,109 @@ def test_a_red_run_is_re_run_once_before_the_fix_job() -> None:
     assert (fresh.head, fresh.order.kind, fresh.order.head, fresh.reran) == (OTHER, "rerun", OTHER, ((5, 1),))
 
 
+RED = {"review1": clean(1), "review2": clean(2), "ci": "failure", "rerun": ((5, 1),)}
+"""A red head after both reviews with one red run at its first attempt."""
+
+
+def test_the_hub_s_own_re_run_takes_the_place_of_the_job_and_the_fix_follows() -> None:
+    """While the hub's writer re-runs red checks itself (ADR-1661 step 5) no session gets the job `rerun`: the machine
+    waits as long as after that job and then orders the fix, so a re-run that never came loses nothing."""
+    owned = facts(**RED, hub_reruns=True)
+    waiting = step(owned, State())
+    assert (waiting.order, waiting.reran, waiting.rerun_since, waiting.wait_reason, waiting.rounds) == (
+        None,
+        ((5, 1),),
+        NOW,
+        machine.RERUN_PENDING,
+        0,
+    )
+    assert State.of(waiting.json(NOW)) == waiting
+    assert step(owned, waiting, machine.RERUN_WAIT) == waiting
+    late = step(owned, waiting, machine.RERUN_WAIT + timedelta(seconds=1))
+    assert late.order is not None
+    assert (late.order.kind, late.rounds) == ("fix_checks", 1)
+    # the wait counts from the hub's claim when that came later
+    claimed = replace(owned, hub_reran=NOW + timedelta(minutes=10))
+    assert step(claimed, waiting, machine.RERUN_WAIT + timedelta(minutes=10)).order is None
+    after = step(claimed, waiting, machine.RERUN_WAIT + timedelta(minutes=10, seconds=1))
+    assert after.order is not None
+    assert after.order.kind == "fix_checks"
+    again = step(replace(claimed, rerun=((5, 2),)), waiting, timedelta(minutes=1))  # the re-run failed as well
+    assert again.order is not None
+    assert again.order.kind == "fix_checks"
+    first = step(replace(owned, rerun=((5, 2),)), State())  # a second attempt at first sight: the hub re-runs none
+    assert first.order is not None
+    assert first.order.kind == "fix_checks"
+
+
+def test_a_head_the_hub_re_ran_gets_no_job_once_its_writer_is_off() -> None:
+    """The kept claim counts, whatever the switches say now: the head is never re-run twice."""
+    reran = facts(**{**RED, "rerun": ((5, 2),)}, hub_reran=NOW)
+    fixing = step(reran, State())
+    assert fixing.order is not None
+    assert fixing.order.kind == "fix_checks"
+    waiting = step(replace(reran, rerun=((5, 1),)), State())  # its result has not shown yet
+    assert (waiting.order, waiting.wait_reason) == (None, machine.RERUN_PENDING)
+
+
+def test_the_job_comes_back_when_the_hub_stops_before_it_re_ran_the_head() -> None:
+    """The switch went off, or the writer is gone, before the hub claimed the re-run: the session gets the job."""
+    waiting = step(facts(**RED, hub_reruns=True), State())
+    ordered = step(facts(**RED), waiting, timedelta(minutes=1))
+    assert ordered.order is not None
+    assert (ordered.order.kind, ordered.order.runs, ordered.reran, ordered.rerun_since) == (
+        "rerun",
+        ((5, 1),),
+        ((5, 1),),
+        None,
+    )
+
+
+def test_a_job_ordered_before_the_hub_re_runs_itself_stays_the_head_s_one_re_run() -> None:
+    handed = delivered(step(facts(**RED), State()))
+    owned = facts(**RED, hub_reruns=True)
+    waiting = step(owned, handed, timedelta(minutes=1))
+    assert waiting == replace(handed, wait_reason=machine.RERUN_PENDING)
+    assert machine.ordered_rerun(waiting.json(NOW), HEAD)  # so the hub leaves it alone (`prflow.live`)
+    fixing = step(replace(owned, rerun=((5, 2),)), waiting, timedelta(minutes=2))
+    assert fixing.order is not None
+    assert fixing.order.kind == "fix_checks"
+
+
+@pytest.mark.parametrize("review", [None, Review(machine.DEFECTS, 101, NOW)])
+def test_without_a_clean_review_1_the_hub_re_runs_nothing_and_the_machine_decides_as_before(
+    review: Review | None,
+) -> None:
+    red = {**RED, "review1": review, "review2": None}
+    before, owned = (step(facts(**red, hub_reruns=on), State()) for on in (False, True))
+    kinds = [None if found.order is None else found.order.kind for found in (before, owned)]
+    assert kinds[0] == kinds[1]
+    assert (before.reran, before.rerun_since) == (owned.reran, owned.rerun_since)
+
+
+@pytest.mark.parametrize("repo", ["DFXswiss/agent", "DFXswiss/backend"])
+def test_a_repository_whose_runs_nobody_re_runs_gets_the_fix_at_once_with_the_hub_s_writer_too(repo: str) -> None:
+    fixing = step(facts(**RED, repo=repo, hub_reruns=True), State())
+    assert fixing.order is not None
+    assert (fixing.order.kind, fixing.reran, fixing.rerun_since) == ("fix_checks", (), None)
+
+
+def test_a_new_head_starts_its_own_re_run_of_the_hub() -> None:
+    waiting = step(facts(**RED, hub_reruns=True), State())
+    moved = step(facts(**RED, hub_reruns=True, head=OTHER), waiting, timedelta(minutes=5))
+    assert (moved.head, moved.order, moved.rerun_since) == (OTHER, None, NOW + timedelta(minutes=5))
+
+
+def test_which_kept_state_says_that_a_session_re_runs_the_head() -> None:
+    ordered = step(facts(**RED), State()).json(NOW)
+    left = step(facts(**RED, hub_reruns=True), State()).json(NOW)
+    assert machine.ordered_rerun(ordered, HEAD)
+    assert not machine.ordered_rerun(ordered, OTHER)
+    assert not machine.ordered_rerun(left, HEAD)
+    assert machine.ordered_rerun({**left, store.OTHERS: {f"{REPO}#6": ordered}}, HEAD)
+    assert not machine.ordered_rerun(None, HEAD)
+
+
 def test_the_hub_sets_the_label_ci_itself_while_it_writes_for_the_organization() -> None:
     """The owner's decision of 2026-12-21 (ADR-1417 section 6): with the hub's writer the label `ci` of a draft before
     Review 2 is the hub's own write of the head, recorded once, and the job names no label step for the session."""
