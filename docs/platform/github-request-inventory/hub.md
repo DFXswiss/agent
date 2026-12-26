@@ -15,9 +15,9 @@ Three findings shape the plan:
   E6 counts under the client its call is built on, E7 to E9 stay uncounted outside the hub.
   The label `identity`, the credential a request spends, came with ADR-1914, whose capacity view takes its counted requests from this one counter.
   Amended on 2026-12-23: package S1b (#2177) takes the writes among those requests at the same `send` and matches each to its webhook delivery in memory (`agent_hub.github_echo`), sending nothing and counting no request a second time.
-- **The live-write job is not wired.**
-  Nothing in `src/` constructs `prflow.live.GitHubWriter` or registers it on `live.WRITER`, so no code binds the path.
-  H-71 to H-82 send nothing at this commit, whatever the switch `hub_pr_live` of `src/agent_hub/features.json` says.
+- **The live-write job was not wired; it writes behind the switch `hub_pr_live` since #2801.**
+  The hub's start registers `prflow.full_writer` on `live.WRITER` while the switches `hub_pr_orchestration` and `hub_pr_live` are on and the one App of DFX Agent is configured.
+  H-71, H-73, H-75 to H-77 and H-82 then go over E2; the reads H-72, H-74 and H-78 to H-81 are gone, since no write reads GitHub ([KONZEPT E-93](../KONZEPT.md#e-93)).
 - **No redelivery job exists.**
   ADR-1937 section 4.7 describes listing and redelivering hook deliveries, but no code in these three trees calls a hooks or deliveries endpoint.
 
@@ -32,7 +32,7 @@ Every HTTP request to GitHub leaves through one of these functions.
 | E3 | `src/agent_hub/github_access.py` | `_AppHttp._mint`, `InstalledRepositories.__call__` | Token exchange and `GET /installation/repositories` of the reader App's installation |
 | E4 | `src/agent_hub/merging/github_writer.py` | `AppWriter._call` | The merge executor's REST and GraphQL calls with a token from E2 or E3 |
 | E5 | `src/agent_hub/release/facts.py` | `Reader._post` | `POST /graphql` for the release facts (`read_one`) and the head of the canary branch (`read_head`) with a token from E2 |
-| E6 | `src/agent_hub/prflow/live.py` | `GitHubWriter._call` (an injected `Call`) | The live writes of the pull request orchestration; no HTTP function is bound to it |
+| E6 | `src/agent_hub/prflow/live.py` | `GitHubWriter._call` (an injected `Call`) | The live writes of the pull request orchestration; bound to E2 by `prflow.full_writer`, `prflow.ready_writer`, `prflow.dispatch` and `records.outside_light` |
 | E7 | `src/agent_core/github.py` | `RealGitHub.login_for_code`, `search_open_prs`, `_send_with_deadline` | The legacy hub's OAuth exchange, user lookup, search and issue calls with a person's token |
 | E8 | `src/agent_platform/githubapp.py` | `_get` | The command line tool's App JWT reads when a person connects a GitHub App |
 | E9 | `src/agent_platform/prwho.py` | `github_author` | One `GET` of a pull request without a credential |
@@ -114,6 +114,7 @@ It is a `ScopedReaderApp` over E2 when the settings of the DFX Agent App exist, 
   Since WP-29b (#1939) also job `prflow.ready` (`INTERVAL_SECONDS` 10 s) → `sweep` → `run_pass` → `_held_write` → `OrgWriters.writer_of(org)` → `GitHubWriter._lifecycle` for the intents of the mode `hub` (`ready` and its `draft_hold` compensation), with the node ID the central reader keeps (`hub.core_pull.node_id`), so no H-72 read.
   Amended on 2026-12-24 (#2531): behind the switch `pull_records_outside_hub` the hub's start registers the Ready-only writer `prflow.ready_writer` for the organization of its installation (role `coordinator`, operation `pull.lifecycle`, over E2), so `prflow.ready` reaches H-73.
   Behind the same switch the job `records.outside_write` (`INTERVAL_SECONDS` 10 s) → `run_pass` → `_carried_out` → `OrgWriters.write` sends H-73 for a Ready outside the core list, with the node ID of H-97.
+  Amended on 2026-12-26 (#2801): while the switch `hub_pr_live` is on the start registers the full writer `prflow.full_writer` instead (role `coordinator` over E2), so `prflow.live` reaches H-71, H-73 (`draft_hold`), H-75 to H-77 and H-82, and the two jobs above reach H-73 through it.
 - Amended on 2026-12-24: #2558 adds one caller to E1 and E2, the same pass → `records.outside_merge.build_due` → `hubfacts.build` and `mergepolicy.inputs.with_inputs`, only while the switches `pull_records_outside_hub` and `merge_executor` are on (note 16).
   It sends the rows H-14 to H-56 of a pull request outside the core list over the client of H-97, so the reader's one rate guard holds it; no new exit and no new request row.
   The job `records.outside_merge` sends nothing; it asks E4, whose `merging.execute` then sends H-62 to H-66 for such a pull request as for any other, with the writer of the shared provider (role `writer`, operation `merge`).
@@ -207,18 +208,18 @@ One row per distinct call site: one endpoint in one function.
 | H-64 | src/agent_hub/merging/github_writer.py | `_merge` | REST | `PUT /repos/{o}/{r}/pulls/{n}/merge` | `merging.execute`, a claimed merge request | Once per attempt, ≤ `MAX_ATTEMPTS` 3 | WRITE; writer identity, operation `merge` (note 10) | The merge; state of `hub.merge_request` | Not replaceable |
 | H-65 | src/agent_hub/merging/github_writer.py | `_send` | GraphQL | Mutation `enqueuePullRequest` | After a 405 that names the merge queue | Once per merge request | WRITE; writer identity (note 10) | Enqueue into the merge queue | Not replaceable |
 | H-66 | src/agent_hub/merging/github_writer.py | `dequeue` | GraphQL | Mutation `dequeuePullRequest` | A stopped enqueued request (cancel, freeze, moved head) | Once per stopped request | WRITE; writer identity (note 10) | Take the pull out of the merge queue | Not replaceable |
-| H-71 | src/agent_hub/prflow/live.py | `_status` | REST | `POST /repos/{o}/{r}/statuses/{sha}` | `prflow.live` 30 s, intent `status` | Once per intent; not wired (note 11) | WRITE; would be DFX Agent App `status.hub` | Status `agent/hub` on the head | Not replaceable |
-| H-72 | src/agent_hub/prflow/live.py | `_node` | REST | `GET /repos/{o}/{r}/pulls/{n}` | Intent `ready` or `draft_hold` without a kept node ID; never for `prflow.ready` (WP-29b, #1939) | Once per such intent; not wired (note 11) | Read before a write | Node ID for the mutation | Seconds |
-| H-73 | src/agent_hub/prflow/live.py | `_lifecycle` | GraphQL | `markPullRequestReadyForReview` (answers `pullRequest { headRefOid isDraft }`) or `convertPullRequestToDraft` | Intent `ready` or `draft_hold`; mode `hub`: `prflow.ready` 10 s (#1939) | Once per intent; `prflow.live` not wired (note 11) | WRITE; `pull.lifecycle` | Draft state; answered head checked | Not replaceable |
-| H-74 | src/agent_hub/prflow/live.py | `_runs` | REST | `GET …/actions/runs?head_sha=&per_page=100&page=` | Intents `ci_cancel`, `ci_rerun`, `ci_approve` | ≤ `RUN_PAGES` 5 per intent; not wired (note 11) | Read before a write | Runs to cancel, re-run or approve | Seconds |
-| H-75 | src/agent_hub/prflow/live.py | `_cancel` | REST | `POST …/actions/runs/{id}/cancel` | Intent `ci_cancel` | Once per active run; not wired (note 11) | WRITE; would be `actions.runs` | Cancel runs of a left head | Not replaceable |
-| H-76 | src/agent_hub/prflow/live.py | `_rerun` | REST | `POST …/actions/runs/{id}/rerun-failed-jobs` | Intent `ci_rerun` | Once per red light run; not wired (note 11) | WRITE; would be `actions.runs` | Re-run failed light checks | Not replaceable |
-| H-77 | src/agent_hub/prflow/live.py | `_dispatch` | REST | `POST …/actions/workflows/{file}/dispatches` | Intents `ci_dispatch`, `ci_recover`; `records.outside_light` | Once per light workflow file; `prflow.dispatch` or `records.outside_light` (note 11) | WRITE; `actions.dispatch` | Start light checks | Not replaceable |
-| H-78 | src/agent_hub/prflow/live.py | `_fork` | REST | `GET /repos/{o}/{r}/pulls/{n}` | Intent `ci_approve` | Once per intent; not wired (note 11) | Read before a write | Head, base and fork at approval time | Seconds |
-| H-79 | src/agent_hub/prflow/live.py | `_fork` | REST | `GET …/pulls?state=open&head={owner}:{ref}&per_page=100` | Intent `ci_approve` | Once per intent; not wired (note 11) | Read before a write | That no other open pull shares the fork branch | Seconds |
-| H-80 | src/agent_hub/prflow/live.py | `_changed_at` | REST | `GET …/issues/{n}/events?per_page=100&page=` | Intent `ci_approve` with an unlinked run | ≤ 5 pages per intent; not wired (note 11) | Read before a write | Reopen or base change after a run | Seconds |
-| H-81 | src/agent_hub/prflow/live.py | `_released` | REST | `GET …/actions/runs/{id}` | After a 403 to an approval | Once per refused run; not wired (note 11) | Read after a write | Whether the run still waits | Seconds |
-| H-82 | src/agent_hub/prflow/live.py | `_approve` | REST | `POST …/actions/runs/{id}/approve` | Intent `ci_approve` | Once per held run; not wired (note 11) | WRITE; would be `actions.runs` | Approve a fork's held runs | Not replaceable |
+| H-71 | src/agent_hub/prflow/live.py | `_status` | REST | `POST /repos/{o}/{r}/statuses/{sha}` | `prflow.live` 30 s, intent `status` | Once per intent; behind `hub_pr_live` (note 11) | WRITE; `status.hub` | Status `agent/hub` on the head | Not replaceable |
+| H-72 | src/agent_hub/prflow/live.py | none | - | removed by #2801; was `_node` with `GET /repos/{o}/{r}/pulls/{n}` | - | - | - | `hub.core_pull.node_id` | - |
+| H-73 | src/agent_hub/prflow/live.py | `_lifecycle` | GraphQL | `markPullRequestReadyForReview` (answers `pullRequest { headRefOid isDraft }`) or `convertPullRequestToDraft` | Intent `ready` or `draft_hold`; mode `hub`: `prflow.ready` 10 s (#1939) | Once per intent; `prflow.live` behind `hub_pr_live` (note 11) | WRITE; `pull.lifecycle` | Draft state; answered head checked | Not replaceable |
+| H-74 | src/agent_hub/prflow/live.py | none | - | removed by #2801; was `_runs` with `GET …/actions/runs?head_sha=&per_page=100&page=` | - | - | - | `agent_hub.ghmirror.runs` | - |
+| H-75 | src/agent_hub/prflow/live.py | `_posted` | REST | `POST …/actions/runs/{id}/cancel` | Intent `ci_cancel` | Once per active run; behind `hub_pr_live` (note 11) | WRITE; `actions.runs` | Cancel runs of a left head | Not replaceable |
+| H-76 | src/agent_hub/prflow/live.py | `_posted` | REST | `POST …/actions/runs/{id}/rerun-failed-jobs` | Intent `ci_rerun` | Once per red light run; behind `hub_pr_live` (note 11) | WRITE; `actions.runs` | Re-run failed light checks | Not replaceable |
+| H-77 | src/agent_hub/prflow/live.py | `_dispatch` | REST | `POST …/actions/workflows/{file}/dispatches` | Intents `ci_dispatch`, `ci_recover`; `records.outside_light` | Once per light workflow file; `prflow.dispatch`, `prflow.live` or `records.outside_light` (note 11) | WRITE; `actions.dispatch` | Start light checks | Not replaceable |
+| H-78 | src/agent_hub/prflow/live.py | none | - | removed by #2801; was `_fork` with `GET /repos/{o}/{r}/pulls/{n}` | - | - | - | `hub.core_pull` and the mirror's `gh_pull` | - |
+| H-79 | src/agent_hub/prflow/live.py | none | - | removed by #2801; was `_fork` with `GET …/pulls?state=open&head={owner}:{ref}&per_page=100` | - | - | - | the mirror's `gh_pull` | - |
+| H-80 | src/agent_hub/prflow/live.py | none | - | removed by #2801; was `_changed_at` with `GET …/issues/{n}/events?per_page=100&page=` | - | - | - | the mirror's `gh_pull_event`; `core_branch.linear_since` for the base's pushes | - |
+| H-81 | src/agent_hub/prflow/live.py | none | - | removed by #2801; was `_released` with `GET …/actions/runs/{id}` | - | - | - | none; the `403` is recorded as the refusal | - |
+| H-82 | src/agent_hub/prflow/live.py | `_approve` | REST | `POST …/actions/runs/{id}/approve` | Intent `ci_approve` | Once per held run; behind `hub_pr_live` (note 11) | WRITE; `actions.runs` | Approve a fork's held runs | Not replaceable |
 | H-83 | src/agent_core/github.py | `login_for_code` | REST | `POST {github_token_url}` (OAuth code exchange) | Person: `GET /auth/github/callback` | Once per sign-in | OAuth App client secret; not an API budget | The person's OAuth token | Immediate |
 | H-84 | src/agent_core/github.py | `login_for_code` | REST | `GET {github_user_url}` (`/user`) | Person: `GET /auth/github/callback` | Once per sign-in | Person's OAuth token, core bucket | Login of the session | Immediate |
 | H-85 | src/agent_core/github.py | `search_open_prs` | REST | `GET /search/issues?q=is:pr is:open …&per_page=50` | Person: `GET /api/prs` | Once per route call | Person's OAuth token, search bucket | Open pulls list of the legacy client | Minutes; display |
@@ -267,9 +268,10 @@ Notes:
    `checks_of` and `head_statuses` in `gate.py` are reached only from there.
 10. The writer identity is the DFX Agent App with the operations `merge.read` and `merge` through `HubTokens`, or the reader App's own installation with `writer=yes`.
     `AppWriter` has no rate guard and only maps GitHub's rate-limit answers to `unclear` or `rate_limited`.
-11. No code in `src/` sets `live.WRITER`, so no code binds the path of `prflow.live`.
-    `OrgWriters.available()` is therefore false and `live.run_pass` returns before it reads an intent, whatever the switch `hub_pr_live` of `src/agent_hub/features.json` says.
-    Amended on 2026-12-24: #2441 constructs `GitHubWriter` in `prflow.dispatch` for H-77 alone, over E2 with the role `coordinator`, while the switch `records_decide` is on (section 1, callers of E2); the other rows of this note stay unwired.
+11. Since #2801 (2026-12-26) the hub's start sets `live.WRITER` to the full writer `prflow.full_writer` while the switches `hub_pr_orchestration` and `hub_pr_live` are on and the one App of DFX Agent is configured.
+    Before it no code bound the path of `prflow.live`; without the switch or the App `live.run_pass` still sends nothing.
+    `prflow.live` sends at most `LIVE_LIMIT` 100 intents per pass of 30 s, each once, and the planner at most `plan.STATUS_LIMIT` 100 statuses per head.
+    Amended on 2026-12-24: #2441 constructs `GitHubWriter` in `prflow.dispatch` for H-77 alone, over E2 with the role `coordinator`, while the switch `records_decide` is on (section 1, callers of E2).
     Amended on 2026-12-24: #2549 constructs `GitHubWriter` in `records.outside_light` for H-77 alone, over E2 with the role `coordinator`, while the switch `pull_records_outside_hub` acts.
     Amended on 2026-12-24: #2531 sets `live.WRITER` at the hub's start while the switch `pull_records_outside_hub` is on and `hub_pr_live` is off, with a writer that writes H-73 alone (`prflow.ready_writer`, every other kind refused before a call); with the switch off nothing sets it.
     The switch is the default predicate of `ready_writer.register` (keyword `wanted`); a later caller may pass its own, and the other conditions stay.
@@ -283,6 +285,7 @@ Notes:
     Only `reader`, `heads.read` and the writer role are used.
     Amended on 2026-12-23: #2319 gives the role `coordinator` its first caller, the job `pulls.page_link` with the operation `pull.text` (section 1, callers of E2).
     Amended on 2026-12-24: #2531 gives the operation `pull.lifecycle` a caller behind the switch `pull_records_outside_hub`, the writer `prflow.ready_writer` (H-73).
+    Amended on 2026-12-26: #2801 gives `status.hub`, `actions.dispatch` and `actions.runs` a caller behind the switch `hub_pr_live`, the writer `prflow.full_writer` (H-71, H-75 to H-77, H-82), and `pull.lifecycle` the same one (H-73).
 15. The read budget of H-97 (#2549): the pass of 1 s takes at most `PER_PASS` 5 rows, so without a further bound it could send 18,000 reads an hour.
     `HOUR_MAX` bounds H-97 to 360 requests in any hour of the hub process, whatever the number of rows; a row that does not fit waits for the next room, the oldest read first.
     The budget is kept in the memory of each process (`Budget`): it bounds the one reader of one hub process and starts empty after a restart, so two hub processes reading with the same installation would each have their own 360.
@@ -332,7 +335,7 @@ Notes:
 | `PULLS_PER_PASS`, `MAX_AGE` | `release/facts.py` | 20, 180 s | H-61 |
 | `INTERVAL_SECONDS`, `DELAY_SECONDS` | `merging/jobs.py` | 10 s, 30 s | H-62 to H-66 |
 | `RECHECK_SECONDS`, `LEASE_SECONDS`, `MAX_ATTEMPTS`, `BASES_PER_PASS` | `merging/executor.py` | 60 s, 120 s, 3, 20 | Looks at enqueued requests; attempts; bases per pass |
-| `LIVE_INTERVAL_SECONDS`, `LIVE_LIMIT`, `PAGES`, `RUN_PAGES` | `prflow/live.py` | 30 s, 100, 10, 5 | H-71 to H-82 (not wired) |
+| `LIVE_INTERVAL_SECONDS`, `LIVE_LIMIT`, `PAGES` | `prflow/live.py` | 30 s, 100, 10 | H-71, H-73, H-75 to H-77, H-82 (note 11) |
 | `INTERVAL_SECONDS`, `MAX_ATTEMPTS` | `prflow/ready.py`, `operations/readying.py` | 10 s, 3 per head | H-73 for the hub's own Ready and its `draft_hold` (WP-29b, #1939) |
 | `READ_SECONDS`, `PER_PASS`, `EVENTS_MAX` | `records/outside_read.py` | 60 s, 5, 30 | H-97 (#2531) |
 | `QUIET_SECONDS`, `RECENT_SECONDS`, `HOUR_MAX` | `records/outside_read.py` | 30 min, 30 min, 360 per hour | The read budget of H-97 (#2549, note 15) |
@@ -435,7 +438,8 @@ A rebuild of a head that did not move sends none of the commit and comparison re
 | H-61 | 120 per hour × open release pulls |
 | H-62, H-63 | 60 per hour × enqueued merge requests, plus 1 to 3 per merge attempt |
 | H-64 to H-66 | One per merge request (≤ 3 attempts) |
-| H-71 to H-82 | 0 (not wired) |
+| H-71, H-73, H-75 to H-77, H-82 | One per intent, workflow file or run; ≤ 100 intents per pass of 30 s (note 11) |
+| H-72, H-74, H-78 to H-81 | 0 (removed by #2801) |
 | H-83 to H-92 | One per call of the named legacy route |
 | H-93 to H-96 | One per command |
 
@@ -503,7 +507,7 @@ All writes are rows of the inventory table; none can be replaced by a delivery.
   - H-64: `PUT …/pulls/{n}/merge`.
   - H-65: `enqueuePullRequest`.
   - H-66: `dequeuePullRequest`.
-- **Live writes of the pull request orchestration** (defined, but no code binds them):
+- **Live writes of the pull request orchestration** (live while the switch `hub_pr_live` of `src/agent_hub/features.json` is on, `prflow.full_writer`, #2801):
   - H-71: the commit status `agent/hub`.
   - H-73: the mutation to ready or to draft; since #2531 sent behind the switch `pull_records_outside_hub` (`prflow.ready`, `records.outside_write`).
   - H-75: cancel a run.
@@ -596,18 +600,18 @@ The packages are those of ADR-2032 section 9; `-` means the row stays unchanged.
 | H-64 | `write` | Its own `pull_request` closed delivery confirms it | The write | - |
 | H-65 | `write` | Its own `pull_request` `enqueued` delivery confirms it | The write | - |
 | H-66 | `write` | Its own `pull_request` `dequeued` delivery confirms it | The write | - |
-| H-71 | `none` | No code reaches it | None; it would be a write confirmed by `status` | - |
-| H-72 | `none` | No code reaches it | None; it would be `a` from `pull_request` | - |
-| H-73 | `write` | Its own `pull_request` `ready_for_review` or `converted_to_draft` delivery confirms it | The write, behind the switch `pull_records_outside_hub` (#2531) | - |
-| H-74 | `none` | No code reaches it | None; it would be `a` from `workflow_run` | - |
-| H-75 | `none` | No code reaches it | None; it would be a write confirmed by `workflow_run` | - |
-| H-76 | `none` | No code reaches it | None; it would be a write confirmed by `workflow_run` | - |
-| H-77 | `none` | Only `prflow.dispatch` (#2441) and `records.outside_light` (#2549) reach it, each behind its switch | None; it would be a write confirmed by `workflow_run` | - |
-| H-78 | `none` | No code reaches it | None; it would be `a` from `pull_request` | - |
-| H-79 | `none` | No code reaches it | None; it would be `a` from `pull_request` | - |
-| H-80 | `none` | No code reaches it | None; it would be `a` from the `pull_request` actions kept as pull events | - |
-| H-81 | `none` | No code reaches it | None; it would be `a` from `workflow_run` | - |
-| H-82 | `none` | No code reaches it | None; it would be a write confirmed by `workflow_run` | - |
+| H-71 | `write` | Its own `status` delivery confirms it | The write, behind the switch `hub_pr_live` (#2801) | - |
+| H-72 | `none` | Removed by #2801 | None; kept data answers it: `hub.core_pull.node_id` | - |
+| H-73 | `write` | Its own `pull_request` `ready_for_review` or `converted_to_draft` delivery confirms it | The write, behind the switches of `prflow.ready_writer` (#2531) and `prflow.full_writer` (#2801) | - |
+| H-74 | `none` | Removed by #2801 | None; kept data answers it: `agent_hub.ghmirror.runs` | - |
+| H-75 | `write` | Its own `workflow_run` delivery confirms it | The write, behind the switch `hub_pr_live` (#2801) | - |
+| H-76 | `write` | Its own `workflow_run` delivery confirms it | The write, behind the switch `hub_pr_live` (#2801) | - |
+| H-77 | `write` | Its own `workflow_run` delivery confirms it | The write: `prflow.dispatch` (#2441), `records.outside_light` (#2549) and `prflow.live` (#2801), each behind its switch | - |
+| H-78 | `none` | Removed by #2801 | None; kept data answers it: `hub.core_pull` and the mirror's `gh_pull` | - |
+| H-79 | `none` | Removed by #2801 | None; kept data answers it: the mirror's `gh_pull` | - |
+| H-80 | `none` | Removed by #2801 | None; kept data answers it: the mirror's `gh_pull_event`; `core_branch.linear_since` for the base's pushes | - |
+| H-81 | `none` | Removed by #2801 | None; kept data answers it: none; the `403` is recorded as the refusal | - |
+| H-82 | `write` | Its own `workflow_run` delivery confirms it | The write, behind the switch `hub_pr_live` (#2801) | - |
 | H-83 | `c-token` | No delivery; an OAuth token is issued | Unchanged; not planned: a person's call outside the platform's budgets | - |
 | H-84 | `c-token` | No delivery; the identity of a token | Unchanged; not planned: a person's call outside the platform's budgets | - |
 | H-85 | `a` | `pull_request` every action | The search; not planned: a person's call outside the platform's budgets | - |
@@ -668,7 +672,7 @@ Notes to the verdicts:
 - H-62, H-63: the executor's looks are a re-read loop; the loop ends and the mirror's change wakes it, so `a`.
 - H-31: `none` because no code reaches it; reached, its pull and check reads would be `a` and its gate file of the base branch `c-event`.
 - H-40, H-44: the permission is kept at most 300 seconds, today's rebuild interval `REBUILD_S`.
-- H-71 to H-82: `none` because no code constructs the writer; the cell names the verdict each would have once reached.
+- H-71, H-73, H-75 to H-77 and H-82 are writes; H-72, H-74 and H-78 to H-81 are `none` because #2801 removed them: the kept pull request, the mirror's workflow runs and the pull events answer what they read.
 - H-83, H-84: an OAuth exchange and its user lookup, so `c-token` under the rule for token exchanges.
 - H-85: the search reads open pulls by author and assignee, which are pull request facts, so `a`.
 - H-93: `GET /app` proves that the key belongs to the App before the record is stored, so `c-token` as H-04.
