@@ -108,8 +108,8 @@ switch went off, or its caller no longer announces `work.placed`) is never answe
 on another device than its caller, a live placement or a size of another class (`_foreign`) makes it judged anew under
 the placement lock in the caller's class, its unstarted placement withdrawn (`work.withdraw`: the target deletes the
 VM); a close ends that placement too (`_close`), and a closed ticket whose VM started on a placement answers it. The
-placement's reports and its cancel stay served (`agent_hub.workplace.routes`), so a VM that runs keeps running until
-its source releases it.
+placement's reports and its cancel stay served (`agent_hub.workplace.routes`); a VM that runs is ended by its source or,
+once the switch is off, by the job `workplace.switched_off` (`agent_hub.workplace.jobs`).
 """
 
 from __future__ import annotations
@@ -129,8 +129,7 @@ from agent_hub.errors import HubError, busy
 from agent_hub.features import PLACED_TEST_RUNS, Switches
 from agent_hub.runplace import store as runplace
 from agent_hub.scheduler import load, occupancy
-from agent_hub.scheduler.core import Candidate, Capacity, judge, order
-from agent_hub.scheduler.health import FAILING_THRESHOLD
+from agent_hub.scheduler.core import Candidate, Capacity, judge, order, passed_over
 from agent_hub.sessions import work_cap
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import TaskRow
@@ -648,8 +647,9 @@ def _admit_run(
 def _run_ranked(candidates: list[Candidate], now: datetime) -> list[Candidate]:
     """The targets of a placed run in the order of a decision (ADR-1452, `scheduler.core.order`), from the devices that
     hold the test VM's disk and CPU and offer its size (`_admit_run`): online, at the minimum runner version,
-    not an unpaid platform device, with a fresh load score, and without repeated start failures while another one
-    has none (point 8 of `scheduler.core`). Never the points of a new session - its room, a class that offers its size
+    not an unpaid platform device, with a fresh load score, and without repeated start failures or a delayed runner
+    while another one has neither (points 8 and 9 of `scheduler.core`, `passed_over`). Never the points of a new
+    session - its room, a class that offers its size
     (`load.candidates` with `run`), its workgroup's refusal, its subscription, model or keys - which a test VM does not
     need (ADR-1774 section 1)."""
     rows = [
@@ -657,9 +657,8 @@ def _run_ranked(candidates: list[Candidate], now: datetime) -> list[Candidate]:
         for item in candidates
         if item.online and not item.below_minimum and not item.unpaid and item.load is not None and item.load.fresh(now)
     ]
-    failing = {row[1].device_id for row in rows if row[1].start_failures >= FAILING_THRESHOLD}
-    if failing and len(failing) < len(rows):
-        rows = [row for row in rows if row[1].device_id not in failing]
+    left = passed_over(row[1] for row in rows)
+    rows = [row for row in rows if row[1].device_id not in left]
     weights = occupancy.weights({row[1].device_id: row[1].cores for row in rows})
     return [item for _score, item, _fit in order(rows, weights, strain=False)]
 

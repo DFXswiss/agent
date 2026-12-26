@@ -147,9 +147,13 @@ class Rules:
     named: list[bool] = field(default_factory=list)
     """Whether each `light_passes` call was for a repository that must name a light check."""
     migrations: Any = "success"
+    judged: Any = None
+    """The changed files the last call of `migrations.state` got."""
     wording: bool = True
     bodies: tuple[str | None, str | None] = (None, None)
     ready_hold: Any = field(default_factory=lambda: {"state": "none", "holder": None, "else": "none"})
+    reading: dict[str, Any] = field(default_factory=lambda: {"carried_review": False})
+    """What the guard's reading says beyond the facts above."""
 
     def modules(self) -> dict[str, Any]:
         rules = self
@@ -167,7 +171,8 @@ class Rules:
         async def guard_of(read: Any, repo: str, head: str, base_ref: str) -> tuple[str, str]:
             return "success", "approval"
 
-        async def state(read: Any, repo: str, base_ref: str, statuses: Any) -> str:
+        async def state(read: Any, repo: str, base_ref: str, statuses: Any, files: Any) -> str:
+            rules.judged = files
             if isinstance(rules.migrations, Exception):
                 raise rules.migrations
             return str(rules.migrations)
@@ -188,7 +193,12 @@ class Rules:
 
         async def guarded(*_: Any) -> Any:
             return SimpleNamespace(
-                draft_hold="none", review1="clean", review2="clean", bodies=rules.bodies, ready_hold=rules.ready_hold
+                draft_hold="none",
+                review1="clean",
+                review2="clean",
+                bodies=rules.bodies,
+                ready_hold=rules.ready_hold,
+                **rules.reading,
             )
 
         async def keeps(*_: Any) -> bool:
@@ -309,6 +319,11 @@ def test_the_failing_values_of_facts_that_do_not_read(rules: Rules) -> None:
     assert built.checked == hubfacts.Checked(False, None)
 
 
+def test_the_migrations_are_judged_on_the_changed_files(rules: Rules) -> None:
+    build(world())
+    assert [item["filename"] for item in rules.judged] == ["src/a.py", "b.md"]
+
+
 def test_the_budget_is_never_a_failing_value(rules: Rules) -> None:
     """A failure of the budget is raised from every read that otherwise gives a failing value (`rules.read`)."""
     base = f"/repos/{REPO}"
@@ -402,6 +417,7 @@ def test_a_fork_s_head_gets_the_facts_of_the_approval_of_its_held_runs(rules: Ru
         "public_ci": True,
         "ci_unchanged": True,
         "enforced": True,
+        "reviews_on_head": True,
     }
     assert {name: value for name, value in built.facts.items() if name != hubfacts.FORK_APPROVAL} == {
         **EXPECTED,
@@ -456,8 +472,18 @@ def test_each_flag_of_the_fork_approval_fails_closed(
         "public_ci": True,
         "ci_unchanged": True,
         "enforced": True,
+        "reviews_on_head": True,
     }
     assert build(read).facts[hubfacts.FORK_APPROVAL] == {**expected, **flags}
+
+
+@pytest.mark.parametrize("reading", [{"carried_review": True}, {}])
+def test_a_review_an_earlier_head_was_given_allows_no_approval_of_a_fork(rules: Rules, reading: dict[str, Any]) -> None:
+    """A counted review comment the visual baseline carry keeps, or a reading that does not say whether one is."""
+    rules.config, rules.reading = dict(FORK_CONFIG), reading
+    read = world()
+    read.pulls = [_fork()]
+    assert build(read).facts[hubfacts.FORK_APPROVAL]["reviews_on_head"] is False
 
 
 @pytest.mark.parametrize(

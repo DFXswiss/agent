@@ -119,12 +119,13 @@ After `not_eligible=` it names the decision's round, `round=<n>` (the value of `
 The job `capacity.rebalance` runs one more step after the moves of ADR-631 and ADR-953 (`agent_hub.capacity.balance`).
 It asks a device to release an idle main session through the release protocol of ADR-631 (`marks.request`): the device ends it at a safe point between turns and the task's next session starts on the target from the newest checkpoint.
 The device may answer `busy`; an unanswered request expires.
+It answers `busy` for as long as a move would lose files git does not hold, the session's own or those of a subagent that worked there and has not ended (05-runner.md section 6.7).
 An idle session without an undelivered prompt gets no next session at the end of its release (ADR-631): its task rests without a session and starts its next one at its next prompt, on the stored target within the cooldown and by the occupancy order after it.
 So a balancing move frees the busy device at once and the target takes the work only when the task goes on; while the task rests it counts on no device.
 
 A session may move only when all of these hold, checked again under the audit lock and the row locks (`SKIP LOCKED`, the job never waits):
 
-1. it is the newest main session of an open task, `idle`, without an open mark (a `suspended` session takes no place, section 1, so releasing it would balance nothing);
+1. it is the newest main session of an open task, `idle`, without an open mark (a `suspended` session takes no place, section 1, so releasing it would balance nothing), and its device did not answer `busy` within the cooldown of ADR-631 (30 minutes): asking it again every round would hold its prompts back and keep the others from being asked;
 2. it has been idle for at least 600 s (`IDLE_SECONDS`);
 3. its task did not move within the cooldown of ADR-631 (`marks.MOVE_COOLDOWN`, 30 minutes) and waits for no move after a turn;
 4. it is not bound to its device (a dedicated Mac, an orchestrator), not chosen onto it by a platform operator, and not busy (a subagent's turn, a remote child, a running operation, an open mark);

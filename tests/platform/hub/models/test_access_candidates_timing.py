@@ -1,10 +1,18 @@
-"""U-HUB-models (timing, rule E-87, ADR-1191 sections 2 and 6, pull request #1942): the two requests that decide the
-model access of a session in their transaction - the creation of a task with its main session (`POST /v1/tasks`,
-`agent_hub.sessions.lifecycle.place`) and the registration of a child session (`POST /v1/device/operations` with
-`subagent.request`, `agent_hub.operations.children.create_child`) - at 1,000 candidates of one organization (further
-subscriptions released for it, each with a complete reading, of one owner and of ten owners). Each request is timed by
-the hub itself as section 2 measures it (`agent_hub.http.timing`, the line `hub.request ... ms=`: from the hand-over
-of the request to the last byte of its answer) and by the client, every single request.
+"""U-HUB-models (timing, rule E-87, ADR-1191 sections 2 and 6, pull request #1942): the two requests whose session gets
+its model access decided over the organization's candidates - the creation of a task with its main session (`POST
+/v1/tasks`) and the registration of a child session (`POST /v1/device/operations` with `subagent.request`,
+`agent_hub.operations.children.create_child`) - at 1,000 candidates of one organization (further subscriptions released
+for it, each with a complete reading, of one owner and of ten owners). The child's access is decided in its request;
+since #2763 (ADR-2431 decision 9 as amended) the main session's is decided by the scheduler's worker right after the
+answer (`agent_hub.sessions.lifecycle.place`), as a follow-up's that creates one. Each request is timed by the hub
+itself as section 2 measures it (`agent_hub.http.timing`, the line `hub.request ... ms=`: from the hand-over of the
+request to the last byte of its answer) and by the client, every single request; the client does not wait for the
+worker (`tests/platform/hub/scheduler_hold.held`).
+
+What the worker's placement costs at that volume - its statements, how long it holds the global audit lock and when the
+device is told its session - is measured by
+`test_the_placement_after_the_answer_at_a_thousand_candidates` for both calls that create a main session, warm and right
+after a restart.
 
 Three series per request (`STATES`): warm; right after a restart whose job `subscriptions.warm_signatures` has run
 (the hub's process caches emptied and the pool's connections replaced by new ones, `_restart`, then the job); and
@@ -59,15 +67,17 @@ from agent_hub.crypto import credential as credential_format
 from agent_hub.crypto.encoding import b64u_decode, canonical, format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.crypto.keys import Identity
-from agent_hub.db.pool import transaction
+from agent_hub.db.pool import configure_warm, transaction
 from agent_hub.http import pipeline, timing
+from agent_hub.models import jobs
 from agent_hub.orgs import logs
 from agent_hub.scheduler import settings
+from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.sessions import review2
 from agent_hub.subscriptions import verdict
 from tests.platform import hub_call_inventory as inventory
 from tests.platform import test_access_candidates_known_over as known_check
-from tests.platform.hub import statement_budget
+from tests.platform.hub import scheduler_hold, statement_budget
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import CAPACITY
 from tests.platform.hub.models.support import Keys
@@ -75,6 +85,8 @@ from tests.platform.hub.models.test_access import T0, _settings
 from tests.platform.hub.models.test_pinned import _desk, _obeying
 from tests.platform.hub.orgs.support import REGISTERED, insert_identity
 from tests.platform.hub.quiet import quiet
+from tests.platform.hub.scheduler.test_placement_after_answer_timing import CREATE, PROMPT, watched
+from tests.platform.hub.scheduler.test_placement_routes_timing import _ENDED
 from tests.platform.hub.usage.support import window
 
 pytestmark = [pytest.mark.timing, pytest.mark.timeout(1200)]
@@ -252,10 +264,10 @@ def _restart(keys: Keys) -> None:
     every `functools` cache of the hub's modules (`summary.ms_text`, `summary._kind`, `quotas._reset` among them),
     the verified organization logs (`orgs.logs.ORG_LOGS`), the verified platform states (`orgs.logs.PLATFORM_LOGS`),
     the kept signature checks (`verdict._SIGNED`), the hub's other kept results (`KEPT`) and the shapes the request
-    timing has seen; then every connection of the pool is replaced by a new one, without a prepared plan and with cold
-    catalog caches. What stays warm: the imported modules, the hub context with its app, routes and configuration and
-    the bindings made at its start (which a start makes again before it serves), and the database server's buffers and
-    the machine's file cache (the server is not restarted)."""
+    timing has seen; then every connection of the pool is replaced by a new one, without a prepared plan and warmed as
+    the served hub warms its own (`_new_connections`). What stays warm: the imported modules, the hub context with its
+    app, routes and configuration and the bindings made at its start (which a start makes again before it serves), and
+    the database server's buffers and the machine's file cache (the server is not restarted)."""
     for name, module in list(sys.modules.items()):
         if name != "agent_hub" and not name.startswith("agent_hub."):
             continue
@@ -277,13 +289,20 @@ def _restart(keys: Keys) -> None:
 
 def _new_connections(keys: Keys) -> None:
     """Every connection of the pool closed and replaced by a new one, as after a restart: a closed connection given
-    back is discarded and the pool opens another (psycopg_pool); the requests open what they need beyond it."""
+    back is discarded and the pool opens another (psycopg_pool). Each new one is warmed before it is lent, as the
+    served hub warms every connection of its lanes before it serves (`open_served_pool`, `configure_warm`; the pool of
+    the scene opens them cold): the catalog caches know the tables of `hub`, no statement is prepared."""
     pool = keys.hub.pool
     held = [pool.getconn() for _ in range(int(pool.get_stats().get("pool_size", 1)))]
     for connection in held:
         connection.close()
         pool.putconn(connection)
     pool.wait()
+    opened = [pool.getconn() for _ in held]
+    for connection in opened:
+        configure_warm(connection)
+    for connection in opened:
+        pool.putconn(connection)
 
 
 def _decided(keys: Keys) -> int:
@@ -299,15 +318,20 @@ def _timed(
     keys: Keys, call: Callable[[], object], before: Callable[[], object], tries: int, caplog: pytest.LogCaptureFixture
 ) -> list[tuple[float, float]]:
     """`(hub, client)` seconds of each of `tries` requests: the hub's own measure of the request (module docstring)
-    and the client's; `before` runs ahead of each, outside the measure. Each request decided over every candidate."""
+    and the client's; `before` runs ahead of each, outside the measure. The placements a request leaves for the
+    scheduler's worker (ADR-2431) are no part of its answer: the worker is held until the client has the answer
+    (`scheduler_hold.held`; otherwise the test client waits for the placement inside the call) and is done before the
+    next one. Each request decided over every candidate."""
     found = []
     for _ in range(tries):
+        scheduler_signals.wait()
         before()
         decided = _decided(keys)
         caplog.clear()
-        started = time.perf_counter()
-        call()
-        client = time.perf_counter() - started
+        with scheduler_hold.held():
+            started = time.perf_counter()
+            call()
+            client = time.perf_counter() - started
         lines = [line for record in caplog.records if (line := HUB_LINE.search(record.getMessage())) is not None]
         assert len(lines) == 1, [record.getMessage() for record in caplog.records]
         assert _decided(keys) == decided + 1
@@ -403,3 +427,64 @@ def test_the_requests_that_decide_an_access_answer_within_100_ms_at_a_thousand_c
     )
     known_rows_hold()  # again right before the verdict: the rows that decide what it leaves out, as held now
     assert broken == [], f"at 100 ms or more and not in KNOWN_OVER: {broken}"
+
+
+@pytest.mark.usefixtures("estate")
+def test_the_placement_after_the_answer_at_a_thousand_candidates(
+    keys: Keys, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`POST /v1/tasks` and a follow-up that creates a main session: the worker decides each new session over every
+    candidate after the answer. Three states, 20 calls per route each: warm; right after a restart whose two jobs of a
+    start have run (every signature checked and the candidate lists prepared, both `at_start`), as a started hub serves
+    its first request; and right after a restart without them, with the lists stored before it. `Watched` prints, for
+    each call, the request at the hub, the statements of the route and of the worker, each hold of the global audit lock
+    and the time until the device is told. No request and no hold reaches `BOUND` in any state: every other writer waits
+    for that lock in one statement, which would last as long. No row of `KNOWN_OVER` covers a figure of this test."""
+    desk = _desk(keys)
+    desk.online(keys.device, ROOM)
+    desk.set_capacity(keys.device, ROOM)
+
+    def started_jobs() -> None:
+        assert verdict.warm(lambda: transaction(keys.hub.pool), keys.hub.config.platform_root_key) == CANDIDATES
+        jobs.candidate_rows_pass(keys.hub)
+
+    def cold() -> None:
+        _restart(keys)
+        settings.bind(keys.hub.config)  # as a start does before it serves
+
+    def restarted() -> None:
+        cold()
+        started_jobs()
+        _new_connections(keys)  # the jobs used the new connections: the call gets new ones again
+
+    started_jobs()
+    quiet(migrated_db, "hub.access_candidate", "hub.access_candidate_list")
+    writer = keys.bill.scene.writer
+    tasks: list[str] = []
+
+    def created() -> str:
+        response = desk.create(writer)
+        assert response.status_code == 200, response.text
+        tasks.append(str(response.json()["task"]["task_id"]))
+        return str(response.json()["session"]["session_id"])
+
+    def followed() -> str:
+        response = desk.prompt(writer, tasks.pop(0))
+        assert response.status_code == 200, response.text
+        return str(response.json()["session_id"])
+
+    states: tuple[tuple[str, Callable[[], None]], ...] = (
+        (WARM, lambda: None),
+        (AFTER_JOB, restarted),
+        (BEFORE, cold),
+    )
+    decided = _decided(keys)
+    with watched(keys.hub.app, monkeypatch) as placements:
+        for state, ahead in states:
+            placements.measured(f"{CREATE} (1,000 candidates, {state})", CREATE, created, ahead)
+            for task in tasks:
+                keys.execute(_ENDED, keys.hub.clock(), task)
+            placements.measured(f"{PROMPT} (new main session, 1,000 candidates, {state})", PROMPT, followed, ahead)
+    calls = 2 * TRIES * len(states)
+    assert _decided(keys) == decided + calls, "the worker decided each new main session over every candidate"
+    assert placements.over(BOUND) == {}

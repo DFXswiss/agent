@@ -283,38 +283,47 @@ def _org_program(account: Account, org: str, record_id: str) -> tuple[str, int, 
     return None
 
 
-def _account_of(body: dict[str, Any]) -> tuple[str | None, object]:
-    """What tells two logins of the second program apart: the address in lower case and the account the login names."""
+Login = tuple[str | None, object, str | None]
+"""What tells two logins of the second program apart - the address in lower case and the account the login names - and
+why that address is the stored one (`subaddresses.address_fallback`)."""
+
+
+def _account_of(body: dict[str, Any]) -> Login:
+    """The `Login` of an opened body."""
     email = subaddresses.program_address(body)
-    return None if email is None else email.lower(), body.get("account_id")
+    return None if email is None else email.lower(), body.get("account_id"), subaddresses.address_fallback(body)
 
 
-def _same_account(one: tuple[str | None, object], other: tuple[str | None, object]) -> bool:
+def _same_account(one: Login, other: Login) -> bool:
     """Whether two logins are of one account, which has one quota (ADR-1882, "One account, one record"): the same
     address, and no two different accounts. The account alone says nothing: the members of a team share it, each with a
     quota of their own; a login that names no address is compared with none."""
     return one[0] is not None and one[0] == other[0] and (None in (one[1], other[1]) or one[1] == other[1])
 
 
-def _held_account(account: Account, org: str, body: dict[str, Any]) -> tuple[str | None, list[dict[str, str]]]:
+def _held_account(
+    account: Account, org: str, body: dict[str, Any]
+) -> tuple[str | None, str | None, list[dict[str, str]]]:
     """The ID of the organization's subscription of the second program that is a login of `body`'s account, None without
-    one, and the ones that could not be compared because they do not open here (`_not_compared`; all of them for a
-    caller without the organization's key); the hub cannot see the account, so the client that opens both compares
-    (`_same_account`)."""
+    one, why a stored address decided that (`Login`, either login's), and the ones that could not be compared because
+    they do not open here (`_not_compared`; all of them for a caller without the organization's key); the hub cannot
+    see the account, so the client that opens both compares (`_same_account`)."""
     ours = _account_of(body)
     if ours[0] is None:
-        return None, []
+        return None, None, []
     same: str | None = None
+    fallback: str | None = None
     skipped: list[dict[str, str]] = []
     rows = _program_rows(account.call("GET", f"{_base(org)}/subscriptions"))
     for record_id, _version, opened in _org_programs(account, org, rows):
         if isinstance(opened, str):
             skipped.append(_not_compared(record_id, opened))
             continue
-        if same is None and _same_account(ours, _account_of(opened)):
-            same = record_id
+        theirs = _account_of(opened)
+        if same is None and _same_account(ours, theirs):
+            same, fallback = record_id, ours[2] or theirs[2]
         opened.clear()
-    return same, skipped
+    return same, fallback, skipped
 
 
 def _not_compared(record_id: str, code: str) -> dict[str, str]:
@@ -329,7 +338,7 @@ def refuse_same_account(account: Account, org: str, record_id: str) -> list[dict
     at the provider, so it can be compared (`_same_account`) only now. When another logged-in one of the organization is
     of the same account and was written before this one (the time in its header), this login is taken back - the record
     it created is removed, one that existed keeps its name and note and is logged out - and refused with
-    `same_account_login` and the other's ID.
+    `same_account_login` and the other's ID, with `address_fallback` when a stored address decided it (`Login`).
 
     A renewal or a change of the name signs that time again, so it tells which record was written last, not which login
     is the older one: right after a login that is this login. When the other one was written since, both stay and
@@ -340,7 +349,7 @@ def refuse_same_account(account: Account, org: str, record_id: str) -> list[dict
     login's own record is among them when it does not open: then it was compared with none."""
     rows = _program_rows(account.call("GET", f"{_base(org)}/subscriptions"))
     written = {str(_header(item).get("id")): str(_header(item).get("ts")) for item in rows}
-    found: dict[str, tuple[int, tuple[str | None, object]]] = {}
+    found: dict[str, tuple[int, Login]] = {}
     skipped: list[dict[str, str]] = []
     ended = False  # the record holds no login (any more), so there is no account to compare
     for held, version, opened in _org_programs(account, org, rows):
@@ -368,7 +377,10 @@ def refuse_same_account(account: Account, org: str, record_id: str) -> list[dict
     else:
         subscriptions.change(account, record_id, _refused_login, program_edit=_refused_login)
     revoke_at = subscriptions.PROGRAM_REVOKE_AT
-    raise PlatformError("invalid_argument", reason="same_account_login", subscription_id=same, revoke_at=revoke_at)
+    named = subaddresses.fallback_field(ours[2] or found[same][1][2])
+    raise PlatformError(
+        "invalid_argument", reason="same_account_login", subscription_id=same, revoke_at=revoke_at, **named
+    )
 
 
 def _refused_login(body: dict[str, Any]) -> None:
@@ -394,8 +406,9 @@ def _program_transfer(account: Account, org: str, *, dry_run: bool) -> dict[str,
     program moves to the organization without a new login: its primary record of the kind, or a further one beside it.
     A login that does not open is `unverifiable` with its code, before any job (as `org-rotate` answers it); nothing of
     it is printed. One whose account the organization already holds is not moved (`same_account`; the dry run names the
-    organization's as `same_account_as`). The organization's subscriptions whose records do not open here were not
-    compared: the dry run's entry, the answer and a failure of the job name them (`not_compared`)."""
+    organization's as `same_account_as`), with `address_fallback` when a stored address decided it (`Login`). The
+    organization's subscriptions whose records do not open here were not compared: the dry run's entry, the answer and
+    a failure of the job name them (`not_compared`)."""
     try:
         found = _own_program(account)
     except subscriptions.Unverifiable as error:
@@ -405,17 +418,18 @@ def _program_transfer(account: Account, org: str, *, dry_run: bool) -> dict[str,
     record_id, version, body = found
     try:
         entry = _program_entry(record_id, version, body, datetime.now(UTC).timestamp())
-        same, skipped = _held_account(account, org, body)
+        same, fallback, skipped = _held_account(account, org, body)
     finally:
         body.clear()
+    decided = subaddresses.fallback_field(fallback)
     if same is not None:
-        entry["same_account_as"] = same
+        entry.update(same_account_as=same, **decided)
     named = {"not_compared": skipped} if skipped else {}
     entry.update(named)
     if dry_run:
         return {"org_id": org, "program": True, "dry_run": True, "subscriptions": [entry]}
     if same is not None:
-        raise PlatformError("invalid_argument", reason="same_account", subscription_id=same)
+        raise PlatformError("invalid_argument", reason="same_account", subscription_id=same, **decided)
     if entry["renewal_due"]:
         raise PlatformError("invalid_argument", reason="renewal_due", retry_after=entry["retry_after"])
     ensure_key(account, org)
@@ -587,7 +601,7 @@ def _program_list(account: Account, org: str, answer: dict[str, Any], keys: dict
     log = account.org_log(org)
     readers = cred_readers([log.state], org, excluded(account, log))
     program = []
-    accounts: list[tuple[str, tuple[str | None, object]]] = []
+    accounts: list[tuple[str, Login]] = []
     for item in rows:
         record, header = item.get("record"), _header(item)
         # a record without an ID is named by the placeholder of an unknown one in its sentence
@@ -613,7 +627,7 @@ def _program_list(account: Account, org: str, answer: dict[str, Any], keys: dict
                 entry["same_account_as"] = same
             accounts.append((record_id, ours))
             entry["status"] = "logged_in" if isinstance(token, str) and token else "not_logged_in"
-            entry.update(subaddresses.program_title((record_id, email), record_id))
+            entry.update(subaddresses.program_title((record_id, email, ours[2]), record_id))
         program.append(entry)
     return program
 

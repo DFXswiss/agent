@@ -1,6 +1,7 @@
 # ADR-112: Tests run in a VM of their own
 
 Status: Accepted (2026-11-30)
+Amended 2026-12-26 by [ADR-796](796-calm-pages.md#amendment-2026-12-26-explanations-stand-behind-the-i-symbol): the explanation of the checkbox (section 2) stands behind the i symbol.
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-04](../KONZEPT.md#e-04), [E-25](../KONZEPT.md#e-25), [E-26](../KONZEPT.md#e-26)
 - Deviates from DESIGN.md: no
@@ -67,6 +68,7 @@ It therefore goes the same way, and nothing new is invented:
 - **CLI:** `agent-platform wg placement --wg <wg> --vm-per-task on|off` (it clears a default device stored before rule E-78, which is never applied; changed by rule E-78 point 6, pull request #960).
 - **Web:** the workgroup screen's "Where tasks run" dialog has the checkbox "Test workgroup: a VM of its own per task"
   with one sentence of explanation; the row shows the mark.
+  Amended 2026-12-26: that sentence stands behind the i symbol beside the checkbox (criterion C15).
 
 ### 3. The operational test
 The test account's workgroup is marked as a test workgroup once (`agent-platform wg placement --wg <wg>
