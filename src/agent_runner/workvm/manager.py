@@ -146,6 +146,7 @@ import asyncio
 import contextlib
 import json
 import math
+import posixpath
 import re
 import secrets
 import socket
@@ -6289,14 +6290,15 @@ class WorkVms:
             if not workspace.exists():
                 _empty_export(workspace)
             mirrored = await records.mirror(self.deps.db, vm.id, session.id, ".")
-            prefixed = None if mirrored is None else _below(mirrored, root)
+            below = posixpath.normpath(root)  # `out/` and `./out` name what the manifest calls `out`
+            prefixed = None if mirrored is None else _below(mirrored, below)
             outcome = await bulkio.run(sync.merge_from_vm, workspace, packed, prefixed, merged)
             await _import(env, session, root, merged)
             if baseline is not None:
                 pack = await bulkio.run(sync.read_pack, packed)
                 dropped = await bulkio.run(unsaved.deletions, pack, prefixed)
-                gone = [f"{root}/{name}" for name in dropped if name not in outcome.kept]
-                held = await bulkio.run(unsaved.values, pack, root)
+                gone = [f"{below}/{name}" for name in dropped if name not in outcome.kept]
+                held = await bulkio.run(unsaved.values, pack, below)
                 baseline.bring(session.id, session.vm_id, held, self.deps.now(), gone=gone)
         return {
             "direction": direction,

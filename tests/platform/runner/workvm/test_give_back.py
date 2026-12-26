@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import hashlib
+import shlex
 import subprocess
 import sys
 import time
@@ -222,7 +223,8 @@ def test_unsaved_work_keeps_the_vm_and_a_resume_starts_it_again(
     assert any(line.endswith(f"reason=session_paused unsaved={cause}") for line in world.logs)
 
 
-def test_files_brought_back_from_the_vm_are_saved(world: World) -> None:
+@pytest.mark.parametrize("path", ["out", "out/", "./out"])
+def test_files_brought_back_from_the_vm_are_saved(world: World, path: str) -> None:
     """A build result the session took with `workvm_sync` `from_vm` is in its workspace, although no mirror pushed it;
     the same file changed again afterwards is unsaved."""
     out = {"report.txt": b"result"}
@@ -230,7 +232,7 @@ def test_files_brought_back_from_the_vm_are_saved(world: World) -> None:
     async def body(vms: WorkVms) -> None:
         vm = await worked(world, vms)
         world.helper.pack = pack_tar(out, executable=[])
-        await vms.call(None, session(), "workvm_sync", {"direction": "from_vm", "path": "out"})
+        await vms.call(None, session(), "workvm_sync", {"direction": "from_vm", "path": path})
         assert vms.baselines[vm.id].brought == {"out/report.txt": hashlib.sha256(b"result").hexdigest()}
         _pack(FILES | {"out/report.txt": b"result, changed"})(world)
         assert await vms._unsaved(vm) == "changed_files"
@@ -658,7 +660,8 @@ def tree(tmp_path: Path) -> Path:
         *("var/lib/docker/overlay2/a/.git/config", "var/lib/docker/volumes/metadata.db", "var/log/syslog"),
         *("run/systemd/transient/session-5.scope", "run/user/606/systemd/units/x", "root/.pub-cache/hosted/x/.git/x"),
         *("run/systemd/system/netplan-ovs-cleanup.service", "root/go/pkg/mod/x/x.go", "root/go/pkg/sumdb/x"),
-        "run/systemd/system/systemd-networkd-wait-online.service.d/10-netplan.conf",
+        *("run/systemd/system/systemd-networkd-wait-online.service.d/10-netplan.conf", "root/.nuget/packages/x"),
+        *("root/.ssh/authorized_keys", "root/.ssh/known_hosts", "root/.gnupg/trustdb.gpg", "root/.gnupg/crls.d/x"),
     ):
         _write(tmp_path, left_out)
     return tmp_path
@@ -682,6 +685,7 @@ linux = pytest.mark.skipif(sys.platform != "linux", reason="the looks run in the
         ),
         *("usr/src/x", "usr/local/src/r/x", "var/www/x", "var/lib/postgresql/16/main/base", "opt/x"),
         *("var/lib/docker/volumes/v1/_data/x", "var/lib/docker/containers/a/config.v2.json"),
+        *("root/.ssh/id_ed25519", "root/.gnupg/private-keys-v1.d/A.key", "var/lib/git/r.git/HEAD"),
         *("root/.config/systemd/user/x.service", "root/.local/share/containers/storage/volumes/v/_data/x"),
     ],
 )
@@ -769,6 +773,11 @@ def test_only_what_a_tool_makes_anew_is_left_out_of_the_comparison() -> None:
         assert left(lost) is None, lost
     many = {f"{number:05}" + "a" * 200: "x" for number in range(400)}
     assert unsaved.left_to_compare(sync.Packed({}, list(many), frozenset()), many) is None  # too long a command
+    short = {f"{number:010}": "x" for number in range(6000)}
+    assert unsaved.left_to_compare(sync.Packed({}, list(short), frozenset()), short) is None  # each with its place
+    fits = list(short)[:4000]
+    assert unsaved.left_to_compare(sync.Packed({}, fits, frozenset()), short) == fits
+    assert len(shlex.join(unsaved.left_argv(["a b" * 3] * 4000))) < 128 * 1024
 
 
 def test_a_mirrored_file_the_vm_ignores_is_no_deletion() -> None:

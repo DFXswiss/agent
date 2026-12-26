@@ -33,7 +33,7 @@ MARK = "/var/lib/workvm-task/mnt/system"
 """Made once, at the end of the first opening of the task volume (`_overlay_all` of the VM's helper), after the image's
 own files were copied onto it: a file changed later than this directory was written by the task."""
 _STATE = (
-    "PackageKit app-info apparmor apport apt boltd cloud command-not-found containerd dbus dhcpcd dpkg git grub"
+    "PackageKit app-info apparmor apport apt boltd cloud command-not-found containerd dbus dhcpcd dpkg grub"
     " ieee-data landscape libuuid logrotate man-db misc os-prober pam plymouth polkit-1 private python sgml-base"
     " shells.state shim-signed snapd sudo swcatalog systemd ubuntu-advantage ubuntu-release-upgrader ucf udisks2"
     " update-manager update-notifier usb_modeswitch vim workvm workvm-browser workvm-guestlink workvm-image.done"
@@ -64,17 +64,17 @@ wrote, and the volumes."""
 HOME = "/(root|home/[^/]+)"
 HOME_CACHES = (
     HOME
-    + r"/\.(bun|cache|cargo|deno|docker|dotnet|gem|gnupg|gradle|java|m2|mypy_cache|npm|nvm|oh-my-zsh|pki|pnpm-store"
-    r"|pub-cache|pyenv|rbenv|rustup|sdkman|ssh|yarn)|"
-    + HOME
-    + r"/go/pkg/(mod|sumdb)"
+    + r"/\.(bun|cache|cargo|deno|docker|dotnet|gem|gradle|java|m2|mypy_cache|npm|nuget|nvm|oh-my-zsh|pki|pnpm-store"
+    r"|pub-cache|pyenv|rbenv|rustup|sdkman|yarn)|" + HOME + r"/go/pkg/(mod|sumdb)"
 )
 """Not entered: what tools fetch or build there again, with the repositories some of them install themselves from."""
 HOME_FILES = (
     HOME + r"/(\.(config|local)/.*|\.(bash|zsh|python|node_repl|psql|sqlite|less|wget)[a-z_-]*(hist|history|hst|hsts)"
-    r"|\.(bashrc|bash_profile|gitconfig|npmrc|profile|sudo_as_admin_successful|viminfo|yarnrc|zprofile|zshenv|zshrc))"
+    r"|\.(bashrc|bash_profile|gitconfig|npmrc|profile|sudo_as_admin_successful|viminfo|yarnrc|zprofile|zshenv|zshrc)"
+    r"|\.ssh/(authorized_keys|config|known_hosts(\.old)?)|\.gnupg/([^/]+|(crls|openpgp-revocs|public-keys)\.d/.*))"
 )
-"""Settings and histories the tools write; a `.git` below `.config` or `.local` counts."""
+"""Settings and histories the tools write; a `.git` below `.config` or `.local` counts, and so does a private key: no
+tool makes the same one again."""
 REMADE = (
     ".dart_tool", ".eggs", ".gradle", ".mypy_cache", ".next", ".nox", ".nuxt", ".parcel-cache", ".pytest_cache",
     ".ruff_cache", ".tox", ".turbo", ".venv", "*.egg-info", "*.pyc", "*.tsbuildinfo", "__pycache__", "node_modules",
@@ -93,10 +93,12 @@ FIND_TIMEOUT = 10.0
 PACK_TIMEOUT = 25.0
 LOOK_SECONDS = 30.0
 """All looks of one stop together: the stop holds the VM's lock and waits for them, a start may wait for the stop."""
-LEFT_NAMES = 60_000
+LEFT_NAMES = 100_000
+LEFT_ADDED = len("'/workspace/' ")
 LEFT_LIMIT = 4 * 1024 * 1024
-"""At most so many characters of names of left out entries are compared (Linux takes 128 KiB in one argument, and the
-command reaches the VM as one), and so many bytes of their listing; more keep the VM."""
+"""At most so many characters of names of left out entries are compared, each with what the command adds to it (Linux
+takes 128 KiB in one argument, and the command reaches the VM as one), and so many bytes of their listing; more keep
+the VM."""
 UNREADABLE = "unreadable"
 IN_USE = "in_use"
 GIT = "git_directory"
@@ -237,7 +239,8 @@ def left_to_compare(pack: sync.Packed, saved: Mapping[str, str]) -> list[str] | 
     for path in saved:
         parts = path.split("/")
         known.update("/".join(parts[:index]) for index in range(1, len(parts) + 1))
-    return kept if sum(map(len, kept)) <= LEFT_NAMES and all(path in known for path in kept) else None
+    length = sum(len(path) + LEFT_ADDED for path in kept)
+    return kept if length <= LEFT_NAMES and all(path in known for path in kept) else None
 
 
 def left_argv(paths: Sequence[str]) -> list[str]:

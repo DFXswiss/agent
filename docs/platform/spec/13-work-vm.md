@@ -1054,7 +1054,7 @@ machine-id at first boot (cloud-init new instance-id).
     a Docker volume or of a container that no longer runs, and every `.git` there.
     Left out are only named places: the trees of the system and its package managers, the state of the image's services,
     and the caches, settings and histories the tools keep in a home directory (`SYSTEM_TREES`, `INSTALLED`,
-    `HOME_CACHES`, `HOME_FILES`);
+    `HOME_CACHES`, `HOME_FILES`), but not the private keys in `~/.ssh` and `~/.gnupg`;
   - every `.git` below `/workspace`, also in a git-ignored directory;
   - every file there that `workvm_sync` would bring back and that differs from the workspace: changed or new in the VM,
     or deleted there without the deletion being brought back;
