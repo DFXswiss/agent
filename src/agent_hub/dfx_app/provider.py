@@ -407,8 +407,9 @@ class DfxAppProvider:
         self._head: HeadRead | None = None
         self._head_refusal: str | None = None
         self._further_binding = further
-        self._further: dict[int, Further] = {}
-        """The verified further installations by their ID (module docstring, "Further installations")."""
+        self._further: Mapping[int, Further] = {}
+        """The verified further installations by their ID (module docstring, "Further installations"). Never changed in
+        place: every change puts a new mapping here under the lock, so `further_on` reads it without the lock."""
         self._further_settled = False
         """Whether `verify_further` had a definite answer for every named installation, or keeps its verification, since
         the provider's own binding was last refused (`further_pending`)."""
@@ -698,7 +699,7 @@ class DfxAppProvider:
             self._tokens.clear()
             # the other installations act only under the organization's binding of the App: they end with it
             self._head, self._head_refusal = None, code
-            self._further.clear()
+            self._further = {}
             self._further_settled = False
         return DfxAppError(code, status)
 
@@ -1056,10 +1057,12 @@ class DfxAppProvider:
     # --- the further installations ---------------------------------------------------------------------------------
 
     def further_on(self, owner: str) -> Further | None:
-        """The verified further installation on the GitHub account `owner` (its login, any case), from memory."""
-        with self._lock:
-            wanted = owner.lower()
-            return next((found for found in self._further.values() if found.account.login.lower() == wanted), None)
+        """The verified further installation on the GitHub account `owner` (its login, any case), from memory: one read
+        of one reference without the provider's lock, which `verify` and `_token` hold during their requests to GitHub
+        (as `ready`). The pull reader asks here inside its transaction (`ReaderApp.guard_on`), so its row locks never
+        wait for GitHub."""
+        wanted = owner.lower()
+        return next((found for found in self._further.values() if found.account.login.lower() == wanted), None)
 
     def further_pending(self) -> bool:
         """Whether a further installation the organization named may be missing from `installed_repositories`: its first
@@ -1080,7 +1083,7 @@ class DfxAppProvider:
     def _end_further(self, installation_id: int) -> None:
         """End one further installation and drop its tokens; every other installation stays as it is."""
         with self._lock:
-            self._further.pop(installation_id, None)
+            self._further = {kept: found for kept, found in self._further.items() if kept != installation_id}
             for key in [key for key in self._tokens if key.installation_id == installation_id]:
                 del self._tokens[key]
 
@@ -1127,7 +1130,8 @@ class DfxAppProvider:
                 if self._refusals != refusals or self._refusal is not None or self._verified is None:
                     raise DfxAppError(self._refusal or "unverified")
                 found = Further(installation_id, account, granted, repos, self._clock())
-                self._further[installation_id] = outcome[installation_id] = found
+                self._further = {**self._further, installation_id: found}
+                outcome[installation_id] = found
         with self._lock:
             if self._refusals == refusals:
                 self._further_settled = all(
