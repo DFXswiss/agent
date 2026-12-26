@@ -114,7 +114,7 @@ _LIST = (
     "WITH l AS (SELECT x.id, x.{seq} AS seq, x.as_of, EXISTS (SELECT 1 FROM hub.gh_sync_reason m"
     " WHERE m.kind = '{kind}' AND m.object_id = x.id AND m.owner = x.owner AND m.closed_at IS NULL) AS open"
     " FROM hub.{table} x WHERE x.repository_id = %(repository)s AND x.number = %(number)s AND x.owner = %(owner)s"
-    "{where}), s AS (SELECT count(*) AS total, max(seq) AS version, COALESCE(bool_or(open), false) AS open,"
+    "{where}), s AS (SELECT count(*) AS total, max(seq) AS version, COALESCE(bool_or(open OR seq IS NULL), false) AS open,"
     " max(as_of) AS as_of, max(id) AS last FROM l),"
     " n AS (SELECT l.id, l.seq, w.size FROM l JOIN hub.github_delivery_raw w ON w.seq = l.seq"
     " WHERE l.id > %(after)s ORDER BY l.id LIMIT %(page)s),"
@@ -125,7 +125,7 @@ _LIST = (
 COMMENTS = _LIST.format(seq="text_seq", kind="comment", table="gh_comment", where=" AND NOT x.deleted")
 REVIEWS = _LIST.format(seq="seq", kind="pull_review", table="gh_review", where="")
 """A page of the list's stored deliveries with the list's count, its newest delivery and whether an object of it has an
-open reason, by the index of the repository and the number; one row without an object for an empty page."""
+open reason or no stored delivery, by the index of the repository and the number; one row without an object for an empty page."""
 STATEMENTS = (GATE, HELD, COMMENTS, REVIEWS)
 """`tests/platform/hub/contexts/test_mirror_session_read_timing.py` times each."""
 PULL_FIELDS = ("number", "title", "body", "state", "draft", "html_url", "changed_files")

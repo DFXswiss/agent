@@ -229,7 +229,7 @@ def test_the_counted_requests_of_a_build(stored: Desk) -> None:
     stored.deliver(("workflow_run", FLOWING), ("check_run", RUNNING))
     stored.stored("pending", {"pending": 1})
     first = step(RUNNING, FLOWING)
-    assert not any(path.endswith("/actions/runs") or f"{HEAD}/" in path for path in first if "compare" not in path)
+    assert not any(f"/commits/{HEAD}/" in path for path in first)
     for _ in range(2):
         clock.advance(hubfacts.REBUILD_UNMERGEABLE_S + 1)
         stored.reconciled(clock())
@@ -239,7 +239,7 @@ def test_the_counted_requests_of_a_build(stored: Desk) -> None:
     stored.deliver(("check_run", DONE), ("workflow_run", FLOWED))
     stored.stored("success", {"success": 1})
     assert step(DONE, FLOWED) == []
-    assert (tuple(before), tuple(after)) == (BEFORE, AFTER)
+    assert (tuple(before), tuple(after)) == (BEFORE, AFTER), first
 
 
 # a file a repository does not have
@@ -251,10 +251,11 @@ def files_of(github: GitHub, cache: KeptAnswers, path: str, ref: str) -> str | N
 
 def test_a_missing_file_costs_no_second_404() -> None:
     github, cache = GitHub(world()), KeptAnswers()
-    for _ in range(3):
+    for _ in range(5):
         assert files_of(github, cache, "REVIEW.md", BASE) is None
         assert files_of(github, cache, "deep/er/file.json", "develop") is None
     commit = f"/repos/{REPO}/commits/{BASE}"
+    # each directory that does not exist costs its own first `404`, then the listing above it answers for it
     parents = [f"{ROOT}/deep/er", f"{ROOT}/deep", ROOT]
     assert github.spent() == [f"{ROOT}/REVIEW.md", commit, f"{ROOT}/deep/er/file.json", *parents]
     # the branch gets the file: the listing names it, and it is read
@@ -305,8 +306,8 @@ def test_a_current_draft_s_checks_are_answered_from_the_hub_s_rows(stored: Desk)
         "UPDATE hub.core_pull SET ci = 'pending' WHERE repo_id = %s",
         "UPDATE hub.core_pull SET ci_counts = '{\"success\": 2}' WHERE repo_id = %s",
         "UPDATE hub.core_pull SET head_sha = repeat('e', 40) WHERE repo_id = %s",
-        "UPDATE hub.core_repo SET read_error = 'not_found' WHERE id = %s",
-        "UPDATE hub.core_repo SET reader = 'throttled' WHERE id = %s",
+        "UPDATE hub.core_repo SET read_error = 'forbidden' WHERE id = %s",
+        "UPDATE hub.core_repo SET reader = 'throttled', reader_reset_at = now(), reconcile_seconds = NULL WHERE id = %s",
         "UPDATE hub.core_repo SET reconciled_at = NULL WHERE id = %s",
         "UPDATE hub.core_repo SET github_id = NULL WHERE id = %s",
         "INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, origin,"

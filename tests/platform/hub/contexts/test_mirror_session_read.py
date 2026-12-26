@@ -167,7 +167,7 @@ def test_comments_oldest_first_and_only_when_complete(scene: Scene) -> None:
     assert [found["id"] for found in scene.read("comments")["comments"]] == [902]
     scene.write(
         "INSERT INTO hub.gh_sync_reason (id, kind, object_id, owner, repository_id, cause, seq, opened_at)"
-        " SELECT gen_random_uuid(), 'comment', id, owner, repository_id, 'missing', 1, now() FROM hub.gh_comment"
+        " SELECT gen_random_uuid(), 'comment', id, owner, repository_id, 'tie', 1, now() FROM hub.gh_comment"
         " WHERE id = 902"
     )
     assert scene.reason("comments") == "not_current"
@@ -210,7 +210,7 @@ def test_reviews_are_complete_from_the_opening_delivery_on(scene: Scene) -> None
     ]
     scene.write(
         "INSERT INTO hub.gh_sync_reason (id, kind, object_id, owner, repository_id, cause, seq, opened_at)"
-        " SELECT gen_random_uuid(), 'pull_review', id, owner, repository_id, 'missing', 1, now() FROM hub.gh_review"
+        " SELECT gen_random_uuid(), 'pull_review', id, owner, repository_id, 'tie', 1, now() FROM hub.gh_review"
     )
     assert scene.reason("reviews") == "not_current"
     scene.write("DELETE FROM hub.gh_pull_event WHERE action = 'opened'")
@@ -269,7 +269,7 @@ def test_a_state_that_may_be_behind_is_not_answered(scene: Scene, kind: str) -> 
     assert scene.reason(kind) is None  # it came: a comment moves GitHub's time of the pull request too
     scene.write(
         "INSERT INTO hub.gh_sync_reason (id, kind, object_id, owner, repository_id, cause, seq, opened_at)"
-        " SELECT gen_random_uuid(), 'pull', id, owner, repository_id, 'missing', 1, now() FROM hub.gh_pull"
+        " SELECT gen_random_uuid(), 'pull', id, owner, repository_id, 'tie', 1, now() FROM hub.gh_pull"
     )
     assert scene.reason(kind) == "not_current"
 

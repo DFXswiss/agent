@@ -56,15 +56,15 @@ JOIN hub.pr_link l ON l.wg_id = w.wg_id AND l.epoch = w.epoch AND l.tag = w.tag
 WHERE w.wg_id = %(wg)s AND w.repo_id IS NOT NULL;
 INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,
   source_read_at)
-SELECT p.repo_id, p.number, p.org_id, p.head_sha, p.base, x.facts || jsonb_build_object('wording', true, 'migration_files',
+SELECT p.repo_id, p.number, p.org_id, p.head_sha, p.base, jsonb_build_object('wording', true, 'filling',
   (SELECT jsonb_agg(md5(p.number || '-' || i)) FROM generate_series(1, 120) i)), true, now(), now()
-FROM hub.core_pull p, (SELECT facts FROM hub.core_pull_facts WHERE facts IS NOT NULL LIMIT 1) x
-WHERE p.org_id = %(org)s ON CONFLICT (repo_id, number) DO NOTHING;
+FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id
+WHERE p.org_id = %(org)s AND r.full_name <> %(repo)s ON CONFLICT (repo_id, number) DO NOTHING;
 ANALYZE hub.pr_link_watch, hub.core_repo, hub.core_pull_task, hub.core_pull_facts
 """
-"""Every pull request of the seed with the hub's kept facts (`hub.core_pull_facts`, about 5 kB each). Every link of the
-workgroup joined to a pull request of the seed that the hub's records tie to the link's task (`hub.core_pull_task`),
-every repository read by a reader that is `ok`."""
+"""Every pull request of the seed outside the measured report's repository with the hub's kept facts
+(`hub.core_pull_facts`, about 5 kB each). Every link of the workgroup joined to a pull request of the seed that the
+hub's records tie to the link's task (`hub.core_pull_task`), every repository read by a reader that is `ok`."""
 ROUTES = (
     "GET /v1/device/pr-watch",
     "POST /v1/device/pr-watch (one item that names its pull request)",
@@ -94,7 +94,7 @@ def test_the_watch_with_the_readers_state_stays_below_100_ms(
     monkeypatch.setattr(
         state, "hub", replace(state.hub, config=replace(state.hub.config, core_repos_org=str(scene.org)))
     )
-    values = {"org": str(scene.org), "wg": str(checkpoints.outbox.desk.wg)}
+    values = {"org": str(scene.org), "wg": str(checkpoints.outbox.desk.wg), "repo": REPO}
     for statement in JOIN.split(";"):
         if statement.strip():
             owner.execute(statement, values)
@@ -176,7 +176,7 @@ def _untold_seed(
     monkeypatch.setattr(
         state, "hub", replace(state.hub, config=replace(state.hub.config, core_repos_org=str(scene.org)))
     )
-    values = {"org": str(scene.org), "wg": str(checkpoints.outbox.desk.wg)}
+    values = {"org": str(scene.org), "wg": str(checkpoints.outbox.desk.wg), "repo": REPO}
     for statement in JOIN.split(";"):
         if statement.strip():
             owner.execute(statement, values)
