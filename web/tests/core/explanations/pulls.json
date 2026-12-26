@@ -41,6 +41,7 @@
     "pulls.auto-merge.reason.guard": "state",
     "pulls.auto-merge.reason.merge_method": "state",
     "pulls.auto-merge.reason.migrations": "state",
+    "pulls.auto-merge.reason.not_admin": "state",
     "pulls.auto-merge.reason.not_core": "state",
     "pulls.auto-merge.reason.not_eligible": "state",
     "pulls.auto-merge.reason.not_mergeable": "state",

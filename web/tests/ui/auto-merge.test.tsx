@@ -229,6 +229,15 @@ describe('the auto-merge of a linked pull request', () => {
     expect(third).toHaveAttribute('data-class-reason', 'switch_on');
   });
 
+  it('says that a person merges the pull request of no admin (owner, 2026-12-26)', async () => {
+    const t = await taskWorld();
+    const row = await sealedRow(t, { task: TASK, ref: REF });
+    await tab(t, [{ ...row, auto_merge: { ...MERGE, reason: 'not_admin' } }]);
+    expect(opened().getByTestId('pulls.auto-merge')).toHaveTextContent(
+      'Auto-merge: waiting – not from an admin: the hub merges only the pull requests of an admin by itself; a person merges this one, or an admin sets a merge order',
+    );
+  });
+
   it('names why the hub has no facts of the head, with what it knows (ADR-1316 P5)', async () => {
     const t = await taskWorld();
     const throttled = await sealedRow(t, { task: TASK, ref: REF });

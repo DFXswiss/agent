@@ -121,6 +121,10 @@ describe('hiddenKeys', () => {
     ],
     ['in a component used only there', `function Why() { return t('a.one'); } const A = () => <Info><Why /></Info>;`],
     ['in a constant used only there', `const WHY = 'a.one'; const A = () => <Info>{t(WHY)}</Info>;`],
+    [
+      'in the default value of a prop of a component used only there',
+      `const WHY = 'a.one'; function Hint({ text = WHY }) { return t(text); } const A = () => <Info><Hint /></Info>;`,
+    ],
   ])('finds a text behind the symbol %s', (_, text) => {
     expect(hiddenOf(text)).toEqual(['a.one']);
   });
@@ -146,6 +150,20 @@ describe('hiddenKeys', () => {
       `function Why() { return t('a.one'); } const A = () => <><Info><Why /></Info><Why /></>;`,
     ],
     ['in a constant used in both places', `const WHY = 'a.one'; const A = () => <><Info>{t(WHY)}</Info>{t(WHY)}</>;`],
+    [
+      'in a constant that is also the default value of a prop',
+      `const WHY = 'a.one'; function Hint({ text = WHY }) { return <p>{t(text)}</p>; }
+       const A = () => <><Info>{t(WHY)}</Info><Hint /></>;`,
+    ],
+    [
+      'in a constant that is also the default value of a parameter',
+      `const WHY = 'a.one'; const said = (key = WHY) => t(key); const A = () => <><Info>{t(WHY)}</Info>{said()}</>;`,
+    ],
+    [
+      'in a prop that is also the default value of another prop',
+      `function Hint({ text, said = text }) { return <><Info>{text}</Info><p>{said}</p></>; }
+       const A = () => <Hint text={t('a.one')} />;`,
+    ],
     ['nowhere in the client', `const A = () => null;`],
   ])('takes a text for visible that stands %s', (_, text) => {
     expect(hiddenOf(text)).toEqual([]);

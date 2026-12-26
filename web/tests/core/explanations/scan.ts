@@ -122,10 +122,10 @@ function isUse(node: ts.Identifier): boolean {
   if (ts.isImportSpecifier(up) || ts.isExportSpecifier(up) || ts.isImportClause(up) || ts.isTypeReferenceNode(up)) {
     return false;
   }
-  if (ts.isJsxClosingElement(up) || ts.isJsxAttribute(up) || ts.isBindingElement(up)) return false;
+  if (ts.isJsxClosingElement(up) || ts.isJsxAttribute(up) || ts.isPropertySignature(up)) return false;
   if (ts.isPropertyAccessExpression(up)) return up.expression === node || component(node.text);
-  if (ts.isPropertyAssignment(up)) return up.initializer === node;
-  if (ts.isPropertySignature(up) || ts.isParameter(up)) return false;
+  // of a field, a prop and a parameter the value counts: `{ text: WHY }`, `{ text = WHY }`, `(text = WHY)`
+  if (ts.isPropertyAssignment(up) || ts.isBindingElement(up) || ts.isParameter(up)) return up.initializer === node;
   if (ts.isBinaryExpression(up)) {
     const { kind } = up.operatorToken;
     return kind !== ts.SyntaxKind.EqualsEqualsEqualsToken && kind !== ts.SyntaxKind.ExclamationEqualsEqualsToken;
@@ -142,7 +142,8 @@ function shownBy(node: ts.FunctionDeclaration, names: Names): Shown {
   for (const { name, propertyName, dotDotDotToken } of props.name.elements) {
     if (dotDotDotToken !== undefined || !ts.isIdentifier(name)) return null;
     const places: Place[] = [];
-    walk(node.body!, (found) => {
+    // the whole component, not only its body: a prop may be the default of another one
+    walk(node, (found) => {
       if (ts.isIdentifier(found) && found.text === name.text && isUse(found)) places.push(placeOf(found, names));
     });
     shown.set(propertyName?.getText() ?? name.text, places);
