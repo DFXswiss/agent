@@ -13,11 +13,14 @@ it now, since the later of the session's state and the prompt's arrival at the h
   of the queue that is still undelivered (`agent_hub.sessions.prompts.routing_of`); one that started without a first
   prompt waits at its terminal for a person and does not count (`watchdog.at_terminal`). A child always has its first
   instruction;
-- an `idle` main session with an undelivered prompt of the queue.
+- an `idle` or `suspended` main session with an undelivered prompt of the queue: the runner delivers it, or begins the
+  resume, at once.
 
-Not counted: a `working` session (its next prompt waits for the end of the turn, on purpose), a `suspended` or
-`resuming` one (its VM starts first), one that holds its prompts on purpose (credit, budget, model quota:
-`watchdog.HOLDS_SQL`), one held back for a move (`prompts.HELD_FOR_MOVE`) and an interrupted one.
+Not counted: a `working` session (its next prompt waits for the end of the turn, on purpose), a `resuming` one (the
+runner took the prompt up, its VM starts), one that holds its prompts on purpose, in whatever state (credit, budget,
+model quota: `watchdog.HOLDS_SQL`; an access order that waits, also an urgency hold: `watchdog.ORDER_WAITS`), one
+suspended for model quota, also once its wait was lifted (its organization's credit may hold it still), one held back
+for a move (`prompts.HELD_FOR_MOVE`) and an interrupted one.
 
 **When.** The job `scheduler.delivery` measures every `INTERVAL_SECONDS` (`measure`) and keeps the result in the hub
 process (`STATE`, one process serves the hub; nothing is stored, like `agent_hub.health.restarts.STATE`), so a placement
@@ -26,12 +29,14 @@ delayed, as before the first measurement.
 
 **Two consequences:**
 
-1. **A delayed device takes no new work while another one can** (`agent_hub.scheduler.core.judge`, point 9, reason
+1. **A delayed device takes no new work while another one can** (`agent_hub.scheduler.core`, point 9, reason
    `delayed(<n>)`): `DELAYED_THRESHOLD` or more prompts wait there longer than `SLOW_SECONDS`. One session whose agent
    hangs is no delay of the runner, so it never takes the device out. The device takes work again by itself with the
    first measurement after its queue shrank. A device that is the only one is never stopped by it.
 2. **An alarm** (`lines`): the hub's textfile names per device how many prompts wait longer than `SLOW_SECONDS` and how
-   long the oldest of them waits, on which the alert rule `agent-hub-device-prompts-late` fires.
+   long the oldest of them waits, on which the alert rule `agent-hub-device-prompts-late` fires. The textfile is
+   written once a minute and the rule needs two minutes, so it names the largest figures of the last `ALARM_SECONDS`
+   (`State.worst`): a delay between two writes is not lost.
 """
 
 from __future__ import annotations
@@ -53,19 +58,24 @@ SLOW_SECONDS = 10
 DELAYED_THRESHOLD = 3
 """Prompts waiting longer than `SLOW_SECONDS` from which a device takes no new work while another device can."""
 FRESH_SECONDS = 45
-"""How long a measurement counts: three intervals of the job."""
+"""How long a measurement counts for the placement: three intervals of the job."""
+ALARM_SECONDS = 240
+"""How long a measurement counts for the alarm: four writes of the textfile, whose rule fires after two minutes."""
 READY_SQL = (
     "SELECT s.device_id::text, s.id::text, s.depth, s.state, n.received_at FROM hub.device_presence p"
     " JOIN hub.session s ON s.device_id = p.device_id AND s.state NOT IN ('stopped', 'failed')"
     " CROSS JOIN LATERAL (SELECT t.received_at FROM hub.session_transition t WHERE t.session_id = s.id"
     " ORDER BY t.seq DESC LIMIT 1) n"
     " WHERE p.disconnected_at IS NULL AND p.last_heartbeat_at > %(after)s"
-    " AND (s.state = 'prompt_delivering' OR (s.state = 'idle' AND s.depth = 0 AND NOT {holds}))"
-    " AND NOT {moving} AND NOT {interrupted} AND n.received_at < %(slow)s ORDER BY s.device_id, s.id"
+    " AND (s.state = 'prompt_delivering' OR (s.state IN ('idle', 'suspended') AND s.depth = 0))"
+    " AND NOT {holds} AND NOT {waits} AND {paused} IS NOT TRUE AND NOT {moving} AND NOT {interrupted}"
+    " AND n.received_at < %(slow)s ORDER BY s.device_id, s.id"
 )
 """The sessions of the connected devices that could take a prompt now and have been able to for longer than
-`SLOW_SECONDS` (module docstring): device, session, depth, state and since when. Its cost follows the live sessions
-(the partial index `session_device_live`, the primary key of `hub.session_transition`), never the history."""
+`SLOW_SECONDS` (module docstring): device, session, depth, state and since when. `{paused}` compares the reason, which
+an ordinary suspended session does not have: that is NULL, so the rule reads `IS NOT TRUE`, never `NOT`. Its cost
+follows the live sessions (the partial index `session_device_open`, the primary key of `hub.session_transition`), never
+the history."""
 
 
 @dataclass(frozen=True)
@@ -89,19 +99,34 @@ class Measured:
 
 
 class State:
-    """The newest measurement of this hub process (module docstring, "When")."""
+    """The measurements of this hub process within `ALARM_SECONDS` (module docstring, "When")."""
 
     def __init__(self) -> None:
-        self._newest: Measured | None = None
+        self._recent: tuple[Measured, ...] = ()
 
     def keep(self, found: Measured | None) -> None:
-        """Replace the measurement as one object, so a reader on another thread sees the old one or the new one."""
-        self._newest = found
+        """Add the newest measurement (None forgets all). The tuple is replaced as one object, so a reader on another
+        thread sees the old one or the new one."""
+        since = None if found is None else found.at - timedelta(seconds=ALARM_SECONDS)
+        kept = () if since is None else tuple(item for item in self._recent if item.at >= since)
+        self._recent = () if found is None else (*kept, found)
 
     def waits(self, now: datetime) -> Mapping[str, Waits]:
         """The waits per device while the newest measurement is fresh, else none."""
-        newest = self._newest
-        return newest.waits if newest is not None and newest.fresh(now) else {}
+        recent = self._recent
+        return recent[-1].waits if recent and recent[-1].fresh(now) else {}
+
+    def worst(self, now: datetime) -> dict[str, Waits]:
+        """Per device the largest count and the longest wait measured within the last `ALARM_SECONDS` (the alarm)."""
+        found: dict[str, Waits] = {}
+        for item in self._recent:
+            if item.at < now - timedelta(seconds=ALARM_SECONDS):
+                continue
+            for device, waits in item.waits.items():
+                before = found.get(device, waits)
+                oldest = max(before.oldest_seconds, waits.oldest_seconds)
+                found[device] = Waits(max(before.count, waits.count), oldest)
+        return found
 
     def counts(self, now: datetime) -> dict[str, int]:
         """How many prompts wait too long per device (`Candidate.prompts_waiting`)."""
@@ -134,6 +159,8 @@ def measure(connection: Connection, now: datetime, online_after: datetime) -> di
 
     query = READY_SQL.format(
         holds=watchdog.HOLDS_SQL.replace("%s", "%(holding)s"),
+        waits=watchdog.ORDER_WAITS,
+        paused=watchdog.QUOTA_PAUSED,
         moving=prompts.HELD_FOR_MOVE,
         interrupted=INTERRUPTED_SQL,
     )
@@ -158,14 +185,14 @@ def measure(connection: Connection, now: datetime, online_after: datetime) -> di
 
 
 def lines(found: Mapping[str, Waits]) -> list[str]:
-    """The two series of the hub's textfile per device; a device without a late prompt has no line, so its series ends
-    once the prompts arrived."""
+    """The two series of the hub's textfile per device (`State.worst`); a device without a late prompt has no line, so
+    its series ends `ALARM_SECONDS` after the prompts arrived."""
     listed = sorted(found.items())
     return [
-        "# HELP agent_hub_device_prompts_waiting Prompts that wait too long for their delivery on a device.",
+        "# HELP agent_hub_device_prompts_waiting Most prompts that waited too long at once.",
         "# TYPE agent_hub_device_prompts_waiting gauge",
         *(f'agent_hub_device_prompts_waiting{{device="{device}"}} {waits.count}' for device, waits in listed),
-        "# HELP agent_hub_device_prompt_wait_seconds How long the oldest of them waits.",
+        "# HELP agent_hub_device_prompt_wait_seconds How long the oldest of them waited.",
         "# TYPE agent_hub_device_prompt_wait_seconds gauge",
         *(
             f'agent_hub_device_prompt_wait_seconds{{device="{device}"}} {waits.oldest_seconds}'

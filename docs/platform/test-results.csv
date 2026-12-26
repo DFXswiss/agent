@@ -59,7 +59,7 @@ hub/boards: room and unseen,2026-12-25T00:45:21Z,106.364,4,pass,
 
 hub/calls,2026-12-25T09:15:04Z,58.436,2,pass,
 
-hub/capacity,2026-12-26T20:32:39Z,129.006,4,pass,
+hub/capacity,2026-12-26T22:34:06Z,175.958,4,pass,
 
 hub/capacity: rebalance and run placement,2026-12-26T20:17:34Z,209.081,4,fail,2027-01-10T00:00:00Z
 
@@ -193,7 +193,7 @@ hub/records,2026-12-26T18:14:37Z,86.393,2,pass,
 
 hub/requests,2026-12-25T08:04:42Z,84.630,2,pass,
 
-hub/scheduler,2026-12-26T21:22:34Z,199.570,2,pass,
+hub/scheduler,2026-12-26T21:46:44Z,216.409,4,pass,
 
 hub/scheduler: occupancy,2026-12-26T16:53:44Z,110.222,2,fail,2027-01-10T00:00:00Z
 
@@ -207,7 +207,7 @@ hub/sessions: routing,2026-12-24T13:34:17Z,376.495,4,pass,
 
 hub/sprints,2026-12-26T11:59:55Z,128.254,4,pass,
 
-hub/storage,2026-12-26T20:33:55Z,113.610,4,pass,
+hub/storage,2026-12-26T21:29:09Z,150.988,4,pass,
 
 hub/stream,2026-12-26T18:12:29Z,165.177,4,fail,2027-01-10T00:00:00Z
 
@@ -299,7 +299,7 @@ runner/central,2026-12-25T05:32:24Z,46.821,2,pass,
 
 runner/ci,2026-12-24T21:50:06Z,80.644,4,pass,
 
-runner/contexts,2026-12-26T21:32:24Z,171.506,4,pass,
+runner/contexts,2026-12-26T22:24:59Z,95.891,4,pass,
 
 runner/credentials,2026-12-25T05:31:22Z,94.717,2,pass,
 

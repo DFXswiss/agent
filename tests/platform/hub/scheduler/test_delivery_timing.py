@@ -3,8 +3,8 @@
 call.
 
 The estate is that of the scheduler's timing test (100,000 tasks, 520,000 main sessions on 300 devices); `CROWD` resting
-sessions of it stand on one connected device, more than the largest device held on 2026-12-26 (128), each with `STEPS`
-transitions, so the statement reads the newest of many."""
+sessions of it stand on one connected device, more than the largest device held on 2026-12-26 (128), every second one
+suspended, each with `STEPS` transitions, so the statement reads the newest of many."""
 
 from __future__ import annotations
 
@@ -44,6 +44,7 @@ def test_the_late_prompts_are_measured_within_100_ms_at_production_volume(
     ]
     assert len(crowd) == CROWD
     owner.execute("UPDATE hub.session SET device_id = %s WHERE id = ANY(%s)", (device, crowd))
+    owner.execute("UPDATE hub.session SET state = 'suspended' WHERE id = ANY(%s)", (crowd[::2],))
     owner.execute(
         "INSERT INTO hub.session_transition (session_id, seq, state, at, received_at)"
         " SELECT s.id, n, CASE WHEN n %% 2 = 0 THEN 'idle' ELSE 'working' END, %(old)s + n * interval '1 minute',"
