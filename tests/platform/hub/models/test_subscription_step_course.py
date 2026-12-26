@@ -26,7 +26,7 @@ from agent_hub.monitoring.rollup import bucket_start
 from agent_hub.orgs.logs import platform_state
 from agent_hub.subscriptions import history, stepcourse, steps, summary
 from tests.platform.hub.models.course_reference import Course, course_charts
-from tests.platform.hub.models.steps_support import filled
+from tests.platform.hub.models.steps_support import drained, filled
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_quotas import _subscription
 from tests.platform.hub.models.test_subscription_steps import _record_sample
@@ -290,6 +290,7 @@ def test_the_course_from_the_steps_is_the_one_from_every_sample(keys: Keys, seed
     _same_everywhere(scene, "swept")
     for turn in range(2):
         scene.later()
+        drained(keys.hub)  # the steps the requests left after a gap, as the job subscriptions.fill_gaps writes them
         _same_everywhere(scene, f"later {turn}")
 
 

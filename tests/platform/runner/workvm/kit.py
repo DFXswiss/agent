@@ -686,9 +686,11 @@ class World:
         )
     )
     disk_free_gib: int | None = None
-    """The measured free space of the device's VM storage (`Deps.disk_measured`, #1855); every work VM and pool entry
-    counts with its whole disk as growth (APFS sharing unknown), so a start fits while this holds its disk beside them.
-    None: not measured (no disk figure, the hub's judgement stands)."""
+    """The measured free space of the device's VM storage (`Deps.disk_measured`, #1855) while no work VM and no pool
+    entry is there; a start fits while it holds the start's charge beside the reserve and the VMs being started
+    (ADR-2928). None: not measured (no disk figure, the hub's judgement stands)."""
+    disk_written_gib: int = 0
+    """What each started work VM and ready pool entry wrote: less free space until it is deleted."""
     sleeps: list[float] = field(default_factory=list)
     on_sleep: Callable[[World], None] | None = None
     exhausted: set[str] = field(default_factory=set)
@@ -883,7 +885,12 @@ class World:
                 diskfit.Disk((pool_gib if entry.disk_gib is None else entry.disk_gib) * gib, None, work_volume=True)
                 for entry in await records.pool(db)
             ]
-            return diskfit.figures(world.disk_free_gib * gib, None, disks)
+            starting = [(await records.disk_starting(db, pool_gib), False)]
+            states = [row["state"] for row in await records.disks(db)] + [
+                entry.state for entry in await records.pool(db)
+            ]
+            written = world.disk_written_gib * sum(state != "starting" for state in states)
+            return diskfit.figures((world.disk_free_gib - written) * gib, None, disks, None, starting)
 
         # the hub's guest link routes (ML-06): the hub gives no link, ends nothing and names no state; a test that
         # names the switch replaces them (`Deps.guest_links` is off by default, so these are not called otherwise)
