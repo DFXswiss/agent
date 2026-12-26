@@ -1676,7 +1676,7 @@ The backup exports none of them: a restored hub projects its audit again.
     The job `release.facts` alone reads the branch at GitHub; the binding and the result use the row (rule E-93).
     Bound once and ended once, never deleted (rule E-66), every update kept in `row_history` except one that changes only `read_at` or `error_at`
 - Table: `release_update`
-  - Columns: PK (`release_id` → `release_request`, `device_id`), `org_id`, `wg_id`, `commit_sha`, `state` (`ordered`, `started`, `done`, `failed`), `reason` text NULL (1-64 of `[a-z0-9_]`, exactly when `failed`), `exit_status` integer NULL (0-255), `runner_sha` text NULL (only when `done`: the release the device names for its runner after the update; its report alone, no check reads it), `ordered_at`, `updated_at`;
+  - Columns: PK (`release_id` → `release_request`, `device_id`), `org_id`, `wg_id`, `commit_sha`, `state` (`ordered`, `started`, `done`, `failed`), `reason` text NULL (1-64 of `[a-z0-9_]`, exactly when `failed`), `exit_status` integer NULL (0-255), `runner_sha` text NULL (only when `done`: the release the device reports for its runner; no check reads it), `ordered_at`, `updated_at`;
     partial index `release_update_open` (`device_id`) of the open ones
   - Notes: the update of one runner device in a production rollout (ADR-1821 section 14, hub migration `20261225105448_release_update`, `agent_hub.release.update`).
     Ordered by the operator command `agent-hub release update`, served to exactly that device and ended by its report or by the command's time limits.
