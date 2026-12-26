@@ -119,6 +119,7 @@
   },
   "src/agent_hub/dfx_app/binding.py": {
    "MAX_CHOICES": "answer",
+   "MAX_FURTHER_CHOICES": "answer",
    "MAX_HEAD_READ_CHOICES": "answer"
   },
   "src/agent_hub/dfx_app/identity.py": {
@@ -204,6 +205,9 @@
   "src/agent_hub/health/restarts.py": {
    "MAX_EVENTS_BYTES": "size",
    "WINDOW_LIMIT": "page"
+  },
+  "src/agent_hub/measuring/rules.py": {
+   "MAX_ATTEMPTS": "retry"
   },
   "src/agent_hub/centralbuilds/store.py": {
    "PUBLISHED_LIMIT": "page",
@@ -799,7 +803,8 @@
   },
   "src/agent_hub/github/identities.py": {
    "MAX_DETAIL_DEVICES": "answer",
-   "MAX_ENABLED": "answer"
+   "MAX_ENABLED": "answer",
+   "MAX_FURTHER": "answer"
   },
   "src/agent_hub/github/routes.py": {
    "MAX_SAFE_INTEGER": "integer"
@@ -2878,6 +2883,27 @@
   "src/agent_hub/release/trust.py": {
    "MAX_BYTES": "size"
   },
+  "src/agent_hub/deploy/gate.py": {
+   "MAX_REQUEST_BYTES": "size",
+   "MAX_SKEW": "time",
+   "MAX_VALIDITY": "time"
+  },
+  "src/agent_runner/crypto/deploy/gate.py": {
+   "MAX_REQUEST_BYTES": "size",
+   "MAX_SKEW": "time",
+   "MAX_VALIDITY": "time"
+  },
+  "src/agent_runner/crypto/deploy/mailbox.py": {
+   "MAX_BODY_BYTES": "size",
+   "MAX_SKEW": "time",
+   "MAX_TEXT": "size",
+   "MAX_VALIDITY": "time"
+  },
+  "src/agent_runner/crypto/deploy/record.py": {
+   "MAX_CT_BYTES": "size",
+   "MAX_EPOCH": "integer",
+   "MAX_LABEL": "size"
+  },
   "src/agent_hub/release/update.py": {
    "END_MAX": "time",
    "RETURN_MAX": "time",
@@ -3708,11 +3734,17 @@
   },
   "contracts/api/github-installation-put.request.json": {
    "/properties/account_id/oneOf/0/maximum": "integer",
+   "/properties/further/items/properties/account_id/maximum": "integer",
+   "/properties/further/items/properties/installation_id/maximum": "integer",
+   "/properties/further/maxItems": "answer",
    "/properties/installation_id/oneOf/0/maximum": "integer"
   },
   "contracts/api/github-installation-put.response.json": {
    "/properties/account_id/oneOf/0/maximum": "integer",
    "/properties/app_id/maximum": "integer",
+   "/properties/further/items/properties/account_id/maximum": "integer",
+   "/properties/further/items/properties/installation_id/maximum": "integer",
+   "/properties/further/maxItems": "answer",
    "/properties/installation_id/oneOf/0/maximum": "integer"
   },
   "contracts/audit/github.installation.json": {
