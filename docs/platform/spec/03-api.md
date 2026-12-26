@@ -3464,8 +3464,10 @@ A cleared row of `sealed` null names the reason `absent` and the record version 
 An address the request names exactly as stored is not appended again: `written` counts the appended rows, `unchanged` the others.
 A login clears only when it stored a new version; a repeat clears nothing.
 The owner's upload of a new version of the second program's primary record (`PUT /v1/me/credentials/openai_subscription`), which names no account, clears them every time; a repeat of the stored bytes keeps them |
-| `GET /v1/orgs/{org}/subscriptions` **(ADR-1892, switch `org_subscriptions`)** | org:admin | → `{subscriptions:[subscription_row],program_records:[{kind,record,...}],rotation_due,owner_requests}`: its subscriptions as the own list has them, for every admin; `rotation_due`: a holder of the current epoch reads no more;
+| `GET /v1/orgs/{org}/subscriptions` **(ADR-1892, switch `org_subscriptions`)** | org:admin | → `{subscriptions:[subscription_row],program_records:[{kind,record,...}],rotation_due,owner_requests,unchecked}`: its subscriptions as the own list has them, for every admin; `rotation_due`: a holder of the current epoch reads no more;
 `owner_requests {count,subscriptions}`: the ones waiting for an admin (the tile's rule), of both agent programs while `multi_agent` is on.
+`unchecked {count,subscriptions}` (ADR-1882, "Built: a limit per program" point 7): those among the same subscriptions, waiting or not, whose signature check the hub has not made yet, at most 401; none of them is in `owner_requests`.
+The request makes no signature check: the hub makes the missing ones right after the answer, and the next read names such a record in `owner_requests` when it verifies and waits, else in neither.
 `program_records` (ADR-1882 as amended on 2026-12-21 and 2026-12-24): the organization's `openai_subscription` records, at most 201, the primary one first, then its `kas` record (ADR-418 as amended on 2026-12-23, listed whatever the switch `org_kas` says, while `org_subscriptions` is on, without which this route is not served),
 each sealed as stored, which an admin's client lists and seals again with every rotation of the organization's key.
 Beside `kind` and `record` each subscription names the fields of a `subscription_row` (ID, state, reading, need) without `fable_state` and `duplicate`.
@@ -5744,6 +5746,16 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
 - Endpoint: `POST /v1/device/run-placements/cancel` **(ADR-1776)**
   - Right: device, `device` (the attempt's source, else `404 not_found`); only while `placed_test_runs` is on
   - Request → Response: body `{placement_id, reason}` (`operation_ended`, `session_ended`, `task_closed`, `credit_exhausted`, `restart`) → `{state}`: a live attempt ends `cancelled` and its ticket closes; an ended one keeps its state.
+- Endpoint: `GET /v1/device/release-update` **(ADR-1821)**
+  - Right: device, `device` (platform devices only, else `403 forbidden`)
+  - Request → Response: no query → `{update}`: the open update a production rollout ordered for the calling device ([ADR-1821](../adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 14), or null.
+    An update is `{device_id, request, commit, text, signatures}`: the request ID, the release commit, the release text and at most 16 approvals exactly as the persons signed them; the device proves all of it itself.
+    The answer for one update stays the same while it is open; one not started within 13 minutes, or whose device a person took over before it started, is not answered any more (read resource `device.release_update`).
+- Endpoint: `POST /v1/device/release-update/report` **(ADR-1821)**
+  - Right: device, `device` (platform devices only, else `403 forbidden`)
+  - Request → Response: body `{request, state, reason, exit, runner}` (`state` `started`, `done` or `failed`; `reason` exactly with `failed`, `exit` the exit code of the update, `runner` the release the runner runs after a done one) → `{}`.
+    It moves the calling device's own update forward and writes `pr.release_approval` (`update_started`, `update_done`, `update_failed`, actor the device); a repeated report, or one after the end, changes nothing.
+    No update of that request for this device is `404 not_found`.
 - Endpoint: `GET /v1/device/launcher/orders` **(ML-03)**
   - Right: device, `device` (platform devices only, else `403 forbidden`); only while the feature `vm_launcher` is on, else no route (`404`)
   - Request → Response: no query → `{orders:[order], report_s}`: the minimal VM launcher of the calling runner device fetches the hub's queued orders whose `expires_at` has not passed, oldest first, at most 32 (`contracts/launcher/objects.json` `order`, [ADR-2020](../adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) section 4).

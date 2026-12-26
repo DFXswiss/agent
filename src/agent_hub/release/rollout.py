@@ -55,11 +55,13 @@ Connection = psycopg.Connection[Any]
 @dataclass(frozen=True)
 class Outcome:
     """What a command found or did: `done` (exit 0), and one line without an ID, address or host name; `running`
-    (never with `done`): no result yet, ask again (exit 75, `agent_hub.release.canary`)."""
+    (never with `done`): no result yet, ask again (exit 75, `agent_hub.release.canary`); `skipped` (never with either):
+    a person closed the device, so it stays as it is (exit 76, `agent_hub.release.update`)."""
 
     done: bool
     text: str
     running: bool = False
+    skipped: bool = False
 
 
 UNKNOWN = Outcome(False, "The hub knows no such runner device.")
@@ -78,6 +80,12 @@ def _refused(connection: Connection, device: UUID, kind: str | None) -> Outcome 
     if kind is None or str(device) in central_hosts(connection):
         return UNKNOWN
     return None if kind == PLATFORM else FOREIGN
+
+
+def refusal(connection: Connection, device: UUID) -> Outcome | None:
+    """`_refused` for the stored device; a removed one is unknown."""
+    row = connection.execute("SELECT kind FROM hub.device WHERE id = %s AND state <> 'removed'", (device,)).fetchone()
+    return _refused(connection, device, None if row is None else row[0])
 
 
 def _audit(connection: Connection, action: str, device: UUID, now: datetime, **detail: str) -> None:

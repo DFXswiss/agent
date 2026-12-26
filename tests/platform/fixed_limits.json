@@ -1487,6 +1487,9 @@
    "FEED_MAX_DAYS": "time",
    "MAX_DOCUMENT": "size"
   },
+  "src/agent_runner/install/release_order.py": {
+   "MAX_RESULT": "size"
+  },
   "src/agent_runner/install/root.py": {
    "MAX_REQUEST": "size"
   },
@@ -2872,6 +2875,12 @@
   "src/agent_hub/release/trust.py": {
    "MAX_BYTES": "size"
   },
+  "src/agent_hub/release/update.py": {
+   "END_MAX": "time",
+   "RETURN_MAX": "time",
+   "SERVE_MAX": "time",
+   "START_MAX": "time"
+  },
   "src/agent_hub/contexts/same.py": {
    "ALIASES_MAX": "answer",
    "PLACES_MAX": "answer"
@@ -3208,6 +3217,9 @@
    "LIMIT 21": "answer",
    "LIMIT 50": "answer"
   },
+  "src/agent_hub/coordinator/store.py": {
+   "LIMIT 1000": "answer"
+  },
   "src/agent_hub/merging/conditions.py": {
    "LIMIT 10": "answer"
   },
@@ -3240,6 +3252,13 @@
   },
   "contracts/api/device-launcher-report.response.json": {
    "/properties/open_orders/maximum": "integer"
+  },
+  "contracts/api/device-release-update.response.json": {
+   "/properties/update/anyOf/1/properties/signatures/maxItems": "answer"
+  },
+  "contracts/api/device-release-update-report.request.json": {
+   "/oneOf/1/properties/exit/anyOf/0/maximum": "integer",
+   "/oneOf/2/properties/exit/anyOf/0/maximum": "integer"
   },
   "contracts/api/device-guest-links.response.json": {
    "/properties/links/maxItems": "page",
@@ -3290,7 +3309,9 @@
    "/properties/owner_requests/properties/subscriptions/maxItems": "open",
    "/properties/program_records/maxItems": "open",
    "/properties/records/maxItems": "open",
-   "/properties/subscriptions/maxItems": "open"
+   "/properties/subscriptions/maxItems": "open",
+   "/properties/unchecked/properties/count/maximum": "open",
+   "/properties/unchecked/properties/subscriptions/maxItems": "open"
   },
   "contracts/audit/subscription.transfer_item.json": {
    "/properties/version/maximum": "integer"
