@@ -26,7 +26,7 @@ from agent_runner.sessions.records import LocalSession
 from agent_runner.store.pool import open_pool
 from agent_runner.vm import diskfit
 from agent_runner.vm.lima import Instance, LimaError, LimaNotFound
-from agent_runner.workvm import browser_helper, jobs, records, sync
+from agent_runner.workvm import browser_helper, jobs, records, sync, unsaved
 from agent_runner.workvm.jobs import ShellResult
 from agent_runner.workvm.manager import Deps, GuestGrant, GuestState, Settings, WorkVms
 from agent_runner.workvm.records import WorkVm
@@ -369,6 +369,8 @@ class FakeHelper:
             if answered.returncode == 0 and vm.id not in self.world.unsigned:  # it signed in before the helper answered
                 self.world.enrolled.add(vm.id)
             return answered
+        if list(argv) == unsaved.outside_argv():
+            return self.world.outside
         assert list(argv[:3]) == ["sudo", "-n", jobs.HELPER]
         command, args = argv[3], list(argv[4:])
         self.world.shell_calls.append((vm.id, command))
@@ -496,11 +498,17 @@ def export_tar(
     return buffer.getvalue()
 
 
-def pack_tar(files: Mapping[str, bytes], excluded: Sequence[str] = ()) -> bytes:
-    """A `workvm-job pack` answer: the pack manifest first, then the files."""
+def pack_tar(
+    files: Mapping[str, bytes], excluded: Sequence[str] = (), executable: Sequence[str] | None = None
+) -> bytes:
+    """A `workvm-job pack` answer: the pack manifest first, then the files. With `executable` (a helper from HOT-62)
+    it names the files whose owner may execute them."""
     buffer = io.BytesIO()
     with tarfile.open(fileobj=buffer, mode="w", format=tarfile.PAX_FORMAT) as archive:
-        manifest = json.dumps({"files": sorted(files), "excluded": list(excluded)}).encode()
+        listing = {"files": sorted(files), "excluded": list(excluded)}
+        if executable is not None:
+            listing["executable"] = sorted(executable)
+        manifest = json.dumps(listing).encode()
         info = tarfile.TarInfo(sync.PACK_MANIFEST)
         info.size = len(manifest)
         archive.addfile(info, io.BytesIO(manifest))
@@ -705,8 +713,15 @@ class World:
     every fake VM: a root file system and a task volume of its own (DISK-SERIES)."""
     reported: list[dict[str, Any]] | None = None
     """The `job_memory` items handed to `Deps.report_memory`; None: no reporter (the default of `Deps`)."""
+    outside: ShellResult = field(default_factory=lambda: ShellResult(1, b"", False))
+    """What the look for files the task wrote outside `/workspace` answers (`unsaved.outside_argv`); by default it
+    fails, so every stopped VM counts as holding unsaved work and stays."""
+    checkpointed: bool = True
+    """`Deps.checkpointed`: the newest checkpoint of the asked sessions is complete."""
+    checkpoint_asked: list[list[str]] = field(default_factory=list)
+    """The sessions of each such question."""
     packfile: bytes | None = None
-    """The pack `workvm-job packfile` answers (None: the one requested file, as the real helper packs it)."""
+    """The pack`workvm-job packfile` answers (None: the one requested file, as the real helper packs it)."""
     built: bytes | ShellResult | None = None
     """What the copy of a build's image archive out of its VM finds (`ci.build.COPY_SCRIPT`, ADR-865): the archive's
     bytes, written to the caller's file up to its limit (the rest cut, as the real shell does); a `ShellResult`; None:
@@ -890,7 +905,12 @@ class World:
         async def guest_states() -> dict[str, GuestState]:
             return {}
 
+        async def checkpointed(session_ids: Sequence[str]) -> bool:
+            world.checkpoint_asked.append(list(session_ids))
+            return world.checkpointed
+
         return Deps(
+            checkpointed=checkpointed,
             guest_link=guest_link,
             guest_end=guest_end,
             guest_states=guest_states,

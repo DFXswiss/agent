@@ -378,6 +378,16 @@ async def mirror(db: Any, workvm_id: str, session_id: str, root: str) -> dict[st
     return {str(path): str(sha) for path, sha in manifest.items()}
 
 
+async def last_mirror(db: Any, workvm_id: str) -> dict[str, str]:
+    """The manifest of the last mirror of a whole workspace into the VM, whichever session's (empty: none yet)."""
+    rows = await _rows(
+        db,
+        "SELECT manifest FROM runner.workvm_mirror WHERE workvm_id = %s AND root = '.' ORDER BY updated_at DESC LIMIT 1",
+        (workvm_id,),
+    )
+    return {str(path): str(sha) for path, sha in rows[0]["manifest"].items()} if rows else {}
+
+
 async def set_mirror(
     db: Any, workvm_id: str, session_id: str, root: str, *, manifest: Mapping[str, str], at: datetime
 ) -> None:
@@ -467,6 +477,30 @@ async def working_sessions(db: Any, task_id: str, *, session_id: str | None = No
         (task_id, session_id, session_id),
     )
     return int(rows[0]["n"])
+
+
+async def suspended_users(db: Any, task_id: str, *, session_id: str | None = None) -> list[str]:
+    """The suspended sessions that work in the VM - `session_id` for its own session VM, else the task's main sessions -
+    when every session that may use it and has not ended is suspended; empty when one is not, or none is left."""
+    rows = await _rows(
+        db,
+        "SELECT id::text AS id, state, parent_id IS NULL AS main FROM runner.session WHERE task_id = %s"
+        " AND state NOT IN ('stopped', 'failed') AND (%s::uuid IS NULL OR id = %s::uuid) ORDER BY id",
+        (task_id, session_id, session_id),
+    )
+    if any(row["state"] != "suspended" for row in rows):
+        return []
+    return [str(row["id"]) for row in rows if row["main"] or session_id is not None]
+
+
+async def ended_sessions(db: Any, session_ids: Sequence[str]) -> list[str]:
+    """Those of `session_ids` this device holds in a final state (`stopped`, `failed`)."""
+    rows = await _rows(
+        db,
+        "SELECT id::text AS id FROM runner.session WHERE id = ANY(%s::uuid[]) AND state IN ('stopped', 'failed')",
+        (list(session_ids),),
+    )
+    return [str(row["id"]) for row in rows]
 
 
 async def live_main_sessions(db: Any, task_id: str, *, except_id: str) -> int:
