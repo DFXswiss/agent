@@ -261,11 +261,18 @@ POINTERS = {
     "switched on `coordinator` as said below": "the hub itself switches `coordinator` on",
     'section "Working mode: <name>" below': "\n## Working mode: ",
     "without a merge blocker alone, as above": "it merges on a clean Review 1 record",
-    "those that stay with a person below": "the guard) stay with a person.",
+    "those that stay with a person below": "the auto-merge code) stay with a person.",
     "then the sections above": "\n## Your work VM\n",
     "sentence on `draft` false below": "\n  `draft` false is refused",
 }
-NO_POINTERS = ("directory below", "clone below", "file name below", "one above", "what it waits for, above")
+NO_POINTERS = (
+    "directory below",
+    "clone below",
+    "any file below",
+    "file name below",
+    "one above",
+    "what it waits for, above",
+)
 """The words before a "below" or "above" that names a path, a number or "above all"."""
 
 
@@ -316,11 +323,11 @@ def test_no_text_points_to_what_its_reader_does_not_have(rules: harness.Rules) -
 
 SIZES = {
     # role: (lines, bytes)
-    "main": (1270, 98107),
-    "subagent": (1270, 98152),
-    "analysis": (1303, 99775),
-    "hosted": (1373, 108110),
-    "orchestrator": (1310, 101419),
+    "main": (1270, 98111),
+    "subagent": (1270, 98156),
+    "analysis": (1303, 99779),
+    "hosted": (1407, 111457),
+    "orchestrator": (1310, 101423),
 }
 """The most the platform may put into a session of each role: rules, context, tool list and brief, without the task
 owner's personal rules and the organization's skills, in the worst combination of switches. The end state is a core of
