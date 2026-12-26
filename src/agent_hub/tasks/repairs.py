@@ -23,7 +23,9 @@ primary key of `hub.entry_repair` holds the one row of an entry.
 `not_found` for a repository that is no listed and coordinated core repository of the organization and for a named
 target that is no open task or pull request of the asking task's own workgroup (a pull request belongs to the workgroup
 of its responsible task, `core_pull.responsible_task`), `limit_exceeded` for a new assignment while the asking task's
-sessions made `MAX_OPEN` open ones.
+sessions made `MAX_OPEN` open ones among their newest `COUNTED`: rows are never deleted, and the count runs under the
+audit lock, so it reads a bounded number of them (ADR-1191). A target older than those that is still open, or opened
+again, no longer counts.
 
 An entry's assignment holds for the whole organization, so its target may be a task of a workgroup the reader does not
 read: the answer then says `task_id` null, as the list of pull requests hides such a task
@@ -57,6 +59,8 @@ from agent_hub.tasks import requests
 Connection = psycopg.Connection[Any]
 MAX_OPEN = 50
 """The most open assignments the sessions of one task may have made (module docstring)."""
+COUNTED = 200
+"""The newest assignments of a task among which its open ones are counted."""
 PAGE = 200
 """The most rows a page of the read looks at."""
 REPO_RE = r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$"
@@ -74,9 +78,12 @@ _TARGETS = (
 ENTRY = f"SELECT {_COLUMNS} FROM hub.entry_repair r{_TARGETS} WHERE r.repo_id = %s AND r.list = %s AND r.entry = %s"
 """The entry's row with its target's state: three rows by key."""
 OPEN_OF_TASK = (
-    f"SELECT count(*) FROM hub.entry_repair r{_TARGETS} WHERE r.asking_task_id = %s"
-    " AND CASE WHEN r.task_id IS NULL THEN p.state = 'open' ELSE t.state <> 'closed' END"
+    "SELECT count(*) FROM (SELECT * FROM hub.entry_repair WHERE asking_task_id = %s"
+    f" ORDER BY assigned_at DESC LIMIT %s) r{_TARGETS}"
+    " WHERE CASE WHEN r.task_id IS NULL THEN p.state = 'open' ELSE t.state <> 'closed' END"
 )
+"""The open ones among the newest assignments of a task: one range of `entry_repair_asking_newest`, then two rows by key
+for each."""
 ASSIGN = (
     "INSERT INTO hub.entry_repair (org_id, repo_id, list, entry, task_id, number, asking_task_id, operation_id,"
     " assigned_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (repo_id, list, entry) DO UPDATE SET"
@@ -155,7 +162,7 @@ def refusal(connection: Connection, request: TaskCapture | None, task: TaskRow) 
         named = connection.execute(OWN_PULL, (repo, request.number, task.wg_id)).fetchone()
     if named is None:
         return "rejected", "not_found"
-    count = cast(tuple[int], connection.execute(OPEN_OF_TASK, (task.id,)).fetchone())[0]
+    count = cast(tuple[int], connection.execute(OPEN_OF_TASK, (task.id, COUNTED)).fetchone())[0]
     return None if count < MAX_OPEN else ("denied", "limit_exceeded")
 
 

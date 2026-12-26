@@ -151,7 +151,7 @@
       "additionalProperties": false
     },
     "unchecked": {
-      "description": "the organization's subscriptions whose signature check the hub has not made yet (ADR-1882, Built: a limit per program, point 7): the request makes none, so whether such a record verifies and waits for an admin is not known in this answer. None of them is in owner_requests and none counts as verified; the hub makes the checks right after the answer, and a later read names the outcome. Empty when every check is made. An older hub sends none: it makes the checks in the request.",
+      "description": "the organization's subscriptions whose signature check the hub has not made yet (ADR-1882, Built: a limit per program, point 7): the request makes none, so whether such a record verifies and waits for an admin is not known in this answer. None of them is in owner_requests and none counts as verified, so no client shows one of them as waiting; the hub makes the checks right after the answer, and a later read names the outcome. An answer with unchecked always has owner_requests beside it; count is the number of subscriptions. Empty when every check is made. An older hub sends none: it makes the checks in the request.",
       "type": "object",
       "properties": {
         "count": {
@@ -178,6 +178,36 @@
   "required": [
     "subscriptions",
     "rotation_due"
+  ],
+  "anyOf": [
+    {
+      "description": "with owner_requests: unchecked may stand beside it",
+      "properties": {
+        "subscriptions": {},
+        "program_records": {},
+        "records": {},
+        "addresses": {},
+        "rotation_due": {},
+        "owner_requests": {},
+        "unchecked": {}
+      },
+      "required": [
+        "owner_requests"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "description": "an older hub without owner_requests names no unchecked either",
+      "properties": {
+        "subscriptions": {},
+        "program_records": {},
+        "records": {},
+        "addresses": {},
+        "rotation_due": {},
+        "owner_requests": {}
+      },
+      "additionalProperties": false
+    }
   ],
   "additionalProperties": false
 }

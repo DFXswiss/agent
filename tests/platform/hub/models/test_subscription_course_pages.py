@@ -18,6 +18,7 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.orgs.logs import platform_state
 from agent_hub.subscriptions import coursepages, stepcourse, summary
 from tests.platform.hub.models.steps_support import filled
@@ -232,6 +233,33 @@ def test_every_page_says_whether_the_backfill_is_done_and_there_is_none_without_
     stranger = keys.bill.meter.scene.stranger
     empty = _get(stranger, {key: value for key, value in params.items() if key != "names"})
     assert empty["history_page"] == {"next": None, "counted": 0, "total": 0, "restarted": False, "prepared": True}
+
+
+def test_a_course_asked_for_without_an_end_keeps_the_end_of_its_first_page(
+    keys: Keys, scene: _Scene, pages: list[list[str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #2721: without `until` the span ends now, so while the clock moves between the pages each of them
+    names another end; the pass goes on all the same, over the span of its first page."""
+    monkeypatch.setattr(coursepages, "PAGE", 3)
+    asked = _params(scene)
+    until = format_time(keys.hub.clock())
+    params = {name: value for name, value in asked.items() if name != "until"}
+    countable = _countable(scene)
+    answer = _get(scene.writer, params)
+    span = [answer["general"]["history"][name] for name in ("since", "until", "step")]
+    turns = 1
+    while answer["history_page"]["next"] is not None:
+        assert turns <= len(countable)
+        keys.hub.clock.advance(7)
+        answer = _get(scene.writer, params, answer["history_page"]["next"])
+        assert answer["history_page"]["restarted"] is False
+        assert [answer["general"]["history"][name] for name in ("since", "until", "step")] == span
+        turns += 1
+    assert [key for found in pages for key in found] == countable
+    assert parse_time(span[1]) >= parse_time(until)
+    # a page asked for with an end does not continue a pass without one
+    cursor = _get(scene.writer, params)["history_page"]["next"]
+    assert _get(scene.writer, {**params, "until": until}, cursor)["history_page"]["restarted"] is True
 
 
 def _value(rng: random.Random) -> float:

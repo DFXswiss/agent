@@ -238,7 +238,8 @@ def eligible(
     left_out = set(refused)
     found = [
         item
-        for item in load.candidates(db, wg, now, online_seconds)
+        # the disk reservations are read once, by `load.refreshed` below, which would replace those read here
+        for item in load.candidates(db, wg, now, online_seconds, reserved_now=False)
         if item.online
         and not item.org_only
         and not item.below_minimum

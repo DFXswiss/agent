@@ -19,6 +19,9 @@ Their `.github/pr-guard.json` sets `workflow_approval.enabled` false (or names n
 **`DFXswiss/wdk-protocol-fiat-dfx`, `agent-core` and one private repository are in `a38.guard_removed`** since their guard workflows were retired ([ADR-871](platform/adr/871-agent-dfx-swiss-the-only-approval-authority.md), addendum of 2026-12-24): what the next paragraph says of `DFXswiss/agent` holds there as well.
 The pull requests that retire their guard also set `workflow_approval.enabled` and `lifecycle.auto_ready` false in their `.github/pr-guard.json`, as for the six repositories above.
 
+**`21gifts/app` and `21gifts/api` are in `a38.guard_removed`** since 2026-12-26 ([ADR-871](platform/adr/871-agent-dfx-swiss-the-only-approval-authority.md), addendum of 2026-12-26).
+Their guard workflow is still there, but its runs end before the first job, so its status never comes; the next paragraph holds there as well.
+
 **`DFXswiss/agent` itself is in `a38.guard_removed`** (ADR-871 section 7, phase 3): it runs neither `a38-guard.yml` nor `a38-pr-event.yml` any more, and no guard status is required there.
 The platform's own assessment is the A38 judgment of its pull requests, and a report may name the tip of the base branch or the recorded base.
 This guard posts no status there, moves no pull request between Draft and Ready and writes no comment; Draft and Ready are the author's ([pull request lifecycle](pull-request-lifecycle.md), without auto-ready), and auto-merge (ADR-695) takes the platform's `agent/approval` from its App (`check_app_id` of the approval policy) where it took the guard's status.
