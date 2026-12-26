@@ -283,7 +283,7 @@ repository/basics,2026-12-26T14:36:05Z,86.910,2,fail,2027-01-09T00:00:00Z
 
 repository/ci rules,2026-12-26T12:57:06Z,580.520,2,pass,
 
-repository/contracts,2026-12-25T03:03:51Z,207.543,4,pass,
+repository/contracts,2026-12-26T15:59:27Z,109.838,2,pass,
 
 repository/images and migrations,2026-12-26T13:38:29Z,78.016,2,pass,
 
@@ -311,7 +311,7 @@ runner/github: app and connection,2026-12-26T12:25:01Z,238.299,4,fail,2027-01-09
 
 runner/github: commits and checkouts,2026-12-26T10:29:57Z,161.411,4,pass,
 
-runner/github: merges,2026-12-26T10:31:25Z,198.983,4,pass,
+runner/github: merges,2026-12-26T15:56:33Z,134.287,2,pass,
 
 runner/github: pull requests and reviews,2026-12-25T12:08:24Z,119.408,4,pass,
 

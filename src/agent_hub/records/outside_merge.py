@@ -231,7 +231,7 @@ def _code(text: object) -> str:
 
 
 def self_merge() -> bool:
-    """Whether the hub merges every finished pull request by itself (`selfmerge.on` of #2550, switch
+    """Whether the hub merges every finished pull request of an admin by itself (`selfmerge.on` of #2550, switch
     `hub_self_merge`); False while the base branch has no such module (module docstring)."""
     try:
         module = importlib.import_module(SELF_MERGE)
@@ -242,7 +242,7 @@ def self_merge() -> bool:
 
 def conditions() -> Conditions:
     """The conditions of an outside pull request's merge: none of a link (it has none), with `self_merge` while the hub
-    merges every finished pull request by itself (`self_merge`) and `Conditions` names it."""
+    merges every finished pull request of an admin by itself (`self_merge`) and `Conditions` names it."""
     if not self_merge() or "self_merge" not in Conditions.__dataclass_fields__:
         return Conditions()
     changes: dict[str, Any] = {"self_merge": True}

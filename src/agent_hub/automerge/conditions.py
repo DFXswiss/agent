@@ -285,9 +285,9 @@ class Conditions:
     hub never judges the kind of a pull request - and every other condition holds as for any link. Never stored with
     the link's conditions (`store.conditions_json`); the hub sets it from the orders when it reads the link."""
     self_merge: bool = False
-    """The hub merges every finished pull request by itself (switch `hub_self_merge`, `agent_hub.automerge.selfmerge`):
-    the head needs no class, every other condition holds. Never stored with the link's conditions; the hub sets it from
-    the switch when it reads the link or the request."""
+    """The hub merges every finished pull request of an admin by itself (switch `hub_self_merge`,
+    `agent_hub.automerge.selfmerge`): the head needs no class, every other condition holds. Never stored with the
+    link's conditions; the hub sets it from the switch when it reads the link or the request."""
     review2_after: bool = False
     """Review 2 follows the merge of this pull request and does not hold it (`selfmerge.review2_after`, ADR-1153
     amendment of 2026-12-24). Never stored with the link's conditions, as `self_merge`."""

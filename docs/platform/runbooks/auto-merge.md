@@ -1,4 +1,4 @@
-# Auto-merge: the hub merges every finished pull request of a class
+# Auto-merge: the hub merges the finished pull requests of an admin
 
 [ADR-695](../adr/695-auto-merge-per-task-and-pull-request.md) (KONZEPT E-60, accepted by the owner on 2026-12-11).
 The platform merges a pull request with auto-merge into an allowed base once every condition of ADR-695 §3 holds on
@@ -25,6 +25,7 @@ A device's `merge_gate` of `ci/area.json` holds no merge of the executor: on dev
 WP-29a widens nothing: those links now wait instead of going to a device.
 An operator closes the gap by naming every repository a device's `merge_gate` lists in `MERGE_GATE` by a reviewed change.
 Since the owner decision of 2026-12-14 (ADR-695, "Owner decision of 2026-12-14: merge by default") it is on by default: the hub merges every finished pull request into `develop` without a setting or a mode, since ADR-1276 only one whose head is in a class (section "Only changes that alter nothing in production").
+Since the owner decision of 2026-12-26 it merges only the pull requests of an admin by itself; every other one waits for an admin's merge order or a person's merge.
 The classes are tests only, a bug fix, and a feature behind a switch that stays off on staging and production.
 Only the merge account (steps 1 to 3) is needed; until it is named, nothing merges and every pull request shows `no_merge_account`.
 Every step below fails closed: the pull request shows why it waits ("Auto-merge: waiting - <reason>").
