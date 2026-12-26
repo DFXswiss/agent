@@ -1,6 +1,7 @@
 # ADR-2721: Read the course of the subscriptions from prepared rows only
 
 Status: Accepted (2026-12-24), the orchestrator's decision of 2026-12-24 (option A for the two open points of V11), reversible by the owner.
+Point 7 amended 2026-12-26 by #2897: the backfill of a token file checks its samples before it writes, and `prepared` is read before the rows.
 Amends [ADR-2469](2469-page-the-course-of-the-subscription-summary.md) points 3 and 4 and [ADR-091](091-subscriptions-at-a-glance.md) §3c; builds on the step tables of #2448 and their backfill of #2458.
 
 - [KONZEPT](../KONZEPT.md): [E-87](../KONZEPT.md#e-87), [E-30](../KONZEPT.md#e-30), [E-04](../KONZEPT.md#e-04)
@@ -60,6 +61,11 @@ Neither the page size nor autovacuum caused it; the first reads of a server that
    It begins right after the hub's start.
    Until it is done a value may be missing, and the answer says so: `history_page.prepared` is false, the web and the agent tool name the course incomplete, and the card "Model availability" draws no past.
    The request never falls back to the samples.
+   It reads whether the backfill is done before it reads the rows, so a backfill that ends in between never makes an incomplete page look prepared.
+   A sample never read may replace a token file's read sample while a step works with it, and a row of the replaced one would beat every later sample never read.
+   So before it writes, a step takes the device's row of `hub.device_stream`, by which the device's pushes follow each other, without waiting for it, and checks that the read samples it used are still stored (`steps._hold_file`).
+   When a push runs or a sample is gone, it writes nothing and leaves its cursor; the next step reads the samples again.
+   The migration `20261226121933_subscription_step_repair` removes such rows an earlier backfill may have left, and only then lets it do the token files again.
 8. **The hub's start.**
    While the served pool opens its lanes it runs the summary's reads once, on the first connection it opens, for both lanes together and before any connection is lent (`pool.Rehearsed`, `subscriptions.rehearsal`).
    It reads for at most 100 persons with a live browser session, and 10 sessions of each, what a request without a course reads, then the prepared rows of every subscription and token file in the four lengths, in small statements of their own.
