@@ -40,7 +40,7 @@ It extends [ADR-2111](2111-dispatched-runs-report-a-commit-status.md) to every r
 ## Consequences
 
 - About four GitHub requests per head, at most 60 a minute; a failed one is tried again after 30 s, doubled up to 15 min.
-- `hub.core_head_light` keeps the last entry of each head, and `hub.gh_workflow_run` also keeps the event of a run.
+- `hub.core_head_light` keeps the last entry of each head; what started a run the job reads from `hub.gh_workflow_run` (`event`, #2801).
 - A runner or a command line tool older than this change counts the entry as a check until it is updated: a head whose checks have not passed yet reads as pending there, one whose checks passed reads as before.
 
 ## Alternatives

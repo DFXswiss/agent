@@ -1,5 +1,5 @@
--- 20261226132046_core_head_light: One stored CI entry per head of a core pull request, and the event of a workflow run (PR-2915)
--- requires: 20261223224127_github_mirror_owner
+-- 20261226132046_core_head_light: One stored CI entry per head of a core pull request (PR-2915)
+-- requires: 20261226095416_github_mirror_run_origin
 -- requires: 20261218204032_core_pull_changed_ci
 -- requires: 20261218195431_core_pull_changed_own_status
 --
@@ -16,10 +16,9 @@
 -- failed post that changes only its retry keeps no version (bump columns). The job reads and writes by the primary key;
 -- `core_head_light_running` serves its read of the heads left behind while their run was going.
 --
--- `hub.gh_workflow_run.event`: GitHub's word for what started the run (`workflow_dispatch`, `pull_request`, ...). The
--- page of a pull request lists the runs the pull request started and never a dispatched one, so the job gives a head a
--- second entry only for the latter. Null for the runs mirrored before; it is outside the row's digest, so it decides no
--- tie between two deliveries.
+-- The job also reads `hub.gh_workflow_run.event` of `20261226095416_github_mirror_run_origin`: the page of a pull
+-- request lists the runs the pull request started and never a dispatched one, so a head gets a second entry only for
+-- the latter.
 --
 -- `hub.core_pull_changed_by()` is replaced with the function of `20261218195431_core_pull_changed_own_status`,
 -- unchanged except that the commit status `agent/light-checks` never moves `changed_at` either: the hub's own report of
@@ -52,8 +51,6 @@ CREATE TRIGGER core_head_light_history AFTER UPDATE OR DELETE ON hub.core_head_l
 
 REVOKE ALL ON hub.core_head_light FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE ON hub.core_head_light TO {writer};
-
-ALTER TABLE hub.gh_workflow_run ADD COLUMN event text CHECK (event ~ '^[a-z_]{{1,64}}$');
 
 CREATE OR REPLACE FUNCTION hub.core_pull_changed_by() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN

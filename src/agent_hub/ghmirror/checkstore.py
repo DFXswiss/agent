@@ -22,9 +22,10 @@ delivery it could not apply, where the payload's commit can be read (`checks.hea
 first projection of these deliveries (stored while the switch was off), so it opens and closes the `tie` and `future`
 reasons of S4's kinds as a first projection does (`store.CHECK_KINDS`, `store.REPLAY_CLOSE`). A check is joined to
 its pull requests by its commit (`gh_pull.head_sha`), never by the pull requests its payload names (cap 8: none for
-a fork's push). A consumer that judges a head reads these rows only through `agent_hub.ghmirror.ci.head_checks`, for one
-owner. The one reader beside it judges nothing: `agent_hub.prflow.cistatus` shows the state of the light checks on the
-page of every open pull request and reads the workflow runs of a page of heads in one statement, for one owner each.
+a fork's push). A consumer that judges a head reads these rows only through `agent_hub.ghmirror.ci.head_checks`, and the
+workflow runs a write of the hub names through `agent_hub.ghmirror.runs.pull_runs`, for one owner. The one reader beside
+them judges nothing: `agent_hub.prflow.cistatus` shows the state of the light checks on the page of every open pull
+request and reads the workflow runs of a page of heads in one statement, for one owner each.
 """
 
 from __future__ import annotations
@@ -82,13 +83,16 @@ STATEMENTS = (FIND_RUN, WRITE_RUN, FIND_WORKFLOW_RUN, WRITE_WORKFLOW_RUN, FIND_S
 times each."""
 
 
+UNDIGESTED = frozenset({"as_of", "event", "head_branch", "head_repository_id", "linked_head_sha", "linked_base_sha"})
+"""The fields outside the digest: the time, and where a workflow run comes from. The latter came with a later migration
+(`20261226095416_github_mirror_run_origin`) and never changes within an attempt, so a second hook's copy of a run stored
+before it stays the same fact instead of a tie."""
+
+
 def fact_digest(fact: CheckRunFact | WorkflowRunFact) -> bytes:
-    """The digest of a fact's fields without its time (`as_of`), as S3a's `facts.fact_digest`, and without a workflow
-    run's `event`: a run never changes it, and the rows written before the mirror kept it have none, so with it a second
-    hook's copy of the same fact would be a tie with such a row."""
+    """The digest of a fact's fields without `UNDIGESTED`, as S3a's `facts.fact_digest`."""
     names = [item.name for item in fields(fact)]
-    kept = (value for name, value in zip(names, astuple(fact), strict=True) if name not in ("as_of", "event"))
-    return _digest(*kept)
+    return _digest(*(value for name, value in zip(names, astuple(fact), strict=True) if name not in UNDIGESTED))
 
 
 def decide(found: tuple[tuple[Any, ...], bytes] | None, order: tuple[Any, ...], digest: bytes) -> str:
