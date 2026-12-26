@@ -108,7 +108,7 @@ def test_a_duplicate_of_another_device_reads_the_pulled_result_event(rig: Rig) -
         op = await kit_.run(sid, "github.comment", PARAMS)
         assert op.answer == {"operation_id": op.id, "status": "duplicate", "duplicate_of": original, "result": RESULT}
         assert posted == []
-        assert kit_.refreshed == [1]
+        assert kit_.refreshed == []  # asked for by its own name: no pull of what lies before it
 
     run(rig, body)
 
