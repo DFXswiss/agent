@@ -1234,6 +1234,16 @@ class TestRuns:
             found.append(active.run_id)
         return found
 
+    async def ended_pass(self) -> list[str]:
+        """Cancel the runs of sessions that ended without the guest's record, which the observer waits for
+        (`workvm.session_state`) - a session the runner itself failed (`sessions.events.fail`): its run VM would hold
+        its disk until the run's own end. Returns the runs asked to end."""
+        waiting = {active.session_id for active in self.active.values() if active.cancel is None}
+        if not waiting:
+            return []
+        ended = await records.ended_sessions(self.workvms.deps.db, sorted(waiting))
+        return [run_id for found in ended for run_id in self.cancel(reason="session_ended", session_id=found)]
+
     async def reconcile(self) -> int | None:
         """After a restart: every run still `running` ends `error` (`restart`), with the log of its VM when that still
         runs (module docstring); returns their number. A run of this daemon (`active`) is never one of them.

@@ -182,9 +182,8 @@
 # (agent_hub_github_hook_unhealthy of the ledger, ADR-2032 S1): not compared
 # within 90 seconds, a failed list request, open gaps of deliveries GitHub could
 # not deliver, deliveries refused for their signature (a wrong secret), deliveries
-# GitHub lists as answered that the hub does not hold, an import a walk asked
-# for within the last 10 minutes (it clears by itself), or no reading of the
-# App's budget in the last pass (budget_unknown: one page a pass).
+# GitHub lists as answered that the hub does not hold, or an import a walk asked
+# for within the last 10 minutes (it clears by itself).
 #
 # agent-hub-github-deliveries-lost (warning, 0m). The ledger closed a gap as
 # expired or import within the last hour (agent_hub_github_delivery_gaps_closed_total):
@@ -1263,11 +1262,10 @@ groups:
             list), missing (deliveries GitHub could not deliver are open),
             signature (the route refused deliveries for their signature: the
             hook's secret is wrong), unstored (GitHub lists an answer 2XX for a
-            delivery the hub does not hold), import (a walk asked for an import within
-            the last 10 minutes; it clears by itself) or budget_unknown (GitHub's
-            answers named no remaining budget of the App; the ledger reads one
-            page a pass). GET /v1/platform/github-mirror names the
-            hook and its gaps (runbook hub-operation.md).
+            delivery the hub does not hold) or import (a walk asked for an import within
+            the last 10 minutes; it clears by itself).
+            GET /v1/platform/github-mirror names the hook and its gaps (runbook
+            hub-operation.md).
         data:
           - refId: A
             relativeTimeRange: { from: 600, to: 0 }

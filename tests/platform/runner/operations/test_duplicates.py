@@ -8,12 +8,13 @@ from __future__ import annotations
 from typing import Any
 
 from agent_runner.crypto.ids import uuid7
+from agent_runner.inbox.pull import inbox_for
 from agent_runner.operations.dedupe import dedupe_slot
 from agent_runner.operations.extensions import OperationContext
 
 from ..reconcile.rig import Rig, scope_key, seal
 from ..sessions.kit import ORG, OWNER, TASK, WG
-from .kit import OKit, ok, run, setup
+from .kit import OKit, run, setup
 
 REPO = "example-org/example-repo"
 RESULT = {"comment_id": 11, "url": "https://github.com/example-org/example-repo/pull/7#c11"}
@@ -67,6 +68,12 @@ def remote_result(
     kit_.env.world.add_event(WG, kit_.scope_seq, sealed)
 
 
+def asked(env: Any, original: str) -> int:
+    """How often the hub was asked for the result of `original` by its name."""
+    named = f"kinds=operation.result&limit=200&ref={original}"
+    return len([target for target in env.hub.targets("/v1/device/pull") if named in target])
+
+
 def test_the_same_comment_twice_returns_the_original_result_and_posts_once(rig: Rig) -> None:
     async def body(env: Any) -> None:
         kit_, posted = await comment_kit(env)
@@ -92,7 +99,7 @@ def test_the_same_comment_twice_returns_the_original_result_and_posts_once(rig: 
             "dedupe_tag": TAG,
             "result": RESULT,
         }
-        assert kit_.refreshed == []  # the original is local: no pull needed
+        assert asked(env, first.id) == 0  # the original is local: nothing to ask for
 
     run(rig, body)
 
@@ -108,7 +115,7 @@ def test_a_duplicate_of_another_device_reads_the_pulled_result_event(rig: Rig) -
         op = await kit_.run(sid, "github.comment", PARAMS)
         assert op.answer == {"operation_id": op.id, "status": "duplicate", "duplicate_of": original, "result": RESULT}
         assert posted == []
-        assert kit_.refreshed == [1]
+        assert asked(env, original) == 1
 
     run(rig, body)
 
@@ -180,7 +187,7 @@ def test_nothing_final_within_the_mcp_wait_answers_pending_with_duplicate_of(rig
         op = await kit_.run(sid, "github.comment", PARAMS)
         assert op.answer == {"operation_id": op.id, "status": "pending", "duplicate_of": original}
         assert 19.0 <= sum(env.clock.sleeps[start:]) <= 20.5
-        assert len(kit_.refreshed) >= 19
+        assert asked(env, original) >= 19
         assert kit_.notified == []  # not final: no operation.finished
         assert op.answered_at is not None
         # get_operation on the duplicate: still pending, then the original's result once it arrived
@@ -193,6 +200,36 @@ def test_nothing_final_within_the_mcp_wait_answers_pending_with_duplicate_of(rig
         await pull(env)
         found = await kit_.pipeline.wait_answer(op.id, 5)
         assert found == {"operation_id": op.id, "status": "duplicate", "duplicate_of": original, "result": RESULT}
+
+    run(rig, body)
+
+
+def test_a_result_that_comes_while_waiting_is_read_beside_a_running_pull(rig: Rig) -> None:
+    """The original ends while the duplicate waits, and a pull that never ends holds the inbox: the next poll asks for
+    the result by its name."""
+
+    async def body(env: Any) -> None:
+        kit_, posted = await comment_kit(env)
+        sid = await kit_.session()
+        original = uuid7()
+        kit_.hub.decisions.append(duplicate_of(original, "executing"))
+        op_id = await kit_.request(sid, "github.comment", PARAMS)
+        plain = kit_.pipeline.sleep
+
+        async def sleep(seconds: float) -> None:
+            await plain(seconds)
+            if asked(env, original) == 3:
+                body_ = {"operation_id": original, "status": "succeeded", "dedupe_tag": TAG, "result": RESULT}
+                remote_result(kit_, original, body_, label="r-late")
+
+        kit_.pipeline.sleep = sleep
+        inbox = inbox_for(env.context)
+        assert inbox is not None
+        async with inbox.lock:  # a pull that never comes to its end
+            await kit_.pipeline.process(op_id)
+        op = await kit_.op(op_id)
+        assert op.answer == {"operation_id": op_id, "status": "duplicate", "duplicate_of": original, "result": RESULT}
+        assert (asked(env, original), posted) == (4, [])
 
     run(rig, body)
 
@@ -230,7 +267,7 @@ def test_a_local_original_still_running_is_waited_for_without_pulls(rig: Rig) ->
         await kit_.pipeline.process(dup_id)
         dup = await kit_.op(dup_id)
         assert dup.answer == {"operation_id": dup_id, "status": "pending", "duplicate_of": first_id}
-        assert kit_.refreshed == []
+        assert asked(env, first_id) == 0
         # the original ends later: get_operation of the duplicate gives its result
         async with env.pool.connection() as conn:
             await conn.execute(
@@ -247,18 +284,26 @@ def test_a_local_original_still_running_is_waited_for_without_pulls(rig: Rig) ->
     run(rig, body)
 
 
-def test_failed_pulls_while_waiting_are_logged(rig: Rig) -> None:
+def test_failed_reads_of_the_result_while_waiting_are_logged(rig: Rig) -> None:
     async def body(env: Any) -> None:
-        async def broken() -> object:
-            raise ConnectionError
-
-        kit_ = await setup(env, executors={"task.set_title": ok}, refresh=broken)
+        kit_, _ = await comment_kit(env)
         sid = await kit_.session()
-        kit_.hub.decisions.append(duplicate_of(uuid7(), "executing"))
-        op_id = await kit_.request(sid, "task.set_title", {"title": "x"}, key="k")
+        original = uuid7()
+        route = env.hub.route
+
+        def down(method: str, target: str, body: Any) -> Any:
+            if f"ref={original}" in target:
+                return 503, {"error": "unavailable"}
+            return route(method, target, body)
+
+        env.hub.route = down
+        kit_.hub.decisions.append(duplicate_of(original, "executing"))
+        op_id = await kit_.request(sid, "github.comment", PARAMS)
         await kit_.age(op_id, 18)
         await kit_.pipeline.process(op_id)
-        assert any("refresh_failed" in line and "ConnectionError" in line for line in kit_.lines)
+        op = await kit_.op(op_id)
+        assert op.answer == {"operation_id": op_id, "status": "pending", "duplicate_of": original}
+        assert f"runner.operations result_fetch_failed operation_id={original} error=" in env.log()
 
     run(rig, body)
 
@@ -277,29 +322,5 @@ def test_get_operation_answers(rig: Rig) -> None:
         start = len(env.clock.sleeps)
         assert await kit_.pipeline.wait_answer(op_id, 2.5) == {"operation_id": op_id, "status": "pending"}
         assert env.clock.sleeps[start:] == [1.0, 1.0, 0.5]
-
-    run(rig, body)
-
-
-def test_a_pipeline_without_a_refresh_still_waits_for_the_original(rig: Rig) -> None:
-    async def body(env: Any) -> None:
-        from agent_runner.operations.pipeline import Pipeline  # noqa: PLC0415
-
-        kit_, _ = await comment_kit(env)
-        bare = Pipeline(
-            kit_.kit.session_env,
-            client=env.sync.client,
-            sealer=env.sync.pusher.sealer,
-            executors={"github.comment": kit_.pipeline.executors["github.comment"]},
-            sleep=env.clock.sleep,
-        )
-        sid = await kit_.session()
-        kit_.hub.decisions.append(duplicate_of(uuid7(), "executing"))
-        op_id = await kit_.request(sid, "github.comment", PARAMS)
-        await kit_.age(op_id, 18)
-        await bare.process(op_id)
-        op = await kit_.op(op_id)
-        assert op.answer is not None
-        assert op.answer["status"] == "pending"
 
     run(rig, body)

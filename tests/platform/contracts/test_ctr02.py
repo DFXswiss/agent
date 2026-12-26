@@ -320,6 +320,8 @@ SPEC_TOOLS = {
     "get_task_messages": ("task_id after limit", "messages=seq,kind,author_id,ts,text next_after"),
     "get_whiteboard": ("level task_id workgroup_id", "entries=entry_id,author_id,created_at,updated_at,text"),
     "get_notifications": ("", "notifications=ping_id,kind,level,ref,at"),
+    # ADR-433 section 4 (contracts/changes/ADR-433-on-demand.md): the list, or a page of a file
+    "read_skill": ("skill path offset", "skills next_offset skill path text files"),
     # HOT-52: a pending answer names its GitHub wait (`waiting`)
     # contracts/changes/PARAMS-JSON.md: params also as the text of one JSON object
     "request_operation": (
