@@ -1,0 +1,232 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/measuring-runs.response.json",
+  "title": "GET /v1/orgs/{org}/measuring-runs response",
+  "description": "body of GET /v1/orgs/{org}/measuring-runs (03-api.md section 4.22, ADR-2852): the measuring runs of the organization, the newest first, with the counts of their VMs and rows, and the repositories a run can be started for",
+  "type": "object",
+  "properties": {
+    "runs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "repo": {
+            "$ref": "#/$defs/repo"
+          },
+          "alias": {
+            "$ref": "#/$defs/alias"
+          },
+          "head": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{40}$"
+          },
+          "night": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "started_by": {
+            "$ref": "#/$defs/person"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "listing",
+              "measuring",
+              "entering",
+              "publishing",
+              "done",
+              "failed",
+              "stopped"
+            ]
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,63}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stopped_by": {
+            "$ref": "#/$defs/person"
+          },
+          "number": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_at": {
+            "$ref": "../common.json#/$defs/time"
+          },
+          "ended_at": {
+            "anyOf": [
+              {
+                "$ref": "../common.json#/$defs/time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "vms": {
+            "type": "object",
+            "properties": {
+              "waiting": {
+                "$ref": "#/$defs/count"
+              },
+              "placed": {
+                "$ref": "#/$defs/count"
+              },
+              "done": {
+                "$ref": "#/$defs/count"
+              },
+              "unfinished": {
+                "$ref": "#/$defs/count"
+              }
+            },
+            "required": [
+              "waiting",
+              "placed",
+              "done",
+              "unfinished"
+            ],
+            "additionalProperties": false
+          },
+          "rows": {
+            "type": "object",
+            "properties": {
+              "total": {
+                "$ref": "#/$defs/count"
+              },
+              "passed": {
+                "$ref": "#/$defs/count"
+              },
+              "failed": {
+                "$ref": "#/$defs/count"
+              }
+            },
+            "required": [
+              "total",
+              "passed",
+              "failed"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "id",
+          "repo",
+          "alias",
+          "head",
+          "night",
+          "started_by",
+          "state",
+          "reason",
+          "stopped_by",
+          "number",
+          "created_at",
+          "ended_at",
+          "vms",
+          "rows"
+        ],
+        "additionalProperties": false
+      },
+      "maxItems": 10
+    },
+    "next_before": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "repositories": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "repo": {
+            "$ref": "#/$defs/repo"
+          },
+          "alias": {
+            "$ref": "#/$defs/alias"
+          }
+        },
+        "required": [
+          "repo",
+          "alias"
+        ],
+        "additionalProperties": false
+      },
+      "maxItems": 100
+    }
+  },
+  "required": [
+    "runs",
+    "next_before",
+    "repositories"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "repo": {
+      "description": "null for a repository the hub knows by its alias alone",
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,38}/[a-z0-9._-]{1,100}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "alias": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]{0,31}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "person": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  }
+}

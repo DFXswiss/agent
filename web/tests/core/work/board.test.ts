@@ -458,6 +458,32 @@ describe('a drop on a column', () => {
     expect(t.client.of(`PUT /v1/tasks/${A}/fields`)[2]!.body).toEqual({ status_id: STATUS });
   });
 
+  it('sends a drop with its rank again once the hub refused the rank, and never a drop without one', async () => {
+    const t = await taskWorld();
+    const row = taskRow(t, { task_id: A }) as never;
+    t.client.on(`GET /v1/tasks/${A}/transitions`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    let refusals = 1;
+    t.client.on(`PUT /v1/tasks/${A}/fields`, () => {
+      if (refusals > 0) {
+        refusals -= 1;
+        throw new HubError('conflict', 409, { reason: 'rank' });
+      }
+      return { task: taskRow(t, { task_id: A, status: 'inProgress' }) };
+    });
+    await dropOnColumn(t.context, row, [STATUS], C);
+    const sent = t.client.of(`PUT /v1/tasks/${A}/fields`);
+    expect(sent.map((call) => call.body)).toEqual([
+      { status_id: STATUS, rank: { before_task_id: C } },
+      { status_id: STATUS, rank: { before_task_id: C } },
+    ]);
+    // without a rank the refusal is no rank's: it comes back as it came, sent once
+    refusals = 1;
+    await expect(dropOnColumn(t.context, row, [STATUS], null)).rejects.toMatchObject({ code: 'conflict' });
+    expect(t.client.of(`PUT /v1/tasks/${A}/fields`)).toHaveLength(3);
+  });
+
   it('tells a move within a column (before or after a card) from a drop on a column', () => {
     expect(rankTarget('before', B)).toBe(`before ${B}`);
     expect(isRankTarget(`after ${B}`)).toBe(true);
