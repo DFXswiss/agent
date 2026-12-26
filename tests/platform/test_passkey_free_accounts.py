@@ -44,6 +44,7 @@ REVIEWED = {
         "the job's count of the same figures for the whole organization (ADR-1811 section 5): an agent account counts"
         " once, with 0 passkeys and 0 sessions"
     ),
+    "subscriptions/rehearsal.py": "reads for the live sessions once after a database start (an agent account has none)",
 }
 MEMBER_VIEWS = ("ui/screens/members", "ui/screens/workgroups", "core/org")
 WEB_REVIEWED = {

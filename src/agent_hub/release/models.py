@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from agent_hub.auth.fields import Uuid7
 
@@ -42,3 +42,23 @@ class ApprovalBody(BaseModel):
     section 12)."""
     review: dict[str, Any] | None = None
     """The device request envelope of kind `github.release_review` (form checked by `requests.store`)."""
+
+
+class UpdateReport(BaseModel):
+    """Body of `POST /v1/device/release-update/report` (ADR-1821 section 14): a reason belongs to `failed` alone, the
+    release the runner runs to `done` alone."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    request: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
+    state: Literal["started", "done", "failed"]
+    reason: Annotated[str, StringConstraints(pattern=r"^[a-z0-9_]{1,64}$")] | None
+    exit: Annotated[int, Field(ge=0, le=255)] | None
+    runner: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{40}$")] | None
+
+    @model_validator(mode="after")
+    def _fits(self) -> UpdateReport:
+        if (self.state == "failed") != (self.reason is not None):
+            raise ValueError("reason")
+        if (self.runner is not None and self.state != "done") or (self.exit is not None and self.state == "started"):
+            raise ValueError("state")
+        return self

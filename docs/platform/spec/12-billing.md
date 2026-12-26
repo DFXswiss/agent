@@ -158,6 +158,8 @@ has no account).
   From `billing.api` 4 (ADR-1106, contracts/changes/MAC-BOOKING-RUNTIME.md) the hub takes `names_booking` and `booking_id` on an item of a dedicated Mac.
   The runner marks every Mac item it meters under `billing.api` 4 (`names_booking`) and names the booking of a Mac it holds for a workgroup; the hub covers a marked item by a booking's minimum period only for the booking it names, and an unmarked item by workgroup and device as before (`agent_hub.billing.mac.booking_of`).
   An item of another kind with either field, and a `booking_id` without `names_booking`, is refused (`request_invalid`).
+  A booking a member cancelled while it waited for its box (`void` with `ended_by`) is charged nothing as long as no box reached its holder.
+  A box the runner had already handed to the holder before the cancel reached it is an actual allocation, kept for its minimum period (E-86), and its items, which name the `void` booking, match no booking and are charged at the Mac hour like every Mac of no booking (`agent_hub.billing.mac`).
 - The runner sends the new `usage` fields only to a hub whose device state has `billing.api` (older hubs refuse
   unknown fields).
   The hub reads `access_origin` only from platform devices; `operator` and `platform` are charged with the factor of
@@ -196,7 +198,7 @@ has no account).
   organization gets `disabled: true`; a device that leaves the organization or is removed gets `revoke: true`.
 
 ## 5. Device state (`GET /v1/device/state`)
-`billing`: `{"api": 3, "active": bool, "orgs": {"<org_id>": {"exhausted": bool}}}`, always present on a hub of this
+`billing`: `{"api": 4, "active": bool, "orgs": {"<org_id>": {"exhausted": bool}}}`, always present on a hub of this
 release; `active` = a price list is in force; `orgs` lists every organization with a workgroup assigned to the device.
 When an org's `exhausted` changes the hub sends `reconcile {}` to the devices assigned to it.
 

@@ -1,0 +1,29 @@
+{
+  "columns": [
+    ["release_id", "uuid"],
+    ["device_id", "uuid"],
+    ["org_id", "uuid"],
+    ["wg_id", "uuid"],
+    ["commit_sha", "text"],
+    ["state", "text"],
+    ["reason", "text"],
+    ["exit_status", "integer"],
+    ["runner_sha", "text"],
+    ["ordered_at", "timestamp with time zone"],
+    ["updated_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["release_id", "device_id"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the update of one runner device in the rollout of a release request (ADR-1821 section 14, migration",
+      "20261225105448_release_update)"
+    ],
+    "primary_key": [
+      "a device installs the release of a request at most once (migration 20261225105448_release_update)"
+    ],
+    "writer": [
+      "ordered once and ended once, never deleted (E-66, migration 20261225105448_release_update)"
+    ]
+  }
+}

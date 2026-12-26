@@ -2,7 +2,7 @@
 approval of exactly this release request counts. It waits without a device until the rollout names the device this
 request closed and that runs exactly the merged commit; it starts only there, no other task does, and it passes only
 with a new commit on the canary branch that GitHub reports as verified. Every other end has one reason and one sentence,
-and a canary that never had a device ends with its task closed and its hold lifted.
+and every end closes the task and lifts its hold: the canary never moves to another device.
 
 Red on the old state: `POST /v1/tasks` knows no `release_request` and `agent-hub release` no `canary`."""
 
@@ -399,17 +399,43 @@ def test_the_canary_starts_only_on_the_closed_device_and_nothing_else_does(check
     assert desk.session(another)["device_id"] == desk.scene.other_device.id
 
 
-def test_once_a_session_had_a_device_the_hub_may_move_the_task(checkpoints: Checkpoints) -> None:
-    """Rule E-78 point 6: the hold ends with the first placement, so the devices of the task are those of every other
-    task: the closed device is offline for its next session and the other one is open."""
+def test_the_canary_stays_on_its_device_after_its_first_placement(checkpoints: Checkpoints) -> None:
+    """The owner's decision of 2026-12-25 (rule E-78 point 6): only the named device counts for the next session of the
+    task as well, and none does once that device is gone."""
     release = Release.approved(checkpoints).running()
-    config, now = release.hub.config, release.hub.clock()
-    with release.hub.pool.connection() as connection:
-        found = load.candidates(connection, UUID(str(release.desk.wg)), now, config.device_online_seconds)
-        held = load.held(connection, found, release.task, now, config.device_online_seconds)
-    assert held == found
-    other = release.desk.scene.other_device.id
-    assert {item.device_id: item.online for item in held} == {release.device.id: False, other: True}
+    config, other = release.hub.config, release.desk.scene.other_device.id
+
+    def devices() -> dict[str, bool]:
+        now = release.hub.clock()
+        with release.hub.pool.connection() as connection:
+            found = load.candidates(connection, UUID(str(release.desk.wg)), now, config.device_online_seconds)
+            held = load.held(connection, found, release.task, now, config.device_online_seconds)
+        return {item.device_id: item.online for item in held}
+
+    assert devices() == {release.device.id: True, other: False}
+    release.desk.offline(release.device)
+    assert devices() == {release.device.id: False, other: False}
+
+
+def test_a_canary_whose_device_fails_fails_and_goes_nowhere_else(checkpoints: Checkpoints, shell: Shell) -> None:
+    """The owner's decision of 2026-12-25: the rollout stops with the reason, and the task never runs elsewhere."""
+    release = Release.approved(checkpoints).running()
+    desk, other = release.desk, release.desk.scene.other_device
+    desk.offline(release.device)
+    desk.online(other)
+    placed = "SELECT DISTINCT device_id::text FROM hub.session WHERE task_id = %s AND device_id IS NOT NULL"
+    desk.execute(
+        "UPDATE hub.session SET state = 'failed', state_reason = 'device_failure' WHERE id = %s", release.session
+    )
+    release.place()
+    assert desk.rows(placed, release.task) == [(release.device.id,)]
+    release.settle()
+    assert release.stored() == ("failed", "session_failed")
+    assert desk.rows("SELECT state FROM hub.task WHERE id = %s", release.task) == [("closed",)]
+    release.place()
+    assert desk.rows(placed, release.task) == [(release.device.id,)]
+    red = (cli.EXIT_NOT_DONE, canary.SENTENCES["session_failed"] + "\n")
+    assert shell("canary", release.device.id, COMMIT, release.request) == red
 
 
 # -------------------------------------------------------------------------------------------------------- the result
@@ -677,7 +703,7 @@ def test_a_device_named_late_has_its_full_hour(checkpoints: Checkpoints) -> None
 def test_the_end_without_a_placement_lifts_the_restriction_to_the_device(
     checkpoints: Checkpoints, shell: Shell
 ) -> None:
-    """Rule E-78 point 6: the task is tied to the named device only until its first placement or the time limit. The
+    """Rule E-78 point 6: the task is tied to the named device only until the canary ended. The
     step that ends the canary closes the task and lifts the hold; opened again, it is placed like every other task."""
     release = Release.approved(checkpoints).create()
     desk, other = release.desk, release.desk.scene.other_device
