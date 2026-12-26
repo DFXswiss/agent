@@ -279,6 +279,30 @@ def test_an_installation_that_ends_while_a_client_is_made_grants_nothing(
     assert len(world.gifts.mints()) == minted
 
 
+def test_an_installation_another_check_ends_meanwhile_has_its_definite_result(
+    world: World, key: rsa.RSAPrivateKey
+) -> None:
+    """The job and a scope check at once: the first installation passes here and is withdrawn there, while GitHub is asked
+    for the second one."""
+    world.named = (GIFTS, THIRD)
+    made = _provider(world, key)
+    made.verify()
+    answer = world.third.handler
+
+    def ended_meanwhile(request: httpx.Request) -> httpx.Response:
+        world.third.handler = answer  # type: ignore[method-assign]
+        world.named = (THIRD,)
+        made.verify_further()
+        return answer(request)
+
+    world.third.handler = ended_meanwhile  # type: ignore[method-assign]
+    outcome = made.verify_further()
+    assert all(isinstance(outcome[named], Further) for named in (7373, 8484))
+    assert not made.further_pending()
+    assert _code(made) == "repo_outside_account"
+    assert _rest(_reader(world, made), "third-org/site").data == {}
+
+
 def test_the_providers_own_installation_or_account_is_never_a_further_one(world: World, key: rsa.RSAPrivateKey) -> None:
     world.named = (Binding(INSTALLATION, 3003), Binding(7373, ACCOUNT_ID))
     made = _provider(world, key)

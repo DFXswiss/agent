@@ -1135,9 +1135,10 @@ class DfxAppProvider:
                 outcome[installation_id] = found
         with self._lock:
             if self._refusals == refusals:
+                # one that passed here and that another thread's check ended since has its definite result as well
                 self._further_settled = all(
-                    installation_id in self._further or code not in TRANSIENT
-                    for installation_id, code in outcome.items()
+                    installation_id in self._further or isinstance(result, Further) or result not in TRANSIENT
+                    for installation_id, result in outcome.items()
                 )
         return outcome
 
