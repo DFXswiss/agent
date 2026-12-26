@@ -5289,7 +5289,15 @@ Pipeline for every `request_operation`:
    If the MCP call already returned `pending`, a ping `operation.finished` is sent, which wakes an idle main session
    (§9 "Wake").
 
-### 12.1 Executors (host side, REST only, no `git` binary, scratch under `tmp/op-<id>`)
+### 12.1 Executors (host side, REST and Git's smart HTTP protocol, no `git` binary, scratch under `tmp/op-<id>`)
+
+- **Git data travels over the Git protocol** (ADR-370 addendum of 2026-12-26, #3055): GitHub does not count its requests against the REST quota.
+  The reads of a branch's tip, of commits, trees, blobs, archives and comparisons that the steps below name are sent over REST only when the Git protocol does not answer.
+  - Reads (`POST <web>/<r>.git/git-upload-pack`, protocol version 2): refs (`gitdata.tip`), the commit graph (`gitdata.merge_base`, `gitdata.contains`), listings of trees (`gitdata.listings`), contents (`objects.fetch`), the files of a commit (`archives.plain`).
+  - Every object is read under the ID its content has, so a wrong one is never taken for the one asked for.
+  - Writes (`GET <web>/<r>.git/info/refs?service=git-receive-pack`, `POST <web>/<r>.git/git-receive-pack`): new blobs and trees with one push of a ref `refs/agent/transfer/<UUIDv7>` that is deleted again, also after a failure (`gitsend.held`); the creation and the move of a branch from exactly the commit it was seen at (`gitsend.move`).
+  - `POST /repos/{r}/git/commits` stays, one per commit: GitHub signs an App's commit, or takes a person's signature, only there.
+  - The token goes as HTTP Basic credential to the configured web host only, without a redirect; it reaches no VM and no log.
 
 - Type: `github.list_repositories`
   - Steps: `GET /user/installations` → `GET /user/installations/{id}/repositories` (paginated); a token without the GitHub App (`403` on `/user/installations`, ADR-053) lists `GET /user/repos` (paginated, same limits) instead - the same for a connection with an existing token (§11.4); mark `allowed` from settings (every entry when the workgroup sets no list, ADR-054);
@@ -5300,7 +5308,7 @@ Pipeline for every `request_operation`:
     The tree has no `.git` (files `0600`, `0700` for `100755`, HOT-62): for real Git a session uses `github.bundle`
 - Type: `github.bundle`
   - Steps: HOT-58.
-    Resolve `ref` (default branch when absent) and `base` (`GET /repos/{r}/commits/{ref}`) → one Git fetch over smart HTTP, protocol version 2 (`POST <web>/<r>.git/git-upload-pack`, `command=fetch` with every `want` and `done`, the token as HTTP Basic credential to the configured web host only, no redirect, the only exception to "REST only";
+    Resolve `ref` (default branch when absent) and `base` (`GET /repos/{r}/commits/{ref}`) → one Git fetch over smart HTTP, protocol version 2 (`POST <web>/<r>.git/git-upload-pack`, `command=fetch` with every `want` and `done`, the token as HTTP Basic credential to the configured web host only, no redirect;
     still no `git` binary) streamed to scratch (≤ 512 MiB, `size_exceeded`) → read as untrusted (`gitwire`: pkt-line framing, side bands, `ERR` → `not_found`, pack header and the trailer of the repository's object format, SHA-1 or SHA-256; the objects are not parsed) → v2 bundle (a v3 bundle with `@object-format=sha256` for a SHA-256 repository;
     `refs/heads/head`, `refs/heads/base` when the base differs, `HEAD`) → plain tar with the one file → `files/import?dir=bundles/<owner>/<name>&replace=true`.
     GitHub serves every commit reachable from a ref of `repo`, pull-request heads included, so the head of a pull request from a fork - whatever the fork is called (HOT-56) - comes from the target repository.

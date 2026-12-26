@@ -1928,6 +1928,8 @@ covers that.
   - Decides: when a kept answer is given again as fresh (`quota.fresh_for` windows), when it is revalidated with `If-None-Match`, and when concurrent reads are joined.
     Since 2026-12-26 (#3032) an object named by its full SHA has its own bounded shelf in memory (`quota.OBJECT_BYTES`), and a SHA GitHub named as a commit is not resolved again (`objects.commit_sha`).
     Neither has a freshness to judge, because such an object never changes.
+    Since the same day (#3055) the commit graph of a repository, its trees and its refs are read over the Git protocol, and what is known answers merge bases and ancestry (`gitdata`).
+    REST is the way back when the Git protocol does not answer.
   - Package: WP-30
 - ID: GA-14
   - Risk: medium
@@ -2158,6 +2160,7 @@ covers that.
   - Kind: policy-check, fallback
   - Where: `src/agent_runner/github/push.py` `push`, `_fast_forward`, `_settled`, `head`, `_commit`, `verification` (118-234)
   - Decides: that a branch moves only fast-forward (never forced), that a refused write counts as success when the branch is at the commit, and that an unreadable commit is reported `unknown` instead of failing; it also marks the local preparation `pushed` and records the push for checkpoints.
+    Since 2026-12-26 (#3055) the commit graph tells the fast-forward (`gitdata.contains`), and the branch moves with a Git push from exactly the commit seen (`gitsend.move`), else over REST.
   - Package: WP-27
 - ID: GB-29
   - Risk: medium
@@ -3526,6 +3529,7 @@ covers that.
   - Kind: choose, fallback, threshold
   - Where: `src/agent_runner/github/commit.py` `_upload` (888), `inline_text` (807), `INLINE_BYTES` (210)
   - Decides: which files go inline into the tree request (up to 2 MiB) and the fallback to blobs when GitHub refuses or builds another tree.
+    Since 2026-12-26 (#3055) the content goes with one Git push of a temporary ref first (`gitsend.held`), and over REST when that fails or GitHub does not see the tree.
   - Package: WP-27
 - ID: GA-27
   - Risk: low
@@ -5623,8 +5627,12 @@ covers that.
   - Items: none - the fixed text of the platform instruction "fix merge conflicts" v2 that the agent tool sends (ADR-1088 section 9; no choice, no device code uses it)
 - Module: `src/agent_runner/github/fork.py`
   - Items: GA-29
+- Module: `src/agent_runner/github/gitdata.py`
+  - Items: GA-13
 - Module: `src/agent_runner/github/gitobj.py`
   - Items: none - hashing and parsing
+- Module: `src/agent_runner/github/gitsend.py`
+  - Items: GA-21
 - Module: `src/agent_runner/github/gitwire.py`
   - Items: none - wire parsing only
 - Module: `src/agent_runner/github/graphql_fields.py`

@@ -1,14 +1,15 @@
 """Executors of the GitHub area, parts I and II (`<area>/executors.py:EXECUTORS`, ADR-027 section 4; 05-runner.md
-section 12.1): REST only (one GraphQL mutation for a pull request's draft state, HOT-30), with the GitHub identity each
-operation's pre-check resolved for its task owner (`ops.executor`, `github.identity`, KOR-47; the owner is
-`credentials.acting.identity_user`'s, ADR-636); checkout, commit and push (RUN-10) in their own modules; the issue
-types, the pull-request list and the connection request (KOR-25) in `issues`, `pull_list` and `connection`; the identity
-list (KOR-47) in `listing`; the merge of a pull request's base into the workspace (KOR-48) in `merge_base`; reviews and
-checks (KOR-51) in `merge`; the merge of a pull request as the hub's merge request, never a merge of the device
-(ADR-1905), in `merge_answer`; the change of a pull request's title, text, draft state and
-labels (HOT-30) in `pull_update`; the commits of a repository as a Git bundle (HOT-58) in `bundle`; the commits of a
-pull request with GitHub's verification (FIX-03) in `push`; the logs of failed GitHub Actions jobs and the re-run of a
-run (ADR-552) in `actions`; the start of an allowed workflow (ADR-1259) in `dispatch`."""
+section 12.1): REST, Git data over the Git protocol (ADR-370) and one GraphQL mutation for a draft (HOT-30), with the
+GitHub identity each operation's pre-check resolved for its task owner (`ops.executor`, `github.identity`, KOR-47; the
+owner is `credentials.acting.identity_user`'s, ADR-636); checkout, commit and push (RUN-10) in their own modules; the
+issue types, the pull-request list and the connection request (KOR-25) in `issues`, `pull_list` and `connection`; the
+identity list (KOR-47) in `listing`; the merge of a pull request's base into the workspace (KOR-48) in `merge_base`;
+reviews and checks (KOR-51) in `merge`; the merge of a pull request as the hub's merge request, never a merge of the
+device (ADR-1905), in `merge_answer`; the change of a pull request's title, text, draft state and labels (HOT-30) in
+`pull_update`; the commits of a repository as a Git bundle (HOT-58) in `bundle`; the commits of a pull request with
+GitHub's verification (FIX-03) in `push`; the logs of failed GitHub Actions jobs and the re-run of a run (ADR-552) in
+`actions`; the start of an allowed workflow (ADR-1259) in `dispatch`.
+"""
 
 from __future__ import annotations
 

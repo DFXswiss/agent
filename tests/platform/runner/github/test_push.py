@@ -19,7 +19,7 @@ from agent_runner.github.op_prechecks import PRECHECKS
 
 from ..sync.fakehub import CONTRACTS
 from .conftest import PUBLIC, REPO, GitHub
-from .run10_kit import R10, MockDouble, known_user, refused, run10, world
+from .run10_kit import R10, MockDouble, known_user, refused, rest, run10, world
 
 SCHEMAS = SchemaSet(CONTRACTS)
 
@@ -106,7 +106,7 @@ def test_push_creates_then_fast_forwards_then_leaves_alone(store_dsn: str, start
         start = len(r.journal())
         back = await r.run(sid, "github.push", {"repo": REPO, "branch": "work", "commit_sha": first})
         assert (back.state, back.error_code) == ("failed", "non_fast_forward")
-        assert r.journal()[start:] == [TIP]  # the daemon knows the graph since its commits
+        assert rest(r.journal()[start:]) == []  # whether the one contains the other is told by the commits themselves
         assert refs(github)["refs/heads/work"] == second
 
     run10(store_dsn, github, tmp_path, body)

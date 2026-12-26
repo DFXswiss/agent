@@ -115,7 +115,7 @@ def test_pull_and_triage_write_through_the_existing_fork_and_the_pull_request_co
         assert refs(github, FORK)["refs/heads/main"] == upstream  # merge-upstream first
         assert refs(github, FORK)["refs/heads/work"] == upstream
         assert "refs/heads/work" not in refs(github, REPO)
-        assert writes(github) == [f"POST /repos/{FORK}/merge-upstream", f"POST /repos/{FORK}/git/refs"]
+        assert writes(github) == [f"POST /repos/{FORK}/merge-upstream", f"POST /{FORK}.git/git-receive-pack"]
 
         root = await checked_out(r, sid)
         (root / README).write_text("changed in the fork\n")
@@ -187,7 +187,7 @@ def test_a_branch_of_a_new_fork_is_created_after_the_fork(
         assert writes(github) == [
             f"POST /repos/{REPO}/forks",
             f"POST /repos/{NEW_FORK}/merge-upstream",
-            f"POST /repos/{NEW_FORK}/git/refs",
+            f"POST /{NEW_FORK}.git/git-receive-pack",
         ]
 
     run10(store_dsn, github, tmp_path, body, token=READER)
@@ -242,7 +242,7 @@ def test_an_identity_with_the_right_to_push_writes_to_the_repository_as_before(
         pull = ok(await r.run(sid, "github.create_pull_request", params), "github.create_pull_request")
         assert "fork" not in pull
         assert [path for path in github.paths() if "fork" in path or "merge-upstream" in path] == []
-        assert writes(github) == [f"POST /repos/{REPO}/git/refs", f"POST /repos/{REPO}/pulls"]
+        assert writes(github) == [f"POST /{REPO}.git/git-receive-pack", f"POST /repos/{REPO}/pulls"]
 
     run10(store_dsn, github, tmp_path, body)
 
@@ -459,6 +459,8 @@ A_FORK = {
     "owner": {"login": "octo-user"},
     "permissions": {"push": True},
 }
+A_TIP: Answer = (200, {"object": {"sha": "a" * 40}})
+"""GitHub's answer for a branch that is there."""
 
 
 def run(body: Callable[[], Coroutine[Any, Any, None]]) -> None:
@@ -551,7 +553,7 @@ def test_a_new_fork_is_waited_for_until_its_default_branch_is_there() -> None:
     routed = {"repo": None, "owner": "octo-user", "create": True}
 
     async def body() -> None:
-        ready: list[Answer] = [(404, "Not Found"), (409, "Git Repository is empty."), (200, {"object": {}})]
+        ready: list[Answer] = [(404, "Not Found"), (409, "Git Repository is empty."), A_TIP]
         async with client({create: (202, made_fork), ref: ready}) as made:
             assert await fork.ensure(made, REPO, routed) == (FORK, f"https://github.com/{FORK}")
         async with client({create: (202, made_fork), ref: (404, "Not Found")}) as made:
@@ -604,7 +606,7 @@ def test_the_pull_request_route_needs_a_fork_with_the_head() -> None:
             assert await fork.pull_route(made, REPO, READ_ONLY, "work") is None  # no fork at all
         async with client({USER: LOGIN, own: (200, A_FORK)}) as made:
             assert await fork.pull_route(made, REPO, READ_ONLY, "work") is None  # the fork lacks the head
-        async with client({USER: LOGIN, own: (200, A_FORK), ref: (200, {})}) as made:
+        async with client({USER: LOGIN, own: (200, A_FORK), ref: A_TIP}) as made:
             assert await fork.pull_route(made, REPO, READ_ONLY, "work") == {"repo": FORK, "head": "octo-user:work"}
         async with client({USER: LOGIN, own: (200, A_FORK), ref: (502, "down")}) as made:
             with pytest.raises(GitHubError):

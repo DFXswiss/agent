@@ -44,6 +44,7 @@ from ..credentials.identity_kit import session_of
 from ..credentials.kit import ALICE, RELEASED_WG, Env, github_body, kit_env, make_record
 from ..sync.fakehub import CONTRACTS
 from .conftest import OTHER_TOKEN, REPO, TOKEN, GitHub
+from .run10_kit import no_pushes
 
 SCHEMAS = SchemaSet(CONTRACTS)
 AT = "2026-12-06T00:00:00.000Z"
@@ -318,13 +319,19 @@ def test_get_pull_request_fits_a_large_pull_request_into_one_event(store_dsn: st
     asyncio.run(main())
 
 
-def test_create_branch_from_a_branch_or_sha_and_branch_exists(store_dsn: str, github: GitHub) -> None:
+def test_create_branch_from_a_branch_or_sha_and_branch_exists(
+    store_dsn: str, github: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
     async def body(env: Env) -> None:
         main_sha = github.repo()["refs"]["refs/heads/main"]
         result = await execute(env, "github.create_branch", {"repo": REPO, "branch": "work", "from": "main"})
         assert result == {"branch": "work", "sha": main_sha}
         assert github.repo()["refs"]["refs/heads/work"] == main_sha
-        assert github.journal() == [f"GET /repos/{REPO}/git/ref/heads/main", f"POST /repos/{REPO}/git/refs"]
+        assert github.journal() == [
+            f"POST /{REPO}.git/git-upload-pack",
+            f"GET /{REPO}.git/info/refs?service=git-receive-pack",
+            f"POST /{REPO}.git/git-receive-pack",
+        ]
         assert (await execute(env, "github.create_branch", {"repo": REPO, "branch": "w2", "from": main_sha}))[
             "sha"
         ] == main_sha
@@ -339,6 +346,7 @@ def test_create_branch_from_a_branch_or_sha_and_branch_exists(store_dsn: str, gi
         assert again == {"branch": "work", "sha": main_sha}
         other = await fails(env, "github.create_branch", {"repo": REPO, "branch": "work", "from": "feature"}, attempt=2)
         assert other.code == "branch_exists"
+        no_pushes(monkeypatch)  # GitHub's REST answer names what is wrong
         github.faults({"route": "POST /repos/{owner}/{repo}/git/refs", "kind": "error", "status": 500, "times": 1})
         server = await fails(env, "github.create_branch", {"repo": REPO, "branch": "w5", "from": "main"})
         assert (server.code, server.retryable) == ("upstream_error", True)
@@ -373,7 +381,6 @@ def test_create_branch_maps_a_409_to_branch_exists(store_dsn: str) -> None:
                 env, "github.create_branch", {"repo": "o/r", "branch": "b", "from": "main"}, attempt=2
             )
             assert unreadable.code == "branch_exists"
-            assert branches.ref_path("feature/x y") == "feature/x%20y"
 
     asyncio.run(main())
 

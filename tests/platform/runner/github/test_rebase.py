@@ -517,7 +517,7 @@ def test_too_many_blob_reads() -> None:
     async def main() -> None:
         git2, _ = world()
         async with client_for(git2) as github:
-            reads = rebase._Reads(github, FORK)
+            reads = rebase._Reads(github, FORK, UPSTREAM)
             reads.count = rebase.MAX_BLOB_READS
             assert await reads.blob(None) is None
             with pytest.raises(OperationFailed) as failed:

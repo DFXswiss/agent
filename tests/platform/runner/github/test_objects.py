@@ -102,7 +102,7 @@ def test_one_file_changed_on_both_sides_brings_at_most_one_blob_per_side(
     real = gitwire.fetch_request
 
     def request(wants: Any, **how: Any) -> bytes:
-        if not how.get("filtered"):  # the commits and the trees come without blobs
+        if not how.get("filtered") and not how.get("depth"):  # commits and trees come without blobs, a checkout whole
             asked.append(list(wants))
         return real(wants, **how)
 
