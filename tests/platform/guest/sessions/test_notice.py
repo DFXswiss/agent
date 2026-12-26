@@ -198,9 +198,11 @@ def test_the_notice_text_with_skills(schemas: SchemaSet) -> None:
     )
     whole = harness.notice(["S."], [], [], harness.SkillsChange([("a", "About a.")], whole=True))
     assert whole == f"{harness.NOTICE_PREFIX}S.\n\n{harness.SKILLS_REPLACED_SENTENCE}\n- a: About a."
+    removed = harness.notice(["S."], [], [], harness.SkillsChange((), ["a", "b"]))
+    assert removed == f"{harness.NOTICE_PREFIX}S.\n\n{harness.SKILLS_REMOVED_SENTENCE}\n- removed: a\n- removed: b"
     none = harness.notice(["S."], [], [], harness.SkillsChange((), ["a"], present=False))
     assert none == f"{harness.NOTICE_PREFIX}S.\n\n{harness.NO_SKILLS_SENTENCE}"
-    for value in (told, whole, none):
+    for value in (told, whole, removed, none):
         assert schemas.errors("mcp/objects.json#/$defs/session_notice", value) == []
 
 
@@ -210,6 +212,9 @@ def test_a_notice_asks_to_read_a_skill_again_only_before_its_use() -> None:
         assert "read a skill of" in text
         assert "before you use it, also when you read it earlier" in text
     assert harness.SKILLS_REST_SENTENCE.endswith("and one it does not name no longer applies.")
+    # a list of removed skills only: none of them can be read again
+    assert "again" not in harness.SKILLS_REMOVED_SENTENCE
+    assert "no longer applies, also when you read it earlier" in harness.SKILLS_REMOVED_SENTENCE
 
 
 @pytest.mark.parametrize("whole", [False, True])

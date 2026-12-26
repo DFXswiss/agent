@@ -39,11 +39,12 @@ Line numbers refer to fc9d22e.
 - risk: medium
 
 ### AD-02  The device reads an organization's skill set from GitHub with its own time limits and retries
-- where: `src/agent_runner/skills/fetch.py` `load` (287), `pin` (144), `_take` (178), `trim` (225); `src/agent_runner/skills/manifest.py` `plan` (229), `check_skill` (282), `fits_guest` (294)
+- where: `src/agent_runner/skills/fetch.py` `load` (287), `pin` (144), `_take` (178), `trim` (225); `src/agent_runner/skills/manifest.py` `plan` (229), `check_skill` (282), `fits_guest` (294), `fits_pasting_guest` (303)
 - names: `agent_runner.skills.fetch:load`, `agent_runner.skills.fetch:REQUEST_TIMEOUT_S`, `agent_runner.skills.fetch:LOAD_TIMEOUT_S`, `agent_runner.skills.fetch:TOTAL_TIMEOUT_S`, `agent_runner.skills.fetch:MIN_ATTEMPT_S`, `agent_runner.skills.fetch:RETRY_DELAYS_S`, `agent_runner.skills.fetch:CACHE_BYTES`, `agent_runner.skills.manifest:plan`, `agent_runner.skills.manifest:check_skill`,
-  `agent_runner.skills.manifest:fits_guest`
+  `agent_runner.skills.manifest:fits_guest`, `agent_runner.skills.manifest:fits_pasting_guest`, `agent_runner.skills.manifest:PASTED_BLOCK_CHARS`, `agent_runner.skills.manifest:PASTED_BACKTICKS`
 - kind: retry-policy, threshold, policy-check, local-state
 - decides: that the set is pinned and read with the task owner's own GitHub connection, how long one request, one attempt and the whole load may take (30, 300, 480 s), that `source_unreachable` is tried again after 5 and 20 s, which files of the repository form a valid set (the manifest's limits and checks), and which sets the device keeps per commit.
+  Also which valid set is too large for a guest that pastes every `SKILL.md` into the harness (a block over 57 344 characters or more than 64 backticks in a row).
 - inputs: the source of the setting, the owner's cached `github` record, GitHub's answers, the device's clock and its cache directory.
 - hub knows today: the outcome per start (`session.skills` audit row: outcome, origin, SHA, number of skills, error).
 - two devices differ: the same start succeeds on one device and fails `source_unreachable` on another with other limits or an older version; a device with a kept set answers from its cache while another reads GitHub; a different version accepts a different set.
@@ -57,6 +58,7 @@ Line numbers refer to fc9d22e.
 - names: `agent_runner.skills.session_request:amend`, `agent_runner.skills.session_request:CATCH_UP_S`, `agent_runner.skills.session_request:_caught_up`, `agent_runner.skills.settings:load`
 - kind: choose, admit, threshold
 - decides: the source of a session (the workgroup's override, else the organization's source), how long the device catches up on the settings before it fails the start `settings_unreadable` (20 s), and that a start fails `skills_unavailable` or `guest_outdated` instead of starting without the set.
+  A set over the bounds of `fits_pasting_guest` (AD-02) is `guest_outdated` as well on a guest without `ADR-433-on-demand`.
 - inputs: the verified `settings.skills` events the device kept, its inbox state, a probe of the hub, the guest's features.
 - hub knows today: the settings events (sealed) and the outcome of each start; it does not decide which source applies.
 - two devices differ: a device that has not caught up fails the start that another device makes; a device of another version resolves an override differently.

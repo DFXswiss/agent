@@ -1538,8 +1538,9 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: retry-policy, threshold, policy-check, local-state
-  - Where: `src/agent_runner/skills/fetch.py` `load` (287), `pin` (144), `_take` (178), `trim` (225); `src/agent_runner/skills/manifest.py` `plan` (229), `check_skill` (282), `fits_guest` (294)
+  - Where: `src/agent_runner/skills/fetch.py` `load` (287), `pin` (144), `_take` (178), `trim` (225); `src/agent_runner/skills/manifest.py` `plan` (229), `check_skill` (282), `fits_guest` (294), `fits_pasting_guest` (303)
   - Decides: that the set is pinned and read with the task owner's own GitHub connection, how long one request, one attempt and the whole load may take (30, 300, 480 s), that `source_unreachable` is tried again after 5 and 20 s, which files of the repository form a valid set (the manifest's limits and checks), and which sets the device keeps per commit.
+    Also which valid set is too large for a guest that pastes every `SKILL.md` into the harness (a block over 57 344 characters or more than 64 backticks in a row).
   - Package: WP-33
 - ID: AD-03
   - Risk: medium
@@ -1547,6 +1548,7 @@ covers that.
   - Kind: choose, admit, threshold
   - Where: `src/agent_runner/skills/session_request.py` `amend` (136), `_caught_up` (57); `src/agent_runner/skills/settings.py` `load` (86)
   - Decides: the source of a session (the workgroup's override, else the organization's source), how long the device catches up on the settings before it fails the start `settings_unreadable` (20 s), and that a start fails `skills_unavailable` or `guest_outdated` instead of starting without the set.
+    A set over the bounds of `fits_pasting_guest` (AD-02) is `guest_outdated` as well on a guest without `ADR-433-on-demand`.
   - Package: WP-33
 - ID: AS-01
   - Risk: medium

@@ -105,6 +105,10 @@ SKILLS_CHANGED_SENTENCE = (
     "The organization's skills of this session changed; read a skill of this list again with"
     " `mcp__platform__read_skill` before you use it, also when you read it earlier:"
 )
+SKILLS_REMOVED_SENTENCE = (
+    "Skills of the organization were removed from this session; a skill of this list no longer applies, also when you"
+    " read it earlier:"
+)
 SKILLS_REPLACED_SENTENCE = (
     f"The organization's skills of this session; this list replaces every earlier `{SKILLS_HEADING}` block; read a"
     " skill of this list again with `mcp__platform__read_skill` before you use it, also when you read it earlier:"
@@ -479,14 +483,16 @@ def _skill_line(name: str, description: str) -> str:
 
 def skills_notice(change: SkillsChange, room: int) -> str:
     """What a session notice says about the skills (ADR-433 section 4): the removed ones by name, the new and changed
-    ones with their descriptions - or, when what the conversation knows is unknown (``whole``), the whole set. Lines
+    ones with their descriptions - or, when what the conversation knows is unknown (``whole``), the whole set. The first
+    sentence, always told, asks to read a listed skill again unless every listed one was removed. Lines
     that do not fit ``room`` give way to ``SKILLS_REST_SENTENCE``, which is always told when one is left out, also when
     ``room`` is too small for it."""
     if not change.present:
         return NO_SKILLS_SENTENCE
     lines = [f"- removed: {inline(name)}" for name in change.removed]
     lines += [_skill_line(name, text) for name, text in change.listed]
-    text = SKILLS_REPLACED_SENTENCE if change.whole else SKILLS_CHANGED_SENTENCE
+    changed = SKILLS_CHANGED_SENTENCE if change.listed else SKILLS_REMOVED_SENTENCE
+    text = SKILLS_REPLACED_SENTENCE if change.whole else changed
     if len("\n".join([text, *lines])) <= room:
         return "\n".join([text, *lines])
     parts = ("\n".join([text, *lines[:count], SKILLS_REST_SENTENCE]) for count in range(len(lines), 0, -1))
@@ -502,7 +508,7 @@ def notice(
     """The session notice (see the module docstring); every line of ``current`` when ``known`` is None. ``skills``
     (ADR-433 section 4): what changed in the organization's skills since the conversation learned them
     (``skills_notice``), at most ``SKILLS_NOTICE_CHARS`` characters and only as many as the facts leave of
-    ``NOTICE_CHARS``."""
+    ``NOTICE_CHARS``, except that its fixed sentences are told even when the facts leave less."""
     changed = [line for line in current if known is None or line not in known]
     text = NOTICE_PREFIX + " ".join(sentences or [CHANGED_SENTENCE])
     if changed:

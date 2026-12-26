@@ -187,12 +187,14 @@ organization the team's skills, the same for everybody, pinned and visible.
      When the set of this start differs, one session notice, the same that tells changed facts, names the new and
      changed skills with their descriptions and the removed ones, and asks to read a listed skill again before it is used
      (`sessions.notice_keys`, `take_notice`, `harness.skills_notice`).
+     When skills were only removed, it says instead that the listed ones no longer apply.
      When what the conversation knows is unknown - after a restore, or by a meta file of an earlier guest, which kept
      one digest for the whole block - the notice carries the whole list and says that it replaces every earlier block.
      Claude Code (2.1.89 and later) adds at most 10 000 characters of a hook's context to the conversation, shared with
      the sender line, the draft pull request notice, the waiting instruction and a ping notice, so the part about the
      skills takes at most 3 000 characters, and less when the facts leave less of 5 000.
-     What does not fit gives way to a sentence that asks to list the current set with `read_skill`.
+     What does not fit gives way to a sentence that asks to list the current set with `read_skill`; that sentence and
+     the first one are told even when the facts leave less room than they need.
      A program without hooks gets the notice with its first prompt.
      The current set is always what `read_skill` lists, also after a compaction.
 5. **Recorded, and loud on failure.**
