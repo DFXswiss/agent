@@ -1,0 +1,28 @@
+[
+  {
+    "type": "subagent.instruct",
+    "params": {
+      "session_id": "019a0c3d-1000-7000-8000-00000000003d",
+      "prompt": "Both follow from `hub/settings.py`. 1. Name it `retry_wait_s`, whole seconds like every other setting, default 20. 2. A bad value raises `SettingError` through `seconds`, so the hub does not start. Add it to `load` and to `docs/settings.md`, with a test, push to #44 and answer with the head."
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "subagent.request",
+    "params": {
+      "purpose": "Review 1 of #44",
+      "profile": "review",
+      "prompt": "Review pull request #44 of example-org/retry-hub at the head `86315c70d7b961c6a4d1cf761be138ea8b7a3567` and record your verdict with `review.verdict`."
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.update_pull_request",
+    "params": {
+      "repo": "example-org/retry-hub",
+      "number": 44,
+      "draft": false
+    },
+    "status": "succeeded"
+  }
+]
