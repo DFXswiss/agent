@@ -725,7 +725,7 @@ def _run_sizes(cpus: int, classes: tuple[str, ...]) -> tuple[int, int]:
     return max(memory_mib(cpus, name) for name in classes), max(disk.need_mib(cpus, name) for name in classes)
 
 
-def _dispatch_run(  # noqa: PLR0911 - closed, duplicate, placed, waiting, ended and unjudged answer apart
+def _dispatch_run(  # noqa: PLR0911, PLR0912 - closed, duplicate, placed, waiting, ended and unjudged answer apart
     db: room.Connection,
     device: UUID,
     req: Request,
@@ -830,7 +830,7 @@ def _model_refused(db: room.Connection, req: Request, now: datetime) -> dict[str
     message = runrelay.refusal(db, req.session_id, req.model.models, allowed)
     if message is not None:
         return {"state": IMPOSSIBLE, "reason": MODEL, "message": message}
-    runrelay.bind(db, req.operation_id, req.session_id, req.model.models, req.model.max_tokens, now)
+    runrelay.bind(db, req.operation_id, req.session_id, req.model.models, req.model.max_tokens, now=now)
     return None
 
 

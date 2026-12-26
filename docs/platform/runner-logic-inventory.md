@@ -3702,7 +3702,7 @@ covers that.
   - Risk: low
   - Verdict: stays
   - Kind: schedule, measure-decide
-  - Where: `src/agent_runner/relay/loop.py` `Relay.run_pass`, `PASS_S`, `WINDOW_S`, `quota_body`; `src/agent_runner/relay/server.py` `Relay.handle`; `src/agent_runner/relay/resolver.py` `ExecutorResolver.secret`; `src/agent_runner/relay/secrets.py` `CentralSecrets.take`, `import_pool`; `src/agent_runner/relay/tasks.py` `run`; `src/agent_runner/relay/runs.py` `Runs.run_pass`, `Meter`, `LIFETIME`, `PARALLEL`
+  - Where: `src/agent_runner/relay/loop.py` `Relay.run_pass`, `PASS_S`, `WINDOW_S`, `quota_body`; `src/agent_runner/relay/server.py` `Relay.handle`; `src/agent_runner/relay/resolver.py` `ExecutorResolver.secret`; `src/agent_runner/relay/secrets.py` `CentralSecrets.take`, `import_pool`; `src/agent_runner/relay/tasks.py` `run`; `src/agent_runner/relay/runs.py` `Runs.run_pass`, `Meter`
   - Decides: the central model relay and the operator's central secrets run only in a central executor (`RELAY_URL`, `RELAY_LISTEN`; ADR-538 section 1: a principal of the platform, never a runner device): it issues and ends grants as the hub lists the sessions, serves the hub's current order, takes the newest version of a secret and reports one quota reading per access per `WINDOW_S`.
     No runner device runs it.
     It holds a placed test run to the models and the token limit the hub bound to it, with at most `PARALLEL` requests at once and a grant that ends with the run and after `LIFETIME` (ADR-2970).

@@ -83,7 +83,7 @@ def refusal(
 
 
 def bind(
-    connection: Connection, operation: UUID, session: UUID, models: Sequence[str], max_tokens: int, now: datetime
+    connection: Connection, operation: UUID, session: UUID, models: Sequence[str], max_tokens: int, *, now: datetime
 ) -> None:
     """Bind the models and the limit to the operation (module docstring); the caller holds the placement lock and read
     that the operation has none (`agent_hub.runplace.store.check_operation`)."""

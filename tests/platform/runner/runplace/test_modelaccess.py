@@ -15,6 +15,8 @@ from agent_runner.workvm import jobs
 PLACEMENT = "0193002d-0000-7000-8000-000000000011"
 GRANT = "0193002d-0000-7000-8000-000000000012"
 KEY = "A" * 43
+PRINTED = KEY.encode()
+"""The key as the helper prints it."""
 WAITING = {"state": "accepted", "go": False, "relay": {"state": "waiting"}}
 UNSERVED = {"state": "accepted", "go": False, "relay": {"state": "unserved"}}
 GRANTED = {"state": "accepted", "go": False, "relay": {"state": "granted", "grant_id": GRANT, "sealed": "c" * 64}}
@@ -22,7 +24,7 @@ VERSION = f"{jobs.RELAY_HELPER}\n".encode()
 
 
 def obtain(
-    answers: list[Mapping[str, Any]], *, version: bytes = VERSION, key: bytes | Exception = KEY.encode()
+    answers: list[Mapping[str, Any]], *, version: bytes = VERSION, key: bytes | Exception = PRINTED
 ) -> tuple[modelaccess.Access | str, list[str], float]:
     now, keys = [0.0], []
 

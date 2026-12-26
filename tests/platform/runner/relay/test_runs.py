@@ -11,7 +11,6 @@ import socket
 import threading
 import time
 from collections.abc import Mapping
-from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
@@ -536,7 +535,7 @@ def test_a_stream_is_counted_to_its_end_also_without_its_client(rig: Rig, provid
     ],
 )
 def test_a_request_outside_the_limits_never_reaches_the_provider(
-    rig: Rig, provider: tuple[Provider, str], body: bytes, found: runs.Meter, status: int, reason: str
+    rig: Rig, provider: tuple[Provider, str], *, body: bytes, found: runs.Meter, status: int, reason: str
 ) -> None:
     double, upstream = provider
     place(rig, upstream, found)
@@ -589,7 +588,7 @@ def test_a_client_gone_before_the_head_still_counts(rig: Rig, provider: tuple[Pr
 
     class Upstream:
         status = 200
-        chunks = [b'{"usage": {"output_tokens": 9}}', b""]
+        chunks = iter((b'{"usage": {"output_tokens": 9}}', b""))
 
         def getheaders(self) -> list[tuple[str, str]]:
             return []
@@ -598,7 +597,7 @@ def test_a_client_gone_before_the_head_still_counts(rig: Rig, provider: tuple[Pr
             return None
 
         def read1(self, _size: int) -> bytes:
-            return self.chunks.pop(0)
+            return next(self.chunks)
 
     class Handler:
         close_connection = False

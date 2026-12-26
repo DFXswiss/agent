@@ -25,7 +25,6 @@ grants of the sessions (`grants`, `loop`) and never touches them:
 from __future__ import annotations
 
 import json
-import re
 import secrets
 import threading
 from collections.abc import Awaitable, Callable, Mapping
@@ -120,9 +119,9 @@ def _item(value: object) -> Listed | None:
     found = families.FAMILIES.get(family) if isinstance(family, str) else None
     if found is None or found.wire is not wires.ANTHROPIC_MESSAGES:
         return None
-    if access is not None and not isinstance(access, Mapping):
-        return None
-    if grant_id is not None and not (isinstance(grant_id, str) and books.UUID_RE.fullmatch(grant_id)):
+    if (access is not None and not isinstance(access, Mapping)) or (
+        grant_id is not None and not (isinstance(grant_id, str) and books.UUID_RE.fullmatch(grant_id))
+    ):
         return None
     session = books.Listed(str(ids[1]), "", str(ids[2]), str(ids[3]), key, found.name, access, grant_id)
     return Listed(str(placement), key, *ask, session)
