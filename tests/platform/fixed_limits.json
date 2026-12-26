@@ -347,6 +347,7 @@
    "TYPED_MAX": "size"
   },
   "src/agent_guest/fetch.py": {
+   "ANSWER_MAX_BYTES": "size",
    "MAX_ARCHIVE_BYTES": "size",
    "URL_MAX": "size"
   },
@@ -1320,7 +1321,9 @@
   "src/agent_runner/github/checkout.py": {
    "ARCHIVE_LIMIT": "page",
    "CONTENT_LIMITS": "size",
-   "LINK_MAX": "size"
+   "COUNT_MAX": "integer",
+   "LINK_MAX": "size",
+   "PATH_MAX": "size"
   },
   "src/agent_runner/github/client.py": {
    "MAX_BODY_BYTES": "size",

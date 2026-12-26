@@ -74,7 +74,10 @@ JOURNAL_MARGIN_S = 10.0
 DEFAULT_JOURNAL_LIMIT = 200
 FILES_TIMEOUT_S = 600.0
 FETCH_ANSWER_MAX_BYTES = 64 * 1024 * 1024
-"""Bound of the answer of `files/fetch`: the listing of at most 100 000 files with their paths and blobs."""
+"""Bound of the answer of `files/fetch`: the listing of at most 100 000 files with their paths and blobs. The guest
+measures its serialized answer against the same bound (`agent_guest.fetch.ANSWER_MAX_BYTES`) before anything moves into
+place and refuses a larger one with `answer_too_large`, on which the checkout takes the runner's way; an answer over it
+here is a protocol error."""
 CONTEXT_TIMEOUT_S = 3600.0
 """Read and write limit of a context export or stage (archives of several GiB through the forwarded socket)."""
 RESTORE_CREATE_TIMEOUT_S = 300.0

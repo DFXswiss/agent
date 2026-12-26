@@ -366,7 +366,7 @@ State on 2026-12-24 (`develop` 0081b9a; ML-15 and the switches at `develop` 6be6
 - Package: ML-06
   - Title: The guest speaks to the hub itself: control, jobs, outbox and results of a VM no longer pass the runner (`guestlink/client.py`, `workvm/shell.py` `VmShell`)
   - State: the first part (the work VM's guest links itself to the hub and reports its health) merged, behind the switch `guest_hub_link` (its environments in `src/agent_hub/features.json`): #2235 (`develop` 6a86e41) and its follow-up #2336 (`develop` 53e725a)
-  - In work: #2902 (open draft), the checkout fetched in the session VM: the runner hands the guest only GitHub's short-lived codeload link of the commit's archive (D-2020-14), the guest downloads, repacks and imports it and answers the listing, behind the guest change `GUEST-FILES-FETCH` and no switch ([contracts/changes/ML-06.md](../../contracts/changes/ML-06.md))
+  - In work: #2902 (open draft), the checkout fetched in the session VM: the runner hands the guest only GitHub's short-lived codeload link of the commit's archive (as ML-20's hand-over), the guest downloads, repacks and imports it and answers the listing, behind the guest change `GUEST-FILES-FETCH` and no switch ([contracts/changes/ML-06.md](../../contracts/changes/ML-06.md))
   - Left: the rest of the session VMs, the test-run and CI polls and the guests' control, jobs, outbox and results ([contracts/changes/ML-06.md](../../contracts/changes/ML-06.md))
   - Depends on: ML-03; with ADR-538 section 4a, WP-10, WP-11 and the gaps of ADR-1774; may be split by VM kind
   - Release first: yes, golden, runner and hub

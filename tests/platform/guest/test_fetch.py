@@ -1,18 +1,27 @@
 """``POST /v1/sessions/{id}/files/fetch`` and ``agent_guest.fetch`` (guest change ``GUEST-FILES-FETCH``, ML-06):
 the control process downloads a commit's tarball behind the codeload link the runner hands it - no proxy, no redirect,
-bounded -, repacks it with the rules of the runner's ``tarsafe.repack`` and imports it, and answers the listing the
-runner records; a refused link, download or archive changes nothing in the workspace."""
+bounded by one deadline -, repacks it with the rules of the runner's ``tarsafe.repack`` and imports it, and answers the
+listing the runner records; a refused link, an incomplete download or archive (also one cut at a member boundary), an
+answer over the runner's bound, a full disk or the end of the deadline changes nothing in the workspace. The production
+TLS connection is exercised against a local server with a test CA."""
 
 from __future__ import annotations
 
+import contextlib
+import errno
 import gzip
 import hashlib
 import http.client
 import io
+import json
 import os
+import socket
+import ssl
 import stat
 import tarfile
 import threading
+import time
+import zlib
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -20,6 +29,7 @@ from typing import Any, ClassVar
 
 import pytest
 
+from agent_doubles.mail.testca import DoubleCA
 from agent_guest import fetch, files, tmux
 from agent_guest.control import ControlContext
 from agent_guest.control_routes import capture as capture_routes
@@ -102,18 +112,60 @@ TRUNCATED = gzip.compress(tarball(member(f"{TOP}/a", b"y" * 5000), compressed=Fa
 """A complete gzip stream of a tar that ends inside the data of its member."""
 
 
+def cut_archive() -> tuple[bytes, bytes]:
+    """A tarball and a prefix of it that ends exactly after a member: the deflate stream is flushed there, so the prefix
+    inflates to whole members and nothing more - neither the tar's end blocks nor the gzip trailer follow."""
+    plain = tarball(
+        member(TOP, kind=tarfile.DIRTYPE, mode=0o755),
+        member(f"{TOP}/a", b"y" * 600),
+        member(f"{TOP}/b", b"z"),
+        compressed=False,
+    )
+    cut = boundary(plain)
+    deflate = zlib.compressobj(wbits=31)
+    head = deflate.compress(plain[:cut]) + deflate.flush(zlib.Z_FULL_FLUSH)
+    return head + deflate.compress(plain[cut:]) + deflate.flush(), head
+
+
+def boundary(plain: bytes) -> int:
+    """The offset of the header of the last member of a plain tar: the end of the member before it."""
+    with tarfile.open(fileobj=io.BytesIO(plain)) as archive:
+        return archive.getmembers()[-1].offset
+
+
+def unended() -> bytes:
+    """A complete gzip stream of a tar cut at a member boundary: its gzip trailer holds, its end blocks are missing."""
+    plain = tarball(member(TOP, kind=tarfile.DIRTYPE), member(f"{TOP}/a", b"y"), member(f"{TOP}/b"), compressed=False)
+    return gzip.compress(plain[: boundary(plain)])
+
+
+def trailing_junk() -> bytes:
+    """A tar with a block that is no header after a member, which `tarfile` reads as a clean end."""
+    plain = tarball(member(TOP, kind=tarfile.DIRTYPE), member(f"{TOP}/a", b"y"), member(f"{TOP}/b"), compressed=False)
+    return gzip.compress(plain[: boundary(plain)] + b"junk" * 256)
+
+
 def blob(data: bytes, *, sha256: bool = False) -> str:
     prefix = f"blob {len(data)}\0".encode()
     return (hashlib.sha256 if sha256 else hashlib.sha1)(prefix + data).hexdigest()
 
 
 class Served:
-    """A local HTTP server that answers every `GET` with `status` and `body`; the download connects to it instead of
-    the codeload host (`fetch._connection`)."""
+    """A local HTTP server that answers every `GET` with `status` and `body` (with a `Content-Length` of `length`: -1
+    the body's own, None none, so the closed connection ends the body); `chunked` instead sends these bytes as a
+    chunked body, and `stall` waits that long after the head. The download connects to it instead of the codeload
+    host (`fetch._connection`, or the production connection with `socket.create_connection` redirected)."""
 
     status: ClassVar[int] = 200
     body: ClassVar[bytes] = b""
+    length: ClassVar[int | None] = -1
+    chunked: ClassVar[bytes | None] = None
+    stall: ClassVar[float] = 0.0
     headers: ClassVar[list[dict[str, str]]] = []
+
+    @classmethod
+    def reset(cls) -> None:
+        cls.status, cls.body, cls.length, cls.chunked, cls.stall, cls.headers = 200, repository(), -1, None, 0.0, []
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -122,36 +174,50 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_response(Served.status)
         if Served.status in (301, 302):
             self.send_header("Location", "https://example.com/elsewhere")
-        self.send_header("Content-Length", str(len(Served.body)))
+        if Served.chunked is not None:
+            self.send_header("Transfer-Encoding", "chunked")
+        elif Served.length is not None:
+            self.send_header("Content-Length", str(len(Served.body) if Served.length < 0 else Served.length))
         self.end_headers()
-        self.wfile.write(Served.body)
+        time.sleep(Served.stall)
+        with contextlib.suppress(OSError):  # a client that gave up on a stalled answer closed its end
+            self.wfile.write(Served.body if Served.chunked is None else Served.chunked)
 
     def log_message(self, format: str, *args: Any) -> None:
         """Quiet."""
 
 
-@pytest.fixture
-def served(monkeypatch: pytest.MonkeyPatch) -> Iterator[type[Served]]:
+@contextlib.contextmanager
+def serving(tls: ssl.SSLContext | None = None) -> Iterator[int]:
+    """The server of `Served` on a free port of the loopback, with TLS of `tls`; its port."""
     server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    if tls is not None:
+        server.socket = tls.wrap_socket(server.socket, server_side=True)
     server.daemon_threads = False  # `server_close` joins the handler threads: no test leaves a thread running
     thread = threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True)
     thread.start()
-    port = server.server_address[1]
-    hosts: list[str] = []
-
-    def connection(host: str) -> http.client.HTTPConnection:
-        hosts.append(host)
-        return http.client.HTTPConnection("127.0.0.1", port, timeout=5)
-
-    monkeypatch.setattr(fetch, "_connection", connection)
-    Served.status, Served.body, Served.headers = 200, repository(), []
     try:
-        yield Served
+        yield server.server_address[1]
     finally:
         server.shutdown()
         server.server_close()
         thread.join(5)
-        assert set(hosts) <= {fetch.CODELOAD}
+
+
+@pytest.fixture
+def served(monkeypatch: pytest.MonkeyPatch) -> Iterator[type[Served]]:
+    hosts: list[str] = []
+    Served.reset()
+    with serving() as port:
+
+        def connection(host: str, timeout: float) -> http.client.HTTPConnection:
+            hosts.append(host)
+            assert 0 < timeout <= fetch.READ_TIMEOUT_S
+            return http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
+
+        monkeypatch.setattr(fetch, "_connection", connection)
+        yield Served
+    assert set(hosts) <= {fetch.CODELOAD}
 
 
 def do_fetch(client: ControlClient, url: str = LINK, fmt: str = "sha1", directory: str = "repos/octo-org/hello") -> Any:
@@ -241,7 +307,7 @@ def test_an_answer_other_than_200_is_no_archive_and_no_redirect_is_followed(
 
 
 def test_a_failed_connection_is_fetch_failed(ws: Session, monkeypatch: pytest.MonkeyPatch) -> None:
-    def nowhere(_host: str) -> http.client.HTTPConnection:
+    def nowhere(_host: str, _timeout: float) -> http.client.HTTPConnection:
         return http.client.HTTPConnection("127.0.0.1", 9, timeout=1)  # the discard port: nothing listens
 
     monkeypatch.setattr(fetch, "_connection", nowhere)
@@ -256,11 +322,170 @@ def test_the_download_is_bounded_in_size_and_time(served: type[Served]) -> None:
         fetch.download(LINK, io.BytesIO(), limit=2999)
     assert large.value.code == "size_exceeded"
     with pytest.raises(files.FilesError) as late:
-        fetch.download(LINK, io.BytesIO(), deadline_s=-1.0)
+        fetch.download(LINK, io.BytesIO(), deadline=fetch.Deadline(-1.0))
     assert (late.value.code, late.value.cause) == ("unavailable", "fetch_failed")
     out = io.BytesIO()
     assert fetch.download(LINK, out, limit=3000) == 3000
     assert out.getvalue() == served.body
+    served.length = None  # no `Content-Length`: the closed connection ends the body
+    assert fetch.download(LINK, io.BytesIO()) == 3000
+
+
+def test_a_stalled_answer_ends_with_the_deadline_not_after_a_whole_read_timeout(served: type[Served]) -> None:
+    """Each read waits at most what is left of the one deadline of the request (`Deadline.wait`)."""
+    served.stall = 1.5
+    began = time.monotonic()
+    with pytest.raises(files.FilesError) as late:
+        fetch.download(LINK, io.BytesIO(), deadline=fetch.Deadline(0.3))
+    assert (late.value.code, late.value.cause) == ("unavailable", "fetch_failed")
+    assert time.monotonic() - began < 1.2
+
+
+def test_a_broken_answer_body_is_fetch_failed(served: type[Served]) -> None:
+    """The read's exception path: a chunked body whose chunk size is no number (`http.client.IncompleteRead`)."""
+    served.chunked = b"zz\r\nnot a chunk"
+    with pytest.raises(files.FilesError) as broken:
+        fetch.download(LINK, io.BytesIO())
+    assert (broken.value.code, broken.value.cause) == ("unavailable", "fetch_failed")
+
+
+def test_a_download_cut_at_a_member_boundary_with_its_length_is_fetch_failed(
+    ws: Session, control_client: ControlClient, served: type[Served]
+) -> None:
+    """Review 2 of #2902: the connection ends after a whole member while the `Content-Length` announced the whole
+    archive - `read1` reports no error, the count against the length does; nothing moves."""
+    whole, head = cut_archive()
+    root_of(ws).mkdir(parents=True)
+    (root_of(ws) / "kept.txt").write_text("kept")
+    served.body, served.length = head, len(whole)
+    reply = do_fetch(control_client)
+    assert (reply.status, reply.json()) == (503, {"error": "unavailable", "detail": {"cause": "fetch_failed"}})
+    assert sorted(path.name for path in root_of(ws).iterdir()) == ["kept.txt"]
+
+
+def test_a_download_cut_at_a_member_boundary_without_a_length_is_refused(
+    ws: Session, control_client: ControlClient, served: type[Served]
+) -> None:
+    """Review 2 of #2902: without a `Content-Length` the cut download arrives as if whole; its tar reads to a clean end
+    after the member, but the gzip trailer and the tar's end blocks are missing, so nothing moves."""
+    whole, head = cut_archive()
+    root_of(ws).mkdir(parents=True)
+    (root_of(ws) / "kept.txt").write_text("kept")
+    served.body, served.length = head, None
+    reply = do_fetch(control_client)
+    assert (reply.status, reply.json()) == (400, {"error": "request_invalid", "detail": {"cause": "archive_invalid"}})
+    assert sorted(path.name for path in root_of(ws).iterdir()) == ["kept.txt"]
+    served.body = whole  # the same archive whole is taken
+    reply = do_fetch(control_client)
+    assert reply.status == 200, reply.body
+    assert sorted(item["path"] for item in reply.json()["listing"]) == ["a", "b"]
+    assert sorted(path.name for path in root_of(ws).iterdir()) == ["a", "b"]
+
+
+@pytest.mark.parametrize(("names", "trusted"), [((fetch.CODELOAD,), True), (("localhost",), False)])
+def test_the_download_speaks_tls_to_port_443_with_the_default_trust(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, names: tuple[str, ...], trusted: bool
+) -> None:
+    """A38 rule 2: the production connection (`fetch._connection`) as it is - TLS with the default context, which here
+    trusts the test CA of `SSL_CERT_FILE`, and the codeload host's name checked against the certificate; only the
+    address of port 443 is led to the local server. A certificate for another name is `fetch_failed`."""
+    ca = DoubleCA.create(tmp_path / "ca", names)
+    monkeypatch.setenv("SSL_CERT_FILE", str(ca.ca_file))
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.load_cert_chain(ca.cert_file, ca.key_file)
+    Served.reset()
+    real = socket.create_connection
+    asked: list[tuple[str, int]] = []
+    out = io.BytesIO()
+    with serving(tls) as port:
+
+        def towards(address: tuple[str, int], *args: Any, **kwargs: Any) -> socket.socket:
+            asked.append(address)
+            return real(("127.0.0.1", port), *args, **kwargs)
+
+        monkeypatch.setattr(socket, "create_connection", towards)
+        try:
+            fetch.download(LINK, out)
+        except files.FilesError as error:
+            failed: tuple[str, str | None] | None = (error.code, error.cause)
+        else:
+            failed = None
+    assert asked == [(fetch.CODELOAD, 443)]
+    assert failed == (None if trusted else ("unavailable", "fetch_failed"))
+    assert out.getvalue() == (Served.body if trusted else b"")
+
+
+class Full(io.BytesIO):
+    """A file of a full disk."""
+
+    def write(self, data: Any, /) -> int:
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+
+def test_a_full_disk_while_the_archive_is_written_is_fetch_failed(
+    ws: Session, served: type[Served], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review of #2902: an `OSError` of the staging file ends as a refusal on which the runner takes its own way."""
+    with pytest.raises(files.FilesError) as full:
+        fetch.download(LINK, Full())
+    assert (full.value.code, full.value.cause) == ("unavailable", "fetch_failed")
+
+    def closing_fails(url: str, out: Any, **_: Any) -> int:
+        raise OSError(errno.ENOSPC, "No space left on device")  # as the close of the file would
+
+    monkeypatch.setattr(fetch, "download", closing_fails)
+    root_of(ws).mkdir(parents=True)
+    (root_of(ws) / "kept.txt").write_text("kept")
+    with pytest.raises(files.FilesError) as closed:
+        fetch.fetch(ws, "repos/octo-org/hello", LINK, "sha1")
+    assert (closed.value.code, closed.value.cause) == ("unavailable", "fetch_failed")
+    assert sorted(path.name for path in root_of(ws).iterdir()) == ["kept.txt"]
+
+
+def entries_size(listing: list[dict[str, str]]) -> int:
+    return sum(len(fetch.encode(entry)) + 1 for entry in listing)
+
+
+@pytest.mark.parametrize("over", ["entries", "answer"])
+def test_an_answer_over_the_runners_bound_moves_nothing(
+    ws: Session, monkeypatch: pytest.MonkeyPatch, schemas: SchemaSet, over: str
+) -> None:
+    """Review 2 of #2902: a valid repository whose listing exceeds the runner's answer bound (for example 80 000 files
+    under a long shared prefix) is refused before anything moves - early while the entries grow, or once the whole
+    answer is serialized - with the cause on which the runner takes its own way."""
+    root_of(ws).mkdir(parents=True)
+    (root_of(ws) / "kept.txt").write_text("kept")
+    whole = json.loads(fetch.install(ws, "repos/o/r", io.BytesIO(repository()), "sha1"))
+    assert schemas.errors("guest/session-files-fetch.response.json", whole) == []
+    assert len(fetch.encode(whole)) <= fetch.ANSWER_MAX_BYTES
+    bound = entries_size(whole["listing"])  # the entries fit, the whole answer with its counts does not
+    monkeypatch.setattr(fetch, "ANSWER_MAX_BYTES", bound - 1 if over == "entries" else bound)
+    with pytest.raises(files.FilesError) as large:
+        fetch.install(ws, "repos/octo-org/hello", io.BytesIO(repository()), "sha1")
+    assert (large.value.code, large.value.cause) == ("unavailable", "answer_too_large")
+    assert sorted(path.name for path in root_of(ws).iterdir()) == ["kept.txt"]
+
+
+def test_the_deadline_is_checked_inside_the_guard_right_before_the_move(ws: Session) -> None:
+    """Review of #2902: one deadline for the whole request; a survey of the scanner that uses up what was left moves
+    nothing, and an archive read after the end is refused at its first piece."""
+    root_of(ws).mkdir(parents=True)
+    (root_of(ws) / "kept.txt").write_text("kept")
+    deadline = fetch.Deadline()
+    surveyed: list[str] = []
+
+    def slow_survey(target: str, _tree: int) -> contextlib.AbstractContextManager[object]:
+        surveyed.append(target)
+        deadline.end = time.monotonic() - 1.0
+        return contextlib.nullcontext()
+
+    for late in (deadline, fetch.Deadline(-1.0)):
+        archive = io.BytesIO(repository())
+        with pytest.raises(files.FilesError) as refused:
+            fetch.install(ws, "repos/octo-org/hello", archive, "sha1", guard=slow_survey, deadline=late)
+        assert (refused.value.code, refused.value.cause) == ("unavailable", "fetch_failed")
+    assert surveyed == ["repos/octo-org/hello"]
+    assert sorted(path.name for path in root_of(ws).iterdir()) == ["kept.txt"]
 
 
 @pytest.mark.parametrize(
@@ -275,6 +500,11 @@ def test_the_download_is_bounded_in_size_and_time(served: type[Served]) -> None:
         (tarball(member(f"{TOP}/a"), compressed=False), "request_invalid", "archive_invalid"),
         (b"not an archive", "request_invalid", "archive_invalid"),
         (TRUNCATED, "request_invalid", "archive_invalid"),
+        (unended(), "request_invalid", "archive_invalid"),  # no end blocks after the last member
+        (trailing_junk(), "request_invalid", "archive_invalid"),  # a block after a member that is no header
+        (cut_archive()[1], "request_invalid", "archive_invalid"),  # no gzip trailer and no end blocks
+        (repository() + b"x", "request_invalid", "archive_invalid"),  # data after the gzip trailer
+        (repository()[:-4] + b"\0\0\0\0", "request_invalid", "archive_invalid"),  # a wrong length in the trailer
     ],
 )
 def test_an_unsafe_archive_is_refused_and_the_workspace_stays(

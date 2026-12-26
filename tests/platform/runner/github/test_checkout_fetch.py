@@ -1,9 +1,10 @@
-"""`github.checkout` through the session VM (ADR-2020 ML-06, guest change `GUEST-FILES-FETCH`, the pattern of
-D-2020-14): the runner resolves the commit, asks GitHub for the tarball without following its redirect and hands the
-guest only the short-lived codeload link; the guest (the real `agent_guest.fetch` on a temporary workspace) downloads,
-repacks and imports it and answers the listing, which the runner records exactly as its own way does. A guest without
-the change, another web host, a link the guest would refuse or a download the guest could not make keep or fall back to
-the runner's way; the guest's refusals of the archive keep the runner's codes."""
+"""`github.checkout` through the session VM (ADR-2020 ML-06, guest change `GUEST-FILES-FETCH`, the hand-over of ML-20's
+`ci.github.archive_url`): the runner resolves the commit, asks GitHub for the tarball without following its redirect and
+hands the guest only the short-lived codeload link; the guest (the real `agent_guest.fetch` on a temporary workspace)
+downloads, repacks and imports it and answers the listing, which the runner records exactly as its own way does. A
+guest without the change, another web host, a link the guest would refuse, a download the guest could not make or an
+answer over the runner's bound keep or fall back to the runner's way; the guest's refusals of the archive keep the
+runner's codes, and an answer outside its contract records nothing."""
 
 from __future__ import annotations
 
@@ -17,9 +18,11 @@ from urllib.parse import urlsplit
 import httpx
 import pytest
 
-from agent_guest import contract_version, fetch, files
+import agent_guest
+from agent_guest import fetch, files
 from agent_runner.contexts import gittree
-from agent_runner.github import checkout, merge_prep
+from agent_runner.github import checkout, merge_prep, tarsafe
+from agent_runner.guestlink import client as guest_client
 from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
 from agent_runner.subagents import guest_features
 
@@ -35,13 +38,14 @@ class FetchGuest(FilesGuest):
     """A guest whose `files/fetch` downloads the link from the GitHub double (through its public host) and imports it
     with the real `agent_guest.fetch.install`, as the control process does."""
 
-    local: str = ""
+    origin: str = ""
+    """The address of the GitHub double whose public host serves the codeload links."""
     fetched: list[tuple[str, str, str, str]] = field(default_factory=list)
 
     async def fetch_files(self, sid: str, directory: str, url: str, object_format: str) -> bytes:
         self._call("fetch_files", (sid, directory, url, object_format))
         self.fetched.append((sid, directory, url, object_format))
-        transport = PublicHost(self.local)
+        transport = PublicHost(self.origin)
         try:
             async with httpx.AsyncClient(transport=transport, follow_redirects=False) as client:
                 response = await client.get(url)
@@ -50,10 +54,9 @@ class FetchGuest(FilesGuest):
         if response.status_code != 200:
             raise GuestRefused("files_fetch", 503, "unavailable", cause="fetch_refused")
         try:
-            answer = fetch.install(self.session(sid), directory, io.BytesIO(response.content), object_format)
+            return fetch.install(self.session(sid), directory, io.BytesIO(response.content), object_format)
         except files.FilesError as error:
             raise GuestRefused("files_fetch", CODELOAD_STATUS[error.code], error.code, cause=error.cause) from None
-        return json.dumps(answer).encode()
 
 
 @pytest.fixture
@@ -69,7 +72,7 @@ async def golden_changes(r: R10, *changes: str) -> None:
     async with r.ok.env.pool.connection() as conn:
         cursor = await conn.execute(
             "UPDATE runner.golden SET guest_version = %s, guest_changes = %s",
-            (contract_version.version(), list(changes)),
+            (agent_guest.__version__, list(changes)),  # this tree's version (`contract_version.version`)
         )
         assert cursor.rowcount >= 1  # the golden of the kit's VM exists (`r.session` made the VM)
 
@@ -98,7 +101,7 @@ def test_the_guest_fetches_the_checkout_and_the_runner_records_what_its_own_way_
 ) -> None:
     github = start_github(world=world())
     sha = head(github)
-    guest = FetchGuest(root=tmp_path / "guest", local=github.url)
+    guest = FetchGuest(root=tmp_path / "guest", origin=github.url)
 
     async def body(r: R10) -> None:
         own = await r.session(1)
@@ -150,7 +153,7 @@ def test_another_web_host_or_an_older_guest_keeps_the_runners_way(
     """Without the `guest_web` fixture the double's host is no GitHub: the guest is never asked, also when it has the
     change."""
     github = start_github(world=world())
-    guest = FetchGuest(root=tmp_path / "guest", local=github.url)
+    guest = FetchGuest(root=tmp_path / "guest", origin=github.url)
 
     async def body(r: R10) -> None:
         sid = await r.session()
@@ -163,12 +166,12 @@ def test_another_web_host_or_an_older_guest_keeps_the_runners_way(
     run10(store_dsn, github, tmp_path, body, guest=guest)
 
 
-@pytest.mark.parametrize("cause", ["fetch_failed", "fetch_refused"])
+@pytest.mark.parametrize("cause", ["fetch_failed", "fetch_refused", "answer_too_large"])
 def test_a_download_the_guest_could_not_make_falls_back_to_the_runners_way(
     store_dsn: str, start_github: Any, tmp_path: Path, guest_web: None, cause: str
 ) -> None:
     github = start_github(world=world())
-    guest = FetchGuest(root=tmp_path / "guest", local=github.url)
+    guest = FetchGuest(root=tmp_path / "guest", origin=github.url)
     guest.fail["fetch_files"] = GuestRefused("files_fetch", 503, "unavailable", cause=cause)
 
     async def body(r: R10) -> None:
@@ -183,11 +186,36 @@ def test_a_download_the_guest_could_not_make_falls_back_to_the_runners_way(
     run10(store_dsn, github, tmp_path, body, guest=guest)
 
 
+def test_a_listing_over_the_answer_bound_moves_nothing_and_the_runner_checks_out_itself(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, guest_web: None
+) -> None:
+    """Review 2 of #2902: a valid repository whose listing exceeds the runner's answer bound (many files under long
+    paths) - the real guest refuses before anything moves, and the runner's own way checks it out and records the
+    base."""
+    github = start_github(world=world())
+    guest = FetchGuest(root=tmp_path / "guest", origin=github.url)
+    monkeypatch.setattr(fetch, "ANSWER_MAX_BYTES", 200)  # the listing of the double's four files takes more
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        await golden_changes(r, *FETCHING)
+        op = await r.run(sid, "github.checkout", {"repo": REPO})
+        assert op.state == "succeeded", op.answer
+        assert len(guest.fetched) == 1
+        assert guest.imports == [(sid, DIR, True)]  # the runner's own import after the guest's refusal
+        assert f"runner.github checkout_fetch operation_id={op.id} state=runner cause=answer_too_large" in r.ok.lines
+        known, bases = await recorded(r, sid)
+        assert known is not None
+        assert [base[:3] for base in bases] == [(DIR, REPO, head(github))]
+
+    run10(store_dsn, github, tmp_path, body, guest=guest)
+
+
 def test_a_link_the_guest_would_refuse_keeps_the_runners_way(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, guest_web: None
 ) -> None:
     github = start_github(world=world())
-    guest = FetchGuest(root=tmp_path / "guest", local=github.url)
+    guest = FetchGuest(root=tmp_path / "guest", origin=github.url)
     monkeypatch.setattr(checkout, "LINK_MAX", 10)
 
     async def body(r: R10) -> None:
@@ -216,7 +244,7 @@ def test_the_guests_refusals_keep_the_runners_codes(
 ) -> None:
     refusal, code, attempt = case
     github = start_github(world=world())
-    guest = FetchGuest(root=tmp_path / "guest", local=github.url)
+    guest = FetchGuest(root=tmp_path / "guest", origin=github.url)
     guest.fail["fetch_files"] = refusal
 
     async def body(r: R10) -> None:
@@ -233,7 +261,7 @@ def test_a_too_large_archive_is_refused_by_the_guest(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, guest_web: None
 ) -> None:
     github = start_github(world=world())
-    guest = FetchGuest(root=tmp_path / "guest", local=github.url)
+    guest = FetchGuest(root=tmp_path / "guest", origin=github.url)
     monkeypatch.setattr(fetch, "MAX_ARCHIVE_BYTES", 100)
 
     async def body(r: R10) -> None:
@@ -259,10 +287,49 @@ def answer(**overrides: Any) -> bytes:
     return json.dumps({**base, **overrides}).encode()
 
 
-def two(**first: str) -> bytes:
+def two(**first: object) -> bytes:
     """An answer of two files whose first entry has `first` instead of its valid fields."""
     item = {"path": "a", "blob": "1" * 40, "mode": "100644", **first}
     return answer(listing=[item, {"path": "b", "blob": "2" * 40, "mode": "100644"}])
+
+
+MALFORMED: list[bytes] = [
+    answer(extra=1),  # a field the contract does not name
+    json.dumps({"files": 0, "bytes": 0, "skipped": 0}).encode(),  # no listing
+    answer(files=2**53),  # above the contract's largest count
+    two(path="/etc/passwd"),
+    two(path="../x"),
+    two(path="a/./b"),
+    two(path="a//b"),
+    two(path="src/.GIT/config"),
+    two(path="a\x01b"),
+    two(path="x" * 4097),
+    two(path=["a"]),
+    two(mode=["100644"]),  # a list: no TypeError, a refusal
+    two(mode={"m": 1}),
+    two(blob=None),
+    two(note="x"),  # a field of an entry the contract does not name
+    answer(listing=[{"path": "a", "blob": "1" * 40}, {"path": "b", "blob": "2" * 40, "mode": "100644"}]),
+]
+
+
+@pytest.mark.parametrize("raw", MALFORMED)
+def test_an_answer_outside_its_contract_is_refused(raw: bytes) -> None:
+    """Review 2 of #2902: the listing is held to `guest/session-files-fetch.response.json` before it is recorded."""
+    with pytest.raises(ValueError, match=r"."):
+        checkout.answer_of(raw, "sha1")
+
+
+def test_a_listing_of_more_entries_than_an_archive_holds_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    item = {"path": "a", "blob": "1" * 40, "mode": "100644"}
+    monkeypatch.setattr(checkout, "CONTENT_LIMITS", tarsafe.Limits(max_bytes=1, max_entries=2))
+    three = [{**item, "path": name} for name in ("a", "b", "c")]
+    with pytest.raises(ValueError, match="listing"):
+        checkout.answer_of(answer(files=3, listing=three), "sha1")
+    assert checkout.answer_of(answer(files=2, listing=three[:2]), "sha1")[0] == {"files": 2, "bytes": 3}
+    longest = {**item, "path": "/".join(["x" * 99] * 40) + "/" + "y" * 95}  # 4095 characters
+    assert len(longest["path"]) == 4095
+    assert checkout.answer_of(answer(files=1, listing=[longest]), "sha1")[1] == {longest["path"]: "1" * 40}
 
 
 def test_the_answer_of_the_guest_is_checked() -> None:
@@ -294,6 +361,15 @@ def test_the_answer_of_the_guest_is_checked() -> None:
     for raw in wrong:
         with pytest.raises(ValueError, match=r"."):
             checkout.answer_of(raw, "sha1")
+
+
+def test_the_guest_keeps_the_runners_bounds_of_the_call() -> None:
+    """The guest refuses an answer the runner would refuse (`answer_too_large`, before anything moves), and its one
+    deadline ends the request before the runner's read timeout of the call, with room for the move and the answer."""
+    assert fetch.ANSWER_MAX_BYTES == guest_client.FETCH_ANSWER_MAX_BYTES
+    assert fetch.DEADLINE_S + 60 <= guest_client.FILES_TIMEOUT_S
+    assert fetch.READ_TIMEOUT_S < fetch.DEADLINE_S
+    assert "answer_too_large" in checkout.FALLBACK_CAUSES
 
 
 @pytest.mark.parametrize(

@@ -19,15 +19,17 @@ does, so `github.commit` finds it whatever case the session writes. The scratch 
 the event loop's thread (HOT-52, `bulkio`). A file whose owner may execute it (git's `100755`) is `0700` in the plain
 tar, so the guest's import keeps that bit (HOT-62).
 
-The session VM fetches the archive itself (ADR-2020 ML-06, the pattern of D-2020-14) when the client reads GitHub
-(`GUEST_WEB`) and the guest of the session's VM has `guest_features.FILES_FETCH` (`guest_fetches`): the runner asks
-GitHub for `/repos/{r}/tarball/{sha}` without following the redirect (`GitHubClient.location`, as ML-20's
-`ci.github.archive_url`) and hands the guest only that short-lived link of GitHub's codeload host
-(`files/fetch`, `agent_guest.fetch`); the token stays on the runner. The guest checks the link, downloads it without
-proxy and redirects, repacks it with the rules of `tarsafe.repack`, imports it as above and answers the file listing
-(path, git blob in the commit's object format, mode), which is parsed in the pool (`answer_of`) and recorded as below,
-so the repository's bytes never pass the runner's event loop. A link the guest would refuse (`guest_link`), or a guest
-that could not download the archive (`FALLBACK_CAUSES`), leaves the checkout to the runner's way, logged as
+The session VM fetches the archive itself (ADR-2020 ML-06, the hand-over of ML-20's `ci.github.archive_url`,
+16-ci-runners.md) when the client reads GitHub (`GUEST_WEB`) and the guest of the session's VM has
+`guest_features.FILES_FETCH` (`guest_fetches`): the runner asks GitHub for `/repos/{r}/tarball/{sha}` without
+following the redirect (`GitHubClient.location`) and hands the guest only that short-lived link of GitHub's codeload
+host (`files/fetch`, `agent_guest.fetch`); the token stays on the runner. The guest checks the link, downloads it
+without proxy and redirects, repacks it with the rules of `tarsafe.repack`, imports it as above and answers the file
+listing (path, git blob in the commit's object format, mode), which is parsed and held to its contract in the pool
+(`answer_of`) and recorded as below, so the repository's bytes never pass the runner's event loop. A link the guest
+would refuse (`guest_link`), or a guest that could not download the archive or whose answer would exceed the
+runner's bound (`FALLBACK_CAUSES`; the guest refuses before anything moves), leaves the checkout to the runner's way,
+logged as
 `runner.github checkout_fetch ... state=runner cause=<cause>`; the guest's refusals of the archive keep the runner's
 codes (`fetch_refusal`). That way costs one request per checkout and keeps no archive on the runner's disk.
 
@@ -42,10 +44,11 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import re
 from collections.abc import AsyncGenerator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, BinaryIO, cast
+from typing import Any, BinaryIO, TypeGuard, cast
 from urllib.parse import quote, urlsplit
 
 from agent_runner import bulkio, sealfile
@@ -74,11 +77,21 @@ GUEST_WEB = "https://github.com"
 or another web host keeps the runner's way)."""
 CODELOAD = "codeload.github.com"
 LINK_MAX = 4096
-FALLBACK_CAUSES = frozenset({"fetch_failed", "fetch_refused"})
+FALLBACK_CAUSES = frozenset({"fetch_failed", "fetch_refused", "answer_too_large"})
 """The causes of a guest's `unavailable` answer to `files/fetch` after which the runner's way takes the checkout: the
-guest could not download the archive (no connection, TLS, a read, its deadline, or an answer other than `200`)."""
+guest could not download the archive (no connection, TLS, a read, an incomplete answer, a full disk, its deadline, or
+an answer other than `200`), or its listing would exceed `guestlink.client.FETCH_ANSWER_MAX_BYTES`; in each case the
+guest moved nothing into place."""
 EXEC_MODE = "100755"
 GIT_MODES = frozenset({"100644", EXEC_MODE})
+ANSWER_KEYS = frozenset({"files", "bytes", "skipped", "listing"})
+ITEM_KEYS = frozenset({"path", "blob", "mode"})
+COUNT_MAX = 2**53 - 1
+"""The largest count of the answer (`common.json#/$defs/count`)."""
+PATH_MAX = 4096
+"""The longest path of the listing (`objects.json#/$defs/rel_path`)."""
+FORBIDDEN_SEGMENTS = frozenset({"", ".", ".."})
+CONTROL_RE = re.compile(r"[\x00-\x1f]")
 
 
 def directory(repo: str) -> str:
@@ -333,37 +346,62 @@ def fetch_refusal(error: GuestRefused) -> OperationFailed:
 
 def answer_of(raw: bytes, fmt: str) -> tuple[dict[str, Any], dict[str, str], frozenset[str], int]:
     """The guest's counts, `path -> blob` and the executable paths of a `files/fetch` answer and the number of members
-    it left out; `ValueError` for an answer outside its contract (`guest/session-files-fetch.response.json`). Runs in
-    the pool: the listing names every file of the repository."""
+    it left out; `ValueError` for an answer outside its contract (`guest/session-files-fetch.response.json`): a field
+    missing or unknown, a count that is no integer of 0 to `COUNT_MAX`, more than `CONTENT_LIMITS.max_entries` entries,
+    an entry with a field missing or unknown, a path that is no relative path of the listing (`listing_path`) or comes
+    twice, a mode other than git's two of a file, a blob not in the commit's format, or a file count other than the
+    listing's. Runs in the pool, before anything of it is recorded: the listing names every file of the repository."""
     try:
         data = json.loads(raw)
     except RecursionError:
         raise ValueError("nesting") from None
-    if not isinstance(data, dict) or not isinstance(data.get("listing"), list):
+    if not isinstance(data, dict) or set(data) != ANSWER_KEYS:
         raise ValueError("answer")
-    counts: list[int] = []
-    for key in ("files", "bytes", "skipped"):
-        value = data.get(key)
-        if type(value) is not int or value < 0:
-            raise ValueError("counts")
-        counts.append(value)
-    count, size, skipped = counts
+    count, size, skipped = (_count(data[key]) for key in ("files", "bytes", "skipped"))
+    listing = data["listing"]
+    if not isinstance(listing, list) or len(listing) > CONTENT_LIMITS.max_entries:
+        raise ValueError("listing")
     files: dict[str, str] = {}
     executable: set[str] = set()
-    for item in data["listing"]:
-        if not isinstance(item, dict):
+    for item in listing:
+        path, blob, executes = _entry(item, fmt)
+        if path in files:
             raise ValueError("listing")
-        path, blob, mode = item.get("path"), item.get("blob"), item.get("mode")
-        if not isinstance(path, str) or not path or path in files or mode not in GIT_MODES:
-            raise ValueError("listing")
-        if not isinstance(blob, str) or len(blob) != gitobj.OID_LENGTHS[fmt] or not gitobj.OID_RE.fullmatch(blob):
-            raise ValueError("blob")
         files[path] = blob
-        if mode == EXEC_MODE:
+        if executes:
             executable.add(path)
     if len(files) != count:
         raise ValueError("files")
     return {"files": count, "bytes": size}, files, frozenset(executable), skipped
+
+
+def _count(value: object) -> int:
+    """A count of the answer (`common.json#/$defs/count`); `ValueError` otherwise."""
+    if type(value) is not int or not 0 <= value <= COUNT_MAX:
+        raise ValueError("counts")
+    return value
+
+
+def _entry(item: object, fmt: str) -> tuple[str, str, bool]:
+    """Path, blob and whether git's mode executes, of one entry of the listing; `ValueError` outside the contract."""
+    if not isinstance(item, dict) or set(item) != ITEM_KEYS:
+        raise ValueError("listing")
+    path, blob, mode = item["path"], item["blob"], item["mode"]
+    if not isinstance(mode, str) or mode not in GIT_MODES:
+        raise ValueError("mode")
+    if not listing_path(path):
+        raise ValueError("path")
+    if not isinstance(blob, str) or len(blob) != gitobj.OID_LENGTHS[fmt] or not gitobj.OID_RE.fullmatch(blob):
+        raise ValueError("blob")
+    return path, blob, mode == EXEC_MODE
+
+
+def listing_path(path: object) -> TypeGuard[str]:
+    """A path of the listing: relative as `objects.json#/$defs/rel_path` (1 to `PATH_MAX` characters, no leading `/`,
+    no control character), with the segment rules the guest applies (no empty, `.`, `..` or `.git` segment)."""
+    if not isinstance(path, str) or not 0 < len(path) <= PATH_MAX or path.startswith("/") or CONTROL_RE.search(path):
+        return False
+    return not any(segment in FORBIDDEN_SEGMENTS or segment.casefold() == ".git" for segment in path.split("/"))
 
 
 async def _fetch_and_import(

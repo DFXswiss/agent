@@ -2727,6 +2727,10 @@
       "tests/platform/guest/test_early_stop.py",
       "tests/platform/guest/sessions/test_start_rules.py"
     ],
+    "src/agent_guest/fetch.py": [
+      "tests/platform/guest/test_fetch.py",
+      "tests/platform/runner/github/test_checkout_fetch.py"
+    ],
     "src/agent_guest/fscrypt.py": [
       "tests/platform/guest/test_fscrypt.py",
       "tests/platform/guest/sessions/test_folders.py"
