@@ -149,12 +149,13 @@ function Intro({ page }: { readonly page: EntryPage }) {
       .join(', ');
   const unread = names((state) => state === 'none' || state === 'unread');
   const stale = names((state, old) => ['failed', 'waiting', 'refused', 'gone'].includes(state) || (state === 'current' && old));
-  const total = count(page.total === 1 ? 'github-owner.entries.total.one' : 'github-owner.entries.total', page.total);
   return (
     <div className="flex min-w-0 flex-col gap-1 text-sm text-gray-700">
-      <p role="status" data-testid="github-owner.entries.total" data-total={page.total}>
-        {total.replace('{branch}', page.branch)}
-      </p>
+      {page.total !== null && (
+        <p role="status" data-testid="github-owner.entries.total" data-total={page.total}>
+          {count('github-owner.entries.total', page.total, true).replace('{branch}', page.branch)}
+        </p>
+      )}
       {unread !== '' && <p data-testid="github-owner.entries.unread">{t('github-owner.entries.unread', { repos: unread })}</p>}
       {stale !== '' && <p data-testid="github-owner.entries.stale">{t('github-owner.entries.stale', { repos: stale })}</p>}
     </div>
@@ -240,7 +241,13 @@ function Entries({ page }: { readonly page: ListName | 'ignored' }) {
           </p>
         ) : (
           <p className="text-sm text-gray-600" data-testid="github-owner.entries.empty">
-            {t(status.kind === 'loading' ? 'github-owner.entries.loading' : 'github-owner.entries.empty')}
+            {t(
+              ready === null
+                ? 'github-owner.entries.loading'
+                : ready.page.total === null
+                  ? 'github-owner.ignored.unknown'
+                  : 'github-owner.entries.empty',
+            )}
           </p>
         )
       }

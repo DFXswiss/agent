@@ -187,6 +187,14 @@ describe('the lists', () => {
       lists: { 'response-times': file(values) },
     });
     t.client.on(rows(t), () =>
+      entries({ total: null, entries: [], repos: [facts('bare', { state: 'none', counts: null })] }),
+    );
+    mount(t, SCREEN, `${PATH}/endpoints`);
+    // without a list the page names no number of rows, never 0
+    expect(await screen.findByText('The hub has not read a list yet.')).toBeInTheDocument();
+    expect(screen.queryByTestId('github-owner.entries.total')).toBeNull();
+    cleanup();
+    t.client.on(rows(t), () =>
       entries({ total: 0, entries: [], repos: [facts('bare', { state: 'none' }), facts('late', { state: 'waiting' })] }),
     );
     mount(t, SCREEN, `${PATH}/endpoints`);

@@ -135,7 +135,8 @@ export interface EntryPage {
   readonly branch: ListBranch;
   readonly now: string;
   readonly repos: readonly (ReadFacts & { readonly lists: Readonly<Partial<Record<ListName, ListFile>>> })[];
-  readonly total: number;
+  /** Null while the hub holds none of the lists asked for. */
+  readonly total: number | null;
   readonly entries: readonly Entry[];
   readonly next: number | null;
 }
@@ -343,7 +344,7 @@ export async function loadEntries(
         lists: Object.fromEntries(LISTS.filter((name) => name in lists).map((name) => [name, file(lists[name])])),
       };
     }),
-    total: count(body.total),
+    total: orNull(body.total, count),
     entries: list(body.entries).map(entry),
     next: orNull(body.next, count),
   };
