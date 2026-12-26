@@ -485,6 +485,9 @@ def _filtered(org: UUID, user: UUID, found: Filter) -> tuple[LiteralString, Lite
     if found.repo is not None:
         repos += " AND (r.full_name = %(repo)s OR r.alias = %(repo)s)"
         params["repo"] = found.repo
+    if found.after is not None:
+        # the list goes on in the repository of `after` and those below it: the ones above hold no row of a later page
+        repos += " AND r.id <= (SELECT a.repo_id FROM hub.core_pull a WHERE a.id = %(after)s)"
     if found.no_task:
         clauses.append(NO_TASK)
     where: LiteralString = " AND ".join(clauses)

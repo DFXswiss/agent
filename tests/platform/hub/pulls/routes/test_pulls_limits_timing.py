@@ -7,11 +7,12 @@ statistics gone in the third: a page and its count must not depend on a plan tha
 
 Measured `ROUNDS` times each: the first page of every filter of the page, over every repository and over one - the
 count meets its end (`read.TOTAL_MAX`) or reads the whole filter, and every filter but the one of nobody has rows in
-every part -, and in the first part every form of the summary; once, there, every page of the list page of one
-repository. Every request, from the client's call to its answer through the hub app, and every statement of the two
-routes the hub records (`agent_hub.http.timing`) must hold the bound - no percentile and no second round (ADR-1191
-section 2). The test prints the figures a pull request names. Marked `timing`: CI runs it without coverage tracing
-(CONTRIBUTING, "Tests marked `timing`")."""
+every part -, a late page over every repository, which goes on in the last one of the list with such rows, and in the
+first part every form of the summary; once, there, every page of the list page of one repository. Every request,
+from the client's call to its answer through the hub app, and every statement of the two routes the hub records
+(`agent_hub.http.timing`) must hold the bound - no percentile and no second round (ADR-1191 section 2). The test
+prints the figures a pull request names. Marked `timing`: CI runs it without coverage tracing (CONTRIBUTING, "Tests
+marked `timing`")."""
 
 from __future__ import annotations
 
@@ -112,6 +113,14 @@ def _every_page(call: Call) -> None:
     assert PULLS / 2 < count < PULLS  # the release pull requests and the ignored ones are left out
 
 
+def _late_page(call: Call, part: str, state: str, repo: str) -> None:
+    """A late page over every repository: it goes on within `repo`, the last one of the list with rows of `state`."""
+    asked = {"state": state, "limit": "10"}
+    after = call(f"{part}: one repository", "", {**asked, "repo": repo})["next"]
+    found = call(f"{part}: a late page over every repository", "", {**asked, "after": after})["pulls"]
+    assert [pull["repo"] for pull in found] == [repo] * 10, part
+
+
 def _hold(figures: timing.Timings, measured: dict[str, list[float]]) -> None:
     """Print the slowest request of each kind and the slowest statement, and hold every one to the bound."""
     longest = max(
@@ -142,18 +151,21 @@ def test_every_short_page_answers_within_100_ms(
     assert (len(whole["repos"]), whole["totals"]["open"] > read.TOTAL_MAX) == (REPOS, True)
     measured.clear()
     monkeypatch.setattr(timing, "TIMINGS", figures)
+    names = [str(row[0]) for row in owner.execute(ENDS, params).fetchall()]
     for _ in range(ROUNDS):
         for name, query in SUMMARIES.items():
             assert call(f"summary: {name}", "/summary", query)["totals"] == whole["totals"]
         _first_pages(call, "open", "open", REPO, (10, PAGE))
+        _late_page(call, "open", "open", names[0])
     _every_page(call)
     owner.execute(MERGED, params)
     quiet(migrated_db, *SEEDED)
-    names = [str(row[0]) for row in owner.execute(ENDS, params).fetchall()]
     for _ in range(ROUNDS):
         _first_pages(call, "merged", "merged", names[0], (10,))
+        _late_page(call, "merged", "merged", names[0])
     _forget_statistics(migrated_db)
     for _ in range(ROUNDS):
         _first_pages(call, "merged without statistics", "merged", names[0], (10,))
+        _late_page(call, "merged without statistics", "merged", names[0])
         _first_pages(call, "open without statistics", "open", names[-1], (10,))
     _hold(figures, measured)
