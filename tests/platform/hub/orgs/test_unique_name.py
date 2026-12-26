@@ -8,7 +8,6 @@ answer; and that a change and `GET /v1/me` wait neither for an append to the org
 
 from __future__ import annotations
 
-import threading
 import uuid
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -25,6 +24,7 @@ from agent_hub.orgs import unique_name
 from agent_hub.stream import publish
 from tests.platform.hub.agents.support import agent_client
 from tests.platform.hub.conftest import SignedClient
+from tests.platform.hub.lock_waits import until_waiting
 from tests.platform.hub.orgs.support import Actor, OrgDraft, World, new_id
 
 Json = dict[str, Any]
@@ -249,11 +249,9 @@ def test_two_organizations_take_one_name_at_once_and_one_gets_it(world: World, d
     """A real race: the second transaction meets the first one's uncommitted row, waits for it and is refused."""
     other = world.public_org()
     pool, now = world.hub.pool, world.hub.clock()
-    waiting = threading.Event()
 
     def second() -> str:
         with pool.connection() as connection, connection.transaction():
-            waiting.set()
             try:
                 unique_name.put(connection, uuid.UUID(other.id), uuid.UUID(other.founder.id), "dfx", now=now)
             except HubError as refused:
@@ -265,9 +263,8 @@ def test_two_organizations_take_one_name_at_once_and_one_gets_it(world: World, d
             org, admin = uuid.UUID(draft.id), uuid.UUID(draft.founder.id)
             assert unique_name.put(connection, org, admin, "dfx", now=now)
             answer = worker.submit(second)
-            assert waiting.wait(10)
-            with pytest.raises(TimeoutError):  # it waits for the outcome of the first
-                answer.result(timeout=0.3)
+            until_waiting(pool, what="the second organization")  # for the outcome of the first, never a fixed sleep
+            assert not answer.done()
         assert answer.result(timeout=10) == "name_taken"
     assert registered(world) == [("dfx", draft.id)]
 
@@ -287,8 +284,8 @@ def test_two_first_changes_of_one_organization_are_in_order(world: World, draft:
         with connection.transaction():
             assert unique_name.put(connection, org, admin, "dfx", now=now)
             answer = worker.submit(change)
-            with pytest.raises(TimeoutError):
-                answer.result(timeout=0.3)
+            until_waiting(pool, what="the second change")
+            assert not answer.done()
         assert answer.result(timeout=10) is (second != "dfx")
     readwait.chain_all(pool)
     changes = [{"before": None, "after": "dfx"}, {"before": "dfx", "after": second}]
@@ -326,10 +323,16 @@ def test_an_organization_takes_at_most_twenty_names(world: World, draft: OrgDraf
 
 
 def test_only_an_active_admin_sets_the_name(world: World, draft: OrgDraft) -> None:
-    member, second, stranger, device = world.user(), world.user(), world.user(), world.device()
+    member, second, stranger = world.user(), world.user(), world.user()
     world.join(draft, member)
     world.join(draft, second, role="admin")
-    world.join(draft, device)
+    device = world.hub.keys.device()  # stores the device; `World.device` would store the same principal again
+    with world.hub.pool.connection() as connection:
+        connection.execute(
+            "INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq)"
+            " VALUES (%s, %s, 'device', 'device', 0)",
+            (draft.id, device.principal.principal_id),
+        )
     put(member.browser, draft.id, "dfx", 403)
     put(stranger.browser, draft.id, "dfx", 403)
     assert put(second.browser, draft.id, "dfx")["unique_name"] == "dfx"
@@ -337,7 +340,7 @@ def test_only_an_active_admin_sets_the_name(world: World, draft: OrgDraft) -> No
     put(second.browser, draft.id, "acme", 403)  # a removed admin
     put(draft.founder.browser, new_id(), "acme", 404)  # no such organization
     put(draft.founder.browser, "dfx", "acme", 404)  # the route takes the ID, never a name
-    response = world.hub.device(uuid.UUID(device.id)).put(
+    response = world.hub.client(device).put(  # a device assigned to the organization
         f"/v1/orgs/{draft.id}/unique-name", json={"unique_name": "acme"}, extensions=NO_CONTRACT
     )
     assert response.status_code == 403

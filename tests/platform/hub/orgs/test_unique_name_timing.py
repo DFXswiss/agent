@@ -45,7 +45,7 @@ SEEDED = ("hub.org", "hub.org_member", "hub.org_unique_name", "hub.org_current_n
 VOLUME = f"""
 CREATE TEMP TABLE seed_org ON COMMIT DROP AS SELECT {V7} AS id, i FROM generate_series(1, %(orgs)s) i;
 INSERT INTO hub.org (id, private, default_wg, created_by, created_at, log_head_seq, log_head_hash)
-  SELECT id, false, {V7}, %(user)s, %(now)s, 0, 'seed' FROM seed_org;
+  SELECT id, false, {V7}, %(user)s, %(now)s, 0, repeat('A', 43) FROM seed_org;
 INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq)
   SELECT id, %(user)s, 'user', 'member', 0 FROM seed_org WHERE i <= %(mine)s;
 INSERT INTO hub.org_unique_name (name, org_id, set_by, set_at)
