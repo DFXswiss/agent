@@ -710,6 +710,8 @@ account and platform of today, rounded up:
   used), so the group "Shared with the organization" of the full list `/subscriptions/all` holds 412 and is windowed
   (`list:subscriptions.shared`, measured there: the landing page shows the ten least free subscriptions only), and
   "Who used how much" lists the founder's 12 alone.
+  Since 2026-12-26 `/subscriptions/all` holds one list of the own and the shared ones together (`list:subscriptions.all`),
+  and the landing page shows no single subscription (ADR-796 section 13).
 - **Data set.**
   `value_tasks` (1 200), `value_hours` (3), `value_people` (30) and `value_subscriptions` (12): the token consumption of the AI value overview (ADR-1164, `Seeder.value`).
   1 200 old tasks have one stopped session each with three token hours of `hub.cost_hour` in the last 29 days, six models in turn and every fiftieth task's first hour without a model, so the full task list of the overview reaches past its cap of 1 000 (`tasks_truncated`).

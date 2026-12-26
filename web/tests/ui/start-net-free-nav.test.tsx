@@ -522,7 +522,8 @@ describe('the numbers of a situation on its sub-page', () => {
     expect(scope).toHaveAttribute('data-count', '4');
     const link = await screen.findByTestId('home.situation.subscriptions');
     expect(link).toHaveTextContent(/^Show all 2 subscriptions that need you$/);
-    expect(link).toHaveAttribute('href', '/subscriptions');
+    // the list of exactly these ones
+    expect(link).toHaveAttribute('href', '/subscriptions/all?waiting=1');
     expect(link).toHaveAttribute('data-total', '2');
     expect(screen.getByTestId('home.situation.intro')).toContainElement(link);
     cleanup();

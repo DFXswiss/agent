@@ -235,7 +235,7 @@ For a change of the web client each of these is a defect:
 - Detail is open by default (charts, explanations, per-item breakdowns), or a deep link that worked before no longer
   opens its target (C6).
   Exception by the owner's decision of 2026-12-11: on "My subscriptions" (`/subscriptions`)
-  the two charts stand open at the top and the list is closed instead (ADR-796 section 8); that is no defect.
+  the two charts stand open (ADR-796 section 8) and the list is a page of its own, `/subscriptions/all` (owner, 2026-12-26, ADR-796 section 13); that is no defect.
   The same exception holds for the chart "Net free over time" on the start page `/o/:org` while the feature switch `start_net_free` is on, by the owner's order of 2026-12-14 ([ADR-1189](docs/platform/adr/1189-start-page-net-free.md) section 1, ADR-796 section 9; the exception is recorded at [KONZEPT E-61](docs/platform/KONZEPT.md#e-61)); that is no defect.
   The same holds, by the owner's order of 2026-12-15, for the device charts on that start page while the feature switch `start_device_capacity` is on ([ADR-1291](docs/platform/adr/1291-device-capacity-on-the-start-page.md) section 6, ADR-796 section 9).
   These are the chart "Net free over time" of the devices and the two hourly charts of the used device capacity below it, open, and that page may be higher than C2 allows; that is no defect.

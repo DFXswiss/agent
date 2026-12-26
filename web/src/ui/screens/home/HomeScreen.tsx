@@ -292,7 +292,7 @@ function SituationScope({ org, show }: { readonly org: string; readonly show: Ti
       {requests > 0 && (
         <Link
           className="flex min-h-11 items-center self-start text-sm text-blue-800 underline"
-          to="/subscriptions"
+          to="/subscriptions/all?waiting=1"
           data-testid="home.situation.subscriptions"
           data-total={requests}
         >

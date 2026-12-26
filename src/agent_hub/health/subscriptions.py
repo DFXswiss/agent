@@ -27,9 +27,10 @@ with `Authorization: Bearer <token>` whose SHA-256 is `AGENT_HUB_HEALTH_SUBSCRIP
 the hash; the token lives in the monitor's deployment environment, in no repository. Even then the answer holds no
 name, label, record ID, owner, device, organization ID or free text - only the number of waiting subscriptions, their
 number per cause and blocker (fixed words of the hub, `need.py`) and the oldest `since`. Which subscription waits is
-shown only on the protected page "My subscriptions" (`/subscriptions?waiting=1`), behind the hub's login and its
+shown only on the protected page of the subscriptions (`/subscriptions/all?waiting=1`), behind the hub's login and its
 unchanged rights: every admin of the organization sees there each subscription this count holds. The monitor links
-there under the label "Meine Abos"; no new view or right is added for it.
+there under the label "Meine Abos", also with the former address `/subscriptions?waiting=1`, which leads there; no new
+view or right is added for it.
 
 **When.** The job `health.subscription_state` (`agent_hub.health.jobs`) computes the state every `REFRESH_SECONDS`
 and puts it into `STATES`; the route reads only that and never the database (ADR-1191 section 4). A stored state older

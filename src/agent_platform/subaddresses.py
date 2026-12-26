@@ -17,7 +17,7 @@ Every subscription is named by its e-mail address, never by its owner's member n
 Where no address can be shown the entry says exactly that with the subscription's ID and the step that repairs it
 (`missing`: the reason of the hub - `admins`, `owner`, `admins_login`, `owner_login`, `outside`, `absent` - or of the
 reader - `unopened`, `unloaded`, `none`, `unverifiable`, `program`, `file`, `gone`) and carries `address_missing` with
-the reason. The steps name the tool's own command where the page names a visit of “My subscriptions”.
+the reason. The steps name the tool's own command where the page names a visit of “All subscriptions”.
 
 A login of the second program whose token cannot be decoded is named by the address its record keeps; every answer that
 shows, stores or compares that address carries `address_fallback` with the reason (`token_unreadable`), never a part of
@@ -68,31 +68,31 @@ HUB_MISSING = ("admins", "owner", "admins_login", "owner_login", "outside", "abs
 MISSING = {
     "admins": (
         "Address not stored yet (subscription {id}) - an admin of the organization runs `" + COMMAND + " --org {org}`"
-        " or opens “My subscriptions”, which stores it for every member."
+        " or opens “All subscriptions”, which stores it for every member."
     ),
     "owner": (
         "Address not stored yet (subscription {id}) - the person who owns the subscription runs `" + COMMAND + "` or"
-        " opens “My subscriptions”, which stores it for the members."
+        " opens “All subscriptions”, which stores it for the members."
     ),
     "admins_login": (
         "Address cleared by a login with a new account (subscription {id}) - an admin of the organization runs `"
         + COMMAND
-        + " --org {org}` or opens “My subscriptions”, which stores the new one for every member."
+        + " --org {org}` or opens “All subscriptions”, which stores the new one for every member."
     ),
     "owner_login": (
         "Address cleared by a login with a new account (subscription {id}) - the person who owns the subscription runs"
-        " `" + COMMAND + "` or opens “My subscriptions”, which stores the new one for the members."
+        " `" + COMMAND + "` or opens “All subscriptions”, which stores the new one for the members."
     ),
     "outside": (
         "Address not stored (pool subscription {id}) - only the platform operator who owns this subscription can store"
         " it, and that operator is no member of this organization; an admin of this organization asks the platform's"
         " support, naming the subscription's ID, to add that operator as a member, whose next `"
         + COMMAND
-        + "` or visit to “My subscriptions” stores it."
+        + "` or visit to “All subscriptions” stores it."
     ),
     "absent": (
         "No address (subscription {id}) - its login names no e-mail address, for example a setup token; its owner logs"
-        " it in again with the account's login, then runs `" + COMMAND + "` or opens “My subscriptions”, which stores"
+        " it in again with the account's login, then runs `" + COMMAND + "` or opens “All subscriptions”, which stores"
         " the account's address."
     ),
     "unopened": (

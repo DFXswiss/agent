@@ -122,13 +122,10 @@ export const LIST_IDS = [
   'wg-settings.logs',
   // who started whom (ADR-715): the start tree of the sessions of an organization
   'starts.tree',
-  // the subscriptions of other owners the sessions of the user may use, one list per group of "My subscriptions":
-  // every one, never cut (ADR-788 section 2 l)
-  'subscriptions.shared',
-  // the full list of the subscriptions waiting for a login or a check of their owner, `/subscriptions/all?waiting=1`
-  // (ADR-796 C3: the landing page shows three of them and ten more behind a closed line)
-  'subscriptions.waiting',
-  // on the same full list the waiting subscriptions of an organization the user is an active admin of (ADR-1892), one
+  // the list of the subscriptions, `/subscriptions/all`: the own ones and those of other owners the sessions of the
+  // user may use, every one, never cut (ADR-788 section 2 l); with `?waiting=1` those waiting for a login or a check
+  'subscriptions.all',
+  // on the same page the waiting subscriptions of an organization the user is an active admin of (ADR-1892), one
   // list per organization (at most 200)
   'subscriptions.org-waiting',
   // the items of one collection of the agent vault (ADR-904 S1e; no fixed count)

@@ -1184,8 +1184,8 @@ class Seeder:
 
     def shared_subscriptions(self, org: Org, members: Sequence[Actor], count: int) -> list[str]:
         """`count` further subscriptions of the members, each released for the organization (rows without content: the
-        list of "My subscriptions" names them by their ID and opens none), so the founder's page lists them all - far
-        more than one window of `subscriptions.shared` (ADR-788 section 2 l). Their IDs, oldest first."""
+        list "All subscriptions" names them by their ID and opens none), so the founder's page lists them all - far
+        more than one window of `subscriptions.all` (ADR-788 section 2 l). Their IDs, oldest first."""
         at = now()
         records = [(str(uuid7()), members[index % len(members)].id) for index in range(count)]
         with self.pool.connection() as connection, connection.transaction(), connection.cursor() as cursor:

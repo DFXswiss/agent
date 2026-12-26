@@ -8,6 +8,7 @@ The amendment of 2026-12-17 by [ADR-1516](1516-open-pull-request-overview-from-a
 Amended 2026-12-19 by the owner's order of the open pull requests over time ([ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md) section 8; section 10): that page shows its chart open at the very top, above its summary (C6, C14); every other criterion stays.
 Amended 2026-12-21 by the owner's order of one complete page ([ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md) section 9): while the feature `pulls_one_page` is on, `/o/:org/pulls` is the owner's exception to C6 and C14 and to the calm overview, the page that shows everything (`data-calm-page="full-list"`), and the workgroup pages lead there.
 Amended 2026-12-26 by the owner's order of at most ten entries per list ([ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md) section 12; section 12 here): C3 holds for every page that shows anything else beside the list, C4 loads while scrolling, and `/o/:org/pulls` has no exception to C3 any more.
+Amended 2026-12-26 by the owner for `/subscriptions` (section 13): the list of the subscriptions left the page; `/subscriptions/all` is its one place, as one windowed list.
 Amended 2026-12-26 by the owner's order on explaining texts (the amendment at the end of the decision): a text that explains how something works stands behind an i symbol beside it, the new criterion C15.
 
 - [KONZEPT](../KONZEPT.md): [E-70](../KONZEPT.md#e-70)
@@ -386,7 +387,8 @@ C15 is checked by the review.
 - Route: `/subscriptions`
   - Before (measured): the subscriptions below two charts and a table; decimal point in percentages; six periods without a label
   - After: usable or not and what is left first; charts and formulas behind a disclosure; `?login=` still opens the login.
-    Amended 2026-12-11 (section 8): the figures, then the two charts open, then only the subscriptions that need an action, the list closed behind one line
+    Amended 2026-12-11 (section 8): the figures, then the two charts open, then only the subscriptions that need an action, the list closed behind one line.
+    Amended 2026-12-26 (section 13): no list on the page, one link to it
 - Route: `/platform/fleet`
   - Before (measured): 68 screens, no control, raw states, IDs between names
   - After: one row per device with its state in words, its number of VMs, its notice and CPU and memory as bars; the VMs of a device on a sub-page; IDs behind the copy control
@@ -397,8 +399,8 @@ The sub-pages built here:
 
 - Landing page: `/subscriptions`
   - Sub-page: `/subscriptions/all`
-  - What it is: every subscription in its category on three levels (the presentation of ADR-091 §3) as the body of the sub-page shell, with "Fable", the order "Sort by" and a search over the names of the subscriptions; its levels are closed when it opens and stand open while a search is set, which narrows the lines of the subscriptions and never a total;
-    the subscriptions of other owners, every one and never cut ([ADR-788](788-one-rule-for-the-subscription-list-and-placement.md) §2 l), are a windowed list per group inside their category (`subscriptions.shared`), so the landing page stays at its ten rows however many are shared
+  - What it is: the one list of the subscriptions (section 13): one windowed list (`subscriptions.all`) with one row per subscription, the user's own and those of other owners, every one and never cut ([ADR-788](788-one-rule-for-the-subscription-list-and-placement.md) §2 l).
+    It stands below the totals per category and provider, with "Fable", "Add subscription", "Sort by", the filters and a search over the names, which narrows the rows and never a total
 - Landing page: `/subscriptions`
   - Sub-page: `/subscriptions/limits/:subscription`
   - What it is: the refusals and limits of one own subscription, newest first, with what ended each (SUB-LIMITS); reached from the subscription's third level on the full list, so the landing page stays as it is
@@ -626,6 +628,20 @@ The list pages and the entry in `C2_ACCEPTED` of `web/e2e/volume/calm.ts` come w
 Where a section above or an older decision gives a list on a page with other content more entries, or names a control for more, this section holds.
 The web client is brought to the rule area by area; the guard's list of open places only shrinks, and a new list follows the rule from its first commit.
 Until that list is empty, an existing list or control that a change neither adds nor makes worse is no defect of the change, also on a route the guard does not name.
+
+### 13. Amendment 2026-12-26: the list of the subscriptions is a page of its own
+
+The owner, 2026-12-26, on the table of the subscriptions on `/subscriptions`: „diese Abos kachel hat auf dieser website nichts verloren, das gehört auf eine eigene website".
+
+1. `/subscriptions` holds no list any more: neither the table of the least free ones nor the ones waiting for a login or a check (section 8 points 2 and 3 no longer hold).
+   It keeps the figures, the totals per category and provider and the two charts (section 8 points 1, 4 and 6 stay).
+2. One link "Show all {n} subscriptions" leads to `/subscriptions/all`.
+   While subscriptions wait for the reader, an admin's organizations included ([ADR-1892](1892-subscriptions-owned-by-an-organization.md)), "Waiting for you: {n}" below the heading leads straight to exactly them (`/subscriptions/all?waiting=1`), so no expired login goes unseen.
+   Both numbers are the hub's.
+3. `/subscriptions/all` is the one list: one windowed list that loads while the reader scrolls, without "show more" and without numbered pages, with everything the table and the former three levels offered: search, "Sort by", the filters "Action needed", category and provider, "Add subscription", the row menu, and in every row its windows and facts on a click.
+   The category and provider levels are totals above the list and filters of it, no longer lines that open: a list inside a list would have a second paging per group.
+4. Former addresses keep working: `/subscriptions` with `?login=`, `?waiting=`, `?sort=` or `?list=` leads to the list with its parameters.
+5. `/subscriptions` reads the hub's summary and no list, and opens no record (exception: the holder of the role `operator`, 06-web.md §4.0).
 
 ### Amendment 2026-12-26: explanations stand behind the i symbol
 
