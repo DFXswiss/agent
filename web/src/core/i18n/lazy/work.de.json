@@ -34,6 +34,7 @@
   "dnd.refused.transition": "{task} wurde nicht verschoben: Der Workflow hat keinen Übergang nach {target}.",
   "dnd.refused.condition": "{task} wurde nicht nach {target} verschoben: Zuerst braucht er {conditions}.",
   "dnd.refused.hierarchy": "{task} wurde nicht verschoben: Die Hierarchie von Eltern- und Unter-Tasks liesse es nicht zu.",
+  "dnd.refused.rank": "{task} wurde nicht verschoben: Andere Verschiebungen hielten seinen Platz in der Reihenfolge besetzt. Versuche es gleich noch einmal.",
   "dnd.refused.conflict": "{task} wurde nicht verschoben: Er hat sich inzwischen geändert. Sieh ihn dir noch einmal an und versuche es erneut.",
   "dnd.refused.forbidden": "{task} wurde nicht verschoben: Du darfst ihn nicht ändern.",
   "dnd.refused.not_found": "{task} wurde nicht verschoben: Er existiert nicht mehr oder du kannst ihn nicht mehr lesen.",
