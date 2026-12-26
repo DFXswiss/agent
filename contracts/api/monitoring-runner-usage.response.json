@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/monitoring-runner-usage.response.json",
   "title": "GET /v1/monitoring/runner-usage response",
-  "description": "who used how much runner capacity of an organization in the window [from, to) (08-monitoring.md section 6.3, agent_hub.monitoring.capacity.people_of): per person the measured CPU core-seconds of its sessions and work VMs (test runs included) of the workgroups the caller reads, by the rule of a task's consumption (ADR-477 section 2); people by core_seconds (descending), then user_id; only persons with a measured CPU value. Numbers and IDs only; every figure is the hub's. Only while the feature device_capacity_charts is on.",
+  "description": "who used how much runner capacity of an organization in the window [from, to) (08-monitoring.md section 6.3, agent_hub.monitoring.capacity.people_of): per person the measured CPU core-seconds of its sessions and work VMs (test runs included) of the workgroups the caller reads, by the rule of a task's consumption (ADR-477 section 2); people by core_seconds (descending), then user_id; only persons with a measured CPU value. Numbers and IDs only; every figure is the hub's. Only while the feature device_capacity_charts is on. With before or limit people holds one page and next_before is present; total stays the total of everybody (total.people is their number). The figures are measured anew with every request, so between two pages a person whose use grew can move up and be on neither page, and one whose use fell can move down and be on both: a client keeps one row per person and reads the first page again for the present order.",
   "type": "object",
   "properties": {
     "from": {
@@ -179,6 +179,9 @@
         "mean_cores"
       ],
       "additionalProperties": false
+    },
+    "next_before": {
+      "$ref": "../common.json#/$defs/next_before"
     }
   },
   "required": [

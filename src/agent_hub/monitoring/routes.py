@@ -1,12 +1,14 @@
-"""Routes of the monitoring area (03-api.md section 4.11): `GET /v1/monitoring/overview?org=` (`org:member`),
+"""Routes of the monitoring area (03-api.md section 4.11): `GET /v1/monitoring/overview?org=` (`org:member`; with
+`part=unassigned` one page of the entries assigned to no listed device or VM, `before` and `limit`),
 `GET /v1/monitoring/series` (the rights of the overview for the entity; `range=` or `from`/`to`/`step`, the derived
 rate metrics, and the window of the answer) and `GET /v1/monitoring/job?id=` (the memory timeline of a job or test run,
 the rights of its session's workgroup; JOB-TIMELINE). Semantics in `agent_hub.monitoring.read`.
 
 While the feature `device_capacity_charts` is on, also `GET /v1/monitoring/capacity?org=&range=` and
 `GET /v1/monitoring/runner-usage?org=&range=` (`org:member`; the device capacity charts, 08-monitoring.md section 6.3,
-semantics in `agent_hub.monitoring.capacity`): a missing or malformed `org` or `range` is `400 request_invalid` with
-its pointer, checked before the membership; an org the caller is no member of is `404 not_found`. While the feature
+semantics in `agent_hub.monitoring.capacity`; the runner usage page by page with `before` and `limit`): a missing or
+malformed `org` or `range` is `400 request_invalid` with its pointer, checked before the membership; an org the caller
+is no member of is `404 not_found`. While the feature
 `start_device_capacity` is on, also `GET /v1/monitoring/runner-hours?org=&range=` (`org:member`, the same checks; the
 used device capacity per hour, semantics in `agent_hub.monitoring.runner_hours`).
 
@@ -19,6 +21,7 @@ malformed query parameter of the series or the job is `400 request_invalid` with
 from __future__ import annotations
 
 import asyncio
+import functools
 from typing import Any, cast
 from uuid import UUID
 
@@ -27,12 +30,16 @@ from fastapi.responses import JSONResponse
 
 from agent_hub import features
 from agent_hub.errors import HubError
+from agent_hub.events import paging
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.monitoring import capacity, read, runner_hours
 from agent_hub.workgroups.routes import path_id
 
 router = HubRouter()
+
+CURSOR_MAX = 256
+"""The most characters of a cursor, the bound of the contract (`q_before`)."""
 
 
 def _capacity(context: HubContext, user: UUID, org: str | None, range_id: str | None) -> dict[str, Any]:
@@ -43,16 +50,37 @@ def _capacity(context: HubContext, user: UUID, org: str | None, range_id: str | 
         return capacity.capacity(connection, org_id, user, window)
 
 
-def _runner_usage(context: HubContext, user: UUID, org: str | None, range_id: str | None) -> dict[str, Any]:
+def _limit(text: str | None) -> str | None:
+    """The `limit` of a page with its length bounded first: a text longer than the largest limit is `400
+    request_invalid` before `agent_hub.events.routes.parse_count` converts it, which fails on thousands of digits."""
+    if text is not None and len(text) > len(str(paging.LIST_MAX)):
+        raise HubError("request_invalid", detail={"pointers": ["/limit"]})
+    return text
+
+
+def _before(text: str | None) -> str | None:
+    """The `before` of a page with its length bounded first: a text longer than `CURSOR_MAX` is `400 request_invalid`
+    before anything decodes it; JSON nested thousands deep would end the decoder with a `RecursionError`."""
+    if text is not None and len(text) > CURSOR_MAX:
+        raise HubError("request_invalid", detail={"pointers": ["/before"]})
+    return text
+
+
+def _runner_usage(
+    context: HubContext, user: UUID, org: str | None, range_id: str | None, *, before: str | None, limit: str | None
+) -> dict[str, Any]:
     now = context.clock()
     org_id = capacity.parse_org(org)
     window = capacity.parse_window(range_id, now)
+    page = capacity.parse_page(before, limit)
     with context.pool.connection() as connection:
-        return capacity.runner_usage(connection, org_id, user, window, now)
+        return capacity.runner_usage(connection, org_id, user, window, now, page=page)
 
 
-def _overview(context: HubContext, user: UUID, org: UUID) -> dict[str, Any]:
+def _overview(context: HubContext, user: UUID, org: UUID, page: paging.Window | None) -> dict[str, Any]:
     with context.pool.connection() as connection:
+        if page is not None:
+            return read.unassigned(connection, org, user, context.clock(), page)
         return read.overview(connection, org, user, context.clock(), context.config.device_online_seconds)
 
 
@@ -72,11 +100,20 @@ def _series(context: HubContext, user: UUID, params: dict[str, str | None]) -> d
 
 
 @router.get("/v1/monitoring/overview", auth="browser", right="org:member", read_resource="monitoring.overview")
-async def get_overview(context: Context, principal: CurrentPrincipal, org: str | None = None) -> dict[str, Any]:
+async def get_overview(
+    context: Context,
+    principal: CurrentPrincipal,
+    *,
+    org: str | None = None,
+    part: str | None = None,
+    before: str | None = None,
+    limit: str | None = None,
+) -> dict[str, Any]:
     if org is None:
         raise HubError("request_invalid", detail={"pointers": ["/org"]})
     user = cast(UUID, principal.principal_id)
-    return await asyncio.to_thread(_overview, context, user, path_id(org))
+    page = read.parse_part(part, _before(before), _limit(limit))
+    return await asyncio.to_thread(_overview, context, user, path_id(org), page)
 
 
 @router.get(
@@ -181,8 +218,13 @@ async def get_runner_hours(
 async def get_runner_usage(
     context: Context,
     principal: CurrentPrincipal,
+    *,
     org: str | None = None,
     range_id: str | None = Query(default=None, alias="range"),
+    before: str | None = None,
+    limit: str | None = None,
 ) -> dict[str, Any]:
     user = cast(UUID, principal.principal_id)
-    return await asyncio.to_thread(_runner_usage, context, user, org, range_id)
+    return await asyncio.to_thread(
+        functools.partial(_runner_usage, context, user, org, range_id, before=_before(before), limit=_limit(limit))
+    )
