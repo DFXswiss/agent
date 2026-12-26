@@ -10,12 +10,12 @@ import { CeremonyCancelled } from '../../../../core/account/ceremony';
 import {
   FIELD_WORDS,
   STEP_CONFIRMATION,
-  STEP_WORDS,
   type StepConfirmation,
   type StepField,
   confirmStep,
   declineStep,
   loadConfirmations,
+  stepWords,
 } from '../../../../core/account/stepConfirmations';
 import { loadAgents } from '../../../../core/agents/list';
 import { exactTime } from '../../../../core/calm/time';
@@ -24,6 +24,8 @@ import type { SettingsSection } from '../../../registries/settings-sections';
 import { useFreshReload } from '../../../hooks/useFreshReload';
 import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
+import { knownPersonName } from '../../../names/names';
+import { useDirectory, useOrgView } from '../../../screens/tasks/hooks';
 import { useAppEnv } from '../../../shell/context';
 import { errorCode } from '../../../shell/errors';
 
@@ -31,6 +33,18 @@ const REFRESH_MS = 5_000;
 const BUTTON =
   'min-h-11 rounded-lg border border-gray-300 bg-white px-4 text-sm font-medium text-gray-900 hover:bg-gray-50 disabled:opacity-60';
 const PRIMARY = 'min-h-11 rounded-lg bg-blue-700 px-4 text-sm font-medium text-white disabled:opacity-60';
+
+/** The organization a request names in its target. */
+const orgOf = (target: string) => /^\/v1\/orgs\/([^/?]+)\//.exec(target)?.[1] ?? '';
+
+/** The account a request makes an admin: its name in that organization when one is known, and always its ID in full,
+ *  because a name may be given by somebody else and the person confirms exactly this account. */
+function Account({ org, id }: { readonly org: string; readonly id: string }) {
+  const { t } = useI18n();
+  const directory = useDirectory(org, useOrgView(org).state !== null);
+  const name = knownPersonName(t, directory, id);
+  return <>{name === undefined ? id : `${name} · ${id}`}</>;
+}
 
 export function ConfirmationsSection() {
   const { app, credentials } = useAppEnv();
@@ -56,7 +70,7 @@ export function ConfirmationsSection() {
     agents.entries?.find((entry) => entry.agentId === row.agentId)?.label?.name ?? t('confirmations.agent-unknown');
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const words = (row: StepConfirmation) => {
-    const key = STEP_WORDS[`${row.method} ${row.route}`];
+    const key = stepWords(row);
     return key === undefined ? `${row.method} ${row.route}` : t(`confirmations.step.${key}`);
   };
   const fieldName = (name: string) => (FIELD_WORDS.has(name) ? t(`confirmations.field.${name}`) : name);
@@ -107,7 +121,13 @@ export function ConfirmationsSection() {
               {row.fields.map(([name, value]) => (
                 <div key={name} className="contents" data-field={name}>
                   <dt className="text-gray-700">{fieldName(name)}</dt>
-                  <dd className="break-all font-medium text-gray-900">{fieldValue(value)}</dd>
+                  <dd className="break-all font-medium text-gray-900">
+                    {name === 'account' && typeof value === 'string' ? (
+                      <Account org={orgOf(row.target)} id={value} />
+                    ) : (
+                      fieldValue(value)
+                    )}
+                  </dd>
                 </div>
               ))}
             </dl>

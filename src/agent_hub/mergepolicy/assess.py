@@ -8,9 +8,10 @@ The rules of a stage, in their order:
 
 - `feature`: exactly the conditions of auto-merge (`agent_hub.automerge.conditions.CHECKS`, ADR-695, ADR-1153,
   ADR-1276, ADR-1433) after `not_eligible`, with the same predicates - the hub's existing evaluation, not a second
-  one. `not_eligible` is no rule here but the authorization: a class of ADR-1276 or a merge order of ADR-1433 is
-  `unattended`, and so is every head while the hub merges every finished pull request by itself
-  (`Conditions.self_merge`, switch `hub_self_merge`); everything else is `person_order`.
+  one. `not_admin` and `not_eligible` are no rules here but the authorization (`AUTHORIZING`, `_unattended`): a merge
+  order of ADR-1433 is `unattended`, and so is the pull request of an admin (`agent_hub.automerge.admins`) in a class of
+  ADR-1276, or in any while the hub merges every finished one by itself (`Conditions.self_merge`, switch
+  `hub_self_merge`); everything else - every pull request of no admin - is `person_order`.
   With the switch `finding_classes` on (`Inputs.classes`, ADR-2294) the rule `merge_blockers` follows `review2`: no
   review record of Review 1 or Review 2 at the head names an open merge blocker (`engine.HEAD_BLOCKERS`, counted at
   the assessed head; no record of the head is unknown); open to-dos are no condition. Off, the stage is exactly as
@@ -50,8 +51,10 @@ from typing import Any
 
 from agent_hub.automerge.conditions import (
     CHECKS,
+    NOT_ADMIN,
     Conditions,
     Facts,
+    beside_author,
     classed,
     dispatch_wanted,
     first_missing,
@@ -159,7 +162,10 @@ SOURCES: Mapping[str, tuple[str, str, str]] = {
 UNCOUNTED = "The hub has no merge-blocker count for this head."
 """The sentence of `merge_blockers` while its count is unknown (#2383); the unknown rule holds the merge."""
 
-_FEATURE_CHECKS = tuple((code, test) for code, test in CHECKS if code != "not_eligible")
+AUTHORIZING = (NOT_ADMIN, "not_eligible")
+"""The conditions of auto-merge that are no rule of the head but say whether the hub may merge it unattended
+(`_unattended`)."""
+_FEATURE_CHECKS = tuple((code, test) for code, test in CHECKS if code not in AUTHORIZING)
 _BY_CODE: Mapping[str, Callable[[Facts, Conditions, datetime], bool]] = dict(_FEATURE_CHECKS)
 RELEASE_ORDER = (
     "closed",
@@ -396,6 +402,14 @@ EXPLANATIONS: Mapping[str, str] = {
 }
 
 
+def _unattended(facts: Facts, conditions: Conditions) -> bool:
+    """The hub may merge the head without a person (module docstring): an admin's merge order covers it, or it comes
+    from an admin (`agent_hub.automerge.admins`) and is in a class or needs none (`Conditions.self_merge`)."""
+    if conditions.merge_order is True:
+        return True
+    return facts.from_admin is True and (conditions.self_merge is True or classed(facts))
+
+
 def _provenance(inputs: Inputs, profile: Profile, facts: Facts | None) -> dict[str, Any]:
     base = _policy_base(inputs.policy, inputs.repo, inputs.base_ref)
     return {
@@ -409,6 +423,7 @@ def _provenance(inputs: Inputs, profile: Profile, facts: Facts | None) -> dict[s
         "facts_key": None if facts is None else facts.facts_key,
         "facts_guard_source": None if facts is None else facts.guard_source,
         "merge_order": inputs.conditions.merge_order is True,
+        "from_admin": facts is not None and facts.from_admin is True,
         "change_class": None if facts is None else facts.change_class,
         "merge_method": None if facts is None else method_of(facts),
     }
@@ -432,12 +447,12 @@ def assess(inputs: Inputs) -> Assessment:
         rules = _feature_rules(facts, inputs.conditions, inputs.now)
         if inputs.classes:
             rules = _with_blockers(rules, _open_blockers(inputs, facts))
-        if inputs.conditions.merge_order is True or inputs.conditions.self_merge is True or classed(facts):
+        if _unattended(facts, inputs.conditions):
             authorization = "unattended"
         verdict = _verdict(rules, authorization)
         legacy = first_missing(facts, inputs.conditions, inputs.now, enabled=True, account=True)
         ready = ready_wanted(facts, inputs.conditions, inputs.now, legacy)
-        dispatch = dispatch_wanted(facts, legacy)
+        dispatch = dispatch_wanted(facts, beside_author(facts, inputs.conditions, inputs.now, legacy))
     elif stage in ("release_staging", "release_main"):
         rules = _release_rules(inputs, facts)
         verdict = _verdict(rules, authorization)
