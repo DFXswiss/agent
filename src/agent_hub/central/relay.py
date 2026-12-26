@@ -193,6 +193,12 @@ def _family(bound: str | None, model_access: str | None, pinned: str | None = No
     return None if gateway is None else FAMILY_OF_GATEWAY.get(gateway)
 
 
+def family_of(bound: str | None, model_access: str | None, pinned: str | None = None) -> str | None:
+    """The provider family of a session (module docstring, "The list for a central executor"), also of the session of a
+    placed test run (`agent_hub.central.runs`, ADR-2970)."""
+    return _family(bound, model_access, pinned)
+
+
 def listed(connection: Connection, executor: UUID, root_key: bytes, online: Online) -> list[dict[str, Any]]:
     """`central.relay.sessions` for `executor` (module docstring); empty for any other device."""
     if not serves(connection, executor, root_key, online):

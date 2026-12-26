@@ -114,6 +114,10 @@
               "additionalProperties": false
             }
           ]
+        },
+        "model": {
+          "$ref": "../common.json#/$defs/run_model",
+          "description": "ADR-2970: the model access the run asks for, in clear because the hub cannot read the operation's sealed parameters; bound to the operation by its first ticket. Absent: the run gets none"
         }
       },
       "required": [

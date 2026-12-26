@@ -28,6 +28,11 @@ the session row once (`agent_hub.outbox.base.session_facts`) and the pushing dev
 (`PushContext.device_row`). The rows of these counters are additive and no handler of a push reads them, so the
 items leave them for the end of the push (`ItemContext.together`, `write`), where one pipeline carries them.
 
+`run_usage` (ADR-2970): what a placed test run used through its own grant of the central model relay, taken only from
+the executor that issued the grant and booked to the session of the run (`agent_hub.central.runs.facts`): the same
+counters, model split, hour and - for the platform's access - org day as a `usage` item, but never the session's
+context fill, provider or cost basis, which its own requests alone say.
+
 Strict `origin_seq` order and the receipts of the outbox make every delta count exactly once (a replay is `replayed`
 and runs no handler).
 
@@ -85,11 +90,12 @@ from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
 
+from agent_hub.central import runs
 from agent_hub.costs import record as cost_record
 from agent_hub.costs.periods import hour_of
 from agent_hub.errors import HubError
 from agent_hub.outbox.base import Handler, ItemContext, PushContext, moment, session_facts
-from agent_hub.outbox.bodies import QuotaBody, UsageBody
+from agent_hub.outbox.bodies import QuotaBody, RunUsageBody, UsageBody
 from agent_hub.subscriptions import accounts, history, need
 from agent_hub.subscriptions.store import store_family_reading, store_reading
 from agent_hub.usage import binding
@@ -115,6 +121,12 @@ UPSERT_COUNTER = (
     " context_window_tokens, last_provider, updated_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
     f" ON CONFLICT (session_id) DO UPDATE SET {_ADD}, {_LATEST}"
 )
+UPSERT_RUN_COUNTER = (
+    f"INSERT INTO hub.usage_counter (session_id, {', '.join(COUNTERS)}, cost_basis, updated_at)"
+    f" VALUES (%s, {', '.join(['%s'] * len(COUNTERS))}, %s, %s)"
+    f" ON CONFLICT (session_id) DO UPDATE SET {_ADD}, updated_at = EXCLUDED.updated_at"
+)
+"""The counters of a session's test runs (`run_usage`): added, never its context fill, provider or cost basis."""
 UPSERT_MODEL_COUNTER = (
     f"INSERT INTO hub.usage_model_counter (session_id, model_id, {', '.join(COUNTERS)})"
     f" VALUES (%s, %s, {', '.join(['%s'] * len(COUNTERS))}) ON CONFLICT (session_id, model_id) DO UPDATE SET"
@@ -159,7 +171,7 @@ def platform_work(model_access: str | None, cost_basis: str) -> bool:
 
 @dataclass(frozen=True)
 class Used:
-    """What one accepted `usage` item adds (`write`): the counters of `body` to its session, to `model` (None: neither
+    """What one accepted `usage` or `run_usage` item adds (`write`): the counters of `body` to its session, to `model` (None: neither
     the item nor the session names one), to the `hour` of its request and, when `org` names one (platform work), to
     that org's day."""
 
@@ -167,7 +179,7 @@ class Used:
     model: str | None
     hour: datetime
     org: UUID | None
-    body: UsageBody
+    body: UsageBody | RunUsageBody
 
 
 def _sum[Key](rows: dict[Key, list[int]], key: Key, counts: Iterable[int]) -> None:
@@ -186,14 +198,26 @@ def handle_usage(item: ItemContext, body: UsageBody) -> None:
     frame_later(item, facts.org_id, facts.task_id, facts.id)
 
 
+def handle_run_usage(item: ItemContext, body: RunUsageBody) -> None:
+    """Leave what a placed test run used through its own grant to the end of the push, booked to the run's session
+    (module docstring); refused for every device but the executor that issued the grant
+    (`agent_hub.central.runs.facts`)."""
+    facts = runs.facts(item, body.placement_id)
+    at = cost_record.request_time(item.now, body.at, facts.created_at)
+    org = facts.org_id if body.access_origin == PLATFORM else None
+    item.together(write, [Used(facts.id, body.model, hour_of(at), org, body)])
+    frame_later(item, facts.org_id, facts.task_id, facts.id)
+
+
 def write(push: PushContext, rows: list[Used]) -> None:
-    """Add what the `usage` items of the push used to `usage_counter`, `usage_model_counter`, `hub.cost_hour` and
+    """Add what the `usage` and `run_usage` items of the push used to `usage_counter`, `usage_model_counter`, `hub.cost_hour` and
     `usage_daily`, always in this order: the counters of one key summed, its latest reported values those of the last
     item, the rows of a table in the order of their keys (ADR-1191). No statement's answer is read, so in the pipeline
     at the end of a push they cost no wait of their own (`agent_hub.outbox.process`)."""
     connection = push.connection
     counters: dict[UUID, list[int]] = {}
     latest: dict[UUID, UsageBody] = {}
+    basis: dict[UUID, str] = {}
     models: dict[tuple[UUID, str], list[int]] = {}
     hours: dict[tuple[datetime, UUID, str], list[int]] = {}
     days: dict[UUID, list[int]] = {}
@@ -201,14 +225,19 @@ def write(push: PushContext, rows: list[Used]) -> None:
         delta = row.body.delta
         counts = [getattr(delta, name) for name in COUNTERS]
         _sum(counters, row.session, counts)
-        latest[row.session] = row.body
+        basis[row.session] = row.body.cost_basis
+        if isinstance(row.body, UsageBody):
+            latest[row.session] = row.body
         if row.model is not None:
             _sum(models, (row.session, row.model), counts)
         _sum(hours, (row.hour, row.session, row.model or ""), (cost_record.token_count(delta), delta.cost_micro_usd))
         if row.org is not None:
             _sum(days, row.org, (delta.cost_micro_usd,))
     for session, counts in sorted(counters.items()):
-        body = latest[session]
+        body = latest.get(session)
+        if body is None:  # only its test runs used something: the session's own latest values stay
+            connection.execute(UPSERT_RUN_COUNTER, (session, *counts, basis[session], push.now))
+            continue
         shown = (body.cost_basis, body.context_used_tokens, body.context_window_tokens, body.last_provider)
         connection.execute(UPSERT_COUNTER, (session, *counts, *shown, push.now))
     for (session, model), counts in sorted(models.items()):
@@ -321,6 +350,6 @@ def handle_quota(item: ItemContext, body: QuotaBody) -> None:
     history.record_reading(item.connection, UUID(body.owner_id), None)
 
 
-HANDLERS: Mapping[str, Handler] = {"usage": handle_usage, "quota": handle_quota}
+HANDLERS: Mapping[str, Handler] = {"usage": handle_usage, "run_usage": handle_run_usage, "quota": handle_quota}
 BASE_KINDS = frozenset(HANDLERS)
 """This area's handlers are the base handlers of these kinds (`agent_hub.outbox.chains`, ADR-037)."""

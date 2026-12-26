@@ -33,7 +33,8 @@
         "job_memory",
         "orchestrator_claim",
         "relay_key",
-        "central_channel"
+        "central_channel",
+        "run_usage"
       ]
     },
     "code": {

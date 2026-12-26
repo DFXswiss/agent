@@ -7100,6 +7100,23 @@
     },
     {
       "method": "POST",
+      "path": "/v1/device/run-relay-grants",
+      "name": "device-run-relay-grants-post",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:session"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-run-relay-grants-post.request.json",
+      "response": "api/device-run-relay-grants-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-2970"
+    },
+    {
+      "method": "POST",
       "path": "/v1/device/central-builds/steps",
       "name": "device-central-builds-steps-post",
       "section": "6.1",

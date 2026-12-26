@@ -2429,6 +2429,71 @@
                     ],
                     "additionalProperties": false
                   }
+                },
+                "runs": {
+                  "type": "array",
+                  "maxItems": 500,
+                  "description": "ADR-2970: the live placed test runs that asked for model access and whose VM named its key; the executor issues at most one grant for each and ends it once the run is listed no more. A run whose grant another executor issued is not listed. Absent from an older hub",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "placement_id": {
+                        "$ref": "../common.json#/$defs/uuid"
+                      },
+                      "session_id": {
+                        "$ref": "../common.json#/$defs/uuid"
+                      },
+                      "org_id": {
+                        "$ref": "../common.json#/$defs/uuid"
+                      },
+                      "owner_id": {
+                        "$ref": "../common.json#/$defs/uuid"
+                      },
+                      "run_key": {
+                        "$ref": "../common.json#/$defs/b64u_32"
+                      },
+                      "model": {
+                        "$ref": "../common.json#/$defs/run_model"
+                      },
+                      "family": {
+                        "type": "string",
+                        "pattern": "^[a-z][a-z0-9_]{0,31}$"
+                      },
+                      "access": {
+                        "anyOf": [
+                          {
+                            "$ref": "../common.json#/$defs/access_order"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "description": "the current access order of the run's session; null while it has none"
+                      },
+                      "grant_id": {
+                        "anyOf": [
+                          {
+                            "$ref": "../common.json#/$defs/uuid"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "placement_id",
+                      "session_id",
+                      "org_id",
+                      "owner_id",
+                      "run_key",
+                      "model",
+                      "family",
+                      "access",
+                      "grant_id"
+                    ],
+                    "additionalProperties": false
+                  }
                 }
               },
               "required": [

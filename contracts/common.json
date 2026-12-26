@@ -581,6 +581,31 @@
       "type": "string",
       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$"
     },
+    "run_model": {
+      "type": "object",
+      "description": "ADR-2970: the model access a test run asks for - the models its command may call and the tokens (input, output, cache read and cache write together) all its requests may use; the hub refuses a model the session's access does not cover and a limit above its own bound",
+      "properties": {
+        "models": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/model_id"
+          }
+        },
+        "max_tokens": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20000000
+        }
+      },
+      "required": [
+        "models",
+        "max_tokens"
+      ],
+      "additionalProperties": false
+    },
     "task_handling": {
       "type": "string",
       "enum": [

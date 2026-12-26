@@ -166,7 +166,14 @@ verified membership log, which every device of its workgroups holds) - each judg
 
 
 def eligible_targets(
-    connection: Connection, source: str, devices: Iterable[str], work_start: int, now: datetime, *, org: UUID
+    connection: Connection,
+    source: str,
+    devices: Iterable[str],
+    work_start: int,
+    now: datetime,
+    *,
+    org: UUID,
+    platform_only: bool = False,
 ) -> tuple[dict[str, str], dict[str, str]]:
     """`device -> vm_class` of the devices of `devices` and the source a run of the ticket `work_start` may be placed
     on - the source among them, judged like every other (rule E-92: the same path on one device or two): devices that
@@ -176,14 +183,16 @@ def eligible_targets(
     Empty while the source itself is no such device - its runner could neither seal to a target nor open a result; the
     ticket then waits `ineligible` and confers no local permission. With it, `device -> vm_class` of the devices left
     out only by that hold: while there are any the ticket waits `refused`, which the backstop does not bound, until the
-    hold is over, and they still count for whether the run can ever fit (`starts._admit_run`, `impossible`). One
+    hold is over, and they still count for whether the run can ever fit (`starts._admit_run`, `impossible`).
+    `platform_only`: a run with model access goes to platform devices only (`agent_hub.runplace.relay`). One
     statement."""
     wanted = sorted({str(item) for item in devices} | {source})
     rows = connection.execute(
         "SELECT d.id::text, d.vm_class, EXISTS (SELECT 1 FROM hub.run_placement p WHERE p.work_start = %s"
         " AND p.target = d.id AND p.state IN ('refused', 'lost') AND p.ended_at > %s) FROM hub.device d"
-        f" WHERE d.id = ANY(%s::uuid[]) AND {PARTICIPANT_SQL} AND %s = ANY(d.features)",
-        (work_start, now - REFUSAL_HOLD, wanted, org, RUN_PLACED),
+        f" WHERE d.id = ANY(%s::uuid[]) AND {PARTICIPANT_SQL} AND %s = ANY(d.features)"
+        " AND (d.kind = 'platform' OR NOT %s)",
+        (work_start, now - REFUSAL_HOLD, wanted, org, RUN_PLACED, platform_only),
     ).fetchall()
     if source not in {str(row[0]) for row in rows}:
         return {}, {}
@@ -193,6 +202,8 @@ def eligible_targets(
 
 LIVE_OPERATION = ("accepted", "executing")
 """The states of a `test.run` operation whose run may be placed (`check_operation`)."""
+Ask = tuple[tuple[str, ...], int]
+"""The model access a run asked for: its models and its token limit (`agent_hub.runplace.relay`)."""
 
 
 def check_operation(
@@ -204,15 +215,18 @@ def check_operation(
     device: UUID,
     cpus: int,
     key: tuple[Any, ...],
-) -> None:
+) -> Ask | None:
     """The operation a run ticket names, before anything is placed or a duplicate is answered: a `test.run` of the
     authenticated session and its task, registered by the asking device, accepted or executing; else `404 not_found`
     (nothing about another session's operation is told). Its cores are bound for good to the first ticket that named
     it: a ticket of the same operation with other cores, or of another session, is `409 id_conflict`. The hub cannot
     read the operation's parameters (they are sealed for the task, rule E-62), so the cores the first ticket names are
-    the size every later ticket must repeat. Two statements over primary and partial indexes."""
+    the size every later ticket must repeat. Answers the model access bound to the operation the same way (ADR-2970,
+    `agent_hub.runplace.relay.bind`), None while there is none. Two statements over primary and partial indexes."""
     row = connection.execute(
-        "SELECT session_id, task_id, device_id, type, state FROM hub.operation WHERE id = %s", (operation_id,)
+        "SELECT o.session_id, o.task_id, o.device_id, o.type, o.state, a.models, a.max_tokens FROM hub.operation o"
+        " LEFT JOIN hub.run_relay_ask a ON a.operation_id = o.id WHERE o.id = %s",
+        (operation_id,),
     ).fetchone()
     if (
         row is None
@@ -230,6 +244,7 @@ def check_operation(
     ).fetchone()
     if other is not None and (other[0] != cpus or other[1] != session_id):
         raise HubError("id_conflict")
+    return None if row[5] is None else (tuple(row[5]), int(row[6]))
 
 
 def of_operation(connection: Connection, operation_id: UUID, work_start: int) -> dict[str, Any] | None:

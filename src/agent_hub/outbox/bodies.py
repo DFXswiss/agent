@@ -59,6 +59,7 @@ ITEM_KINDS = (
     "orchestrator_claim",
     "relay_key",
     "central_channel",
+    "run_usage",
 )
 """A copy of `contracts/enums/outbox-item-kinds.json` (a test compares them)."""
 OUTBOX_AUDIT_ACTIONS = (
@@ -180,6 +181,7 @@ ItemKind = Literal[
     "orchestrator_claim",
     "relay_key",
     "central_channel",
+    "run_usage",
 ]
 Time = Annotated[
     str,
@@ -474,6 +476,18 @@ class UsageBody(Strict):
     subscription_id: Uuid7 | None = None
     """The Claude subscription record that served the request (ADR-103 section 1); null when the access was no
     subscription record, absent from an older runner."""
+
+
+class RunUsageBody(Strict):
+    """`run_usage` (ADR-2970): what a placed test run used of one model through its own grant of the central model relay
+    since the previous item, reported by the executor that issued the grant (`agent_hub.central.runs.facts`)."""
+
+    placement_id: Uuid7
+    model: ModelId
+    delta: UsageDelta
+    cost_basis: Literal["provider", "list_price", "subscription_equivalent"]
+    access_origin: Literal["own", "operator", "platform"]
+    at: Time
 
 
 BEARER_IDS: dict[str, str] = {"session": "session_id", "workgroup": "wg_id", "device": "device_id", "mac": "mac_id"}
@@ -1622,6 +1636,7 @@ BODIES: dict[str, type[Strict]] = {
     "orchestrator_claim": OrchestratorClaimBody,
     "relay_key": RelayKeyBody,
     "central_channel": CentralChannelBody,
+    "run_usage": RunUsageBody,
 }
 
 

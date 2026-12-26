@@ -22,6 +22,48 @@
     },
     "keep_until": {
       "$ref": "../common.json#/$defs/time"
+    },
+    "relay": {
+      "description": "ADR-2970: only the answer to an alive with run_key of a live attempt - the run's grant of the central model relay, sealed to that key; waiting while an executor that serves the relay is online and has not issued it, unserved while none is online",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "state": {
+              "const": "granted"
+            },
+            "grant_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "sealed": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{64,4096}$"
+            }
+          },
+          "required": [
+            "state",
+            "grant_id",
+            "sealed"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "enum": [
+                "waiting",
+                "unserved"
+              ]
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "additionalProperties": false
+        }
+      ]
     }
   },
   "required": [
