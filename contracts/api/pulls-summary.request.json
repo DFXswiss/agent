@@ -2,9 +2,44 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/pulls-summary.request.json",
   "title": "GET /v1/orgs/{org}/pulls/summary request",
-  "description": "query parameters of GET /v1/orgs/{org}/pulls/summary (03-api.md section 4.20, ADR-1137 section 7): per listed core repository of the organization and in total the counts of its open pull requests, its listed branches with their CI, blocked (a red develop or staging) and its reader state",
+  "description": "query parameters of GET /v1/orgs/{org}/pulls/summary (03-api.md section 4.20, ADR-1137 section 7): per listed core repository of the organization and in total the counts of its open pull requests, its listed branches with their CI, blocked (a red develop or staging) and its reader state; q (a part of the name), show (blocked or superseded), sort with desc and limit choose and order the repositories of the answer, every figure stays that of all of them",
   "type": "object",
-  "properties": {},
+  "properties": {
+    "q": {
+      "type": "string",
+      "pattern": "^[^\\u0000-\\u001f]{1,140}$"
+    },
+    "show": {
+      "type": "string",
+      "enum": [
+        "blocked",
+        "superseded"
+      ]
+    },
+    "sort": {
+      "type": "string",
+      "enum": [
+        "repo",
+        "open",
+        "merge_ready",
+        "red",
+        "conflict",
+        "draft",
+        "open_issues"
+      ]
+    },
+    "desc": {
+      "type": "string",
+      "enum": [
+        "0",
+        "1"
+      ]
+    },
+    "limit": {
+      "type": "string",
+      "pattern": "^([1-9]|[1-4][0-9]|50)$"
+    }
+  },
   "required": [],
   "additionalProperties": false
 }

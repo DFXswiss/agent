@@ -231,6 +231,46 @@ def test_the_summary_counts_per_repository_and_in_total(desk: Desk, seed: Seed) 
     assert body["blocked"] == 1
 
 
+def test_the_summary_chooses_and_orders_the_repositories_of_a_page(desk: Desk, seed: Seed) -> None:
+    """A page that shows the first repositories only (`read.View`): the search, the filter, the order and the limit
+    choose the rows, `repos_total` counts them before the limit, and every figure stays that of all repositories."""
+    estate(desk, seed)
+    whole = get(desk, "/summary")
+    figures = ("totals", "blocked", "blocked_names", "reader", "ignored")
+
+    def rows(**params: str) -> tuple[list[str], int]:
+        body = get(desk, "/summary", **params)
+        assert [body[name] for name in figures] == [whole[name] for name in figures], params
+        return [repo["repo"] for repo in body["repos"]], body["repos_total"]
+
+    agent, invented, uncounted = "dfxswiss/agent", "dfxswiss/invented", "dfxswiss/uncounted"
+    assert whole["repos_total"] == 3
+    assert whole["blocked_names"] == [agent]
+    assert whole["reader"] == {"state": "throttled", "reconcile_seconds": None, "reset_at": "2026-11-21T12:00:00.123Z"}
+    assert rows(limit="2") == ([agent, invented], 3)
+    assert rows(q="INVENT") == ([invented], 1)
+    assert rows(q="no such") == ([], 0)
+    assert rows(show="blocked") == ([agent], 1)
+    assert rows(show="superseded") == ([agent], 1)
+    assert rows(sort="repo", desc="1") == ([uncounted, invented, agent], 3)
+    assert rows(sort="open") == ([uncounted, invented, agent], 3)
+    assert rows(sort="open", desc="1", limit="1") == ([agent], 3)
+    # equal counts keep the listed order, and a repository without the count stands last in both directions
+    assert rows(sort="draft", desc="1") == ([agent, invented, uncounted], 3)
+    for desc in ("0", "1"):
+        assert rows(sort="open_issues", desc=desc) == ([agent, invented, uncounted], 3)
+
+
+def test_the_summary_names_ten_blocked_repositories(desk: Desk, seed: Seed) -> None:
+    for index in range(12):
+        repo = seed.repo(f"dfxswiss/r{index:02}")
+        seed.branch(repo, "staging", ci="failure")
+    body = get(desk, "/summary", limit="1")
+    assert body["blocked"] == 12
+    assert len(body["blocked_names"]) == read.NAMES_MAX
+    assert (len(body["repos"]), body["repos_total"], body["reader"]) == (1, 12, None)
+
+
 def test_the_summary_answers_a_repository_without_open_pull_requests(desk: Desk, seed: Seed) -> None:
     """A listed repository without any open pull request is answered with zero counts (`read.SUMMARY` joins the grouped
     counts to the listed repositories), and the caller's ignore rows on pull requests of an unlisted repository and of
@@ -612,6 +652,29 @@ def test_the_list_pages_after_its_last_pull_request(desk: Desk, seed: Seed, monk
         assert get(desk, "", 400, after=unknown)["detail"] == {"pointers": ["/after"]}
 
 
+def test_a_page_of_a_limit_names_the_authors_of_the_whole_list(desk: Desk, seed: Seed) -> None:
+    """`limit` cuts the page and never the authors to filter by; they are named on the first page only, by the filters
+    beside the author, and a request without `limit` answers as before."""
+    estate(desk, seed)
+    assert "authors" not in get(desk)
+    first = get(desk, repo="dfxswiss/agent", limit="2")
+    assert ([item["number"] for item in first["pulls"]], first["more"]) == ([8, 6], True)
+    assert "dfx-agent[bot]" in first["authors"]
+    assert first["authors"] == sorted(first["authors"], key=str.lower)
+    assert len(first["authors"]) == len({item["author"] for item in get(desk, repo="dfxswiss/agent")["pulls"]})
+    second = get(desk, repo="dfxswiss/agent", limit="2", after=first["next"])
+    assert [item["number"] for item in second["pulls"]] == [5, 4]
+    assert "authors" not in second
+    # another author stays to choose from while one is chosen; the other filters narrow them
+    chosen = get(desk, repo="dfxswiss/agent", author="dfx-agent[bot]", limit="50")
+    assert [item["number"] for item in chosen["pulls"]] == [5]
+    assert chosen["authors"] == first["authors"]
+    assert get(desk, repo="api", limit="50")["authors"] == ["other"]
+    assert get(desk, repo="dfxswiss/agent", task="none", limit="1")["authors"]
+    assert "authors" not in get(desk, repo="dfxswiss/agent", state="merged", limit="1")
+    assert "authors" not in get(desk, limit="1")
+
+
 @pytest.mark.parametrize("params", [{}, {"release": "1"}, {"state": "merged"}, {"class": "release"}])
 def test_the_list_leaves_out_an_unlisted_repository(desk: Desk, seed: Seed, params: dict[str, str]) -> None:
     """Fails when the list leaves out its condition on unlisted repositories (`agent_hub.pulls.read.pulls`)."""
@@ -881,6 +944,14 @@ def test_the_change_feed_keeps_the_changes_of_an_unlisted_repository(desk: Desk,
         ("/changes", {"since": "yesterday"}),
         ("/changes", {"after": "x"}),
         ("/summary", {"repo": "api"}),
+        ("", {"limit": "0"}),
+        ("", {"limit": "1001"}),
+        ("/summary", {"limit": "51"}),
+        ("/summary", {"limit": "ten"}),
+        ("/summary", {"show": "red"}),
+        ("/summary", {"sort": "release"}),
+        ("/summary", {"desc": "yes"}),
+        ("/summary", {"q": ""}),
     ],
 )
 def test_a_malformed_query_is_refused(desk: Desk, path: str, params: dict[str, str]) -> None:

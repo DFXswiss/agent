@@ -88,6 +88,8 @@ POSITION_RE = re.compile(r"[1-9][0-9]{0,6}")
 NAME_RE = re.compile(r"[A-Za-z0-9._-]{1,100}")
 AUTHOR_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._\[\]-]{0,99}")
 NUMBER_RE = re.compile(r"[1-9][0-9]{0,9}")
+SEARCH_RE = re.compile(r"[^\x00-\x1f]{1,140}")
+"""A part of the name of a repository (`owner/name` or its alias)."""
 NUMBER_MAX = 2**31 - 1
 
 
@@ -127,6 +129,15 @@ def _match(name: str, value: str | None, *patterns: re.Pattern[str]) -> str | No
     if value is not None and not any(pattern.fullmatch(value) for pattern in patterns):
         raise _invalid(name)
     return value
+
+
+def _limit(value: str | None, most: int) -> int | None:
+    """The rows a page asks for: 1 to `most`; None without it."""
+    if value is None:
+        return None
+    if NUMBER_RE.fullmatch(value) is None or int(value) > most:
+        raise _invalid("limit")
+    return int(value)
 
 
 def _id(name: str, value: str | None) -> UUID | None:
@@ -205,14 +216,31 @@ def _audit(connection: Any, *, user: UUID, action: str, org: UUID, row: ignores.
 
 
 @router.get("/v1/orgs/{org}/pulls/summary", auth="browser", right="org:member", read_resource="org.pulls_summary")
-async def get_summary(context: Context, principal: CurrentPrincipal, org: str) -> dict[str, Any]:
+async def get_summary(
+    context: Context,
+    principal: CurrentPrincipal,
+    org: str,
+    *,
+    q: str | None = None,
+    show: str | None = None,
+    sort: str | None = None,
+    desc: str | None = None,
+    limit: str | None = None,
+) -> dict[str, Any]:
+    view = read.View(
+        q=_match("q", q, SEARCH_RE),
+        show=_choice("show", show, read.SHOWS),
+        sort=_choice("sort", sort, read.SORTS),
+        descending=_flag("desc", desc) is True,
+        limit=_limit(limit, read.REPOS_MAX),
+    )
     decides = context.config.features.enabled(features.RECORDS_DECIDE)
     return await _read(
         context,
         principal,
         org,
         "summary",
-        lambda connection, org_id, user: read.summary(connection, org_id, user, records=decides),
+        lambda connection, org_id, user: read.summary(connection, org_id, user, view, records=decides),
     )
 
 
@@ -232,6 +260,7 @@ async def get_pulls(
     task: str | None = None,
     ignored: str | None = None,
     after: str | None = None,
+    limit: str | None = None,
 ) -> dict[str, Any]:
     found = read.Filter(
         repo=None if repo is None else cast(str, _match("repo", repo, REPO_RE, ALIAS_RE)).lower(),
@@ -244,6 +273,7 @@ async def get_pulls(
         no_task=_choice("task", task, ("none",)) is not None,
         ignored=_flag("ignored", ignored) is True,
         after=_id("after", after),
+        limit=_limit(limit, read.PULLS_MAX),
     )
     decides = context.config.features.enabled(features.RECORDS_DECIDE)
     return await _read(

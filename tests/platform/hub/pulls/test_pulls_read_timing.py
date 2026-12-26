@@ -188,6 +188,9 @@ def page_reads(records: bool) -> dict[str, Read]:
         "pulls of one repository and class": lambda c: read.pulls(
             c, ORG, USER, read.Filter(repo="dfxswiss/repo-25", pull_class="conflict"), records=records
         ),
+        "first page of one repository with its authors": lambda c: read.pulls(
+            c, ORG, USER, read.Filter(repo="dfxswiss/repo-25", limit=50), records=records
+        ),
         "ignored pulls": lambda c: read.pulls(c, ORG, USER, read.Filter(ignored=True), records=records),
         "pull": lambda c: read.pull(c, ORG, USER, "dfxswiss/repo-25", 500, records=records),
         "pull with its decision": lambda c: read.pull(

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/pulls-summary.response.json",
   "title": "GET /v1/orgs/{org}/pulls/summary response",
-  "description": "body of GET /v1/orgs/{org}/pulls/summary (03-api.md section 4.20, ADR-1137 section 7): per listed core repository of the organization and in total the counts of its open pull requests, its listed branches with their CI, blocked (a red develop or staging) and its reader state; the counts are the caller's: the open pull requests the caller ignores (ADR-1035 amendment 1) are left out, and each repository and the answer name how many (ignored)",
+  "description": "body of GET /v1/orgs/{org}/pulls/summary (03-api.md section 4.20, ADR-1137 section 7): per listed core repository of the organization and in total the counts of its open pull requests, its listed branches with their CI, blocked (a red develop or staging) and its reader state; the counts are the caller's: the open pull requests the caller ignores (ADR-1035 amendment 1) are left out, and each repository and the answer name how many (ignored); repos_total is the number of repositories the request chose, before its limit; blocked_names the first ten of the blocked ones; reader the state of the first repository whose reader does not read, null when all do",
   "type": "object",
   "properties": {
     "repos": {
@@ -279,6 +279,10 @@
         "additionalProperties": false
       }
     },
+    "repos_total": {
+      "type": "integer",
+      "minimum": 0
+    },
     "totals": {
       "type": "object",
       "properties": {
@@ -330,6 +334,65 @@
     "blocked": {
       "type": "integer",
       "minimum": 0
+    },
+    "blocked_names": {
+      "type": "array",
+      "maxItems": 10,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 140
+      }
+    },
+    "reader": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "enum": [
+                "ok",
+                "throttled",
+                "not_configured"
+              ]
+            },
+            "reconcile_seconds": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "enum": [
+                    60,
+                    300
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "reset_at": {
+              "anyOf": [
+                {
+                  "$ref": "../common.json#/$defs/time"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "state",
+            "reconcile_seconds",
+            "reset_at"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
     "ignored": {
       "type": "integer",
