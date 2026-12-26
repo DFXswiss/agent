@@ -3811,6 +3811,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "route": [{"type": "string", "pattern": "^/v1/[ -~]{0,250}$"}],
             "status": [{"type": "integer", "minimum": 400, "maximum": 599}],
             "code": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$"}],
+            "piece": [{"type": "string", "minLength": 1, "maxLength": 128}],
         },
         "required": ["method", "route", "status", "code"],
     },
@@ -3820,6 +3821,28 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "route": [{"type": "string", "pattern": "^/v1/[ -~]{0,250}$"}],
             "status": [{"type": "integer", "minimum": 200, "maximum": 399}],
             "code": [{"type": "string", "enum": ["ok"]}],
+            "pieces": [{"type": "integer", "minimum": 1, "maximum": 1000000}],
+            "positions": [
+                {
+                    "type": "string",
+                    "pattern": (
+                        "^(?:0|[1-9][0-9]{0,5})(?:-(?:0|[1-9][0-9]{0,5}))?(?:,(?:0|[1-9][0-9]{0,5})(?:-(?"
+                        ":0|[1-9][0-9]{0,5}))?)*$"
+                    ),
+                    "maxLength": 256,
+                }
+            ],
+            "requests": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
+            "until": [
+                {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$"}
+            ],
+            "repeated": [
+                {
+                    "type": "string",
+                    "pattern": "^(?:0|[1-9][0-9]{0,5})x[1-9][0-9]*(?:,(?:0|[1-9][0-9]{0,5})x[1-9][0-9]*)*$",
+                    "maxLength": 256,
+                }
+            ],
         },
         "required": ["method", "route", "status", "code"],
     },
@@ -3999,6 +4022,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "used": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
             "requested": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}],
             "declared": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}],
+            "piece": [{"type": "integer", "minimum": 0, "maximum": 999999}],
         },
         "required": ["reason", "scope", "limit", "used", "requested"],
     },

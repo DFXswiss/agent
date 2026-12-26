@@ -223,6 +223,7 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
     # and the time of a core pull request's newest change (ADR-1316 P5, migration 20261215213012_core_pull_facts)
     assert functions == sorted(
         [
+            ("audit_piece_window_kept",),  # ADR-063 section 1, amendment of 2026-12-25: a window only gains pieces
             ("audit_read_wait_kept",),  # ADR-063 section 3 amendment of 2026-12-18: only the chain place, once
             ("core_pull_changed",),
             ("core_pull_changed_by",),
@@ -575,6 +576,8 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
     # verification of the audit chain is only moved by the job's steps, never deleted (ADR-1191, migration
     # 20261215151724_audit_verify); a read's first row that waited for its place in the chain is kept, its
     # chained_seq set once (ADR-063 section 3 amendment of 2026-12-18, migration 20261218173012_audit_read_wait)
+    # - so is a window of accepted pieces, which only gains positions until its audit row is written (ADR-063 section 1,
+    # amendment of 2026-12-25, migration 20261225101500_audit_piece_window) -
     # - the relay's position in the stored GitHub deliveries is only moved forward, never deleted
     # (ADR-1937 section 4.5, migration 20261221213000_github_delivery_raw) - and the totals of an
     # organization's accounts and access are replaced by the job's steps, never deleted (ADR-1811, migration
