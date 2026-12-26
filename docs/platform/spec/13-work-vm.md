@@ -654,7 +654,7 @@ On macOS only the launcher of ADR-2020 runs, as one account without sudo (hard l
 Until then this section holds as written and is not extended.
 
 ### 6.1 Slot accounts
-- Slot accounts `<prefix>wvm00` … (ADR-059 addendum 4: as many standard work VMs as the device's admission could
+- Slot accounts `<prefix>wvm00` … (ADR-059 addendum 4: as many work VMs of one core as the device's admission could
   admit - the RAM above `MEMORY_RESERVE_MIB` times the bounded overcommit (`MEMORY_OVERCOMMIT`, ADR-364) - at most 250
   (store migration `0067_workvm_slot_range`); isolation units, not a limit: the free RAM, CPU and disk decide how many
   VMs run, 05-runner.md §3.7 and §3.8; when every account is held, the least recently used idle VM gives its slot back
