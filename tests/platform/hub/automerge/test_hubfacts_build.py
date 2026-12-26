@@ -165,7 +165,8 @@ class Rules:
         async def guard_of(read: Any, repo: str, head: str, base_ref: str) -> tuple[str, str]:
             return "success", "approval"
 
-        async def state(read: Any, repo: str, base_ref: str, statuses: Any) -> str:
+        async def state(read: Any, repo: str, base_ref: str, statuses: Any, files: Any) -> str:
+            assert [item["filename"] for item in files or []] in ([], ["src/a.py", "b.md"])
             if isinstance(rules.migrations, Exception):
                 raise rules.migrations
             return str(rules.migrations)

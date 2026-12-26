@@ -41,9 +41,10 @@ the condition's reason.
   whatever their conclusion), for a run without a check suite the cancellers' skipped `nothing to run` job, and the
   unexpanded matrix placeholder (`agent_hub.automerge.rules.checks.documented_skip`); workflow runs that do not read
   are `failure`.
-- `migrations`: `success` and `undeclared` (a repository without `.agent/migrations.json`) pass; a `missing` status
-  passes only when the head changes no file of a migration series (`migration_files` exactly `False`; the attempt runs
-  the migration check against the base's tip right before the merge call anyway).
+- `migrations`: `success` and `undeclared` (a repository without `.agent/migrations.json`) pass. The hub judges the
+  migrations of the head against the base's tip itself (`rules.migrations.state`), so `success` needs no status of a
+  device; `missing` - no status and no judgement - passes only when the head changes no file of a migration series
+  (`migration_files` exactly `False`).
 - `pr_text`: the title and text keep CONTRIBUTING.md "Pull request text" (`wording` exactly `True`; the device folds a
   broken text into `criteria` as well, so a device that does not report `wording` still never passes).
 - `merge_method`: `method_of` finds a method GitHub allows on the base (`merge_methods`); none, or a device that did not

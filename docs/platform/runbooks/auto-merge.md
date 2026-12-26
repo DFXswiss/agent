@@ -275,8 +275,8 @@ every pull request a person set `off`.
   - Meaning: no Review 1 comment the guard counts names the head, or it reports a defect
   - Remedy: the task's session posts Review 1 for exactly this head
 - Shown: `migrations`
-  - Meaning: `agent/migrations` is red or pending, or missing on a head that changes a migration file
-  - Remedy: the CI controller posts the status; fix the finding it names
+  - Meaning: the migrations of the head do not fit the tip of the base by the hub's own judgement, `agent/migrations` is red or pending, or the hub could not read or judge them yet
+  - Remedy: take the base into the branch and run `python3 scripts/check_migrations.py`, which names the finding; a judgement that could not read comes again with the next build of the facts
 - Shown: `pr_text`
   - Meaning: the title or text breaks CONTRIBUTING.md "Pull request text"
   - Remedy: the task's session fixes it with `github.update_pull_request`

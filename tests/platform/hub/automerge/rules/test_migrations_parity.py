@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import itertools
 import json
+import random
 from typing import Any
 
 import pytest
@@ -127,6 +128,75 @@ def test_the_facts_on_the_series_agree(declaration: bytes | None) -> None:
         except migrations.SeriesError:
             declared = True
         assert migrations.migrations_state(declared, statuses) == expected_state
+
+
+JUDGED = (device.Series("hub", "h", ids=True), device.Series("runner", "r", ids=True), device.Series("old", "o"))
+IDS_OF = ("20261201000000", "20261202000000", "20261203000000", "20261204000000", "20261205000000")
+RELEASES = ("", "# seed 3\n", "# seed 3\n0001_a 4\n", "# seed 3\n20261201000000_a 4\n", "# seed 3\nnot a line\n")
+PATCHES = (None, "+-- requires: 0001_a\n--- requires: 0001_b", "+SELECT 1;")
+
+
+def _files_of(rng: random.Random, entry: device.Series) -> list[str]:
+    """The base's files of a series: numbers 1, 2, ... and, in an ID series, some IDs, now and then one twice."""
+    versions = [f"{number:04d}" for number in range(1, rng.randint(1, 4))]
+    versions += rng.sample(IDS_OF[:3], rng.randint(0, 2)) if entry.ids else []
+    names = [f"{version}_a.sql" for version in versions]
+    return names + [f"{version}_b.sql" for version in versions if rng.random() < 0.15] + ["released.txt"]
+
+
+def _change_of(rng: random.Random, base: dict[str, list[str]]) -> dict[str, Any]:
+    """One file of a pull request as GitHub lists it: mostly a new migration, else a change of the base's."""
+    entry = rng.choice(JUDGED)
+    version = rng.choice((*IDS_OF, *IDS_OF, "0002", "0003", "0004")) if entry.ids else f"{rng.randint(1, 5):04d}"
+    name = rng.choice((f"{version}_c.sql",) * 6 + ("x.sql", "README.md"))
+    found: dict[str, Any] = {"filename": f"{entry.dir}/{name}", "status": "added", "sha": "e" * 40, "changes": 3}
+    if rng.random() < 0.4:
+        other = entry if rng.random() < 0.9 else rng.choice(JUDGED)
+        old = f"{other.dir}/{rng.choice(base[other.name])}"
+        kind = rng.choice(("renamed", "renamed", "renamed", "modified", "removed", "copied"))
+        found.update(status=kind, changes=rng.choice((0, 0, 2)), patch=rng.choice(PATCHES))
+        found.update({"previous_filename": old} if kind in ("renamed", "copied") else {"filename": old})
+    return found
+
+
+def test_the_judgement_is_the_one_of_the_status() -> None:
+    """`migrations.judged` says of every pull request what `migration_numbers.assess` calls not blocked, for numbered
+    and ID series, requirements and the repair of a duplicate on the base."""
+    rng = random.Random(386)
+    fits = {True: 0, False: 0}
+    repairs = 0
+    for _ in range(20_000):
+        base = {entry.name: _files_of(rng, entry) for entry in JUDGED}
+        listed = [_change_of(rng, base) for _ in range(rng.choice((1, 1, 1, 2, 2, 3)))]
+        texts = {entry.name: rng.choice(RELEASES) for entry in JUDGED}
+        stems = [name.removesuffix(".sql") for names in base.values() for name in names]
+        requires = {
+            item["filename"]: rng.choice(((), (), (rng.choice(stems),), None))
+            for item in listed
+            if item["filename"].endswith("_c.sql") and item["filename"][:2] in ("h/", "r/")
+        }
+        changes = [change for change in map(device._change, listed) if change is not None]
+        names = {change.path for change in device.wanted(JUDGED, changes)}
+        requires = {path: found for path, found in requires.items() if path in names}
+        expected = device.assess(
+            JUDGED,
+            base,
+            changes,
+            requires=requires,
+            released={name: device.parse_released(text.encode()) for name, text in texts.items()},
+        )
+        found = migrations.judged(
+            [migrations.Series(entry.name, entry.dir, entry.ids) for entry in JUDGED],
+            base,
+            migrations.changes_of(listed),
+            released={name: migrations.parse_released(text) for name, text in texts.items()},
+            requires=requires,
+        )
+        assert found is not expected.blocked, (base, listed, texts, requires, expected.findings)
+        fits[found] += 1
+        repairs += found and bool(expected.repairs)
+    assert min(fits.values()) > 1_000, fits
+    assert repairs > 10
 
 
 def test_a_series_that_does_not_read_counts_as_touched() -> None:
