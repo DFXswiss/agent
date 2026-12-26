@@ -18,6 +18,15 @@ state - for sessions of other devices and of this one, by the same path -, and t
    closed task) end the same way: the calls and the stream end, the VM is deleted, its scratch directory removed, and
    `ended` reported with the reason. Nothing of it stays.
 
+**A failure of this device** before it sent `started` is reported `refused`, whatever the step (the hub takes it for a
+placement `placed` or `accepted` and leaves this device out for a while, `agent_hub.workplace.store.REFUSAL_HOLD`); once
+`started` was sent the hub may count the placement as running, so the last report is `ended`. It is `ended` as well for
+a placement the hub itself ended.
+
+**No VM without an owner**: `owned` names what each carried placement holds. Before the last report of a placement and in
+every pass every other VM of scope `placed` is deleted (`_clear`), so one whose deletion failed, or whose start failed
+after it ran, goes at the next pass at the latest; the last report is sent in any case.
+
 **A missing section** while placements live (a hub that sends none any more) ends every one of them like a list that
 names none. Without live placements it changes nothing.
 
@@ -49,7 +58,7 @@ from agent_runner.runplace import wiring
 from agent_runner.runplace.stream import channel_for
 from agent_runner.runplace.target import REPORT_SECONDS, REPORT_TRIES, UNTIL_ANSWERED, _reason, _stop
 from agent_runner.sessions.records import LocalSession
-from agent_runner.workvm import jobs, records
+from agent_runner.workvm import jobs, records, remote
 from agent_runner.workvm.calls import Calls, call_fields
 from agent_runner.workvm.manager import PLACED_SCOPE, WorkVms
 from agent_runner.workvm.records import WorkVm
@@ -84,11 +93,21 @@ class PlacedTarget:
     over: dict[str, tuple[str, str] | None] = field(default_factory=dict)
     """The placements that ended under this daemon and are still listed: the last report the hub has not answered yet
     (sent again at the next desired state), None once it did. None of them is ever carried again."""
+    owned: dict[str, str] = field(default_factory=dict)
+    """What each carried placement holds: its session while its VM is obtained (the row exists before the VM is handed
+    over), then its VM."""
+    begun: set[str] = field(default_factory=set)
+    """The carried placements whose `started` was sent: they are never reported `refused` (module docstring)."""
+    clearing: asyncio.Task[None] | None = None
+    """The deletion of the VMs without an owner the last pass began (`_pass`), one at a time."""
 
     # -- the reconcile pass ----------------------------------------------------------------------------------------
 
     def follow(self, orders: Sequence[Mapping[str, Any]]) -> None:
-        """Carry every placement newly listed and end every one no longer listed (module docstring)."""
+        """Carry every placement newly listed, end every one no longer listed and delete what no placement owns (module
+        docstring)."""
+        if self.clearing is None or self.clearing.done():
+            self.clearing = asyncio.ensure_future(self._pass())
         listed = {str(order["placement_id"]): order for order in orders}
         self.over = {placement: left for placement, left in self.over.items() if placement in listed}
         for placement, task in list(self.tasks.items()):
@@ -116,9 +135,31 @@ class PlacedTarget:
         try:
             await work
         except Exception as error:
-            self.log(f"runner.workvm placed_failed placement_id={placement} error={type(error).__name__}")
+            self._failed(placement, error)
         finally:
             self.stops.pop(placement, None)
+
+    def _failed(self, placement: str, error: Exception) -> None:
+        self.log(f"runner.workvm placed_failed placement_id={placement} error={type(error).__name__}")
+
+    async def _pass(self) -> None:
+        """Delete the VMs without an owner, not while the volume of the slot homes is away (`WorkVms.volume_away`)."""
+
+        async def clear() -> None:
+            if not await self.workvms.volume_away():
+                await self._clear()
+
+        await self.workvms._step("placed_pass", f"scope={PLACED_SCOPE}", clear())
+
+    async def _clear(self) -> None:
+        """Delete every VM of scope `placed` that no carried placement owns (`owned`), each on its own: a deletion that
+        fails is logged and tried again at the next pass. One being deleted now is waited for."""
+        for vm in await records.live(self.workvms.deps.db):
+            if vm.scope != PLACED_SCOPE or {vm.id, vm.session_id} & set(self.owned.values()):
+                continue
+            deletion = self.workvms.delete(vm, reason="placement_ended")
+            await self.workvms._step("placed_end", f"workvm_id={vm.id}", deletion)
+            self.workvms.last_call.pop(vm.id, None)  # a call that ended after the VM went had set it again
 
     def _end(self, placement: str, reason: str) -> None:
         """The placement is to end; the first reason stays."""
@@ -152,19 +193,28 @@ class PlacedTarget:
             await asyncio.sleep(self.pause)
         return UNKNOWN
 
-    async def _close(self, placement: str, event: str, reason: str) -> None:
-        """The placement's last report; one the hub did not answer is kept for the next desired state (`over`)."""
+    async def _close(self, placement: str, event: str, reason: str, alive: asyncio.Task[None] | None = None) -> None:
+        """The placement's last report, after what it left is deleted (`_clear`; `alive` keeps its lease until then); one
+        the hub did not answer is kept for the next desired state (`over`)."""
         self.over[placement] = (event, reason)
+        await self.workvms._step("placed_end", f"placement_id={placement}", self._clear())
+        if alive is not None:
+            await _stop(alive)
         state = await self._report(placement, event, reason)
         if state != UNKNOWN:
             self.over[placement] = None
         self.log(f"runner.workvm placed_over placement_id={placement} event={event} reason={reason} state={state}")
 
     async def _alive(self, placement: str) -> None:
-        """Keep the lease; an answer that names an ended placement ends it here."""
+        """Keep the lease; an answer that names an ended placement ends it here. An unexpected failure of one report is
+        logged, and the next one follows."""
         while True:
             await asyncio.sleep(self.report_seconds)
-            state = await self._report(placement, "alive")
+            try:
+                state = await self._report(placement, "alive")
+            except Exception as error:
+                self._failed(placement, error)
+                continue
             if state in OVER:
                 self._end(placement, state)
 
@@ -172,28 +222,23 @@ class PlacedTarget:
 
     async def carry(self, placement: str, order: Mapping[str, Any]) -> None:
         """One placement from its admission to its end (module docstring)."""
-        holder = self._holder(order)
+        stop, reason = self.stops[placement], "failed"
         alive = asyncio.ensure_future(self._alive(placement))
-        event, reason = "refused", "failed"
-        vm: WorkVm | None = None
         try:
-            cpus = int(order["cpus"])
+            holder, cpus = self._holder(order), int(order["cpus"])
             self.workvms.within_cap(CAPPED_AS, cpus)
+            self.owned[placement] = holder.id
             vm = await self.workvms.obtain(holder, scope=PLACED_SCOPE, cpus=cpus, hub_placed=True)
-            event = "ended"
-            reason = await self._serve(placement, order, holder, vm)
+            self.owned[placement] = vm.id
+            await self._serve(placement, order, holder, vm)
         except OperationFailed as refused:
             reason = _reason(refused.code)
         except Exception as error:
-            self.log(f"runner.workvm placed_failed placement_id={placement} error={type(error).__name__}")
-        finally:
-            try:
-                if vm is not None:
-                    await self.workvms.delete(vm, reason="placement_ended")
-                    self.workvms.last_call.pop(vm.id, None)  # a call that ended after the VM went had set it again
-            finally:
-                await _stop(alive)
-        await self._close(placement, event, reason)
+            self._failed(placement, error)
+        self.owned.pop(placement, None)
+        event = "ended" if stop.done() or placement in self.begun else "refused"
+        self.begun.discard(placement)
+        await self._close(placement, event, _reason(stop.result()) if stop.done() else reason, alive)
 
     def _holder(self, order: Mapping[str, Any]) -> LocalSession:
         """The session the VM belongs to as the hub's order names it: this device bills and samples the VM under it,
@@ -216,37 +261,44 @@ class PlacedTarget:
             ended_at=None,
         )
 
-    async def _serve(self, placement: str, order: Mapping[str, Any], holder: LocalSession, vm: WorkVm) -> str:
-        """The obtained VM serves its placement's calls until it ends; returns why it ended."""
-        stop = self.stops[placement]
-        if stop.done():
-            return stop.result()
+    async def _serve(self, placement: str, order: Mapping[str, Any], holder: LocalSession, vm: WorkVm) -> None:
+        """The obtained VM serves its placement's calls until the placement is to end (`stops`); a failure of this
+        device is raised."""
+        if self.stops[placement].done():
+            return
         state = await self._report(placement, "accepted")
         if state != "accepted":  # `running`: a former daemon started it
-            return "restart" if state == "running" else _reason(state)
+            self._end(placement, "restart" if state == "running" else state)
+            return
         fields = call_fields(
             placement_id=placement, session_id=holder.id, source=str(order["source"]), target=self.device
         )
         scratch = await bulkio.run(bulkio.make_scratch, self.workvms.deps.scratch, None)
         try:
             self.calls.add(fields, org=holder.org_id, shell=self._shell(vm, holder), scratch=scratch)
+            self.begun.add(placement)  # before it is sent: an answer that is lost leaves it running at the hub
             state = await self._report(placement, "started")
             if state != "running":
-                return _reason(state)
+                self._end(placement, state)
+                return
             self.log(f"runner.workvm placed_started placement_id={placement} workvm_id={vm.id}")
-            return await self._hold(vm, stop)
+            await self._hold(placement, vm)
         finally:
             await self._leave(placement)
             await bulkio.run(bulkio.remove_scratch, scratch)
 
-    async def _hold(self, vm: WorkVm, stop: asyncio.Future[str]) -> str:
-        """Wait until the placement is to end, or the device's own passes deleted its VM."""
+    async def _hold(self, placement: str, vm: WorkVm) -> None:
+        """Wait until the placement is to end; a VM the device's own passes deleted ends it too. A look at the VM's row
+        that fails says nothing about the VM: it is logged, and the next interval looks again."""
+        stop, db = self.stops[placement], self.workvms.deps.db
         while not stop.done():
             await asyncio.wait({stop}, timeout=self.report_seconds)
-            current = await records.get(self.workvms.deps.db, vm.id)
-            if not stop.done() and (current is None or current.state in ("deleting", "deleted")):
-                return await records.delete_reason(self.workvms.deps.db, vm.id) or "failed"
-        return stop.result()
+            try:
+                current = await records.get(db, vm.id)
+                if current is None or current.state in ("deleting", "deleted"):
+                    self._end(placement, await records.delete_reason(db, vm.id) or "failed")
+            except Exception as error:
+                self._failed(placement, error)
 
     async def _leave(self, placement: str) -> None:
         """No call of the placement is served any more: its stream ends, then the calls that still run in the VM (they
@@ -265,7 +317,8 @@ class PlacedTarget:
 
     def _shell(self, vm: WorkVm, holder: LocalSession) -> jobs.Shell:
         """The VM's own shell for its placement's calls: each counts as a call in progress and as the VM's last use, as
-        a tool call of a session of this device does (`WorkVms._call`), and finds the VM running (`_ready`)."""
+        a tool call of a session of this device does (`WorkVms._call`), and finds the VM running (`_ready`). A call that
+        started a job marks the VM as one in which a job runs (`WorkVms.placed_jobs`)."""
         workvms, turn = self.workvms, asyncio.Lock()
 
         async def call(
@@ -283,9 +336,12 @@ class PlacedTarget:
                     running = await self._ready(vm, holder)
                 workvms.last_call[vm.id] = workvms.deps.now()
                 try:
-                    return await workvms.deps.shell_for(running)(
+                    result = await workvms.deps.shell_for(running)(
                         argv, stdin=stdin, timeout=timeout, limit=limit, out=out
                     )
+                    if result.returncode == 0 and remote.classify(argv) == "start":
+                        workvms.placed_jobs.add(vm.id)
+                    return result
                 finally:
                     workvms.last_call[vm.id] = workvms.deps.now()
                     await records.update(workvms.deps.db, vm.id, last_used_at=workvms.last_call[vm.id])

@@ -1673,9 +1673,12 @@ Example, two parts and their combination:
 ### 12.2d A work VM the hub placed on a device (rule E-92, ML-18)
 - The hub lists the work VMs it placed on a device in `work_placements` of its desired state (03-api.md, `POST /v1/device/work-placements/report`), only to a device that announces `work.placed`; no runner announces it yet, so nothing of this section runs until the rest of ML-18 is merged.
 - The device obtains the VM (scope `placed`, the hub's size, one physical check), reports `accepted`, serves the session's calls over the stream `calls` and reports `started`; a VM that does not fit is `refused` with its reason (`agent_runner.workvm.placed_target`).
+- Every other failure of the device before it sent `started` is reported `refused` as well, so the hub leaves the device out for a while; after it the last report is `ended`.
 - The VM idles, stops, starts again at the next call and goes after its keep time like the device's own work VMs, by the time of the last call it served.
 - Its session need not run on this device: the VM's runtime is billed to that session, its samples name it with the role `session`, and the device sends no `workvm.state` event for it.
+- Its samples say `executing` while a call of its session is in progress or a job runs in it: known from the call that started the job and from the job list the health pass reads anyway, so at most one such answer old.
 - The placement ends when the hub lists it no more, also when the whole section is missing, when a report finds it ended, or when its VM went: the calls end, the VM is deleted (`placement_ended`), its scratch directory goes, and `ended` is reported with the reason.
+- Before the last report of a placement and in every pass the device deletes each VM of scope `placed` that no placement it carries owns; a deletion that fails is tried again at the next pass and holds no report back.
 - After a restart of the runner a running placement is not taken up again: which calls already ran is known in memory only, so its VM is deleted and `ended` reported with the reason `restart`, and no command runs twice.
 
 ### 12.3 Logs

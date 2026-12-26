@@ -4,6 +4,8 @@ it (`report_vm_assignment`), so an older hub never gets the field; the check lea
 
 from __future__ import annotations
 
+import asyncio
+from collections.abc import Sequence
 from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -18,11 +20,14 @@ from agent_runner.metrics import vm as metrics_vm
 from agent_runner.metrics import workvm as metrics_workvm
 from agent_runner.metrics.workvm import GIB, WorkvmEntry, entries
 from agent_runner.store.migrate import migrate
-from agent_runner.workvm import work_cap
-from agent_runner.workvm.manager import CI_SCOPE, PLACED_SCOPE, RUN_SCOPE, WorkVms
+from agent_runner.workvm import jobs, work_cap
+from agent_runner.workvm.manager import CI_SCOPE, RUN_SCOPE, WorkVms
+from agent_runner.workvm.records import WorkVm
 from agent_runner.workvm.service import install
 
 from ..workvm.kit import SESSION, START, World, session
+from ..workvm.test_placed_vm import Reports, carrier, over, source_shell, started, version
+from ..workvm.test_remote_calls_stream import Hub
 from .test_sinks import DEVICE_ID, snapshot
 
 REPO = Path(__file__).parents[4]
@@ -73,12 +78,74 @@ def test_each_work_vm_names_its_assignment_while_the_hub_takes_it(world: World) 
     assert after[check]["executing"] is False
 
 
-def test_a_placed_work_vm_is_its_sessions_own() -> None:
-    """A work VM the hub placed here (ML-18, scope `placed`) carries the role `session`, one the hub knows."""
-    row = SimpleNamespace(id="wvm-0a1b2c3d", scope=PLACED_SCOPE, image="work-1")
-    vms = SimpleNamespace(executing=lambda _vm: False, ci_checks={})
-    found = metrics_workvm.assignment_of(vms, row)  # type: ignore[arg-type]
-    assert found == {"role": "session", "executing": False, "image": "work-1"}
+def test_a_placed_work_vm_is_its_sessions_own_and_executes_with_its_calls_and_jobs(world: World) -> None:
+    """A work VM the hub placed here (ML-18, scope `placed`) carries the role `session`, one the hub knows. It executes
+    while a call of its session's device runs in it, and while a job does: from the call that started the job until a
+    health pass finds it ended, without a guest call of the sampler; a VM that does not run executes nothing."""
+
+    async def body(vms: WorkVms) -> None:
+        context = SimpleNamespace()
+        install(context, vms)
+        vms.deps.reports_assignment = lambda: True
+        link, reports = Hub(), Reports()
+        target = carrier(vms, reports, link)
+        vm = await started(target, reports)
+        plain, asked, release = vms.deps.shell_for, asyncio.Event(), asyncio.Event()
+
+        def holding(found: WorkVm) -> Any:
+            async def call(argv: Sequence[str], **kwargs: Any) -> jobs.ShellResult:
+                if "version" in argv:
+                    asked.set()
+                    await release.wait()
+                if "start" in argv:  # the calls' server hands the input over as a file, the kit's helper reads bytes
+                    kwargs["stdin"] = kwargs["stdin"].read_bytes()
+                return await plain(found)(argv, **kwargs)
+
+            return call
+
+        vms.deps.shell_for = holding
+
+        async def executing() -> bool:
+            (entry,) = await entries(context, None, START, print)  # type: ignore[arg-type]
+            found = dict(entry.assignment or {})
+            now = found.pop("executing")
+            assert found == {"role": "session", "image": vm.image}
+            return bool(now)
+
+        shell = source_shell(link)
+        assert await executing() is False
+        waiting = asyncio.ensure_future(version(shell))
+        await asked.wait()
+        assert await executing() is True
+        release.set()
+        assert await waiting == jobs.HELPER_VERSION
+        assert await executing() is False
+
+        job = "j-0123456789ab"
+        spec = jobs.start_input("sleep 60", [], None)
+        begun = await shell(jobs.start_argv(job, "/workspace", None), stdin=spec, timeout=10.0, limit=4096)
+        assert begun.returncode == 0
+        assert await executing() is True
+        await vms.health_pass()
+        assert await executing() is True
+        world.helper.jobs[job].state = "exited"
+        await vms.health_pass()
+        assert await executing() is False
+        world.helper.jobs[job].state = "running"
+        await vms.health_pass()
+        assert await executing() is True
+        world.helper_fail["list"] = jobs.ShellResult(0, b"no list", False)
+        await vms.health_pass()
+        assert await executing() is True  # an answer that cannot be read changes nothing
+        assert await vms.stop(vm, reason="session_paused")
+        assert await executing() is False
+        await vms.health_pass()
+        assert vms.placed_jobs == set()
+        target.follow([])
+        await over(target)
+        await shell.close()
+
+    world.run(body)
 
 
 def test_a_role_outside_the_contract_names_no_assignment() -> None:

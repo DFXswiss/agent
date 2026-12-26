@@ -125,12 +125,15 @@ def assignment_of(workvms: Any, row: records.WorkVm) -> dict[str, Any] | None:
     runner's own executors set, never a caller's word), its work image as the operating system image (`image`, left
     out when it does not fit the contract's form), whether a job runs in it now (`executing`, `WorkVms.executing`)
     and, for the VM of a CI check, the check it carries (`ci`, `WorkVms.ci_checks`). A work VM the hub placed here
-    (`PLACED_SCOPE`) is its session's own: its role is `session`. A VM of any other scope outside `ROLES` gets none: no
-    role is ever guessed."""
-    role = "session" if row.scope == PLACED_SCOPE else row.scope
+    (`PLACED_SCOPE`) is its session's own: its role is `session`, and as its jobs are recorded on the session's device,
+    `executing` follows its calls in progress and the jobs known to run in it (`WorkVms.executing_placed`). A VM of any
+    other scope outside `ROLES` gets none: no role is ever guessed."""
+    placed = row.scope == PLACED_SCOPE
+    role = "session" if placed else row.scope
     if role not in ROLES:
         return None
-    found: dict[str, Any] = {"role": role, "executing": bool(workvms.executing(row.id))}
+    executing = workvms.executing_placed(row) if placed else workvms.executing(row.id)
+    found: dict[str, Any] = {"role": role, "executing": bool(executing)}
     if IMAGE.fullmatch(row.image or ""):
         found["image"] = row.image
     check = workvms.ci_checks.get(row.id) if row.scope == "ci" else None

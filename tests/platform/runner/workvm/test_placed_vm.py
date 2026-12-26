@@ -19,6 +19,7 @@ from typing import Any, cast
 
 import pytest
 
+from agent_runner import bulkio
 from agent_runner.runplace.source import Keys
 from agent_runner.runplace.target import REPORT_TRIES
 from agent_runner.store.migrate import migrate
@@ -29,7 +30,7 @@ from agent_runner.workvm.placed_target import PlacedTarget
 from agent_runner.workvm.work_cap import Cap
 
 from ..runplace.test_stream_wiring import context as device_context
-from .kit import TASK, WG, World
+from .kit import TASK, WG, World, session
 from .test_remote_calls_stream import ORG, PLACEMENT, SESSION, Hub
 
 OTHER = "0193002d-0000-7000-8000-0000000000d2"
@@ -137,7 +138,10 @@ async def started(target: PlacedTarget, reports: Reports) -> records.WorkVm:
 
 
 async def over(target: PlacedTarget) -> None:
+    """Every placement ended and the deletion the last pass began is done."""
     await until(lambda: all(task.done() for task in target.tasks.values()))
+    if target.clearing is not None:
+        await target.clearing
 
 
 async def version(shell: remote.RemoteShell) -> int | None:
@@ -151,9 +155,10 @@ async def nothing_left(world: World, target: PlacedTarget, vm: records.WorkVm) -
     assert await records.live(vms.deps.db) == []
     assert list(world.tmp.iterdir()) == []
     assert target.calls.placed == {}
-    assert target.stops == {}
+    assert (target.stops, target.owned, target.begun) == ({}, {}, set())
     assert vm.id not in vms.last_call
     assert vm.id not in vms.calls
+    assert vm.id not in vms.placed_jobs
     assert vm.id not in vms.requested
 
 
@@ -243,6 +248,9 @@ def test_a_placement_withdrawn_while_its_vm_boots_is_never_accepted(world: World
         target.follow([order()])
         await until(lambda: bool(made))
         target.follow([])
+        assert target.clearing is not None
+        await target.clearing
+        assert [found.state for found in await records.live(vms.deps.db)] == ["running"]  # its start still owns it
         release.set()
         await over(target)
         assert reports.life() == [("ended", "withdrawn")]
@@ -453,11 +461,13 @@ def test_a_call_that_still_runs_ends_with_its_placement(world: World) -> None:
     world.run(body)
 
 
-def test_an_unexpected_error_names_only_its_type_and_the_hub_hears_the_end_next_time(world: World) -> None:
+def test_a_vm_whose_deletion_failed_goes_at_the_next_pass(world: World) -> None:
+    """The hub hears the end all the same, once, and the log names only the type of the error."""
+
     async def body(vms: WorkVms) -> None:
         reports = Reports()
         target = carrier(vms, reports)
-        await started(target, reports)
+        vm = await started(target, reports)
         delete = vms.delete
 
         async def broken(*_: Any, **__: Any) -> bool:
@@ -467,13 +477,159 @@ def test_an_unexpected_error_names_only_its_type_and_the_hub_hears_the_end_next_
         target.follow([])
         await over(target)
         assert target.stops == {}
+        assert reports.life()[-1] == ("ended", "withdrawn")
+        assert [found.id for found in await records.live(vms.deps.db)] == [vm.id]
         renewed = len(reports.seen)
         await asyncio.sleep(3 * target.report_seconds)
         assert len(reports.seen) == renewed  # its lease is renewed no more
         vms.delete = delete  # type: ignore[method-assign]
-        target.follow([order("running")])
+        target.follow([order("running")])  # the hub's list of just before the report
         await over(target)
-        assert reports.life()[-1] == ("ended", "restart")
+        assert len(reports.seen) == renewed
+        await nothing_left(world, target, vm)
+
+    world.run(body)
+    failed = [line for line in world.logs if "step_failed step=placed_end workvm_id=" in line]
+    assert failed
+    assert all("error=RuntimeError" in line for line in failed)
+    assert not any("secret" in line for line in world.logs)
+
+
+def test_a_vm_whose_start_failed_after_it_ran_goes_with_its_placement(world: World) -> None:
+    """The VM runs when the opening of its task volume raises, so `obtain` hands none over: the hub hears `refused`
+    after the VM went."""
+
+    async def body(vms: WorkVms) -> None:
+        reports = Reports()
+        target = carrier(vms, reports)
+        made: list[records.WorkVm] = []
+        plain = vms.deps.shell_for
+
+        def failing(found: records.WorkVm) -> Any:
+            async def call(argv: Sequence[str], **kwargs: Any) -> jobs.ShellResult:
+                if "crypt" in argv:
+                    made.append(found)
+                    raise RuntimeError("secret")
+                return await plain(found)(argv, **kwargs)
+
+            return call
+
+        vms.deps.shell_for = failing
+        target.follow([order()])
+        await until(lambda: PLACEMENT in target.over)
+        await over(target)
+        assert [found.state for found in made] == ["running"]
+        assert reports.life() == [("refused", "failed")]
+        await nothing_left(world, target, made[0])
+
+    world.run(body)
+
+
+def test_a_device_failure_before_started_is_refused_and_after_it_ended(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hub leaves the device out for a while only after `refused`; once `started` was sent it may count the
+    placement as running and takes no `refused` any more."""
+
+    async def body(vms: WorkVms) -> None:
+        def full(*_: Any) -> Path:
+            raise OSError(28, "secret")
+
+        reports = Reports()
+        target = carrier(vms, reports)
+        with monkeypatch.context() as patched:
+            patched.setattr(bulkio, "make_scratch", full)
+            target.follow([order()])
+            await until(lambda: PLACEMENT in target.over)
+            await over(target)
+        assert reports.life() == [("accepted", None), ("refused", "failed")]
+        assert world.instances == {}
+        assert await records.live(vms.deps.db) == []
+
+        reports = Reports(started=[KeyError("secret")])
+        target = carrier(vms, reports)
+        target.follow([order()])
+        await until(lambda: PLACEMENT in target.over)
+        await over(target)
+        assert reports.life() == [("accepted", None), ("started", None), ("ended", "failed")]
+        assert (target.owned, target.begun, target.calls.placed) == ({}, set(), {})
+
+    world.run(body)
+    assert world.instances == {}
+    assert list(world.tmp.iterdir()) == []
+    assert [line.rsplit(" ", 1)[1] for line in world.logs if "placed_failed" in line] == [
+        "error=OSError",
+        "error=KeyError",
+    ]
+
+
+def test_one_failed_renewal_or_look_ends_no_running_placement(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def body(vms: WorkVms) -> None:
+        looks: list[str] = []
+
+        async def get(db: Any, workvm_id: str) -> records.WorkVm | None:
+            looks.append(workvm_id)
+            if len(looks) == 1:
+                raise RuntimeError("secret")
+            return await records.get(db, workvm_id)
+
+        monkeypatch.setattr(placed_target, "records", SimpleNamespace(**{**vars(records), "get": get}))
+        reports = Reports(alive=[KeyError("secret")])
+        target = carrier(vms, reports)
+        vm = await started(target, reports)
+
+        def renewals() -> int:
+            return sum(1 for seen in reports.seen if seen["event"] == "alive")
+
+        before = renewals()
+        await until(lambda: len(looks) >= 3 and renewals() >= before + 3)
+        assert not target.tasks[PLACEMENT].done()
+        assert [found.state for found in await records.live(vms.deps.db)] == ["running"]
+        target.follow([])
+        await over(target)
+        assert reports.life() == [("accepted", None), ("started", None), ("ended", "withdrawn")]
+        await nothing_left(world, target, vm)
+
+    world.run(body)
+    failed = sorted(line.rsplit(" ", 1)[1] for line in world.logs if "placed_failed" in line)
+    assert failed == ["error=KeyError", "error=RuntimeError"]
+
+
+def test_a_pass_deletes_only_the_placed_vms_no_placement_owns(world: World) -> None:
+    """Held while the volume of the slot homes is away, as every pass that deletes; the device's own VM stays."""
+
+    async def body(vms: WorkVms) -> None:
+        reports = Reports()
+        own = await vms.obtain(session(), scope="session", cpus=1)
+        target = carrier(vms, reports)
+        left = await vms.obtain(target._holder(order()), scope=PLACED_SCOPE, cpus=1, hub_placed=True)
+
+        async def live() -> set[str]:
+            target.follow([])
+            await over(target)
+            return {vm.id for vm in await records.live(vms.deps.db)}
+
+        world.volume = False
+        assert await live() == {own.id, left.id}
+        world.volume = True
+        assert await live() == {own.id}
+        assert await records.delete_reason(vms.deps.db, left.id) == "placement_ended"
+        assert reports.seen == []
+
+    world.run(body)
+    assert len(world.instances) == 1
+
+
+def test_a_last_report_that_fails_is_sent_again(world: World) -> None:
+    async def body(vms: WorkVms) -> None:
+        reports = Reports(ended=[RuntimeError("secret")])
+        target = carrier(vms, reports)
+        for left in (("ended", "restart"), None):
+            target.follow([order("running")])
+            await over(target)
+            assert target.over == {PLACEMENT: left}
+            assert target.stops == {}
+        assert reports.life() == [("ended", "restart")] * 2
 
     world.run(body)
     assert f"runner.workvm placed_failed placement_id={PLACEMENT} error=RuntimeError" in world.logs

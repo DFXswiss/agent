@@ -1336,6 +1336,10 @@ class WorkVms:
         named the head), set by the CI area when the VM is ready and removed when the check ended or the VM went
         (`agent_runner.ci.area`; the samples report it, `metrics.workvm.assignment_of`). In memory: after a restart
         the work VM reconciliation deletes the CI VMs left over, so no entry outlives its VM."""
+        self.placed_jobs: set[str] = set()
+        """The placed VMs (`PLACED_SCOPE`) in which a job runs as far as this device knows (`executing_placed`): the
+        session's device keeps the jobs' records, so a VM enters with the call that started a job (`placed_target`) and
+        enters or leaves with the job list of every answered ask of the health pass (`_note_jobs`)."""
         self.own_scope: set[str] = set()
         """The main sessions whose own session VM was replaced (ADR-390): they work in their own scope, also when its
         replacement failed, and never fall back to the task VM; forgotten when the session ends, requests the task VM
@@ -1358,6 +1362,23 @@ class WorkVms:
         """A job runs in the VM now: a job of a work VM call or `test.run` (`runs`), or the check of a CI VM
         (`ci_checks`). Read by the samples (`metrics.workvm.assignment_of`)."""
         return workvm_id in self.ci_checks or any(run.workvm_id == workvm_id for run in self.runs.values())
+
+    def executing_placed(self, vm: WorkVm) -> bool:
+        """`executing` of a placed VM (`PLACED_SCOPE`), whose jobs have no record here: it runs, and a call of its
+        session is in progress (`calls`) or a job runs in it (`placed_jobs`, at most one health pass old, or as old as
+        the hub's `own_ask_max_s` lets an answer be)."""
+        return vm.state == "running" and (self.calls[vm.id] > 0 or vm.id in self.placed_jobs)
+
+    def _note_jobs(self, vm: WorkVm, answer: jobs.ShellResult) -> None:
+        """Whether a job runs in a placed VM by the job list its ask of the health pass answered, so knowing it costs no
+        further process in the guest or on the host (E-96). A list that cannot be read changes nothing."""
+        if vm.scope != PLACED_SCOPE:
+            return
+        with contextlib.suppress(WorkVmError):
+            if any(job["state"] == "running" for job in jobs.parse_list(answer)):
+                self.placed_jobs.add(vm.id)
+            else:
+                self.placed_jobs.discard(vm.id)
 
     def _count_in_admission(self) -> None:
         """The active work, browser and test VMs count for the order of the kinds in the device's admission; the
@@ -3404,6 +3425,7 @@ class WorkVms:
         self.unavailable.discard(vm.id)
         self.volumes.forget(vm.id)
         self.ci_checks.pop(vm.id, None)
+        self.placed_jobs.discard(vm.id)
         for job_id in [job_id for job_id, run in self.runs.items() if run.workvm_id == vm.id]:
             # not settled (a VM not running, or beyond the slots): it ends with the VM all the same
             self._end(job_id, Ended(vm.id, vm.task_id, "deleted", reason, by))
@@ -4251,6 +4273,7 @@ class WorkVms:
         for gone in set(self.silent) - live:
             del self.silent[gone]
         self.alerted &= live
+        self.placed_jobs &= live
         for gone in set(self.asked) - live:
             del self.asked[gone]
         self._keep_running_links(live)
@@ -4289,6 +4312,7 @@ class WorkVms:
                 raise
             if result.returncode == 0:
                 self.asked[vm.id] = self.deps.now()
+                self._note_jobs(vm, result)
                 if carried:  # the ask that carried the code answered: only now is it handed over
                     self.linked.add(vm.id)
                 self.heard(vm)
