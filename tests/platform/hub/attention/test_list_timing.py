@@ -4,23 +4,31 @@ tasks of the page alone.
 
 Until #2832 the statement joined every record of the category with its task before it cut the page, so it scanned
 `hub.task` of the whole platform for ten rows (inventory V-PR2832). The page is now chosen from the attention records;
-the plans hold that, the planner's custom plan and its generic plan, which a statement prepared by the pool may run.
+the plans of the hub's own statement hold that for a list in each order and one of two categories (`PLANNED`), with the
+planner's custom plan and its generic plan, which a statement prepared by the pool may run.
+
+Measured (`QUERIES`): every category, overview and situation, and five lists with `mine`, `since` or both; each with 10
+and with 100 rows, the first page and the second.
 
 Volume (synthetic): `TASKS` tasks in the scene's organization over `WORKGROUPS` workgroups, half of them in the first
 one, of which the reader reads `READABLE`, and as many tasks in another organization; each with a main session and an
-attention record, every third with a link and one with `LINKS` links.
+attention record, every third with a link and those of `LINKED` with `LINKS` links. Every seventh task is the reader's
+own and every task captured for a person is captured for the reader, so `mine` has more than one page too.
 """
 
 from __future__ import annotations
 
+from datetime import timedelta
 from functools import partial
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import psycopg
 import pytest
 
 from agent_hub.attention import read
+from agent_hub.attention.derive import CATEGORIES, OVERVIEW
+from agent_hub.crypto.encoding import format_time
 from agent_hub.http import limits
 from tests.platform.hub import statement_budget
 from tests.platform.hub.attention.support import Situation
@@ -33,7 +41,10 @@ TASKS = 40_000
 WORKGROUPS = 450
 READABLE = 400
 LINKS = 1_000
-CALLS, WARM = 30, 5
+LINKED = (9, 12, 18, TASKS - 4)
+"""The tasks with `LINKS` links, by their place in the seed (1: the newest): on the first page of `working`, `done`,
+`blocked` and, longest waiting first, `needs_decision`."""
+CALLS, WARM = 15, 3
 ROWS = 11
 """The rows a page of 10 asks for: one more tells whether a page follows."""
 SEEDED = ("hub.wg_access", "hub.task", "hub.session", "hub.pr_link", "hub.task_attention")
@@ -45,7 +56,7 @@ CREATE TEMP TABLE seed AS SELECT i, {V7} AS id, k.org,
   %(now)s - i * interval '97 seconds' AS at,
   (ARRAY['closed','closed','idle','working','closed','idle','failed','closed','idle','closed'])[1 + (i / 3) %% 10]
     AS state,
-  CASE WHEN i %% 40 = 0 THEN %(reader)s::uuid ELSE %(writer)s::uuid END AS owner
+  CASE WHEN i %% 7 = 0 THEN %(reader)s::uuid ELSE %(writer)s::uuid END AS owner
 FROM generate_series(1, %(tasks)s) i, (VALUES (%(org)s::uuid, %(wgs)s::uuid[]), (%(other)s::uuid, %(others)s::uuid[]))
   AS k(org, wgs);
 INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at, closed_at, number,
@@ -54,30 +65,39 @@ SELECT id, org, wg, owner, state, at, at, at, CASE WHEN state = 'closed' THEN at
   CASE WHEN state = 'closed' THEN 'completed' ELSE 'inProgress' END, at, 'a' || lpad(i::text, 8, '0') || '1' FROM seed;
 INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, depth, state, created_at)
 SELECT {V7}, id, org, wg, owner, 0, CASE state WHEN 'closed' THEN 'stopped' ELSE state END, at FROM seed;
-INSERT INTO hub.task_attention (task_id, org_id, wg_id, owner_id, category, reason, since, seq, subagents_total,
-  subagents_active, updated_at)
+INSERT INTO hub.task_attention (task_id, org_id, wg_id, owner_id, category, reason, ref_kind, ref_id, since, seq,
+  subagents_total, subagents_active, updated_at)
 SELECT id, org, wg, owner,
   CASE state WHEN 'closed' THEN 'done' WHEN 'working' THEN 'working' WHEN 'failed' THEN 'blocked'
     ELSE CASE WHEN i %% 2 = 0 THEN 'needs_decision' ELSE 'done' END END,
-  CASE state WHEN 'closed' THEN 'closed' WHEN 'working' THEN 'working' WHEN 'failed' THEN 'session_failed'
-    ELSE CASE WHEN i %% 2 = 0 THEN 'question' ELSE 'idle' END END,
-  at, 1, 0, 0, at FROM seed;
+  reason, CASE WHEN reason = 'assigned' THEN 'user' END, CASE WHEN reason = 'assigned' THEN %(reader)s::uuid END,
+  at, 1, 0, 0, at
+FROM seed CROSS JOIN LATERAL (SELECT CASE state WHEN 'closed' THEN 'closed' WHEN 'working' THEN 'working'
+  WHEN 'failed' THEN (ARRAY['session_failed','quota_wait'])[1 + (i / 2) %% 2]
+  ELSE CASE WHEN i %% 2 = 0 THEN (ARRAY['question','assigned','merge','credit_empty'])[1 + (i / 2) %% 4]
+    ELSE (ARRAY['idle','unstarted'])[1 + (i / 2) %% 2] END END AS reason) why;
 INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, linked_by, created_at)
 SELECT wg, 1, rpad(md5(id::text || n), 42, 'x') || 'A', id, owner, at
-FROM seed CROSS JOIN LATERAL generate_series(1, CASE WHEN i = 6 THEN %(links)s ELSE 1 END) n WHERE i %% 3 = 0
+FROM seed CROSS JOIN LATERAL generate_series(1, CASE WHEN i = ANY(%(linked)s::int[]) THEN %(links)s ELSE 1 END) n
+WHERE i %% 3 = 0
 """
+SINCE = timedelta(days=7)
 QUERIES: dict[str, dict[str, str]] = {
-    "needs_decision": {"category": "needs_decision"},
+    **{f"category {name}": {"category": name} for name in CATEGORIES},
+    **{f"overview {name}": {"overview": name} for name in OVERVIEW},
+    **{f"situation {name}": {"situation": name} for name in read.LIST_SITUATIONS},
     "needs_decision mine": {"category": "needs_decision", "mine": "1"},
-    "blocked": {"category": "blocked"},
-    "working": {"category": "working"},
-    "done": {"category": "done"},
-    "no_agent": {"overview": "no_agent"},
-    "answer": {"situation": "answer"},
-    "result": {"situation": "result"},
-    "closed": {"situation": "closed"},
+    "no_agent mine": {"overview": "no_agent", "mine": "1"},
     "closed mine": {"situation": "closed", "mine": "1"},
+    "done since": {"category": "done", "since": "SINCE"},
+    "closed mine since": {"situation": "closed", "mine": "1", "since": "SINCE"},
 }
+"""The measured lists; the value of `since` is the time `SINCE` before the hub's clock."""
+PLANNED: tuple[dict[str, str | None], ...] = (
+    {"category": "needs_decision"},
+    {"category": "done"},
+    {"category": None, "overview": "no_agent"},
+)
 
 
 @pytest.fixture
@@ -89,6 +109,7 @@ def volume(situation: Situation, migrated_db: HubDatabase) -> Situation:
         "now": situation.hub.clock(),
         "tasks": TASKS,
         "links": LINKS,
+        "linked": list(LINKED),
         "org": org,
         "wgs": wgs,
         "other": other,
@@ -139,24 +160,37 @@ def _plan(connection: psycopg.Connection[Any], mode: str, statement: str, values
     return _nodes(plan[0]["Plan"])
 
 
+class _Recorded:
+    """A connection that keeps the statement it ran last, with its values."""
+
+    def __init__(self, connection: psycopg.Connection[Any]) -> None:
+        self.connection = connection
+        self.statement = ""
+        self.values: list[Any] = []
+
+    def execute(self, statement: str, values: Any) -> Any:
+        self.statement, self.values = statement, list(values)
+        return self.connection.execute(cast(Any, statement), values)
+
+
 def _reads_the_page_alone(situation: Situation) -> None:
-    """No scan of the whole table of the tasks, sessions or links, and never more tasks than the page has rows."""
+    """The statement `read.list_attention` runs for the lists of `PLANNED`: no scan of the whole table of the tasks,
+    sessions or links, and never more tasks than the page has rows."""
     org, reader = UUID(situation.desk.org), UUID(situation.scene.reader.id)
     with situation.hub.pool.connection() as connection:
-        readable = read.readable_workgroups(connection, org, reader)
-        assert len(readable) >= READABLE
-        for categories, direction in ((["needs_decision"], "ASC"), (["done"], "DESC"), (["blocked", "done"], "DESC")):
-            where = "a.org_id = %s AND a.category = %s AND a.wg_id = ANY(%s)"
-            statement = read.page_sql(where, direction, len(categories))
-            values = [*(value for name in categories for value in (org, name, readable, ROWS)), ROWS]
+        assert len(read.readable_workgroups(connection, org, reader)) >= READABLE
+        for asked in PLANNED:
+            ran = _Recorded(connection)
+            options: dict[str, Any] = {"mine": False, "since": None, "before": None, "limit": ROWS - 1, **asked}
+            read.list_attention(cast(Any, ran), org, reader, **options)
             for mode in ("force_custom_plan", "force_generic_plan"):
-                nodes = _plan(connection, mode, statement, values)
+                nodes = _plan(connection, mode, ran.statement, ran.values)
                 assert nodes[0]["Actual Rows"] == ROWS
                 scanned = {node["Relation Name"] for node in nodes if node["Node Type"] == "Seq Scan"}
-                assert not {"task", "session", "pr_link"} & scanned, (categories, mode, scanned)
+                assert not {"task", "session", "pr_link"} & scanned, (asked, mode, scanned)
                 tasks = [node["Actual Rows"] * node["Actual Loops"] for node in nodes if node.get("Alias") == "t"]
-                assert tasks, (categories, mode)
-                assert max(tasks) <= ROWS, (categories, mode, tasks)
+                assert tasks, (asked, mode)
+                assert max(tasks) <= ROWS, (asked, mode, tasks)
 
 
 @pytest.mark.timing
@@ -175,11 +209,15 @@ def test_every_list_answers_within_100_ms_from_the_tasks_of_its_page(
         assert response.status_code == 200, response.text
         return dict(response.json())
 
+    since = format_time(hub.clock() - SINCE)
     for name, params in QUERIES.items():
         for limit in ("10", "100"):
-            asked = {**params, "limit": limit}
+            asked = {**params, "limit": limit, **({"since": since} if "since" in params else {})}
             first = page(asked)
             assert len(first["items"]) == int(limit), name
+            assert first["next_before"] is not None, name  # without a cursor the second page would be the first again
+            if name.startswith("category"):  # the task with the many links is on the measured page
+                assert max(item["task"]["pr_links"] for item in first["items"]) == LINKS, name
             timed.routes[f"{name}, {limit} rows"] = partial(page, asked)
             timed.routes[f"{name}, {limit} rows, the second page"] = partial(
                 page, {**asked, "before": first["next_before"]}

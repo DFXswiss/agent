@@ -5,6 +5,7 @@ workgroup never sees its tasks, not even in a counter (03-api.md section 4.6, AD
 from __future__ import annotations
 
 import itertools
+import json
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -13,7 +14,7 @@ import pytest
 
 from agent_hub.attention import read
 from agent_hub.attention.derive import CATEGORIES, OVERVIEW, overview_of, situation_of
-from agent_hub.crypto.encoding import format_time
+from agent_hub.crypto.encoding import b64u_encode, format_time
 from tests.platform.hub.attention.support import Situation
 from tests.platform.hub.orgs.support import Actor, new_id
 
@@ -31,6 +32,11 @@ KINDS = (
     ("done", "closed"),
 )
 """One record of every situation and the closed one."""
+
+
+def _cursor_at(micros: int) -> str:
+    """A cursor of the right shape whose time is `micros`."""
+    return b64u_encode(json.dumps({"at": micros, "id": new_id()}, separators=(",", ":")).encode())
 
 
 def _second_workgroup(situation: Situation) -> str:
@@ -261,6 +267,10 @@ def test_the_overview_counts_every_open_task_once_and_lists_it(situation: Situat
         ({"category": "done", "limit": ""}, "/limit"),
         ({"category": "done", "since": ""}, "/since"),
         ({"category": "done", "before": ""}, "/before"),
+        # more digits than Python converts, and cursors whose time no date holds: refused, never a failure
+        ({"category": "done", "limit": "1" * 5000}, "/limit"),
+        ({"category": "done", "before": _cursor_at(10**100)}, "/before"),
+        ({"category": "done", "before": _cursor_at(10**400)}, "/before"),
     ],
 )
 def test_malformed_queries_are_refused(situation: Situation, params: dict[str, str], pointer: str) -> None:
