@@ -2680,9 +2680,14 @@
     ],
     "src/agent_doubles/github/objects.py": [
       "tests/platform/doubles/github/test_objects.py",
+      "tests/platform/runner/github/test_archives.py",
+      "tests/platform/runner/github/test_gitdata.py",
+      "tests/platform/runner/github/test_gitsend.py",
       "tests/platform/runner/github/test_gitwire.py",
       "tests/platform/runner/github/test_merge_reviews.py",
-      "tests/platform/runner/github/test_objects.py"
+      "tests/platform/runner/github/test_objects.py",
+      "tests/platform/runner/github/test_push_git.py",
+      "tests/platform/runner/github/test_rebase_git.py"
     ],
     "src/agent_doubles/mail/imap.py": [
       "tests/platform/doubles/mail/test_imap.py"
