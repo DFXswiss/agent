@@ -2911,6 +2911,13 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   session is answered once with the outbox item `session_release {session_id, outcome, at, requested_at}`
   (`releasing`, `cutting` with `prompt_event_id`, or `busy`; `requested_at` echoed), and a new one again; a request for a session this daemon does not run, or one that is ending, gets no
   answer (the hub's `RELEASE_TIMEOUT` ends it).
+- **Files git does not hold.**
+  A checkpoint holds no workspace (ADR-072 addendum 2026-12-12), so a move would lose them.
+  Before the decision, without a lock and beside the reconcile step (no other session waits for it), the runner takes
+  the session's due checkpoint - for a cut always a new one - within 20 s.
+  Unless the checkpoint is complete the answer is `busy`, with the hold reason of the switch to a new golden in the
+  log line (`workspace_incomplete`, `checkpoint_due`, ...; ADR-093 section 1): the task stays where its files are.
+  The hub's balancing step asks such a session again after the cooldown of a move at the earliest (ADR-1452).
 - **The locks.**
   The device decides under, in this order, the `Deliverer.lock` of the main session, the `Turns.lock` of
   every live subagent of the task and the per-VM lock of every work VM of the task (`WorkVms.vm_lock`), never under
