@@ -141,7 +141,11 @@ def test_an_approval_with_the_sign_in_passkey_creates_the_canary(checkpoints: Ch
 
 def test_an_approval_of_a_removed_sign_in_passkey_creates_no_canary(checkpoints: Checkpoints) -> None:
     release = Release.approved(checkpoints, sign_in_key)
-    release.desk.execute("UPDATE hub.passkey SET removed_at = %s", release.hub.clock())
+    # the approving one alone: the person's own session goes on with the passkey it was opened with
+    release.desk.execute(
+        "UPDATE hub.passkey SET removed_at = %s WHERE credential_id = (SELECT credential_id FROM hub.release_approval)",
+        release.hub.clock(),
+    )
     assert _refused(release) == (403, {"error": "forbidden", "detail": {"reason": "release_approval_required"}})
 
 
