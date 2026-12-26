@@ -73,6 +73,10 @@ POSITION_MAX = 9999
 """The largest position of a resolution in its list."""
 TOPICS_DEFAULT, TOPICS_MAX = 50, 200
 """The topics one page of `GET /v1/orgs/{org}/topics/work` answers."""
+TOPICS_TOTAL_MAX = 1001
+"""The highest `total` of every topic of an organization (`all=true`): the count ends there, so its cost has an end as
+well. It is lower than that of the other lists, because a topic costs a probe of the index and, until the table is
+vacuumed, the read of a row (#2893)."""
 CONFIG_LOCK = 742180906
 """The advisory lock per organization under which its workflows and resolutions are counted against their bounds. A
 step of the job `workflows.moves` does not take it: it holds its topic's configuration rows `FOR SHARE`
@@ -706,16 +710,32 @@ def _resolution_json(row: tuple[Any, ...]) -> dict[str, Any]:
     }
 
 
-def list_resolutions(connection: Connection, user: UUID, org: UUID, *, archived: bool) -> dict[str, Any]:
+def list_resolutions(
+    connection: Connection,
+    user: UUID,
+    org: UUID,
+    *,
+    archived: bool,
+    after: UUID | None = None,
+    limit: int = STORED_RESOLUTIONS,
+) -> dict[str, Any]:
     """`GET /v1/orgs/{org}/resolutions`: the live resolutions of the organization, with `archived` the archived ones
-    as well, by position, then ID. The built-in resolution has no row. The stored bound keeps the answer whole."""
+    as well, by position, then ID. The built-in resolution has no row. Without `limit` the stored bound
+    keeps the answer whole; with it, or `after` (the resolutions after this one of the list, `400 request_invalid` at
+    `/after` when the list does not hold it), a page. `total` is the number of the list, whatever the page."""
     rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
     live = "" if archived else " AND archived_at IS NULL"
     found = connection.execute(
         f"SELECT {_RESOLUTION} FROM hub.resolution WHERE org_id = %s{live} ORDER BY position, id LIMIT %s",
         (org, STORED_RESOLUTIONS),
     ).fetchall()
-    return {"resolutions": [_resolution_json(row) for row in found]}
+    start = 0
+    if after is not None:
+        start = next((index for index, row in enumerate(found, 1) if row[0] == after), 0)
+        if start == 0:
+            raise _invalid("/after")
+    page = found[start : start + limit]
+    return {"resolutions": [_resolution_json(row) for row in page], "total": len(found)}
 
 
 def _lock_resolution(connection: Connection, resolution: UUID) -> tuple[Any, ...] | None:
@@ -835,14 +855,66 @@ def get_topic(connection: Connection, user: UUID, org: UUID, topic: UUID) -> dic
     }
 
 
+def _next_topic(below: str) -> str:
+    """The newest topic of the organization below `below` (an SQL text; empty: the newest one): the topic IDs its
+    `topic.profile` events name (`agent_hub.tasks.fields.topic_known`), one probe of the index `event_topics`. The hub
+    accepts only a UUIDv7 there; the pattern keeps the cast to an ID safe whatever a stored row holds. A topic ID in
+    its text form sorts like the ID."""
+    return (
+        "SELECT e.ref FROM hub.event e WHERE e.scope_id = %(org)s AND e.kind = 'topic.profile'"
+        " AND e.ref ~ '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'"
+        f"{below and f' AND e.ref < {below}'} ORDER BY e.ref DESC LIMIT 1"
+    )
+
+
+def _topics_below(name: str, below: str) -> str:
+    """The recursive query `name` of the topics below `below`, newest first and null after the last one. It steps from
+    topic to topic, so a topic costs one probe however often it was renamed, and it goes only as far as it is read."""
+    return (
+        f"{name}(ref) AS (({_next_topic(below)}) UNION ALL"
+        f" SELECT ({_next_topic(f'{name}.ref')}) FROM {name} WHERE {name}.ref IS NOT NULL)"
+    )
+
+
+def _every_topic(connection: Connection, org: UUID, *, before: UUID | None, limit: int) -> dict[str, Any]:
+    """`list_topics` over every topic of the organization, whatever its workflow."""
+    values = {"org": org, "before": None if before is None else str(before), "limit": limit}
+    # one statement, so the total and the page are of one moment; the total stands in every row, also in the only one
+    # of an empty page
+    found = connection.execute(
+        f"WITH RECURSIVE {_topics_below('counted', '')},"
+        f" {_topics_below('page', '' if before is None else '%(before)s')}"
+        " SELECT n.total, l.ref, w.workflow_id FROM (SELECT count(*) AS total FROM"
+        f" (SELECT 1 FROM counted WHERE ref IS NOT NULL LIMIT {TOPICS_TOTAL_MAX}) c) n"
+        " LEFT JOIN (SELECT ref FROM page WHERE ref IS NOT NULL LIMIT %(limit)s) l ON true"
+        " LEFT JOIN hub.topic_workflow w ON w.org_id = %(org)s AND w.topic_id = l.ref::uuid ORDER BY l.ref DESC",
+        values,
+    ).fetchall()
+    return {
+        "topics": [_topic_json(UUID(ref), used) for _total, ref, used in found if ref is not None],
+        "total": int(found[0][0]),
+    }
+
+
 def list_topics(
-    connection: Connection, user: UUID, org: UUID, *, workflow: UUID | None, before: UUID | None, limit: int
+    connection: Connection,
+    user: UUID,
+    org: UUID,
+    *,
+    workflow: UUID | None,
+    before: UUID | None,
+    limit: int,
+    every: bool = False,
 ) -> dict[str, Any]:
     """`GET /v1/orgs/{org}/topics/work`: the topics of the organization that use an own workflow, newest first (by
     topic ID), `limit` after the topic `before`; with `workflow` only those that use that workflow. `total` is the
     hub's number of the topics the filter selects, whatever the page. A topic the list does not name uses the
-    built-in default workflow."""
+    built-in default workflow. With `every` (`all=true`, not beside `workflow`) the list holds every topic of the
+    organization, those with the built-in default workflow as well, and `total` is counted up to `TOPICS_TOTAL_MAX`
+    (that figure means "that many or more")."""
     rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
+    if every:
+        return _every_topic(connection, org, before=before, limit=limit)
     where, params = "org_id = %s AND workflow_id IS NOT NULL", [org]
     if workflow is not None:
         where, params = "org_id = %s AND workflow_id = %s", [org, workflow]
