@@ -839,6 +839,10 @@ EXCLUDED: Mapping[str, str] = {
         "the sums of subscription_usage per UTC hour (migration 20261225031248_subscription_usage_hour), derived: the"
         " trigger of subscription_usage fills them again from the restored rows"
     ),
+    "fleet_answer": (
+        "the newest answer of the platform overview the hub built (migration 20261226085904_fleet_answer), derived:"
+        " the restored hub builds it again for its first reader"
+    ),
     "subscription_usage_hour_fill": (
         "the hub-wide mark of the back-fill of subscription_usage_hour (migration"
         " 20261225031248_subscription_usage_hour): no org's data; the job's first pass writes its row (no row: the"

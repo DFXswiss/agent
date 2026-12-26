@@ -18,8 +18,10 @@ the time - so the hub keeps it and shows it on both tasks. `blocks` reads "is bl
 - `delete` (`DELETE /v1/tasks/{task}/links/{link}`, rights `task:read` + `task:write`): `task` must be one of the
   link's two tasks and readable by the caller (`404 not_found` otherwise, also for a link that is gone); the caller
   needs `task:write` on either of them (`403 forbidden` otherwise).
-- `list_links` (`GET /v1/tasks/{task}/links`, `task:read`): the links of the task in both directions, newest first,
-  only those whose other task the caller reads; the bound above keeps it within `LIST_MAX` (ADR-086).
+- `list_links` (`GET /v1/tasks/{task}/links?before&limit`, `task:read`): the links of the task in both directions,
+  newest first, only those whose other task the caller reads. `limit` is 1 to `PAGE_MAX`; without it the answer holds
+  every link, which the bound above keeps within `LIST_MAX` (ADR-086). `next_before` is the cursor of the next page,
+  `total` the number of links over all pages (#2825): only those the caller reads, so it tells nothing of the others.
 
 Each change writes one audit row on **each** of the two tasks (`task.link`/`task.unlink`, detail `{link_id, kind,
 other_task_id, direction}` seen from that task), so both histories show it. A deleted task deletes its links
@@ -36,6 +38,7 @@ import psycopg
 
 from agent_hub.audit.recorder import unchanged
 from agent_hub.crypto.encoding import format_time
+from agent_hub.device.tasks import decode_cursor, encode_cursor
 from agent_hub.errors import HubError
 from agent_hub.http.context import HubContext
 from agent_hub.orgs import rights
@@ -45,6 +48,8 @@ Connection = psycopg.Connection[Any]
 KINDS = ("relates", "blocks", "duplicates")
 LIST_MAX = 1000
 """The most links `GET /v1/tasks/{task}/links` answers (`contracts/api/task-links.response.json`)."""
+PAGE_MAX = 200
+"""The largest `limit` of a page of links (`q_limit_list` of `contracts/common.json`)."""
 OUT, IN = "out", "in"
 _COLUMNS = "id, org_id, from_task_id, to_task_id, kind, created_by, created_at"
 _TASK_COLUMNS = "id, org_id, wg_id, owner_id, state, state_reason"
@@ -214,21 +219,36 @@ def delete(context: HubContext, user: UUID, task_id: UUID, link_id: UUID) -> dic
     return {"link_id": str(link_id)}
 
 
-def list_links(connection: Connection, user: UUID, task_id: UUID) -> dict[str, Any]:
-    """`GET /v1/tasks/{task}/links` (module docstring)."""
+def list_links(
+    connection: Connection, user: UUID, task_id: UUID, *, before: str | None = None, limit: int | None = None
+) -> dict[str, Any]:
+    """`GET /v1/tasks/{task}/links` (module docstring): at most `limit` links (default `LIST_MAX`, every link a task
+    may hold), older than the cursor `before`. The links of each workgroup of the other tasks are counted with the
+    workgroups whose right is checked, so `total` counts exactly the links the pages list."""
     readable_task(connection, user, task_id)
+    size = LIST_MAX if limit is None else limit
     others = connection.execute(
-        "SELECT DISTINCT t.wg_id FROM hub.task_link l JOIN hub.task t"
+        "SELECT t.wg_id, count(*) FROM hub.task_link l JOIN hub.task t"
         " ON t.id = CASE WHEN l.from_task_id = %s THEN l.to_task_id ELSE l.from_task_id END"
-        " WHERE l.from_task_id = %s OR l.to_task_id = %s",
+        " WHERE l.from_task_id = %s OR l.to_task_id = %s GROUP BY t.wg_id",
         (task_id, task_id, task_id),
     ).fetchall()
-    readable = [wg for (wg,) in others if rights.can(connection, user, rights.TASK_READ, wg_id=wg)]
+    readable = {wg: count for wg, count in others if rights.can(connection, user, rights.TASK_READ, wg_id=wg)}
+    values: dict[str, Any] = {"task": task_id, "readable": list(readable), "limit": size + 1}
+    page = ""
+    if before is not None:
+        values["at"], values["last"] = decode_cursor(before)
+        page = " AND (l.created_at, l.id) < (%(at)s, %(last)s)"
     rows = connection.execute(
         f"SELECT {', '.join(f'l.{name}' for name in _COLUMNS.split(', '))} FROM hub.task_link l JOIN hub.task t"
-        " ON t.id = CASE WHEN l.from_task_id = %s THEN l.to_task_id ELSE l.from_task_id END"
-        " WHERE (l.from_task_id = %s OR l.to_task_id = %s) AND t.wg_id = ANY(%s)"
-        " ORDER BY l.created_at DESC, l.id DESC LIMIT %s",
-        (task_id, task_id, task_id, readable, LIST_MAX),
+        " ON t.id = CASE WHEN l.from_task_id = %(task)s THEN l.to_task_id ELSE l.from_task_id END"
+        f" WHERE (l.from_task_id = %(task)s OR l.to_task_id = %(task)s) AND t.wg_id = ANY(%(readable)s){page}"
+        " ORDER BY l.created_at DESC, l.id DESC LIMIT %(limit)s",
+        values,
     ).fetchall()
-    return {"links": [link_json(row, task_id) for row in rows]}
+    shown = rows[:size]
+    return {
+        "links": [link_json(row, task_id) for row in shown],
+        "next_before": encode_cursor(shown[-1][6], shown[-1][0]) if len(rows) > size else None,
+        "total": sum(readable.values()),
+    }
