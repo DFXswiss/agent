@@ -173,7 +173,7 @@ hub/operations: register and dispatch,2026-12-26T15:08:25Z,345.695,2,pass,
 
 hub/organizations,2026-12-26T15:51:40Z,457.686,2,pass,
 
-hub/outbox,2026-12-25T18:29:48Z,200.633,2,pass,
+hub/outbox,2026-12-26T14:03:07Z,168.910,4,pass,
 
 hub/placement,2026-12-25T10:03:04Z,57.662,4,pass,
 
@@ -321,7 +321,7 @@ runner/github: watch,2026-12-25T04:32:20Z,69.892,4,pass,
 
 runner/guest link and inbox,2026-12-26T13:33:44Z,160.064,4,pass,
 
-runner/install and metrics,2026-12-25T14:12:11Z,35.171,4,pass,
+runner/install and metrics,2026-12-26T13:34:30Z,35.127,4,pass,
 
 runner/login,2026-12-25T02:58:33Z,215.116,2,pass,
 
@@ -371,7 +371,7 @@ runner/workvm: browser,2026-12-26T14:48:24Z,31.062,4,pass,
 
 runner/workvm: manager and remote shell,2026-12-26T18:13:22Z,197.986,2,pass,
 
-"runner/workvm: slots, sizing and start",2026-12-24T13:53:44Z,113.655,4,pass,2026-12-28T00:00:00Z
+"runner/workvm: slots, sizing and start",2026-12-26T13:38:19Z,129.839,4,pass,
 
 runner/workvm: test runs and results,2026-12-24T21:44:54Z,66.979,4,pass,
 
