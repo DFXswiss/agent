@@ -70,6 +70,10 @@ The review does not change files.
   On the macOS of a runner device the platform runs exactly one program, the launcher: it starts, stops and deletes Lima VMs on the hub's order and reports their states, the capacity and its health (ADR-2020 section 3).
   Never put anything else of the platform on macOS: no further daemon, periodic job, database, account, sudo rule, wrapper or script, in code, in an installer, in a runbook or by hand.
   Put every other function on the hub, or inside a Lima VM where it must be on the device.
+  A runner device has one job, to host Lima VMs, and looks the same after every VM (2026-12-26): when a VM ended, the disk, directories, volumes, accounts and processes of the device and the hub's reservations on it are as before it started.
+  Whatever a change creates on the device for a VM, the same change removes with that VM.
+  What must exist before a start (macOS, Lima, the platform's one program and its update service, one current boot image per kind of VM) is the base state: listed, of stated size, never growing with the number of VMs.
+  Only the packages this job needs are installed on a runner device; never add another one, and uninstall what is left over.
   Never weaken a hard limit of the launcher (ADR-2020 section 6): no directory lookup at run time, bounded process creation, bounded memory, files and threads, a time limit on every call, no local database, no per-slot accounts and a watchdog that needs no login; each has its test.
   The inventory [runner-host-inventory.md](docs/platform/runner-host-inventory.md) lists what runs on macOS today and the work packages ML-01 to ML-22 that move it; fixes of what runs there until its package are allowed, extending it is not.
   The owner's one exception of 2026-12-25 ([KONZEPT E-96](docs/platform/KONZEPT.md#e-96) point 5, [ADR-1821](docs/platform/adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 14): a runner device installs exactly the approved, signed release of the platform's own runner software by itself, with one service that does nothing else.
