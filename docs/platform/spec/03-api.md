@@ -2909,10 +2909,9 @@ spread or not, and no list answers it (§4.11); so the number of the audit chain
 stand, depend on the moved tasks alone.
 A move is refused (`409`, `rank`) when the 1600 neighbours on each side of its gap stand packed, readable or not: a
 bound the hub accepts (ADR-906 §3).
-A gap
-without room, and a deadlock with a writer of a neighbour's row (also of a request of the fields route that names
-`rank` and no field of the hierarchy or the keys), are `409 conflict` with `detail.reason` `rank`; nothing
-moves.
+A gap without room, a moved task or a neighbour whose row another transaction holds when the move locks it, and a deadlock with a writer of a neighbour's row (also of a request of the fields route that names `rank` and no field of the hierarchy or the keys), are `409 conflict` with `detail.reason` `rank`; nothing moves.
+The hub locks those rows under the global audit lock without waiting (`FOR UPDATE NOWAIT`), because the holder it meets there is an insert that names the task and waits for the audit lock next, so a wait would be a deadlock.
+The web client sends such a move again by itself, at most twice with a growing pause (150 ms, then 300 ms), and then says the refusal in its own words (`work.dnd.refused.rank`); another client may send the same request again, since nothing was written.
 A change of the rank tells no watcher (ADR-906 §9: the field is not `notifies`).
 The task list orders by it with
 `order=rank` (ascending; its cursor `next_before` names the page's last task, never a rank, and the next page starts
@@ -5725,6 +5724,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     The answer `impossible` of WORK-DISK is `{state, reason, need_mib, max_mib, message}`.
     `impossible` with `reason` `disk`: no device the session may use can ever hold the disk; with `wait`: the ticket waited for the disk or the move of its task longer than 300 s; the ticket is closed with it.
     A ticket of the kind `work` answers `closed` once its session is neither working, idle, being prompted nor resuming; while the asking device runs a `test.run` of the session, only once the session stops, stopped or failed.
+    It also answers `closed` once the session's task is closed.
     A run ticket ends `impossible` with `wait` also when it waited `ineligible` longer than 300 s from the end of its last attempt, or when five of its attempts ended before their start (`starts.attempts`, ADR-1776 section 6).
     The third answer `impossible` is `{state, reason, cpus, max_cpus, message}` with `reason` `cap` (**ADR-2054**): while the switch `work_vm_one_core_all` is on, a ticket of the kind `work` above 1 core (`cpus` 2 to 64, `max_cpus` 1, `message` the rule and what to do) gets it on `poll` and on `refuse`.
     A session with an accepted or executing `test.run` of the asking device does not get it: the rule does not cap the test VM.
