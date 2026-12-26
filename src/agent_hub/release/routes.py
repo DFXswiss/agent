@@ -7,6 +7,8 @@
   `limit` its lists in short, with `part` a page of one of them (`parts`).
 - `POST /v1/workgroups/{wg}/release-approvals` (`wg:write`, never a session): `approvals.approve`. An approval needs
   the person's authenticator, so no agent - local or hosted - can give one (`agents.scope`).
+- `GET /v1/device/release-update` and `POST /v1/device/release-update/report` (`device`, platform devices only, without
+  a feature): the update of the calling runner device in a production rollout (`update.order`, `update.report`).
 
 Every route reads and writes the hub's own tables only (ADR-1191): the facts of GitHub come from the job
 `release.facts` and `release.overview`.
@@ -21,19 +23,21 @@ from uuid import UUID
 from fastapi import Query
 
 from agent_hub.auth.keys import Principal
+from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.features import MERGE_REQUESTS
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.modes.choice import session_agent
 from agent_hub.orgs import rights
-from agent_hub.release import approvals, canary, exception, gate, overview, parts
-from agent_hub.release.models import ApprovalBody
+from agent_hub.release import approvals, canary, exception, gate, overview, parts, update
+from agent_hub.release.models import ApprovalBody, UpdateReport
 from agent_hub.stream.publish import hint
 from agent_hub.workgroups.routes import path_id
 
 router = HubRouter()
 APPROVALS = "/v1/workgroups/{wg}/release-approvals"
 OVERVIEW = "/v1/workgroups/{wg}/release-overview"
+UPDATE = "/v1/device/release-update"
 Repo = Annotated[str, Query(pattern=r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$")]
 Number = Annotated[int, Query(ge=1, le=2_147_483_647)]
 
@@ -121,3 +125,33 @@ async def post_release_approval(
     context: Context, principal: CurrentPrincipal, wg: str, body: ApprovalBody
 ) -> dict[str, Any]:
     return await asyncio.to_thread(_approve, context, principal, path_id(wg), body)
+
+
+def _order(context: HubContext, device: UUID) -> dict[str, Any]:
+    with context.pool.connection() as connection:
+        return {"update": update.order(connection, device, context.clock())}
+
+
+@router.get(UPDATE, auth="device", right="device", read_resource="device.release_update")
+async def get_release_update(context: Context, principal: ActiveDevice) -> dict[str, Any]:
+    return await asyncio.to_thread(_order, context, device_id(principal))
+
+
+def _report(context: HubContext, device: UUID, body: UpdateReport) -> dict[str, Any]:
+    with context.pool.connection() as connection, connection.transaction():
+        update.report(
+            connection,
+            device,
+            request=body.request,
+            state=body.state,
+            reason=body.reason,
+            exit_code=body.exit,
+            runner=body.runner,
+            now=context.clock(),
+        )
+    return {}
+
+
+@router.post(UPDATE + "/report", auth="device", right="device")
+async def post_release_update_report(context: Context, principal: ActiveDevice, body: UpdateReport) -> dict[str, Any]:
+    return await asyncio.to_thread(_report, context, device_id(principal), body)

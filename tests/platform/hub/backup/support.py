@@ -539,6 +539,17 @@ class Estate:
                 (new_id(), org, core_repo, now, "a" * 40),
             ),
             (
+                # its list of response times on that branch with one ignored row (ADR-2784)
+                "INSERT INTO hub.core_list (org_id, repo_id, branch, list, path, seen_sha, seen_at, blob_sha,"
+                " written_at) VALUES (%s, %s, 'develop', 'response-times', 'docs/response-times.csv', %s, %s, %s, %s)",
+                (org, core_repo, "c" * 40, now, "c" * 40, now),
+            ),
+            (
+                "INSERT INTO hub.core_list_row (org_id, repo_id, branch, list, entry, state, at, duration,"
+                " ignored_until) VALUES (%s, %s, 'develop', 'response-times', 'GET /v1/me', 'run', %s, 12.5, %s)",
+                (org, core_repo, now, now),
+            ),
+            (
                 "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, labels, state, base,"
                 " head, head_sha, created_at, updated_at, review_decision, mergeable, mergeable_head_sha, class,"
                 " counted, merge_ready, release, read_at, written_by) VALUES (%s, %s, %s, 7, 'Fix a typo', 'someone',"
@@ -1171,6 +1182,14 @@ class Estate:
                 (new_id(), release_id, org, wg, writer.id, new_id(), now, now, now, now, now, now),
             ),
             (
+                # a done update of a runner device in the rollout of that request (ADR-1821 section 14): `reason`
+                # belongs to a failed one alone
+                "INSERT INTO hub.release_update (release_id, device_id, org_id, wg_id, commit_sha, state, exit_status,"
+                " runner_sha, ordered_at, updated_at) VALUES (%s, %s, %s, %s, repeat('e', 40), 'done', 0,"
+                " repeat('e', 40), %s, %s)",
+                (release_id, new_id(), org, wg, now, now),
+            ),
+            (
                 # the merge constraints the hub keeps of the workgroup, every column filled (ADR-1316 D-7)
                 "INSERT INTO hub.wg_merge_constraints (wg_id, org_id, scope_seq, event_id, passed_verdicts,"
                 " verdict_profile, checks_green, github_approvals, separate_duties, protected_branches,"
@@ -1393,6 +1412,14 @@ class Estate:
                 "INSERT INTO hub.audit_read_wait (at, actor_id, actor_kind, action, result, org_id, target_kind,"
                 " target_id, detail, chained_seq) VALUES (%s, %s, 'user', 'read.org', 'ok', %s, 'org', %s, %s, 1)",
                 (now, writer.id, org, str(org), Jsonb({})),
+            ),
+            # the pieces of an upload with their positions (ADR-063 section 1, amendment of 2026-12-25): hub-wide;
+            # already written, so no sweeper of the scene writes its row while the suite reads
+            (
+                "INSERT INTO hub.audit_piece_window (route, object_id, actor_id, actor_kind, org_id, wg_id, opened_at,"
+                " last_at, positions, requests, repeated, ended_at, written_at) VALUES ('/v1/workgroups/{wg}"
+                "/attachments/{object}/chunks/{index}', %s, %s, 'user', %s, %s, %s, %s, '{[0,3)}', 4, %s, %s, %s)",
+                (new_id(), writer.id, org, wg, now, now, Jsonb({"2": 1}), now, now),
             ),
             # the community (ADR-069): hub-wide, one row in every table
             (
@@ -1726,6 +1753,13 @@ class Estate:
                 " VALUES (%s, 1800, '2026-11-21T12:00:00Z', %s, '2026-11-21T12:10:00Z', 42.5, NULL)",
                 (self.subscription, writer.id),
             ),
+            # and the figures of its newest sample (migration 20261224221700_subscription_newest)
+            (
+                "INSERT INTO hub.subscription_newest (credential_id, owner_id, at, starts, general, fable)"
+                " VALUES (%s, %s, '2026-11-21T12:10:00Z', '{2026-11-21T12:10:00Z,2026-11-21T14:00:00Z}',"
+                " '{42.5,100}', '{NULL,NULL}')",
+                (self.subscription, writer.id),
+            ),
             # the tokens of a person on it (KOR-75, ADR-103)
             (
                 "INSERT INTO hub.subscription_usage (credential_id, owner_id, user_id, org_id, session_id, slot,"
@@ -1889,6 +1923,11 @@ class Estate:
             (
                 "INSERT INTO hub.operator_step (device_id, label, step, ts, at, read, general, fable)"
                 " VALUES (%s, 'seat-a', 300, '2026-11-21T12:00:00Z', '2026-11-21T12:01:00Z', true, 10.0, 0.0)",
+                (device.id,),
+            ),
+            (
+                "INSERT INTO hub.operator_newest (device_id, label, read, at, starts, general, fable)"
+                " VALUES (%s, 'seat-a', true, '2026-11-21T12:01:00Z', '{2026-11-21T12:01:00Z}', '{10}', '{0}')",
                 (device.id,),
             ),
             ("INSERT INTO hub.dfx_issuer (device_id, announced_at) VALUES (%s, %s)", (device.id, now)),

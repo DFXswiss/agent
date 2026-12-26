@@ -149,6 +149,30 @@
         "subscriptions"
       ],
       "additionalProperties": false
+    },
+    "unchecked": {
+      "description": "the organization's subscriptions whose signature check the hub has not made yet (ADR-1882, Built: a limit per program, point 7): the request makes none, so whether such a record verifies and waits for an admin is not known in this answer. None of them is in owner_requests and none counts as verified; the hub makes the checks right after the answer, and a later read names the outcome. Empty when every check is made. An older hub sends none: it makes the checks in the request.",
+      "type": "object",
+      "properties": {
+        "count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 401
+        },
+        "subscriptions": {
+          "type": "array",
+          "items": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "minItems": 0,
+          "maxItems": 401
+        }
+      },
+      "required": [
+        "count",
+        "subscriptions"
+      ],
+      "additionalProperties": false
     }
   },
   "required": [
