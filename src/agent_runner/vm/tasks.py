@@ -43,6 +43,8 @@ from agent_runner.failplace import PassAlarm, guarded
 from agent_runner.host import cli_program
 from agent_runner.metrics.device import lima_home
 from agent_runner.registry import TaskSpec
+from agent_runner.subagents.guest_features import GUEST_HUB_LINK, current_guest
+from agent_runner.sync.http import HubTransportError
 from agent_runner.sync.runtime import runtime
 from agent_runner.vm import device_class, lima, records, room
 from agent_runner.vm.capacity import (
@@ -55,6 +57,7 @@ from agent_runner.vm.capacity import (
     physical_memory_mib,
 )
 from agent_runner.vm.extensions import Retire, retire_hooks
+from agent_runner.vm.guest_hub import SessionLinks
 from agent_runner.vm.hostload import HostLoad
 from agent_runner.vm.lifecycle import VmManager
 from agent_runner.vm.on_demand import OnDemand
@@ -185,6 +188,14 @@ def build_manager(context: Any) -> VmManager:
         disk_min_mib=config.vm_disk_free_min_mib,
     )
     env.desired = functools.partial(desired_of, context)
+    env.guest_links = SessionLinks(
+        request=functools.partial(hub_request, context),
+        desired=env.desired,
+        holds_change=functools.partial(current_guest, env.db, version=GUEST_HUB_LINK),
+        now=env.now,
+        log=log,
+        sleep=context.host.sleep,
+    )
     manager = VmManager(env, retire=Retire(context, retire_hooks(), log))
     identity = getattr(context, "identity", None)
     if getattr(getattr(identity, "device", None), "kind", None) == "org":
@@ -200,6 +211,16 @@ def desired_of(context: Any) -> Mapping[str, Any] | None:
 
     service = running_service(context)
     return None if service is None else service.env.desired
+
+
+async def hub_request(context: Any, method: str, target: str, body: Mapping[str, Any] | None) -> Mapping[str, Any]:
+    """One signed request of the device to the hub (`HubClient.request`) for the session VMs' own links
+    (`vm.guest_hub`); a device that is not enrolled has no hub client (`not_enrolled`)."""
+    sync = runtime(context)
+    if sync is None:
+        raise HubTransportError("not_enrolled")
+    answer: Mapping[str, Any] = await sync.client.request(method, target, None if body is None else dict(body))
+    return answer
 
 
 def start_build(context: Any) -> subprocess.Popen[bytes]:

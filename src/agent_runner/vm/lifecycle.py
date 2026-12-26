@@ -196,6 +196,7 @@ from agent_runner.vm.capacity import (
 from agent_runner.vm.extensions import Retire
 from agent_runner.vm.golden_cleanup import GoldenCleanup
 from agent_runner.vm.golden_switch import SWITCH_STATES, GoldenSwitch, judge
+from agent_runner.vm.guest_hub import States
 from agent_runner.vm.lima import LimaError, LimaNotFound
 from agent_runner.vm.on_demand import OnDemand
 from agent_runner.vm.pool import (
@@ -1938,9 +1939,22 @@ class VmManager:
         return stopped
 
     async def health_pass(self) -> None:
-        """Probe every running VM once; act after UNHEALTHY_LIMIT failures in a row (section 3.3)."""
+        """Probe every running VM once; act after UNHEALTHY_LIMIT failures in a row (section 3.3).
+
+        With the session VMs' own links (`VmEnv.guest_links`, ML-06 second part) the hub's states are read once beside
+        the probes: a VM that answered an own probe before waits for that read and is not probed while the hub reads
+        its link `live` within the hub's bound (`SessionLinks.spares`); every other VM is probed at once. A VM that
+        answered and that the hub names no enrolled link of is handed a code in the same probe (`SessionLinks.link`). A
+        read that fails spares no VM; a cancelled pass cancels the read."""
         rows = await records.live(self.env.db, "running")
-        healthy = await asyncio.gather(*(self._probe(row) for row in rows))
+        links = self.env.guest_links
+        read = None if links is None else asyncio.ensure_future(links.read({row.id for row in rows}))
+        try:
+            healthy = await asyncio.gather(*(self._probe(row, read) for row in rows))
+        finally:
+            if read is not None and not read.done():
+                read.cancel()
+                await asyncio.wait({read})
         unhealthy = []
         for row, ok in zip(rows, healthy, strict=True):
             if ok:
@@ -1954,13 +1968,22 @@ class VmManager:
         # Concurrently: one slow restart does not hold back the handling of another VM.
         await asyncio.gather(*(self._unhealthy(row) for row in unhealthy))
 
-    async def _probe(self, row: VmRow) -> bool:
+    async def _probe(self, row: VmRow, read: asyncio.Future[States | None] | None = None) -> bool:
+        links = self.env.guest_links
+        if links is not None and read is not None and row.id in links.answered and links.spares(row.id, await read):
+            return True  # the hub's `live` stands for its answer (`health_pass`)
         try:
             async with await self.env.client(row) as client:
-                health = await client.health(timeout=HEALTH_CALL_S)
+                ok = self._ours(row, await client.health(timeout=HEALTH_CALL_S))
+                if ok and links is not None and read is not None:
+                    links.heard(row.id)
+                    if links.wants_code(row.id, await read):
+                        await links.link(row.id, client)
         except (GuestError, RunnerError):
-            return False
-        return self._ours(row, health)
+            ok = False
+        if not ok and links is not None:
+            links.failed(row.id)
+        return ok
 
     async def _gone(self, row: VmRow) -> bool:
         """Lima knows the VM's instance no more (a failing `limactl` answers "not known to be gone")."""

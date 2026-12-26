@@ -13,7 +13,8 @@
         "vm_id": {
           "$ref": "../common.json#/$defs/workvm_id"
         }
-      }
+      },
+      "additionalProperties": false
     },
     {
       "properties": {
@@ -23,7 +24,8 @@
         "vm_id": {
           "$ref": "../common.json#/$defs/vm_id"
         }
-      }
+      },
+      "additionalProperties": false
     }
   ],
   "properties": {
