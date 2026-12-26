@@ -187,7 +187,7 @@ hub/pulls,2026-12-26T15:37:42Z,368.628,4,fail,2027-01-10T00:00:00Z
 
 hub/pulls: open counts and age filter,2026-12-25T03:38:03Z,135.444,4,pass,
 
-hub/pulls: routes,2026-12-25T14:08:35Z,173.390,2,pass,
+hub/pulls: routes,2026-12-26T14:10:40Z,247.860,2,pass,
 
 hub/records,2026-12-25T14:07:19Z,76.535,2,pass,
 
@@ -283,7 +283,7 @@ repository/attacks,2026-12-24T13:34:27Z,22.574,4,pass,
 
 repository/basics,2026-12-26T14:36:05Z,86.910,2,fail,2027-01-09T00:00:00Z
 
-repository/ci rules,2026-12-26T12:57:06Z,580.520,2,pass,
+repository/ci rules,2026-12-26T13:30:25Z,311.183,4,pass,
 
 repository/contracts,2026-12-25T03:03:51Z,207.543,4,pass,
 
@@ -309,7 +309,7 @@ runner/github,2026-12-26T14:07:25Z,314.435,4,pass,
 
 runner/github: a38 and approvals,2026-12-25T00:05:19Z,52.843,4,pass,
 
-runner/github: app and connection,2026-12-26T12:25:01Z,238.299,4,fail,2027-01-09T00:00:00Z
+runner/github: app and connection,2026-12-26T16:00:08Z,241.299,2,fail,2027-01-09T00:00:00Z
 
 runner/github: commits and checkouts,2026-12-26T10:29:57Z,161.411,4,pass,
 
@@ -317,7 +317,7 @@ runner/github: merges,2026-12-26T10:31:25Z,198.983,4,pass,
 
 runner/github: pull requests and reviews,2026-12-25T12:08:24Z,119.408,4,pass,
 
-runner/github: quota and budgets,2026-12-26T10:33:11Z,191.686,4,pass,
+runner/github: quota and budgets,2026-12-26T15:57:59Z,198.380,2,pass,
 
 runner/github: watch,2026-12-25T04:32:20Z,69.892,4,pass,
 
@@ -361,17 +361,17 @@ runner/telegram,2026-12-26T12:30:36Z,331.078,4,pass,
 
 runner/terminal and vnc,2026-12-24T13:38:41Z,6.416,4,pass,
 
-runner/vm,2026-12-26T10:36:44Z,141.780,4,pass,
+runner/vm,2026-12-26T15:56:17Z,185.113,2,pass,
 
 runner/vm: golden image,2026-12-26T10:38:01Z,162.296,4,pass,
 
 runner/vm: pool and placement,2026-12-24T13:45:26Z,97.112,4,pass,
 
-runner/workvm,2026-12-26T13:27:55Z,210.501,2,pass,
+runner/workvm,2026-12-26T16:25:36Z,294.042,2,pass,
 
 runner/workvm: browser,2026-12-24T14:46:20Z,36.014,4,pass,
 
-runner/workvm: manager and remote shell,2026-12-26T11:10:21Z,177.137,4,pass,
+runner/workvm: manager and remote shell,2026-12-26T16:28:13Z,200.511,2,pass,
 
 "runner/workvm: slots, sizing and start",2026-12-24T13:53:44Z,113.655,4,pass,
 

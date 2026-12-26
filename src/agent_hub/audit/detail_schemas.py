@@ -3446,6 +3446,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.costs.value.settings": {"properties": {}, "required": []},
     "read.org.deploy_attention": {"properties": {}, "required": []},
     "read.org.devices": {"properties": {}, "required": []},
+    "read.org.github": {"properties": {}, "required": []},
+    "read.org.github_entries": {"properties": {}, "required": []},
     "read.org.invites": {"properties": {}, "required": []},
     "read.org.issue_types": {"properties": {}, "required": []},
     "read.org": {"properties": {}, "required": []},
