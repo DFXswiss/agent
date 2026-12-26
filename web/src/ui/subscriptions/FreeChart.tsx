@@ -8,7 +8,7 @@
 // chosen range is there. The hub sends the course in pages of subscriptions (SUB-COURSE-PAGED): until the last one is
 // read, the chart draws the course of the pages so far and says above it how many subscriptions it counts of how many.
 import '../../core/i18n/lazy/monitoring';
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { formatNumber } from '../../core/i18n';
 import type { ChartData } from '../../core/monitoring/series';
 import { providerName } from '../../core/subscriptions/subscriptions';
@@ -22,6 +22,7 @@ import {
   withoutLead,
   withPreview,
 } from '../../core/subscriptions/summary';
+import { axisGutter } from '../charts/gutter';
 import { RangeSwitch } from '../charts/RangeSwitch';
 import type { ChartAxis } from '../charts/types';
 import { Explain } from '../responsive/Explain';
@@ -70,13 +71,15 @@ export function useCourse(variant: Variant, ready: boolean, foresee: boolean): C
   const chart = ready ? variant.history : null;
   const ahead = ready && foresee ? variant.ahead : null;
   const now = t('subscriptions.preview.now');
+  // both charts begin their plots at the same x, however wide the labels of their value axes are
+  const [gutter] = useState(axisGutter);
   return useMemo(() => {
     if (chart === null) return { data: null, ahead, axis: undefined };
     if (ahead !== null)
       return {
         data: withPreview(chart, ahead),
         ahead,
-        axis: { span: centred(ahead), ahead: { from: ahead.from / 1000, now } },
+        axis: { span: centred(ahead), ahead: { from: ahead.from / 1000, now }, gutter },
       };
     // the last step of the course holds now: the axis ends where it ends, so the hours of that step stay on it
     const data = withoutLead(chart);
@@ -88,9 +91,9 @@ export function useCourse(variant: Variant, ready: boolean, foresee: boolean): C
       axis:
         lead === undefined || start === undefined || last === undefined
           ? undefined
-          : { span: [start, last + start - lead] },
+          : { span: [start, last + start - lead], gutter },
     };
-  }, [chart, ahead, now]);
+  }, [chart, ahead, now, gutter]);
 }
 
 /** The one row above the charts: the range and the switch "Preview", both for both charts. */

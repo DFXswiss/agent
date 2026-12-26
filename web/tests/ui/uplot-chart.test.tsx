@@ -6,6 +6,7 @@ import { act, render, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { ChartData } from '../../src/core/monitoring/series';
 import { LIGHT } from '../../src/ui/charts/colors';
+import { axisGutter } from '../../src/ui/charts/gutter';
 import { type ChartPreview, type ChartProps, NOW_STROKE, PREVIEW_FILL, PREVIEW_TEXT } from '../../src/ui/charts/types';
 import UPlotChart, {
   HEIGHT,
@@ -26,6 +27,7 @@ const { plots } = vi.hoisted(() => ({
     gone: boolean;
     over: HTMLDivElement;
     sizes: { width: number; height: number }[];
+    instance: unknown;
   }[],
 }));
 
@@ -34,6 +36,7 @@ vi.mock('uplot', () => {
     static pxRatio = 1;
     static paths = { stepped: () => () => null };
     readonly over = document.createElement('div');
+    readonly width = 640;
     readonly record;
     constructor(options: { series: { label?: string }[] }, data: unknown[]) {
       this.record = {
@@ -43,6 +46,7 @@ vi.mock('uplot', () => {
         gone: false,
         over: this.over,
         sizes: [] as { width: number; height: number }[],
+        instance: this as unknown,
       };
       plots.push(this.record);
     }
@@ -295,6 +299,45 @@ describe('the uPlot chart', () => {
     // written only at the top and at 0, the middle hairline without a label
     expect(axis.values(null, [0, 50, 100])).toEqual(['0%', '', '100%']);
     expect(axis.splits(null, 1, 0, 100)).toEqual([0, 50, 100]);
+  });
+
+  it('shares the width of the value axis with the chart it stands below, so both plots begin at the same x', () => {
+    plots.length = 0;
+    const gutter = axisGutter();
+    const axis = { span: [0, 60] as const, gutter };
+    const above = render(<UPlotChart {...props(data([0, 60]))} axis={axis} />);
+    const below = render(<UPlotChart {...props(data([0, 60]))} axis={axis} />);
+    const ctx = {
+      font: '',
+      save: () => undefined,
+      restore: () => undefined,
+      measureText: (text: string) => ({ width: text.length * 7 }),
+    };
+    // the plot itself, as uPlot hands it to the axis: its record knows how often it was laid out again
+    const size = (index: number, labels: string[] | null) => {
+      const { options, instance } = plots[index]!;
+      const width = (options as unknown as Options).axes[1]!.size as (...args: unknown[]) => number;
+      return width(Object.assign(instance as object, { ctx }), labels, 1, 0);
+    };
+    const narrow = 5 * 7 + Y_AXIS_ROOM;
+    const wide = 9 * 7 + Y_AXIS_ROOM;
+    expect(size(0, ['0 %', '100 %'])).toBe(narrow);
+    // the chart below needs more: it gets it, and the one above is laid out again with the same width
+    expect(size(1, ['0', '22,2 Mrd.'])).toBe(wide);
+    expect(plots[0]!.sizes).toEqual([{ width: 640, height: HEIGHT }]);
+    expect(size(0, ['0 %', '100 %'])).toBe(wide);
+    // before its labels are known an axis takes the shared width, and nothing is laid out again for the same one
+    expect(size(0, null)).toBe(wide);
+    expect(plots.map((plot) => plot.sizes.length)).toEqual([1, 0]);
+    // the chart below is gone: the one above needs only its own width again
+    below.unmount();
+    expect(plots[0]!.sizes).toHaveLength(2);
+    expect(size(0, ['0 %', '100 %'])).toBe(narrow);
+    // without a shared axis it leaves the gutter and keeps its own width
+    above.rerender(<UPlotChart {...props(data([0, 60]))} />);
+    expect(size(0, ['0 %', '100 %'])).toBe(narrow);
+    expect(gutter.least(0)).toBe(0);
+    above.unmount();
   });
 });
 

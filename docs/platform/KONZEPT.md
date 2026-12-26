@@ -960,6 +960,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   zu drei) Abos, die eine Anmeldung oder Prüfung brauchen; die Liste der Abos ist hinter einer Zeile „Abos anzeigen
   (n)“ zugeklappt, die volle Liste `/subscriptions/all` bleibt ([ADR-796](adr/796-calm-pages.md) §8, Ausnahmen von C6 und C2 für diese Seite: die beiden Diagramme stehen untereinander in voller Breite, die Seite darf höher sein).
   **Ausnahme von [E-61](#e-61)** (2026-12-14): Solange der Schalter `start_net_free` an ist, stehen die Kennzahl „Netto frei (DFX Workspace)“ und das Diagramm „Netto frei im Verlauf“ auch auf der Startseite; alles andere der Abos bleibt auf „Meine Abos“ ([ADR-1189](adr/1189-start-page-net-free.md)).
+  Seit dem 2026-12-26 steht dort auch das Diagramm „Tokenverbrauch pro Stunde“, direkt darunter (ADR-1189 §11).
 
 <a id="e-31"></a>
 
@@ -2439,6 +2440,11 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
     Alles andere der Abos bleibt an seinem einen Ort, der Seite „Meine Abos“; dorthin führt ihr Navigationseintrag.
     Auch „Wann wieder frei – ohne weiteren Verbrauch“ bleibt dort (Auftraggeber, 2026-12-15).
   - **Umsetzung:** [ADR-1189](adr/1189-start-page-net-free.md); die Prüfung `web/tests/ui/one-place.test.tsx` nennt die beiden Module mit diesem Entscheid als Grund.
+- **Ausnahme (2026-12-26) – Tokenverbrauch pro Stunde auf der Startseite:**
+  - **Wortlaut** (Entscheid des Auftraggebers vom 2026-12-26): „die beiden diagrame dürfen nicht nebeneinader sein, die müssen zwingend untereinander. das zweite diagramm fehlt aktuell auf https://agent.dfx.swiss/o/01a20964-2442-7c23-b94c-42cbc7f9d1fe, dort soll es ebenfalls angezeigt werden“
+  - **Geltungsbereich:** Die Diagramme „Netto frei im Verlauf“ und „Tokenverbrauch pro Stunde“ stehen auf „Meine Abos“ und auf der Startseite `/o/:org` bei jeder Breite untereinander, jedes über die volle Breite, mit einer Auswahl des Zeitraums und einer Zeitachse.
+    Auf der Startseite stehen beide in der Karte „Modellverfügbarkeit“, unabhängig vom Schalter `start_net_free`, aus denselben Antworten des Hubs und aus derselben Komponente; nichts wird ein zweites Mal berechnet.
+  - **Umsetzung:** [ADR-1189](adr/1189-start-page-net-free.md) §11; die Prüfung `web/tests/ui/one-place.test.tsx` nennt die beiden Module mit diesem Entscheid als Grund.
 - **Ausnahme (2026-12-15) – Gerätekapazität auf der Startseite:**
   - **Wortlaut** (Entscheid des Auftraggebers vom 2026-12-15): Das Diagramm „Netto frei im Verlauf“ der Gerätekapazität soll zusätzlich auf die Startseite, direkt unter das Diagramm „Netto frei“ der Abos: „das sind die 2 wichtigsten Kernmarken“.
     Darunter zwei Stunden-Diagramme der genutzten Gerätekapazität, nach Person und nach Art, die ebenso auf der Monitoring-Seite stehen (gleiche Komponente).

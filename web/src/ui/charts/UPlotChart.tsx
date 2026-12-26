@@ -12,7 +12,8 @@
 // shown with its series), the preview's area its background, caption and the line "now", and the time axis the
 // preview's `span` when it has one ("now" in its middle, set again with the points). Every tick of the time axis gets
 // the room of its label (`tickSpace`), so labels never overlap; the value axis is as wide as its widest label
-// (`yAxisSize`), so no label is cut. A bar chart (`ChartProps.bars`, `bars.ts`) draws filled
+// (`yAxisSize`), so no label is cut, and as wide as the one of the chart it shares its time axis with
+// (`ChartAxis.gutter`), so both plots begin and end at the same x. A bar chart (`ChartProps.bars`, `bars.ts`) draws filled
 // bars from each point on up to the end of the last one, several series stacked (`stacked`; the tooltip names
 // each series' own value), its tooltip names the bar the cursor is in (none beside the bars), its time axis may be the
 // one of the chart above it (`ChartProps.axis`), and it takes the focus: the arrow keys, Page Up and Page Down (a day),
@@ -25,6 +26,7 @@ import 'uplot/dist/uPlot.min.css';
 import { barAt, barIndex, barKey, barRange, shownBars, stacked } from './bars';
 import { fitting, pointTime, splitAt, stepIndex, topPoints } from './preview';
 import { type ChartColors, lineColor, useChartColors } from './colors';
+import type { AxisGutter } from './gutter';
 import { isolatedIndices } from './Sparkline';
 import type { ChartAxis, ChartProps } from './types';
 
@@ -388,6 +390,8 @@ export default function UPlotChart(props: ChartProps) {
     // one or two lines in the primary and the tertiary colour; more lines, bars or an own palette keep their colours
     const stroke = (index: number) =>
       lineColor(colors, index, names.length, bars === undefined && latest.current.palette === undefined);
+    // the gutter this chart has its say in
+    let joined: AxisGutter | undefined;
     const options: uPlot.Options = {
       width: Math.max(element.clientWidth, 200),
       height: HEIGHT,
@@ -461,7 +465,13 @@ export default function UPlotChart(props: ChartProps) {
             ctx.font = axisFont();
             const room = yAxisSize(labels, (text) => ctx.measureText(text).width, uPlot.pxRatio);
             ctx.restore();
-            return room;
+            // beside the chart it shares its time axis with, as wide as the wider one of both (`ChartAxis.gutter`)
+            const gutter = latest.current.axis?.gutter;
+            if (gutter !== joined) joined?.leave(plot);
+            joined = gutter;
+            if (gutter === undefined) return room;
+            if (labels === null) return gutter.least(room);
+            return gutter.fit(plot, room, () => plot.setSize({ width: plot.width, height: HEIGHT }));
           },
           // three hairlines - 0, the middle and the top -, written only at the top (the largest value) and at 0
           splits: (_plot, _axis, min, max) => threeSplits(min, max),
@@ -501,6 +511,7 @@ export default function UPlotChart(props: ChartProps) {
     observer.observe(element);
     return () => {
       observer.disconnect();
+      joined?.leave(plot);
       plot.destroy();
       built.current = null;
     };

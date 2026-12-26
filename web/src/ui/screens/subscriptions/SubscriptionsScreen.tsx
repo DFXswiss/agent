@@ -7,8 +7,8 @@
 //   Workspace" as its head figure ("52% free") with its meter, how many of its subscriptions are usable now and the
 //   next release, one row per category (`SectionList`), then, open (owner, 2026-12-11: "Die Diagramme sind ja das
 //   Spannende."), below one row with the range and the preview the course of "net x% free" over time (`FreeChart`,
-//   ADR-091 section 3c: one line per category and provider, with the preview, ADR-091 section 3d) and beside it from
-//   `lg` the token use per hour over the same range (`TokenUseChart`: the whole workspace with `workspace_usage`,
+//   ADR-091 section 3c: one line per category and provider, with the preview, ADR-091 section 3d) and below it, at
+//   every width, the token use per hour on the same time axis (owner, 2026-12-26; `TokenUseChart`: the whole workspace with `workspace_usage`,
 //   ADR-896 section 8; else `HoursChart`, SUB-HOURS), both in one collapsible monitoring section with its lock
 //   (`calm/Disclosure.tsx`), opened again by itself while the figures need attention (`countsNeedAttention`). Below it
 //   the card table "Subscriptions" (`useOverviewColumns`): every subscription once, the least free first (the hub's
@@ -87,7 +87,7 @@ import { useTableSort } from '../../calm/useTableSort';
 import { TimeLabel } from '../../calm/TimeLabel';
 import { useQueryParam } from '../../calm/useQuery';
 import { WindowedList } from '../../lists/WindowedList';
-import { NetFreeChart, useSubscriptionsRead } from '../../subscriptions/NetFree';
+import { NetFreeChart, TokenUseSection, useSubscriptionsRead } from '../../subscriptions/NetFree';
 import { AddressNotes, AddressOutcomes, notesById } from '../../subscriptions/AddressOutcomes';
 import { OrgSubscriptions } from '../../subscriptions/OrgSubscriptions';
 import { SubscriptionLogin } from '../../subscriptions/SubscriptionLogin';
@@ -102,7 +102,7 @@ import {
 } from '../../subscriptions/SubscriptionRows';
 import { useTexts } from '../../subscriptions/texts';
 import { UrgencyHoldsLine } from '../../subscriptions/UrgencyHolds';
-import { type TokenUse, TokenUseChart, useTokenUse } from '../../subscriptions/WorkspaceHoursChart';
+import { type TokenUse, useTokenUse } from '../../subscriptions/WorkspaceHoursChart';
 import '../../../core/i18n/lazy/subscription-login';
 import { Info } from '../../calm/Info';
 import { PAGE, PageHead } from '../../calm/Page';
@@ -464,7 +464,7 @@ function Rows({
 /** The two charts, open at the top of the landing page (owner, 2026-12-11: "Die Diagramme sind ja das Spannende. Die
  *  müssen nach oben."): below one row with the range and the preview, "net free" per category and provider over time
  *  (ADR-091 section 3c) and, below it on the same time axis, the token use per hour (SUB-HOURS), each in the full
- *  width (owner, 2026-12-11, ADR-796 section 8). */
+ *  width at every width of the page (owner, 2026-12-11 and 2026-12-26, ADR-796 section 8). */
 function Charts({
   state,
   variant,
@@ -500,8 +500,7 @@ function Charts({
       defaultOpen
       testId="subscriptions.charts.section"
     >
-      {/* the course with its controls in the full form (`NetFree.tsx`; the start page of net free shows the compact
-          one), the token use below it */}
+      {/* the course with its controls in the full form (`NetFree.tsx`; the start page shows the compact one), the token use below it */}
       <NetFreeChart
         variant={variant}
         ready={state.read.range === rangeId}
@@ -512,18 +511,8 @@ function Charts({
         now={state.now}
         fable={state.fable}
         label={label}
-        side
         testId="subscriptions.charts"
-        below={(course, range) => (
-          // the bars in the positions and colours of the course's lines (ADR-896)
-          <TokenUseChart
-            range={range}
-            course={variant.history?.series.map((series) => series.metric)}
-            axis={course.axis}
-            hours={use.hours}
-            workspace={use.workspace}
-          />
-        )}
+        use={use}
       />
     </Disclosure>
   );
@@ -579,18 +568,7 @@ export function SubscriptionsScreen() {
           {/* the page lists no subscription (no course): the token use per hour of other people's subscriptions, with
               the range switch of its own (SUB-HOURS), open like the charts of a page with subscriptions; the page's
               only chart, so no section of its own around it */}
-          <section
-            className="flex min-w-0 flex-col"
-            aria-label={t('subscriptions.hours.title')}
-            data-testid="subscriptions.charts"
-          >
-            <TokenUseChart
-              range={historyRange(rangeId)}
-              onRange={setRangeId}
-              hours={use.hours}
-              workspace={use.workspace}
-            />
-          </section>
+          <TokenUseSection rangeId={rangeId} onRange={setRangeId} use={use} testId="subscriptions.charts" />
         </>
       )}
       {/* the login stays while a variant just switched to is read: it depends on the rows, not on a variant */}

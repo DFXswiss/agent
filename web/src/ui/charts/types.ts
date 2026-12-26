@@ -1,6 +1,7 @@
 // What a chart of the monitoring screen draws (06-web.md section 9.1): the aligned data of core/monitoring/series.ts,
 // a label and a color per series, and the formatter of the values with their unit.
 import type { ChartData } from '../../core/monitoring/series';
+import type { AxisGutter } from './gutter';
 
 export interface ChartProps {
   readonly title: string;
@@ -47,13 +48,15 @@ export interface SeriesToken {
   readonly light: string;
 }
 
-/** The time axis a chart shares with the one above it (the token use per hour with the course of "net free", "My
- *  subscriptions"): the same start and end, so one time stands at one place in both. */
+/** The time axis a chart shares with the one above it (the token use per hour with the course of "net free", on "My
+ *  subscriptions" and on the start page): the same start and end, so one time stands at one place in both. */
 export interface ChartAxis {
   /** Unix seconds, start and end. */
   readonly span: readonly [number, number];
   /** Where the preview of the chart above starts, on the same background and with its line "now"; absent without one. */
   readonly ahead?: { readonly from: number; readonly now: string } | undefined;
+  /** The width of the value axis the charts share, so their plots begin at the same x whatever their labels. */
+  readonly gutter?: AxisGutter | undefined;
 }
 
 /**

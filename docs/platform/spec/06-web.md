@@ -790,7 +790,7 @@ It shows, in this order, and nothing else:
 1. the head `home.head`: the heading "Home", "Capture task" (`home.capture`, the capture form of "Tasks", `/o/:org/tasks?capture=1`, while the user may write a workgroup) and "New task with agent" (`home.new.toggle`);
 2. the composer of §4.1 (`home.new`, `home.new.panel`) with its context line, the suggestions and "Optimize processes", open while the organization has no task yet or the address names `?new=1`, closed with `?new=0`;
 3. the organization card (`home.org-card`, `OrgCard.tsx`): the name of the organization, the hub's number of its open tasks (`home.org-card.open`), "Members" and the five task states as tiles (`home.org-card.tiles`): "Waiting for merge", "Waiting", "Running", "No agent" and "Finished today";
-4. the card "Model availability" (`home.availability`, `ModelAvailability.tsx`): the figure of net free of "DFX Workspace", the usable subscriptions, the next release and the trend of the last 24 hours with its preview;
+4. the card "Model availability" (`home.availability`, `ModelAvailability.tsx`): the figure of net free of "DFX Workspace", the usable subscriptions, the next release, and the two charts of "My subscriptions" one below the other in the full width (`home.availability.charts`, ADR-1189 §11): "Net free over time" and "Token use per hour";
 5. the cards "Waiting for you" (`home.card.waiting`) and "My tasks" (`home.card.mine`, `HomeCards.tsx`), each a table of the first tasks with "Show all";
 6. one quiet line (`home.links`): the link "Situations" (`home.situations`) to the sub-page `/o/:org/situation`, and the line of the milestones (`home.milestones`) while one is open.
 
@@ -888,6 +888,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   first two levels).
   While the feature `start_net_free` is on, the start page shows no such link, and the navigation entry "My subscriptions" leads there (ADR-1189 §1).
   By the owner's order of 2026-12-14 its figure "Net free (DFX Workspace)" and its chart "Net free over time" also stand on the start page of net free while the feature `start_net_free` is on, as the same components from the same reads (ADR-1189 §2 and §7).
+  By the owner's order of 2026-12-26 its chart "Token use per hour" stands there too, directly below that chart (ADR-1189 §11).
   **A calm page with its full list** ([ADR-796](../adr/796-calm-pages.md), §12.3c).
   The navigation entry and the
   heading have one name, "My subscriptions" ("Meine Abos"; the entry said "Overview" before).
@@ -1105,7 +1106,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      when shown, when
      the range changes and every minute; only the user reads it.
      **Token use per hour** (SUB-HOURS, 2026-12-07: "ein Diagramm mit dem Tokenverbrauch pro Stunde als Balken"): directly
-     below the course of "net free", on its time axis and with its line "now", a bar chart (`HoursChart`): one bar per hour of the range of that chart's switch –
+     below the course of "net free" at every width of the page, each chart over the full width (the owner, 2026-12-26, ADR-1189 §11), on its time axis – both plots begin and end at the same x – and with its line "now", a bar chart (`HoursChart`): one bar per hour of the range of that chart's switch –
      from the start of the hour that holds now minus the range up to now, so 24 h has 25 bars –, its height the tokens of
      that hour as the hub sums them (`GET /v1/me/subscriptions/usage/hours`; the browser sums nothing), an hour without
      use an empty slot.
@@ -1441,7 +1442,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   The page shows, in this order, and nothing else:
   1. the head `home.head`: the heading "Home", "Capture task" (`home.capture`) and "New task with agent" (`home.new.toggle`), a link to `/o/:org?new=1`, both while the user may write a workgroup;
   2. the organization card (`home.org-card`) with the five task states as tiles, as on Home;
-  3. the card "Model availability" (`home.availability`), as on Home: the figure of net free of "DFX Workspace" in the percentage of the locale, the usable subscriptions, the next release, the trend of the last 24 hours and the link "AI subscriptions" to "My subscriptions" (`home.availability.subscriptions`);
+  3. the card "Model availability" (`home.availability`), as on Home: the figure of net free of "DFX Workspace" in the percentage of the locale, the usable subscriptions, the next release, and the two charts of "My subscriptions" one below the other in the full width (`home.availability.charts`, ADR-1189 §11): "Net free over time" and "Token use per hour", and the link "AI subscriptions" to "My subscriptions" (`home.availability.subscriptions`);
   4. the cards "Waiting for you" (`home.card.waiting`) and "My tasks" (`home.card.mine`), as on Home;
   5. one quiet line (`home.links`) with the link "Situations" (`home.situations`) to the sub-page `/o/:org/situation`;
   6. the part `home.devices`, while the feature `start_device_capacity` is on as well (below).
@@ -1454,8 +1455,10 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   Each is the component of the monitoring page (§9.1) with its read, its range switch and its range in the address, open.
   The part belongs to the lazily loaded chunk of the screens like the start page (§12.2), and its chart code loads on first use; it reads `GET /v1/monitoring/capacity` and `GET /v1/monitoring/runner-hours` with the rights of the monitoring page, and shows nothing while the organization's log is not verified for the user.
 
-  "Model availability" reads what "My subscriptions" reads, with the same rights (`GET /v1/me/subscriptions`, `GET /v1/me/subscriptions/summary` with the course of 24 hours, `useSubscriptionsRead`), and nothing is computed in the browser.
-  Until its figures are there the card says "Loading the subscriptions…"; a failed read shows its reason and "Reload"; a user without a subscription sees the empty text of "My subscriptions" (`home.availability.empty`); a locked session signs in again.
+  "Model availability" reads what "My subscriptions" reads, with the same rights (`GET /v1/me/subscriptions`, `GET /v1/me/subscriptions/summary` with the course of the chosen range, first 24 hours, `useSubscriptionsRead`; the token use per hour, `useTokenUse`), and nothing is computed in the browser.
+  One range switch and one switch "Preview" hold for both charts; the milestones "When free again" stay on "My subscriptions", and the controls "Data table" are out of sight until they have the keyboard focus.
+  The hours are asked for after the figures and beside them, the code of the charts beside both: no part of the page waits for them, and a failed read of the hours is one line with "Reload" in place of that chart.
+  Until its figures are there the card says "Loading the subscriptions…"; a failed read shows its reason and "Reload"; a user without a subscription sees the empty text of "My subscriptions" (`home.availability.empty`) and the token use per hour alone with its own range switch, as there; a locked session signs in again.
   The tiles and the cards read the counters and lists of the task list (`GET /v1/orgs/{org}/tasks/counts`, the hub's filters `work_state`, `done_today`, `mine` and `overview`).
   An address of the situation view leads to the sub-page of its list: `/o/:org?show=<tile>` to `/o/:org/situation?show=<tile>`, `/o/:org?by=person` to `/o/:org/people`.
   An address with both, `/o/:org?show=<tile>&by=person`, leads to `/o/:org/people`, as "By person" won on the situation view.
@@ -6722,6 +6725,7 @@ The former exception "another page may show the same information in its own cont
 withdrawn.
 One exception stands by the owner's order of 2026-12-14: while the feature `start_net_free` is on, the figure "Net free (DFX Workspace)" and the chart "Net free over time" of "My subscriptions" also stand on the start page, as the same components from the same reads ([ADR-1189](../adr/1189-start-page-net-free.md) §7).
 The exception is recorded in KONZEPT at [E-61](../KONZEPT.md#e-61) ("Ausnahme (2026-12-14)"); everything else of the subscriptions stays at its one place.
+By the owner's order of 2026-12-26 ("Ausnahme (2026-12-26)", ADR-1189 §11) the chart "Token use per hour" stands on the start page as well, and both charts do so whatever `start_net_free`.
 A second exception stands by the owner's order of 2026-12-18 (the DFX Work design): the tree of a task's sessions has one implementation (`TaskSessionTree`), shown on the task tab "Sessions" and, collapsed until "Show all", in the card "Sessions" of the session page (§1, the route `/o/:org/s/:session`).
 `web/tests/ui/one-place.test.tsx` checks it.
 Reviews check this rule for every change of the web client: a
@@ -6763,6 +6767,7 @@ A **sub-page** is a route below it that a person opens on purpose.
 - #: C2
   - Criterion: The height of a landing page, `document.documentElement.scrollHeight` right after the page is ready and with nothing expanded, is at most 1385 px on the desktop size (1.5 screens) and at most 2532 px on the phone size (3 screens).
     Exception by the owner's decision of 2026-12-11: "My subscriptions" (`/subscriptions`) may be higher, its two charts stand one below the other in the full width (ADR-796 §8 point 6).
+    The start page `/o/:org` may be higher for the same two charts, by the owner's order of 2026-12-26 (ADR-1189 §11).
 - #: C3
   - Criterion: A list on a landing page has at most 10 items (the direct items of `ul`, `ol`, `tbody`, `[role=list]`, `[role=rowgroup]` inside `main`).
     A list with more shows its first ten in the page's main order and the link "Alle {n} anzeigen" / "Show all {n}" to its sub-page.
@@ -6780,7 +6785,7 @@ A **sub-page** is a route below it that a person opens on purpose.
   - Criterion: Detail is collapsed by default behind a disclosure: charts, explanations, per-item breakdowns, technical IDs.
     Deep links keep working (`?tab=`, `?show=`, `?situation=`, `?login=`), and an address that names a disclosure opens it.
     Exception by the owner's decision of 2026-12-11: on "My subscriptions" (`/subscriptions`) the two charts are the page's main content and stand open at the top; its list is closed instead (§4.0 "My subscriptions", ADR-796 §2 C6).
-    The same exception holds for the chart "Net free over time" on the start page of net free while the feature `start_net_free` is on (§4.0, ADR-1189 §1).
+    The same exception holds for the chart "Net free over time" on the start page of net free while the feature `start_net_free` is on (§4.0, ADR-1189 §1), and, by the owner's order of 2026-12-26, for both charts of the subscriptions on the start page whatever that feature (ADR-1189 §11).
     It holds as well, by the owner's order of 2026-12-19, for the chart "Open pull requests over time" at the top of the open pull request overview (ADR-796 §10, ADR-1516 §8).
 - #: C7
   - Criterion: Time for people never shows milliseconds.

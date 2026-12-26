@@ -42,15 +42,15 @@ describe('calm guard: C2 accepted', () => {
   });
 
   it.each(['desktop', 'phone'] as const)(
-    'skips C2 for the start page of net free, not for the situation view of the same route, at %s',
+    'skips C2 for the start page in both its forms, not for the pages below it, at %s',
     (size) => {
       const tall = raw(CALM[size].max + 1);
       // ADR-1291 section 6 accepts the start page of net free with the device charts (`NetFreeScreen`), which the
-      // volume suite measures as `route:/o/:org (start_net_free)`; `route:/o/:org` is the situation view
-      expect(problemsOf(size, tall, null, 'route:/o/:org (start_net_free)')).toEqual([
-        'C3 list list shows 12 rows > 10',
-      ]);
-      expect(problemsOf(size, tall, null, 'route:/o/:org')[0]).toMatch(/^C2 height /);
+      // volume suite measures as `route:/o/:org (start_net_free)`; ADR-1189 section 11 accepts Home (`route:/o/:org`),
+      // which shows the same two charts of the subscriptions
+      for (const id of ['route:/o/:org (start_net_free)', 'route:/o/:org'])
+        expect(problemsOf(size, tall, null, id)).toEqual(['C3 list list shows 12 rows > 10']);
+      expect(problemsOf(size, tall, null, 'route:/o/:org/people')[0]).toMatch(/^C2 height /);
     },
   );
 });

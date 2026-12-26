@@ -1,17 +1,19 @@
 // The start page of net free (06-web.md section 4.0, ADR-1189) against the real hub with a measured subscription, on
 // the desktop and both phones: with the switch `start_net_free` on (set by the spec, `startNetFree` of the fixtures)
 // the card "Model availability" of the start page shows the net free share of DFX Workspace that "My subscriptions"
-// shows from the same hub, the usable subscriptions and the trend of the last 24 hours, links "My subscriptions", and
-// the page has no accessibility finding.
+// shows from the same hub, the usable subscriptions and, one below the other over the full width, the two charts of that
+// page - the course of net free and the token use per hour -, links "My subscriptions", and the page has no
+// accessibility finding.
 import { expect, test } from '../fixtures/test.ts';
 import { answer, reportQuotas } from '../helpers/credentials.ts';
-import { axeViolations } from '../helpers/layout-checks.ts';
+import { expectStacked } from '../helpers/charts.ts';
+import { axeViolations, layoutProblems } from '../helpers/layout-checks.ts';
 import { freshUser } from '../helpers/tasks.ts';
 import { PageUser } from '../helpers/user.ts';
 
 test.use({ startNetFree: true });
 
-test('the start page shows net free of DFX Workspace and its trend as "My subscriptions" does', async ({
+test('the start page shows net free of DFX Workspace and the two charts as "My subscriptions" does', async ({
   page,
   baseURL,
 }) => {
@@ -48,14 +50,20 @@ test('the start page shows net free of DFX Workspace and its trend as "My subscr
   const free = card.getByTestId('home.availability.free');
   await expect(free).toHaveText('29.5% free');
   await expect(card.getByTestId('home.availability.usable')).toHaveText(/^1 of 1 /);
-  // the trend of the last 24 hours (and the hub's preview beside it)
-  await expect(card.getByTestId('home.availability.trend')).toBeVisible();
-  // the full course with its ranges, preview and milestones stays on "My subscriptions"
-  await expect(page.getByTestId('subscriptions.history')).toHaveCount(0);
+  // the two charts of "My subscriptions" (owner, 2026-12-26) on one range switch and one time axis
+  const charts = card.getByTestId('home.availability.charts');
+  await expectStacked(charts);
+  await charts.getByTestId('subscriptions.history.range.7d').click();
+  for (const chart of ['subscriptions.history', 'subscriptions.hours'])
+    await expect(charts.getByTestId(chart)).toHaveAttribute('data-range', '7d');
+  await expectStacked(charts);
+  // the milestones stay on "My subscriptions"
   await expect(page.getByTestId('subscriptions.preview.milestones')).toHaveCount(0);
+  expect(await layoutProblems(page)).toEqual([]);
   expect(await axeViolations(page)).toEqual([]);
   // the same share on "My subscriptions", its one place, which the card links
   await card.getByTestId('home.availability.subscriptions').click();
   await expect(page).toHaveURL(/\/subscriptions$/);
   await expect(page.getByTestId('subscriptions.overview.figure.free')).toContainText('29.5%');
+  await expectStacked(page.getByTestId('subscriptions.charts'));
 });

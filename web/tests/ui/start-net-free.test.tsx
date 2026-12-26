@@ -1,7 +1,8 @@
 // U-WEB-ui-start-net-free (06-web.md section 4.0, ADR-1189): the start page `/o/:org` while the hub has the switch
 // `start_net_free` on – the prototype's Home (owner, 2026-12-17): the head, the organization card, the compact card
-// "Model availability" (the workspace's share with its bar, the usable ones, the trend of 24 hours) from the hub answer
-// "My subscriptions" reads, "Waiting for you" and "My tasks", the one link to the situations ("Situations"), then the
+// "Model availability" (the workspace's share with its bar, the usable ones, and the two charts of "My
+// subscriptions" one below the other: the course of net free and the token use per hour) from the hub answers "My
+// subscriptions" reads, "Waiting for you" and "My tasks", the one link to the situations ("Situations"), then the
 // devices' part; a user without a subscription, a failed read with "Reload", the loading state and a locked session
 // as on "My subscriptions"; off, the route shows the situation view of before. The tests set the switch themselves
 // (never the shipped value). uPlot is replaced here as in `subscription-history.test.tsx`.
@@ -12,10 +13,11 @@ import { CollapseLocksProvider } from '../../src/ui/calm/collapse';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
 import { setLog } from '../../src/core/store/slices/orgs';
-import { setPhase } from '../../src/core/store/slices/session';
+import { setActiveOrg, setPhase } from '../../src/core/store/slices/session';
+import { HOUR_MS } from '../../src/core/subscriptions/hours';
 import { KIND } from '../../src/core/subscriptions/subscriptions';
 import { START_DEVICE_CAPACITY } from '../../src/core/monitoring/start-switch';
-import { DEVICE_CAPACITY_CHARTS, START_NET_FREE, WORK_MANAGEMENT } from '../../src/core/work/features';
+import { DEVICE_CAPACITY_CHARTS, START_NET_FREE, WORK_MANAGEMENT, WORKSPACE_USAGE } from '../../src/core/work/features';
 import { preloadScreens } from '../../src/ui/lazy/screen';
 import { StartScreen } from '../../src/ui/screens/home/routes';
 import { SubscriptionsScreen } from '../../src/ui/screens/subscriptions/SubscriptionsScreen';
@@ -37,14 +39,15 @@ import {
 import { mount } from './chat-world';
 
 vi.mock('../../src/ui/charts/UPlotChart', () => ({
-  default: (props: { title: string; labels: readonly string[] }) => (
-    <p data-testid="uplot">{`${props.title}: ${props.labels.join(', ')}`}</p>
+  default: (props: { title: string; labels: readonly string[]; axis?: { span: readonly [number, number] } }) => (
+    <p data-testid="uplot" data-axis={props.axis?.span.join(' ')}>{`${props.title}: ${props.labels.join(', ')}`}</p>
   ),
 }));
 
 const NOW = T0 + 10 * 60_000;
 const SUB = '0190f000-0000-7000-8000-000000000601';
 const LIST = 'GET /v1/me/subscriptions';
+const HOURS = 'GET /v1/me/subscriptions/usage/hours';
 const ACROSS_PATH = '/v1/me/attention/summary';
 const ACROSS = `GET ${ACROSS_PATH}`;
 
@@ -286,10 +289,27 @@ async function world(options: { headline?: boolean; on?: boolean } = {}): Promis
     t.client.on(`GET /v1/subscriptions/${id}`, () => ({ owner_id: t.me.id, primary: false, record }));
   }
   t.client.on(SUMMARY, (_body, target) => summaryOf(target, (fable) => figures(target, withHeadline, fable)));
+  t.client.on(HOURS, (_body, target) => hoursOf(target, 1250));
   across(t, ASKING.length);
   await assertServedPair(t.client);
   return t;
 }
+
+/** The hub's token use per hour of the span asked for: `tokens` in its newest hour, on the one line of the course; none
+ *  without use. */
+const hoursOf = (target: string, tokens: number, category = 'workspace') => {
+  const query = new URLSearchParams(target.split('?')[1]);
+  const [since, until] = [Date.parse(query.get('since')!), Date.parse(query.get('until')!)];
+  const count = Math.ceil((until - since) / HOUR_MS);
+  const values = Array.from({ length: count }, (_, index) => (index === count - 1 ? tokens : 0));
+  return {
+    since: iso(since),
+    until: iso(until),
+    minute: Number(query.get('minute')),
+    hours: values.map((value, index) => ({ start: iso(since + index * HOUR_MS), tokens: value })),
+    lines: tokens === 0 ? [] : [{ category, provider: 'claude', tokens: values }],
+  };
+};
 
 /** The hub's switch, as `GET /v1/config` publishes it: set by the test itself. */
 function switchTo(t: CredWorld, on: boolean): void {
@@ -326,17 +346,19 @@ describe('the start page of net free', () => {
     const free = await within(card).findByTestId('home.availability.free');
     expect(free).toHaveTextContent(/^8,1\s%\sfrei$/);
     expect(within(card).getByTestId('home.availability.usable')).toHaveTextContent(/^1 von 3 Abos nutzbar$/);
-    // and its trend of the last 24 hours: one line per provider of the workspace, the hub's course of the range `24h`
-    const trend = within(card).getByTestId('home.availability.trend');
-    expect(within(trend).getAllByTestId('home.availability.trend.line')).toHaveLength(1);
-    expect(trend.querySelector('svg')).toHaveAttribute('role', 'img');
+    // and the two charts of "My subscriptions" (owner, 2026-12-26), first the last 24 hours: the hub's course of the
+    // range `24h` and its token use per hour
+    const charts = within(card).getByTestId('home.availability.charts');
+    expect(charts).toHaveAccessibleName('Netto frei im Verlauf und Tokenverbrauch pro Stunde');
+    await waitFor(() => expect(within(charts).getAllByTestId('uplot')).toHaveLength(2));
+    expect(
+      within(charts)
+        .getAllByTestId('uplot')
+        .map((chart) => chart.textContent),
+    ).toEqual(['Netto frei im Verlauf: DFX Workspace · Claude', 'Tokenverbrauch pro Stunde: DFX Workspace · Claude']);
     expect(t.client.of(SUMMARY).some((call) => call.target.includes('step=300'))).toBe(true);
-    // not the chart of "My subscriptions": no range, no preview switch, no uPlot, no data table
-    for (const gone of ['home.netfree.chart', 'subscriptions.history', 'subscriptions.preview.switch', 'uplot'])
-      expect(screen.queryByTestId(gone)).toBeNull();
-    // the general variant, no switch "Fable", no token use, no list, no composer
+    // the general variant, no switch "Fable", no list, no composer
     expect(screen.queryByTestId('subscriptions.fable')).toBeNull();
-    expect(screen.queryByTestId('subscriptions.hours')).toBeNull();
     expect(screen.queryByTestId('subscriptions.rows')).toBeNull();
     for (const gone of ['overview', 'attention.compose', 'agents.switch', 'home.subscriptions'])
       expect(screen.queryByTestId(gone)).toBeNull();
@@ -374,7 +396,7 @@ describe('the start page of net free', () => {
     expect(reads).toContain(counts);
   });
 
-  it('draws the past of the trend only once every page of the course is read (SUB-COURSE-PAGED)', async () => {
+  it('names the course incomplete until its last page is read (SUB-COURSE-PAGED)', async () => {
     const t = await world();
     const served = t.client.routes.get(SUMMARY)!;
     let release: () => void = () => undefined;
@@ -389,9 +411,10 @@ describe('the start page of net free', () => {
     start(t);
     const card = await screen.findByTestId('home.availability');
     await waitFor(() => expect(t.client.of(SUMMARY).some((call) => call.target.includes('cursor='))).toBe(true));
-    expect(within(card).queryAllByTestId('home.availability.trend.line')).toHaveLength(0);
+    expect(await within(card).findByTestId('subscriptions.history.incomplete')).toBeInTheDocument();
     await act(async () => release());
-    await waitFor(() => expect(within(card).getAllByTestId('home.availability.trend.line')).toHaveLength(1));
+    await waitFor(() => expect(within(card).queryByTestId('subscriptions.history.incomplete')).toBeNull());
+    expect(within(card).getByTestId('subscriptions.history')).toHaveAttribute('data-complete', 'true');
   });
 
   it('says that no workspace quota is read yet without a headline of DFX Workspace', async () => {
@@ -403,8 +426,9 @@ describe('the start page of net free', () => {
     expect(screen.queryByTestId('home.availability.free')).toBeNull();
   });
 
-  it('shows a user without a subscription the empty text of "My subscriptions" and the overview of the tasks', async () => {
+  it('shows a user without a subscription the empty text of "My subscriptions" and the token use per hour alone', async () => {
     const t = await world();
+    t.client.on(HOURS, (_body, target) => hoursOf(target, 9, 'other'));
     t.client.on(LIST, () => ({ subscriptions: [] }));
     t.client.on(SUMMARY, (_body, target) => summaryOf(target, () => none(target), []));
     // without a subscription none asks its owner, in the tile neither
@@ -415,7 +439,15 @@ describe('the start page of net free', () => {
       'No subscription yet. Add one and the platform logs it in and measures it for you.',
     );
     expect(screen.queryByTestId('home.availability.summary')).toBeNull();
-    expect(screen.queryByTestId('home.availability.trend')).toBeNull();
+    // no course of net free, the token use of other people's subscriptions with a range switch of its own, as there
+    expect(screen.queryByTestId('subscriptions.history')).toBeNull();
+    const charts = screen.getByTestId('home.availability.charts');
+    expect(charts).toHaveAccessibleName('Token use per hour');
+    expect(await within(charts).findByTestId('uplot')).toHaveTextContent(
+      'Token use per hour: Other subscriptions (your use) · Claude',
+    );
+    fireEvent.click(within(charts).getByTestId('subscriptions.hours.range.7d'));
+    await waitFor(() => expect(within(charts).getByTestId('subscriptions.hours')).toHaveAttribute('data-range', '7d'));
     // the card keeps its head with the way to the subscriptions
     expect(screen.getByTestId('home.availability.subscriptions')).toHaveAttribute('href', '/subscriptions');
   });
@@ -737,18 +769,16 @@ describe('the start page of net free as the owner tidied it up (2026-12-15)', ()
     expect(await screen.findByTestId('situation')).toBeInTheDocument();
   });
 
-  it('leaves the chart with its range, preview, milestones and data table to "My subscriptions"', async () => {
+  it('shows the charts in their compact form: no milestones, the data tables out of sight until focused', async () => {
     const t = await world();
     const { router } = start(t, 'de');
-    await screen.findByTestId('home.availability.trend');
-    for (const gone of [
-      'subscriptions.history',
-      'subscriptions.preview.switch',
-      'subscriptions.preview.milestones',
-      'monitoring.chart',
-    ])
-      expect(screen.queryByTestId(gone)).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Datentabelle' })).toBeNull();
+    const charts = await screen.findByTestId('home.availability.charts');
+    await within(charts).findByTestId('subscriptions.hours.note');
+    expect(screen.queryByTestId('subscriptions.preview.milestones')).toBeNull();
+    // of both charts: reached by a screen reader and the Tab key, seen they take no space
+    const tables = within(charts).getAllByRole('button', { name: 'Datentabelle' });
+    expect(tables).toHaveLength(2);
+    for (const table of tables) expect(table).toHaveClass('sr-only');
     await act(() => router.navigate('/subscriptions'));
     expect(await screen.findByTestId('subscriptions.preview.milestones')).toHaveTextContent(
       /^Wann wieder frei – ohne weiteren Verbrauch$/,
@@ -813,12 +843,12 @@ describe('the start page of net free as the owner tidied it up (2026-12-15)', ()
     );
     const card = await screen.findByTestId('home.availability');
     await screen.findByTestId('home.availability.free');
-    // a card of the design (radius 12, a 1 px line, the surface): the summary row, then the trend
+    // a card of the design (radius 12, a 1 px line, the surface): the summary row, then the charts
     expect(card).toHaveClass('rounded-lg', 'border', 'border-gray-200', 'bg-white');
     const summary = within(card).getByTestId('home.availability.summary');
     expect(summary).toContainElement(screen.getByTestId('home.availability.free'));
     expect(
-      summary.compareDocumentPosition(within(card).getByTestId('home.availability.trend')) &
+      summary.compareDocumentPosition(within(card).getByTestId('home.availability.charts')) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     // the share bar: the free part of the track as wide as the hub's headline
@@ -836,6 +866,152 @@ describe('the start page of net free as the owner tidied it up (2026-12-15)', ()
     expect(screen.queryByTestId('home.netfree.section.lock')).toBeNull();
     expect(within(card).queryByRole('button', { name: /Lock/ })).toBeNull();
     expect(locks.pin(orgSection(t.org, 'home.subscriptions'))).toBeNull();
+  });
+});
+
+/** A viewport `width` pixels wide, as the media queries of the page read it (`useWide`). */
+const viewport = (width: number) =>
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: width >= Number(/min-width: (\d+)px/.exec(query)?.[1] ?? Infinity),
+    media: query,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+  }));
+
+describe('the two charts of the subscriptions (owner, 2026-12-26)', () => {
+  const PLACES = [
+    { page: 'the start page', path: (t: CredWorld) => `/o/${t.org}`, charts: 'home.availability.charts' },
+    { page: '"My subscriptions"', path: () => '/subscriptions', charts: 'subscriptions.charts' },
+  ];
+  const WIDTHS = [
+    { size: 'a phone', width: 390, drawn: 'monitoring.chart.sparkline' },
+    { size: 'a tablet', width: 820, drawn: 'monitoring.chart.sparkline' },
+    { size: 'a desktop', width: 1440, drawn: 'uplot' },
+  ];
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each(PLACES.flatMap((place) => WIDTHS.map((width) => ({ ...place, ...width }))))(
+    'stand one below the other over the full width on $page on $size',
+    async ({ path, charts: testId, width, drawn }) => {
+      viewport(width);
+      const t = await world();
+      mount(t, PAGES, path(t));
+      const charts = await screen.findByTestId(testId);
+      await waitFor(() => expect(within(charts).getAllByTestId(drawn)).toHaveLength(2));
+      // one column whose children are the one row of controls, the course of net free and the token use per hour: no
+      // grid, no row and no breakpoint that sets the charts beside each other (measured in the browser specs)
+      expect([...charts.children].map((child) => (child as HTMLElement).dataset.testid)).toEqual([
+        'subscriptions.charts.controls',
+        'subscriptions.history',
+        'subscriptions.hours',
+      ]);
+      expect(charts).toHaveClass('flex', 'flex-col', 'min-w-0');
+      const [, history, hours] = [...charts.children];
+      for (const node of [charts, history!, hours!])
+        expect(node.className).not.toMatch(/grid|flex-row|(^| )(sm|md|lg|xl):|(^| )(max-)?w-/);
+    },
+  );
+
+  it('follow the one range switch of the start page and stand on one time axis', async () => {
+    const t = await world();
+    start(t);
+    const charts = await screen.findByTestId('home.availability.charts');
+    await waitFor(() => expect(within(charts).getAllByTestId('uplot')).toHaveLength(2));
+    const axes = () =>
+      within(charts)
+        .getAllByTestId('uplot')
+        .map((chart) => chart.dataset.axis);
+    const [day, below] = axes();
+    expect(day).toMatch(/^\d+ \d+$/);
+    expect(below).toBe(day);
+    // one switch of the range and one of the preview for both
+    expect(within(charts).getAllByRole('radiogroup', { name: 'Time range' })).toHaveLength(1);
+    const read = t.client.of(HOURS).length;
+    fireEvent.click(within(charts).getByTestId('subscriptions.history.range.7d'));
+    for (const chart of ['subscriptions.history', 'subscriptions.hours'])
+      await waitFor(() => expect(within(charts).getByTestId(chart)).toHaveAttribute('data-range', '7d'));
+    await waitFor(() => expect(within(charts).getAllByTestId('uplot')).toHaveLength(2));
+    const [week, belowWeek] = axes();
+    expect(belowWeek).toBe(week);
+    const [from, to] = week!.split(' ').map(Number);
+    expect(to! - from!).toBe(2 * 7 * 86_400);
+    expect(t.client.of(HOURS)).toHaveLength(read + 1);
+    fireEvent.click(within(charts).getByTestId('subscriptions.preview.switch'));
+    await waitFor(() => expect(axes()[0]).not.toBe(week));
+    expect(axes()[1]).toBe(axes()[0]);
+  });
+
+  it('stay without figures: the course and the bars say "No data"', async () => {
+    const t = await world({ headline: false });
+    t.client.on(HOURS, (_body, target) => hoursOf(target, 0));
+    start(t);
+    const charts = await screen.findByTestId('home.availability.charts');
+    for (const chart of ['subscriptions.history', 'subscriptions.hours'])
+      expect(await within(within(charts).getByTestId(chart)).findByTestId('monitoring.chart.empty')).toHaveTextContent(
+        'No data',
+      );
+  });
+
+  it('count the whole workspace on the start page while the hub has that on, never also the listed subscriptions', async () => {
+    const t = await world();
+    setActiveOrg(t.store, t.org);
+    t.store.update('config', (config) => ({
+      ...config,
+      config: { ...config.config, features: { [START_NET_FREE]: true, [WORKSPACE_USAGE]: true } } as never,
+    }));
+    start(t);
+    expect(await screen.findByTestId('subscriptions.hours')).toHaveAttribute('data-scope', 'workspace');
+    await waitFor(() => expect(t.client.of(`GET /v1/orgs/${t.org}/usage/hours`)).toHaveLength(1));
+    expect(t.client.of(HOURS)).toEqual([]);
+  });
+
+  it('keep nothing of the start page waiting for the hours, which are asked for after the figures', async () => {
+    const t = await world();
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((done) => (release = done));
+    t.client.on(HOURS, async (_body, target) => {
+      await held;
+      return hoursOf(target, 1250);
+    });
+    start(t);
+    // the hours still open: every other part of the page is there, the course of net free drawn
+    expect(await screen.findByTestId('home.availability.free')).toHaveTextContent('8.1% free');
+    expect(await screen.findByTestId('uplot')).toHaveTextContent('Net free over time: DFX Workspace · Claude');
+    for (const part of ['home.org-card', 'home.card.waiting', 'home.card.mine', 'home.situations'])
+      expect(screen.getByTestId(part)).toBeInTheDocument();
+    expect(screen.getByTestId('subscriptions.hours.loading')).toBeInTheDocument();
+    // one read of the hours, sent after the first one of the figures and not later than their answer: beside, not before
+    const order = t.client.calls.map((call) => call.target.split('?')[0]);
+    const [first, second] = [SUMMARY, HOURS].map((route) => order.indexOf(route.slice('GET '.length)));
+    expect(first).toBeGreaterThanOrEqual(0);
+    expect(second).toBeGreaterThan(first!);
+    expect(t.client.of(HOURS)).toHaveLength(1);
+    await act(async () => release());
+    await waitFor(() => expect(screen.getAllByTestId('uplot')).toHaveLength(2));
+  });
+
+  it('leave everything else standing when the hours fail, and read them again with "Reload"', async () => {
+    const t = await world();
+    let fail = true;
+    t.client.on(HOURS, (_body, target) => {
+      if (fail) throw new HubError('unavailable', 503);
+      return hoursOf(target, 1250);
+    });
+    start(t);
+    const failed = await screen.findByTestId('subscriptions.hours.failed');
+    expect(failed).toHaveAttribute('role', 'alert');
+    expect(failed).toHaveAttribute('data-code', 'unavailable');
+    expect(await screen.findByTestId('home.availability.free')).toHaveTextContent('8.1% free');
+    expect(await screen.findByTestId('uplot')).toHaveTextContent('Net free over time');
+    expect(screen.queryByTestId('subscriptions.load-failed')).toBeNull();
+    expect(screen.getByTestId('home.card.mine')).toBeInTheDocument();
+    const summaries = t.client.of(SUMMARY).length;
+    fail = false;
+    fireEvent.click(screen.getByTestId('subscriptions.hours.reload'));
+    await waitFor(() => expect(screen.getAllByTestId('uplot')).toHaveLength(2));
+    expect(screen.queryByTestId('subscriptions.hours.failed')).toBeNull();
+    // the hours alone are read again
+    expect(t.client.of(SUMMARY)).toHaveLength(summaries);
   });
 });
 

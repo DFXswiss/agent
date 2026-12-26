@@ -1,29 +1,25 @@
-// What "My subscriptions" (`/subscriptions`) and the start page of net free (`/o/:org` while the hub has
-// `start_net_free` on, 06-web.md section 4.0, ADR-1189) share, so that both show the hub's figures from the same reads
-// and nothing is computed a second time:
+// What "My subscriptions" (`/subscriptions`) and the card "Model availability" of the start page (`/o/:org`, 06-web.md
+// section 4.0, ADR-1189) share, so that both show the hub's figures from the same reads and nothing is computed a second
+// time:
 // - `useSubscriptionsRead`: the user's subscriptions and the hub's figures in one variant (`useSubscriptions`,
 //   `useSummary`), the figures first (owner rule 2026-12-12: within 100 ms), the load state with "Reload", and where a
 //   locked session signs in again;
-// - `useFreeFigure`: the figure "Net free (DFX Workspace)", the headline of the hub's total of that category in the
-//   percentage of the locale, '–' without one;
-// - `NetFreeChart`: the course of net free over time (`FreeChart`, ADR-091 section 3c) below the one row with the range
-//   and the preview (`ChartControls`, section 3d, its state kept by the page); the page may add a chart on the same
-//   time axis below it (the token use per hour of "My subscriptions"), and the section of both then has a name; the
-//   start page sets its compact form (`compact`, `lead`: the figure in the row of the controls, no milestones, the
-//   control "Data table" out of sight until focused), "My subscriptions" keeps the full one.
-import { type ReactNode, useMemo, useState } from 'react';
+// - `NetFreeChart`: the course of net free over time (`FreeChart`, ADR-091 section 3c) and below it, at every width, the
+//   token use per hour on its time axis (`TokenUseChart`, ADR-896), under the one row with the range and the preview
+//   (`ChartControls`, section 3d, its state kept by the page); the start page sets its compact form (`compact`: no
+//   milestones, the controls "Data table" out of sight until focused), "My subscriptions" keeps the full one;
+// - `TokenUseSection`: the token use per hour alone, for a person whose page lists no subscription.
+import { useMemo, useState } from 'react';
 import { useLocation } from 'react-router-dom';
-import { formatPercent } from '../../core/monitoring/units';
-import type { OverviewCounts } from '../../core/subscriptions/overview-view';
-import { entries, type HistoryRange, historyRange, type Variant } from '../../core/subscriptions/summary';
-import type { Figure } from '../calm/Overview';
+import { entries, historyRange, type Variant } from '../../core/subscriptions/summary';
 import { useNow } from '../countdown/useNow';
 import { useStore } from '../hooks/useStore';
 import { useAppEnv } from '../shell/context';
 import { loginTarget } from '../shell/guard';
-import { ChartControls, type Course, FreeChart, useCourse } from './FreeChart';
+import { ChartControls, FreeChart, useCourse } from './FreeChart';
 import { TICK_MS, useTexts } from './texts';
 import { useNamedSummary, useSubscriptions, useSummary } from './useSubscriptions';
+import { type TokenUse, TokenUseChart } from './WorkspaceHoursChart';
 
 /** The user's subscriptions with the hub's figures in the variant `fable` (ADR-091 section 3a), read with the window of
  *  the chart's range `rangeId` (null: no course). */
@@ -73,22 +69,10 @@ export function useSubscriptionsRead(rangeId: string | null, fable: boolean) {
   };
 }
 
-/** The figure "Net free (DFX Workspace)" of the hub's total of that category (`workspace` of `overviewCounts`). */
-export function useFreeFigure(): (workspace: OverviewCounts['workspace']) => Figure {
-  const { t, locale } = useTexts();
-  return (workspace) => {
-    const headline = workspace?.headline ?? null;
-    return {
-      id: 'free',
-      label: t('subscriptions.figure.free'),
-      value: headline === null ? '–' : formatPercent(headline.freePercent / 100, locale),
-    };
-  };
-}
-
-/** The course of net free over time below the row with the range and the preview. The chart is a region named by its
- *  own title ("Net free over time"); with a chart `below` the section of both is named `label` (not headed twice),
- *  alone it needs no second name. `ready`: the summary holds the course of the range `rangeId`. */
+/** The course of net free over time and, below it at every width, the token use per hour on the same time axis, each over
+ *  the full width, both below the one row with the range and the preview (owner, 2026-12-26). Each chart is a region
+ *  named by its own title; the section of both is named `label` (not headed twice). `ready`: the summary holds the
+ *  course of the range `rangeId`; the token use loads, fails and reloads on its own. */
 export function NetFreeChart({
   variant,
   ready,
@@ -100,13 +84,9 @@ export function NetFreeChart({
   fable,
   label,
   testId,
-  below,
-  lead,
+  use,
   compact = false,
-  side = false,
 }: {
-  /** The chart `below` beside the course from `lg` instead of under it ("My subscriptions"). */
-  readonly side?: boolean;
   readonly variant: Variant;
   readonly ready: boolean;
   readonly rangeId: string;
@@ -117,61 +97,67 @@ export function NetFreeChart({
   readonly onForesee: (on: boolean) => void;
   readonly now: number;
   readonly fable: boolean;
-  readonly label?: string;
+  readonly label: string;
   readonly testId: string;
-  /** A chart below the course on its time axis. */
-  readonly below?: (course: Course, range: HistoryRange) => ReactNode;
-  /** What stands in the one row before the range and the preview (`<testId>.head`, wrapping where the width ends): the
-   *  figure "Net free (DFX Workspace)" of the start page of net free. */
-  readonly lead?: ReactNode;
-  /** The form of the start page of net free (owner, 2026-12-15): closer rows, no milestones "When free again" and the
-   *  control "Data table" out of sight until it has the keyboard focus (`ChartWithPreview.compact`). */
+  /** The hours the page read beside the figures (`useTokenUse`). */
+  readonly use: TokenUse;
+  /** The form of the start page (owner, 2026-12-15): closer rows, no milestones "When free again" and the control "Data
+   *  table" of both charts out of sight until it has the keyboard focus (`Chart.quietTable`). */
   readonly compact?: boolean;
 }) {
   const range = historyRange(rangeId);
   const course = useCourse(variant, ready, foresee);
-  const controls = <ChartControls range={range} onRange={onRange} foresee={foresee} onForesee={onForesee} />;
   return (
     <section className={`flex min-w-0 flex-col ${compact ? 'gap-2' : 'gap-4'}`} aria-label={label} data-testid={testId}>
-      {lead === undefined ? (
-        controls
-      ) : (
-        <div className="flex min-w-0 flex-wrap items-center gap-x-8 gap-y-1" data-testid={`${testId}.head`}>
-          {lead}
-          {controls}
-        </div>
-      )}
-      {side && below !== undefined ? (
-        // the two charts side by side from `lg` (the prototype's "Model availability"), one switch of the range above
-        // both; below `lg` one under the other
-        <div className="grid min-w-0 gap-4 lg:grid-cols-2" data-testid={`${testId}.side`}>
-          <div className="min-w-0">
-            <FreeChart
-              variant={variant}
-              course={course}
-              range={range}
-              foresee={foresee}
-              fable={fable}
-              now={now}
-              compact={compact}
-            />
-          </div>
-          <div className="min-w-0">{below(course, range)}</div>
-        </div>
-      ) : (
-        <>
-          <FreeChart
-            variant={variant}
-            course={course}
-            range={range}
-            foresee={foresee}
-            fable={fable}
-            now={now}
-            compact={compact}
-          />
-          {below?.(course, range)}
-        </>
-      )}
+      <ChartControls range={range} onRange={onRange} foresee={foresee} onForesee={onForesee} />
+      <FreeChart
+        variant={variant}
+        course={course}
+        range={range}
+        foresee={foresee}
+        fable={fable}
+        now={now}
+        compact={compact}
+      />
+      {/* the bars in the positions and colours of the course's lines (ADR-896) */}
+      <TokenUseChart
+        range={range}
+        course={variant.history?.series.map((series) => series.metric)}
+        axis={course.axis}
+        hours={use.hours}
+        workspace={use.workspace}
+        compact={compact}
+      />
+    </section>
+  );
+}
+
+/** The token use per hour of a page that lists no subscription, so has no course: other people's subscriptions the
+ *  person used, with the range switch of its own (SUB-HOURS). */
+export function TokenUseSection({
+  rangeId,
+  onRange,
+  use,
+  testId,
+  compact = false,
+}: {
+  readonly rangeId: string;
+  readonly onRange: (id: string) => void;
+  readonly use: TokenUse;
+  readonly testId: string;
+  /** As `NetFreeChart` takes it. */
+  readonly compact?: boolean;
+}) {
+  const { t } = useTexts();
+  return (
+    <section className="flex min-w-0 flex-col" aria-label={t('subscriptions.hours.title')} data-testid={testId}>
+      <TokenUseChart
+        range={historyRange(rangeId)}
+        onRange={onRange}
+        hours={use.hours}
+        workspace={use.workspace}
+        compact={compact}
+      />
     </section>
   );
 }

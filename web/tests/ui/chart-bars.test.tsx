@@ -6,7 +6,17 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { ChartData } from '../../src/core/monitoring/series';
-import { BAR_PAGE, barAt, barIndex, barKey, barRange, shownBars, sparkBars, stacked } from '../../src/ui/charts/bars';
+import {
+  axisPlace,
+  BAR_PAGE,
+  barAt,
+  barIndex,
+  barKey,
+  barRange,
+  shownBars,
+  sparkBars,
+  stacked,
+} from '../../src/ui/charts/bars';
 import { Sparkline } from '../../src/ui/charts/Sparkline';
 import type { ChartProps } from '../../src/ui/charts/types';
 import UPlotChart, { aligned, pointIndex, xRange } from '../../src/ui/charts/UPlotChart';
@@ -137,6 +147,15 @@ describe('the parts of a bar chart', () => {
   it('draws the used bars of a sparkline as one path', () => {
     expect(sparkBars([10, 0, 5, null], 10, 120, 32)).toBe('M0.0 32 V0.0 H30.0 V32 Z M60.0 32 V16.0 H90.0 V32 Z');
     expect(sparkBars([], 1, 120, 32)).toBe('');
+  });
+
+  it('places the bars of a sparkline on a shared time axis, cut at its ends', () => {
+    // the axis from 1800 to 5400 in a box of 120: a third of it is 1200 seconds
+    expect([1800, 3600, 5400, 0, 9000].map((at) => axisPlace(at, [1800, 5400], 120))).toEqual([0, 60, 120, 0, 120]);
+    const place = (index: number) =>
+      [axisPlace(DATA.x[index]!, [1800, 5400], 120), axisPlace(DATA.x[index]! + 3600, [1800, 5400], 120)] as const;
+    // the first bar is cut by the start of the axis, the second by its end, the third lies beside it
+    expect(sparkBars([10, 5, 10], 10, 120, 32, place)).toBe('M0.0 32 V0.0 H60.0 V32 Z M60.0 32 V16.0 H120.0 V32 Z');
   });
 
   it('stacks several series: each top the sum of its value and those of the later series', () => {
@@ -344,5 +363,24 @@ describe('the sparkline of a bar chart', () => {
     // the hour of 1250 tokens fills the box, the hour without use has no bar, 37 tokens a low one
     expect(bars[0]).toHaveAttribute('d', 'M0.0 32 V0.0 H40.0 V32 Z M80.0 32 V31.1 H120.0 V32 Z');
     expect(screen.getByRole('img')).toHaveAccessibleName('Tokens: 37 tokens');
+    // a long label beside it never makes it narrower: two sparklines below each other share one time axis
+    expect(screen.getByRole('img')).toHaveClass('shrink-0');
+    expect(document.querySelector('[data-part="now"]')).toBeNull();
+  });
+
+  it('stands on the time axis of the chart above it, with its preview and its line "now"', () => {
+    const axis = { span: [0, 21_600] as const, ahead: { from: 10_800, now: 'now' } };
+    const view = render(<Sparkline {...props({ axis })} emptyLabel="–" />);
+    const part = (name: string) => view.container.querySelector(`[data-part="${name}"]`);
+    // three hours of six: the left half of the box; "now" in its middle, the preview's background right of it
+    expect(part('bars')).toHaveAttribute('d', 'M0.0 32 V0.0 H20.0 V32 Z M40.0 32 V31.1 H60.0 V32 Z');
+    expect(part('now')).toHaveAttribute('x1', '60');
+    expect(part('ahead')).toHaveAttribute('x', '60');
+    expect(part('ahead')).toHaveAttribute('width', '60');
+    // the preview switched off: the bars on the axis alone
+    view.rerender(<Sparkline {...props({ axis: { span: [0, 10_800] } })} emptyLabel="–" />);
+    expect(part('bars')).toHaveAttribute('d', 'M0.0 32 V0.0 H40.0 V32 Z M80.0 32 V31.1 H120.0 V32 Z');
+    expect(part('now')).toBeNull();
+    expect(part('ahead')).toBeNull();
   });
 });

@@ -1,4 +1,4 @@
-// The token use per hour of a whole workspace on "My subscriptions" (ADR-896 section 8, WS-HOURS,
+// The token use per hour of a whole workspace on "My subscriptions" and on the start page (ADR-896 section 8, WS-HOURS,
 // `core/subscriptions/workspace-hours.ts`): while the hub has the feature `workspace_usage` on and an organization is
 // active, the bar chart "Token use per hour" counts every session of that organization on any access, not only the
 // subscriptions the page lists (`TokenUseChart` chooses; off, `HoursChart` as before). Above the bars the hub's total of
@@ -141,13 +141,14 @@ function Figures({ hours, name }: { readonly hours: WorkspaceHours; readonly nam
   );
 }
 
-/** The chart of the workspace `org` (module comment); `onRange`, `axis` and `hours` as `HoursChart` takes them. */
+/** The chart of the workspace `org` (module comment); `onRange`, `axis`, `hours` and `compact` as `HoursChart` takes them. */
 export function WorkspaceHoursChart({
   org,
   range,
   onRange,
   axis,
   hours,
+  compact = false,
 }: {
   readonly org: string;
   readonly range: HistoryRange;
@@ -155,6 +156,7 @@ export function WorkspaceHoursChart({
   readonly axis?: ChartAxis | undefined;
   /** The hours its page read already (`useTokenUse`); absent, the chart reads them itself. */
   readonly hours?: WorkspaceHoursState | undefined;
+  readonly compact?: boolean | undefined;
 }) {
   const { app } = useAppEnv();
   const { t } = useTexts();
@@ -220,6 +222,7 @@ export function WorkspaceHoursChart({
           <Chart
             id="subscriptions-hours"
             title={title}
+            quietTable={compact}
             info={
               <ChartInfo
                 title={title}
@@ -249,7 +252,7 @@ export function WorkspaceHoursChart({
   );
 }
 
-/** The bar chart "Token use per hour" of "My subscriptions": the whole workspace of the active organization while the
+/** The bar chart "Token use per hour" of "My subscriptions" and of the start page: the whole workspace of the active organization while the
  *  hub has `workspace_usage` on (`WorkspaceHoursChart`), else the subscriptions the page lists (`HoursChart`).
  *  `hours` and `workspace`: what its page read (`useTokenUse`); absent, the chart reads itself. */
 export function TokenUseChart({
@@ -259,7 +262,14 @@ export function TokenUseChart({
   const org = useWorkspaceOrg();
   if (org !== null) {
     return (
-      <WorkspaceHoursChart org={org} range={props.range} onRange={props.onRange} axis={props.axis} hours={workspace} />
+      <WorkspaceHoursChart
+        org={org}
+        range={props.range}
+        onRange={props.onRange}
+        axis={props.axis}
+        hours={workspace}
+        compact={props.compact}
+      />
     );
   }
   return <HoursChart {...props} />;

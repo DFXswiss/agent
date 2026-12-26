@@ -1,4 +1,4 @@
-// The token use per hour on "My subscriptions", below the course of "net free" and on its time axis (SUB-HOURS,
+// The token use per hour on "My subscriptions" and on the start page, below the course of "net free" and on its time axis (SUB-HOURS,
 // ADR-896, `core/subscriptions/hours.ts`): per hour of the range of the course's switch one bar per line of the course –
 // "DFX Workspace · Claude", "View only · Claude", in its colours and order – stacked, its height the tokens of
 // everybody's use of that line's subscriptions in that hour as the hub sums them, and the user's own use of
@@ -87,6 +87,7 @@ export function HoursChart({
   course = NO_LINES,
   axis,
   hours,
+  compact = false,
 }: {
   /** The hours its page read already (`useHours`: "My subscriptions" reads them with the list and the figures, owner
    *  rule 2026-12-12: within 100 ms); absent, the chart reads them itself. */
@@ -98,6 +99,8 @@ export function HoursChart({
   readonly course?: readonly string[] | undefined;
   /** The time axis of the course above it; absent (no course), the one of the bars. */
   readonly axis?: ChartAxis | undefined;
+  /** The form of the start page: the control "Data table" out of sight until focused (`Chart.quietTable`). */
+  readonly compact?: boolean | undefined;
 }) {
   const { t } = useTexts();
   const { locale } = useI18n();
@@ -147,6 +150,7 @@ export function HoursChart({
         <Chart
           id="subscriptions-hours"
           title={title}
+          quietTable={compact}
           info={
             <ChartInfo
               title={title}

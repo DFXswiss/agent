@@ -4,16 +4,25 @@
 // to the line "now", the foreseen part dashed as steps on the preview's background, a dot where a line reaches the top;
 // the label is each line's value at now (`nowValues`; none where it has no figure now), named as now, and the caption
 // of the preview. A bar chart (`ChartProps.bars`) draws a rectangle per bar instead of a line, several series stacked
-// (`stacked`).
+// (`stacked`), on the time axis of the chart above when it shares one (`ChartAxis`).
 import '../../core/i18n/lazy/monitoring';
 import { type ChartData, lastValue } from '../../core/monitoring/series';
-import { sparkBars, stacked } from './bars';
+import { axisPlace, sparkBars, stacked } from './bars';
 import { nowValues, topPoints } from './preview';
 import { seriesColor, useChartColors } from './colors';
 import type { ChartPreview, ChartProps } from './types';
 
 const WIDTH = 120;
 const HEIGHT = 32;
+/** The box of every sparkline: never narrower for a long label beside it, so two of them below each other on one time
+ *  axis keep the same width. */
+const BOX = {
+  viewBox: `0 0 ${WIDTH} ${HEIGHT}`,
+  width: WIDTH,
+  height: HEIGHT,
+  className: 'shrink-0',
+  role: 'img',
+} as const;
 
 /** The top of the scale of `series`: the largest value (at least 1 when all are 0 or missing). */
 export const sparkMax = (series: readonly (readonly (number | null)[])[]): number =>
@@ -115,17 +124,27 @@ export function Sparkline(props: ChartProps & { readonly emptyLabel: string }) {
     // on the scale of the highest stack
     const tops = stacked(series.map((item) => item.values));
     const top = props.yMax ?? sparkMax(tops);
+    // on the time axis of the chart above, with its preview's background and its line "now" (`ChartAxis`)
+    const { axis, bars } = props;
+    const { x } = props.data;
+    const at = (seconds: number) => axisPlace(seconds, axis!.span, WIDTH);
+    const place = axis && ((index: number) => [at(x[index]!), at(x[index]! + bars)] as const);
+    const now = axis?.ahead === undefined ? null : at(axis.ahead.from);
     return (
       <div className="flex items-center gap-2" data-testid="monitoring.chart.sparkline">
-        <svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} width={WIDTH} height={HEIGHT} role="img" aria-label={label}>
+        <svg {...BOX} aria-label={label}>
+          {now !== null && (
+            <rect x={now} y={0} width={WIDTH - now} height={HEIGHT} fill={colors.previewFill} data-part="ahead" />
+          )}
           {series.map((item, index) => (
             <path
               key={item.metric}
-              d={sparkBars(tops[index]!, top, WIDTH, HEIGHT)}
+              d={sparkBars(tops[index]!, top, WIDTH, HEIGHT, place)}
               fill={seriesColor(colors, index)}
               data-part="bars"
             />
           ))}
+          {now !== null && <line x1={now} x2={now} y1={0} y2={HEIGHT} stroke={colors.now} data-part="now" />}
         </svg>
         <span className="text-sm tabular-nums">{label}</span>
       </div>
@@ -134,7 +153,7 @@ export function Sparkline(props: ChartProps & { readonly emptyLabel: string }) {
   const ahead = props.preview === undefined ? null : sparkAhead(props.data, props.preview, max);
   return (
     <div className="flex items-center gap-2" data-testid="monitoring.chart.sparkline">
-      <svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} width={WIDTH} height={HEIGHT} role="img" aria-label={label}>
+      <svg {...BOX} aria-label={label}>
         {ahead === null
           ? series.flatMap((item, index) => [
               <path
