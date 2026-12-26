@@ -896,7 +896,7 @@ def parse_page(before: str | None, limit: str | None) -> PeoplePage | None:
         found = (float(data["core_seconds"]), str(UUID(data["id"])))
         if not math.isfinite(found[0]) or person_cursor(*found) != before:
             raise ValueError("not a cursor")
-    except (CryptoError, ValueError, TypeError, KeyError, AttributeError, OverflowError):
+    except (CryptoError, ValueError, TypeError, KeyError, AttributeError, OverflowError, RecursionError):
         raise _invalid("/before") from None
     return PeoplePage(count, found)
 

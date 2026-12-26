@@ -481,6 +481,8 @@ def test_the_page_of_the_people_orders_equal_figures_by_the_user() -> None:
         b64u_encode(canonical({"core_seconds": "nan", "id": "01930014-0000-7000-8000-000000000011"})),
         b64u_encode(canonical({"core_seconds": "1.0", "id": "someone"})),
         b64u_encode(canonical({"core_seconds": "1.0", "id": 7})),
+        pytest.param(b64u_encode(b"[" * 12000), id="nested deeper than the decoder reads"),
+        pytest.param("A" * 257, id="longer than the contract"),
     ],
 )
 def test_a_malformed_cursor_of_the_people_is_refused(watch: Watch, before: str) -> None:

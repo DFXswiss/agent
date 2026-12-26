@@ -37,6 +37,9 @@ from agent_hub.workgroups.routes import path_id
 
 router = HubRouter()
 
+CURSOR_MAX = 256
+"""The most characters of a cursor, the bound of the contract (`q_before`)."""
+
 
 def _capacity(context: HubContext, user: UUID, org: str | None, range_id: str | None) -> dict[str, Any]:
     now = context.clock()
@@ -51,6 +54,14 @@ def _limit(text: str | None) -> str | None:
     request_invalid` before `agent_hub.events.routes.parse_count` converts it, which fails on thousands of digits."""
     if text is not None and len(text) > len(str(paging.LIST_MAX)):
         raise HubError("request_invalid", detail={"pointers": ["/limit"]})
+    return text
+
+
+def _before(text: str | None) -> str | None:
+    """The `before` of a page with its length bounded first: a text longer than `CURSOR_MAX` is `400 request_invalid`
+    before anything decodes it; JSON nested thousands deep would end the decoder with a `RecursionError`."""
+    if text is not None and len(text) > CURSOR_MAX:
+        raise HubError("request_invalid", detail={"pointers": ["/before"]})
     return text
 
 
@@ -99,7 +110,7 @@ async def get_overview(
     if org is None:
         raise HubError("request_invalid", detail={"pointers": ["/org"]})
     user = cast(UUID, principal.principal_id)
-    page = read.parse_part(part, before, _limit(limit))
+    page = read.parse_part(part, _before(before), _limit(limit))
     return await asyncio.to_thread(_overview, context, user, path_id(org), page)
 
 
@@ -211,4 +222,4 @@ async def get_runner_usage(
     limit: str | None = None,
 ) -> dict[str, Any]:
     user = cast(UUID, principal.principal_id)
-    return await asyncio.to_thread(_runner_usage, context, user, org, range_id, before, _limit(limit))
+    return await asyncio.to_thread(_runner_usage, context, user, org, range_id, _before(before), _limit(limit))

@@ -866,6 +866,9 @@
    "MAX_POINTS": "page",
    "SESSIONS_MAX": "page"
   },
+  "src/agent_hub/monitoring/routes.py": {
+   "CURSOR_MAX": "size"
+  },
   "src/agent_hub/notifications/pings.py": {
    "STATE_LIMIT": "page"
   },

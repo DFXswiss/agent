@@ -10,13 +10,17 @@ from typing import Any
 
 import pytest
 
+from agent_hub.crypto.encoding import b64u_encode
+from agent_hub.errors import HubError
 from agent_hub.events import paging
-from agent_hub.monitoring import read
+from agent_hub.monitoring import capacity, read, routes
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_overview import USAGE, add_usage, overview
 from tests.platform.hub.orgs.support import new_id
 
 ROUTE = "/v1/monitoring/overview"
+DEEP = b64u_encode(b"[" * 12000)
+"""A cursor of JSON nested deeper than the decoder reads (a `RecursionError`)."""
 
 
 def get(watch: Watch, actor: Any, **params: str) -> Any:
@@ -198,6 +202,8 @@ def test_nothing_unassigned_is_one_empty_page(watch: Watch) -> None:
         ({"part": "unassigned", "limit": "201"}, None),
         # more digits than Python converts
         pytest.param({"part": "unassigned", "limit": "1" * 4301}, "/limit", id="limit-of-4301-digits"),
+        pytest.param({"part": "unassigned", "before": DEEP}, "/before", id="cursor-nested-too-deep"),
+        pytest.param({"part": "unassigned", "before": "A" * 257}, "/before", id="cursor-of-257-characters"),
     ],
 )
 def test_a_malformed_page_is_refused(watch: Watch, params: dict[str, str], pointer: str | None) -> None:
@@ -206,6 +212,24 @@ def test_a_malformed_page_is_refused(watch: Watch, params: dict[str, str], point
     assert (response.status_code, response.json()["error"]) == (400, "request_invalid")
     if pointer is not None:
         assert response.json()["detail"]["pointers"] == [pointer]
+
+
+def test_a_cursor_too_long_or_nested_too_deep_is_refused() -> None:
+    """The routes refuse a cursor over the contract's bound before anything decodes it, one of exactly the bound goes
+    on to the decoder; and both decoders refuse the nested one by themselves, never with a failure of the hub."""
+    longest = "A" * routes.CURSOR_MAX
+    assert (routes._before(longest), routes._before(None)) == (longest, None)
+    calls = (
+        lambda: routes._before(longest + "A"),
+        lambda: read.parse_part("unassigned", DEEP, None),
+        lambda: capacity.parse_page(DEEP, None),
+        # an integer beyond the floats (`OverflowError`) is longer than the bound as well: the decoder alone reads it
+        lambda: capacity.parse_page(b64u_encode(b'{"core_seconds":' + b"9" * 400 + b',"id":""}'), None),
+    )
+    for call in calls:
+        with pytest.raises(HubError) as refused:
+            call()
+        assert (refused.value.code, refused.value.detail) == ("request_invalid", {"pointers": ["/before"]})
 
 
 def test_a_cursor_names_a_vm_or_a_session() -> None:

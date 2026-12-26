@@ -870,7 +870,11 @@ def parse_part(part: str | None, before: str | None, limit: str | None) -> pagin
         return None
     if part != UNASSIGNED:
         raise _invalid("/part")
-    return paging.window(before, str(paging.LIST_DEFAULT) if limit is None else limit, paging.LIST_MAX, entry_key)
+    count = str(paging.LIST_DEFAULT) if limit is None else limit
+    try:
+        return paging.window(before, count, paging.LIST_MAX, entry_key)
+    except RecursionError:  # a cursor of JSON nested too deep to read
+        raise _invalid("/before") from None
 
 
 def _after(alias: str, order: str, at: datetime | None, key: Any, params: dict[str, Any]) -> str:
