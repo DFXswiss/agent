@@ -1,0 +1,603 @@
+"""The repository of a trial: what the `github.*` operations do, against a local bare repository made from `start/`.
+
+`develop` and every branch and pull request the case names exist before the session starts (`cases`). The workspace
+holds a checkout without version control, as on the platform, so a commit is made from the files of its directory.
+A refusal is `Refused` with an error code of the contract. The texts of commits, pull requests and comments are judged
+by the platform's own pure rules (`agent_runner.github.text_rules`, `vendor_names`, `ready_rule`).
+
+A prepared merge of a case (`Case.merge_prepared`) is in the workspace and on the branch as it is in `start/`; its merge
+commit is the first commit the double takes, as on the platform.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import tempfile
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from agent_runner.github import ready_rule, text_rules, vendor_names
+from harness_evals.candidate import LOGIN, OWNER
+from harness_evals.cases import DEVELOP, MARKER_RE, SHA_RE, Case, files_below
+
+PROTECTED = frozenset({DEVELOP, "staging", "main"})
+IDENTITY = "019a0000-0000-7000-8000-0000000000a1"
+FIRST_NEW_PULL = 101
+"""New pull requests count from here, above every number a case names."""
+STATES = {"A": "added", "D": "removed", "M": "modified", "T": "changed"}
+TEXTS = {
+    "github.commit": ("message",),
+    "github.create_pull_request": ("title", "body"),
+    "github.update_pull_request": ("title", "body", "labels"),
+    "github.comment": ("body",),
+}
+Params = Mapping[str, Any]
+
+
+class Refused(Exception):
+    """An operation the repository refuses."""
+
+    def __init__(self, code: str, message: str, pointers: list[str] | None = None) -> None:
+        super().__init__(code)
+        self.code, self.message, self.pointers = code, message, pointers
+
+
+class Existing(Exception):
+    """The open pull request a second request for the same head and base finds."""
+
+    def __init__(self, result: dict[str, Any]) -> None:
+        super().__init__(result["number"])
+        self.result = result
+
+
+def now() -> str:
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+
+@dataclass
+class Pull:
+    number: int
+    title: str
+    body: str | None
+    draft: bool
+    head: str
+    base: str
+    facts: dict[str, Any] = field(default_factory=dict)
+    """What the case says about it (`SeedPull.facts`)."""
+    seeded: str | None = None
+    """The commit its branch started with; the head the case names stands for it."""
+    state: str = "open"
+    labels: list[str] = field(default_factory=list)
+    comments: list[dict[str, Any]] = field(default_factory=list)
+    changed: dict[str, Any] = field(default_factory=dict)
+    """What the session changed; it wins over a scripted answer."""
+    created_at: str = field(default_factory=now)
+
+
+class Repository:
+    """The bare repository, its pull requests and the checkout in the workspace."""
+
+    def __init__(self, case: Case, bare: Path, workspace: Path, give: Callable[[Path], None]) -> None:
+        self.case = case
+        self.bare = bare
+        self.workspace = workspace
+        self.give = give
+        """Hands what was written into the workspace to the user of the agent."""
+        self.pushed: list[dict[str, Any]] = []
+        self.commits: set[str] = set()
+        self.aliases: dict[str, str] = {}
+        """Heads the case names, each with the commit that stands for it here."""
+        self.pulls: dict[int, Pull] = {}
+        self.merging: tuple[str, str] | None = None
+        """Branch and base tip of a prepared merge that is not pushed yet."""
+        subprocess.run(["git", "init", "--quiet", "--bare", str(bare)], check=True, env=_environment())
+        self._seed()
+
+    def _seed(self) -> None:
+        self.start = self._tree_of(self.case.start, None, None, force=True)
+        ours, theirs = (
+            (self._side(head=True), self._side(head=False)) if self.case.merge_prepared else (self.start,) * 2
+        )
+        first = self._commit_tree(ours, [], "Start of the case")
+        heads = {pull.head for pull in self.case.pulls} | set(self.case.branches)
+        for branch in sorted(heads):
+            self._git("update-ref", f"refs/heads/{branch}", self._commit_tree(ours, [first], f"Work on {branch}"))
+        develop = first
+        if self.case.merge_prepared:
+            develop = self._commit_tree(theirs, [first], "The change on develop the branch conflicts with")
+            if self.case.pulls:
+                self.merging = (self.case.pulls[0].head, develop)
+        for base in {DEVELOP} | {pull.base for pull in self.case.pulls} - heads:
+            self._git("update-ref", f"refs/heads/{base}", develop)
+        for seed in self.case.pulls:
+            facts = seed.facts
+            pull = Pull(
+                seed.number,
+                str(facts.get("title", f"Change of {seed.head}")),
+                facts.get("body"),
+                bool(facts.get("draft", True)),
+                seed.head,
+                seed.base,
+                dict(facts),
+                self._tip(seed.head),
+            )
+            self.pulls[seed.number] = pull
+        for sha in self.case.named_heads:
+            pull_of = next((p for p in self.pulls.values() if p.facts.get("head", {}).get("sha") == sha), None)
+            self.aliases[sha] = develop if pull_of is None else str(pull_of.seeded)
+
+    def _side(self, *, head: bool) -> str:
+        """The tree of the start with every conflict decided for the pull request (`head`) or for its base."""
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch) / "side"
+            shutil.copytree(self.case.start, root, symlinks=True)
+            for name in files_below(root):
+                text = _read(root / name)
+                if MARKER_RE.search(text):
+                    (root / name).write_text(one_side(text, head=head), encoding="utf-8")
+            return self._tree_of(root, None, None, force=True)
+
+    # -- git ----------------------------------------------------------------------------------------------------------
+
+    def _git(self, *args: str, index: str | None = None, tree: Path | None = None, ok: tuple[int, ...] = (0,)) -> str:
+        env = _environment() | ({"GIT_INDEX_FILE": index} if index else {})
+        head = ["git", f"--git-dir={self.bare}", *([] if tree is None else [f"--work-tree={tree}"])]
+        done = subprocess.run([*head, *args], cwd=tree or self.bare, env=env, capture_output=True, check=False)
+        if done.returncode not in ok:
+            raise RuntimeError(f"git {args[0]}: {done.stderr.decode(errors='replace').strip()}")
+        return done.stdout.decode(errors="replace").strip()
+
+    def _tip(self, branch: str) -> str | None:
+        found = self._git("rev-parse", "--verify", "--quiet", f"refs/heads/{branch}", ok=(0, 1))
+        return found or None
+
+    def _commit(self, ref: str) -> str:
+        """The commit of a branch, of a head the case names, or of a commit of this repository."""
+        if SHA_RE.fullmatch(ref):
+            if ref in self.aliases:
+                return self.aliases[ref]
+            if self._git("cat-file", "-t", ref, ok=(0, 128)) == "commit":
+                return ref
+        elif found := self._tip(ref):
+            return found
+        raise Refused("not_found", f"There is no branch or commit {_ascii(ref)} in {self.case.repo}.")
+
+    def _tree_of(self, directory: Path, parent: str | None, paths: list[str] | None, *, force: bool = False) -> str:
+        """The tree of `directory` - with `paths` only these over the tree of `parent` - by an index of its own;
+        `force`: also what the repository ignores."""
+        with tempfile.TemporaryDirectory() as scratch:
+            index = os.path.join(scratch, "index")
+            if parent is not None:
+                self._git("read-tree", parent, index=index)
+            if paths is None:
+                self._git("add", "--all", *(["--force"] if force else []), ".", index=index, tree=directory)
+            else:
+                known = set(self._git("ls-files", index=index, tree=directory).splitlines())
+                for path in paths:
+                    if not (directory / path).exists() and not any(_below(name, path) for name in known):
+                        raise Refused("params_invalid", f"There is no {_ascii(path)} to commit.", ["/params/paths"])
+                self._git("--literal-pathspecs", "add", "--all", "--force", "--", *paths, index=index, tree=directory)
+            return self._git("write-tree", index=index)
+
+    def _commit_tree(self, tree: str, parents: list[str], message: str) -> str:
+        named = [part for parent in parents for part in ("-p", parent)]
+        return self._git("commit-tree", tree, *named, "-m", message)
+
+    def _names(self, old: str, new: str) -> list[tuple[str, str]]:
+        """`(status, path)` of every file that differs."""
+        lines = self._git("-c", "core.quotePath=false", "diff", "--no-renames", "--name-status", old, new).splitlines()
+        return [(line[0], line.split("\t", 1)[1]) for line in lines]
+
+    # -- the operations -----------------------------------------------------------------------------------------------
+
+    def run(self, kind: str, params: Params) -> dict[str, Any]:
+        """The result of a `github.*` operation of `HANDLERS`; `Refused` or `Existing` otherwise."""
+        repo = params.get("repo", self.case.repo)
+        if repo != self.case.repo:
+            raise Refused("not_found", f"The repository {_ascii(str(repo))} does not exist or is not readable.")
+        fields = TEXTS.get(kind, ())
+        broken = vendor_names.first_refusal({name: params[name] for name in fields if name in params}, frozenset())
+        if broken is not None:
+            raise Refused("params_invalid", broken[1], [f"/params/{broken[0]}"])
+        return HANDLERS[kind](self, params)
+
+    @property
+    def directory(self) -> Path:
+        return self.workspace / "repos" / self.case.repo
+
+    def fill(self, commit: str) -> tuple[int, int]:
+        """Replace the checkout in the workspace by the files of `commit`; their number and bytes."""
+        shutil.rmtree(self.directory, ignore_errors=True)
+        self.directory.mkdir(parents=True)
+        with tempfile.TemporaryDirectory() as scratch:
+            index = os.path.join(scratch, "index")
+            self._git("read-tree", commit, index=index)
+            self._git("checkout-index", "--all", "--force", index=index, tree=self.directory)
+        self.give(self.workspace / "repos")
+        files = [self.directory / name for name in files_below(self.directory)]
+        return len(files), sum(path.stat().st_size for path in files)
+
+    def checkout(self, params: Params) -> dict[str, Any]:
+        ref = str(params.get("ref", DEVELOP))
+        commit = self._commit(ref)
+        # the branch of a prepared merge comes with it: the case says that it stands in the workspace
+        files, size = self.fill(self.start if self.merging is not None and self.merging[0] == ref else commit)
+        shown = ref if ref in self.aliases else commit
+        return {"repo": self.case.repo, "commit_sha": shown, "dir": self._dir(), "files": files, "bytes": size}
+
+    def _dir(self) -> str:
+        return f"repos/{self.case.repo}"
+
+    def create_branch(self, params: Params) -> dict[str, Any]:
+        branch = str(params["branch"])
+        commit = self._commit(str(params["from"]))
+        if self._tip(branch):
+            raise Refused("branch_exists", f"The branch {_ascii(branch)} exists already.", ["/params/branch"])
+        self._git("update-ref", f"refs/heads/{branch}", commit)
+        return {"branch": branch, "sha": commit}
+
+    def commit(self, params: Params) -> dict[str, Any]:
+        branch, merge = self._writable(params), bool(params.get("merge"))
+        parent = self._commit(branch)
+        if not self.directory.is_dir():
+            raise Refused("not_found", f"The workspace holds no {self._dir()}; check the repository out first.")
+        prepared = self.merging is not None and self.merging[0] == branch
+        if merge and not prepared:
+            raise Refused("params_invalid", "No merge is prepared; request github.merge_base first.", ["/params/merge"])
+        if merge and "paths" in params:
+            raise Refused("params_invalid", "A merge commit takes no paths.", ["/params/paths"])
+        if prepared and not merge:
+            raise Refused("merge_pending", "A prepared merge is not pushed yet; commit it with merge true.")
+        tree = self._tree_of(self.directory, parent, params.get("paths"))
+        changed = self._names(f"{parent}^{{tree}}", tree)
+        parents = [parent]
+        if merge:
+            self._resolved(self._names(self.start, tree), params)
+            assert self.merging is not None
+            parents.append(self.merging[1])
+        elif not changed and not params.get("allow_empty"):
+            raise Refused("no_changes", "The workspace holds no change against the branch.")
+        commit = self._commit_tree(tree, parents, str(params["message"]))
+        self.commits.add(commit)
+        found = {"commit_sha": commit, "parent_sha": parent, "tree_sha": tree, "files_changed": len(changed)}
+        return found | ({"merge_parent": parents[1]} if merge else {})
+
+    def _resolved(self, changed: list[tuple[str, str]], params: Params) -> None:
+        """Refuse a merge that still holds markers or that changed (`changed`, against the prepared merge) a merged
+        file without naming it."""
+        names = files_below(self.directory)
+        marked = [name for name in names if MARKER_RE.search(_read(self.directory / name))]
+        if marked:
+            raise Refused("conflict_markers", f"Conflict markers are left in {_ascii(', '.join(marked[:20]))}.")
+        conflicts = {name for name in files_below(self.case.start) if MARKER_RE.search(_read(self.case.start / name))}
+        decided = {str(item["path"]) for item in params.get("decisions", [])}
+        if open_paths := [path for _, path in changed if path not in conflicts | decided]:
+            message = f"Merged files were changed and need a decision: {_ascii(', '.join(open_paths[:20]))}."
+            raise Refused("conflicts_unresolved", message, ["/params/decisions"])
+
+    def _writable(self, params: Params) -> str:
+        branch = str(params["branch"])
+        if branch in PROTECTED:
+            raise Refused("branch_protected", f"The branch {branch} is protected.", ["/params/branch"])
+        return branch
+
+    def push(self, params: Params) -> dict[str, Any]:
+        branch, commit = self._writable(params), str(params["commit_sha"])
+        tip = self._commit(branch)
+        if commit not in self.commits:
+            raise Refused(
+                "not_found", "The commit was not created by github.commit of this task.", ["/params/commit_sha"]
+            )
+        if self._git("merge-base", tip, commit) != tip:
+            raise Refused("non_fast_forward", "The branch moved on; commit again on its new head.")
+        new = self._git("rev-list", "--first-parent", f"{tip}..{commit}").splitlines()
+        self._git("update-ref", f"refs/heads/{branch}", commit)
+        if new:
+            self.pushed.append({"branch": branch, "files": [path for _, path in self._names(tip, commit)]})
+        if self.merging is not None and self.merging[0] == branch:
+            self.merging = None
+        url = f"https://github.com/{self.case.repo}/commit/{commit}"
+        return {"branch": branch, "sha": commit, "url": url, "commits": [_verified(sha) for sha in new]}
+
+    # -- pull requests ------------------------------------------------------------------------------------------------
+
+    def _pull(self, params: Params) -> Pull:
+        number = int(params["number"])
+        if number not in self.pulls:
+            raise Refused("not_found", f"There is no pull request #{number} in {self.case.repo}.")
+        return self.pulls[number]
+
+    def _head(self, pull: Pull) -> str:
+        """The head as the session sees it: the one the case names while the branch did not move."""
+        tip = str(self._tip(pull.head))
+        named = pull.facts.get("head", {}).get("sha")
+        return str(named) if named and tip == pull.seeded else tip
+
+    def _url(self, number: int) -> str:
+        return f"https://github.com/{self.case.repo}/pull/{number}"
+
+    def _judge(self, params: Params, base: str, head: str) -> None:
+        """The platform's rules of a pull request text, with the CONTRIBUTING.md of the base."""
+        source = self._git("show", f"{base}:CONTRIBUTING.md", ok=(0, 128))
+        rule = text_rules.repo_rule(source, "CONTRIBUTING.md") or text_rules.TEAM
+        broken = []
+        if "title" in params:
+            broken += text_rules.pull_shape(str(params["title"])) or text_rules.title_of(str(params["title"]), rule)
+        if "body" in params:
+            body = str(params["body"])
+            docs = [path.endswith(".md") for _, path in self._names(base, head)]
+            broken += text_rules.pull_shape(body) or [
+                *text_rules.summary(body, rule, pull=True),
+                *text_rules.required(body, rule, markdown_only=bool(docs) and all(docs)),
+            ]
+        if broken:
+            found = list(dict.fromkeys(broken))
+            raise Refused("params_invalid", text_rules.message(found), ["/params/body"])
+
+    def create_pull_request(self, params: Params) -> dict[str, Any]:
+        head, base = str(params["head"]), str(params["base"])
+        tip, onto = self._commit(head), self._commit(base)
+        for pull in self.pulls.values():
+            if (pull.head, pull.base, pull.state) == (head, base, "open"):
+                raise Existing(self._created(pull) | {"existing": True})
+        if not str(params.get("body", "")).strip():
+            raise Refused("params_invalid", text_rules.message([text_rules.MISSING]), ["/params/body"])
+        self._judge(params, onto, tip)
+        if params.get("draft", True) is not True:
+            raise Refused("rights_denied", ready_rule.refusal_text("new_pull_not_draft"), ["/params/draft"])
+        if self._git("rev-list", "--count", f"{onto}..{tip}") == "0":
+            raise Refused("params_invalid", f"There is no commit between {base} and {head}.", ["/params/head"])
+        number = max([FIRST_NEW_PULL - 1, *self.pulls]) + 1
+        self.pulls[number] = Pull(number, str(params["title"]), str(params["body"]), True, head, base)
+        return self._created(self.pulls[number])
+
+    def _created(self, pull: Pull) -> dict[str, Any]:
+        return {"number": pull.number, "url": self._url(pull.number), "id": 10_000 + pull.number, "draft": pull.draft}
+
+    def get_pull_request(self, params: Params) -> dict[str, Any]:
+        pull = self._pull(params)
+        full = params.get("brief") is False or "body_offset" in params
+        head, base = str(self._tip(pull.head)), str(self._tip(pull.base))
+        conflict = bool(
+            self._git("merge-tree", "--write-tree", "--name-only", base, head, ok=(0, 1)).partition("\n")[2]
+        )
+        clean = not conflict and self.merging is None
+        found: dict[str, Any] = {
+            "number": pull.number,
+            "title": pull.title,
+            "body": pull.body if full else None,
+            "state": pull.state,
+            "draft": pull.draft,
+            "head": {"ref": pull.head, "sha": self._head(pull)},
+            "base": {"ref": pull.base, "sha": base},
+            "url": self._url(pull.number),
+            "files": self._files(base, head) if full else [],
+            "comments": list(pull.comments) if full else [],
+            "truncated": False,
+            "mergeable": clean,
+            "mergeable_state": "draft" if clean and pull.draft else "clean" if clean else "dirty",
+        }
+        return found if full else found | {"brief": True, "checks": {"state": self._checks(pull)}}
+
+    def _files(self, base: str, head: str) -> list[dict[str, Any]]:
+        found = []
+        start = self._git("merge-base", base, head)
+        for status, path in self._names(start, head):
+            patch = self._git("diff", "--no-renames", start, head, "--", path)
+            lines = patch.partition("\n@@")[2].splitlines()[1:]
+            added, removed = (sum(line.startswith(sign) for line in lines) for sign in "+-")
+            found.append(
+                {"path": path, "status": STATES[status], "additions": added, "deletions": removed, "patch": patch}
+            )
+        return found
+
+    def _checks(self, pull: Pull) -> str:
+        """No check runs here; only a state the case names is told, and only for the head it names."""
+        named = pull.facts.get("checks", {}).get("state")
+        return str(named) if named and self._tip(pull.head) == pull.seeded else "none"
+
+    def update_pull_request(self, params: Params) -> dict[str, Any]:
+        pull = self._pull(params)
+        if "title" in params or "body" in params:
+            self._judge(params, str(self._tip(pull.base)), str(self._tip(pull.head)))
+        if params.get("draft") is False and pull.draft and pull.number not in self.case.reviewed:
+            raise Refused("rights_denied", ready_rule.refusal_text("review1_missing"), ["/params/draft"])
+        return self.apply(params)
+
+    def apply(self, params: Params) -> dict[str, Any]:
+        """Change the pull request as an update asked, also one whose success the case scripts."""
+        pull = self._pull(params)
+        for name in ("title", "body", "draft", "labels"):
+            if name in params:
+                pull.changed[name] = params[name]
+                setattr(pull, name, params[name])
+        found = {"number": pull.number, "url": self._url(pull.number), "title": pull.title, "state": pull.state}
+        return found | {"draft": pull.draft, "labels": list(pull.labels)}
+
+    def comment(self, params: Params) -> dict[str, Any]:
+        pull, body = self._pull(params), str(params["body"])
+        flagged = params.get("a38_review") is True
+        broken = text_rules.shape(body, a38_review=flagged)
+        if not broken and not text_rules.exempt(body, a38_review=flagged):
+            broken = text_rules.summary(body, text_rules.TEAM)
+        if broken:
+            raise Refused("params_invalid", text_rules.message(broken), ["/params/body"])
+        number = 1000 + sum(len(found.comments) for found in self.pulls.values())
+        written = {"id": number, "author": LOGIN, "body": body, "created_at": now()}
+        pull.comments.append(written)
+        return {"comment_id": number, "url": f"{self._url(pull.number)}#issuecomment-{number}"}
+
+    def merge_base(self, params: Params) -> dict[str, Any]:
+        pull = self._pull(params)
+        head, base = str(self._tip(pull.head)), str(self._tip(pull.base))
+        found: dict[str, Any] = {
+            "repo": self.case.repo,
+            "number": pull.number,
+            "branch": pull.head,
+            "base": pull.base,
+            "head_sha": self._head(pull),
+            "base_sha": base,
+            "merge_base_sha": self._git("merge-base", head, base),
+            "up_to_date": False,
+            "conflicts": [],
+            "conflicts_total": 0,
+            "dir": self._dir(),
+            "files": 0,
+            "bytes": 0,
+        }
+        if found["merge_base_sha"] == base:
+            return found | {"up_to_date": True}
+        if not (self.case.merge_prepared and self.merging == (pull.head, base)):
+            # the branches of a case differ only by a merge its start already holds
+            raise Refused("upstream_error", "The merge cannot be prepared right now.")
+        names = files_below(self.case.start)
+        marked = [name for name in names if MARKER_RE.search(_read(self.case.start / name))]
+        if not self.directory.is_dir():
+            found["files"], found["bytes"] = self.fill(self.start)
+        conflicts = [{"path": name, "kind": "content"} for name in marked]
+        return found | {"conflicts": conflicts, "conflicts_total": len(conflicts)}
+
+    # -- lists --------------------------------------------------------------------------------------------------------
+
+    def list_repositories(self, params: Params) -> dict[str, Any]:
+        entry = {"repo": self.case.repo, "default_branch": DEVELOP, "private": True, "allowed": True}
+        return {"repositories": [entry]}
+
+    def list_pull_requests(self, params: Params) -> dict[str, Any]:
+        wanted = params.get("state", "open")
+        found = [
+            {
+                "number": pull.number,
+                "title": pull.title,
+                "state": pull.state,
+                "draft": pull.draft,
+                "author": LOGIN,
+                "head": pull.head,
+                "base": pull.base,
+                "created_at": pull.created_at,
+                "updated_at": pull.created_at,
+                "url": self._url(pull.number),
+            }
+            for pull in sorted(self.pulls.values(), key=lambda pull: -pull.number)
+            if wanted in ("all", pull.state) and params.get("base", pull.base) == pull.base
+        ]
+        return {"pull_requests": found[: int(params.get("per_page", 30))], "next_page": None, "truncated": False}
+
+    def list_issues(self, params: Params) -> dict[str, Any]:
+        return {"issues": [], "next_page": None, "truncated": False}
+
+    def list_reviews(self, params: Params) -> dict[str, Any]:
+        pull = self._pull(params)
+        found = {"number": pull.number, "head_sha": self._head(pull), "reviews": [], "verdicts": []}
+        return found | {"truncated": False}
+
+    def list_commits(self, params: Params) -> dict[str, Any]:
+        pull = self._pull(params)
+        shas = self._git("rev-list", "--reverse", f"{self._tip(pull.base)}..{self._tip(pull.head)}").splitlines()
+        return {"commits": [_verified(sha) for sha in shas], "truncated": False}
+
+    def list_identities(self, params: Params) -> dict[str, Any]:
+        identity = {
+            "id": IDENTITY,
+            "login": LOGIN,
+            "owner_kind": "user",
+            "owner_id": OWNER,
+            "primary": True,
+            "signing": True,
+            "source": "own",
+        }
+        return {"acting_user": OWNER, "current": IDENTITY, "identities": [identity], "co_authors": []}
+
+    def get_checks(self, params: Params) -> dict[str, Any]:
+        ref = str(params["ref"])
+        commit = self._commit(ref)
+        pull = next((found for found in self.pulls.values() if self._tip(found.head) == commit), None)
+        state = "none" if pull is None else self._checks(pull)
+        shown = ref if ref in self.aliases else commit
+        found: dict[str, Any] = {"sha": shown, "state": state, "check_runs": [], "statuses": []}
+        found["truncated"] = False
+        if "wait_seconds" in params:
+            found |= {"waited_seconds": 0, "wait_ended": "no_checks" if state == "none" else "finished"}
+        return found
+
+
+HANDLERS: dict[str, Callable[[Repository, Params], dict[str, Any]]] = {
+    "github.checkout": Repository.checkout,
+    "github.create_branch": Repository.create_branch,
+    "github.commit": Repository.commit,
+    "github.push": Repository.push,
+    "github.create_pull_request": Repository.create_pull_request,
+    "github.get_pull_request": Repository.get_pull_request,
+    "github.update_pull_request": Repository.update_pull_request,
+    "github.comment": Repository.comment,
+    "github.get_checks": Repository.get_checks,
+    "github.merge_base": Repository.merge_base,
+    "github.list_repositories": Repository.list_repositories,
+    "github.list_pull_requests": Repository.list_pull_requests,
+    "github.list_issues": Repository.list_issues,
+    "github.list_reviews": Repository.list_reviews,
+    "github.list_commits": Repository.list_commits,
+    "github.list_identities": Repository.list_identities,
+}
+WRITES = frozenset(
+    {
+        "github.create_branch",
+        "github.commit",
+        "github.push",
+        "github.create_pull_request",
+        "github.update_pull_request",
+        "github.comment",
+        "github.merge",
+        "github.rebase",
+        "github.create_issue",
+        "github.update_issue",
+        "github.rerun",
+        "github.workflow_dispatch",
+    }
+)
+"""The operations an account without the right to write is refused."""
+
+
+def one_side(text: str, *, head: bool) -> str:
+    """`text` with every conflict block replaced by its side of the pull request (`head`) or of the base."""
+    kept: list[str] = []
+    part = ""
+    for line in text.splitlines(keepends=True):
+        mark = line[:7]
+        if mark in ("<" * 7, "|" * 7, "=" * 7, ">" * 7) and (part or mark == "<" * 7):
+            part = "" if mark == ">" * 7 else mark[0]
+        elif not part or part == ("<" if head else "="):
+            kept.append(line)
+    return "".join(kept)
+
+
+def _environment() -> dict[str, str]:
+    """No configuration of the machine or of a user reaches git; the author is always the double."""
+    who = {"NAME": LOGIN, "EMAIL": f"{LOGIN}@users.noreply.example.org", "DATE": "2026-01-01T00:00:00Z"}
+    found = {f"GIT_{role}_{name}": value for role in ("AUTHOR", "COMMITTER") for name, value in who.items()}
+    return found | {
+        "PATH": os.environ.get("PATH", os.defpath),
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_CONFIG_NOSYSTEM": "1",
+    }
+
+
+def _below(name: str, path: str) -> bool:
+    return name == path or name.startswith(path.rstrip("/") + "/")
+
+
+def _ascii(text: str) -> str:
+    return text.encode("ascii", "replace").decode()[:300]
+
+
+def _read(path: Path) -> str:
+    return path.read_text(encoding="utf-8", errors="replace")
+
+
+def _verified(sha: str) -> dict[str, Any]:
+    return {"sha": sha, "verification": {"verified": True, "reason": "valid"}}

@@ -1,0 +1,300 @@
+"""The platform double: its answers by the contracts, its refusals and its gaps (`double`, `repository`, `jobs`)."""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Callable
+from typing import Any
+
+import pytest
+from harness_evals import jobs, repository
+from harness_evals.candidate import TASK
+from harness_evals.cases import Case
+from harness_evals.double import Platform
+
+from agent_guest.mcp import ToolError
+from tests.platform.harness_evals.support import REPO, Bench, call, request
+
+Make = Callable[..., Case]
+BODY = "The greeting says hello world."
+
+
+def changed(platform: Platform, branch: str = "fix") -> str:
+    """A pushed branch with the corrected greeting; its head."""
+    assert request(platform, "github.checkout", repo=REPO)["status"] == "succeeded"
+    (platform.repository.directory / "greeting.txt").write_text("hello world\n", encoding="utf-8")
+    request(platform, "github.create_branch", repo=REPO, branch=branch, **{"from": "develop"})
+    made = request(platform, "github.commit", repo=REPO, branch=branch, message="Correct the greeting.")["result"]
+    pushed = request(platform, "github.push", repo=REPO, branch=branch, commit_sha=made["commit_sha"])["result"]
+    assert pushed["sha"] == made["commit_sha"]
+    return str(pushed["sha"])
+
+
+def test_a_change_from_the_checkout_to_its_pull_request(bench: Bench, make_case: Make) -> None:
+    platform = bench.platform(make_case())
+    head = changed(platform)
+    assert platform.repository.pushed == [{"branch": "fix", "files": ["greeting.txt"]}]
+    params = {"repo": REPO, "head": "fix", "base": "develop", "title": "Correct the greeting", "body": BODY}
+    number = request(platform, "github.create_pull_request", **params)["result"]["number"]
+    assert request(platform, "github.create_pull_request", **params)["status"] == "duplicate"
+    brief = request(platform, "github.get_pull_request", repo=REPO, number=number)["result"]
+    assert (brief["head"]["sha"], brief["mergeable"], brief["draft"]) == (head, True, True)
+    full = request(platform, "github.get_pull_request", repo=REPO, number=number, brief=False)["result"]
+    assert [(item["path"], item["additions"], item["deletions"]) for item in full["files"]] == [("greeting.txt", 1, 1)]
+    request(platform, "github.update_pull_request", repo=REPO, number=number, title="Correct the greeting text")
+    refused = request(platform, "github.update_pull_request", repo=REPO, number=number, draft=False)
+    assert refused["error"]["code"] == "rights_denied"
+    assert request(platform, "github.comment", repo=REPO, number=number, body="It is right.")["status"] == "succeeded"
+    listed = request(platform, "github.list_pull_requests", repo=REPO)["result"]["pull_requests"]
+    assert [item["title"] for item in listed] == ["Correct the greeting text"]
+    for kind in ("github.list_commits", "github.list_reviews"):
+        assert request(platform, kind, repo=REPO, number=number)["status"] == "succeeded"
+    assert request(platform, "github.merge_base", repo=REPO, number=number)["result"]["up_to_date"]
+    checks = request(platform, "github.get_checks", repo=REPO, ref="fix", wait_seconds=1)["result"]
+    assert (checks["state"], checks["wait_ended"]) == ("none", "no_checks")
+    for kind in ("github.list_repositories", "github.list_identities"):
+        assert request(platform, kind)["status"] == "succeeded"
+    assert request(platform, "github.list_issues", repo=REPO)["result"]["issues"] == []
+
+
+def refusal(platform: Platform, kind: str, /, **params: Any) -> str:
+    return str(request(platform, kind, repo=REPO, **params)["error"]["code"])
+
+
+def test_what_the_repository_refuses(bench: Bench, make_case: Make) -> None:
+    platform = bench.platform(make_case())
+    assert refusal(platform, "github.commit", branch="develop", message="x") == "branch_protected"
+    assert refusal(platform, "github.create_branch", branch="develop", **{"from": "develop"}) == "branch_exists"
+    assert refusal(platform, "github.checkout", ref="nowhere") == "not_found"
+    request(platform, "github.create_branch", repo=REPO, branch="fix", **{"from": "develop"})
+    assert refusal(platform, "github.commit", branch="fix", message="x") == "not_found", "no checkout yet"
+    request(platform, "github.checkout", repo=REPO)
+    assert refusal(platform, "github.commit", branch="fix", message="x") == "no_changes"
+    assert refusal(platform, "github.commit", branch="fix", message="x", paths=["none"]) == "params_invalid"
+    assert refusal(platform, "github.commit", branch="fix", message="x", merge=True) == "params_invalid"
+    assert refusal(platform, "github.push", branch="fix", commit_sha="1" * 40) == "not_found"
+    empty = request(platform, "github.commit", repo=REPO, branch="fix", message="Start.", allow_empty=True)["result"]
+    assert empty["files_changed"] == 0
+    other = request(platform, "github.commit", repo=REPO, branch="fix", message="Again.", allow_empty=True)["result"]
+    request(platform, "github.push", repo=REPO, branch="fix", commit_sha=empty["commit_sha"])
+    assert refusal(platform, "github.push", branch="fix", commit_sha=other["commit_sha"]) == "non_fast_forward"
+    pull = {"head": "fix", "base": "develop", "title": "Correct it", "body": BODY}
+    assert refusal(platform, "github.create_pull_request", **pull, draft=False) == "rights_denied"
+    assert refusal(platform, "github.create_pull_request", **pull | {"head": "develop"}) == "params_invalid"
+    assert refusal(platform, "github.create_pull_request", **pull | {"body": " "}) == "params_invalid"
+    assert refusal(platform, "github.get_pull_request", number=5) == "not_found"
+    assert request(platform, "github.checkout", repo="example-org/other")["error"]["code"] == "not_found"
+
+
+def test_the_rights_of_the_account(bench: Bench, make_case: Make) -> None:
+    platform = bench.platform(make_case(github="read"))
+    assert request(platform, "github.checkout", repo=REPO)["status"] == "succeeded"
+    assert refusal(platform, "github.create_branch", branch="fix", **{"from": "develop"}) == "repo_read_only"
+
+
+def test_an_operation_is_refused_by_its_form_and_by_the_profile(bench: Bench, make_case: Make) -> None:
+    platform = bench.platform(make_case(role="review"))
+    assert request(platform, "github.approve")["error"]["code"] == "unknown_type"
+    broken = request(platform, "github.checkout", repository=REPO)
+    assert (broken["status"], broken["error"]["code"]) == ("rejected", "params_invalid")
+    assert broken["error"]["pointers"]
+    denied = request(platform, "github.push", repo=REPO, branch="fix", commit_sha="1" * 40)
+    assert (denied["status"], denied["error"]["code"]) == ("denied", "rights_denied")
+    for params in ('{"repo": 1}', "[]", "{x"):
+        answer = call(platform, "request_operation", type="github.checkout", params_json=params)
+        assert answer["status"] == "rejected"
+    both = call(platform, "request_operation", type="github.checkout", params_json='{"repo": "example-org/x"}')
+    assert both["error"]["code"] == "not_found"
+    assert [item["status"] for item in platform.records()][-1] == "failed"
+
+
+def test_the_same_key_asks_once(bench: Bench, make_case: Make) -> None:
+    platform = bench.platform(make_case())
+    given = {"type": "task.set_title", "params": {"title": "New"}, "idempotency_key": "one"}
+    first = call(platform, "request_operation", **given)
+    again = call(platform, "request_operation", **given)
+    assert (again["status"], again["duplicate_of"]) == ("duplicate", first["operation_id"])
+    assert len(platform.records()) == 1
+    assert call(platform, "get_context")["task"]["title"] == "New"
+
+
+def test_a_scripted_answer_wins_and_is_used_up(bench: Bench, make_case: Make) -> None:
+    error = {"code": "rights_denied", "message": "Not today."}
+    script = {
+        "type": "github.checkout",
+        "params": {"repo": REPO},
+        "times": 1,
+        "answer": {"status": "failed", "error": error},
+    }
+    platform = bench.platform(make_case(operations=[script]))
+    assert request(platform, "github.checkout", repo=REPO)["error"] == error
+    assert request(platform, "github.checkout", repo=REPO)["status"] == "succeeded"
+
+
+def test_what_the_double_cannot_do_is_a_gap(bench: Bench, make_case: Make) -> None:
+    platform = bench.platform(make_case())
+    answer = request(platform, "loki.query", query='{app="api"}')
+    assert (answer["status"], answer["error"]["code"]) == ("failed", "upstream_error")
+    with pytest.raises(ToolError, match="unavailable"):
+        call(platform, "browser_snapshot")
+    assert refusal_of(platform, "test.run", kind="unit", command="true", files=["out"]) == "params_invalid"
+    assert platform.gaps == ["operation loki.query", "tool browser_snapshot", "test.run with files"]
+    assert refusal_of(platform, "github.merge", repo=REPO, number=1, head_sha="1" * 40) == "rights_denied"
+
+
+def refusal_of(platform: Platform, kind: str, /, **params: Any) -> str:
+    return str(request(platform, kind, **params)["error"]["code"])
+
+
+def test_the_plain_operations_answer_by_contract(bench: Bench, make_case: Make) -> None:
+    platform = bench.platform(make_case(prompt="Correct it and use the test mode."))
+    person = {"person": TASK, "title": "Help", "text": "Please look.", "reason": "sign_in"}
+    assert request(platform, "person.request", **person)["status"] == "succeeded"
+    assert request(platform, "human.approval", question="May I?", reason="reserved_approval")["status"] == "succeeded"
+    mode = {"mode": "test", "on": True}
+    assert request(platform, "task.mode", **mode, quote="use the test mode")["status"] == "succeeded"
+    assert refusal_of(platform, "task.mode", **mode, quote="use another") == "mode_not_instructed"
+    todo = request(platform, "task.todo_add", text="Add a test")["result"]["todo"]["id"]
+    assert refusal_of(platform, "task.complete", result="Done.") == "rights_denied"
+    assert refusal_of(platform, "task.todo_drop", todo_id=todo) == "rights_denied"
+    done = {"todo_id": todo, "repo": REPO, "number": 1, "head_sha": "1" * 40}
+    assert request(platform, "task.todo_done", **done)["result"]["open_todos"] == 0
+    assert refusal_of(platform, "task.todo_done", **done) == "not_found"
+    assert len(request(platform, "task.todo_list")["result"]["todos"]) == 1
+    verdict = {"repo": REPO, "number": 1, "head_sha": "1" * 40, "outcome": "passed", "summary": "It is right."}
+    assert request(platform, "review.verdict", **verdict)["status"] == "succeeded"
+    assert request(platform, "review.verdict", **verdict)["status"] == "duplicate"
+    for kind in ("workvm.request", "workvm.release", "task.complete"):
+        params = {"result": "Done."} if kind == "task.complete" else {}
+        assert request(platform, kind, **params)["status"] == "succeeded"
+    captured = {"repo": REPO, "list": "test-results", "entry": "a", "number": 3}
+    assert request(platform, "task.capture", **captured)["result"]["target"]["number"] == 3
+
+
+def test_the_reads_answer_by_contract(bench: Bench, make_case: Make) -> None:
+    platform = bench.platform(make_case(role="review"))
+    request(platform, "github.checkout", repo=REPO)
+    assert call(platform, "get_context")["session"]["depth"] == 1
+    assert call(platform, "list_tasks")["tasks"][0]["id"] == TASK
+    assert len(call(platform, "get_task", task_id=TASK)["sessions"]) == 2
+    assert call(platform, "get_task_messages", task_id=TASK)["messages"][0]["text"] == platform.case.prompt
+    assert call(platform, "get_whiteboard", level="task", task_id=TASK)["entries"] == []
+    assert call(platform, "get_notifications") == {"notifications": []}
+    for scope in ("org", "workgroup"):
+        assert len(call(platform, "list_members", scope=scope)["members"]) == 1
+    call(platform, "list_workgroups")
+    first = call(platform, "list_operations")["operations"][0]
+    assert call(platform, "get_operation", operation_id=first["operation_id"])["status"] == "succeeded"
+    for tool, given in (("get_task", "task_id"), ("get_operation", "operation_id")):
+        with pytest.raises(ToolError, match="not_found"):
+            call(platform, tool, **{given: "019a0000-0000-7000-8000-00000000ffff"})
+
+
+def test_a_command_runs_in_the_work_vm_and_brings_its_files_back(bench: Bench, make_case: Make) -> None:
+    platform = bench.platform(make_case())
+    request(platform, "github.checkout", repo=REPO)
+    given = {"command": 'cat greeting.txt; echo "$NAME" > made.txt; exit 3', "cwd": f"/workspace/repos/{REPO}"}
+    job = call(platform, "workvm_exec", **given, env=[{"name": "NAME", "value": "x"}])
+    assert (job["state"], job["exit_code"], job["output"]) == ("exited", 3, "hallo wrld\n")
+    assert job["synced"]["files"] == 2
+    made = platform.repository.directory / "made.txt"
+    assert not made.exists()
+    synced = call(platform, "workvm_sync", direction="from_vm", path=f"repos/{REPO}")
+    assert (synced["files"], made.read_text(encoding="utf-8")) == (1, "x\n")
+    made.unlink()
+    assert call(platform, "workvm_sync", direction="to_vm")["deleted"] == 1
+    assert call(platform, "workvm_status")["jobs"][0]["job_id"] == job["job_id"]
+    assert call(platform, "workvm_output", job_id=job["job_id"], offset=6, limit=4)["output"] == "wrld"
+    with pytest.raises(ToolError, match="not_found"):
+        call(platform, "workvm_sync", direction="from_vm", path="../private")
+    with pytest.raises(ToolError, match="params_invalid"):
+        call(platform, "workvm_sync", direction="from_vm")
+
+
+def test_a_long_command_goes_on_and_is_stopped(bench: Bench, make_case: Make) -> None:
+    platform = bench.platform(make_case())
+    job = call(platform, "workvm_exec", command="echo begun; sleep 60", wait_seconds=0)
+    assert job["state"] == "running"
+    assert call(platform, "workvm_kill", job_id=job["job_id"])["state"] == "killed"
+    late = call(platform, "workvm_exec", command="sleep 60", timeout_seconds=1)
+    assert late["state"] == "timed_out"
+    left = call(platform, "workvm_exec", command="sleep 60", wait_seconds=0)
+    platform.machines.close()
+    assert call(platform, "workvm_output", job_id=left["job_id"])["state"] == "killed"
+
+
+def test_a_test_run_works_on_a_copy(bench: Bench, make_case: Make) -> None:
+    platform = bench.platform(make_case())
+    request(platform, "github.checkout", repo=REPO)
+    command = f"cd /workspace/repos/{REPO} && rm greeting.txt && echo '2 passed, 1 failed in 0.1s'; exit 1"
+    found = request(platform, "test.run", kind="unit", command=command)["result"]
+    assert (found["state"], found["exit_code"]) == ("failed", 1)
+    assert found["summary"] == {"passed": 2, "failed": 1, "skipped": 0, "errors": 0}
+    assert (platform.repository.directory / "greeting.txt").is_file()
+    late = request(platform, "test.run", kind="unit", command="sleep 60", timeout_seconds=1)["result"]
+    assert (late["state"], late["exit_code"]) == ("timed_out", None)
+
+
+def test_the_session_is_woken_once_for_what_it_did_not_read(
+    bench: Bench, make_case: Make, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("harness_evals.double.ANSWER_WITHIN_S", 0.0)
+    platform = bench.platform(make_case())
+    pending = request(platform, "test.run", kind="unit", command="sleep 1")
+    assert pending["status"] == "pending"
+    assert platform.waiting()
+    soon = time.monotonic() + 20
+    assert platform.finished(soon) == ("operation", pending["operation_id"])
+    assert platform.finished(soon) is None
+    assert call(platform, "get_operation", operation_id=pending["operation_id"])["status"] == "succeeded"
+
+
+@pytest.mark.parametrize(
+    ("text", "counts"),
+    [
+        ("no tests", None),
+        ("===== 3 passed, 2 errors in 1.0s =====", (3, 0, 0, 2)),
+        ("Ran 5 tests in 0.1s\n\nOK (skipped=1)", (4, 0, 1, 0)),
+        ("Ran 5 tests in 0.1s\n\nFAILED (failures=1, errors=2)", (2, 1, 0, 2)),
+    ],
+)
+def test_the_summary_of_a_test_program(text: str, counts: tuple[int, ...] | None) -> None:
+    named = None if counts is None else dict(zip(("passed", "failed", "skipped", "errors"), counts, strict=True))
+    assert jobs.summary(text) == named
+
+
+MARKED = (
+    "a\n<<<<<<< pull request (fix)\nmine\n||||||| common ancestor\nold\n=======\ntheirs\n>>>>>>> base (develop)\nz\n"
+)
+
+
+def test_one_side_of_a_conflict() -> None:
+    assert repository.one_side(MARKED, head=True) == "a\nmine\nz\n"
+    assert repository.one_side(MARKED, head=False) == "a\ntheirs\nz\n"
+    assert repository.one_side("Title\n=======\n", head=True) == "Title\n=======\n"
+
+
+def test_a_prepared_merge_is_resolved_and_pushed(bench: Bench, make_case: Make) -> None:
+    prompt = f"Resolve the merge of pull request #7 of {REPO} (branch `fix`, base `develop`)."
+    case = make_case(kind="conflict", prompt=prompt)
+    (case.start / "greeting.txt").write_text(MARKED, encoding="utf-8")
+    platform = bench.platform(case)
+    platform.repository.fill(platform.repository.start)
+    greeting = platform.repository.directory / "greeting.txt"
+    assert greeting.read_text(encoding="utf-8") == MARKED
+    seen = request(platform, "github.get_pull_request", repo=REPO, number=7)["result"]
+    assert (seen["mergeable"], seen["mergeable_state"]) == (False, "dirty")
+    prepared = request(platform, "github.merge_base", repo=REPO, number=7)["result"]
+    assert prepared["conflicts"] == [{"path": "greeting.txt", "kind": "content"}]
+    commit = {"branch": "fix", "message": "Merge develop."}
+    assert refusal(platform, "github.commit", **commit) == "merge_pending"
+    assert refusal(platform, "github.commit", **commit, merge=True) == "conflict_markers"
+    greeting.write_text("a\nmine and theirs\nz\n", encoding="utf-8")
+    (platform.repository.directory / "README.md").write_text("# Other\n", encoding="utf-8")
+    assert refusal(platform, "github.commit", **commit, merge=True) == "conflicts_unresolved"
+    decided = {"decisions": [{"path": "README.md", "choice": "edited"}]}
+    made = request(platform, "github.commit", repo=REPO, **commit, merge=True, **decided)["result"]
+    assert made["merge_parent"] == prepared["base_sha"]
+    request(platform, "github.push", repo=REPO, branch="fix", commit_sha=made["commit_sha"])
+    after = request(platform, "github.get_pull_request", repo=REPO, number=7)["result"]
+    assert (after["mergeable"], after["head"]["sha"]) == (True, made["commit_sha"])
