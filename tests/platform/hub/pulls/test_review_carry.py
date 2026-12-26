@@ -484,7 +484,8 @@ def test_the_statements_read_by_key_with_many_records(
         (store.REVIEW_CARRIES, head),
     ):
         plan = "\n".join(row[0] for row in writer.execute("EXPLAIN (ANALYZE) " + query, params).fetchall())
-        assert "Seq Scan on pull_record" not in plan, plan
+        # the comparisons are an empty table here: PostgreSQL reads it whole
+        assert "Seq Scan on pull_record " not in plan, plan
         took = float(plan.rsplit("Execution Time: ", 1)[1].split()[0])
         assert took < 100, plan
     assert len(review_carry.due(writer, [scene.repo])) == 193 * 2

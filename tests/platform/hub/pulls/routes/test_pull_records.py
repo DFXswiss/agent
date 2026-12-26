@@ -16,7 +16,7 @@ import pytest
 from agent_hub import features
 from agent_hub.crypto.ids import uuid7
 from agent_hub.features import Switches
-from agent_hub.pulls import read
+from agent_hub.pulls import read, review_carry
 from agent_hub.records import lists, store
 from agent_hub.records.store import Finding, NewRecord
 from tests.platform.hub.contexts.support import NOT_CONTRACT
@@ -138,6 +138,28 @@ def test_the_pull_request_names_its_counts_and_the_records_at_its_head(desk: Des
     moved = get(desk, pull_path(desk))
     assert moved["counts"]["open_blockers"] == 0
     assert [(item["kind"], item["head_sha"]) for item in moved["head_records"]] == [("review", SHA_B)]
+
+
+def test_the_pull_request_names_a_review_carried_over_and_one_that_lapsed(desk: Desk, seed: Seed) -> None:
+    """ADR-2930: the hub compared the head with the two heads its reviews name and kept what it found."""
+    world = World(desk, seed)
+    seed.pull(str(world.repo), 2, head_sha=SHA_A)
+    first, second = world.review(1, head=SHA_B), world.review(2, head=SHA_B, seconds=1)
+    found = (review_carry.Judged("lists", None, "1" * 40, "2" * 40), review_carry.Judged(reason="own_change"))
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        for record, judged in zip((first, second), found, strict=True):
+            assert record.run is not None
+            due = review_carry.Due(world.org, world.repo, REPO, 1, "develop", SHA_A, record.run, record.id, SHA_B)
+            assert review_carry.keep(connection, due, judged, switches=desk.hub.config.features, now=seed.now)
+    answer = get(desk, pull_path(desk))
+    (carried,) = answer["head_records"]
+    assert (carried["kind"], carried["head_sha"], carried["review"]["run"]) == ("review", SHA_A, 1)
+    assert carried["review"]["carried"] == {"record_id": str(first.id), "head_sha": SHA_B, "proof": "lists"}
+    assert [(item["run"], item["proof"], item["reason"], item["record_id"]) for item in answer["review_carry"]] == [
+        (1, "lists", None, str(first.id)),
+        (2, None, "own_change", str(second.id)),
+    ]
+    assert get(desk, pull_path(desk, 2))["review_carry"] == []  # another pull request at the same head
 
 
 def test_the_records_of_a_pull_request_newest_first_in_pages(

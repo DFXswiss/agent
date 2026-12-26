@@ -130,6 +130,33 @@ describe('the records of the head', () => {
     expect(document.body.textContent).not.toMatch(/can merge/i);
   });
 
+  it('names the head a review was carried over from and why the other one lapsed (ADR-2930)', async () => {
+    const t = await taskWorld();
+    const record = reviewRecord(R1, 1, {});
+    const review = { ...record.review, carried: { record_id: R3, head_sha: OLD, proof: 'lists' } };
+    const compared = { reviewed_head: OLD, at: AT };
+    t.client.on(PULL_ROUTE(t), () =>
+      pullAnswer({
+        head_records: [{ ...record, review }],
+        counts: counts(0, 0),
+        review_carry: [
+          { ...compared, run: 1, record_id: R3, proof: 'lists', reason: null },
+          { ...compared, run: 2, record_id: R4, proof: null, reason: 'own_change' },
+        ],
+      }),
+    );
+    features(t, { pull_records: true });
+    show(t);
+    const carried = await screen.findByTestId('records.review.carried');
+    expect(carried).toHaveAttribute('data-head', OLD);
+    expect(carried).toHaveAttribute('data-proof', 'lists');
+    expect(carried).toHaveTextContent(OLD.slice(0, 7));
+    const lapsed = screen.getAllByTestId('records.review.lapsed');
+    expect(lapsed).toHaveLength(1);
+    expect(lapsed[0]).toHaveAttribute('data-run', '2');
+    expect(lapsed[0]).toHaveTextContent("the pull request's own change is no longer the same");
+  });
+
   it('says that the platform keeps no records of a pull request the hub has no row of', async () => {
     const t = await taskWorld();
     features(t, { pull_records: true });

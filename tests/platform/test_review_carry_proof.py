@@ -1,0 +1,169 @@
+"""`scripts/review_carry_proof.py` (ADR-2930): the hub's comparison of two heads, made in a clone. Each case is a
+history of its own: a pull request that renewed a row of a list, added a Markdown entry and changed a line of code, and
+a develop that did the same elsewhere, so a merge of it conflicts in both lists."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from agent_hub.pulls import lists, review_carry
+from tests.platform.conftest import REPO_ROOT
+
+SCRIPT = REPO_ROOT / "scripts" / "review_carry_proof.py"
+LIST, SPEC = "docs/platform/test-results.csv", "docs/platform/spec/03-api.md"
+CODE = "".join(f"line {number}\n" for number in range(1, 41))
+
+
+def rows(a: int, b: int) -> str:
+    return "test,last_run,duration_seconds,cpu_cores,result,ignored_until\n" + "".join(
+        f"\n{name},2026-12-{day:02d}T10:00:00Z,1.000,1,pass,\n" for name, day in (("a", a), ("b", b))
+    )
+
+
+def spec(*entries: str) -> str:
+    return "# API\n\n" + "".join(f"- {entry}\n" for entry in ("one", "two", *entries))
+
+
+OWN = CODE.replace("line 5\n", "line 5 own\n")
+MERGED = {
+    "code.py": "top\n" + OWN.replace("line 35\n", "line 35 base\n"),
+    LIST: rows(10, 12),
+    SPEC: spec("base", "own"),
+}
+"""What a merge of develop into the pull request makes of the files when it keeps both sides."""
+
+
+class Clone:
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self.git("init", "-q", "-b", "develop")
+        fork = self.commit({"code.py": CODE, LIST: rows(1, 1), SPEC: spec()})
+        self.git("switch", "-qc", "pull")
+        self.reviewed = self.commit({"code.py": OWN, LIST: rows(10, 1), SPEC: spec("own")})
+        self.git("switch", "-q", "--detach", fork)
+        self.git("switch", "-qC", "develop")
+        base = "top\n" + CODE.replace("line 35\n", "line 35 base\n")
+        self.commit({"code.py": base, LIST: rows(1, 12), SPEC: spec("base")})
+
+    def git(self, *arguments: str, check: bool = True) -> str:
+        identity = ("-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false")
+        env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull}
+        done = subprocess.run(
+            ["git", *identity, *arguments], cwd=self.root, env=env, capture_output=True, text=True, check=check
+        )
+        return done.stdout.strip()
+
+    def commit(self, files: dict[str, str]) -> str:
+        for name, text in files.items():
+            (self.root / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / name).write_text(text, encoding="utf-8")
+        self.git("add", "-A")
+        self.git("commit", "-q", "--allow-empty", "-m", "state")
+        return self.git("rev-parse", "HEAD")
+
+    def merge(self, files: dict[str, str] | None = None, *, onto: str = "", other: str = "develop") -> str:
+        """The merge of `other` into the reviewed head (or `onto`), with these files as its result."""
+        self.git("switch", "-q", "--detach", onto or self.reviewed)
+        self.git("merge", "-q", "--no-commit", "--no-ff", other, check=False)
+        return self.commit(files or {})
+
+    def judge(self, head: str, *more: str) -> tuple[int, dict[str, Any]]:
+        done = subprocess.run(
+            [sys.executable, "-I", str(SCRIPT), self.reviewed, head, "--base", "develop", *more],
+            cwd=self.root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        return done.returncode, json.loads(done.stdout) if done.stdout else {"error": done.stderr}
+
+
+@pytest.fixture
+def clone(tmp_path: Path) -> Clone:
+    return Clone(tmp_path)
+
+
+def test_a_merge_that_keeps_both_sides_keeps_the_review(clone: Clone) -> None:
+    head = clone.merge(MERGED)
+    code, found = clone.judge(head)
+    assert (code, found["valid"], found["proof"], found["kept"]) == (0, True, "lists", [SPEC, LIST])
+    # a second take-in is compared with the reviewed head as well, and both sides may have renewed one row
+    clone.git("switch", "-q", "develop")
+    clone.commit({LIST: rows(20, 12), "new.py": "x\n"})
+    assert clone.judge(clone.merge({LIST: rows(20, 12)}, onto=head))[0] == 0
+    assert clone.judge(clone.merge({LIST: rows(10, 12)}, onto=head))[1]["files"] == [LIST]
+
+
+def test_a_merge_without_a_conflict_is_the_same_patch(clone: Clone) -> None:
+    clone.git("switch", "-q", "--detach", "pull~1")
+    clone.git("switch", "-qC", "develop")
+    clone.commit({"code.py": "top\n" + CODE, "logo.bin": "\0develop"})
+    code, found = clone.judge(clone.merge())
+    assert (code, found["proof"], found["kept"]) == (0, "patch", [])
+
+
+@pytest.mark.parametrize(
+    ("files", "changed"),
+    [
+        ({"code.py": MERGED["code.py"].replace("5 own", "5 other")}, "code.py"),
+        ({"code.py": MERGED["code.py"] + "extra\n"}, "code.py"),
+        ({"extra.py": "x\n"}, "extra.py"),
+        ({LIST: rows(10, 1)}, LIST),
+        ({LIST: rows(1, 12)}, LIST),
+        ({SPEC: spec("own")}, SPEC),
+        ({SPEC: spec("base")}, SPEC),
+        ({SPEC: "# API\n- own\n\n- one\n- two\n- base\n"}, SPEC),
+    ],
+)
+def test_every_other_result_of_the_merge_voids_it(clone: Clone, files: dict[str, str], changed: str) -> None:
+    code, found = clone.judge(clone.merge(MERGED | files))
+    assert (code, found["reason"], found["files"]) == (1, "own_change", [changed])
+
+
+def own_commit(clone: Clone) -> str:
+    clone.merge(MERGED)
+    return clone.commit({"new.py": "x\n"})
+
+
+def other_branch(clone: Clone) -> str:
+    clone.git("switch", "-q", "--detach", "develop")
+    clone.git("switch", "-qc", "other")
+    clone.commit({"other.py": "x\n"})
+    return clone.merge(MERGED, other="other")
+
+
+def too_many(clone: Clone) -> str:
+    head = clone.merge(MERGED)
+    for number in range(review_carry.MAX_STEPS):
+        clone.git("switch", "-q", "develop")
+        clone.commit({"develop.py": f"{number}\n"})
+        head = clone.merge(onto=head)
+    return head
+
+
+@pytest.mark.parametrize("make", [own_commit, other_branch, too_many])
+def test_commits_that_are_no_merges_of_develop_void_it(clone: Clone, make: Callable[[Clone], str]) -> None:
+    code, found = clone.judge(make(clone))
+    assert (code, found["reason"]) == (1, make.__name__)
+
+
+def test_an_argument_that_names_no_commit_is_refused(clone: Clone) -> None:
+    code, found = clone.judge("gone")
+    assert code == 2
+    assert "gone" in found["error"] or "single revision" in found["error"]
+
+
+def test_the_script_has_the_limits_and_lists_of_the_hub() -> None:
+    text = SCRIPT.read_text(encoding="utf-8")
+    assert f"MAX_STEPS = {review_carry.MAX_STEPS}\n" in text
+    assert f"MAX_FILES = {review_carry.MAX_FILES}\n" in text
+    named = {path for paths in (*lists.PATHS.values(), lists.DEFAULT) for path in paths.values()}
+    assert all(f'"{path}",\n' in text for path in named)

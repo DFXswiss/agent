@@ -8,8 +8,9 @@
 // - `readPull`: `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}`, the hub's row of the pull request with what the
 //   records add to it while the hub's switch `pull_records` is on: the review record of each run and the newest record
 //   of every other kind at the head (`head_records`, at most `HEAD_RECORDS`), the hub's comparison of the head with the
-//   reviewed heads (`review_carry`, ADR-2930) and the counts the hub keeps (`counts`); and, while the hub serves it, the stored decision (`decision`). A hub whose answer has no `head_records` serves no
-//   records (`served` false), and the page says nothing of them. `404 not_found`: the hub keeps no row of the pull
+//   reviewed heads (`review_carry`, ADR-2930) and the counts the hub keeps (`counts`); and, while the hub serves it, the
+//   stored decision (`decision`). A hub whose answer has no `head_records` serves no records (`served` false), and the
+//   page says nothing of them. `404 not_found`: the hub keeps no row of the pull
 //   request (outside the core repositories).
 // - `readRecords`: `GET …/records?before=` - the records newest first, 50 a page, `before` the `next` of the page
 //   before (`{records, next}`).

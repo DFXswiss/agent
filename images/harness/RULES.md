@@ -1075,8 +1075,8 @@ rule yet, it holds all the same.
   There the platform starts the light checks (format, lint, types, build, unit tests without services) of a head
   itself once it stored that record, on a draft as well, and the label `ci` starts nothing: never set it to start a
   check.
-  There a later head gets its own Review 1 and Review 2 records in place of a reduced review, except a head that only
-  takes `develop` in (section "Where records decide").
+  There a later head gets its own Review 1 and Review 2 records in place of a reduced review.
+  A head that only takes `develop` in keeps the records of the earlier head (section "Where records decide").
 <!-- switch end -->
 <!-- switch: pull_records -->
 
