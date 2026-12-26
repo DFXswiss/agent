@@ -131,6 +131,18 @@ async def _in_transaction[T](context: HubContext, work: Callable[[Any], T]) -> T
     return await asyncio.to_thread(run)
 
 
+def _on_its_own[T](context: HubContext, statement: Callable[[Any], T]) -> T:
+    """`statement(connection)`, one reading statement without a transaction around it (autocommit, ADR-1191): no
+    `BEGIN` and `COMMIT`, each a round trip that waits for the process's interpreter again under load."""
+    with context.pool.connection() as connection:
+        connection.autocommit = True
+        try:
+            return statement(connection)
+        finally:
+            if not connection.closed:
+                connection.autocommit = False
+
+
 async def _refuse(context: HubContext, reason: str) -> HubError:
     """Count the refusal in a transaction of its own (the error rolls back nothing it needs); its error."""
     now = context.clock()
@@ -177,13 +189,7 @@ def _verified(
     to the pool before the HMACs (one per active secret over up to `MAX_BODY`), then the parse and the digest only for
     a delivery a secret verified. GitHub signs with the text pasted into its form, which is the secret's hex (the
     create route answers `secret.hex()`)."""
-    with context.pool.connection() as connection:
-        connection.autocommit = True
-        try:
-            hooks = store.active_secrets(connection, now)
-        finally:
-            if not connection.closed:
-                connection.autocommit = False
+    hooks = _on_its_own(context, lambda connection: store.active_secrets(connection, now))
     index = deliveries.signature_valid(signature, body, [deliveries.pasted_key(hook.secret) for hook in hooks])
     if index is None:
         return None
@@ -270,7 +276,7 @@ async def get_events(
     if principal.attributes.get("kind") != PLATFORM:  # read with the key: no statement (`keys.resolve_device`)
         raise HubError("forbidden")
     now, position = context.clock(), None if after is None else int(after)
-    return await _in_transaction(context, lambda connection: store.feed(connection, position, now))
+    return await asyncio.to_thread(_on_its_own, context, lambda connection: store.feed(connection, position, now))
 
 
 def _user(principal: Any) -> UUID:

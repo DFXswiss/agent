@@ -323,12 +323,15 @@ async def _device_work[T](
 async def _device_read[T](
     context: HubContext, principal: Any, work: Callable[[Any, DeviceView, UUID], T], *, whole: bool = False
 ) -> T:
-    """`work(connection, view, device)` of a device's read of the pull request records (core-pulls, core-reviews) and of
-    its conflict watch (pr-watch) in one worker thread, each statement on its own (autocommit), ADR-1191: no `BEGIN`,
-    isolation level and `COMMIT` around statements that each read one consistent snapshot - the view in one statement
-    (`access.device_view_read`), then the work's own. Those of the records read their facts in one statement; the
-    conflict watch adds to the links of its first statement what its later ones find for each of them (the auto-merge
-    state, a running fix) and the waiting notices, each true at its own moment, as the device's next read finds it.
+    """`work(connection, view, device)` of a device's read in one worker thread, each statement on its own
+    (autocommit), ADR-1191: no `BEGIN`, isolation level and `COMMIT` around statements that each read one consistent
+    snapshot - the view in one statement (`access.device_view_read`), then the work's own. Those of the pull request
+    records (core-pulls, core-reviews), of a link and of a checkpoint read their facts in one statement; a chunk is read
+    by its key after its checkpoint, which never changes once complete (one that expires between the two is `404
+    not_found`, as a moment later); the core repositories and the installation's are two lists the hub keeps apart; a
+    fix order is read with its session, then the pull request it names; the conflict watch (pr-watch) adds to the links
+    of its first statement what its later ones find for each of them (the auto-merge state, a running fix) and the
+    waiting notices. Each is true at its own moment, as the device's next read finds it.
     Three round trips fewer than `_device_work`, each of which waited for the database and then for the process's
     interpreter again under the hub's load. `whole`: every answer is received in one call (`db.whole.whole_results`),
     for a work whose statements answer many rows."""
@@ -411,11 +414,8 @@ async def post_commit(context: Context, principal: ActiveDevice, object: str, bo
 @router.get("/v1/device/contexts/{object}", auth="device", right="device:wg", read_resource="device.context")
 async def get_object(context: Context, principal: ActiveDevice, object: str) -> dict[str, Any]:
     object_id = path_id(object)
-    return await _device_work(
-        context,
-        principal,
-        lambda connection, view, _device: store.get_object(connection, view, object_id),
-        read=True,
+    return await _device_read(
+        context, principal, lambda connection, view, _device: store.get_object(connection, view, object_id)
     )
 
 
@@ -427,11 +427,8 @@ async def get_object(context: Context, principal: ActiveDevice, object: str) -> 
 )
 async def get_chunk(context: Context, principal: ActiveDevice, object: str, index: str) -> dict[str, Any]:
     object_id, number = path_id(object), _number(index, INDEX_RE)
-    return await _device_work(
-        context,
-        principal,
-        lambda connection, view, _device: store.get_chunk(connection, view, object_id, number),
-        read=True,
+    return await _device_read(
+        context, principal, lambda connection, view, _device: store.get_chunk(connection, view, object_id, number)
     )
 
 
@@ -464,11 +461,10 @@ async def get_device_pr_link(
     context: Context, principal: ActiveDevice, wg: str, epoch: str, tag: str
 ) -> dict[str, Any]:
     wg_id, number, found = _link_path(wg, epoch, tag)
-    return await _device_work(
+    return await _device_read(
         context,
         principal,
         lambda connection, view, _device: store.device_pr_link(connection, view, wg_id, number, found),
-        read=True,
     )
 
 
@@ -887,11 +883,10 @@ async def get_core_repos(context: Context, principal: ActiveDevice) -> dict[str,
     it in `hub.installation_reach`), all from the database."""
     core_org, every = context.config.core_repos_org, outside.on(context.config.features)
     now = context.clock()
-    return await _device_work(
+    return await _device_read(
         context,
         principal,
         lambda connection, view, _device: tasks.device_list(connection, view, core_org, now, all_repositories=every),
-        read=True,
     )
 
 
