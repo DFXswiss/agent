@@ -395,9 +395,9 @@ GET /v1/device/contexts/{object},185.5,2026-12-24T08:58:08.098Z,2027-01-24T00:00
 
 GET /v1/device/contexts/{object}/chunks/{index},163.1,2026-12-24T08:58:08.308Z,2027-01-24T00:00:00Z
 
-PUT /v1/device/contexts/{object}/chunks/{index},9.4,2026-12-25T09:15:42.367Z,
+PUT /v1/device/contexts/{object}/chunks/{index},9.9,2026-12-26T12:55:04.595Z,
 
-POST /v1/device/contexts/{object}/commit,372.4,2026-12-24T08:58:05.907Z,2027-01-24T00:00:00Z
+POST /v1/device/contexts/{object}/commit,4.3,2026-12-26T12:55:08.491Z,
 
 GET /v1/device/core-local-ci/{owner}/{name}/{number},6.9,2026-12-24T19:10:49.635Z,
 
@@ -407,9 +407,9 @@ GET /v1/device/core-repos,148.9,2026-12-24T08:58:09.199Z,2027-01-24T00:00:00Z
 
 GET /v1/device/core-reviews/{owner}/{name}/{head},5.8,2026-12-25T01:25:02.999Z,
 
-GET /v1/device/credentials/{owner}/{kind},175.3,2026-12-24T08:58:08.707Z,2027-01-24T00:00:00Z
+GET /v1/device/credentials/{owner}/{kind},2.1,2026-12-26T12:55:19.207Z,
 
-PUT /v1/device/credentials/{owner}/{kind},4.8,2026-12-24T21:09:34.999Z,
+PUT /v1/device/credentials/{owner}/{kind},4.3,2026-12-26T12:55:41.300Z,
 
 GET /v1/device/early-stop-rule,0,0,2027-01-24T00:00:00Z
 
@@ -659,21 +659,21 @@ DELETE /v1/me/approval-passkeys/{credential_id},0,0,2027-01-24T00:00:00Z
 
 GET /v1/me/attention/summary,3.5,2026-12-25T05:17:08.669Z,
 
-GET /v1/me/audit,2.9,2026-12-24T20:20:23.623Z,
+GET /v1/me/audit,1.5,2026-12-26T12:55:59.059Z,
 
 GET /v1/me/bundles/recovery,4.8,2026-12-24T20:24:21.188Z,
 
 PUT /v1/me/bundles/{slot},9.7,2026-12-24T21:07:37.970Z,
 
-GET /v1/me/credentials,3.5,2026-12-24T20:20:28.934Z,
+GET /v1/me/credentials,1.8,2026-12-26T12:56:18.879Z,
 
 POST /v1/me/credentials/rotate,10.3,2026-12-24T20:59:36.113Z,
 
-DELETE /v1/me/credentials/{kind},15.3,2026-12-24T20:13:27.435Z,
+DELETE /v1/me/credentials/{kind},3.9,2026-12-26T12:56:37.559Z,
 
-GET /v1/me/credentials/{kind},2.5,2026-12-24T19:16:06.431Z,
+GET /v1/me/credentials/{kind},1.7,2026-12-26T12:57:03.988Z,
 
-PUT /v1/me/credentials/{kind},21.3,2026-12-24T17:28:22.916Z,
+PUT /v1/me/credentials/{kind},8.5,2026-12-26T12:57:09.135Z,
 
 GET /v1/me/devices,2.0,2026-12-24T20:24:29.577Z,
 
@@ -1173,7 +1173,7 @@ GET /v1/subscriptions/{id}/limits,2.9,2026-12-24T20:40:02.499Z,
 
 GET /v1/support/releases,0,0,2027-01-24T00:00:00Z
 
-POST /v1/tasks,21.4,2026-12-25T00:16:59.690Z,
+POST /v1/tasks,19.8,2026-12-26T12:57:51.928Z,
 
 POST /v1/tasks/rank,0,0,2027-01-24T00:00:00Z
 
@@ -1237,7 +1237,7 @@ PUT /v1/tasks/{task}/pin,0,0,2027-01-24T00:00:00Z
 
 PUT /v1/tasks/{task}/placement,8.2,2026-12-24T21:11:57.028Z,
 
-POST /v1/tasks/{task}/prompts,474.8,2026-12-24T08:57:02.497Z,2027-01-24T00:00:00Z
+POST /v1/tasks/{task}/prompts,12.4,2026-12-26T12:58:09.400Z,
 
 POST /v1/tasks/{task}/prompts/{event}/withdraw,8.4,2026-12-24T21:06:04.532Z,
 
@@ -1313,9 +1313,9 @@ PUT /v1/workgroups/{wg}/agent-profiles/{name},0,0,2027-01-24T00:00:00Z
 
 GET /v1/workgroups/{wg}/attachments/{object}/chunks/{index},0,0,2027-01-24T00:00:00Z
 
-PUT /v1/workgroups/{wg}/attachments/{object}/chunks/{index},2.6,2026-12-25T09:15:51.175Z,
+PUT /v1/workgroups/{wg}/attachments/{object}/chunks/{index},2.3,2026-12-26T12:58:14.238Z,
 
-POST /v1/workgroups/{wg}/attachments/{object}/commit,3.7,2026-12-24T19:45:39.984Z,
+POST /v1/workgroups/{wg}/attachments/{object}/commit,3.7,2026-12-26T12:58:18.145Z,
 
 GET /v1/workgroups/{wg}/auto-merge,0,0,2027-01-24T00:00:00Z
 

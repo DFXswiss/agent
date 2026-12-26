@@ -4,16 +4,19 @@ makes answers within 100 ms for each single call, and so does every statement of
 The volume: an audit of `ROWS` rows, in which every `VERSION_EVERY`th is one more version of the measured state and five
 times as many are versions of the user's other records (an orchestrator writes its state on every pass, and no audit
 row is ever deleted, E-66), and `RECORDS` records of other owners. The four documents are as large as their contracts
-allow. No production row was read: the figure is an estimate above production's.
+allow. Production's audit is longer (`tests/platform/hub/audit_api/test_verify_timing.py`), but a page of versions reads
+a range of the index `audit_account_credential`, whose length is the number of versions of that one record: 10,000 here,
+an estimate above production's, where nobody has stored the mission yet.
 
 Measured are the reads, the writes and the deletion of the documents, the refusal of a session of a task, the versions
 of the state (`GET /v1/me/audit?credential=`: the newest page, the largest page, a page deep in the history and another
-person's record), the same list without that filter and the rotation that seals all four documents again. Each figure is taken twice: from the request to
-the last byte at the client, and by the hub itself (`agent_hub.http.timing`, the measure of ADR-1191 section 2) with
-the longest statement; the bound holds for both."""
+person's record), the same list without that filter and the rotation that seals all four documents again. Each figure is
+taken twice: from the request to the last byte at the client, and by the hub itself (`agent_hub.http.timing`, the
+measure of ADR-1191 section 2) with the longest statement; the bound holds for both."""
 
 from __future__ import annotations
 
+from functools import partial
 from typing import Any
 
 import psycopg
@@ -27,12 +30,13 @@ from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.credentials.login_timing import BOUND, TRIES, report, slowest, slowest_sent, status
 from tests.platform.hub.credentials.support import Desk, Json
 from tests.platform.hub.credentials.test_orchestrator_mission import _in_session
+from tests.platform.hub.models.test_program_limits_timing import deferred_indexes
 from tests.platform.hub.quiet import quiet
 from tests.platform.hub.subscriptions.test_org_program_subscription_timing import _at_hub
 
-ROWS = 1_000_000
+ROWS = 500_000
 VERSION_EVERY = 50
-"""Every so many rows of the audit are one more version of the state: 20,000 versions."""
+"""Every so many rows of the audit are one more version of the state: 10,000 versions."""
 RECORDS = 100_000
 """Records of other owners (`hub.credential`)."""
 SEEDED = ("hub.audit", "hub.credential")
@@ -78,11 +82,15 @@ def state(desk: Desk, owner: psycopg.Connection[Any]) -> str:
     for record in stored.values():
         status(desk.put(writer, record, 0), 200)
     found = str(stored[STATE]["header"]["id"])
-    with statement_budget.fixture_setup("mission_volume"), owner.transaction():
+    with statement_budget.fixture_setup("mission_volume"), deferred_indexes(owner, ("audit",)):
         values = {"user": writer.id, "org": desk.scene.org, "record": found, "every": VERSION_EVERY, "count": ROWS}
         owner.execute(_AUDIT, values)
         owner.execute(_RECORDS, {"record": small["header"]["id"], "count": RECORDS})
     return found
+
+
+def _expect(actor: Any, url: str, code: int) -> None:
+    status(actor.browser.get(url), code)
 
 
 def _newer(desk: Desk, kind: str) -> tuple[Json, int]:
@@ -142,11 +150,13 @@ def test_the_calls_of_the_mission_answer_within_100_ms(
     }
     for kind in BODIES:
         one = f"{path}/{kind}"
-        figures[f"GET {one}"] = slowest(lambda url=one: status(writer.browser.get(url), 200))
-        figures[f"GET {one} (session: 403)"] = slowest(lambda url=one: status(session.browser.get(url), 403))
-        figures[f"PUT {one}"] = slowest_sent(
-            lambda name=kind: _newer(desk, name), lambda newer: status(desk.put(writer, *newer), 200)
-        )
+
+        def sent(newer: tuple[Json, int]) -> None:
+            status(desk.put(writer, *newer), 200)
+
+        figures[f"GET {one}"] = slowest(partial(_expect, writer, one, 200))
+        figures[f"GET {one} (session: 403)"] = slowest(partial(_expect, session, one, 403))
+        figures[f"PUT {one}"] = slowest_sent(partial(_newer, desk, kind), sent)
 
     current = [1]
 

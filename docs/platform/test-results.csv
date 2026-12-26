@@ -97,7 +97,7 @@ hub/credentials: own login occupancy,2026-12-24T20:52:10Z,181.125,4,pass,
 
 hub/credentials: program login,2026-12-25T02:30:06Z,248.329,4,pass,
 
-hub/crypto and db,2026-12-25T17:40:23Z,101.158,2,pass,
+hub/crypto and db,2026-12-26T12:52:09Z,98.388,2,pass,
 
 hub/dates and events,2026-12-25T18:35:10Z,217.419,2,pass,
 
@@ -295,9 +295,9 @@ runner/ci,2026-12-24T21:50:06Z,80.644,4,pass,
 
 runner/contexts,2026-12-25T09:13:17Z,107.291,2,pass,
 
-runner/credentials,2026-12-25T05:31:22Z,94.717,2,pass,
+runner/credentials,2026-12-26T12:44:24Z,93.143,2,pass,
 
-runner/crypto,2026-12-25T14:43:11Z,32.517,2,pass,
+runner/crypto,2026-12-26T12:45:28Z,34.857,2,pass,
 
 runner/doctor and enroll,2026-12-24T21:08:34Z,72.935,1,pass,
 
@@ -377,7 +377,7 @@ tool/agents and models,2026-12-24T13:38:41Z,344.025,4,pass,
 
 tool/attention and boards,2026-12-24T14:11:06Z,201.127,4,pass,
 
-tool/basics,2026-12-25T05:32:58Z,31.068,4,pass,
+tool/basics,2026-12-26T12:46:04Z,54.177,2,pass,
 
 tool/billing and costs,2026-12-24T13:57:43Z,150.343,4,pass,
 
@@ -413,7 +413,7 @@ web core/basics,2026-12-25T04:40:00Z,3.962,4,pass,
 
 web core/costs and subscriptions,2026-12-25T11:38:53Z,6.648,2,pass,
 
-web core/crypto and log,2026-12-25T13:36:11Z,14.446,2,pass,
+web core/crypto and log,2026-12-26T12:46:51Z,17.783,2,pass,
 
 web core/monitoring and release,2026-12-25T15:39:58Z,1.015,2,pass,
 
@@ -493,7 +493,7 @@ web e2e/work management,2026-12-19T07:28:30Z,216.247,4,pass,2027-01-24T00:00:00Z
 
 web ui/agents and chat,2026-12-24T15:58:45Z,31.184,4,pass,
 
-web ui/basics,2026-12-25T11:37:18Z,88.757,1,pass,
+web ui/basics,2026-12-26T12:47:28Z,79.143,2,pass,
 
 web ui/calm pages and shell,2026-12-24T15:59:20Z,8.600,4,pass,
 
@@ -501,7 +501,7 @@ web ui/costs and subscriptions,2026-12-25T09:00:55Z,44.966,2,pass,
 
 web ui/monitoring and devices,2026-12-25T12:21:57Z,12.310,4,pass,
 
-web ui/organization and members,2026-12-25T12:22:56Z,22.585,4,pass,
+web ui/organization and members,2026-12-26T12:49:47Z,22.428,2,pass,
 
 web ui/pulls and release,2026-12-24T23:38:59Z,12.939,4,pass,
 
