@@ -2518,6 +2518,14 @@
       "group": "read"
     },
     {
+      "action": "read.org.github",
+      "group": "read"
+    },
+    {
+      "action": "read.org.github_entries",
+      "group": "read"
+    },
+    {
       "action": "read.org.release_reviews",
       "group": "read"
     },
