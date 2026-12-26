@@ -1,0 +1,13 @@
+{
+  "found": true,
+  "name": "task.set_title",
+  "allowed": true,
+  "parameters": [
+    {
+      "name": "title",
+      "type": "string",
+      "required": true,
+      "description": "one line"
+    }
+  ]
+}

@@ -2,8 +2,10 @@
 
 The control process renders ``/run/agent-guest/harness/<session_id>.md`` (root, 0444, directory 0711) = the static
 rules ``/opt/agent-guest/harness/RULES.md`` + the context of this session; Claude Code gets it through
-``--append-system-prompt-file``. ``harness_version`` is the SHA-256 hex of ``RULES.md`` (journaled in
-``session.state``).
+``--append-system-prompt-file``. Beside ``RULES.md`` lies the reference (ADR-2944), the rules a session reads on demand
+with the tool ``get_reference`` (``reference.py``): ``topics/<topic>.md`` and ``operations/<operation type>.md``, each
+starting with the line ``<!-- when: <when to read it> -->``. ``harness_version`` is the SHA-256 hex over ``RULES.md``
+and every file of the reference (journaled in ``session.state``).
 
 The file reaches the model only when a conversation starts. Claude Code (2.1.330) keeps the system prompt of a
 conversation in its transcript and reuses it on ``--resume``, ignoring a new ``--append-system-prompt-file``: a
@@ -50,8 +52,13 @@ Interface:
 
 * ``SessionFacts`` - the guest-side facts of blocks 3, 5 and 6 (``profile_name``: the name of the session's rights
   profile, None without one; ``brief``: the profile's ``brief``, None without one)
-* ``load_rules(path=RULES_FILE) -> Rules`` - text and ``harness_version`` (the SHA-256 of the file, whichever switches
-  are on)
+* ``load_rules(path=RULES_FILE) -> Rules`` - text, ``harness_version`` (over the files, whichever switches are on) and
+  the reference beside the file (``topics``, ``operations``)
+* ``Audience`` - who reads the rules, derived from what the start request holds (``Audience.of(depth, profile)``)
+* ``addressed(text, audience) -> str`` - the rules as this audience reads them: a block between
+  ``<!-- for: <terms> -->`` and ``<!-- for end -->`` holds while every term holds and no ``!term`` does. A ``for`` block
+  may contain switch blocks, never the other way round
+* ``selected(text, audience, switches) -> str`` - ``addressed`` and then ``switched``: what a session reads
 * ``switched(text, on=frozenset()) -> str`` - the rules as a session reads them while the switches ``on`` are on: a
   block between ``<!-- switch: <condition> -->`` and ``<!-- switch end -->`` holds while every switch its condition
   names is on and every ``!name`` is off (only ``RULE_SWITCHES``, blocks not nested); the marker lines never reach a
@@ -80,10 +87,12 @@ import json
 import os
 import re
 import tempfile
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+from agent_guest import profiles
 
 RULES_FILE = "/opt/agent-guest/harness/RULES.md"
 FILE_MODE = 0o444
@@ -153,6 +162,29 @@ SWITCH_LINE = re.compile(r"<!-- switch: (!?[a-z_]+(?: !?[a-z_]+)*) -->")
 """The line that opens a block of the rules file: its lines hold while every named switch is on and every ``!name`` is
 off."""
 SWITCH_END = "<!-- switch end -->"
+FOR_LINE = re.compile(r"<!-- for: (\S+(?: \S+)*) -->")
+"""The line that opens a block for some sessions only (``addressed``): its lines hold while every term holds and no
+``!term`` does - a conjunction, like ``SWITCH_LINE``; an alternative is a second block."""
+FOR_END = "<!-- for end -->"
+FOR_START = "<!-- for"
+WHEN_LINE = re.compile(r"<!-- when: (\S(?:.*\S)?) -->")
+"""The first line of every reference file: when to read it."""
+ROLE_TERMS = frozenset({"main", "subagent", "hosted", "analysis", "orchestrator"})
+"""The roles: a main session or a subagent, and the three main sessions with a brief of their own (blocks 5 to 5b)."""
+MODE_TERMS = frozenset({"monitor", "coordinator"})
+"""The working modes a block may name. The guest does not know them reliably: the runner writes them as text into the
+context (``agent_runner.modes.session_request``), a person or the hub switches them while the session runs, and a
+resumed conversation keeps its first prompt. So a mode never hides a rule: ``mode`` and ``!mode`` both hold."""
+TOOL_PREFIX = "tool:"
+TOOL_TERMS = frozenset(TOOL_PREFIX + name for name in profiles.ORCHESTRATOR_WITHHELD)
+"""The agent's own tools a profile can withhold (``profiles.disallowed_tools``). ``WebSearch`` is none of them: it also
+depends on the model access, which the rules state."""
+OP_PREFIX = "op:"
+OP_TERM = re.compile(r"op:[a-z0-9_]+(?:\.[a-z0-9_]+)+")
+TOPICS_DIR = "topics"
+OPERATIONS_DIR = "operations"
+ENTRY_NAME = re.compile(r"[a-z0-9][a-z0-9_.-]{0,63}")
+ENTRY_SUFFIX = ".md"
 NOTICE_PREFIX = "agent.dfx.swiss session notice: "
 """Start of a session notice (``contracts/mcp/objects.json#/$defs/session_notice``)."""
 FACTS_HEADING = "Current facts of this session (they replace the ones in your instructions):"
@@ -216,6 +248,12 @@ TOOLS: tuple[tuple[str, str, dict[str, Any]], ...] = (
     ("get_task_messages", "the chat of a task (prompts and answers)", {"task_id": "<task id>", "limit": 50}),
     ("get_whiteboard", "the whiteboard of the organization, workgroup or task", {"level": "workgroup"}),
     ("get_notifications", "the pending platform notices (marks them delivered)", {}),
+    (
+        "get_reference",
+        "the rules, the parameters and an example of an operation type (`operation`), or a topic of the rules"
+        " (`topic`)",
+        {"operation": "github.commit"},
+    ),
     (
         "read_skill",
         "a skill of your organization, or a file of it with `path` (without arguments: names and descriptions)",
@@ -319,9 +357,77 @@ class HarnessError(ValueError):
 
 
 @dataclass(frozen=True)
+class Entry:
+    """One file of the reference: its name (a topic or an operation type), when to read it and its text without that
+    line, still with its blocks (``selected``)."""
+
+    name: str
+    when: str
+    text: str
+
+
+@dataclass(frozen=True)
 class Rules:
     text: str
     version: str
+    topics: Mapping[str, Entry] = field(default_factory=dict)
+    operations: Mapping[str, Entry] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class Audience:
+    """Who reads the rules: what the start request holds about the session, and nothing else (pure). The guest knows no
+    profile by its name beyond the two built-in ones of its briefs (rule E-76), so rules name what a session can do
+    (``op:<type>``, ``tool:<name>``) before they name a role."""
+
+    depth: int = 0
+    profile_name: str | None = None
+    brief: str | None = None
+    operations: frozenset[str] | None = None
+    """The operation types the profile allows; None without a profile (every type)."""
+    withheld: frozenset[str] = frozenset()
+    """The tools the session is not offered (``profiles.disallowed_tools``)."""
+
+    @classmethod
+    def of(cls, depth: int, profile: Mapping[str, Any] | None) -> Audience:
+        """The audience of a session of ``depth`` with the rights profile ``profile`` of its start request."""
+        known = {} if profile is None else profile
+        return cls(
+            depth=depth,
+            profile_name=known.get("name"),
+            brief=known.get("brief"),
+            operations=profiles.operations(profile),
+            withheld=frozenset(profiles.disallowed_tools(profile)),
+        )
+
+    @property
+    def roles(self) -> frozenset[str]:
+        """The terms of ``ROLE_TERMS`` that hold."""
+        if self.depth != 0:
+            return frozenset({"subagent"})
+        briefed = {
+            "analysis": self.profile_name == ANALYSIS_PROFILE,
+            "hosted": self.profile_name == ORCHESTRATOR_PROFILE,
+            "orchestrator": self.brief == TASK_ORCHESTRATOR_BRIEF_NAME,
+        }
+        return frozenset({"main", *(name for name, holds in briefed.items() if holds)})
+
+    def allows(self, op_type: str) -> bool:
+        """Whether the session's profile allows an operation type (every type without a profile)."""
+        return self.operations is None or op_type in self.operations
+
+    def holds(self, term: str) -> bool | None:
+        """Whether a term of a ``for`` block holds; None for a working mode, which the guest cannot know
+        (``MODE_TERMS``). ``HarnessError`` for a term that is none."""
+        if term in ROLE_TERMS:
+            return term in self.roles
+        if term in MODE_TERMS:
+            return None
+        if term in TOOL_TERMS:
+            return term.removeprefix(TOOL_PREFIX) not in self.withheld
+        if OP_TERM.fullmatch(term):
+            return self.allows(term.removeprefix(OP_PREFIX))
+        raise HarnessError(f"rules for: {term}")
 
 
 @dataclass(frozen=True)
@@ -341,18 +447,123 @@ class SessionFacts:
     runtime_unbounded: bool = False
     """The hosted orchestrator's main session runs without a lifetime (`sessions.runtime_unbounded`); only the turn
     bound of the piped second program still takes `runtime_max_sec`."""
+    operations: frozenset[str] | None = None
+    withheld: frozenset[str] = frozenset()
+
+    @property
+    def audience(self) -> Audience:
+        """Who reads the rules of this session (``Audience``)."""
+        return Audience(self.depth, self.profile_name, self.brief, self.operations, self.withheld)
 
 
-def load_rules(path: str = RULES_FILE) -> Rules:
+def _read(path: Path) -> tuple[bytes, str]:
     try:
-        data = Path(path).read_bytes()
+        data = path.read_bytes()
         text = data.decode("utf-8")
     except (OSError, UnicodeDecodeError):
         raise HarnessError(f"rules unreadable: {path}") from None
     if not text.strip():
         raise HarnessError(f"rules empty: {path}")
-    switched(text)  # a rules file whose switch blocks do not close is no rules file (HarnessError)
-    return Rules(text=text, version=hashlib.sha256(data).hexdigest())
+    return data, text
+
+
+def _entries(directory: Path, digest: hashlib._Hash) -> dict[str, Entry]:
+    """The reference files of ``directory`` by name, in name order; each enters ``digest`` with its place, its length
+    and its bytes. ``HarnessError`` without the directory, for a name that is none or a file without its ``when``."""
+    try:
+        paths = sorted(path for path in directory.iterdir() if path.name.endswith(ENTRY_SUFFIX))
+    except OSError:
+        raise HarnessError(f"rules unreadable: {directory}") from None
+    found: dict[str, Entry] = {}
+    for path in paths:
+        name = path.name.removesuffix(ENTRY_SUFFIX)
+        data, text = _read(path)
+        first, _, body = text.partition("\n")
+        when = WHEN_LINE.fullmatch(first)
+        if ENTRY_NAME.fullmatch(name) is None or when is None or not body.strip():
+            raise HarnessError(f"rules reference: {path}")
+        digest.update(f"{directory.name}/{path.name}\0{len(data)}\0".encode())
+        digest.update(data)
+        found[name] = Entry(name, when.group(1), body)
+    return found
+
+
+def load_rules(path: str = RULES_FILE) -> Rules:
+    """The rules file and the reference beside it. A file whose blocks do not read, or that names an operation type
+    without an entry, makes no rules (``HarnessError``): no session starts with half of its rules."""
+    source = Path(path)
+    data, text = _read(source)
+    digest = hashlib.sha256(data)
+    topics = _entries(source.parent / TOPICS_DIR, digest)
+    operations = _entries(source.parent / OPERATIONS_DIR, digest)
+    for part in (text, *(entry.text for entry in (*topics.values(), *operations.values()))):
+        switched(part)
+        addressed(part, Audience())
+        unknown = {term.removeprefix(OP_PREFIX) for term in _op_terms(part)} - set(operations)
+        if unknown:
+            raise HarnessError(f"rules for: {', '.join(sorted(unknown))}")
+    return Rules(text=text, version=digest.hexdigest(), topics=topics, operations=operations)
+
+
+def _op_terms(text: str) -> set[str]:
+    """The ``op:`` terms the ``for`` blocks of ``text`` name."""
+    return {
+        term.lstrip("!")
+        for line in text.split("\n")
+        for term in _terms(line) or ()
+        if term.lstrip("!").startswith(OP_PREFIX)
+    }
+
+
+def _terms(line: str) -> tuple[str, ...] | None:
+    """The terms of the line that opens a ``for`` block, None for another line; ``HarnessError`` for a line that starts
+    like a mark and is none, or that names a term twice."""
+    if not line.startswith(FOR_START) or line == FOR_END:
+        return None
+    found = FOR_LINE.fullmatch(line)
+    if found is None:
+        raise HarnessError(f"rules for: {line}")
+    terms = tuple(found.group(1).split(" "))
+    names = [term.removeprefix("!") for term in terms]
+    if len(set(names)) != len(names):
+        raise HarnessError(f"rules for: {line}")
+    return terms
+
+
+def _reads(terms: Sequence[str], audience: Audience) -> bool:
+    """Whether every term of a block holds for ``audience``; one it cannot know hides nothing (``MODE_TERMS``)."""
+    states = [(audience.holds(term.removeprefix("!")), not term.startswith("!")) for term in terms]
+    return all(state is None or state == wanted for state, wanted in states)
+
+
+def addressed(text: str, audience: Audience) -> str:
+    """``text`` as ``audience`` reads it: the lines of a ``for`` block whose terms hold stay, every other such block and
+    every ``for`` mark go; switch blocks stay as they are (``switched`` comes after). ``HarnessError`` for a nested,
+    unclosed or unopened block, a term that is none, or one block that crosses a switch block."""
+    kept: list[str] = []
+    reads: bool | None = None
+    in_switch = False
+    for line in text.split("\n"):
+        terms = _terms(line)
+        if terms is not None or line == FOR_END:
+            if in_switch or (reads is None) == (terms is None):
+                raise HarnessError(f"rules for out of place: {line}")
+            reads = None if terms is None else _reads(terms, audience)
+            continue
+        if SWITCH_LINE.fullmatch(line):
+            in_switch = True
+        elif line == SWITCH_END:
+            in_switch = False
+        if reads is not False:
+            kept.append(line)
+    if reads is not None:
+        raise HarnessError("rules for block not closed")
+    return "\n".join(kept)
+
+
+def selected(text: str, audience: Audience, switches: frozenset[str] = frozenset()) -> str:
+    """What a session of ``audience`` reads of ``text`` while exactly ``switches`` are on."""
+    return switched(addressed(text, audience), switches)
 
 
 def _condition(line: str) -> tuple[tuple[str, bool], ...] | None:
@@ -424,7 +635,7 @@ def render(
     *,
     switches: frozenset[str] = frozenset(),
 ) -> str:
-    """``RULES.md`` as the switches ``switches`` state it (``switched``) + the context block of this session + the
+    """``RULES.md`` as the session reads it (``selected``) + the context block of this session + the
     organization's skills + the task owner's personal rules (structure in the module docstring)."""
     context = context_markdown.strip()
     if not context or len(context_markdown) > MAX_CONTEXT_CHARS or "\x00" in context:
@@ -433,15 +644,17 @@ def render(
         not personal_rules.strip() or len(personal_rules) > MAX_PERSONAL_RULES_CHARS or "\x00" in personal_rules
     ):
         raise HarnessError("personal_rules")
-    lines = [switched(rules.text, switches).rstrip("\n"), "", "# Context of this session", "", context, ""]
+    roles = facts.audience.roles
+    text = selected(rules.text, facts.audience, switches).rstrip("\n")
+    lines = [text, "", "# Context of this session", "", context, ""]
     lines += _session_block(facts)
     lines += ["", "## Platform tools", ""]
     lines += [f"- {purpose}: {_example(name, arguments)}" for name, purpose, arguments in TOOLS]
-    if facts.profile_name == ANALYSIS_PROFILE and facts.depth == 0:
+    if "analysis" in roles:
         lines += ["", "## Process analysis", "", ANALYSIS_BRIEF]
-    if facts.profile_name == ORCHESTRATOR_PROFILE and facts.depth == 0:
+    if "hosted" in roles:
         lines += ["", "## Hosted orchestrator", "", ORCHESTRATOR_BRIEF]
-    if facts.brief == TASK_ORCHESTRATOR_BRIEF_NAME and facts.depth == 0:
+    if "orchestrator" in roles:
         lines += ["", "## Orchestrator session", "", TASK_ORCHESTRATOR_BRIEF]
     if facts.restarted:
         example = _example("get_task_messages", {"task_id": facts.task_id})

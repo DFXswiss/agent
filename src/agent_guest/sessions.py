@@ -753,7 +753,8 @@ class SessionManager:
             raise SessionError("request_invalid") from None
 
     def _facts(self, data: Mapping[str, Any], restarted: bool) -> harness.SessionFacts:
-        limits, profile = data["limits"], data.get("profile")
+        limits = data["limits"]
+        audience = harness.Audience.of(data["depth"], data.get("profile"))
         return harness.SessionFacts(
             session_id=data["session_id"],
             task_id=data["task_id"],
@@ -766,8 +767,10 @@ class SessionManager:
             runtime_max_sec=limits["runtime_max_sec"],
             runtime_unbounded=runtime_unbounded(limits),
             restarted=restarted,
-            profile_name=None if profile is None else profile.get("name"),
-            brief=None if profile is None else profile.get("brief"),
+            profile_name=audience.profile_name,
+            brief=audience.brief,
+            operations=audience.operations,
+            withheld=audience.withheld,
         )
 
     def _fact_lines(self, data: Mapping[str, Any]) -> list[str]:
@@ -861,6 +864,8 @@ class SessionManager:
                 "access": data["model"]["access"],
                 "program": relay.program_of(data.get("agent_program")).name,
                 "profile": data.get("profile"),
+                # the switches the rules of this start were read with: `get_reference` reads with the same
+                "rule_switches": data["harness"].get("rule_switches", []),
                 # the hub's moved-target rule of this start (ADR-1316 D-5), applied at each turn's end
                 moved_target.FIELD: data.get(moved_target.FIELD),
                 # the hub's question rule of this start (ADR-2194): AskUserQuestion is refused, not passed on
@@ -1045,6 +1050,8 @@ class SessionManager:
                 "access": data["model"]["access"],
                 "program": relay.program_of(data.get("agent_program")).name,
                 "profile": data.get("profile"),
+                # the switches the rules of this start were read with: `get_reference` reads with the same
+                "rule_switches": data["harness"].get("rule_switches", []),
                 # the hub's moved-target rule of this start (ADR-1316 D-5), applied at each turn's end
                 moved_target.FIELD: data.get(moved_target.FIELD),
                 # the hub's question rule of this start (ADR-2194): AskUserQuestion is refused, not passed on
@@ -2395,6 +2402,12 @@ class SessionManager:
         identity = self._meta(session_id).get("identity")
         depth = identity.get("depth") if isinstance(identity, dict) else None
         return depth if type(depth) is int else None
+
+    def rule_switches(self, session_id: str) -> frozenset[str]:
+        """The switches the session's rules were read with at its current start (``harness.rule_switches`` of the
+        request); empty for a start before the guest kept them."""
+        found = self._meta(session_id).get("rule_switches")
+        return frozenset(found) if isinstance(found, list) else frozenset()
 
     def meta_of(self, session_id: str) -> dict[str, Any]:
         """The meta of the session's current start (empty when unknown): the rules of that start the control process

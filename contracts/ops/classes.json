@@ -111,6 +111,7 @@
     "get_context": "read",
     "get_notifications": "read",
     "get_operation": "read",
+    "get_reference": "read",
     "get_subagent_result": "read",
     "get_task": "read",
     "get_task_messages": "read",

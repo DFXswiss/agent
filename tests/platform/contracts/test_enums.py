@@ -193,7 +193,8 @@ SPEC_OUTBOX_AUDIT = (
     " mail.write"  # ADR-904 stage S2a (contracts/changes/ADR-904.md)
     " read.session.read_skill"  # ADR-433 section 4 (contracts/changes/ADR-433-on-demand.md)
 )
-# 03-api.md section 8.1: the session platform tools that read (request_operation writes).
+# 03-api.md section 8.1: the session platform tools that read (request_operation writes); get_reference returns text
+# of the image only, so it has no audit row (ADR-2944).
 SPEC_MCP_TOOLS = (
     "get_context list_workgroups list_members list_tasks get_task get_task_messages get_whiteboard get_notifications"
     " request_operation get_operation list_operations"

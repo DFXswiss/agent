@@ -96,7 +96,8 @@ def test_the_text_is_checked_like_the_object(
         "message": "The parameters do not match the operation type.",
         "pointers": ["/params/title"],
     }
-    assert value == {"operation_id": value["operation_id"], "status": "rejected", "error": error}
+    told = request_operation.explained("task.set_title", error, None)
+    assert value == {"operation_id": value["operation_id"], "status": "rejected", "error": told}
     [record] = forwarded(context)
     assert (record["body"]["params"], record["body"]["local_check"], record["body"]["local_error"]) == (
         {},

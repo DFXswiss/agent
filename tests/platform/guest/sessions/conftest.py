@@ -17,7 +17,7 @@ from typing import Any
 
 import pytest
 
-from agent_guest import sessions, tmux
+from agent_guest import harness, sessions, tmux
 from agent_guest.control import ControlContext
 from agent_guest.control_routes import capture as capture_routes
 from agent_guest.driver import ClaudeCodeDriver
@@ -137,6 +137,8 @@ class TmuxRunner:
 def session_paths(tmp_path: Path) -> sessions.Paths:
     rules = tmp_path / "RULES.md"
     rules.write_text(RULES, encoding="utf-8")
+    for reference in (harness.TOPICS_DIR, harness.OPERATIONS_DIR):
+        (tmp_path / reference).mkdir()
     return sessions.Paths(
         sessions_root=str(tmp_path / "srv"),
         harness_dir=str(tmp_path / "run" / "harness"),

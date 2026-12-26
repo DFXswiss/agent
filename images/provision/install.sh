@@ -202,6 +202,8 @@ fi
 
 log "guest agent"
 install -d -m 0755 -o root -g root /opt/agent-guest /opt/agent-guest/harness
+rm -rf /opt/agent-guest/harness/topics /opt/agent-guest/harness/operations
+install -d -m 0755 -o root -g root /opt/agent-guest/harness/topics /opt/agent-guest/harness/operations
 rm -rf /opt/agent-guest/agent_guest
 cp -R "$BUNDLE/src/agent_guest" /opt/agent-guest/agent_guest
 find /opt/agent-guest/agent_guest -name __pycache__ -type d -prune -exec rm -rf {} +
@@ -211,6 +213,9 @@ find /opt/agent-guest/agent_guest -type d -exec chmod 0755 {} +
 find /opt/agent-guest/agent_guest -type f -exec chmod 0644 {} +
 install -m 0644 -o root -g root "$IMAGES/mcp.json" /opt/agent-guest/mcp.json
 install -m 0644 -o root -g root "$IMAGES/harness/RULES.md" /opt/agent-guest/harness/RULES.md
+# The reference of the rules, read with the platform tool get_reference (ADR-2944).
+install -m 0644 -o root -g root "$IMAGES"/harness/topics/*.md /opt/agent-guest/harness/topics/
+install -m 0644 -o root -g root "$IMAGES"/harness/operations/*.md /opt/agent-guest/harness/operations/
 install -m 0644 -o root -g root "$IMAGES/mcp-orchestrator.json" /opt/agent-guest/mcp-orchestrator.json
 
 # The sampling profiler of the operator's capture (agent_guest/profiler.py, 05-runner.md section 5.6): the binary of

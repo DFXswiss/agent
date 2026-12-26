@@ -364,10 +364,11 @@ def test_operation_bodies_cover_every_type_and_read_tool(contracts: Contracts) -
             ]
         else:
             assert variant["properties"]["params"] == whole
+    # a tool without a read audit writes no event either: it returns text of the image (get_reference, ADR-2944)
     tools = [
         t["tool"]
         for t in load_json(CONTRACTS / "mcp" / "INDEX.json")["tools"]
-        if t["via"] == "platform.query" or t["via"] == "local"
+        if t["via"] in ("platform.query", "local") and t["read_audit"] is not None
     ]
     reads = events["body_platform_read"]["oneOf"]
     assert [v["properties"]["tool"]["const"] for v in reads] == tools

@@ -13,7 +13,9 @@ local_error?}`` (pending call of kind
   sentence that names the limit (``agent_guest.run_timeout``, ADR-1849) before the schema check. Such a
   request is still forwarded with ``local_check:"rejected"`` and the error as ``local_error`` (binding for the
   runner: it records the operation at the hub as rejected and never executes it, contract change GST-07), and the
-  tool returns ``{operation_id, status:"rejected", error}`` at once; any other request carries
+  tool returns ``{operation_id, status:"rejected", error}`` at once - the session's copy of an ``unknown_type`` or a
+  ``params_invalid`` of the schema also names the closest types or the type's example and the next step (``explained``,
+  ADR-2944); the runner gets the plain error; any other request carries
   ``local_check:"passed"`` (a hint: the runner repeats the formal checks)
 * otherwise the tool waits up to ``WAIT_SECONDS`` (20 s, 03 §12) for the runner's answer to the pending call (sent when
   the operation is final, 05 §12 step 7) and returns it; no answer in time is ``{operation_id, status:"pending"}``
@@ -51,10 +53,10 @@ import threading
 import time
 from typing import Any
 
-from agent_guest import run_timeout, vmsize
+from agent_guest import reference, run_timeout, vmsize
 from agent_guest.clock import Clock, SystemClock, iso_ms, uuid7
-from agent_guest.mcp import Tool, ToolCall, ToolRefused
-from agent_guest.mcp_tools import _forward
+from agent_guest.mcp import Tool, ToolCall, ToolError, ToolRefused
+from agent_guest.mcp_tools import _forward, get_reference
 from agent_guest.routing import parse_json
 from agent_guest.schema import SchemaSet, pointers
 
@@ -84,7 +86,7 @@ def known_types(schemas: SchemaSet) -> frozenset[str]:
 def local_check(schemas: SchemaSet, kind: str, params: dict[str, Any]) -> dict[str, Any] | None:
     """The operation error of a request the guest already knows to be invalid, else ``None``."""
     if kind not in known_types(schemas):
-        return {"code": "unknown_type", "message": "The operation type is not known."}
+        return {"code": "unknown_type", "message": reference.UNKNOWN_TYPE}
     sized = vmsize.operation_error(kind, params)
     if sized is not None:
         return sized
@@ -94,12 +96,31 @@ def local_check(schemas: SchemaSet, kind: str, params: dict[str, Any]) -> dict[s
     violations = schemas.errors(f"ops/{kind}.params.json", params)
     if not violations:
         return None
-    error: dict[str, Any] = {"code": "params_invalid", "message": "The parameters do not match the operation type."}
+    error: dict[str, Any] = {"code": "params_invalid", "message": reference.PARAMS_INVALID}
     found = [f"/params{pointer}" for pointer in pointers(violations)]
     found = [pointer for pointer in found if len(pointer) <= MAX_POINTER_LENGTH]
     if found:
         error["pointers"] = found
     return error
+
+
+def explained(kind: str, error: dict[str, Any], reader: reference.Reader | None) -> dict[str, Any]:
+    """The local error as the session reads it: with what helps it to request again (``reference``), None as the reader
+    when the reference cannot be read. An error that names its own remedy (``vmsize``, ``run_timeout``) stays as it
+    is."""
+    if error.get("message") == reference.UNKNOWN_TYPE:
+        return {**error, "message": reference.unknown_type(kind, reader)}
+    if error.get("message") == reference.PARAMS_INVALID:
+        return {**error, "message": reference.params_invalid(kind, reader)}
+    return error
+
+
+def reader_of(call: ToolCall) -> reference.Reader | None:
+    """The session as a reader of the reference; None when it cannot be read: a refusal never fails for that."""
+    try:
+        return get_reference.reader_of(call)
+    except ToolError:
+        return None
 
 
 def wait_for(kind: str, params: dict[str, Any]) -> float:
@@ -159,7 +180,11 @@ def request_operation(call: ToolCall) -> Any:
     error = local_check(call.schemas, body["type"], body["params"])
     if error is not None:
         _forward.forward(call, "operation", {**body, "local_check": "rejected", "local_error": error})
-        return {"operation_id": operation_id, "status": "rejected", "error": error}
+        return {
+            "operation_id": operation_id,
+            "status": "rejected",
+            "error": explained(body["type"], error, reader_of(call)),
+        }
     answer = ask(call, body)
     if answer is None:
         result: dict[str, Any] = {"operation_id": operation_id, "status": "pending"}

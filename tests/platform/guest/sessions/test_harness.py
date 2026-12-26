@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import stat
 from pathlib import Path
 from typing import Any
@@ -35,6 +36,13 @@ def facts(**changes: Any) -> harness.SessionFacts:
     }
     values.update(changes)
     return harness.SessionFacts(**values)
+
+
+@pytest.fixture(autouse=True)
+def reference(tmp_path: Path) -> None:
+    """The directories of the reference beside the rules (ADR-2944), which every image has."""
+    for directory in (harness.TOPICS_DIR, harness.OPERATIONS_DIR):
+        (tmp_path / directory).mkdir()
 
 
 def test_load_rules_returns_text_and_sha256(tmp_path: Path) -> None:
@@ -122,12 +130,14 @@ def test_malformed_blocks_make_no_rules(tmp_path: Path, text: str) -> None:
 
 
 def test_the_rules_of_the_image_load_with_their_blocks(repo_root: Path) -> None:
-    """The version of the rules is the SHA-256 of the file, whichever switches are on; each switch changes the rules,
+    """The version of the rules is one SHA-256 over the file and its reference (`tests/platform/guest/
+    test_rule_marks.py`), whichever switches are on; each switch changes the rules,
     `pull_records_all_repositories` together with `pull_records`, which it acts with, and `pull_records_outside_hub`
     together with both."""
     path = repo_root / "images" / "harness" / "RULES.md"
     rules = harness.load_rules(str(path))
-    assert rules.version == hashlib.sha256(path.read_bytes()).hexdigest()
+    assert re.fullmatch(r"[0-9a-f]{64}", rules.version)
+    assert rules.version != hashlib.sha256(path.read_bytes()).hexdigest()  # the reference counts as well
     acts_with = {
         "pull_records_all_repositories": frozenset({"pull_records"}),
         "pull_records_outside_hub": frozenset({"pull_records", "pull_records_all_repositories"}),
