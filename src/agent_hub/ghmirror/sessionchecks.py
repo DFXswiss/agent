@@ -17,11 +17,18 @@ they differ the answer is `projecting`, the device asks again shortly, and a dif
 head without any check is answered as such when the reader found none either and the mirror holds the delivery that
 opened the pull request, so nothing came before the hook.
 
+The reader takes the head of a pull request or a branch from the same deliveries (`agent_hub.webhooks.relay`): while one
+of them that moves a head (`HEAD_EVENTS`) of the repository waits for it, a commit asked for by a number or a name is
+`projecting`, since the head may be the one before.
+
 **The checks** (`checks`): the check runs as GitHub's list of the latest ones names them - of two runs of one name in
 one check suite the newer - and each status context at its newest status. **The runs** (`runs`): the newest
 `RUNS_SHOWN` workflow runs with the fields GitHub's run has, name, event and page from the delivery that wrote the row
 (`hub.gh_workflow_run.seq`), and `failed`: whether a finished check run of the run's suite did not succeed. A job is a
-check run of its run's suite, so the device asks GitHub for the jobs of those runs alone.
+check run of its run's suite, so the device asks GitHub for the jobs of those runs alone. No reader compares workflow
+runs, so they are `incomplete` for a head without any check - a run held for an approval or broken before its first job
+has none - and where GitHub lists a `workflow_run` the hub never stored since the oldest shown run began
+(`sessionread.LOST`).
 """
 
 from __future__ import annotations
@@ -39,6 +46,8 @@ from agent_hub.pulls import derive
 
 Connection = psycopg.Connection[Any]
 CHECK_EVENTS = ("check_run", "status", "workflow_run", "pull_request")
+HEAD_EVENTS = ("push", "pull_request")
+"""The events by which the reader moves the head of a branch or a pull request."""
 RUN_WRITES = ("github.rerun", "github.workflow_dispatch")
 CHECK_TYPES = ("github.get_checks",)
 RUN_TYPES = ("github.get_job_logs",)
@@ -75,7 +84,14 @@ RUNS = (
     " JOIN hub.github_delivery_raw d ON d.seq = w.seq"
 )
 """The named workflow runs with the delivery that wrote each row, by their keys."""
-STATEMENTS = (BY_NUMBER, BY_SHA, BY_NAME, OPENED, RUNS)
+UNREAD = (
+    "SELECT count(*) = %(ahead)s OR COALESCE(bool_or(n.repository = %(name)s AND n.event = ANY(%(events)s)), false)"
+    " FROM (SELECT w.repository, w.event FROM hub.github_delivery_raw w WHERE w.seq > (SELECT y.seq"
+    " FROM hub.github_delivery_relay y WHERE y.id = 1) ORDER BY w.seq LIMIT %(ahead)s) n"
+)
+"""Whether a stored delivery that may move a head of the repository waits for the reader, among the first
+`sessionread.AHEAD` it has not read; while that many wait, one may."""
+STATEMENTS = (BY_NUMBER, BY_SHA, BY_NAME, OPENED, RUNS, UNREAD, sessionread.LOST)
 """`tests/platform/hub/contexts/test_mirror_session_checks_timing.py` times each, beside `ci.STATEMENTS`."""
 
 
@@ -108,6 +124,23 @@ def _served(commit: Commit, types: Sequence[str]) -> sessionread.Read:
     return sessionread.Read(BY_NAME, types, CHECK_EVENTS)
 
 
+def _anchor(
+    connection: Connection,
+    asked: sessionread.Asked,
+    commit: Commit,
+    types: Sequence[str],
+    asking: sessionread.Asking,
+) -> tuple[Any, ...] | sessionread.Waiting | str:
+    """The gate's row of `commit` when the hub may answer and the reader's head is no older one, else the reason."""
+    served = _served(commit, types)
+    row = sessionread.allowed(connection, served, asked, asking, {"number": commit.number, "ref": commit.ref})
+    if commit.by_sha or isinstance(row, sessionread.Waiting | str):
+        return row
+    waits = {"ahead": sessionread.AHEAD, "name": asked.repo, "events": list(HEAD_EVENTS)}
+    unread = connection.execute(UNREAD, waits).fetchone()
+    return row if unread == (False,) else sessionread.Waiting(int(row[sessionread.FACTS - 1]))
+
+
 def head(
     connection: Connection,
     asked: sessionread.Asked,
@@ -118,8 +151,7 @@ def head(
     enabled: bool,
 ) -> Head | sessionread.Waiting | str:
     """The checks of `commit` when the hub may answer, else the reason (module docstring)."""
-    served = _served(commit, types)
-    row = sessionread.allowed(connection, served, asked, asking, {"number": commit.number, "ref": commit.ref})
+    row = _anchor(connection, asked, commit, types, asking)
     if isinstance(row, sessionread.Waiting | str):
         return row
     repository, position = int(row[2]), int(row[sessionread.FACTS - 1])
@@ -175,6 +207,12 @@ def runs(connection: Connection, asked: sessionread.Asked, found: Head) -> dict[
     """The workflow runs of the commit (module docstring); `total` counts all of them."""
     flows = found.checks.workflow_runs
     shown = flows[:RUNS_SHOWN]
+    began = [flow.created_at for flow in shown if flow.created_at is not None]
+    if not shown or len(began) < len(shown):
+        return sessionread.refused("incomplete")
+    lost = connection.execute(sessionread.LOST, {"event": "workflow_run", "since": min(began)}).fetchone()
+    if lost != (False,):
+        return sessionread.refused("incomplete")
     failed = {run.suite_id for run in found.checks.runs if run.status == "completed" and run.conclusion not in GOOD}
     rows = connection.execute(
         RUNS, ([flow.id for flow in shown], [flow.attempt for flow in shown], asked.owner, found.repository)

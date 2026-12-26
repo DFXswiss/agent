@@ -9,8 +9,8 @@ of a pull request that cannot be merged as it is takes them from there.
 **Only for a draft** (`head_of`, `Head.answer`, `hubfacts.AppRead`): the stored row and GitHub's own answer of the pull
 request, read by the same build, both say draft and name the same head. A merge never follows from such facts: the fact
 `draft` refuses it, and the end of the draft changes the row, so the facts are built again from GitHub's lists. A draft
-whose two reviews are clean, which the hub may take out of draft, and one a live merge request names are read from
-GitHub as before.
+whose two reviews are clean, also by the visual carry of `review_columns`, which the hub may take out of draft, and one
+a live merge request names are read from GitHub as before.
 
 **Only while current** (`head_of`): all of these hold, else every list is read from GitHub as before:
 
@@ -42,6 +42,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
+from agent_hub.automerge.review_columns import CARRIED
 from agent_hub.ghmirror import ci
 
 RECONCILED_S = 120
@@ -54,8 +55,8 @@ ROW = (
     " JOIN hub.core_repo r ON r.id = p.repo_id WHERE p.repo_id = %(repo)s AND p.number = %(number)s"
     " AND p.state = 'open' AND p.draft AND r.github_id IS NOT NULL AND r.full_name IS NOT NULL"
     " AND r.reader = 'ok' AND r.read_error IS NULL AND r.reconciled_at >= %(since)s"
-    " AND NOT coalesce(p.review1_on_head AND p.review1_result = 'no_defect'"
-    " AND p.review2_on_head AND p.review2_result = 'no_defect', false)"
+    " AND NOT coalesce((p.review1_on_head AND p.review1_result = 'no_defect' OR " + CARRIED[0] + ")"
+    " AND (p.review2_on_head AND p.review2_result = 'no_defect' OR " + CARRIED[1] + "), false)"
     " AND NOT EXISTS (SELECT 1 FROM hub.merge_request m WHERE m.org_id = r.org_id AND m.repo = r.full_name"
     " AND m.number = p.number AND m.state IN ('queued', 'running'))"
 )

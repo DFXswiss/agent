@@ -7,7 +7,7 @@ names its reason, and the device reads GitHub as before."""
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
 import psycopg
@@ -48,7 +48,7 @@ class Scene:
         self.now: datetime = ops.hub.clock()
         self.second = int(self.now.timestamp()) - 60
         self.repo_id = repo(ops, NAME.lower())
-        pull_row(ops, self.repo_id, NUMBER, "the reader's title")
+        pull_row(ops, self.repo_id, NUMBER, pull().title)
         self.repository(github_id=self.double.id, reader="ok", reconcile_seconds=60, reconciled_at=self.now)
         self.reader(
             head_sha=HEAD, updated_at=self.now, mergeable="clean", mergeable_head_sha=HEAD, mergeable_current=True
@@ -135,8 +135,14 @@ def test_the_pull_request_is_the_one_github_sent(scene: Scene) -> None:
     assert scene.read()["pull"]["mergeable"] is None
     # a change of the text alone
     scene.deliver(scene.pull("edited", seconds=1, title="A new title", body=None))
+    assert scene.reason() == "not_current"  # the reader still names the old one
+    scene.reader(title="A new title")
     found = scene.read()["pull"]
     assert (found["title"], found["body"]) == ("A new title", None)
+    long = "t" * 400
+    scene.deliver(scene.pull("edited", seconds=2, title=long))
+    scene.reader(title=long[:300])  # the reader keeps no longer one
+    assert scene.read()["pull"]["title"] == long
     logged = {row[2] for row in audit_rows(scene.ops.desk, "read.device.github_mirror_pull")}
     assert logged
 
@@ -219,7 +225,7 @@ def test_reviews_are_complete_from_the_opening_delivery_on(scene: Scene) -> None
 
 
 def test_reviews_of_a_pull_request_opened_before_the_hook(scene: Scene) -> None:
-    pull_row(scene.ops, scene.repo_id, 13, "the reader's title")
+    pull_row(scene.ops, scene.repo_id, 13, pull().title)
     scene.reader(head_sha=HEAD, updated_at=scene.now)
     scene.deliver(scene.pull("edited", number=13))
     assert scene.reason("pull", number=13) is None
@@ -336,6 +342,50 @@ def test_a_repository_the_mirror_does_not_hold(scene: Scene) -> None:
     scene.write("DELETE FROM hub.gh_sync_reason")
     scene.write("DELETE FROM hub.gh_pull")
     assert scene.reason() == "incomplete"
+
+
+def test_the_text_of_an_edited_review_is_read_at_github(scene: Scene) -> None:
+    sent = [review(scene.double, action, scene.second) for action in ("submitted", "edited")]
+    sent[1].payload["review"]["body"] = "Another text."
+    scene.deliver(sent[0])
+    assert scene.reason("reviews") is None
+    scene.deliver(sent[1], scene.comment(906))  # GitHub keeps the submission time, so the row stays as it is
+    assert scene.reason("reviews") == "not_current"
+
+
+@pytest.mark.parametrize(
+    ("kind", "event"), [("pull", "pull_request"), ("comments", "issue_comment"), ("reviews", "pull_request_review")]
+)
+def test_a_delivery_the_hub_never_stored(scene: Scene, kind: str, event: str) -> None:
+    """GitHub lists it, and a later delivery of the pull request hides it from the rule of the last change."""
+    created = scene.writer.execute("SELECT created_at FROM hub.gh_pull").fetchone()
+    assert created is not None
+    since = created[0] if kind != "pull" else datetime.fromtimestamp(scene.second, UTC)
+
+    def lost(at: datetime, reason: str = "failed", *, of: str = event, by: str | None = None) -> None:
+        scene.write(
+            "INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at,"
+            " closed_at, closed_by) VALUES ('app:1', %s, %s, 0, %s, %s, now(), CASE WHEN %s::text IS NOT NULL THEN"
+            " now() END, %s)",
+            str(new_id()),
+            of,
+            reason,
+            at,
+            by,
+            by,
+        )
+
+    lost(since - timedelta(seconds=1))  # before the text's state, or before the pull request
+    lost(scene.now, of="push")
+    lost(scene.now, by="stored")
+    lost(scene.now, "owner", by="settled")
+    assert scene.reason(kind) is None
+    lost(scene.now, by="expired")
+    assert scene.reason(kind) == "incomplete"
+    scene.write("DELETE FROM hub.gh_delivery_gap WHERE closed_by = 'expired'")
+    assert scene.reason(kind) is None
+    lost(since)
+    assert scene.reason(kind) == "incomplete"
 
 
 def test_a_row_without_the_delivery_of_its_text(scene: Scene) -> None:

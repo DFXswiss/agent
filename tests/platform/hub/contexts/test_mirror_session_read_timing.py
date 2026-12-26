@@ -30,8 +30,23 @@ RAW, PULLS, PER_PULL, OWN = 100_000, 3_000, 20, 200
 """100,000 stored deliveries before the pull request's own; 3,000 pull requests of the repository with 20 comments and
 20 reviews each; 200 comments and 200 reviews of the pull request read."""
 TEXT = "A sentence of a review record with its evidence. " * 200
-TABLES = ("github_delivery_raw", "gh_pull", "gh_pull_event", "gh_comment", "gh_review", "gh_review_thread")
+TABLES = (
+    "gh_delivery_gap",
+    "github_delivery_raw",
+    "gh_pull",
+    "gh_pull_event",
+    "gh_comment",
+    "gh_review",
+    "gh_review_thread",
+)
+GAPS = 100_000
+"""Deliveries the hub never stored, of the events the reads ask for, all older than the pull request."""
 VOLUME = f"""
+INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at, closed_at,
+  closed_by)
+SELECT 'app:1', 'gap-' || n, (ARRAY['pull_request', 'issue_comment', 'pull_request_review', 'workflow_run'])[mod(n, 4) + 1],
+  0, 'failed', '2020-01-01'::timestamptz + n * interval '1 second', now(), now(), 'expired'
+  FROM generate_series(1, {GAPS}) n;
 INSERT INTO hub.github_delivery_raw (seq, delivery_id, hook_id, event, action, owner, repository, headers, body, size,
   digest, received_at)
 SELECT 1000000 + n, 'volume-' || n, gen_random_uuid(), 'check_run', 'completed', 'invented-org', 'invented-org/mirror',

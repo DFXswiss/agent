@@ -25,17 +25,22 @@ anchor of the mirror (plan section 5.4):
 - the mirror's row of the pull request has no open reason, names the state, draft, head and base the reader found, and
   the newest delivery of the pull request the mirror holds (its own, a comment's, a review's, a thread's) arrived no
   earlier than GitHub's time of the last change the reader saw, less `SLACK_S` (`not_current`): a change whose delivery
-  was lost so sends the read to GitHub.
+  was lost so sends the read to GitHub until a later one arrives;
+- no delivery that GitHub lists and the hub never stored (`hub.gh_delivery_gap`, `LOST`) may have changed the answer
+  (`incomplete`): one of the read's own event, since the state the text comes from, or for a list since the pull request
+  was created. A later delivery hides such a gap from the rule before, and nothing brings a lost text back.
 
 **The pull request** (`pull`): the object GitHub sent in the delivery the mirror's row names (`gh_pull.text_seq`),
 reduced to `PULL_FIELDS`, so the answer is one GitHub gave; `mergeable` is the reader's, for exactly the present head,
-null while GitHub computes it, and `ci` the reader's word for the checks of that head.
+null while GitHub computes it, and `ci` the reader's word for the checks of that head. The title must be the reader's
+(`not_current`).
 
 **The comments** (`comments`): each comment as its newest delivery holds it (`gh_comment.text_seq`), oldest first, in
 pages of at most `PAGE` comments and about `PAGE_BYTES` of stored deliveries. Complete when the mirror holds as many
 undeleted comments as the reader counted at GitHub, else `incomplete`. **The reviews** (`reviews`): the same from
 `hub.gh_review`; complete when the mirror holds the delivery that opened the pull request, so every review came after
-the hook did.
+the hook did. A list with an edited review (`gh_review.edited`) is not answered (`not_current`): GitHub keeps the
+submission time of an edited review, so nothing says which of its deliveries holds the present text.
 
 A text is read from the stored delivery and no table keeps a copy of it (ADR-2032 section 3.8). Nothing is written.
 """
@@ -55,10 +60,12 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.device.access import DeviceView
 from agent_hub.ghmirror.ci import LAG_SECONDS
 from agent_hub.pulls import device_pull
+from agent_hub.pulls.graphql import MAX_TITLE_CHARS
 
 Connection = psycopg.Connection[Any]
-SLACK_S = 5
-"""How much earlier than GitHub's time of a change its delivery may seem to arrive: GitHub's clock against the hub's."""
+SLACK_S = 1
+"""How much earlier than GitHub's time of a change its delivery may seem to arrive: GitHub's clock, which names whole
+seconds, against the hub's. A change this soon after a delivered one is not seen while its own delivery is late."""
 AHEAD = 200
 """The stored deliveries after the projector's position that are looked through for the read's events; while that many
 wait, all of them count."""
@@ -110,7 +117,7 @@ def gate_of(columns: str, anchor: str) -> str:
 
 GATE = gate_of(
     "c.state, c.draft, c.head_sha, c.base, c.comments, c.updated_at, c.mergeable, c.mergeable_current"
-    " AND c.mergeable_head_sha = c.head_sha, c.ci",
+    " AND c.mergeable_head_sha = c.head_sha, c.ci, c.title",
     "hub.core_pull c ON c.repo_id = r.id AND c.number = %(number)s",
 )
 """Everything `why` decides by, in one statement: the session and the operation by their keys, the listed repository by
@@ -127,17 +134,24 @@ ARRIVED = (
     " AND x.number = g.number AND x.owner = g.owner))"
 )
 """When the newest delivery of the pull request the mirror holds arrived."""
+_LOST = (
+    "EXISTS (SELECT 1 FROM hub.gh_delivery_gap d WHERE d.event = %(event)s AND d.closed_by IS DISTINCT FROM 'stored'"
+    " AND d.reason <> 'owner' AND d.delivered_at >= {since})"
+)
+LOST = "SELECT " + _LOST.format(since="%(since)s")
+"""Whether GitHub lists a delivery of the event since a time that the hub never stored (`gh_delivery_gap_lost`); one of
+an owner the hub does not serve (`owner`) is none."""
 HELD = (
     "SELECT g.id, g.state, g.merged, g.draft, g.head_sha, g.base_ref, g.as_of, " + ARRIVED + ","
     " EXISTS (SELECT 1 FROM hub.gh_sync_reason m WHERE m.kind = 'pull' AND m.object_id = g.id AND m.owner = g.owner"
     " AND m.closed_at IS NULL), EXISTS (SELECT 1 FROM hub.gh_pull_event e WHERE e.pull_id = g.id AND e.owner = g.owner"
-    " AND e.action = 'opened'),"
+    " AND e.action = 'opened'), " + _LOST.format(since="CASE WHEN %(text)s THEN g.as_of ELSE g.created_at END") + ","
     " CASE WHEN %(text)s THEN (SELECT w.body FROM hub.github_delivery_raw w WHERE w.seq = g.text_seq) END"
     " FROM hub.gh_pull g WHERE g.repository_id = %(repository)s AND g.number = %(number)s AND g.owner = %(owner)s"
 )
 """The mirror's row of the pull request by its unique key, with the stored delivery of its text where asked."""
 _LIST = (
-    "WITH l AS (SELECT x.id, x.{seq} AS seq, x.as_of, EXISTS (SELECT 1 FROM hub.gh_sync_reason m"
+    "WITH l AS (SELECT x.id, x.{seq} AS seq, x.as_of, {changed} OR EXISTS (SELECT 1 FROM hub.gh_sync_reason m"
     " WHERE m.kind = '{kind}' AND m.object_id = x.id AND m.owner = x.owner AND m.closed_at IS NULL) AS open"
     " FROM hub.{table} x WHERE x.repository_id = %(repository)s AND x.number = %(number)s AND x.owner = %(owner)s"
     "{where}), s AS (SELECT count(*) AS total, max(seq) AS version, COALESCE(bool_or(open OR seq IS NULL), false)"
@@ -148,11 +162,11 @@ _LIST = (
     " SELECT s.total, s.version, s.open, s.as_of, s.last, t.id, t.body FROM s LEFT JOIN LATERAL (SELECT b.id, w.body"
     " FROM b JOIN hub.github_delivery_raw w ON w.seq = b.seq WHERE b.before < %(bytes)s) t ON true ORDER BY t.id"
 )
-COMMENTS = _LIST.format(seq="text_seq", kind="comment", table="gh_comment", where=" AND NOT x.deleted")
-REVIEWS = _LIST.format(seq="seq", kind="pull_review", table="gh_review", where="")
+COMMENTS = _LIST.format(seq="text_seq", changed="false", kind="comment", table="gh_comment", where=" AND NOT x.deleted")
+REVIEWS = _LIST.format(seq="seq", changed="x.edited", kind="pull_review", table="gh_review", where="")
 """A page of the list's stored deliveries with the list's count, its newest delivery and whether an object of it has an
-open reason or no stored delivery, by the index of the repository and the number; one row without an object for an empty
-page."""
+open reason, a text that may be older than its row or no stored delivery, by the index of the repository and the number;
+one row without an object for an empty page."""
 STATEMENTS = (GATE, HELD, COMMENTS, REVIEWS)
 """`tests/platform/hub/contexts/test_mirror_session_read_timing.py` times each."""
 PULL_FIELDS = ("number", "title", "body", "state", "draft", "html_url", "changed_files")
@@ -186,6 +200,7 @@ class Anchor:
     updated_at: datetime
     mergeable: bool | None
     ci: str
+    title: str
 
 
 @dataclass(frozen=True)
@@ -293,24 +308,26 @@ def gate(connection: Connection, read: Read, asked: Asked, asking: Asking) -> An
     row = allowed(connection, read, asked, asking, {"number": asked.number})
     if isinstance(row, Waiting | str):
         return row
-    state, draft, head_sha, base, comments, updated_at, mergeable, current, ci = row[FACTS:]
+    state, draft, head_sha, base, comments, updated_at, mergeable, current, ci, title = row[FACTS:]
     known = state == "open" and current and mergeable is not None
     clean = (mergeable == "clean") if known else None
-    return Anchor(int(row[2]), state, draft, head_sha, base, comments, updated_at, clean, ci)
+    return Anchor(int(row[2]), state, draft, head_sha, base, comments, updated_at, clean, ci, title)
 
 
-def held(connection: Connection, asked: Asked, anchor: Anchor, *, text: bool = False) -> Held | str:
-    """The mirror's row of the pull request while both witnesses agree on it, else the reason (module docstring)."""
-    row = connection.execute(
-        HELD, {"repository": anchor.repository, "number": asked.number, "owner": asked.owner, "text": text}
-    ).fetchone()
+def held(connection: Connection, asked: Asked, anchor: Anchor, event: str, *, text: bool = False) -> Held | str:
+    """The mirror's row of the pull request while both witnesses agree on it and no delivery of `event` is lost, else
+    the reason (module docstring)."""
+    named = {"repository": anchor.repository, "number": asked.number, "owner": asked.owner}
+    row = connection.execute(HELD, {**named, "text": text, "event": event}).fetchone()
     if row is None:
         return "incomplete"
-    _id, state, merged, draft, head_sha, base, as_of, arrived, open_reason, opened, body = row
+    _id, state, merged, draft, head_sha, base, as_of, arrived, open_reason, opened, lost, body = row
     found = ("merged" if merged else state, draft, head_sha, base)
     late = arrived < anchor.updated_at - timedelta(seconds=SLACK_S)
     if open_reason or late or found != (anchor.state, anchor.draft, anchor.head_sha, anchor.base):
         return "not_current"
+    if lost:
+        return "incomplete"
     return Held(as_of, opened, None if body is None else bytes(body))
 
 
@@ -331,12 +348,14 @@ def _login(value: Mapping[str, Any]) -> dict[str, Any] | None:
 
 def pull(connection: Connection, asked: Asked, anchor: Anchor) -> dict[str, Any]:
     """The pull request (module docstring)."""
-    found = held(connection, asked, anchor, text=True)
+    found = held(connection, asked, anchor, "pull_request", text=True)
     if isinstance(found, str):
         return refused(found)
     if found.body is None:
         return refused("incomplete")
     item = _object(found.body, "pull_request")
+    if item["title"][:MAX_TITLE_CHARS] != anchor.title:
+        return refused("not_current")
     fields = {name: item.get(name) for name in PULL_FIELDS}
     fields.update(head=_branch(item["head"]), base=_branch(item["base"]), mergeable=anchor.mergeable, ci=anchor.ci)
     return {"kept": True, "as_of": format_time(found.as_of), "pull": fields}
@@ -364,7 +383,7 @@ def _answer(name: str, rows: Sequence[Any], entries: list[dict[str, Any]]) -> di
 
 def comments(connection: Connection, asked: Asked, anchor: Anchor, after: int) -> dict[str, Any]:
     """A page of the pull request's comments (module docstring)."""
-    found = held(connection, asked, anchor)
+    found = held(connection, asked, anchor, "issue_comment")
     if isinstance(found, str):
         return refused(found)
     rows = _page(connection, COMMENTS, asked, anchor, after)
@@ -383,7 +402,7 @@ def comments(connection: Connection, asked: Asked, anchor: Anchor, after: int) -
 
 def reviews(connection: Connection, asked: Asked, anchor: Anchor, after: int) -> dict[str, Any]:
     """A page of the pull request's reviews (module docstring)."""
-    found = held(connection, asked, anchor)
+    found = held(connection, asked, anchor, "pull_request_review")
     if isinstance(found, str):
         return refused(found)
     if not found.opened:
