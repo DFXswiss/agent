@@ -1,0 +1,10 @@
+{
+  "method": "PUT",
+  "route": "/v1/device/contexts/{object}/chunks/{index}",
+  "status": 200,
+  "code": "ok",
+  "pieces": 2,
+  "positions": "0;1",
+  "requests": 2,
+  "until": "2026-12-25T10:15:00.123Z"
+}

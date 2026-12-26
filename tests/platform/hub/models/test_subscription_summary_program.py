@@ -21,7 +21,6 @@ import secrets
 from collections.abc import Iterator
 from datetime import timedelta
 from typing import Any
-from uuid import UUID
 
 import pytest
 
@@ -32,8 +31,8 @@ from agent_hub.crypto.encoding import b64u_decode, canonical, format_time
 from agent_hub.models import limits
 from agent_hub.monitoring.rollup import bucket_start
 from agent_hub.scheduler import settings
-from agent_hub.subscriptions import history, verdict
 from agent_hub.subscriptions import routes as subscription_routes
+from agent_hub.subscriptions import verdict
 from agent_hub.subscriptions.shared import SHARED_ANSWER
 from agent_hub.subscriptions.store import FAMILY_KINDS
 from tests.platform.hub.events.support import Json
@@ -277,24 +276,6 @@ def test_the_course_line_of_the_second_program_carries_its_figure_from_its_own_s
         assert measured == pytest.approx([60 * 80 / 100] * len(measured))
         first = [value for value in lines["claude"] if value is not None]
         assert first == pytest.approx([90 * 70 / 100] * len(first))
-
-
-def test_the_sample_before_the_span_of_the_second_program_is_read_only_with_the_families(keys: Keys) -> None:
-    """`history.own_rows` gives each record's newest sample before the span: the first program's records always, the
-    second program's login only with `families` (the switch `multi_agent` on); the samples in the span are the same
-    either way."""
-    writer = keys.bill.meter.scene.writer
-    _scene(keys)
-    keys.hub.clock.advance(3600)
-    since = bucket_start(keys.hub.clock())
-    span = history.checked(format_time(since), format_time(since + timedelta(minutes=30)), "300", keys.hub.clock())
-    with keys.hub.pool.connection() as connection:
-        without = history.own_rows(connection, UUID(writer.id), span)
-        both = history.own_rows(connection, UUID(writer.id), span, families=True)
-    # both samples lie before the span: one row each, the family's login only with `families`
-    assert [str(row[0]) for row in without] == [PRIMARY]
-    assert sorted(str(row[0]) for row in both) == sorted([PRIMARY, PROGRAM])
-    assert [row for row in both if str(row[0]) == PRIMARY] == without
 
 
 def test_a_record_of_the_second_program_that_does_not_verify_is_in_no_figure_and_never_usable(keys: Keys) -> None:

@@ -93,6 +93,7 @@ KEPT_COSTS = frozenset(
 """The computed costs kept per UTC day (ADR-1010 section 4a, `agent_hub.costs.kept`)."""
 NOT_PROJECTED = frozenset(
     {
+        "audit_piece_window",
         "audit_read_wait",
         "gh_delivery_gap",
         "session_open_count",
@@ -112,8 +113,10 @@ NOT_PROJECTED = frozenset(
 neither locks nor digests them: `audit_read_wait`, where a read stores its first audit row while a writer holds the
 audit lock and the read log's sweeper sets its chain place (`agent_hub.audit.readwait`). Locking it would make reads
 wait for the rebuild again, and the sweeper while it holds the audit lock (ADR-063 section 3, amendment of 2026-12-18).
-And the numbers of open sessions `session_open_count` and `session_open_delta`, which only the owner's functions write
-(the triggers of `hub.session` and the fold of the job `monitoring.session_counts`, migration
+And `audit_piece_window`, whose rows the same sweeper takes first in every pass (`agent_hub.audit.pieces`): locked, it
+would hold up every row the sweeper writes until the rebuild ends. And the numbers of open sessions
+`session_open_count` and `session_open_delta`, which only the owner's functions write (the triggers of `hub.session` and
+the fold of the job `monitoring.session_counts`, migration
 `20261222182519_session_active_order`): the writer may not lock them, and the fold moves rows between them while a
 rebuild runs without changing their sums. And the gaps of GitHub's list of deliveries `gh_delivery_gap`, which only the
 job `deliveryledger.compare` writes (`agent_hub.deliveryledger`, migration `20261222182000_github_delivery_ledger`):
