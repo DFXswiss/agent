@@ -389,9 +389,9 @@ index f395b49645..fdfa1ad855 100644
    ['src/ui/settings/sections/model/index.tsx', 'model.fallback.info', 'model.fallback.platform.off'],
    ['src/ui/screens/task/UrgencyHoldLine.tsx', 'task.urgency-hold.info', 'model.urgency.hold.rule'],
 +  ['src/ui/screens/task/glance/GlancePullsScreen.tsx', 'glance.pulls.page.info', 'glance.pulls.all.note'],
+   ['src/ui/screens/task/TaskIdentity.tsx', 'task.identity.info', 'identities.task.private'],
+   ['src/ui/screens/task/TaskIdentity.tsx', 'task.identity.info', 'identities.task.company'],
    ['src/ui/screens/offers/Offers.tsx', 'offers.calc.info', 'offers.calc.lead'],
- ];
- 
 diff --git a/web/tests/ui/task-glance.test.tsx b/web/tests/ui/task-glance.test.tsx
 index edec0720c2..f82475de5c 100644
 --- a/web/tests/ui/task-glance.test.tsx

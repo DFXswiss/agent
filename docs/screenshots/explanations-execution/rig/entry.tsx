@@ -23,6 +23,7 @@ import { sealedRow } from '@tests/core/pulls/rows';
 import { MODELS } from '@tests/core/tasks/models-fixtures';
 import { servedHold } from '@tests/core/urgency/served';
 import { mixedChecks, pointsWith, treeAnswer } from '@tests/core/merges/tree-answers';
+import { company, COMPANY, own, OWN, sealed, world as identityWorld } from '@tests/core/github/identity-hub';
 import * as rec from '@tests/core/records/fixtures';
 import { MAIN, mount, TASK, verified } from '@tests/ui/chat-world';
 import { mount as orgMount, names } from '@tests/ui/org-world';
@@ -116,6 +117,16 @@ const SCENES: Record<string, () => Promise<any>> = {
   },
   task: () => taskPage({}, { urgency_hold: servedHold() }),
   'analysis-task': () => taskPage({ analysis: { scope: 'wg', since: '2026-11-19T12:00:00.000Z', until: '2026-11-26T12:00:00.000Z' }, agent_profile: { name: 'analysis', operations: [], reads: 'all' } }),
+  async 'task-company'() {
+    const { t, hub } = await identityWorld();
+    named(t as never);
+    own(hub, OWN, await sealed(t), { primary: true });
+    company(hub, COMPANY);
+    const task = taskRow(t as never, { state: 'suspended', github_identity: COMPANY });
+    t.client.on(`GET /v1/tasks/${TASK}`, () => ({ task, sessions: [] }));
+    mount(t as never, [{ path: '/o/:org/t/:task', element: <TaskScreen /> }], `/o/${t.org}/t/${TASK}?tab=details`, 'de', undefined, undefined, { userId: t.me.id, client: t.client as never });
+    return t;
+  },
   session: () => sessionPage(''),
   browser: () => sessionPage('?tab=browser'),
   async pull() {
