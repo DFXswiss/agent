@@ -771,12 +771,14 @@ The platform never writes an allowed-signers list: a retired key's line is remov
 - Endpoint: `GET /v1/workgroups/{wg}/mac-booking` / `POST …/mac-booking` / `PUT …/mac-booking/holder` / `POST …/mac-booking/end` **(ADR-1106, only while the switch `mac_booking` is on)**
   - Right: wg:read / wg:write / wg:write / wg:write
   - Request → Response: → `{booking, can_end, agents, hours, mac_hour_micro_usd, minimum_charge_micro_usd}` / `{session_id, hours}` → the same / `{booking_id, session_id}` → the same / `{booking_id}` → `{booking}`.
-    `can_end` is true while the booking is active and its minimum period passed (the client computes nothing).
+    `can_end` is true while the booking is active and its minimum period passed, or while a member's booking still waits for its box (the client computes nothing).
     `booking` is the workgroup's live booking of a dedicated Mac (`hub.mac_booking`: `state`, `device_id`, `booked_by`, `minimum_hours`, `created_at`, `started_at`, `minimum_until`, `ends_at`, `ended_at`, `ended_by`, `minimum_charged`, and `holders` with `assigned_by`: the newest 100, oldest first, and `holders_truncated` true when older ones exist), `null` without one.
     `agents` are the live sessions of the workgroup with `takes_mac` (newest first, at most 200), `hours` the hours a member books (24 to 168), and the prices those of the list in force (null without one); read audit `read.workgroup.mac_booking`.
     A member books the Mac for a live session of the workgroup (`400 request_invalid` at `/session_id` otherwise; `409 conflict` with `exists` while a booking lives, `no_mac` when the session's device carries no booking); audit `mac_booking.book {booking_id, session_id, hours}`.
     A member gives the live booking's Mac to another session of the workgroup (`404` for another booking ID; `409 conflict` with `other_device` for a session on another device, `booking_pending` while the booking waits for the `mac.request` that created it); audit `mac_booking.assign {booking_id, session_id}`, also when the session already holds it.
-    The end is a member's, only for the live booking of the workgroup (`404` for any other ID), never on an archived workgroup (`403`), and only once the minimum period passed (`409 conflict`, `detail.reason` `minimum_not_passed`); audit `mac_booking.end {booking_id, minimum_until}`
+    The end is a member's, only for the live booking of the workgroup (`404` for any other ID), never on an archived workgroup (`403`), and only once the minimum period passed (`409 conflict`, `detail.reason` `minimum_not_passed`).
+    A member's booking that still waits for its box is cancelled at once (`state` `void`, `ended_by`, nothing charged); one pending on the `mac.request` that created it is `409 conflict` with `booking_pending`.
+    Audit `mac_booking.end {booking_id, minimum_until, cancelled}`.
 - Endpoint: `POST /v1/workgroups/{wg}/vms/{vm}/switch`
   - Right: wg:read + org:admin
   - Request → Response: `{}` → `{vm_id,device_id,golden_version,requested,requested_at|null,upgrade|null}`: a member with administration rights asks the device to switch the workgroup VM to the newest golden now (`404 not_found`: no live VM of the workgroup; `403 forbidden` without `org:admin`);
@@ -6307,7 +6309,7 @@ Outbox item kinds and their effect at the hub (closed list `contracts/enums/outb
   - Body: `{wrap}`
   - Effect: as `POST /v1/device/wraps`
 - `item_kind`: `runtime`
-  - Body: `{session_id,vm_id,vm_kind:"session"|"work"|"ci"|"mac",size,from,to,runtime_ms,triggered_by?,cpus?,memory_mib?,disk_gib?}`
+  - Body: `{session_id,vm_id,vm_kind:"session"|"work"|"ci"|"mac",size,from,to,runtime_ms,triggered_by?,cpus?,memory_mib?,disk_gib?,booking_id?}` (`booking_id`: only on an item of a dedicated Mac held for a workgroup's booking, from `billing.api` 4, ADR-1106)
   - Effect: runtime charge of a platform device (`12-billing.md` §4); `triggered_by` (KOR-46): the person of the consumption, null when unknown; from `billing.api` 2 every device sends it and `reservation_counter` records the reserved capacity (`cpus`, `memory_mib`, `disk_gib` of the VM) for the USD equivalent at the market price of its time (ADR-477 §7);
     at most one hour per item: `to - from` ≤ 1 h (the runner sends a longer gap in pieces), a longer interval is refused `request_invalid` (ADR-1010 §4: it bounds the hour rows of `hub.cost_hour` one item writes)
 - `item_kind`: `operator_quota`
@@ -6889,6 +6891,7 @@ expired → `duplicate`; H6 accept: take the slot with `expires_at = now + windo
 stored as `rejected` without H2–H6 (still audited).
 Every outcome writes `operation` + transition + audit.
 Mac booking (ADR-1106, only while the switch `mac_booking` is on and the device announced `mac.booking`): a `mac.request` that passed names `mac_booking:{duration_minutes?}` in plaintext; an accepted one of a workgroup whose booked box is in another device's stock, or whose booking is `pending` on the `mac.request` that created it, is `rejected` with `workvm_unavailable` (asked again).
+Such a refusal names its reason `mac_booking_refused` (`elsewhere` or `pending`) to a device that announced `mac.refusal`, not on a repetition (contracts/changes/MAC-BOOKING-REFUSED.md).
 Otherwise the accepted `mac.request` books the workgroup's Mac or takes it for the session and the answer names `mac_booking:{booking_id,ends_at,minimum_hours,holder_seq}` (`holder_seq`: the number of this hold); an accepted `mac.release` of the holder names `mac_booking:{booking_id}`; a repetition answers the same order.
 H4c, the pull request and the workflow file of a workflow dispatch (ADR-1259 section 3, rule E-76): a `github.workflow_dispatch` that passed names `dispatch_pull:{epoch,tags,workflow?}`, sent only to a hub with `limits.api` 4.
 It holds the workgroup's current epoch, the link tags (`crypto.pr_link_tag`, as `POST /v1/device/pr-links` registers them) of the open pull requests whose head is its branch in the repository itself, at most 20, and the fact `workflow` (whether the workflow file on the head is one the default branch held as its own state: `same`, `changed`, `new`; absent without a pull request).

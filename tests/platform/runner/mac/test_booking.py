@@ -352,6 +352,26 @@ def test_the_meter_charges_the_holder_else_the_session_that_booked(world: MacWor
     assert world.run(body) == [(SESSION,), (SECOND,), (SESSION,)]
 
 
+def test_the_meter_names_the_booking_of_a_booked_mac_only(world: MacWorld) -> None:
+    """ADR-1106, contracts/changes/MAC-BOOKING-RUNTIME.md: the booked Mac's metered VM names its booking, a task Mac
+    of ADR-325 none (Review 2 of #1106, finding 15)."""
+    world.add("mini-01")
+    world.add("mini-02")
+
+    async def body(macs: Macs) -> set[tuple[str, str | None]]:
+        await book(macs)
+        await macs.request(session(), PURPOSE, triggered_by=ORG)
+        db = await open_pool(world.dsn)
+        try:
+            async with db.connection() as conn:
+                found = await billing_vms.macs(None, conn)
+        finally:
+            await db.close()
+        return {(vm.vm_kind, vm.booking_id) for vm in found}
+
+    assert world.run(body) == {("mac", BOOKING), ("mac", None)}
+
+
 async def _metered(world: MacWorld) -> tuple[str, ...]:
     db = await open_pool(world.dsn)
     try:
