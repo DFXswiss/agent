@@ -353,6 +353,8 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'read.org.costs.value.settings',
   'read.org.deploy_attention',
   'read.org.devices',
+  'read.org.github',
+  'read.org.github_entries',
   'read.org.invites',
   'read.org.issue_types',
   'read.org.kas',

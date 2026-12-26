@@ -18,6 +18,8 @@ pull request, the stored decision of ADR-1869 part 1, which only the switches `p
 | `GET /v1/orgs/{org}/pulls/open-history` | `org:member`: read resource `org.pull_open_history` (`pulls.history`) |
 | `GET /v1/orgs/{org}/pull-overview` | `org:member`: read resource `org.pull_overview` (ADR-1516) |
 | `PUT /v1/orgs/{org}/pull-overview` | `org:admin`: audit `org.pull_overview` (ADR-1516) |
+| `GET /v1/orgs/{org}/github/{owner}` | `org:member`: read resource `org.github` (ADR-2895) |
+| `GET /v1/orgs/{org}/github/{owner}/entries` | `org:member`: read resource `org.github_entries` (ADR-2895) |
 
 The open pull request overview of ADR-1516 (`agent_hub.pulls.overview`): `open-counts` answers, per repository of the
 organization's setting in its order, the pull requests GitHub lists as open, or null where no current read of that
@@ -69,7 +71,8 @@ from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.orgs import rights
 from agent_hub.pulls import age as pull_age
-from agent_hub.pulls import every, frames, history, ignores, overview, read, sync
+from agent_hub.pulls import every, frames, history, ignores, lists, overview, read, sync
+from agent_hub.pulls import owner as owner_page
 from agent_hub.pulls.metrics import READ_SECONDS
 from agent_hub.records import store as records_store
 from agent_hub.workgroups.routes import path_id
@@ -81,6 +84,7 @@ MERGEABLE = ("clean", "conflict")
 REPO_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}")
 ALIAS_RE = re.compile(r"[a-z][a-z0-9_-]{0,31}")
 OWNER_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}")
+POSITION_RE = re.compile(r"[1-9][0-9]{0,6}")
 NAME_RE = re.compile(r"[A-Za-z0-9._-]{1,100}")
 AUTHOR_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._\[\]-]{0,99}")
 NUMBER_RE = re.compile(r"[1-9][0-9]{0,9}")
@@ -495,6 +499,63 @@ async def put_overview(
     if changed:
         frames.send([org_id])  # after the commit: the page and the reader's rows of the organization changed
     return answer
+
+
+def _owner(value: str) -> str:
+    """The owner of the path in lower case; one that can be none is as unknown as any other."""
+    if OWNER_RE.fullmatch(value) is None:
+        raise HubError("not_found")
+    return value.lower()
+
+
+@router.get("/v1/orgs/{org}/github/{owner}", auth="browser", right="org:member", read_resource="org.github")
+async def get_github_owner(context: Context, principal: CurrentPrincipal, org: str, owner: str) -> dict[str, Any]:
+    found, now = _owner(owner), context.clock()
+    decides = context.config.features.enabled(features.RECORDS_DECIDE)
+    return await _read(
+        context,
+        principal,
+        org,
+        "github",
+        lambda connection, org_id, user: owner_page.overview(
+            connection, org_id, user, found, now=now, records=decides
+        ),
+    )
+
+
+@router.get(
+    "/v1/orgs/{org}/github/{owner}/entries", auth="browser", right="org:member", read_resource="org.github_entries"
+)
+async def get_github_entries(
+    context: Context,
+    principal: CurrentPrincipal,
+    org: str,
+    owner: str,
+    *,
+    list_name: Annotated[str | None, Query(alias="list")] = None,
+    repo: str | None = None,
+    branch: str | None = None,
+    state: str | None = None,
+    after: str | None = None,
+) -> dict[str, Any]:
+    wanted = owner_page.Filter(
+        list=_choice("list", list_name, lists.LISTS),
+        repo=None if repo is None else cast(str, _match("repo", repo, NAME_RE)).lower(),
+        branch=_choice("branch", branch, lists.BRANCHES) or "develop",
+        state=_choice("state", state, owner_page.FILTERS),
+        after=int(_match("after", after, POSITION_RE) or 0),
+    )
+    found, now = _owner(owner), context.clock()
+    decides = context.config.features.enabled(features.RECORDS_DECIDE)
+    return await _read(
+        context,
+        principal,
+        org,
+        "github_entries",
+        lambda connection, org_id, user: owner_page.entries(
+            connection, org_id, user, found, wanted, now=now, records=decides
+        ),
+    )
 
 
 @router.get(
