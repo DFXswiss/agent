@@ -1343,7 +1343,7 @@ GET /v1/workgroups/{wg}/logs,3.4,2026-12-26T11:07:50.613Z,
 
 PUT /v1/workgroups/{wg}/logs,2.5,2026-12-26T09:27:06.450Z,
 
-GET /v1/workgroups/{wg}/mac-booking,5.8,2026-12-26T11:11:12.164Z,
+GET /v1/workgroups/{wg}/mac-booking,7.7,2026-12-26T12:09:07.906Z,
 
 POST /v1/workgroups/{wg}/mac-booking,12.6,2026-12-25T13:01:19.021Z,
 
