@@ -5567,6 +5567,14 @@
    "/oneOf/1/properties/changes/items/oneOf/1/properties/epoch/maximum": "integer",
    "/oneOf/1/properties/changes/maxItems": "page"
   },
+  "contracts/api/measuring-runs.response.json": {
+   "/properties/repositories/maxItems": "answer",
+   "/properties/runs/items/properties/number/anyOf/0/maximum": "integer",
+   "/properties/runs/maxItems": "page"
+  },
+  "contracts/api/measuring-runs-start.response.json": {
+   "/properties/runs/maxItems": "answer"
+  },
   "contracts/api/repo-watches-add.request.json": {
    "/properties/epoch/maximum": "integer"
   },

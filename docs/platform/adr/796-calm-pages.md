@@ -7,6 +7,7 @@ Amended 2026-12-15 by [ADR-1291](1291-device-capacity-on-the-start-page.md) (sec
 The amendment of 2026-12-17 by [ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md) (section 4), which let the page `/o/:org/open-pulls` go without a summary (C14) and without "Show all" (C3) and be higher (C2), is withdrawn by the owner's decision of 2026-12-18: that page keeps every criterion like every other page.
 Amended 2026-12-19 by the owner's order of the open pull requests over time ([ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md) section 8; section 10): that page shows its chart open at the very top, above its summary (C6, C14); every other criterion stays.
 Amended 2026-12-21 by the owner's order of one complete page ([ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md) section 9): while the feature `pulls_one_page` is on, `/o/:org/pulls` is the owner's exception to C6 and C14 and to the calm overview, the page that shows everything (`data-calm-page="full-list"`), and the workgroup pages lead there.
+Amended 2026-12-26 by the owner's order of at most ten entries per list ([ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md) section 12; section 12 here): C3 holds for every page that shows anything else beside the list, C4 loads while scrolling, and `/o/:org/pulls` has no exception to C3 any more.
 
 - [KONZEPT](../KONZEPT.md): [E-70](../KONZEPT.md#e-70)
 - Deviates from DESIGN.md: no
@@ -179,6 +180,7 @@ platform work leaves legacy files alone names it as a file that may change (`ORD
   place, and with the summary of C14 they fit the height of C2.
   The link names the total, so the overview never
   suggests it is complete.
+  *Amended 2026-12-26 (section 12):* the limit holds on every page that shows anything else beside the list, and no more than the ten are loaded.
 - **C4 – The sub-page.**
   A full list has its own route below its landing page (`<landing>/<name>`), a heading, a back
   link to the landing page, a search, a sort, the shared `WindowedList` for its rows (a window, more only on request,
@@ -189,6 +191,7 @@ platform work leaves legacy files alone names it as a file that may change (`ORD
   *Reason:* an address makes
   the full list shareable, restores it on reload and makes "back" lead to the overview; a route is the one place E-61
   asks for; `WindowedList` exists and is measured by the volume gate (REVIEW.md "Use what already exists").
+  *Amended 2026-12-26 (section 12):* the window moves and loads while scrolling; "more only on request" no longer holds.
 - **C5 – Discreet filters.**
   At most three filter controls are visible, the search included.
   Every other filter is
@@ -588,6 +591,34 @@ The owner ordered on 2026-12-21 one page that shows everything about the pull re
 While the feature `pulls_one_page` is on, `/o/:org/pulls` is the owner's exception to C6 and C14 and to the compact overview of this ADR: it is the page that shows everything and says so (`data-calm-page="full-list"`), so C2 and C3 are not checked there, as on a full-list sub-page.
 Its long lists stay windowed with "Load more" (C4), its filters follow C5, and every other criterion stays.
 The workgroup pages `/o/:org/w/:wg/pulls` and their sub-pages lead there, so no reduced view of the pull requests remains.
+Amended 2026-12-26: section 12 ends the exception to C3, the marker `data-calm-page="full-list"`, "Load more" and the sub-pages that lead to the page.
+
+### 12. Amendment 2026-12-26: at most ten entries per list, and no control for more
+
+The owner ordered on 2026-12-26 that a list has at most ten entries unless its page has no other purpose than that list ([ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md) section 12, quoted there).
+It widens C3 from the landing pages to every page and changes C4:
+
+- A list on a page that shows anything else as well has at most 10 entries, and no more than these are loaded from the Agent API.
+- If there are more, one link with the total leads to a page of its own for this list ("Alle 137 anzeigen" / "Show all 137"), which keeps the chosen filters.
+- Only two views have no limit of 10: a page whose single purpose is one list, which has search, filters and order (`FullListPage`), and a conversation.
+- A control such as "50 more entries – show", "Load more", "Load all" or "Search further" exists nowhere: a list page brings further entries by itself while scrolling, usable by keyboard and screen reader, with a bounded number of rows in the document.
+- Loading while scrolling is the one way for the whole client, not numbered pages.
+  The shared `WindowedList` already keeps a bounded window, the reading position, the focus and `aria-setsize`/`aria-posinset`, and the hub's lists page by cursor.
+- A failed read shows its error with "Try again"; that is no control for more.
+- The rule holds for tables, cards, trees and lists in dialogs alike; a selection field with search is no list.
+- The hub does the filter, the order or the grouping wherever it can.
+- Only where the content is sealed or the hub has no such order does a list page read the further pages by itself, one request at a time, and say how many it has read.
+- A search in sealed texts goes on by itself while scrolling, in bounded steps, and says how far it has searched.
+- A list page may also carry the actions on its own list, the one that adds an entry included, because they serve only that list; anything else (another list, figures that do not filter it, other content) makes it a mixed page.
+- A conversation (chat, transcript, messages) is the single purpose of its view; its older entries come while scrolling.
+- The task tabs Operations, Sessions and History stand on a page that also shows the head of the task and its other tabs, so each of their lists has at most 10 entries and a list page.
+
+`/o/:org/pulls` has no exception to C3 any more while the feature `pulls_one_page` is on: each of its lists gets at most ten entries and a list page, and the page is no full-list page.
+Its exceptions to C6 and C14 stay, and it may be higher than C2 allows.
+The list pages and the entry in `C2_ACCEPTED` of `web/e2e/volume/calm.ts` come with the pull request of that area.
+Where a section above or an older decision gives a list on a page with other content more entries, or names a control for more, this section holds.
+The web client is brought to the rule area by area; the guard's list of open places only shrinks, and a new list follows the rule from its first commit.
+Until that list is empty, an existing list or control that a change neither adds nor makes worse is no defect of the change, also on a route the guard does not name.
 
 ## Consequences
 

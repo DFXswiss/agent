@@ -92,10 +92,12 @@ def test_a_writer_under_the_audit_lock_takes_the_task_a_waiting_start_wants(scen
 
 
 def test_a_start_never_waits_for_a_task_another_writer_holds(scene: Moves) -> None:
-    """A writer holds the task row (`lock_task`, the first lock of every writer of the tasks area, which takes the
-    audit lock after it): the start takes the audit lock, finds the task held and answers `busy` at once - `503` with
-    `Retry-After: 1`, nothing stored - instead of waiting for the row under the audit lock; its `close` needs no row.
-    Once the writer committed, the same poll is granted."""
+    """A transaction holds the task row without the audit lock: no writer of the hub does since the one lock order
+    (`agent_hub.sessions.taskstate`: `lock_task` takes the audit lock first, and `test_row_locks` keeps every writer to
+    it), so a writer that holds the row holds the audit lock and the start waits for that lock holding no row (the test
+    above). The start's `SKIP LOCKED` stays the guard for a row held all the same: the start takes the audit lock, finds
+    the task held and answers `busy` at once - `503` with `Retry-After: 1`, nothing stored - instead of waiting for the
+    row under the audit lock; its `close` needs no row. Once the holder committed, the same poll is granted."""
     task, session = scene.task(state="working")
     scene.desk.offline(scene.room)
     with (
@@ -103,7 +105,8 @@ def test_a_start_never_waits_for_a_task_another_writer_holds(scene: Moves) -> No
         scene.desk.hub.pool.connection() as writer,
         writer.transaction(),
     ):
-        assert taskstate.lock_task(writer, task) is not None
+        held = writer.execute(f"SELECT id FROM hub.task WHERE id = %s {taskstate.ROW_LOCK}", (task,)).fetchone()
+        assert held is not None
         for action in ("poll", "refuse"):
             answer = worker.submit(_post, scene, request(session, action=action)).result(timeout=20)
             assert answer.status_code == 503, answer.text

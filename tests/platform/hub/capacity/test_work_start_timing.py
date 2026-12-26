@@ -554,7 +554,12 @@ def _reservations(hub: Any) -> None:
     device's recent grants and new live VMs counted, both tables read by their indexes (no sequential scan)."""
     with hub.pool.connection() as connection:
         ids = [str(row[0]) for row in connection.execute("SELECT id FROM hub.device").fetchall()]
-        params = {"ids": ids, "floor": hub.clock() - diskroom.WINDOW, "skew": diskroom.SKEW.total_seconds()}
+        params = {
+            "ids": ids,
+            "floor": hub.clock() - diskroom.WINDOW,
+            "pending": hub.clock() - diskroom.PENDING,
+            "skew": diskroom.SKEW.total_seconds(),
+        }
         plan = "\n".join(str(row[0]) for row in connection.execute("EXPLAIN " + diskroom.RESERVED_SQL, params))
         seconds, found = [], {}
         for _ in range(TRIES):
