@@ -485,8 +485,9 @@ def run_light(tmp_path: Path, env: dict[str, str]) -> tuple[int, list[str], str]
         "GITHUB_RUN_ID": "42",
         "GITHUB_RUN_ATTEMPT": "1",
         "BRANCH": "feature",
-        "GITHUB_WORKFLOW_REF": "DFXswiss/agent/.github/workflows/platform-static.yml@refs/heads/feature",
-        "CONTEXT": "platform-static / static (workflow_dispatch)",
+        "GITHUB_WORKFLOW": "platform-pr-check",
+        "GITHUB_WORKFLOW_REF": "DFXswiss/agent/.github/workflows/platform-pr-check.yml@refs/heads/feature",
+        "CONTEXT": "platform-pr-check / check (workflow_dispatch)",
         "COMMIT": COMMIT,
         "HEAD_INPUT": HEAD,
         "FAKE_TIP": HEAD,
@@ -543,9 +544,42 @@ def test_a_running_light_job_says_since_when_and_how_long_it_usually_takes(tmp_p
     reads = [call for call in calls if call.startswith("read ")]
     assert reads == [
         "read repos/DFXswiss/agent/actions/runs/42/attempts/1/jobs",
-        "read repos/DFXswiss/agent/actions/workflows/platform-static.yml/runs?event=workflow_dispatch&status=success"
+        "read repos/DFXswiss/agent/actions/workflows/platform-pr-check.yml/runs?event=workflow_dispatch&status=success"
         "&per_page=10",
     ]
+
+
+@pytest.mark.parametrize(
+    "context",
+    [
+        ds.STATIC_CONTEXT,
+        # a context of another workflow whose name starts like this one's names no time either
+        "platform-pr-check-next / check (workflow_dispatch)",
+    ],
+)
+def test_the_static_context_of_the_part_platform_names_no_usual_time(tmp_path: Path, context: str) -> None:
+    """The usual minutes are those of whole runs of platform-pr-check (`GITHUB_WORKFLOW_REF`), not of its static checks:
+    the context `platform-static / static (workflow_dispatch)` that its part `platform` posts (ADR-2775) says since when
+    it runs and reads no runs of the workflow."""
+    start = _ago(10)
+    clock = subprocess.run(["date", "-u", "-d", f"@{start}", "+%H:%M"], capture_output=True, text=True, check=True)
+    code, calls, _output = run_light(
+        tmp_path, {"RESULT": "pending", "FAKE_START": start, "FAKE_USUAL": "5", "CONTEXT": context}
+    )
+    assert code == 0
+    (post,) = _posted(calls)
+    assert f"-f description=running since {clock.stdout.strip()} UTC -f target_url=" in post
+    assert "usually" not in post
+    assert [call for call in calls if call.startswith("read ")] == [
+        "read repos/DFXswiss/agent/actions/runs/42/attempts/1/jobs"
+    ]
+
+
+def test_the_usual_time_needs_the_name_of_the_workflow(tmp_path: Path) -> None:
+    """Without `GITHUB_WORKFLOW` the context is no context of a known workflow: no usual time, never a wrong one."""
+    code, calls, _output = run_light(tmp_path, {"RESULT": "pending", "FAKE_USUAL": "5", "GITHUB_WORKFLOW": ""})
+    assert code == 0
+    assert "usually" not in _posted(calls)[0]
 
 
 @pytest.mark.parametrize("result", ["pending", "success", "failure", "cancelled"])
@@ -559,11 +593,11 @@ def test_a_failed_read_only_shortens_the_light_text(tmp_path: Path, result: str)
 
 
 def test_a_branch_name_with_an_at_sign_keeps_the_usual_duration(tmp_path: Path) -> None:
-    ref = "DFXswiss/agent/.github/workflows/platform-static.yml@refs/heads/fix@2"
+    ref = "DFXswiss/agent/.github/workflows/platform-pr-check.yml@refs/heads/fix@2"
     code, calls, _output = run_light(tmp_path, {"RESULT": "pending", "GITHUB_WORKFLOW_REF": ref, "FAKE_USUAL": "4"})
     assert code == 0
     assert ", usually about 4 min -f" in _posted(calls)[0]
-    assert "read repos/DFXswiss/agent/actions/workflows/platform-static.yml/runs?" in "\n".join(calls)
+    assert "read repos/DFXswiss/agent/actions/workflows/platform-pr-check.yml/runs?" in "\n".join(calls)
 
 
 @pytest.mark.parametrize("own", ["78", "", "none", "77x", "$(touch y)"])
