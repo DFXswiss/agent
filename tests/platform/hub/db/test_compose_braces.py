@@ -117,6 +117,10 @@ OTHER_BRACES = {
     "20261221150000_deploy_attention": "`GET /v1/orgs/{org}/deploy-attention`",
     # the route whose pages the two indexes serve, named in their comment (ADR-1191, #2704)
     "20261224191918_event_kind_order": "`GET /v1/scopes/{scope_id}/events`",
+    # the quantifiers of the event and the linked commits of a mirrored workflow run and of a branch's newest pushed
+    # commit (ADR-1661, #2801)
+    "20261226095416_github_mirror_run_origin": "'^[a-z][a-z0-9_]{0,63}$'",
+    "20261226095417_core_branch_linear": "'^([0-9a-f]{40}|[0-9a-f]{64})$'",
 }
 """Later migrations with a brace the old way read as a placeholder as well, and the text `compose` keeps."""
 REFUSED_THE_OLD_WAY = (*QUANTIFIED, *OTHER_BRACES)
