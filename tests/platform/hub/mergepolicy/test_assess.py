@@ -18,6 +18,7 @@ from agent_hub.automerge.conditions import CHECKS, Conditions
 from agent_hub.automerge.rules.policy import SHIPPED, load
 from agent_hub.mergepolicy import assess as assess_module
 from agent_hub.mergepolicy.assess import (
+    AUTHORIZING,
     EXPLANATIONS,
     MAIN_DIRECT_ORDER,
     OBSERVATIONS,
@@ -182,7 +183,7 @@ def test_the_words_of_the_contract_are_closed() -> None:
 
 
 def test_every_rule_has_a_source_a_record_and_a_sentence() -> None:
-    codes = {code for code, _test in CHECKS if code != "not_eligible"} | set(RELEASE_ORDER) | set(MAIN_DIRECT_ORDER)
+    codes = {code for code, _test in CHECKS if code not in AUTHORIZING} | set(RELEASE_ORDER) | set(MAIN_DIRECT_ORDER)
     codes |= {"stage", "facts", "merge_blockers"}
     assert codes == set(SOURCES)
     assert set(SOURCES) >= PERMANENT
@@ -248,7 +249,7 @@ def test_a_classed_clean_feature_head_merges_unattended() -> None:
     assert found.first_failing is None
     assert all(rule.outcome == "pass" for rule in found.rules)
     assert found.explanation == EXPLANATIONS["merge"]
-    assert [rule.code for rule in found.rules] == [code for code, _test in CHECKS if code != "not_eligible"]
+    assert [rule.code for rule in found.rules] == [code for code, _test in CHECKS if code not in AUTHORIZING]
 
 
 def test_an_unclassed_clean_feature_head_needs_a_person() -> None:
@@ -308,7 +309,7 @@ def test_a_failing_permanent_rule_blocks_and_names_it() -> None:
     assert found.explanation == "The head can never merge as it is: protected_path: " + SOURCES["protected_path"][2]
 
 
-FEATURE_CODES = [code for code, _test in CHECKS if code != "not_eligible"]
+FEATURE_CODES = [code for code, _test in CHECKS if code not in AUTHORIZING]
 
 
 @pytest.mark.parametrize("blockers", [None, 0, 3])
@@ -573,6 +574,7 @@ def test_provenance_names_every_trusted_input() -> None:
         "facts_key": "F" * 43,
         "facts_guard_source": "status",
         "merge_order": False,
+        "from_admin": True,
         "change_class": "tests",
         "merge_method": "squash",
     }

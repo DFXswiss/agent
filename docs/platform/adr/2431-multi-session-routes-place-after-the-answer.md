@@ -96,7 +96,9 @@ Amended by [ADR-2964](2964-a-placement-never-waits-for-the-audit-lock.md): the s
    A follow-up within `MOVE_COOLDOWN` after the end of a session a move released keeps its placement on the stored target in the request ([ADR-631](631-a-task-moves-off-a-device-short-of-room.md) section 4, `prompts.moved_to`): only that placement knows the device the audit row `task.moved` names.
    What the request reported before reaches the person from the worker.
    The reason a task waits (`no_device`, `platform_access_required`, `device_offline`, `capacity_exhausted`, a missing runtime or model) is set on the task with its `task` frame and its attention (`task.attention`), and the decision of the model access with its notices (`models.access.decide_placed`).
-   A follow-up's main session that waits for a device tells the author of its newest prompt once (`prompt.waiting_for_device`, `reschedule._told_waiting`), also when its task waited for that reason already; the main session of a new task notifies nobody, as before.
+   A main session the worker leaves waiting for a device tells the author of every follow-up prompt it received since its creation once per prompt (`prompt.waiting_for_device`, `reschedule._told_waiting`), also when its task waited for that reason already.
+   That is the prompt that created it (a follow-up after the end of a session, or the first prompt of a captured task, which has no main session before it) and every later prompt that reached it before the worker decided, whose request found no waiting reason yet.
+   The prompt of a new task (`POST /v1/tasks`) notifies nobody, as before (follow-up of #2763 after its Review 2).
    When the hub process ends between the answer and the worker, the waiting session is the durable mark: the job `scheduler.reschedule` places it within 15 s.
    A device's report of one transition keeps placing the one session it creates in its request, unchanged.
    A route whose sessions are counted by its input or by the stored data places none.
