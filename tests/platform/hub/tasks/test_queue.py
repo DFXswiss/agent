@@ -622,6 +622,9 @@ def test_a_prompt_for_a_session_without_an_online_device_notifies_its_author(
     assert sent[0].data["unread"] == writer.browser.get("/v1/me").json()["unread_notifications"] >= 1
     # a session that ended: the follow-up's new session finds no device either
     desk.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", session)
+    # the scheduler's worker tells it right after the answer, at its own time (ADR-2431 decision 9 as amended): later
+    # than the request's notice of `second`, as the hub's clock is in production
+    desk.hub.clock.advance(1)
     third = follow(desk, task)
     assert _waiting(desk)[-1] == (writer.id, task, third)
 
