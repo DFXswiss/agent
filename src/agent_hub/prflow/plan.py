@@ -28,7 +28,9 @@ them:
   returned to draft again, with the next attempt.
 - `status`: the hub's explaining status `CONTEXT` on the head, with the planner's explanation, whenever it differs
   from the one the head carries (`Done.status`); its attempt counts the head's statuses, so an explanation that
-  returns to an earlier text is a new record, and an unchanged one none.
+  returns to an earlier text is a new record, and an unchanged one none. While the hub writes it (`Done.live`), an
+  explanation the head already carries is not replaced by `assessment_pending` - facts that are read again would write
+  it twice each time -, and a head gets at most `STATUS_LIMIT` statuses: GitHub keeps 1000 per commit and context.
 - `review_1`, `review_2`, `fix_review`: the review runs and their fixes the hub orders (today the coordinator's jobs,
   ADR-1417 section 5); the session or the hub's review runner carries them out.
 - `ci_dispatch`: the light checks of the head after a clean Review 1 (ADR-902), once per head, never for a fork's
@@ -65,7 +67,8 @@ them:
   platform runs itself (`coordinator.light.PLATFORM`, DFXswiss/backend): the CI controller starts its own checks of
   `.agent/ci.json` on the clean Review 1 record, no runner takes that repository's GitHub workflows, and a red check of
   the platform is fixed (`fix_checks`), never re-run on GitHub.
-- `ready`: a draft whose assessment allows Ready (ADR-1298) and holds nothing.
+- `ready`: a draft whose assessment allows Ready (ADR-1298) and holds nothing. It is only ever a record
+  (`store.record_new`): the hub marks a pull request ready through `prflow.ready` alone.
 - `merge_request`: a Ready pull request whose assessment allows the merge, handed to the single merge executor, which
   revalidates everything at execution. A release step goes there too, flagged `needs_person`: only a person's approval
   or an explicit policy of the executor releases it.
@@ -89,11 +92,17 @@ from .events import View
 
 CONTEXT = "agent/hub"
 """The commit status context of the hub's explanation."""
+PENDING = "assessment_pending"
+"""The explanation of a head without an assessment."""
 CI_WAIT_SECONDS = 600
 """How long after a dispatch the hub waits for the first light check run before it recovers once (the 600 s CI
 coordination of the hub-only merge)."""
 RERUN_WAIT_SECONDS = 900
 """How long after a re-run the planner waits for its result before it orders the fix (ADR-1467 `RERUN_WAIT`)."""
+
+STATUS_LIMIT = 100
+"""The most statuses `CONTEXT` the planner wants for one head while the hub writes them (`_status_wanted`). A head runs
+through about ten explanations; the bound keeps one that flaps far below GitHub's 1000 per commit and context."""
 
 ReviewState = Literal["missing", "clean", "defects", "invalid"]
 LightState = Literal["passed", "failed", "pending", "missing", "unreadable", "not_required"]
@@ -220,6 +229,8 @@ class Done:
     status_writes: int = 0
     """How many `status` intents the view's head got: the attempt of the next one, so an explanation that returns to
     an earlier text is written again."""
+    live: bool = False
+    """The hub carries out the writes planned now (`live.WRITER`), so its statuses are bounded (`_status_wanted`)."""
     records: bool = False
     """The review records decide (switch `records_decide`): the start of the light checks is planned with the mark
     `RECORDS`, and `dispatched_at` and `recovered` name only the marked dispatches (`store.read_done`)."""
@@ -258,7 +269,7 @@ def _explain(view: View, step: routes.Step, assessment: Assessment | None) -> st
     if step.kind == "off_route":
         return step.explanation
     if assessment is None or assessment.head_sha != view.head_sha:
-        return "assessment_pending"
+        return PENDING
     reasons: tuple[tuple[bool, str], ...] = (
         (bool(assessment.holds), "held:" + ",".join(sorted(assessment.holds))),
         (view.conflict, "conflict"),
@@ -312,9 +323,18 @@ def plan(
         _transitions(view, assessment, step, done=done, now=now, want=want)
         if view.fork and step.kind == "ordinary" and assessment.fork_approval_allowed and not assessment.holds:
             want("ci_approve", attempt=cycle, cycle=str(view.cycle))
-    if explanation != done.status:
+    if _status_wanted(explanation, done):
         want("status", attempt=f"{done.status_writes}:{explanation}", description=explanation)
     return _bounded(wanted, budget, explanation)
+
+
+def _status_wanted(explanation: str, done: Done) -> bool:
+    """The head is to carry `explanation` (module docstring, `status`)."""
+    if explanation == done.status:
+        return False
+    if not done.live:
+        return True
+    return done.status_writes < STATUS_LIMIT and not (explanation == PENDING and done.status is not None)
 
 
 def record_dispatch(

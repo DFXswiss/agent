@@ -205,8 +205,8 @@ def _merging_started(context: Any, config: HubConfig, *, run_jobs: bool) -> bool
         # from memory: the executor claims no other organization's request (`merging.policy.hand_over_orgs`)
         writable=merging_jobs.writable_of(context, config),
     )
-    # the Ready-only writer of the installation's organization, while the hub acts outside the core repositories
-    # (switch `pull_records_outside_hub`); off, no writer is registered, as before
+    # the writer of the installation's organization: the full one of the orchestration while the switch `hub_pr_live` is
+    # on, else the Ready-only one while the hub marks a pull request ready itself; without the one App none
     ready_writer.register(config, wanted=ready_writer.wanted)
     return run_jobs and merge_engine.install(context)
 

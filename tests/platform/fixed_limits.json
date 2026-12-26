@@ -2780,6 +2780,9 @@
    "DESCRIPTION_MAX": "external",
    "LIVE_LIMIT": "page"
   },
+  "src/agent_hub/prflow/plan.py": {
+   "STATUS_LIMIT": "external"
+  },
   "src/agent_hub/prflow/ready.py": {
    "CLOCK_SKEW_LIMIT": "time",
    "LIMIT": "page"

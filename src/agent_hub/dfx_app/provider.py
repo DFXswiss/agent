@@ -139,7 +139,7 @@ WRITES: Mapping[str, tuple[tuple[str, re.Pattern[str]], ...]] = {
     "merge.workflows": (("PUT", re.compile(r"pulls/([0-9]{1,10})/merge")),),
     "status.hub": (("POST", re.compile(r"statuses/[0-9a-f]{40}")),),
     "actions.dispatch": (("POST", re.compile(r"actions/workflows/[A-Za-z0-9._-]{1,100}/dispatches")),),
-    "actions.runs": (("POST", re.compile(r"actions/runs/[0-9]{1,20}/(?:cancel|rerun|rerun-failed-jobs)")),),
+    "actions.runs": (("POST", re.compile(r"actions/runs/[0-9]{1,20}/(?:cancel|rerun|rerun-failed-jobs|approve)")),),
     # a comment and, for the coordinator's label `ci` (owner decision of 2026-12-21, `agent_hub.coordinator.writes`), an
     # added label; add-only, never a replacement (`PUT`) or a removal (`DELETE`)
     "pull.comment": (
