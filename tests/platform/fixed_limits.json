@@ -2865,6 +2865,9 @@
   "src/agent_hub/release/facts.py": {
    "MAX_AGE": "time"
   },
+  "src/agent_hub/release/parts.py": {
+   "limit": "page"
+  },
   "src/agent_hub/release/review.py": {
    "MAX_WRITES": "retry"
   },
