@@ -445,7 +445,7 @@ web e2e devices/models and subscriptions,2026-12-24T16:09:31Z,339.423,4,fail,202
 
 web e2e devices/orchestrator,2026-12-19T07:28:29Z,81.572,4,pass,2027-01-24T00:00:00Z
 
-web e2e devices/tasks,2026-12-26T16:07:31Z,271.623,4,pass,
+web e2e devices/tasks,2026-12-26T20:21:15Z,301.793,4,pass,
 
 web e2e devices/tickets,2026-12-26T13:16:49Z,154.958,4,pass,
 
@@ -467,7 +467,7 @@ web e2e volume/sessions and messages,2026-12-26T18:29:13Z,158.982,4,pass,
 
 web e2e volume/task page,2026-12-26T13:18:57Z,367.506,4,pass,
 
-web e2e volume/tasks,2026-12-26T15:26:08Z,88.974,4,pass,
+web e2e volume/tasks,2026-12-26T20:24:08Z,83.019,4,pass,
 
 web e2e volume/topics and timeline,2026-12-26T12:12:22Z,565.517,4,pass,
 
@@ -487,7 +487,7 @@ web e2e/release and devices,2026-12-26T17:53:42Z,210.032,2,pass,
 
 web e2e/subscriptions costs and support,2026-12-19T07:27:02Z,185.231,4,pass,2027-01-24T00:00:00Z
 
-web e2e/tasks,2026-12-26T15:34:17Z,1053.713,4,pass,
+web e2e/tasks,2026-12-26T20:29:23Z,832.916,4,pass,
 
 web e2e/time to interactive,2026-12-26T16:06:28Z,23.009,4,pass,
 
@@ -495,7 +495,7 @@ web e2e/work management,2026-12-19T07:28:30Z,216.247,4,pass,2027-01-24T00:00:00Z
 
 web ui/agents and chat,2026-12-24T15:58:45Z,31.184,4,pass,
 
-web ui/basics,2026-12-26T18:47:48Z,88.154,4,pass,
+web ui/basics,2026-12-26T20:36:44Z,83.760,4,pass,
 
 web ui/calm pages and shell,2026-12-26T16:01:05Z,3.880,4,pass,
 
@@ -509,7 +509,7 @@ web ui/pulls and release,2026-12-26T16:02:23Z,16.824,4,pass,
 
 web ui/task page,2026-12-24T22:47:41Z,18.472,1,pass,
 
-web ui/tasks,2026-12-26T15:24:35Z,43.059,4,pass,
+web ui/tasks,2026-12-26T20:37:43Z,29.827,4,pass,
 
 web ui/work management,2026-12-26T18:36:52Z,31.027,4,pass,
 

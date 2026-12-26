@@ -1783,10 +1783,9 @@ Its summary shows five figures, each the hub's counter over every organization o
 user (below): all tasks, the three ticket statuses and the urgent tasks; a figure is a link to the full list with that
 filter set (`?status=`, `?urgency=`, the full list's own parameters of these filters).
 One quiet control, "Situation"
-(`?situation=`, below), then the ten tasks with the newest activity – with a situation chosen, the first ten entries of
-its list – and "Show all {n}" with the hub's total; for a situation the number is the hub's counter of that situation
-in the route's organization (`needs_decision_mine`, `blocked`, `working`, `closed_since` of its attention summary), and
-the link reads "Show all" only while the hub has not delivered it.
+(`?situation=`, below), then the ten tasks with the newest activity and "Show all {n}" with the hub's total.
+With a situation chosen, the page shows the whole list of that situation in their place: the shared windowed list, whose
+"Load more" reads the hub's next page, without first ten entries and without "Show all".
 An address of the landing page that names a saved
 view, the grouping by responsible person or "My tasks" (`?view=`, `?group=person`, `?mine=`) opens the full list, so
 older links keep working.
