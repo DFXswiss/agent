@@ -11,8 +11,10 @@ from typing import Any
 
 import pytest
 
-from agent_hub.crypto.encoding import format_time
+from agent_hub.crypto.encoding import b64u_encode, format_time
 from agent_hub.device import runner_version
+from agent_hub.errors import HubError
+from agent_hub.events import paging
 from agent_hub.events.paging import encode_cursor
 from agent_hub.scheduler import health
 from agent_hub.scheduler.core import LOAD_KEYS as MEASUREMENT_KEYS
@@ -347,6 +349,130 @@ def test_org_devices_page_and_are_capped(desk: Desk, monkeypatch: pytest.MonkeyP
     assert (response.status_code, response.json()["error"]) == (400, "request_invalid")
 
 
+def _retire(desk: Desk, device: str) -> None:
+    """The device as a platform operator's retirement leaves it (ADR-1006); its org membership stays."""
+    desk.execute(
+        "UPDATE hub.device SET state = 'removed', retired_at = %s, retired_by = %s, retire_reason = 'broken'"
+        " WHERE id = %s",
+        desk.hub.clock(),
+        desk.scene.admin.id,
+        device,
+    )
+
+
+def test_every_page_of_org_devices_names_the_total(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """LISTS-ORG-DEVICES: the same `total` on every page, also on an empty one, never on the answer without a page; the
+    hub counts at most one device more than `DEVICES_TOTAL_MAX`."""
+    admin = desk.scene.admin.browser
+    url = f"/v1/orgs/{desk.org}/devices"
+    assert "total" not in admin.get(url).json()
+    first = admin.get(url, params={"limit": "1"}).json()
+    rest = admin.get(url, params={"limit": "1", "before": first["next_before"]}).json()
+    assert (first["total"], rest["total"], rest["next_before"]) == (2, 2, None)
+    past = encode_cursor(desk.hub.clock() - timedelta(days=3650), new_id())
+    assert admin.get(url, params={"before": past}).json() == {"devices": [], "next_before": None, "total": 2}
+    monkeypatch.setattr(read, "DEVICES_TOTAL_MAX", 1)
+    assert admin.get(url, params={"limit": "1"}).json()["total"] == 2
+    monkeypatch.setattr(read, "DEVICES_TOTAL_MAX", 0)
+    bounded = admin.get(url, params={"limit": "2"}).json()
+    assert (len(bounded["devices"]), bounded["total"]) == (2, 1)
+
+
+def test_org_devices_with_and_without_the_retired_ones(desk: Desk) -> None:
+    """LISTS-ORG-DEVICES: `retired` filters the rows and the total alike; any other value is refused."""
+    admin = desk.scene.admin.browser
+    url = f"/v1/orgs/{desk.org}/devices"
+    kept, gone = desk.scene.device.id, desk.scene.other_device.id
+
+    def found(**params: str) -> tuple[set[str], int | None]:
+        body = admin.get(url, params=params).json()
+        return {item["device_id"] for item in body["devices"]}, body.get("total")
+
+    assert found(retired="only", limit="10") == (set(), 0)
+    _retire(desk, gone)
+    assert found(retired="none", limit="10") == ({kept}, 1)
+    assert found(retired="only", limit="10") == ({gone}, 1)
+    assert found(limit="10") == ({kept, gone}, 2)
+    assert (found(retired="none"), found(retired="only")) == (({kept}, None), ({gone}, None))
+    for bad in ("all", ""):
+        refused = admin.get(url, params={"retired": bad}, extensions={"contract": False})
+        assert (refused.status_code, refused.json()["error"]) == (400, "request_invalid")
+        assert refused.json()["detail"] == {"pointers": ["/retired"]}
+
+
+@pytest.mark.parametrize(
+    ("params", "pointer"),
+    [
+        ({"before": ""}, "/before"),
+        ({"before": "x"}, "/before"),
+        pytest.param({"before": b64u_encode(b"[" * 12000)}, "/before", id="nested deeper than the JSON reader goes"),
+        pytest.param({"before": "A" * 257}, "/before", id="longer than the contract admits"),
+        ({"limit": ""}, None),
+        ({"limit": "0"}, None),
+        ({"limit": "201"}, None),
+        pytest.param({"limit": "1" * 4301}, "/limit", id="more digits than Python converts"),
+    ],
+)
+def test_a_malformed_page_of_a_device_list_is_refused(desk: Desk, params: dict[str, str], pointer: str | None) -> None:
+    for url in (f"/v1/orgs/{desk.org}/devices", f"/v1/workgroups/{desk.wg}/device-candidates"):
+        refused = desk.scene.admin.browser.get(url, params=params, extensions={"contract": False})
+        assert (refused.status_code, refused.json()["error"]) == (400, "request_invalid")
+        if pointer is not None:
+            assert refused.json()["detail"] == {"pointers": [pointer]}
+
+
+def test_a_cursor_is_bounded_before_it_is_decoded(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A cursor over the bound never reaches the decoder, one of the bound does; JSON nested deeper than the parser
+    reads (a `RecursionError`, reached here only without the length bound) is refused as well."""
+    deep = b64u_encode(b"[" * 12000)
+
+    def undecodable(*_args: Any) -> Any:
+        raise AssertionError("decoded")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(paging, "decode_cursor", undecodable)
+        with pytest.raises(HubError) as refused:
+            read.device_window("A" * (read.CURSOR_MAX + 1), None)
+        assert refused.value.detail == {"pointers": ["/before"]}
+        with pytest.raises(AssertionError, match="decoded"):
+            read.device_window("A" * read.CURSOR_MAX, None)
+    monkeypatch.setattr(read, "CURSOR_MAX", len(deep))
+    with pytest.raises(HubError) as refused:
+        read.device_window(deep, None)
+    assert refused.value.detail == {"pointers": ["/before"]}
+
+
+def test_org_devices_name_the_live_vms_of_readable_workgroups(desk: Desk) -> None:
+    """`vms` of a page's device: live VMs of the workgroups the caller reads, none that is deleted, none of a workgroup
+    the caller does not read; a page without the device names none of them."""
+    device, other = desk.scene.device.id, desk.scene.other_device.id
+    unread = new_id()
+    vms = (("vm-0000000b", desk.wg, "running"), ("vm-0000000a", desk.wg, "running"))
+    for vm, wg, state in (*vms, ("vm-0000000c", desk.wg, "deleted"), ("vm-0000000d", unread, "running")):
+        desk.execute(
+            "INSERT INTO hub.vm (id, device_id, wg_id, state, golden_version, cpus, memory_mib, disk_gib, created_at,"
+            " state_at) VALUES (%s, %s, %s, %s, 'golden-1', 4, 8192, 20, %s, %s)",
+            vm,
+            device,
+            wg,
+            state,
+            desk.hub.clock(),
+            desk.hub.clock(),
+        )
+    pages: dict[str, Any] = {}
+    before: dict[str, str] = {}
+    for _ in range(2):
+        body = desk.scene.reader.browser.get(f"/v1/orgs/{desk.org}/devices", params={"limit": "1", **before}).json()
+        pages[body["devices"][0]["device_id"]] = body["devices"][0]["vms"]
+        before = {"before": body["next_before"]}
+    assert pages == {
+        device: [
+            {"vm_id": vm, "wg_id": desk.wg, "state": "running", "sessions": 0} for vm in ("vm-0000000a", "vm-0000000b")
+        ],
+        other: [],
+    }
+
+
 def test_candidates_page_in_enrolment_order_and_are_capped(
     world: World, fleet: Fleet, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -370,3 +496,54 @@ def test_candidates_page_in_enrolment_order_and_are_capped(
     capped = founder.get(url).json()
     assert capped["truncated"] is True
     assert sorted(item["device_id"] for item in capped["candidates"]) == sorted(enrolled[:2])
+
+
+def test_every_page_of_the_candidates_names_the_total(
+    world: World, fleet: Fleet, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """LISTS-ORG-DEVICES: as for the devices of an organization, the same `total` on every page, never on the answer
+    without a page, and at most one device more than `DEVICES_TOTAL_MAX` counted."""
+    draft = world.private_org()
+    desk = Desk.build(world)
+    for _ in range(3):
+        platform_ready(fleet, desk, 1)
+    founder = draft.founder.browser
+    url = f"/v1/workgroups/{draft.default_wg}/device-candidates"
+    assert "total" not in founder.get(url).json()
+    first = founder.get(url, params={"limit": "2"}).json()
+    rest = founder.get(url, params={"limit": "2", "before": first["next_before"]}).json()
+    assert (first["total"], rest["total"], len(rest["candidates"]), rest["next_before"]) == (3, 3, 1, None)
+    past = encode_cursor(desk.hub.clock() - timedelta(days=3650), new_id())
+    assert founder.get(url, params={"before": past}).json() == {"candidates": [], "next_before": None, "total": 3}
+    # an organization without platform access has none
+    none = desk.scene.admin.browser.get(f"/v1/workgroups/{desk.wg}/device-candidates", params={"limit": "2"}).json()
+    assert none == {"candidates": [], "next_before": None, "total": 0}
+    monkeypatch.setattr(read, "DEVICES_TOTAL_MAX", 1)
+    assert founder.get(url, params={"limit": "1"}).json()["total"] == 2
+
+
+def test_candidates_are_searched_by_their_id(world: World, fleet: Fleet) -> None:
+    """LISTS-ORG-DEVICES: `search` keeps the devices whose ID holds the text anywhere, capital and small letters alike
+    and never as a pattern, and the total counts them alone; an empty or too long text and a NUL are refused."""
+    draft = world.private_org()
+    desk = Desk.build(world)
+    ids = [platform_ready(fleet, desk, 1)[0].id for _ in range(3)]
+    founder = draft.founder.browser
+    url = f"/v1/workgroups/{draft.default_wg}/device-candidates"
+
+    def found(search: str, **params: str) -> tuple[list[str], int | None]:
+        body = founder.get(url, params={"search": search, **params}).json()
+        return sorted(item["device_id"] for item in body["candidates"]), body.get("total")
+
+    assert found(ids[0], limit="10") == ([ids[0]], 1)
+    assert found(ids[1][-12:].upper(), limit="10") == ([ids[1]], 1)
+    assert found("-", limit="10") == (sorted(ids), 3)
+    assert len(found("-", limit="1")[0]) == 1
+    assert found("-", limit="1")[1] == 3
+    for nothing in ("%", "_", "mac mini"):
+        assert found(nothing, limit="10") == ([], 0)
+    assert found(ids[2]) == ([ids[2]], None)
+    for bad in ("", "0" * (read.SEARCH_MAX + 1), "a\0b"):
+        refused = founder.get(url, params={"search": bad}, extensions={"contract": False})
+        assert (refused.status_code, refused.json()["error"]) == (400, "request_invalid")
+        assert refused.json()["detail"] == {"pointers": ["/search"]}

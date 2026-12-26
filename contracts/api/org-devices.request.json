@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/org-devices.request.json",
   "title": "GET /v1/orgs/{org}/devices request",
-  "description": "query parameters; `before`/`limit` (ADR-086 section 2, KOR-35) read one page newest first",
+  "description": "query parameters; `before`/`limit` (ADR-086 section 2, KOR-35) read one page newest first; `retired` keeps the devices no platform operator retired (`none`) or only the retired ones (`only`), absent: both",
   "type": "object",
   "properties": {
     "before": {
@@ -10,6 +10,13 @@
     },
     "limit": {
       "$ref": "../common.json#/$defs/q_limit_list"
+    },
+    "retired": {
+      "type": "string",
+      "enum": [
+        "none",
+        "only"
+      ]
     }
   },
   "additionalProperties": false
