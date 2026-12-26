@@ -5086,6 +5086,7 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
   - `limit`, optional as well: the pull requests of the page, 1 to 50 (default 50; contracts/changes/LISTS-OPEN-PULLS.md).
   - Answer: `{total, uncounted, pulls:[{id, repo, number, title, author, draft, base, release, created_at, updated_at, changed_at, state, blockers, task, task_hidden, person_id, next}], more, next}` (read resource `org.pull_open_all`; histogram label `open_all`).
   - `pulls` is one page of at most `limit` of the open pull requests `open-counts` counts, the feature or the release ones (`kind`, the stored fact `release`), filtered and ordered as asked; `next` is the `after` of the next page while `more`.
+    A page starts behind the place its `after` has at that moment: with `sort` `changed` or `state` a pull request whose place changes between two pages can be on both or on none of them, and one that enters or leaves the filter on none; a client keeps one row per pull request.
   - `total` counts every pull request of the list with the same filters, from the same statement as the page; `uncounted` is the number of repositories of the setting without a current read, whose pull requests no row holds.
   - `state` is the first that holds of `draft`, `conflict`, `red`, `ready`, `review`, `waiting` (`agent_hub.pulls.every`); `sort=state` orders by `draft`, `conflict`, `red`, `review`, `waiting`, `ready`, then newest first.
   - `waiting` needs Review 1 and Review 2 on the head without defects, for every author, as every merge does (ADR-1153).

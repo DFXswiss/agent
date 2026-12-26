@@ -596,8 +596,9 @@ def test_a_short_answer_names_the_first_repositories_and_the_figures_of_the_whol
         "total": 0,
         "uncounted": 1,
     }
-    for value in ("", "0", "51", "-1", "01", "x"):
-        assert short(status=400, limit=value) == {"error": "request_invalid", "detail": {"pointers": ["/limit"]}}, value
+    refused = {"error": "request_invalid", "detail": {"pointers": ["/limit"]}}
+    for value in ("", "0", "51", "-1", "01", "x", "1" * 4301):
+        assert short(status=400, limit=value) == refused, value[:60]
 
 
 def people_world(desk: Desk, seed: Seed) -> dict[str, str]:

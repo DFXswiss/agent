@@ -40,7 +40,9 @@ order `sort` (`SORTS`: `newest` and `oldest` by GitHub's creation time, `changed
 `state` by the order of precedence of `state`, then newest first). A page holds at most `OPEN_ALL_MAX` rows, or the
 `limit` of the request (1 to `OPEN_ALL_MAX`: the preview of a page reads 10, contracts/changes/LISTS-OPEN-PULLS.md);
 `after` is the ID of the last row of the page before (keyset paging in the chosen order). `total` counts the whole
-list whatever the page holds.
+list whatever the page holds. A page is read as the pull requests stand at that moment, and it starts behind the place
+the row `after` has then: where a place can change (`changed`, `state`), a pull request can be on two pages or on none,
+and one that enters or leaves the filter between two pages can be on none; a client keeps one row per pull request.
 
 One statement reads the page and the total over the open pull requests of the setting's current repositories (the
 partial index `core_pull_open_number`); the responsible task is joined only to the page's rows. Beside it the request

@@ -140,6 +140,8 @@ def _limit(value: str | None, maximum: int) -> int | None:
     without it: the read's own page."""
     if value is None:
         return None
+    if len(value) > len(str(maximum)):  # Python does not convert thousands of digits
+        raise _invalid("limit")
     try:
         return parse_count(value, maximum, 1, maximum)
     except HubError:

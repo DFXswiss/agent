@@ -11,6 +11,8 @@ A request without the new parameter gets exactly the answer of before.
 - Contract: `api/pulls-open-all.request.json`
   - Added: the query `limit`, the pull requests of the page, `1` to `50`, 50 without it; any other value is `400 request_invalid` at `/limit`.
   - `total`, `uncounted`, `more` and `next` keep their meaning: `total` counts the whole list with the same filters whatever the page holds, and `next` continues after the last row of the short page.
+  - A page starts behind the place its `after` has at that moment, as before.
+    With `sort` `changed` or `state` a pull request whose place changes between two pages can be on both or on none of them, and in every order one that enters or leaves the filter can be on none; a client keeps one row per pull request.
 - Contract: `api/pulls-open-counts.request.json`
   - Added: the query `limit`, `1` to `50`: only the first repositories of the setting, in its order; any other value is `400 request_invalid` at `/limit`.
 - Contract: `api/pulls-open-counts.response.json`
