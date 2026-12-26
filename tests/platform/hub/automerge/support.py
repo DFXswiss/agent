@@ -164,6 +164,23 @@ def core(
     return row
 
 
+def merge_rule(
+    desk: Any, repo: str, merge_after: str = "review1", pulls_of: str = "all", *, base: str = "develop"
+) -> None:
+    """The rule of when the hub merges into `base` of `repo` (ADR-1153, amendment of 2026-12-26), as an admin's save of
+    the desk's organization stores it."""
+    desk.execute(
+        "INSERT INTO hub.core_merge_rule (org_id, repo, base, merge_after, pulls, set_at)"
+        " VALUES (%s, %s, %s, %s, %s, now()) ON CONFLICT (org_id, repo, base) DO UPDATE"
+        " SET merge_after = EXCLUDED.merge_after, pulls = EXCLUDED.pulls, set_at = EXCLUDED.set_at",
+        desk.org,
+        repo.lower(),
+        base,
+        merge_after,
+        pulls_of,
+    )
+
+
 def _mapped(checkpoints: Checkpoints, tag: str) -> str:
     """The core repository the link `tag` names, mapped (`core`) on its first use."""
     desk = checkpoints.outbox.desk

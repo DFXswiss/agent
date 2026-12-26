@@ -352,6 +352,7 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     assert {"/github/{owner}/{repo}/pull/{number}", "/github/{owner}/{repo}/pull/{number}/all"} <= set(SPA_ROUTES)
     assert "/github/{owner}/{repo}/pull/{number}/ci-starts/{wg}" in SPA_ROUTES
     assert {"/o/{org}/open-pulls", "/o/{org}/open-pulls/all", "/o/{org}/settings/pull-overview"} <= set(SPA_ROUTES)
+    assert "/o/{org}/settings/merge-rules" in SPA_ROUTES
     assert {"/o/{org}/repos/{owner}/{name}", "/o/{org}/repos/{former}", "/o/{org}/t/{task}/pulls"} <= set(SPA_ROUTES)
     assert {"/o/{org}/pulls/obligations", "/o/{org}/w/{wg}/pulls/obligations"} <= set(SPA_ROUTES)
     assert "/subscriptions/limits/{subscription}" in SPA_ROUTES

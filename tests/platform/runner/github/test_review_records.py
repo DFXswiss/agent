@@ -58,12 +58,13 @@ def switch_off() -> Iterator[None]:
     review_records.PUBLISHED[0] = False
     yield
     review_records.PUBLISHED[0] = False
+    review_records.ASKS[0] = False
 
 
-def use(monkeypatch: pytest.MonkeyPatch, answers: Mapping[str, Any] | Exception, *, switch: bool) -> Hub:
+def use(monkeypatch: pytest.MonkeyPatch, answers: Mapping[str, Any] | Exception, *, switch: bool, api: int = 14) -> Hub:
     hub = Hub(answers)
     monkeypatch.setattr(review_records, "runtime", lambda _context: SimpleNamespace(client=hub))
-    review_records.publish({"limits": {"records_decide": switch}})
+    review_records.publish({"limits": {"api": api, "records_decide": switch}})
     return hub
 
 
@@ -247,6 +248,29 @@ def test_a_read_without_a_number_takes_only_the_pull_request_whose_current_head_
     assert (found.unread, found.pull, found.current) == (None, 1, HEAD)
 
 
+def test_whether_review_2_follows_is_asked_only_of_a_hub_that_answers_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-1153, amendment of 2026-12-26: a hub of `limits.api` 15 is asked with `follows=1` about a named pull request
+    and its answer must hold `review2_follows`; an older hub is not asked, and Review 2 holds as before."""
+    after = {**NO_RECORD, "review1": CLEAN, "review2_follows": True}
+    hub = use(monkeypatch, {HEAD: after}, switch=True, api=review_records.FOLLOWS_API)
+    found = read()
+    assert (found.unread, found.follows, found.clean(1)) == (None, True, True)
+    assert hub.calls == [f"GET /v1/device/core-reviews/{REPO}/{HEAD}?number=1&follows=1"]
+    use(monkeypatch, {HEAD: {**after, "review2_follows": False}}, switch=True, api=review_records.FOLLOWS_API)
+    assert (read().unread, read().follows) == (None, False)
+    # asked, but not answered or answered outside the contract: nothing counts
+    for answer in (NO_RECORD, {**after, "review2_follows": "true"}, {**after, "pull": None, "review1": None}):
+        use(monkeypatch, {HEAD: answer}, switch=True, api=review_records.FOLLOWS_API)
+        assert (read().unread, read().follows) == (review_records.BROKEN, False)
+    # without a number and of an older hub the field is neither asked nor admitted
+    hub = use(monkeypatch, {HEAD: NO_RECORD}, switch=True, api=review_records.FOLLOWS_API)
+    assert read(number=None).unread is None
+    assert hub.calls == [f"GET /v1/device/core-reviews/{REPO}/{HEAD}"]
+    hub = use(monkeypatch, {HEAD: after}, switch=True)
+    assert (read().unread, read().follows) == (review_records.BROKEN, False)
+    assert hub.calls[0] == f"GET /v1/device/core-reviews/{REPO}/{HEAD}?number=1"
+
+
 def test_a_number_out_of_range_is_not_asked(monkeypatch: pytest.MonkeyPatch) -> None:
     hub = use(monkeypatch, {HEAD: NO_RECORD}, switch=True)
     for number in (0, -1, 2**31, True):
@@ -260,9 +284,9 @@ FIXTURES = Path(__file__).resolve().parents[4] / "contracts" / "fixtures" / "api
 @pytest.mark.parametrize("path", sorted(FIXTURES.glob("*/*.json")), ids=lambda path: f"{path.parent.name}-{path.stem}")
 def test_the_device_reads_exactly_the_answers_the_contract_admits(monkeypatch: pytest.MonkeyPatch, path: Path) -> None:
     """The contract's fixtures: a valid answer is read as a decision (the pull request it names asked), an invalid one
-    is `BROKEN`."""
+    is `BROKEN`. An answer with `review2_follows` is the one to a device that asked for it."""
     answer = json.loads(path.read_text(encoding="utf-8"))
-    use(monkeypatch, {HEAD: answer}, switch=True)
+    use(monkeypatch, {HEAD: answer}, switch=True, api=15 if "review2_follows" in answer else 14)
     pull = answer.get("pull")
     found = read(number=pull["number"] if isinstance(pull, dict) else None)
     assert (found.unread is None) is (path.parent.name == "valid")

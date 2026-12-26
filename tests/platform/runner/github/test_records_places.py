@@ -82,12 +82,13 @@ def answering(found: review_records.Reviews) -> Answering:
     return Answering(found)
 
 
-def published(monkeypatch: pytest.MonkeyPatch, answers: Any, *, switch: bool) -> Hub:
+def published(monkeypatch: pytest.MonkeyPatch, answers: Any, *, switch: bool, api: int = 14) -> Hub:
     """The device's hub client (`Hub`: the answer per head, or the error it raises) and the switch as the hub's
     device state names it."""
     hub = Hub(answers)
     monkeypatch.setattr(review_records, "runtime", lambda _context: SimpleNamespace(client=hub))
-    review_records.publish({"limits": {"records_decide": switch}})
+    monkeypatch.setattr(review_records, "ASKS", [False])  # restored after the test, as `publish` sets it
+    review_records.publish({"limits": {"api": api, "records_decide": switch}})
     return hub
 
 
@@ -295,13 +296,13 @@ def gate_client(threads: Any) -> FakeClient:
 
 
 def gate_round(
-    monkeypatch: pytest.MonkeyPatch, answers: Any, *, switch: bool, threads: Any = NO_THREADS
+    monkeypatch: pytest.MonkeyPatch, answers: Any, *, switch: bool, threads: Any = NO_THREADS, api: int = 14
 ) -> tuple[approval_gate.Facts, Hub, list[tuple[str, int]], FakeClient]:
     """One round of the gate through its real chain (`judge_repo` -> `judge` -> `read_facts` -> `_review_facts` ->
     `threads_sync`, and `_assessed` -> `assess_sync`): GitHub (`FakeClient`), the hub's client (`Hub`), the comments'
     reader of the guard and the guard's own assessment (`a38_guard.assess_pull`, failing on the review comment only,
     its report gate passed) are the fakes. The facts the gate judged, the hub, the comments read and GitHub."""
-    hub = published(monkeypatch, answers, switch=switch)
+    hub = published(monkeypatch, answers, switch=switch, api=api)
     comments: list[tuple[str, int]] = []
 
     def reviews_sync(_api: Any, _rule: Any, repo: str, number: int, *_args: Any, **_kwargs: Any) -> Any:
@@ -413,6 +414,23 @@ def test_the_gates_round_asks_whether_review_2_follows_the_merge_of_its_base(
     monkeypatch.setattr(review_records, "follows", follows_of)
     facts, _hub, _comments, _client = gate_round(monkeypatch, {HEAD: record(5, review1=CLEAN_RUN)}, switch=True)
     assert (facts.review_reasons, asked) == (reasons, [(GATE_REPO, facts.base_ref)])
+
+
+@pytest.mark.parametrize(
+    ("follows", "reasons"),
+    [(True, ()), (False, (approval_gate.SECOND_REVIEW_MISSING,))],
+    ids=["review2-follows", "review2-holds"],
+)
+def test_the_gates_round_takes_the_hubs_answer_for_the_one_pull_request(
+    monkeypatch: pytest.MonkeyPatch, follows: bool, reasons: tuple[str, ...]
+) -> None:
+    """ADR-1153, amendment of 2026-12-26: a rule for the pull requests of admins is in no pair of the device state, so
+    the gate asks the hub about the pull request it judges, and a clean Review 1 record alone passes where the hub says
+    that Review 2 follows its merge."""
+    answers = {HEAD: {**record(5, review1=CLEAN_RUN), "review2_follows": follows}}
+    facts, hub, _comments, _client = gate_round(monkeypatch, answers, switch=True, api=review_records.FOLLOWS_API)
+    assert not review_records.follows(GATE_REPO, facts.base_ref)
+    assert (facts.review_reasons, hub.calls) == (reasons, [f"{GATE_ASKED[0]}&follows=1"])
 
 
 def test_the_gate_holds_on_review_threads_it_cannot_read_while_the_switch_is_on(

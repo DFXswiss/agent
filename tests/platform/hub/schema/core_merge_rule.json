@@ -1,0 +1,18 @@
+{
+  "columns": [
+    ["org_id", "uuid"],
+    ["repo", "text"],
+    ["base", "text"],
+    ["merge_after", "text"],
+    ["pulls", "text"],
+    ["set_by", "uuid"],
+    ["set_at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "when the hub merges the pull requests of a repository into a base (ADR-1153, amendment of 2026-12-26, migration",
+      "20261226154600_core_merge_rule)"
+    ]
+  }
+}
