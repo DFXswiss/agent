@@ -13,10 +13,10 @@ serves a request (`at_start`, as `orgs.fill_member_spans`: no request reads the 
 after that a pass reads only its row; `subscriptions.sum_usage_days` sums the token use per hour of the clock into the
 day rows of the two bar charts (`agent_hub.subscriptions.usagedays`, ADR-2880): each hour that ended, the late rows and,
 at the start of its release, the past, `DAY_STEPS` steps per source and pass, each in its own transaction with a pause
-after it. It is no job `at_start`: until it is done a request reads the hours it has not summed from the five-minute
-rows; `subscriptions.warm_signatures` makes the
-signature checks of the stored subscription records before the hub serves its first request (`at_start`,
-`agent_hub.jobs.runner.JobRunner.prepare`), again right after the start and every hour after
+after it. It begins right after the start and is no job `at_start`: the past takes longer to sum than a start may, and
+until it is done a request reads the hours it has not summed from the five-minute rows;
+`subscriptions.warm_signatures` makes the signature checks of the stored subscription records before the hub serves its
+first request (`at_start`, `agent_hub.jobs.runner.JobRunner.prepare`), again right after the start and every hour after
 (`agent_hub.subscriptions.verdict.warm`, ADR-1191: the access decision and the lists of an organization with both agent
 programs full find them made, ADR-1882). It only fills the kept checks, so a failure of it is logged and never stops the
 start; `subscriptions.prune_rotations` removes, every 5 minutes, the uploaded records no rotation of an organization's
@@ -45,10 +45,14 @@ FILL_STEPS = 20
 FILL_PAUSE_SECONDS = 0.05
 """The pause after each step of the backfill (as `agent_hub.tasks.kept.PAUSE_SECONDS`)."""
 
+DAY_SECONDS = 1.0
+"""The time between two passes of `sum_usage_days`: short, as long spans are read from the five-minute rows until the
+past is summed (ADR-2880). A pass without work reads its two marks and the late rows."""
 DAY_STEPS = 100
-"""The steps per source of one pass of `sum_usage_days`."""
-DAY_PAUSE_SECONDS = 0.02
-"""The pause after each of these steps."""
+"""The steps per source of one pass of `sum_usage_days`, so a pass ends before the hub's stop gives up on it
+(`agent_hub.jobs.runner.STOP_GRACE_SECONDS`)."""
+DAY_PAUSE_SECONDS = 0.01
+"""The pause after each of these steps, about as long as a step takes."""
 
 
 def prune_history(context: Any) -> int:
@@ -151,7 +155,7 @@ JOBS = (
     Job("subscriptions.prune_steps", float(SAMPLE_SECONDS), StepSweep(), initial_delay_seconds=90.0),
     Job("subscriptions.fill_steps", FILL_SECONDS, fill_steps, initial_delay_seconds=0.0),
     Job("subscriptions.fill_usage_hours", FILL_SECONDS, fill_usage_hours, at_start=True),
-    Job("subscriptions.sum_usage_days", FILL_SECONDS, sum_usage_days, initial_delay_seconds=30.0),
+    Job("subscriptions.sum_usage_days", DAY_SECONDS, sum_usage_days, initial_delay_seconds=0.0),
     Job("subscriptions.warm_signatures", WARM_SECONDS, warm_signatures, initial_delay_seconds=0.0, at_start=True),
     Job("subscriptions.prune_rotations", float(SAMPLE_SECONDS), prune_rotations, initial_delay_seconds=150.0),
 )

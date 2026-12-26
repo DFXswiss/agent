@@ -24,6 +24,7 @@ figures are those of the five-minute rows at every moment, also while the job is
 
 from __future__ import annotations
 
+from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -254,6 +255,11 @@ LATE_IN = "u.slot >= %(since)s AND u.slot < %(cut)s"
 """The late rows `u` the day rows of the span lack."""
 DAY = f"ARRAY[{', '.join(f'd.{name}' for name in COLUMNS)}]"
 DAY_SUMS = f"ARRAY[{', '.join(f'sum(d.{name})::bigint' for name in COLUMNS)}]"
+DAY_TEXT = f"concat_ws(',', {', '.join(f'd.{name}' for name in COLUMNS)})"
+"""The 24 figures of a day row as an answer's JSON holds them (`Line`)."""
+DAY_TOTAL = f"({' + '.join(f'd.{name}' for name in COLUMNS)})::bigint"
+NO_USE = ",".join(["0"] * DAY_HOURS), 0
+"""The text and the total of a day without use."""
 NO_JIT = "SET LOCAL jit = off"
 """A chart's statement sums 24 columns, whose compilation would take longer than the read (the planner's estimate of the
 stretches is a guess, so it may ask for one)."""
@@ -270,13 +276,17 @@ class Span:
     whole: int
 
     @property
+    def start(self) -> datetime:
+        """The full UTC hour of the span's first hour: its day is the first day row's, its hour the place in it."""
+        return self.since.astimezone(UTC) - timedelta(minutes=self.minute)
+
+    @property
     def params(self) -> dict[str, Any]:
         """The parameters the parts above name."""
         cut = self.since + self.whole * HOUR
-        shift = timedelta(minutes=self.minute)
-        start = self.since.astimezone(UTC) - shift
+        start = self.start
         # the last instant the day rows count for; a span of less than an hour reads its first day row and uses none
-        end = max(cut.astimezone(UTC) - shift - timedelta(microseconds=1), start)
+        end = max(cut.astimezone(UTC) - timedelta(minutes=self.minute, microseconds=1), start)
         return {
             "since": self.since,
             "until": self.until,
@@ -300,6 +310,54 @@ class Span:
         first, last = max(at, 0), min(at + len(figures), self.whole)
         if first < last:
             line[first:last] = map(add, line[first:last], figures[first - at : last - at])
+
+
+class Line:
+    """The tokens per hour of one line of an answer, written as JSON text. A day whose hours all lie in the span keeps
+    the text the database wrote (`DAY_TEXT`): the figures of 40 people over 90 days are 86,400 numbers, and reading,
+    adding and writing them one by one held the hub's process for so long that six requests at once took more than 100
+    ms. Only the days the span cuts and those a single hour is added to are read as numbers."""
+
+    def __init__(self, span: Span) -> None:
+        self.span, self.shift = span, span.start.hour
+        self.days: dict[int, tuple[str, int]] = {}
+        self.hours: dict[int, int] = defaultdict(int)
+
+    def put(self, at: int, text: str, total: int) -> None:
+        """The day row whose `h0` is at the place `at`: its figures (`DAY_TEXT`) and their sum (`DAY_TOTAL`)."""
+        self.days[(at + self.shift) // DAY_HOURS] = text, total
+
+    def add(self, at: int, tokens: int) -> None:
+        """Tokens of the hour at the place `at`, of a five-minute or late read."""
+        self.hours[at + self.shift] += tokens
+
+    def _numbers(self) -> dict[int, list[int]]:
+        """The figures of the days that are no whole day row, without the hours their day row does not count for."""
+        whole, count = self.span.whole + self.shift, self.span.count + self.shift
+        places = {*range(whole // DAY_HOURS, -(-count // DAY_HOURS)), *(at // DAY_HOURS for at in self.hours)}
+        if self.shift:
+            places.add(0)
+        found = {}
+        for place in places:
+            figures = enumerate(self.days.get(place, NO_USE)[0].split(","), place * DAY_HOURS)
+            found[place] = [int(text) if self.shift <= at < whole else 0 for at, text in figures]
+        for at, tokens in self.hours.items():
+            found[at // DAY_HOURS][at % DAY_HOURS] += tokens
+        return found
+
+    def written(self) -> tuple[str, int]:
+        """The figure of every hour of the span, separated by commas, and their sum."""
+        numbers, count = self._numbers(), self.span.count + self.shift
+        texts, total = [], 0
+        for place in range(-(-count // DAY_HOURS)):
+            text, tokens = self.days.get(place, NO_USE)
+            if place in numbers:
+                first = place * DAY_HOURS
+                figures = numbers[place][max(self.shift - first, 0) : count - first]
+                text, tokens = ",".join(map(str, figures)), sum(figures)
+            texts.append(text)
+            total += tokens
+        return ",".join(texts), total
 
 
 def span_of(since: datetime, until: datetime, minute: int) -> Span:

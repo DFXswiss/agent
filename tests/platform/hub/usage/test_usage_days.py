@@ -6,6 +6,7 @@ begin at, with late rows and corrections -; a push waits for no other push and f
 
 from __future__ import annotations
 
+import json
 import random
 import secrets
 import threading
@@ -126,6 +127,11 @@ def _org_reference(connection: Connection, org: UUID, query: Query) -> dict[str,
         "people_rest": _rest(persons, count),
         "categories_rest": _rest(categories, count),
     }
+
+
+def _written(body: dict[str, Any]) -> bytes:
+    """The bytes the hub sent for `body` before it put the workspace's answer together from text."""
+    return json.dumps(body, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
 
 
 def _me_reference(connection: Connection, caller: UUID, query: Query, listed: hours.Listed) -> dict[str, Any]:
@@ -259,7 +265,8 @@ class Use:
                 for minute in minutes:
                     query = Query(hours.hour_of(since, minute), until, minute)
                     for org in (self.org, self.other_org):
-                        assert tokens.answer(connection, org, query) == _org_reference(connection, org, query), query
+                        former = _written(_org_reference(connection, org, query))
+                        assert tokens.answer(connection, org, query) == former, query
                     found = hours.answer(connection, self.caller, query)
                     assert found == _me_reference(connection, self.caller, query, self.listed), query
 
@@ -375,6 +382,31 @@ def test_the_hours_of_a_span() -> None:
     # less than an hour: no whole hour, so no day row counts
     short = usagedays.span_of(since, since + timedelta(minutes=5), 45)
     assert (short.count, short.whole, short.params["first_day"]) == (1, 0, short.params["last_day"])
+
+
+def test_a_line_keeps_the_text_of_its_whole_days() -> None:
+    """A day whose hours all lie in the span is written as it came; the days the span cuts and those a single hour is
+    added to are read as numbers, a day without a row is one without use."""
+    since = datetime(2026, 10, 24, 22, 45, tzinfo=UTC)
+    span = usagedays.span_of(since, since + timedelta(hours=74, minutes=10), 45)
+    line = usagedays.Line(span)
+    assert line.written() == (",".join(["0"] * 75), 0)
+    line.put(-22, ",".join(map(str, range(24))), 276)  # of the first day only its last two hours
+    line.put(2, "text of the day", 1000)
+    line.put(50, ",".join(["7"] * 24), 168)
+    line.add(60, 5)
+    line.add(74, 9)  # the hour the end cuts counts no day row
+    text, total = line.written()
+    days = ["22,23", "text of the day", ",".join(["0"] * 24), ",".join(["7"] * 10 + ["12"] + ["7"] * 13), "9"]
+    assert (text, total) == (",".join(days), 45 + 1000 + 168 + 5 + 9)
+    other = usagedays.Line(span)
+    other.add(74, 9)
+    assert other.written() == (",".join(["0"] * 74 + ["9"]), 9)
+    # full days alone: nothing is read as a number
+    whole = usagedays.Line(usagedays.span_of(since - timedelta(hours=22), since + timedelta(hours=26), 45))
+    whole.put(0, "first", 1)
+    whole.put(24, "second", 2)
+    assert whole.written() == ("first,second", 3)
 
 
 # --- the writers and the job ----------------------------------------------------------------------------------------
@@ -508,7 +540,7 @@ def test_a_request_beside_the_job_reads_one_moment(meter: Meter, use: Use) -> No
     query = Query(hours.hour_of(FIRST, 45), NOW, 45)
     with transaction(meter.hub.pool) as connection:
         expected = (
-            _org_reference(connection, use.org, query),
+            _written(_org_reference(connection, use.org, query)),
             _me_reference(connection, use.caller, query, use.listed),
         )
     [job], failed = _beside(lambda: _all(meter))
@@ -603,7 +635,9 @@ def test_a_pass_ends_after_its_steps(meter: Meter, use: Use, monkeypatch: pytest
     assert jobs.sum_usage_days(_context(meter), sleep=pauses.append) == 6
     assert pauses == [jobs.DAY_PAUSE_SECONDS] * 6
     [job] = [job for job in jobs.JOBS if job.name == "subscriptions.sum_usage_days"]
-    assert (job.at_start, job.run) == (False, jobs.sum_usage_days)
+    # not before the hub serves, but right after it, and again a second after each pass until the past is summed
+    assert (job.at_start, job.initial_delay_seconds, job.interval_seconds) == (False, 0.0, jobs.DAY_SECONDS)
+    assert job.run is jobs.sum_usage_days
 
 
 def test_a_restore_takes_no_lock_per_hour(meter: Meter, use: Use) -> None:

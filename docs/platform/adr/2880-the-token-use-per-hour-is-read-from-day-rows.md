@@ -37,7 +37,10 @@ It amends [ADR-896](896-workspace-members-see-the-use-of-the-workspace.md) §6 a
 6. **Nothing received is deleted** ([E-66](../KONZEPT.md#e-66)): the five-minute rows stay, and a late row is a derived difference that goes once it is in the day rows.
    A subscription's day rows and late rows go with its record, as its five-minute rows do.
 7. No export carries the seven tables: a restored hub has no mark, reads the five-minute rows and sums them again.
-8. Both answers are encoded off the event loop (`routes._encoded`).
+8. **The workspace's answer is put together from the days' text.**
+   40 people over 90 days are 86,400 figures; reading, adding and writing them one by one held the hub's process so long that six requests at once took up to 170 ms while no statement took over 57 ms.
+   So the database writes the 24 figures of a person's day as text and their sum, and the hub reads only the days as numbers that the span cuts or that a single hour is added to (`usagedays.Line`).
+   Both answers are made off the event loop.
 
 ## Rejected
 
@@ -45,6 +48,7 @@ It amends [ADR-896](896-workspace-members-see-the-use-of-the-workspace.md) §6 a
 - **Sums per hour or per quarter of an hour**: too many rows for the caller's route (Context).
 - **Day rows of the full hour alone**: a zone at :30 or :45 would read the five-minute rows again.
 - **A covering index**: the read still grows with every session.
+- **Summing the past in the migration or before the hub serves**: the hub would stand still for as long as the sums take, and a failed health check after a migration restores the database.
 - **A shorter span, a timeout or an answer in parts**: the owner's order rules them out.
 
 ## Consequences

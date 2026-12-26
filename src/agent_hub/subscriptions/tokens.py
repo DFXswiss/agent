@@ -37,8 +37,10 @@ organization never counts here (`org_id`), so a member's own subscription stays 
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime
+from functools import partial
+from operator import sub
 from typing import Any
 from uuid import UUID
 
@@ -46,7 +48,7 @@ import psycopg
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.subscriptions import usagedays
-from agent_hub.subscriptions.hours import HOUR, Query
+from agent_hub.subscriptions.hours import Query, starts
 
 Connection = psycopg.Connection[Any]
 POOL, SHARED, OWN_SUBSCRIPTION, OWN_KEY, PLATFORM, UNKNOWN = (
@@ -84,20 +86,20 @@ RECORD_SERVED = _RECORD.format(named="u.orgs ?| %(orgs)s::text[]")
 session while the switch is off, keeps `RECORD`."""
 HOURS = (
     f"WITH {usagedays.RANGES.format(source=usagedays.TOKEN_USAGE.name)}"
-    f" SELECT d.user_id, NULL::text, {usagedays.DAY_AT}, {usagedays.DAY}"
+    f" SELECT d.user_id, NULL::text, {usagedays.DAY_AT}, NULL::bigint[], {usagedays.DAY_TEXT}, {usagedays.DAY_TOTAL}"
     f" FROM hub.token_usage_person_day d WHERE d.org_id = %(org)s AND {usagedays.IN_DAYS}"
-    f" UNION ALL SELECT NULL::uuid, d.access, {usagedays.DAY_AT}, {usagedays.DAY}"
+    f" UNION ALL SELECT NULL::uuid, d.access, {usagedays.DAY_AT}, {usagedays.DAY}, NULL, NULL"
     f" FROM hub.token_usage_access_day d WHERE d.org_id = %(org)s AND {usagedays.IN_DAYS}"
-    f" UNION ALL SELECT u.user_id, u.access, {usagedays.SLOT_AT}, ARRAY[sum({usagedays.TOKENS})::bigint]"
+    f" UNION ALL SELECT u.user_id, u.access, {usagedays.SLOT_AT}, ARRAY[sum({usagedays.TOKENS})::bigint], NULL, NULL"
     " FROM r JOIN hub.token_usage u ON u.slot >= r.lo AND u.slot < r.hi WHERE u.org_id = %(org)s GROUP BY 1, 2, 3"
-    f" UNION ALL SELECT u.user_id, u.access, {usagedays.SLOT_AT}, ARRAY[sum(u.tokens)::bigint]"
+    f" UNION ALL SELECT u.user_id, u.access, {usagedays.SLOT_AT}, ARRAY[sum(u.tokens)::bigint], NULL, NULL"
     f" FROM hub.token_usage_late u WHERE u.org_id = %(org)s AND {usagedays.LATE_IN} GROUP BY 1, 2, 3"
 )
 """The tokens of the organization's sessions over the span, in one statement and so at one moment
 (`agent_hub.subscriptions.usagedays`): the 24 hours of each day per person (no access kind) and per access kind (no
 person) by their primary keys, and per hour, person and access kind the slots that are not summed, by the index
 `token_usage_org`, and the late rows, by `token_usage_late_org`. Each row: person, access kind, the place of its first
-hour in the span, the tokens of its hours."""
+hour in the span, the tokens of its hours - of a person's day as text and with their sum (`usagedays.Line`)."""
 
 
 Key = tuple[datetime, UUID, UUID, str, str, str]
@@ -175,53 +177,65 @@ def add(connection: Connection, rows: Mapping[Key, Sequence[int]]) -> None:
         connection.execute(UPSERT, (*key, *counts))
 
 
-def rest(lines: list[dict[str, Any]]) -> dict[str, Any] | None:
+Written = tuple[str, int, str]
+"""A line of a split: the person's ID or the access kind, its total, its tokens per hour separated by commas."""
+
+
+def _text(figures: Iterable[int]) -> str:
+    return ",".join(map(str, figures))
+
+
+def _lines(name: str, lines: Sequence[Written]) -> str:
+    """The lines of a split as JSON; `name` is the field of their person or access kind, whose text needs no escape."""
+    found = (f'{{"{name}":"{line}","total":{total},"tokens":[{figures}]}}' for line, total, figures in lines)
+    return f"[{','.join(found)}]"
+
+
+def rest(lines: Sequence[Written], hours: Sequence[int]) -> str:
     """The hub's sum of the lines after the first `SERIES - 1` of a split with more than `SERIES` lines (module
-    docstring), else None: the number of lines it stands for, their total and their tokens per hour."""
+    docstring) as JSON, else `null`: the number of lines it stands for, their total and their tokens per hour. All
+    lines of a split add up to `hours`, so these are the hours without the first lines."""
     if len(lines) <= SERIES:
-        return None
-    beyond = lines[SERIES - 1 :]
-    return {
-        "count": len(beyond),
-        "total": sum(line["total"] for line in beyond),
-        "tokens": [sum(values) for values in zip(*(line["tokens"] for line in beyond), strict=True)],
-    }
+        return "null"
+    beyond: Iterable[int] = hours
+    for _line, _total, figures in lines[: SERIES - 1]:
+        beyond = map(sub, beyond, map(int, figures.split(",")))
+    found = list(beyond)
+    return f'{{"count":{len(lines) - SERIES + 1},"total":{sum(found)},"tokens":[{_text(found)}]}}'
 
 
-def answer(connection: Connection, org: UUID, query: Query) -> dict[str, Any]:
-    """`GET /v1/orgs/{org}/usage/hours` (module docstring) for the checked span `query`."""
+def answer(connection: Connection, org: UUID, query: Query) -> bytes:
+    """`GET /v1/orgs/{org}/usage/hours` (module docstring) for the checked span `query`, as JSON. It is put together
+    from the days' text (`usagedays.Line`), not from its numbers (ADR-2880 point 8)."""
     span = usagedays.span_of(query.since, query.until, query.minute)
-    people: dict[UUID, list[int]] = defaultdict(span.line)
+    people: dict[UUID, usagedays.Line] = defaultdict(partial(usagedays.Line, span))
     kinds: dict[str, list[int]] = defaultdict(span.line)
     connection.execute(usagedays.NO_JIT)
-    for user, access, at, figures in connection.execute(HOURS, {"org": org, **span.params}).fetchall():
+    rows = connection.execute(HOURS, {"org": org, **span.params}).fetchall()
+    for user, access, at, figures, text, total in rows:
+        if access is None:
+            people[user].put(at, text, total)
+            continue
+        span.put(kinds[access], at, figures)
         if user is not None:
-            span.put(people[user], at, figures)
-        if access is not None:
-            span.put(kinds[access], at, figures)
-    persons: list[dict[str, Any]] = [
-        {"user_id": str(user), "total": total, "tokens": line}
-        for user, line in people.items()
-        if (total := sum(line)) > 0
+            people[user].add(at, figures[0])
+    persons: list[Written] = []
+    for user, line in people.items():
+        text, total = line.written()
+        if total > 0:
+            persons.append((str(user), total, text))
+    persons.sort(key=lambda line: (-line[1], line[0]))
+    categories: list[Written] = [
+        (kind, total, _text(kinds[kind])) for kind in ACCESS if kind in kinds and (total := sum(kinds[kind])) > 0
     ]
-    persons.sort(key=lambda line: (-line["total"], line["user_id"]))
-    categories: list[dict[str, Any]] = [
-        {"category": kind, "total": total, "tokens": kinds[kind]}
-        for kind in ACCESS
-        if kind in kinds and (total := sum(kinds[kind])) > 0
-    ]
-    # every token has one access kind, so the lines of this split add up to the hours
+    # every token has one person and one access kind, so the lines of either split add up to the hours
     hours = [sum(values) for values in zip(span.line(), *kinds.values(), strict=True)]
-    return {
-        "since": format_time(query.since),
-        "until": format_time(query.until),
-        "minute": query.minute,
-        "total": sum(hours),
-        "hours": [
-            {"start": format_time(query.since + index * HOUR), "tokens": found} for index, found in enumerate(hours)
-        ],
-        "people": persons,
-        "categories": categories,
-        "people_rest": rest(persons),
-        "categories_rest": rest(categories),
-    }
+    bars = (
+        f'{{"start":"{start}","tokens":{found}}}' for start, found in zip(starts(query, span.count), hours, strict=True)
+    )
+    return (
+        f'{{"since":"{format_time(query.since)}","until":"{format_time(query.until)}","minute":{query.minute},'
+        f'"total":{sum(hours)},"hours":[{",".join(bars)}],"people":{_lines("user_id", persons)},'
+        f'"categories":{_lines("category", categories)},"people_rest":{rest(persons, hours)},'
+        f'"categories_rest":{rest(categories, hours)}}}'
+    ).encode()

@@ -38,7 +38,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -126,6 +126,17 @@ def hour_of(at: datetime, minute: int) -> datetime:
     return shifted.replace(minute=0, second=0, microsecond=0) + timedelta(minutes=minute)
 
 
+def starts(query: Query, count: int) -> list[str]:
+    """The start of each of the `count` hours from the span's first one, as `format_time` writes it: that once per UTC
+    day, with the hour of the day put in."""
+    first = query.since.astimezone(UTC).hour
+    found: list[str] = []
+    for day in range(-(-(first + count) // 24)):
+        text = format_time(query.since + (24 * day - first) * HOUR)
+        found += [f"{text[:11]}{hour:02}{text[13:]}" for hour in range(24)]
+    return found[first : first + count]
+
+
 def checked(since: str | None, until: str | None, minute: str | None, now: datetime) -> Query:
     """The span of a request (`400 request_invalid` with the pointer of a malformed value)."""
     found = period({"since": since, "until": until}, now, since_required=True)
@@ -191,8 +202,8 @@ def answer(connection: Connection, caller: UUID, query: Query, platform: Platfor
         "until": format_time(query.until),
         "minute": query.minute,
         "hours": [
-            {"start": format_time(query.since + index * HOUR), "tokens": sum(values)}
-            for index, values in enumerate(zip(span.line(), *used.values(), strict=True))
+            {"start": start, "tokens": sum(values)}
+            for start, *values in zip(starts(query, span.count), *used.values(), strict=True)
         ],
         "lines": [{"category": category, "provider": PROVIDER, "tokens": used[category]} for category in categories],
     }

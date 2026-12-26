@@ -294,11 +294,11 @@ async def get_workspace_usage_hours(
     user, found = user_id(principal), path_id(org)
     query = hours.checked(since, until, minute, context.clock())
 
-    def work(connection: Any) -> dict[str, Any]:
+    def work(connection: Any) -> bytes:
         rights.require(connection, user, rights.ORG_MEMBER, org_id=found)
         return tokens.answer(connection, found, query)
 
-    return await _encoded(await _in_transaction(context, work))
+    return Response(await _in_transaction(context, work), media_type="application/json")
 
 
 @router.get("/v1/me/subscriptions/summary", auth="browser", right="user", read_resource="me.subscriptions.summary")
