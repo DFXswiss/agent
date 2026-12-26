@@ -1,7 +1,7 @@
 """A replay of synthetic session arrivals and departures on 4-core session VMs of 8 GiB: placed once as on develop (the
 first running VM by ID that passes the runner's room check) and once by the hub's order (`agent_hub.placement.density`,
-ADR-1872, ADR-3028) taken as the runner takes it - the VMs of `order`, then a new VM -, both with the runner's own room check
-(`agent_runner.vm.room.judge`) on a modelled guest.
+ADR-1872, ADR-3028) taken as the runner takes it - the VMs of `order`, then a new VM -, both with the runner's own
+room check (`agent_runner.vm.room.judge`) on a modelled guest.
 
 What it shows is the effect of the hub's decision on the number of VM starts and on how full and how heavy the VMs
 get. It does not show the runner's safety: it re-implements only the order of the runner's step 2 to 4 and places only

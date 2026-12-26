@@ -78,13 +78,12 @@ A VM with 8 heavy sessions and little room above its reserve is named after ever
 ## Replay (synthetic, not a live measurement)
 
 `tests/platform/hub/placement/test_density_replay.py` replays 400 arrivals per seed with the runner's room check and the hub's decision from samples with the real 793 MiB light, eight fixed seeds per workload (the original 1872 and 1873 first).
-The figures below were taken with the former form of decision 5, which withheld a VM under pressure or full of heavy work while the device could start another one.
 It shows the effect of the decision on VM starts and on how full and how heavy the VMs get; it places only on a VM whose room check passes, so it is no evidence of the runner's safety - that is tested with the real `VmManager` (05-runner.md §3.3.3).
 
-| workload, start possible | starts develop | starts hub | starts while a withheld VM had room | max open develop / hub | max heavy develop / hub |
+| workload, start possible | starts develop | starts hub | starts while a running VM had room | max open develop / hub | max heavy develop / hub |
 |---|---|---|---|---|---|
 | light mixed (10 % heavy) | 16 | 16 | 0 | 20 / 19 | 6 / 8 |
-| heavy mixed (70 % heavy) | 24 | 24 | 11, all `heavy` | 16 / 16 | 11 / 10 |
+| heavy mixed (70 % heavy) | 24 | 24 | 0 | 16 / 16 | 11 / 11 |
 
 The first form withheld every crowded VM and started 3 VMs instead of 2 on the original light seed - one VM withheld as `dense`, one as `load`, both with room; naming them last removed it.
 With room for only two VMs the heavy replay refuses 297 sessions by the hub's order and 299 on develop, the light replay none in either.
