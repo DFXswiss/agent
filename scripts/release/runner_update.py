@@ -263,7 +263,8 @@ GIT_ENV = (
 )
 """Git as root in the update service's own clone (`workvm_install`), as the service itself runs it."""
 INSTALL_BOOT = (
-    "import sys; sys.path.insert(0, sys.argv[1]); from agent_runner.workvm.cli import main; sys.exit(main(sys.argv[2:]))"
+    "import sys; sys.path.insert(0, sys.argv[1]); "
+    "from agent_runner.workvm.cli import main; sys.exit(main(sys.argv[2:]))"
 )
 """`workvm install` from a source tree alone (`workvm_install`)."""
 PLAN_BOOT = (
