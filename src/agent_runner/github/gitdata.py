@@ -138,7 +138,7 @@ async def _is_commit(github: GitHubClient, repo: str, sha: str) -> bool:
     """Whether GitHub serves the object `sha` of `repo` and it is a commit."""
     known = github.cache.graph(repo)
     if sha not in known:
-        await _learn(github, repo, known, [sha], 1)
+        await _learn(github, repo, known, [sha], depth=1)
     return sha in known
 
 
@@ -166,7 +166,13 @@ def _commits(pack: bytes, fmt: str) -> Graph:
 
 
 async def _learn(
-    github: GitHubClient, repo: str, known: Graph, wants: Iterable[str], depth: int | None, source: str | None = None
+    github: GitHubClient,
+    repo: str,
+    known: Graph,
+    wants: Iterable[str],
+    *,
+    depth: int | None,
+    source: str | None = None,
 ) -> bool:
     """Add the last `depth` commits of the histories of `wants` to `known`, the graph of `repo`; whether GitHub answered
     (`objects.received`, also for `source`)."""
@@ -199,7 +205,12 @@ async def _asked[T](
         try:
             return await bulkio.run(question, known)
         except _Open:
-            if not all([await _learn(github, repo, known, wants, depth, source) for source, wants in heads.items()]):
+            if not all(
+                [
+                    await _learn(github, repo, known, wants, depth=depth, source=source)
+                    for source, wants in heads.items()
+                ]
+            ):
                 break
     try:
         return await bulkio.run(question, known)
@@ -261,7 +272,7 @@ async def contains(github: GitHubClient, repo: str, head: str, commit: str) -> b
 @dataclass(frozen=True)
 class Told:
     """What a commit object says besides the graph: its author with the time, and its message without the line ends at
-    its end, as GitHub's REST API gives it."""
+    its end, the form `rebase` gives a message of the REST API as well."""
 
     commit: quota.Commit
     author: tuple[str, str, int]

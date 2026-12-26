@@ -94,7 +94,7 @@ def test_commit_of_a_new_branch_then_push_then_a_second_commit(
         # ADR-798: the repository is still fresh from the checkout; the texts and the tree go in one push; ADR-2032:
         # the parent's tree and files come from one listing of the commit, no `GET /git/commits/{parent}` before it
         assert r.journal()[start:] == [
-            *READ,
+            READ[0],  # the checkout brought the parent's trees
             *SENT,
         ]
         after = files_of(github, op.result["commit_sha"])

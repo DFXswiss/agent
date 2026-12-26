@@ -63,11 +63,13 @@ def _repack(packed: Path, plain: Path) -> tarsafe.Stats:
 def _laid(answer: Path, plain: Path, commit: str) -> tuple[tarsafe.Stats, quota.Commit, bytes]:
     """Write the plain tar of `commit` from the fetch `answer` to `plain`: the counts, the commit and its listing."""
     fmt, packed = gitobj.object_format(commit), answer.with_suffix(".pack")
-    with answer.open("rb") as raw, packed.open("wb") as whole:
-        gitwire.unframed(raw, whole, fmt)
-    answer.unlink()
-    pack = gitwire.mapped(packed)
-    packed.unlink()
+    try:
+        with answer.open("rb") as raw, packed.open("wb") as whole:
+            gitwire.unframed(raw, whole, fmt)
+        answer.unlink()
+        pack = gitwire.mapped(packed)
+    finally:
+        packed.unlink()
     found, items = gitdata.laid_out(pack, commit, limit=UNPACKED_LIMIT)
     stats = tarsafe.Stats()
     wanted: dict[str, list[tuple[str, bool]]] = {}
@@ -112,6 +114,8 @@ async def _fetched(github: GitHubClient, repo: str, sha: str, into: Path) -> Arc
         stats, commit, listing = await bulkio.run(_laid, answer, into, sha)
     except (GitHubError, gitwire.WireInvalid, gitwire.FetchRefused, snapshot.TooLarge):
         return None
+    finally:
+        await bulkio.run(answer.unlink, missing_ok=True)
     gitdata.learned(github, repo, {sha: commit})
     await gitdata.keep_listing(github, repo, sha, listing)
     return Archive(into, stats)

@@ -37,7 +37,19 @@ from agent_runner.sessions import records as session_records
 from agent_runner.store.pool import open_pool
 
 from .conftest import REPO
-from .run10_kit import R10, FilesGuest, MockDouble, PublicHost, known_user, no_fetch, no_pushes, refused, rest, run10
+from .run10_kit import (
+    R10,
+    FilesGuest,
+    MockDouble,
+    PublicHost,
+    known_user,
+    no_fetch,
+    no_git,
+    no_pushes,
+    refused,
+    rest,
+    run10,
+)
 from .test_merge_base import APP, advance, root_of, world
 
 F, X, L = gitobj.FILE_MODE, gitobj.EXEC_MODE, gitobj.LINK_MODE
@@ -368,6 +380,7 @@ def test_executor_refusals(
     advance(github, "main", {APP: "x = 3\n", "CLAUDE.md": "a\nb\nC\n"})
     if answer(httpx.Request("GET", "https://x/repos/o/r/tarball/x")) is not None:
         monkeypatch.setattr(merge_base, "BLOB_READS_CHEAP", 0)  # the contents come from archives (HOT-52)
+        no_git(monkeypatch)
     monkeypatch.setattr(objects, "fetch", no_fetch)  # the refusals are those of the reads after a fetch without blobs
     no_pushes(monkeypatch)  # and the upload's is the one over REST
 

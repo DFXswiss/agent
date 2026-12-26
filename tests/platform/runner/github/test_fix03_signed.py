@@ -30,7 +30,7 @@ from ..credentials.identity_kit import ORG_A, IdentityHub, choose, deliver, iden
 from ..credentials.kit import ALICE, ck
 from ..operations.kit import TASK, WG
 from .conftest import REPO, TOKEN
-from .run10_kit import R10, MockDouble, known_user, refused, run10, user_signing_key, world, writes
+from .run10_kit import R10, MockDouble, NoGit, known_user, refused, run10, user_signing_key, world, writes
 from .test_app_pipeline import BOT as APP_BOT
 from .test_app_pipeline import app_body, app_world
 

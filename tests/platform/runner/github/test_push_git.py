@@ -19,6 +19,7 @@ from agent_doubles.github.objects import TreeEntry
 from agent_runner.github import client as github_client
 from agent_runner.github import gitobj, gitsend, push
 from agent_runner.github.client import GitHubClient, GitHubError
+from agent_runner.operations.extensions import OperationFailed
 
 from .conftest import REPO
 from .run10_kit import R10, no_git, no_pushes, rest, run10, world
@@ -273,3 +274,18 @@ def test_the_verification_of_commits_is_asked_once() -> None:
     alone = [compared, f"commits/{c}", f"commits/{B}"]
     assert answers(httpx.Response(200, json=[])) == (whole, alone)
     assert answers(httpx.Response(404, json={})) == (whole, alone)
+
+
+def test_the_commit_graph_tells_a_fast_forward() -> None:
+    """For commits this daemon did not make: what is on the branch already needs no comparison."""
+    served = Served()
+    old = served.commit(time=1)
+    new, other = served.commit(old, time=2), served.commit(time=3)
+
+    async def main(github: GitHubClient) -> None:
+        assert await push._fast_forward(github, "o/r", old, new) == (True, {})
+        with pytest.raises(OperationFailed):
+            await push._fast_forward(github, "o/r", other, new)
+
+    served.ask(main)
+    assert served.rest == []
