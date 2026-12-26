@@ -408,6 +408,7 @@ Each of these is a blocking defect, whoever ordered the change and whatever an o
   ordered.
 - A change ties a kind of work (a session, work VM, test, CI check, image build) to one device or to the device where
   it began (an operator may place a single piece of work by hand; the hub still moves it when the device fails), or gives a device a role, task or right another one does not have.
+- A change makes the runner announce a feature only on some runner devices, or adds an entry to `runner_device` of `tests/platform/runner_features/device_local.json`, also when the feature is listed there under another name.
 - A change introduces or keeps a start that is possible only on the device its session already runs on, for a session, work, test, CI or browser VM or a child session, or states such a binding as a rule (the owner's sharpening of 2026-12-22: it must not matter at all on which device a VM runs).
 - A change adds or extends something the rows on E-62, E-76 and E-78 in [KONZEPT part D](docs/platform/KONZEPT.md#d-offen)
   list as a deviation, also the rows on E-50 they name, or tells a person to set it up on a device.

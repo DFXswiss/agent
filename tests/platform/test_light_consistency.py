@@ -157,6 +157,7 @@ LISTED = {
         "tests/platform/test_review_hold.py",
         "tests/platform/test_runner_coordination.py",
         "tests/platform/test_runner_decides_nothing.py",
+        "tests/platform/test_runner_features.py",
         "tests/platform/test_runner_only_hosts_vms.py",
         "tests/platform/test_runner_raises.py",
         "tests/platform/test_runner_raises_guard.py",

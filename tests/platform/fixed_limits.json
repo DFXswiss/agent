@@ -4589,6 +4589,8 @@
    "/$defs/count/maximum": "integer",
    "/$defs/device_agent_profile/properties/operations/maxItems": "answer",
    "/$defs/device_agent_profile/properties/withheld_tools/maxItems": "answer",
+   "/$defs/device_feature_difference/properties/extra/maxItems": "answer",
+   "/$defs/device_feature_difference/properties/missing/maxItems": "answer",
    "/$defs/device_runner_version/properties/expected/maximum": "integer",
    "/$defs/device_runner_version/properties/running/anyOf/0/maximum": "integer",
    "/$defs/device_start_failures/properties/threshold/maximum": "integer",

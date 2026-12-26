@@ -4169,6 +4169,8 @@ all still shown, in these places:
   Beside them a row says "Outdated" / "Veraltet" in red for a device whose `runner_version` the hub judged `below_minimum_version` (KONZEPT E-89, ADR-1299), also while it is online, followed by the running and the minimum version: "Runner 4, minimum version 5 – gets no new work" / "Runner 4, Mindestversion 5 – bekommt keine neuen Aufträge".
   A runner that reported no valid version reads "Runner version unknown, minimum version 5 – gets no new work" / "Runner-Version unbekannt, Mindestversion 5 – bekommt keine neuen Aufträge".
   The page compares no numbers: the state is the hub's, and a device whose `runner_version` is missing (an older hub) or malformed shows no badge.
+  A row says "Differs from the other devices" / "Weicht von den anderen Geräten ab" for a device the hub names a `feature_difference` for (rule E-78, contracts/changes/FEATURE-DIFFERENCE.md), followed by the features it has more and those it lacks: "only here: ci.checks · missing here: vnc" / "nur hier: ci.checks · fehlt hier: vnc".
+  The page compares no devices; without the field, or with a malformed one, it shows no badge.
   Each row also shows its active work, the hub's `active` as "n sessions" and "n active VMs", and a dash where the hub sent none.
   Below the number of its VMs a row names the groups that hold any in words, for example "1 agent VM · 4 reserve VMs · 2 stopped"; a device without VMs reads "0".
   A pool, stopped, set-aside or stale VM counts in the inventory only, never as active work: what is active the hub decides (`03-api.md` §4.11).

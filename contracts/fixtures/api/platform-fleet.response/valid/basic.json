@@ -72,7 +72,8 @@
       "active": {
         "sessions": 22,
         "vms": 1
-      }
+      },
+      "feature_difference": null
     }
   ],
   "vms": [

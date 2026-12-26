@@ -787,6 +787,35 @@
       ],
       "additionalProperties": false
     },
+    "device_feature_difference": {
+      "type": "object",
+      "description": "Rule E-78: the features by which a runner device of the platform differs from the common ones, those more than half of the compared devices announced (header Agent-Features; compared are the listed active platform devices that connected at least once): extra it announced and they are not common, missing are common and it did not announce them. At least one of the two holds a feature. Judged by the hub (agent_hub.device.parity); it changes no placement.",
+      "properties": {
+        "extra": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9._-]{0,31}$"
+          },
+          "uniqueItems": true,
+          "maxItems": 60
+        },
+        "missing": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9._-]{0,31}$"
+          },
+          "uniqueItems": true,
+          "maxItems": 120
+        }
+      },
+      "required": [
+        "extra",
+        "missing"
+      ],
+      "additionalProperties": false
+    },
     "log_head": {
       "type": "object",
       "description": "membership-log head",

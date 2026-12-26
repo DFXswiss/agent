@@ -30,7 +30,9 @@ out of `devices`, `vms`, `orgs`, `summary` and `hardware_total` alike, so it cou
   that gets no work, `agent_hub.device.runner_version.state_json`), `runner_commit` (the release commit its runner
   named on its last connection, null while it named none), `start_failures` (rule E-78 point 6, task
   01a29cae: the starts that failed there in the hub's window and whether they take it out of the placement,
-  `agent_hub.scheduler.health.state_json`), the capacity
+  `agent_hub.scheduler.health.state_json`), `feature_difference` (rule E-78: the features by which a platform device
+  differs from the common ones of the listed platform devices, `agent_hub.device.parity`; null for a device that does
+  not differ or is not compared), the capacity
   fields of
   the device lists (`agent_hub.scheduler.core.Capacity.fields`, `capacity_low` with `capacity_reasons` and the load
   score `load` of ADR-819; the `cpus` of
@@ -134,7 +136,7 @@ import psycopg
 from agent_hub import vm_size
 from agent_hub.capacity import starts
 from agent_hub.crypto.encoding import format_time
-from agent_hub.device import runner_version
+from agent_hub.device import parity, runner_version
 from agent_hub.device.features import CENTRAL_HOST
 from agent_hub.errors import HubError
 from agent_hub.events import paging
@@ -453,8 +455,8 @@ def require_admin(connection: Connection, user: UUID) -> None:
         raise HubError("forbidden")
 
 
-_DEVICE_SAMPLE = 17 + LOAD_WIDTH
-"""The first column of the sample in the device read (`_devices`): 17 device columns, the `LOAD_WIDTH` of
+_DEVICE_SAMPLE = 18 + LOAD_WIDTH
+"""The first column of the sample in the device read (`_devices`): 18 device columns, the `LOAD_WIDTH` of
 `LOAD_COLUMNS`."""
 
 
@@ -473,7 +475,7 @@ def _devices(
             " AND o.kind = 'device' AND o.removed_seq IS NULL ORDER BY o.org_id LIMIT %s),"
             " d.placement_paused_at, d.placement_paused_by, d.placement_pause_reason,"
             f" p.disconnected_at IS NULL, {vm_size.class_sql('d')}, d.runner_version, d.placement_paused_release,"
-            f" d.runner_commit, {LOAD_COLUMNS},"
+            f" d.runner_commit, d.features, {LOAD_COLUMNS},"
             f" {sample_select('s')}"
             " FROM hub.device d LEFT JOIN hub.device_presence p ON p.device_id = d.id"
             f"{newest_sample('device', 'd.id::text')}"
@@ -485,6 +487,8 @@ def _devices(
     )
     # rule E-78 point 6, task 01a29cae: the start failures of the listed devices in one statement (`health.failures`)
     failed = health.failures(connection, now, [row[0] for row in rows])
+    # rule E-78: the platform's runner devices announce the same features; no statement of its own
+    apart = parity.differences({row[0]: row[17] for row in rows if parity.compared(row[1], row[2], row[17])})
     online = online_after(now, online_seconds)
     devices = []
     for row in rows:
@@ -512,6 +516,8 @@ def _devices(
                 "runner_commit": row[16],
                 # the starts that failed there in the window and whether they take it out of the placement
                 "start_failures": health.state_json(failed.get(row[0], 0)),
+                # the features by which the device differs from the other platform devices; None: it does not
+                "feature_difference": apart.get(row[0]),
                 **capacity.fields(load_json(stored_load(*row[_DEVICE_SAMPLE - LOAD_WIDTH : _DEVICE_SAMPLE]), now)),
                 **({} if row[7] is None else {"name_hint": row[7]}),
                 "latest": sample,
