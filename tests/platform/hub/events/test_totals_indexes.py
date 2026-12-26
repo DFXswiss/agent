@@ -36,8 +36,8 @@ DEFINITIONS = {
     "invite_platform": f"CREATE INDEX invite_platform ON hub.invite USING btree (created_at DESC) {_PLATFORM}",
     "invite_platform_by": "CREATE INDEX invite_platform_by ON hub.invite USING btree (created_by, created_at DESC)"
     f" {_PLATFORM}",
-    "invite_org_kind": "CREATE INDEX invite_org_kind ON hub.invite USING btree"
-    ' (org_id, kind, created_at DESC, id COLLATE "C" DESC) WHERE (org_id IS NOT NULL)',
+    "invite_org_kind": "CREATE INDEX invite_org_kind ON hub.invite USING btree (org_id, kind, created_at DESC)"
+    " WHERE (org_id IS NOT NULL)",
     "audit_account_own": _account("audit_account_own", "actor_id", _DAY, _OWN),
     "audit_account_own_month": _account("audit_account_own_month", "actor_id", _MONTH, _OWN),
     "audit_account_agent": _account("audit_account_agent", "agent_id", _DAY, _AGENT),

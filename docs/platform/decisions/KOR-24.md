@@ -183,7 +183,7 @@ hub test suite and while fixing the findings of the second security review.
    passkeys, recovery, agents), and every row written by a request of one of the user's agents (also in orgs, so the
    user sees everything the agents did, also rows of orgs the user later left) - newest first, paged like the org
    audit; read resource `me.audit`.
-   The query uses the indexes `audit_actor` and `audit_agent`.
+   The query uses the four indexes `audit_account_*` (hub migration `20261226104000_audit_account_total`).
 10. **Account notification `ref`** (review M3): `<action>:<acting agent ID>:<target>`; targets: the paired or revoked
     agent, the passkey reference (`credential_reference`), the org (`role_changed`, `invite_created` of an org admin
     invitation), `platform` (platform invitation), the credential kind (`credential_changed`, put and delete), the
