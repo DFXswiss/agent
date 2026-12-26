@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/org-billing.response.json",
   "title": "GET /v1/orgs/{org}/billing response",
-  "description": "Body of a successful response to GET /v1/orgs/{org}/billing (03-api.md section 4.11, 12-billing.md section 6). Amounts in micro-USD.",
+  "description": "Body of a successful response to GET /v1/orgs/{org}/billing (03-api.md section 4.11, 12-billing.md section 6). Amounts in micro-USD. With limit alone the lists hold at most that many rows: the newest credits and days, the workgroups and people with the largest amounts, the first token prices; totals and series are added and price_list has no body. With part the answer is one page of that list alone: currency, part, the list of that name, next_before and total (contracts/changes/LISTS-BILLING.md).",
   "type": "object",
   "properties": {
     "currency": {
@@ -34,7 +34,8 @@
               "$ref": "../common.json#/$defs/time"
             },
             "body": {
-              "$ref": "objects.json#/$defs/price_list_body"
+              "$ref": "objects.json#/$defs/price_list_body",
+              "description": "the operator's document; left out of an answer with limit, because it names every price"
             },
             "customer": {
               "$ref": "objects.json#/$defs/customer_prices"
@@ -43,7 +44,6 @@
           "required": [
             "version",
             "valid_from",
-            "body",
             "customer"
           ],
           "additionalProperties": false
@@ -132,7 +132,7 @@
         "additionalProperties": false
       },
       "minItems": 0,
-      "maxItems": 100
+      "maxItems": 200
     },
     "days": {
       "type": "array",
@@ -225,17 +225,153 @@
       "type": "boolean",
       "const": true,
       "description": "the credit history holds older entries than the newest 100 shown (ADR-086 section 2, KOR-35)"
+    },
+    "part": {
+      "type": "string",
+      "enum": [
+        "credits",
+        "days",
+        "workgroups",
+        "people",
+        "token_prices"
+      ],
+      "description": "the list this page is of; only in an answer to part"
+    },
+    "token_prices": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "input_usd_per_million": {
+            "type": "number",
+            "minimum": 0
+          },
+          "output_usd_per_million": {
+            "type": "number",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "model",
+          "input_usd_per_million",
+          "output_usd_per_million"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 0,
+      "maxItems": 200,
+      "description": "the customer's token prices of the price list, in the order of its document, as price_list.customer.tokens; only in a page of this part"
+    },
+    "next_before": {
+      "$ref": "../common.json#/$defs/next_before"
+    },
+    "total": {
+      "type": "integer",
+      "description": "the rows of the whole list of part, the same on every page; counted up to 10001: 10001 means more than 10000",
+      "minimum": 0,
+      "maximum": 10001
+    },
+    "totals": {
+      "type": "object",
+      "description": "the rows of each whole list; only in an answer to limit without part; counted up to 10001: 10001 means more than 10000",
+      "properties": {
+        "credits": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10001
+        },
+        "days": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10001
+        },
+        "workgroups": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10001
+        },
+        "people": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10001
+        },
+        "token_prices": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10001
+        }
+      },
+      "required": [
+        "credits",
+        "days",
+        "workgroups",
+        "people",
+        "token_prices"
+      ],
+      "additionalProperties": false
+    },
+    "series": {
+      "type": "object",
+      "description": "the amounts of every day of the last 30 with consumption, oldest first, for the chart of the days; only in an answer to limit without part",
+      "properties": {
+        "days": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$"
+          },
+          "maxItems": 31
+        },
+        "tokens_micro_usd": {
+          "type": "array",
+          "items": {
+            "$ref": "../common.json#/$defs/count"
+          },
+          "maxItems": 31
+        },
+        "runtime_micro_usd": {
+          "type": "array",
+          "items": {
+            "$ref": "../common.json#/$defs/count"
+          },
+          "maxItems": 31
+        }
+      },
+      "required": [
+        "days",
+        "tokens_micro_usd",
+        "runtime_micro_usd"
+      ],
+      "additionalProperties": false
     }
   },
   "required": [
-    "currency",
-    "balance_micro_usd",
-    "exhausted",
-    "billing_active",
-    "price_list",
-    "credits",
-    "days",
-    "workgroups"
+    "currency"
+  ],
+  "anyOf": [
+    {
+      "required": [
+        "balance_micro_usd",
+        "exhausted",
+        "billing_active",
+        "price_list",
+        "credits",
+        "days",
+        "workgroups"
+      ]
+    },
+    {
+      "required": [
+        "part",
+        "next_before",
+        "total"
+      ]
+    }
   ],
   "additionalProperties": false
 }

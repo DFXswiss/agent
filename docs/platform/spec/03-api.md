@@ -4068,7 +4068,7 @@ row a reader does not see.
 
 Usage billing and prepaid credit (KOR-31) are specified in `12-billing.md`: the endpoints `GET /v1/orgs/{org}/billing`
 (org:member), `GET /v1/workgroups/{wg}/charges` (wg:read) and `GET /v1/tasks/{task}/charges` (task:read) (section
-6; both charge lists `?before=&limit=` optional, §1 Pagination), the `billing` object of `GET /v1/device/state` (section 5) and the outbox item `runtime` (section 4).
+6; both charge lists `?before=&limit=` optional, §1 Pagination; the billing `?limit=` and `?part=&before=&limit=` optional), the `billing` object of `GET /v1/device/state` (section 5) and the outbox item `runtime` (section 4).
 
 `GET /v1/tasks/{task}/consumption` (task:read, read log `read.task.consumption`; [ADR-477](../adr/477-what-every-task-has-consumed.md)):
 what the task has consumed → `{task_id, at, measured_at|null, sample_seconds: 15, total: {sessions, workvms, requests,
@@ -4116,6 +4116,7 @@ price list of the USD equivalent, the same for every organization → `{currency
 vcpu|memory|disk|egress|mac, unit, price_usd (exact decimal string), source: {provider, product, region, url},
 read_on, valid_from, created_at}], in_force: {vcpu, memory, disk, egress, mac: price_id|null}}`, newest valid-from
 first.
+With `?before=&limit=` (both optional, `limit` 1-200, default 50) one page in the same order with `next_before` and `total`, every price of the list counted up to 10001; `in_force` stays that of the whole list, also when its entry is on another page (`contracts/changes/LISTS-BILLING.md`).
 The operator adds entries (`agent-hub consumption price add`); `404 not_found` for anyone who is no admin of the
 organization.
 

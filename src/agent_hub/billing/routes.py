@@ -4,7 +4,8 @@
   newest `CREDITS` entries, `credits_truncated: true` when older ones exist) and the consumption per day, per workgroup
   and per person (`people`, `hub.charge_person_daily`) of the last 30 days (a share
   without workgroup - a per-device DFX key's spend no session reported, ADR-081 section 7 - counts in the days and as
-  unattributed consumption, not in the workgroups);
+  unattributed consumption, not in the workgroups); with `limit` at most that many rows of each list beside their
+  totals, with `part` one page of one list (`agent_hub.billing.listing`);
 - `GET /v1/workgroups/{wg}/charges` (`wg:read`): charges per task of the last 30 days;
 - `GET /v1/tasks/{task}/charges` (`task:read`): charges per session and per person (`people`) of the task.
 
@@ -36,12 +37,13 @@ is no payment method and no top-up in the interface (the operator sets credit, `
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
 
-from agent_hub.billing import binding, credit, prices
-from agent_hub.billing.outbox import NO_WG, UNATTRIBUTED
+from agent_hub.billing import binding, credit, listing, prices
+from agent_hub.billing.listing import CREDIT_COLUMNS, SUMS, credit_entry, people, since, sums
+from agent_hub.billing.outbox import NO_WG
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.events import paging
@@ -52,16 +54,9 @@ from agent_hub.usage.budget import utc_day
 from agent_hub.workgroups.routes import path_id
 
 router = HubRouter()
-DAYS = 30
 CREDITS = 100
 TASKS = 200
 SESSIONS = paging.CAP_LARGE
-_SUMS = (
-    "COALESCE(sum(amount_micro_usd) FILTER (WHERE kind = 'tokens'), 0),"
-    " COALESCE(sum(amount_micro_usd) FILTER (WHERE kind = 'runtime'), 0),"
-    " COALESCE(sum(quantity) FILTER (WHERE kind = 'tokens'), 0),"
-    " COALESCE(sum(quantity) FILTER (WHERE kind = 'runtime'), 0)"
-)
 _CHARGE_SUMS = (
     "COALESCE(sum(amount_micro_usd) FILTER (WHERE kind = 'tokens'), 0),"
     " COALESCE(sum(amount_micro_usd) FILTER (WHERE kind = 'runtime'), 0),"
@@ -72,57 +67,26 @@ _CHARGE_SUMS = (
 )
 
 
-def sums(row: tuple[Any, ...]) -> dict[str, int]:
-    """A consumption row: the token and runtime charges, their total, the tokens and the runtime."""
-    tokens_usd, runtime_usd, tokens, runtime_ms = (int(value) for value in row)
-    return {
-        "tokens_micro_usd": tokens_usd,
-        "runtime_micro_usd": runtime_usd,
-        "total_micro_usd": tokens_usd + runtime_usd,
-        "tokens": tokens,
-        "runtime_ms": runtime_ms,
-    }
-
-
-def person(user: UUID | None) -> str | None:
-    """The `user_id` of a `charge_person` entry: null for unattributed consumption (`UNATTRIBUTED` or NULL)."""
-    return None if user is None or user == UNATTRIBUTED else str(user)
-
-
-def people(rows: list[tuple[Any, ...]]) -> list[dict[str, Any]]:
-    """`charge_person` entries of `(user, *sums)` rows, largest amount first (then by user)."""
-    found = [{"user_id": person(row[0]), **sums(row[1:])} for row in rows]
-    return sorted(found, key=lambda item: (-item["total_micro_usd"], item["user_id"] or ""))
-
-
-def since(now: datetime) -> datetime:
-    """The first moment of the window of the last `DAYS` UTC days (today included)."""
-    return datetime.combine(utc_day(now) - timedelta(days=DAYS - 1), datetime.min.time(), now.tzinfo)
-
-
 def org_billing(connection: Any, org: UUID, now: datetime) -> dict[str, Any]:
     """The answer of `GET /v1/orgs/{org}/billing` (module docstring)."""
     version = prices.in_force(connection, now)
     first = utc_day(since(now))
     credits = connection.execute(
-        "SELECT e.at, e.kind, e.amount_micro_usd, e.balance_micro_usd, e.reason, e.actor,"
-        " (SELECT array_agg(DISTINCT r.invite_id ORDER BY r.invite_id) FROM hub.referral_earning r"
-        " WHERE r.org_id = e.org_id AND r.booked_entry_n = e.n)"
-        " FROM hub.credit_entry e WHERE e.org_id = %s ORDER BY e.n DESC LIMIT %s",
+        f"SELECT {CREDIT_COLUMNS} FROM hub.credit_entry e WHERE e.org_id = %s ORDER BY e.n DESC LIMIT %s",
         (org, CREDITS + 1),
     ).fetchall()
     credits, cut = paging.cut(credits, CREDITS)
     days = connection.execute(
-        f"SELECT day, {_SUMS} FROM hub.charge_daily WHERE org_id = %s AND day >= %s GROUP BY day ORDER BY day",
+        f"SELECT day, {SUMS} FROM hub.charge_daily WHERE org_id = %s AND day >= %s GROUP BY day ORDER BY day",
         (org, first),
     ).fetchall()
     wgs = connection.execute(
-        f"SELECT wg_id, {_SUMS} FROM hub.charge_daily WHERE org_id = %s AND day >= %s AND wg_id <> %s GROUP BY wg_id"
+        f"SELECT wg_id, {SUMS} FROM hub.charge_daily WHERE org_id = %s AND day >= %s AND wg_id <> %s GROUP BY wg_id"
         " ORDER BY wg_id",
         (org, first, NO_WG),
     ).fetchall()
     persons = connection.execute(
-        f"SELECT user_id, {_SUMS} FROM hub.charge_person_daily WHERE org_id = %s AND day >= %s GROUP BY user_id",
+        f"SELECT user_id, {SUMS} FROM hub.charge_person_daily WHERE org_id = %s AND day >= %s GROUP BY user_id",
         (org, first),
     ).fetchall()
     balance = credit.balance(connection, org)
@@ -139,18 +103,7 @@ def org_billing(connection: Any, org: UUID, now: datetime) -> dict[str, Any]:
             "body": version.prices.document,
             "customer": prices.customer_prices(version.prices),
         },
-        "credits": [
-            {
-                "at": format_time(at),
-                "kind": kind,
-                "amount_micro_usd": int(amount),
-                "balance_micro_usd": int(after),
-                "reason": reason,
-                "actor": actor,
-                **({} if invites is None else {"referral": {"invite_ids": list(invites)}}),
-            }
-            for at, kind, amount, after, reason, actor, invites in credits
-        ],
+        "credits": [credit_entry(row) for row in credits],
         "days": [{"day": day.isoformat(), **sums(row)} for day, *row in days],
         "workgroups": [{"wg_id": str(wg), **sums(row)} for wg, *row in wgs],
         "people": people(persons),
@@ -219,10 +172,12 @@ def task_charges(connection: Any, task: UUID, window: paging.Window) -> dict[str
     }
 
 
-def _org(context: HubContext, user: UUID, org: UUID) -> dict[str, Any]:
+def _org(context: HubContext, user: UUID, org: UUID, asked: listing.Asked | None) -> dict[str, Any]:
     with context.pool.connection() as connection:
         rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
-        return org_billing(connection, org, context.clock())
+        if asked is None:
+            return org_billing(connection, org, context.clock())
+        return listing.answer(connection, org, context.clock(), asked)
 
 
 def _wg(context: HubContext, user: UUID, wg: UUID, window: paging.Window) -> dict[str, Any]:
@@ -241,10 +196,19 @@ def _task(context: HubContext, user: UUID, task: UUID, window: paging.Window) ->
 
 
 @router.get("/v1/orgs/{org}/billing", auth="browser", right="org:member", read_resource="org.billing")
-async def get_org_billing(context: Context, principal: CurrentPrincipal, org: str) -> dict[str, Any]:
+async def get_org_billing(
+    context: Context,
+    principal: CurrentPrincipal,
+    org: str,
+    *,
+    part: str | None = None,
+    before: str | None = None,
+    limit: str | None = None,
+) -> dict[str, Any]:
     binding.bind(context.config)
     user = cast(UUID, principal.principal_id)
-    return await asyncio.to_thread(_org, context, user, path_id(org))
+    org_id, asked = path_id(org), listing.asked(part, before, limit)
+    return await asyncio.to_thread(_org, context, user, org_id, asked)
 
 
 @router.get("/v1/workgroups/{wg}/charges", auth="browser", right="wg:read", read_resource="workgroup.charges")

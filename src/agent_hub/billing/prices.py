@@ -363,8 +363,18 @@ def in_force(connection: Connection, at: datetime) -> Version | None:
         " ORDER BY valid_from DESC, version DESC LIMIT 1",
         (at,),
     ).fetchone()
-    if row is None:
-        return None
+    return None if row is None else _version(row)
+
+
+def stored(connection: Connection, version: int) -> Version | None:
+    """The version of that number, also when a newer one is in force; None for an unknown one."""
+    row = connection.execute(
+        "SELECT version, valid_from, document FROM hub.price_list WHERE version = %s", (version,)
+    ).fetchone()
+    return None if row is None else _version(row)
+
+
+def _version(row: tuple[Any, ...]) -> Version:
     return Version(version=int(row[0]), valid_from=row[1], prices=parse(row[2]))
 
 
