@@ -39,7 +39,7 @@ hub/automerge,2026-12-26T12:14:53Z,427.694,4,pass,
 
 hub/automerge: decided and handover reports,2026-12-25T02:23:28Z,126.377,4,pass,
 
-hub/automerge: decisions of the hub,2026-12-26T12:28:21Z,408.644,4,pass,
+hub/automerge: decisions of the hub,2026-12-26T14:34:54Z,255.257,1,pass,
 
 hub/automerge: read reasons,2026-12-25T02:25:49Z,247.635,4,pass,
 
@@ -205,7 +205,7 @@ hub/sessions: device state and recovery,2026-12-25T17:36:39Z,115.404,2,pass,
 
 hub/sessions: routing,2026-12-24T13:34:17Z,376.495,4,pass,
 
-hub/sprints,2026-12-25T03:50:53Z,66.960,4,fail,2027-01-24T00:00:00Z
+hub/sprints,2026-12-26T11:59:55Z,128.254,4,pass,
 
 hub/storage,2026-12-26T12:45:36Z,281.573,2,pass,
 
@@ -235,7 +235,7 @@ hub/work items,2026-12-25T07:29:32Z,102.671,4,pass,
 
 hub/workflow starts,0,0,,,
 
-hub/workflows,2026-12-25T05:59:42Z,168.849,4,fail,2027-01-24T00:00:00Z
+hub/workflows,2026-12-26T12:03:19Z,300.586,4,fail,2027-01-24T00:00:00Z
 
 hub/worklogs,2026-12-25T04:51:13Z,71.159,4,pass,
 
@@ -281,7 +281,7 @@ realhub/work logs and workflows,2026-12-25T05:34:26Z,51.796,4,pass,
 
 repository/attacks,2026-12-24T13:34:27Z,22.574,4,pass,
 
-repository/basics,2026-12-25T11:41:08Z,61.304,4,pass,
+repository/basics,2026-12-26T14:36:05Z,86.910,2,fail,2027-01-09T00:00:00Z
 
 repository/ci rules,2026-12-26T12:57:06Z,580.520,2,pass,
 
@@ -303,7 +303,7 @@ runner/credentials,2026-12-25T05:31:22Z,94.717,2,pass,
 
 runner/crypto,2026-12-26T12:25:25Z,43.765,2,pass,
 
-runner/doctor and enroll,2026-12-24T21:08:34Z,72.935,1,pass,
+runner/doctor and enroll,2026-12-26T10:27:00Z,114.687,4,pass,
 
 runner/github,2026-12-26T14:07:25Z,314.435,4,pass,
 
@@ -311,13 +311,13 @@ runner/github: a38 and approvals,2026-12-25T00:05:19Z,52.843,4,pass,
 
 runner/github: app and connection,2026-12-26T12:25:01Z,238.299,4,fail,2027-01-09T00:00:00Z
 
-runner/github: commits and checkouts,2026-12-24T22:35:59Z,85.156,2,pass,
+runner/github: commits and checkouts,2026-12-26T10:29:57Z,161.411,4,pass,
 
-runner/github: merges,2026-12-24T22:48:41Z,113.372,2,pass,
+runner/github: merges,2026-12-26T10:31:25Z,198.983,4,pass,
 
 runner/github: pull requests and reviews,2026-12-25T12:08:24Z,119.408,4,pass,
 
-runner/github: quota and budgets,2026-12-25T02:53:29Z,179.874,4,pass,
+runner/github: quota and budgets,2026-12-26T10:33:11Z,191.686,4,pass,
 
 runner/github: watch,2026-12-25T04:32:20Z,69.892,4,pass,
 
@@ -361,9 +361,9 @@ runner/telegram,2026-12-26T12:30:36Z,331.078,4,pass,
 
 runner/terminal and vnc,2026-12-24T13:38:41Z,6.416,4,pass,
 
-runner/vm,2026-12-24T13:45:13Z,139.889,4,pass,
+runner/vm,2026-12-26T10:36:44Z,141.780,4,pass,
 
-runner/vm: golden image,2026-12-25T02:52:21Z,101.705,4,pass,
+runner/vm: golden image,2026-12-26T10:38:01Z,162.296,4,pass,
 
 runner/vm: pool and placement,2026-12-24T13:45:26Z,97.112,4,pass,
 
@@ -371,7 +371,7 @@ runner/workvm,2026-12-26T13:27:55Z,210.501,2,pass,
 
 runner/workvm: browser,2026-12-24T14:46:20Z,36.014,4,pass,
 
-runner/workvm: manager and remote shell,2026-12-25T03:02:50Z,75.890,4,pass,
+runner/workvm: manager and remote shell,2026-12-26T11:10:21Z,177.137,4,pass,
 
 "runner/workvm: slots, sizing and start",2026-12-24T13:53:44Z,113.655,4,pass,
 
@@ -501,7 +501,7 @@ web ui/basics,2026-12-25T12:53:25Z,93.566,4,pass,
 
 web ui/calm pages and shell,2026-12-24T15:59:20Z,8.600,4,pass,
 
-web ui/costs and subscriptions,2026-12-26T11:50:15Z,43.190,2,pass,
+web ui/costs and subscriptions,2026-12-26T14:01:09Z,40.165,1,pass,
 
 web ui/monitoring and devices,2026-12-25T12:21:57Z,12.310,4,pass,
 

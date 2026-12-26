@@ -1266,6 +1266,8 @@ class WorkVms:
         """Implicit starts in flight per scope (`_start_key`)."""
         self.start_failed: dict[tuple[str, str], Starting] = {}
         """The last failed implicit start per scope that no waiting call saw: its failure goes once to the next call."""
+        self.base_locks: dict[int, asyncio.Lock] = {}
+        """Per slot: held while a clone is made from the slot's base and while its bases are deleted (`_base_lock`)."""
         self.parked_deleting: set[str] = set()
         """Stopped VMs being deleted while another VM holds their slot (`_mark_deleting`): their resume waits."""
         self.places: dict[tuple[str, str], Place] = {}
@@ -2720,15 +2722,32 @@ class WorkVms:
         the disk its clone really got (`_clone_disk`)."""
         lima = self.deps.lima_for(probe.slot)
         lap = time.monotonic()
-        base = await self.deps.base_for(probe.slot, probe.image)
-        probe = await self._clone_disk(lima, base, probe)
-        await blocking(lima.clone, base, probe.lima_name, sets=self._sets(probe))
+        async with self._base_lock(probe.slot):  # no `_end_bases` between the base and its clone
+            probe, base = await self._base(probe)
+            probe = await self._clone_disk(lima, base, probe)
+            await blocking(lima.clone, base, probe.lima_name, sets=self._sets(probe))
         lap = _lap(phases, "clone", lap)
         await blocking(lima.start, probe.lima_name)
         lap = _lap(phases, "boot", lap)
         await self._wait_ready(probe)
         _lap(phases, "ready", lap)
         return probe
+
+    async def _base(self, probe: WorkVm) -> tuple[WorkVm, str]:
+        """The VM and the base its clone is made from. A device keeps one work image (`image.KEEP_READY`), so the image
+        a start read may be retired before it clones: the VM is then made from the image that is ready now, and its row
+        names that one. A pool entry fails instead (`POOL_PROBE_ID`, no row yet), and the next refill makes it."""
+        try:
+            return probe, await self.deps.base_for(probe.slot, probe.image)
+        except WorkVmError as error:
+            if error.code != "workvm_image_missing" or probe.id == POOL_PROBE_ID:
+                raise
+            ready = await records.ready_image(self.deps.db)
+            if ready is None or ready == probe.image:
+                raise
+        self.deps.log(f"runner.workvm image_replaced workvm_id={probe.id} image={ready}")
+        await records.update(self.deps.db, probe.id, image=ready)
+        return replace(probe, image=ready), await self.deps.base_for(probe.slot, ready)
 
     async def _clone_disk(self, lima: Lima, base: str, probe: WorkVm) -> WorkVm:
         """The VM with the disk its clone gets: the larger of its booked disk (`probe.disk_gib`, `_clone_gib`) and the
@@ -2978,6 +2997,8 @@ class WorkVms:
             self.deps.log(f"runner.workvm pool_delete_failed slot={entry.slot} {failure(error)}")
         except Exception as error:  # the sweep deletes the instance as an orphan later (HOT-59)
             self.deps.log(f"runner.workvm pool_delete_failed slot={entry.slot} {self._unexpected(error)}")
+        else:
+            await self._end_bases(entry.slot, ended=entry.lima_name)
 
     async def _disk_fits(self, disk_gib: int, cpus: int, count: int = 1, *, pool_gib: int) -> bool:
         """The device's last physical check of the disk of `count` new VMs (`disk_gib` together; `cpus` and `count`
@@ -3386,6 +3407,7 @@ class WorkVms:
                 self.deps.log(f"runner.workvm delete_failed workvm_id={vm.id} {cause}")
                 await records.update(self.deps.db, vm.id, state=kept, delete_reason=_kept_reason(kept, reason))
                 return False
+            await self._end_bases(vm.slot, ended=vm.lima_name)
         await records.update(self.deps.db, vm.id, state="deleted", deleted_at=self.deps.now(), delete_reason=reason)
         self._wake()
         self.last_call.pop(vm.id, None)
@@ -3404,6 +3426,28 @@ class WorkVms:
             self._end(job_id, Ended(vm.id, vm.task_id, "deleted", reason, by))
             del self.runs[job_id]
         return True
+
+    def _base_lock(self, slot: int) -> asyncio.Lock:
+        return self.base_locks.setdefault(slot, asyncio.Lock())
+
+    async def _end_bases(self, slot: int, *, ended: str | None = None) -> None:
+        """Delete the clone bases of a slot without a VM, so an ended VM leaves nothing in its slot's Lima home: a
+        device keeps the exported disk of the work image once and no copy of it per slot.
+
+        A base stays while a row or pool entry other than `ended` (the VM being deleted) names the slot: its disk figure
+        deducts what it shares with the base (`service.disk_measured_of`). A start inserts its row or entry before it
+        clones and clones under the same lock, so its base is never deleted between the two. Best effort: a failure is
+        logged (`base_delete_failed`) and the sweep tries again (`_delete_orphans`); in self mode no slot has a base."""
+        async with self._base_lock(slot):
+            held = {vm.lima_name for vm in await records.live(self.deps.db) if vm.slot == slot}
+            held |= {entry.lima_name for entry in await records.pool(self.deps.db) if entry.slot == slot}
+            if held - {ended}:
+                return
+            lima = self.deps.lima_for(slot)
+            instances, _ = await self._instances(slot, lima)
+            for instance in instances or ():
+                if instance.name.startswith(lima.prefix + image.BASE_PREFIX):
+                    await self._delete_orphan("end_bases", slot, lima, instance.name, kind="base")
 
     # -- events ------------------------------------------------------------------------------------------------
 
@@ -4885,9 +4929,12 @@ class WorkVms:
 
         In the same listing the clone base of every work image `image build` retired (`image.base_suffix`, HOT-60) is
         deleted - `base_deleted` / `base_delete_failed` (tried again in the next pass), never counted as an orphan -
-        unless a live row or pool entry still names that image (its start may clone from it right now). A base is
+        unless a live row or pool entry still names that image, and under the slot's base lock (`_base_lock`): a start
+        that inserted its row since has cloned by then, or finds no base and makes a new one (`_base`). A base is
         decided on a retired image, not on an absent row, so it needs no look at the volume: an instance the listing
-        named is deleted, and one the volume took out of sight is not listed."""
+        named is deleted, and one the volume took out of sight is not listed. A listed slot without a row or pool entry
+        that still has a base (a deletion that failed or was cut off) loses it as well (`_end_bases`, which looks at
+        the rows again under the slot's base lock)."""
         evidence = self.evidence()
         listed: list[tuple[int, Lima, list[Instance]]] = []
         refused: list[LimaError] = []
@@ -4905,14 +4952,21 @@ class WorkVms:
         known = {entry.lima_name for entry in pool} | {vm.lima_name for vm in live}
         in_use = {entry.image for entry in pool} | {vm.image for vm in live}
         bases = {image.base_suffix(name) for name in await records.retired_images(self.deps.db) if name not in in_use}
+        held = {entry.slot for entry in pool} | {vm.slot for vm in live}
         orphans: list[tuple[int, Lima, str]] = []
         for slot, lima, instances in listed:
             marker = lima.prefix + "wvm-"
+            if slot not in held:
+                if any(instance.name.startswith(lima.prefix + image.BASE_PREFIX) for instance in instances):
+                    await self._end_bases(slot)
+                orphans += [(slot, lima, instance.name) for instance in instances if instance.name.startswith(marker)]
+                continue
             for instance in instances:
                 if instance.name.startswith(marker) and instance.name not in known:
                     orphans.append((slot, lima, instance.name))
                 elif instance.name.startswith(lima.prefix) and instance.name[len(lima.prefix) :] in bases:
-                    await self._delete_orphan(step, slot, lima, instance.name, kind="base")
+                    async with self._base_lock(slot):
+                        await self._delete_orphan(step, slot, lima, instance.name, kind="base")
         if not orphans or await self.volume_gone(step, f"orphans={len(orphans)}", evidence):
             return 0
         deleted = 0
