@@ -3,7 +3,8 @@
 - `GET /v1/workgroups/{wg}/release-approvals?repo=&number=` (`wg:read`): `approvals.list_requests` and `canary`,
   whether a canary task of the caller would have a model access (`canary.access`, section 13), so the page can say so
   before the approval, and which of the answered requests have their canary (`canary.created`).
-- `GET /v1/workgroups/{wg}/release-overview?repo=&number=` (`wg:read`): `overview.view`.
+- `GET /v1/workgroups/{wg}/release-overview?repo=&number=&part=&before=&limit=` (`wg:read`): `overview.view`, with
+  `limit` its lists in short, with `part` a page of one of them (`parts`).
 - `POST /v1/workgroups/{wg}/release-approvals` (`wg:write`, never a session): `approvals.approve`. An approval needs
   the person's authenticator, so no agent - local or hosted - can give one (`agents.scope`).
 - `GET /v1/device/release-update` and `POST /v1/device/release-update/report` (`device`, platform devices only, without
@@ -28,7 +29,7 @@ from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.modes.choice import session_agent
 from agent_hub.orgs import rights
-from agent_hub.release import approvals, canary, exception, gate, overview, update
+from agent_hub.release import approvals, canary, exception, gate, overview, parts, update
 from agent_hub.release.models import ApprovalBody, UpdateReport
 from agent_hub.stream.publish import hint
 from agent_hub.workgroups.routes import path_id
@@ -65,18 +66,29 @@ async def get_release_approvals(
     return await asyncio.to_thread(_list, context, cast(UUID, principal.principal_id), path_id(wg), repo, number)
 
 
-def _overview(context: HubContext, user: UUID, wg: UUID, repo: str, number: int) -> dict[str, Any]:
+def _overview(
+    context: HubContext, user: UUID, wg: UUID, repo: str, number: int, *, ask: parts.Asked | None
+) -> dict[str, Any]:
     with context.pool.connection() as connection:
-        return overview.view(connection, user, wg, repo=repo, number=number, now=context.clock())
+        return overview.view(connection, user, wg, repo=repo, number=number, now=context.clock(), ask=ask)
 
 
 @router.get(
     OVERVIEW, auth="browser", right="wg:read", read_resource="workgroup.release_overview", feature=MERGE_REQUESTS
 )
 async def get_release_overview(
-    context: Context, principal: CurrentPrincipal, wg: str, repo: Repo, number: Number
+    context: Context,
+    principal: CurrentPrincipal,
+    wg: str,
+    repo: Repo,
+    number: Number,
+    *,
+    part: str | None = None,
+    before: str | None = None,
+    limit: str | None = None,
 ) -> dict[str, Any]:
-    return await asyncio.to_thread(_overview, context, cast(UUID, principal.principal_id), path_id(wg), repo, number)
+    ask, user = parts.asked(part, before, limit), cast(UUID, principal.principal_id)
+    return await asyncio.to_thread(_overview, context, user, path_id(wg), repo, number, ask=ask)
 
 
 def _approve(context: HubContext, principal: Principal, wg: UUID, body: ApprovalBody) -> dict[str, Any]:

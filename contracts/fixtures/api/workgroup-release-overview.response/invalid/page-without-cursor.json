@@ -1,0 +1,41 @@
+{
+  "pull": 2274,
+  "head": "2222222222222222222222222222222222222222",
+  "base": "1111111111111111111111111111111111111111",
+  "read_at": "2026-12-24T09:00:00.000Z",
+  "part": "checks",
+  "checks": [
+    {
+      "name": "platform / unit",
+      "state": "failed",
+      "run": 7
+    },
+    {
+      "name": "release gate",
+      "state": "failed",
+      "run": null
+    },
+    {
+      "name": "static",
+      "state": "missing",
+      "run": null
+    },
+    {
+      "name": "platform / lint",
+      "state": "passed",
+      "run": 8
+    }
+  ],
+  "checks_state": "missing",
+  "open": [
+    "platform / unit",
+    "release gate",
+    "static"
+  ],
+  "exception": {
+    "reason": null,
+    "checks": []
+  },
+  "lock": "checks_missing",
+  "total": 44
+}

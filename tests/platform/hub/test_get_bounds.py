@@ -438,8 +438,8 @@ BOUNDS: dict[str, str] = {
     # approvals (`key_used` beyond one per key) and its one merge request
     "/v1/workgroups/{wg}/release-approvals": "capped:20",
     # ADR-1821 section 12: the kept facts of one pull request, at most `release.overview.SHOWN_PULLS` (200) of its pull
-    # requests and `SHOWN_CHECKS` (300) of its checks
-    "/v1/workgroups/{wg}/release-overview": "capped:300",
+    # requests and `SHOWN_CHECKS` (300) of its checks; with `part` pages of one of its lists (`release.parts`)
+    "/v1/workgroups/{wg}/release-overview": "paged",
     "/v1/orgs/{org}/merge-freeze": ONE,
     # ADR-1892: an organization holds at most `records.MAX_SUBSCRIPTIONS` (200) further records of each agent program,
     # its own and its pending items (`orgowned.start_transfer`), and one primary record of the second one: 401

@@ -12,8 +12,9 @@ section 12).
   exactly the current head and the current head of `main`, else nulls - facts of another head are never shown as
   current -, with the titles the hub keeps of the pull requests (`hub.core_pull.title`, E-83), the checks of the head
   as they are now, the ones that did not pass (`open`), `lock`, the one reason why the release takes no approval, and
-  whether the asking person may except those checks (`exception`, `exception.withheld`). The hub's own tables only
-  (ADR-1191).
+  whether the asking person may except those checks (`exception`, `exception.withheld`). With `limit` its lists are
+  short and name their totals, with `part` it is one page of one list (`release.parts`); a page of the checks names
+  every open one, since the approval and its exception are confirmed there. The hub's own tables only (ADR-1191).
 - **Refused** (`admit`): `POST .../release-approvals` asks the same reasons in the same order before it verifies the
   passkey's signature, so nothing the page locks passes the hub. Both ask the merge constraints of the workgroup that
   releases by the merge executor's own judgement (`exception.read` with the workgroup, `mergepolicy.constraints`), so no
@@ -26,7 +27,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, Protocol, cast
@@ -46,7 +47,7 @@ from agent_hub.orgs import rights
 from agent_hub.pulls.derive import RELEASE_HEADS
 from agent_hub.pulls.github_app import GitHubApp, GitHubAppError, GraphQLAnswer
 from agent_hub.pulls.reader import app_of as reader_app_of
-from agent_hub.release import exception, facts, merge_word, rules
+from agent_hub.release import exception, facts, merge_word, parts, rules
 from agent_hub.release.text import BRANCH, HEAD_BRANCH, REPO, Release
 
 Connection = psycopg.Connection[Any]
@@ -62,6 +63,8 @@ PAGES = 40
 KEPT_PULLS = 1000
 SHOWN_PULLS = 200
 SHOWN_CHECKS = 300
+NUMBERS = 2_147_483_647
+"""The highest number of a pull request (`release_overview.contained`)."""
 RETRY = timedelta(seconds=60)
 LOCK_KEY = 1821_0001
 _DUE = (
@@ -99,8 +102,8 @@ TITLES = "SELECT number, title FROM hub.core_pull WHERE repo_id = %s AND number 
 # --- the answer and the lock ---
 
 
-def _state(connection: Connection, org: UUID, number: int) -> tuple[Any, ...] | None:
-    found = connection.execute(STATE, {"org": org, "repo": REPO, "number": number, "shown": SHOWN_PULLS}).fetchone()
+def _state(connection: Connection, org: UUID, number: int, shown: int = SHOWN_PULLS) -> tuple[Any, ...] | None:
+    found = connection.execute(STATE, {"org": org, "repo": REPO, "number": number, "shown": shown}).fetchone()
     return None if found is None else tuple(found)
 
 
@@ -161,37 +164,138 @@ def _exception(
     return {"reason": None, "checks": []} if held is None else {"reason": held[0], "checks": list(held[1])}
 
 
-def view(connection: Connection, user: UUID, wg: UUID, *, repo: str, number: int, now: datetime) -> dict[str, Any]:
-    """`GET /v1/workgroups/{wg}/release-overview?repo=&number=` (`wg:read`, module docstring)."""
-    rights.require(connection, user, rights.WG_READ, wg_id=wg)
-    if repo.lower() != REPO:
-        raise HubError("request_invalid", detail={"pointers": ["/repo"]})
-    org = cast(UUID, rights.wg_org(connection, wg))
-    row = _state(connection, org, number)
-    if row is None or (row[2], row[3]) != (BRANCH, HEAD_BRANCH):
-        raise HubError("not_found")
-    found = exception.read(connection, org, number, now, wg)
-    lock = _held(connection, org, row, found, now) or exception.refusal(found)
-    current = _current(row)
+def _pulls(connection: Connection, repo: UUID, numbers: Sequence[int]) -> list[dict[str, Any]]:
+    """The pull requests of `numbers` with the titles the hub keeps."""
     titles: dict[int, str] = {}
-    if current and row[11]:
-        titles = {int(n): str(title) for n, title in connection.execute(TITLES, (row[0], list(row[11]))).fetchall()}
-    checks = () if found is None else found.checks
+    if numbers:
+        titles = {int(n): str(title) for n, title in connection.execute(TITLES, (repo, list(numbers))).fetchall()}
+    return [{"number": int(n), "title": titles.get(int(n))} for n in numbers]
+
+
+def _checks(items: Iterable[exception.Check]) -> list[dict[str, Any]]:
+    return [{"name": item.name, "state": item.state, "run": item.run} for item in items]
+
+
+def _brings(connection: Connection, row: tuple[Any, ...], ask: parts.Asked | None) -> dict[str, Any]:
+    """What the release brings, whole or its lists in short with their totals; `row` is of the current pair."""
+    names = [list(row[13].get(series, [])) for series in SERIES]
+    switches = list(row[14])
+    found: dict[str, Any] = {
+        "pulls": _pulls(connection, row[0], row[11]),
+        "pulls_total": int(row[12]),
+        "migrations": [{"series": series, "names": listed} for series, listed in zip(SERIES, names, strict=True)],
+        "switches": switches,
+    }
+    if ask is not None:
+        for item, listed in zip(found["migrations"], parts.short(names, ask.limit), strict=True):
+            item["total"], item["names"] = len(item["names"]), listed
+        found["switches_total"], found["switches"] = len(switches), switches[: ask.limit]
+    return found
+
+
+def _confirmed(
+    connection: Connection,
+    org: UUID,
+    user: UUID,
+    row: tuple[Any, ...],
+    found: exception.Found | None,
+    *,
+    now: datetime,
+) -> dict[str, Any]:
+    """What a person confirms with the approval, whole: the one state of the checks, the open ones an exception names,
+    whether the person may give one, and the lock. The same judgement as `admit`, over every check."""
+    lock = _held(connection, org, row, found, now) or exception.refusal(found)
     return {
-        "pull": number,
-        "head": row[4],
-        "base": row[6],
-        "read_at": format_time(row[15]) if current else None,
-        "pulls": [{"number": int(n), "title": titles.get(int(n))} for n in row[11]] if current else None,
-        "pulls_total": int(row[12]) if current else None,
-        "migrations": [{"series": name, "names": list(row[13].get(name, []))} for name in SERIES] if current else None,
-        "switches": list(row[14]) if current else None,
-        "checks": [{"name": c.name, "state": c.state, "run": c.run} for c in checks[:SHOWN_CHECKS]],
         "checks_state": exception.UNREAD if found is None else found.state,
         "open": [] if found is None else list(found.names),
         "exception": _exception(connection, org, user, found, lock),
         "lock": lock,
     }
+
+
+def _shortened(answer: dict[str, Any], found: exception.Found | None, limit: int) -> dict[str, Any]:
+    """The answer with its checks in short, and how many there are, did not pass and an exception has to name."""
+    held = answer["exception"]
+    return {
+        **answer,
+        "checks": [] if found is None else _checks(exception.shown(found, limit)),
+        "open": answer["open"][:limit],
+        "exception": held and {**held, "checks": held["checks"][:limit]},
+        "checks_total": 0 if found is None else len(found.checks),
+        "checks_not_passed": 0 if found is None else exception.not_passed(found.checks),
+        "open_total": len(answer["open"]),
+    }
+
+
+def _checks_page(found: exception.Found | None, ask: parts.Asked) -> dict[str, Any]:
+    """One page of every check of the head as they are now."""
+    checks = () if found is None else found.checks
+    shown, following = parts.page(((parts.key(exception.rank(item), item.name), item) for item in checks), ask)
+    return {"part": parts.CHECKS, "checks": _checks(shown), "total": len(checks), "next_before": following}
+
+
+def _page(connection: Connection, row: tuple[Any, ...], ask: parts.Asked) -> dict[str, Any]:
+    """One page of the list `ask.part` of what the release brings, its `total` and `next_before`; all three null for
+    what the hub has not read of the current pair."""
+    listed: Any = None
+    total: int | None = None
+    following: str | None = None
+    if _current(row) and ask.part == parts.PULLS:
+        numbers = [int(n) for n in row[11]]
+        # the newest first: the key ascends where the number falls
+        page, following = parts.page(((parts.key(0, f"{NUMBERS - n:010d}"), n) for n in numbers), ask)
+        listed, total = _pulls(connection, row[0], page), int(row[12])
+    elif _current(row) and ask.part == parts.MIGRATIONS:
+        names = [(rank, name) for rank, series in enumerate(SERIES) for name in row[13].get(series, [])]
+        shown_names, following = parts.page(((parts.key(*item), item) for item in names), ask)
+        listed = [
+            {"series": series, "names": [name for at, name in shown_names if at == rank]}
+            for rank, series in enumerate(SERIES)
+        ]
+        total = len(names)
+    elif _current(row):
+        listed, following = parts.page(((parts.key(0, name), name) for name in row[14]), ask)
+        total = len(row[14])
+    return {"part": ask.part, str(ask.part): listed, "total": total, "next_before": following}
+
+
+def view(
+    connection: Connection,
+    user: UUID,
+    wg: UUID,
+    *,
+    repo: str,
+    number: int,
+    now: datetime,
+    ask: parts.Asked | None = None,
+) -> dict[str, Any]:
+    """`GET /v1/workgroups/{wg}/release-overview?repo=&number=&part=&before=&limit=` (`wg:read`, module docstring)."""
+    rights.require(connection, user, rights.WG_READ, wg_id=wg)
+    if repo.lower() != REPO:
+        raise HubError("request_invalid", detail={"pointers": ["/repo"]})
+    org = cast(UUID, rights.wg_org(connection, wg))
+    shown = SHOWN_PULLS if ask is None else ask.limit if ask.part is None else KEPT_PULLS
+    row = _state(connection, org, number, shown)
+    if row is None or (row[2], row[3]) != (BRANCH, HEAD_BRANCH):
+        raise HubError("not_found")
+    current = _current(row)
+    pair = {"pull": number, "head": row[4], "base": row[6], "read_at": format_time(row[15]) if current else None}
+    if ask is not None and ask.part not in (None, parts.CHECKS):
+        return {**pair, **_page(connection, row, ask)}
+    found = exception.read(connection, org, number, now, wg)
+    confirmed = _confirmed(connection, org, user, row, found, now=now)
+    if ask is not None and ask.part is not None:
+        return {**pair, **_checks_page(found, ask), **confirmed}
+    unread = dict.fromkeys(("pulls", "pulls_total", "migrations", "switches"))
+    if ask is not None:
+        unread["switches_total"] = None
+    answer = {
+        **pair,
+        **(_brings(connection, row, ask) if current else unread),
+        "checks": _checks(() if found is None else found.checks[:SHOWN_CHECKS]),
+        **confirmed,
+    }
+    return answer if ask is None else _shortened(answer, found, ask.limit)
 
 
 # --- the background read ---

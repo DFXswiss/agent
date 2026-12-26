@@ -15,6 +15,7 @@ section 6), each time in a transaction rolled back."""
 from __future__ import annotations
 
 import time
+from functools import partial
 from typing import Any
 
 import psycopg
@@ -25,7 +26,7 @@ from agent_hub.mergepolicy import engine
 from agent_hub.merging import requests
 from agent_hub.merging.executor import pinned
 from agent_hub.merging.policy import Assessment
-from agent_hub.release import exception, gate, overview, stale, text
+from agent_hub.release import exception, gate, overview, parts, stale, text
 from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, Timer, figures, ok
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints
@@ -234,7 +235,8 @@ def test_the_overview_and_an_exception_stay_below_100_ms(
     """ADR-1821 section 12: the page's read with 200 titles, 300 checks of the head (49 red and the red release
     gate), 100 migrations, 80 switches and 50 checks GitHub requires, an admin's approval that excepts the 50 red ones
     and orders the merge (request, exception and merge request reset outside the timer), and the
-    executor's look at the exception, among 100,000 checks of other heads and 5,000 pull requests."""
+    executor's look at the exception, among 100,000 checks of other heads and 5,000 pull requests. The lists in short
+    and the pages of each list (contracts/changes/LISTS-RELEASE.md) are read at the same volume."""
     for kind in limits.PER_MINUTE:
         monkeypatch.setitem(limits.PER_MINUTE, kind, 10_000_000)
     hub, writer = checkpoints.outbox.hub, checkpoints.scene.writer
@@ -296,6 +298,14 @@ def test_the_overview_and_an_exception_stay_below_100_ms(
     assert answer["exception"] == {"reason": None, "checks": []}
     measured = {
         "GET release-overview": _measure(timer, lambda: ok(browser.get(page, params=asked))),
+        "GET release-overview (short)": _measure(timer, lambda: ok(browser.get(page, params={**asked, "limit": "10"}))),
+        **{
+            f"GET release-overview ({part}, {limit})": _measure(
+                timer, partial(_page_of, browser, page, {**asked, "part": part, "limit": limit})
+            )
+            for part in parts.PARTS
+            for limit in ("10", "200")
+        },
         "POST release-approvals (exception of 50, orders)": _measure(timer, order, reset),
     }
     [row] = owner.execute(
@@ -311,6 +321,10 @@ def test_the_overview_and_an_exception_stay_below_100_ms(
             looks.append(time.perf_counter() - started)
     measured["executor exception"] = looks
     _judge(measured)
+
+
+def _page_of(browser: Any, page: str, params: dict[str, Any]) -> None:
+    assert ok(browser.get(page, params=params))["total"] > 0
 
 
 def _rid(release: str) -> str:

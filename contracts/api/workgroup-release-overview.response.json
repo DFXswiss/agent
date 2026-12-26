@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/workgroup-release-overview.response.json",
   "title": "GET /v1/workgroups/{wg}/release-overview response",
-  "description": "Body of a successful response to GET /v1/workgroups/{wg}/release-overview (ADR-1821 section 12), from the hub's own tables only: head is the current head of the release pull request staging -> main, base the head of main the hub's fresh or last facts name (null before the first read). pulls (the newest 200 numbers with the title the hub keeps, null for one it does not keep), pulls_total, migrations (the names main does not have yet, by series) and switches (the feature switches whose production value goes on) are the hub's background read of exactly this pair of head and base, taken at read_at; all five are null while there is none, never those of another head. checks are the checks of the head and of GitHub's merge of it as the hub holds them now, the ones that did not pass first (at most 300; run is GitHub's ID of the check run, null for a commit status or a workflow without a run; state missing: the trusted lifecycle, the release gate or GitHub requires it and it has no run), checks_state their one state, and open the names of every check that failed, is missing or runs, all of which an exception must carry, and of the skipped ones only where no other check is open (GitHub takes a skipped check as passed); more than 50 are unclear (open is empty while the state is unread, unclear or green, or none can be named). exception tells whether the asking person may give one: null when something else than these checks holds the release, else reason null (they may) or why not - exception_not_admin, github_rules_unread or github_requires_checks, then with the names of the checks GitHub itself requires on main. lock is the one reason why POST /v1/workgroups/{wg}/release-approvals takes no approval without an exception now, in the words of its refusals, the merge constraints of this workgroup included, null when nothing holds it.",
+  "description": "Body of a successful response to GET /v1/workgroups/{wg}/release-overview (ADR-1821 section 12), from the hub's own tables only: head is the current head of the release pull request staging -> main, base the head of main the hub's fresh or last facts name (null before the first read). pulls (the newest 200 numbers with the title the hub keeps, null for one it does not keep), pulls_total, migrations (the names main does not have yet, by series) and switches (the feature switches whose production value goes on) are the hub's background read of exactly this pair of head and base, taken at read_at; all five are null while there is none, never those of another head. checks are the checks of the head and of GitHub's merge of it as the hub holds them now, the ones that did not pass first (at most 300; run is GitHub's ID of the check run, null for a commit status or a workflow without a run; state missing: the trusted lifecycle, the release gate or GitHub requires it and it has no run), checks_state their one state, and open the names of every check that failed, is missing or runs, all of which an exception must carry, and of the skipped ones only where no other check is open (GitHub takes a skipped check as passed); more than 50 are unclear (open is empty while the state is unread, unclear or green, or none can be named). exception tells whether the asking person may give one: null when something else than these checks holds the release, else reason null (they may) or why not - exception_not_admin, github_rules_unread or github_requires_checks, then with the names of the checks GitHub itself requires on main. lock is the one reason why POST /v1/workgroups/{wg}/release-approvals takes no approval without an exception now, in the words of its refusals, the merge constraints of this workgroup included, null when nothing holds it. contracts/changes/LISTS-RELEASE.md: with limit pulls, migrations (both series together), switches, checks, open and the names in exception hold at most that many entries, with their totals (pulls_total, total of each series, switches_total, checks_total, open_total); checks then begins with the ones that did not pass, followed by those an exception names, by the release gate and the ones GitHub requires on main and by the others, and checks_not_passed counts the failed, missing and running ones. With part the answer is one page of that list instead: part, the list under its own name (at most limit entries, 50 without it; checks holds every check, the worst first), total and next_before, the cursor of the next page, null at the end; the list and total are null while the hub has not read this pair of head and base. A page of checks also carries checks_state, open, exception and lock, whole whatever limit says: a person confirms an approval and its exception there. What the hub refuses is decided over every check, never over a shortened list. pulls lists the newest 1000 at most, whatever total says.",
   "type": "object",
   "properties": {
     "pull": {
@@ -102,6 +102,12 @@
                 "items": {
                   "type": "string"
                 }
+              },
+              "total": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2147483647,
+                "description": "only with limit and no part: the migrations of the series"
               }
             },
             "required": [
@@ -243,22 +249,207 @@
           "type": "null"
         }
       ]
+    },
+    "switches_total": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "only with limit and no part"
+    },
+    "checks_total": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 2147483647,
+      "description": "only with limit and no part: every check of the head"
+    },
+    "checks_not_passed": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 2147483647,
+      "description": "only with limit and no part: the checks of the head that failed, are missing or run"
+    },
+    "open_total": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 2147483647,
+      "description": "only with limit and no part: the checks an exception has to name"
+    },
+    "part": {
+      "type": "string",
+      "enum": [
+        "pulls",
+        "migrations",
+        "switches",
+        "checks"
+      ],
+      "description": "only with part"
+    },
+    "total": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "only with part: the entries of the list"
+    },
+    "next_before": {
+      "$ref": "../common.json#/$defs/next_before"
     }
   },
   "required": [
     "pull",
     "head",
     "base",
-    "read_at",
-    "pulls",
-    "pulls_total",
-    "migrations",
-    "switches",
-    "checks",
-    "checks_state",
-    "open",
-    "exception",
-    "lock"
+    "read_at"
+  ],
+  "anyOf": [
+    {
+      "type": "object",
+      "description": "the overview, whole or with limit its lists in short; each field is checked by the properties above",
+      "properties": {
+        "pull": {},
+        "head": {},
+        "base": {},
+        "read_at": {},
+        "pulls": {},
+        "pulls_total": {},
+        "migrations": {},
+        "switches": {},
+        "checks": {},
+        "checks_state": {},
+        "open": {},
+        "exception": {},
+        "lock": {},
+        "switches_total": {},
+        "checks_total": {},
+        "checks_not_passed": {},
+        "open_total": {}
+      },
+      "required": [
+        "pulls",
+        "pulls_total",
+        "migrations",
+        "switches",
+        "checks",
+        "checks_state",
+        "open",
+        "exception",
+        "lock"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "with part=pulls: one page of that list",
+      "properties": {
+        "pull": {},
+        "head": {},
+        "base": {},
+        "read_at": {},
+        "part": {
+          "const": "pulls"
+        },
+        "pulls": {},
+        "total": {},
+        "next_before": {}
+      },
+      "required": [
+        "part",
+        "pulls",
+        "total",
+        "next_before"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "with part=migrations: one page of that list",
+      "properties": {
+        "pull": {},
+        "head": {},
+        "base": {},
+        "read_at": {},
+        "part": {
+          "const": "migrations"
+        },
+        "migrations": {},
+        "total": {},
+        "next_before": {}
+      },
+      "required": [
+        "part",
+        "migrations",
+        "total",
+        "next_before"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "with part=switches: one page of that list",
+      "properties": {
+        "pull": {},
+        "head": {},
+        "base": {},
+        "read_at": {},
+        "part": {
+          "const": "switches"
+        },
+        "switches": {},
+        "total": {},
+        "next_before": {}
+      },
+      "required": [
+        "part",
+        "switches",
+        "total",
+        "next_before"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "with part=checks: one page of that list, on every page with what a person confirms there",
+      "properties": {
+        "pull": {},
+        "head": {},
+        "base": {},
+        "read_at": {},
+        "part": {
+          "const": "checks"
+        },
+        "checks": {},
+        "checks_state": {},
+        "open": {},
+        "exception": {},
+        "lock": {},
+        "total": {},
+        "next_before": {}
+      },
+      "required": [
+        "part",
+        "checks",
+        "checks_state",
+        "open",
+        "exception",
+        "lock",
+        "total",
+        "next_before"
+      ],
+      "additionalProperties": false
+    }
   ],
   "additionalProperties": false
 }

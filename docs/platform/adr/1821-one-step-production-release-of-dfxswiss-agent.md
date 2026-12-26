@@ -326,6 +326,10 @@ A person may release with checks that did not pass where a GitHub admin could me
   - the migrations `main` does not have yet, by series, and the feature switches whose production value goes on.
 - The job `release.overview` reads the pull requests, migrations and switches from GitHub once per such pair and keeps numbers and names only (`hub.release_overview`), never a file's text; titles are those the hub keeps of its pull requests.
 - `GET /v1/workgroups/{wg}/release-overview` answers from the hub's own tables with the head the facts belong to and the time they were read; facts of another head or base are never answered.
+- Since 2026-12-26 the hub also answers these lists in short, at most 10 entries each with their totals, and page by page.
+  The short list of the checks begins with those that did not pass and names how many there are and how many an exception has to name.
+  The page of the complete list of the checks names every open check, the exception and the lock, so an approval with an exception can be confirmed there with nothing hidden.
+  The hub decides over every check, never over a short list.
 - One function of the hub decides whether the release takes an approval and names exactly one reason (`agent_hub.release.overview`); the page shows it in one sentence and locks the button.
 - `POST .../release-approvals` asks the same function before it verifies the signature, so the page is never the only guard.
 - What the page alone knows comes on top of it there: no approval key, no target, no proposal, an expired or another commit's proposal.
