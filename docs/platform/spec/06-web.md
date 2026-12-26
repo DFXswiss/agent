@@ -5489,6 +5489,8 @@ The long-task monitor
    current epoch; every epoch of a workgroup for an admin reading it by inheritance, ADR-058 §2) and, until every
    runner verifies ADR-058, never wraps a workgroup key for a device when the user reads that workgroup only by
    inheritance and did not create the epoch (`compatSkip`).
+   An admin's browser also wraps the organization's own credential key, in every epoch it opens, for the readers of the
+   verified log without one (`orgCredWraps`, ADR-1892).
 4. **Pending rotations:** if `rotation_pending` is non-empty and the user is admin (or wg writer for wg scopes):
    build and send the rotation batch automatically and silently (no notice, ADR-058 §3).
 5. **Credential re-wrap:** when a device becomes eligible for the user's `CK` (new assignment in a workgroup where the

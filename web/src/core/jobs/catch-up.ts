@@ -10,7 +10,10 @@
 // - the user's own `cred` slots (devices entitled to the user's `CK`, 04-crypto.md section 5.2a): `CK` is opened from
 //   the user's own self-wrap of the newest epoch (signature checked with the own identity); slots of another owner
 //   or another epoch, and recipients the verified logs do not entitle (`mayWrapCred` over every verified org of the
-//   user), are dropped.
+//   user), are dropped;
+// - the organization's own `cred` slots for an admin (`orgCredWraps`, ADR-1892): every epoch of its credential key the
+//   user opens, for the readers of the verified log (its admins, their agents and its assigned devices), so an admin
+//   added later reads the organization's subscriptions and its KAS login.
 // Nothing is sent when nothing is left; a run that started before a sign-out sends nothing.
 import { fail } from '../crypto/errors';
 import type { Identity } from '../crypto/keys';
@@ -18,6 +21,7 @@ import type { Secret } from '../crypto/secret';
 import { unwrapKey, verifyWrap } from '../crypto/wrap';
 import { buildWraps, catchUpWraps } from '../log/catchup';
 import { excludedFor } from '../log/platform';
+import type { VerifiedLog } from '../log/verify';
 import { compareSlots, CRED, mayWrapCred, slotKey, type WrapRecord, type WrapSlot } from '../log/wraps';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
@@ -99,6 +103,27 @@ export async function credWraps(
   return buildWraps(identity, slots, () => own.key, states);
 }
 
+/** The wraps of the organization's own credential key the verified log confirms (module comment). */
+export async function orgCredWraps(
+  context: JobContext,
+  log: VerifiedLog,
+  userId: string,
+  identity: Identity,
+  offered: readonly WrapSlot[],
+): Promise<WrapRecord[]> {
+  const { state } = log;
+  const shared = offered.filter((slot) => slot.scope === CRED && slot.scope_id === state.org);
+  if (shared.length === 0) return [];
+  const held = await import('../credentials/orgkeys').then((orgkeys) => orgkeys.orgKeys(context, state.org));
+  const keys = new Map(held.map(({ epoch, key }) => [epoch, key]));
+  const excluded = excludedFor(verifiedPlatform(context.store), state);
+  const unique = new Map(shared.map((slot) => [slotKey(slot), slot]));
+  const slots = [...unique.values()]
+    .filter((slot) => keys.has(slot.epoch) && mayWrapCred([state], slot, userId, slot.epoch, excluded))
+    .sort(compareSlots);
+  return buildWraps(identity, slots, (_scope, _scopeId, epoch) => keys.get(epoch)!, [state]);
+}
+
 /** One run for `org`. */
 export async function catchUp(context: JobContext, run: JobRun): Promise<number> {
   const { store } = context;
@@ -110,6 +135,7 @@ export async function catchUp(context: JobContext, run: JobRun): Promise<number>
   const wraps = [
     ...(await catchUpWraps(entry.log, userId, identity, offered, keyRing(store, run.org), verifiedPlatform(store))),
     ...(await credWraps(context, userId, identity, offered)),
+    ...(await orgCredWraps(context, entry.log, userId, identity, offered)),
   ];
   if (wraps.length === 0 || !current(context, run)) return 0;
   await context.client.request('POST', '/v1/wraps', { body: { wraps } });

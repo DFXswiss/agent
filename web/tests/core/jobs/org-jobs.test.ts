@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { b64uDecode } from '../../../src/core/encoding/b64u';
 import { formatTime } from '../../../src/core/encoding/time';
 import { Secret } from '../../../src/core/crypto/secret';
-import { signWrap, wrapKey } from '../../../src/core/crypto/wrap';
+import { signWrap, unwrapKey, wrapKey } from '../../../src/core/crypto/wrap';
 import { backgroundJobs, type JobContext, type JobRun } from '../../../src/core/jobs';
 import { catchUp, credWraps, INTERVAL_MS, job as catchUpJob, ownCredentialKey } from '../../../src/core/jobs/catch-up';
 import { job as rotationJob, MAX_BATCHES, owedPlanner, rotatePending } from '../../../src/core/jobs/rotation';
@@ -159,6 +159,38 @@ describe('catch-up job', () => {
     });
     setLog(w.store, w.org, new VerifiedLog(log.entries, [...log.states.slice(0, -1), admitted]));
     expect(await credWraps(jobContext(w), a.ada!.id, a.ada!.identity, [slot])).toEqual([]);
+  });
+
+  it("wraps every held epoch of the organization's key for a new admin and nobody else (ADR-1892)", async () => {
+    const { w, a } = await setup();
+    await w.hub.foreign(a.ada!, { type: 'role', subject: a.bob!.id, role: 'admin' });
+    await w.sync();
+    const key = (epoch: number) => Secret.of(new Uint8Array(32).fill(epoch));
+    const slotOf = (epoch: number, recipient: string) => ({ scope: 'cred', scope_id: w.org, epoch, recipient });
+    for (const epoch of [1, 2]) {
+      const slot = slotOf(epoch, a.ada!.id);
+      const wrap = await wrapKey(b64uDecode(a.ada!.identity.public().kem), slot, key(epoch));
+      const sig = await signWrap(a.ada!.identity.sig.privateKey, slot, wrap);
+      const { recipient, ...rest } = slot;
+      w.hub.stored.push({ ...rest, recipient_id: recipient, wrap, sig, wrapped_by: a.ada!.id });
+    }
+    const offer = (epoch: number, recipient_id: string) => ({ scope: 'cred', scope_id: w.org, epoch, recipient_id });
+    w.client.on(`GET /v1/orgs/${w.org}/catch-up`, () => ({
+      // a member that is no admin and an epoch the user does not hold are dropped
+      missing: [offer(2, a.bob!.id), offer(2, a.bob!.id), offer(1, a.bob!.id), offer(1, a.cy!.id), offer(3, a.bob!.id)],
+    }));
+    expect(await catchUp(jobContext(w), run(w))).toBe(2);
+    const { wraps } = w.client.of('POST /v1/wraps')[0]!.body as {
+      wraps: { scope_id: string; epoch: number; recipient_id: string; wrap: string }[];
+    };
+    expect(wraps.map((item) => [item.scope_id, item.epoch, item.recipient_id])).toEqual([
+      [w.org, 1, a.bob!.id],
+      [w.org, 2, a.bob!.id],
+    ]);
+    for (const { epoch, wrap } of wraps) {
+      const opened = await unwrapKey(a.bob!.identity.kem, slotOf(epoch, a.bob!.id), wrap);
+      expect(opened).toEqual(key(epoch));
+    }
   });
 
   it('has no CK to wrap without an own self-wrap or a readable answer', async () => {

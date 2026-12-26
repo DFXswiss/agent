@@ -23,9 +23,9 @@ section 4):
 - `POST|GET /v1/platform/invites`, `POST /v1/platform/invites/{id}/revoke` (platform role `inviter` from the platform
   log, else `403 forbidden`; `hours` 1-720 or the older `expires_at` in the future and at most 30 days, exactly one;
   the answer names the stored `expires_at`; `pk_inv` an Ed25519 key);
-- `GET /v1/orgs/{org}/catch-up` (`missing_wraps` of the copy for the caller and its own `cred` slots, with the
-  support roster of the platform log), and `POST /v1/wraps` with `org`/`wg` wraps (W3 against the org's log and the
-  roster) besides `cred` wraps.
+- `GET /v1/orgs/{org}/catch-up` (`missing_wraps` of the copy for the caller, its own `cred` slots and those of the
+  organization it holds an epoch of, with the support roster of the platform log), and `POST /v1/wraps` with `org`/`wg`
+  wraps (W3 against the org's log and the roster) besides `cred` wraps.
 """
 
 from __future__ import annotations
@@ -431,6 +431,9 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
         logs = [o.log for o in hub.orgs.values() if o.log.state.member(user) is not None]
         epoch = hub.users[user].cred_epoch
         slots += missing_cred_wraps(logs, user, user, current_epoch=epoch, existing=have, excluded=skip)
+        # the organization's own `cred` scope: every epoch the caller has a wrap of (ADR-1892)
+        for held in sorted({s.epoch for s in have if (s.scope, s.scope_id, s.recipient) == ("cred", org, user)}):
+            slots += missing_cred_wraps([log], org, user, current_epoch=held, existing=have, excluded=skip)
         return 200, {"missing": [slot.to_json() for slot in slots]}
 
     def wraps_post(request: Request, body: Any) -> tuple[int, Any]:
@@ -438,6 +441,12 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
         logs = [o.log for o in hub.orgs.values() if o.log.state.member(user) is not None]
         platform = hub.platform_state()
         for wrap in body["wraps"]:
+            if wrap["scope"] == "cred" and wrap["scope_id"] in hub.orgs:
+                shared = hub.orgs[wrap["scope_id"]].log
+                check_cred_wrap(
+                    wrap, user, [shared], wrap["epoch"], platform.excluded(shared.state), require_active=True
+                )
+                continue
             if wrap["scope"] == "cred":
                 check_cred_wrap(wrap, user, logs, hub.users[user].cred_epoch, require_active=True)
                 continue
