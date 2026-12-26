@@ -9,7 +9,8 @@ for the test). The kinds of calls: a change between two own names, the same name
 another organization, a name out of form, and the read of the caller's names. All of them run while no lock is held and
 again while another transaction holds the row of the organization `FOR UPDATE` as an append to its log does, the global
 audit lock (the rows of the changes wait), and both as that append does before its commit. The names of a push message
-(`unique_name.readable`) are read in one statement for `ROWS` notifications.
+(`unique_name.readable`) are read in one statement for `ROWS` notifications, and those of a device state
+(`unique_name.named`) in one statement for `ROWS` organizations.
 """
 
 from __future__ import annotations
@@ -26,6 +27,7 @@ import psycopg
 import pytest
 
 from agent_hub.audit.chain import AUDIT_LOCK
+from agent_hub.device.routes import STATE_SNAPSHOT
 from agent_hub.http import limits, timing
 from agent_hub.orgs import unique_name
 from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, Timer, figures
@@ -198,4 +200,37 @@ def test_the_names_of_a_push_are_one_short_statement(
             durations.append(time.perf_counter() - started)
             assert len(found) == ROWS
     print("ms max/p99/median push names", [round(value, 1) for value in figures(durations)])
+    assert max(durations) < BOUND_SECONDS
+
+
+@pytest.mark.timing
+def test_the_names_of_a_device_state_are_one_short_statement(
+    world: World, owner: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> None:
+    """`unique_name.named` for a device that reads `ROWS` organizations, each with every name it may have, under the
+    transaction setting of `GET /v1/device/state`."""
+    values = {
+        "now": world.hub.clock(),
+        "user": world.user().id,
+        "orgs": ORGS,
+        "mine": 1,
+        "names": unique_name.MAX_NAMES,
+        "waiting": 1,
+    }
+    with owner.transaction():
+        for statement in VOLUME.split(";\n"):
+            owner.execute(statement, values)
+    quiet(migrated_db, *SEEDED)
+    orgs = [row[0] for row in world.rows("SELECT org_id FROM hub.org_current_name LIMIT %s", ROWS)]
+    durations = []
+    for _ in range(CALLS):
+        with world.hub.pool.connection() as connection:
+            connection.execute(STATE_SNAPSHOT, prepare=False)
+            started = time.perf_counter()
+            found = unique_name.named(connection, orgs)
+            durations.append(time.perf_counter() - started)
+            connection.rollback()
+        assert len(found) == ROWS
+    assert {len(item["former_names"]) for item in found} == {unique_name.MAX_NAMES - 1}
+    print("ms max/p99/median device names", [round(value, 1) for value in figures(durations)])
     assert max(durations) < BOUND_SECONDS

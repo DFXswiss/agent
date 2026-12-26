@@ -15,10 +15,12 @@
   `org.unique_name` with the old and the new name is written in the same transaction without waiting for the audit lock
   (`agent_hub.audit.readwait.record`, ADR-1191 V51). The caller sends the frame (`announce`) after the commit.
 - `FORMER`: the former names of an organization in the snapshot of a statement, for `GET /v1/me` and the answer here.
-  `GET /v1/me` is the only read that resolves a name, and only for the caller's own organizations: the web client
+  `GET /v1/me` is a person's only read that resolves a name, and only for the caller's own organizations: the web client
   looks a name up there, so an unknown name and the name of a foreign organization look alike.
 - `readable(connection, orgs, users)`: the names for links the hub sends to persons, only where the receiver can
   resolve them.
+- `named(connection, orgs)`: the current and the former names for the links a device writes, for the organizations it
+  reads (`agent_hub.orgs.device_state`).
 """
 
 from __future__ import annotations
@@ -77,6 +79,12 @@ _READABLE: LiteralString = (
     " WHERE c.org_id = ANY(%s::uuid[]) AND c.unique_name IS NOT NULL"
     " AND m.principal_id = ANY(%s::uuid[]) AND m.kind = 'user' AND m.removed_seq IS NULL"
 )
+_NAMED: LiteralString = (
+    "SELECT o.id, c.unique_name, "
+    + FORMER
+    + " FROM unnest(%s::uuid[]) AS o(id) JOIN hub.org_current_name c ON c.org_id = o.id ORDER BY o.id"
+)
+"""An organization without a row of `hub.org_current_name` never had a name: the first change creates it."""
 
 
 def normalized(text: str) -> str:
@@ -151,3 +159,15 @@ def readable(connection: Connection, orgs: Iterable[UUID], users: Iterable[UUID]
         return {}
     rows = connection.execute(_READABLE, (wanted, sorted(set(users)))).fetchall()
     return {(org_id, user_id): name for org_id, user_id, name in rows}
+
+
+def named(connection: Connection, orgs: Iterable[UUID]) -> list[dict[str, Any]]:
+    """`{org_id, unique_name, former_names}` of those of `orgs` that have or had a name, by ID; the caller names only
+    organizations the receiver reads. Without organizations no statement."""
+    wanted = sorted(set(orgs))
+    if not wanted:
+        return []
+    return [
+        {"org_id": str(org_id), "unique_name": name, "former_names": list(former)}
+        for org_id, name, former in connection.execute(_NAMED, (wanted,)).fetchall()
+    ]

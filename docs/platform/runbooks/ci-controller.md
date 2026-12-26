@@ -103,10 +103,11 @@ sudo <installer python> -m agent_runner.ci.controller --config /var/agent-ci/con
 sudo launchctl kickstart -k system/swiss.dfx.agent-runner
 ```
 
-Where the organization has a unique name (ADR-2813; `agent-platform org unique-name --org <org id>` shows it), write that name in place of `<org id>` in `--task-url`: `https://agent.dfx.swiss/o/<unique name>/t/{task_id}`.
-The controller puts the address together as it is written there and resolves no name itself.
-A link with the ID or with a former name leads to the same page for ever, so a name set or changed later breaks no link: an operator runs `install` again with the new `--task-url` when the links are to show it.
-`org=<org id>` in `--repository` stays the ID.
+`<org id>` in `--task-url` may stay the ID where the organization has a unique name (ADR-2813): the links of the statuses carry the current name by themselves.
+The hub names it to the runner in `org_names` of the device state, the runner hands it to the controller on every tick, and the controller puts it in place of the ID, the name or the former name the configuration holds.
+A name that is set, changed or removed needs no `install` and no restart: the next statuses carry the new address, after a removal the ID, and the links posted before lead to the page for ever.
+The address stays as it is configured while the hub names no such organization: the device is assigned to none of its workgroups, it never had a name, or the hub or the runner is older than the field.
+`org=<org id>` in `--repository` is always the ID.
 
 `--source` builds the controller's own program environment `<env>` = `/usr/local/agent-ci/<id>` (root's; the
 controller's group may read it) with the package of that commit and its extra `platform` (`pip install

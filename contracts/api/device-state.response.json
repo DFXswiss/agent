@@ -559,6 +559,46 @@
           "minItems": 0,
           "maxItems": 1000
         },
+        "org_names": {
+          "type": "array",
+          "description": "ADR-2813 (agent_hub.orgs.device_state): the names in the addresses (/o/<name>) of the organizations whose content the device reads (assigned to a workgroup) and that have or had a name, by organization ID. A runner writes the current name, or the ID while there is none, into a link of its own to the organization; the former names tell it that a configured address is the organization's. Absent while no such organization has or had a name, and from an older hub: a configured address stays as it is",
+          "items": {
+            "type": "object",
+            "properties": {
+              "org_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "unique_name": {
+                "description": "the current name, null after a removal",
+                "anyOf": [
+                  {
+                    "$ref": "../common.json#/$defs/org_unique_name"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "former_names": {
+                "type": "array",
+                "description": "every other name the organization ever had, newest first",
+                "items": {
+                  "$ref": "../common.json#/$defs/org_unique_name"
+                },
+                "maxItems": 20,
+                "uniqueItems": true
+              }
+            },
+            "required": [
+              "org_id",
+              "unique_name",
+              "former_names"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 1,
+          "maxItems": 1000
+        },
         "assigned": {
           "type": "array",
           "items": {
