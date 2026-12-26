@@ -44,6 +44,9 @@ class _Hub:
         self.answers = answers
         self.calls: list[tuple[str, str, Any]] = []
 
+    def unique_name(self, _org: str) -> None:
+        """No unique name: the links carry the organization's ID."""
+
     def call(self, method: str, path: str, body: Any = None) -> Any:
         self.calls.append((method, path, body))
         found = self.answers[method, path]
@@ -596,6 +599,9 @@ class _AnyHub:
 
     def __init__(self, random: Random) -> None:
         self.random = random
+
+    def unique_name(self, _org: str) -> None:
+        """No unique name: the links carry the organization's ID."""
 
     def call(self, method: str, path: str, body: Any = None) -> Any:
         valid = _valid(method, path)

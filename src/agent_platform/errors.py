@@ -680,8 +680,22 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "certification or its key): nothing was sealed or sent; run the command again later and tell the operator."
     ),
     ("hub_refused", "hub_outdated"): (
-        "The hub does not support this yet (custom fields, labels, saved views, links or the import of ADR-455); "
-        "nothing was changed. Run the command again once the platform is updated."
+        "The hub does not support this yet (custom fields, labels, saved views, links or the import of ADR-455, or "
+        "the unique name of an organization); nothing was changed. Run the command again once the platform is updated."
+    ),
+    ("invalid_argument", "unique_name_invalid"): (
+        "The hub does not take this as a unique name; nothing was changed. It holds 2 to 40 letters a-z, digits and "
+        "hyphens, no hyphen at either end, and is never an ID: choose another one with `agent-platform org unique-name "
+        "--org <org_id> --set <name>`."
+    ),
+    ("hub_refused", "name_taken"): (
+        "This unique name belongs to another organization or belonged to one, whose old links keep it for ever; "
+        "nothing was changed. Choose another one with `agent-platform org unique-name --org <org_id> --set <name>`."
+    ),
+    ("hub_refused", "names_limit"): (
+        "The organization has had 20 different unique names, the most over time, since links with each of them keep "
+        "working; nothing was changed. Set one of its former names again (`former_names` of `agent-platform org "
+        "unique-name --org <org_id>`) or keep the present one."
     ),
     ("hub_refused", "work_management_off"): (
         "Work management is switched off on this hub (workflows, issue types, boards, sprints, the timeline, the "

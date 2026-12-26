@@ -72,7 +72,8 @@ without the other stops the daemon with `config_invalid`; org devices refuse the
 | `AGENT_RUNNER_OPERATOR_SUBSCRIPTION_DIR` | absolute path of the directory of step 1 |
 | `AGENT_RUNNER_OPERATOR_SUBSCRIPTION_ORGS` | comma-separated organization IDs (UUIDs) whose sessions may use the pool |
 
-The organization ID is the part after `/o/` in the address of the organization in the web client (`/o/<org id>/…`).
+The organization ID is `org_id` of `agent-platform org list`.
+The part after `/o/` in the address of the organization in the web client is that ID only while the organization has no unique name (ADR-2813), so take the ID from the command.
 Install the service again with the two settings added to the existing ones (administrator account,
 [runner-installation.md](runner-installation.md) §3 step 3); the command rewrites the plist and restarts the daemon.
 Check before that no subscription login runs (a restart ends it with `device_shutdown`).

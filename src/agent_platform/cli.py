@@ -392,7 +392,8 @@ def cmd_org_show(account: Account, args: argparse.Namespace, context: Context) -
     except PlatformError:
         org_names = "failed"
     shown = orgs.org_show(account, args.org)
-    return {**shown, "own_name": own_name, "org_names": org_names}
+    unique = orgs.name_fields(orgs.own_entry(account, args.org) or {})  # the name of its links (ADR-2813)
+    return {**shown, **unique, "own_name": own_name, "org_names": org_names}
 
 
 def cmd_org_rename(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:

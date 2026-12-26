@@ -126,6 +126,22 @@ def own_display_name(account: Account, given: str | None) -> str:
 # --- org list / show ---
 
 
+def name_fields(entry: Mapping[str, Any]) -> dict[str, Any]:
+    """`unique_name` and `former_names` of an organization's entry (ADR-2813): the name its links carry instead of the
+    ID, None without one, and the names it had before. A hub from before the names sends neither."""
+    name, former = entry.get("unique_name"), entry.get("former_names")
+    return {
+        "unique_name": name if isinstance(name, str) and name else None,
+        "former_names": [item for item in former if isinstance(item, str)] if isinstance(former, list) else [],
+    }
+
+
+def own_entry(account: Account, org: str) -> dict[str, Any] | None:
+    """The entry of `org` in `GET /v1/me`, None when the user is not in it."""
+    listed = account.me().get("orgs", [])
+    return next((item for item in listed if isinstance(item, dict) and item.get("org_id") == org), None)
+
+
 def org_list(account: Account) -> dict[str, Any]:
     orgs = []
     for item in account.me().get("orgs", []):
@@ -141,6 +157,7 @@ def org_list(account: Account) -> dict[str, Any]:
                 "private": item.get("private"),
                 "default_wg": item.get("default_wg"),
                 "name": name,
+                **name_fields(item),
             }
         )
     return {"orgs": orgs}

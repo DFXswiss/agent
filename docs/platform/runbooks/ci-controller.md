@@ -103,6 +103,11 @@ sudo <installer python> -m agent_runner.ci.controller --config /var/agent-ci/con
 sudo launchctl kickstart -k system/swiss.dfx.agent-runner
 ```
 
+Where the organization has a unique name (ADR-2813; `agent-platform org unique-name --org <org id>` shows it), write that name in place of `<org id>` in `--task-url`: `https://agent.dfx.swiss/o/<unique name>/t/{task_id}`.
+The controller puts the address together as it is written there and resolves no name itself.
+A link with the ID or with a former name leads to the same page for ever, so a name set or changed later breaks no link: an operator runs `install` again with the new `--task-url` when the links are to show it.
+`org=<org id>` in `--repository` stays the ID.
+
 `--source` builds the controller's own program environment `<env>` = `/usr/local/agent-ci/<id>` (root's; the
 controller's group may read it) with the package of that commit and its extra `platform` (`pip install
 'dfx-agent[platform] @ git+…@<commit>'`; the controller needs `psycopg-pool` from it), checks that the controller's account can run

@@ -547,6 +547,9 @@ class Hub:
         self.answers = answers
         self.calls: list[tuple[str, str, object]] = []
 
+    def unique_name(self, _org: str) -> None:
+        """No unique name: the links carry the organization's ID."""
+
     def call(self, method: str, path: str, body: object | None = None) -> dict[str, Any]:
         self.calls.append((method, path, body))
         found = self.answers[(method, path.split("?", maxsplit=1)[0])]
