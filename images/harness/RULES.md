@@ -806,8 +806,8 @@ Operation types and parameter examples:
   does not read) or `{"kind": "pull", "repo": …, "number": …}`.
   `not_found` means that the repository is no core repository of the organization or the named target is not open or not
   of your workgroup.
-  Your own task never waits for the target, and at most 50 entries your task assigned have an open one
-  (`limit_exceeded` beyond):
+  Your own task never waits for the target.
+  A new assignment is refused with `limit_exceeded` while 50 of the newest 200 your task made have an open target:
   `{"type": "task.capture", "params": {"repo": "example-org/example-repo", "list": "test-results", "entry": "hub/tasks", "title": "Repair the test run hub/tasks", "text": "The run is red on develop as well: two tests of the queue fail."}}`
 
 If the task needs GitHub, request the operation – even when GitHub is not connected; the platform asks the user to

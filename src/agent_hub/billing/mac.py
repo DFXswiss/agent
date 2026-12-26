@@ -27,9 +27,10 @@ which is charged as every Mac. An item metered before - by an older runner, or b
 booking is neither charged twice nor left uncharged.
 
 A booking a member cancelled while it waited for its box (`void` with `ended_by`) never started and costs nothing
-(ADR-1106 section 2) as long as no box reached its holder: the runner books none for a booking the device state no
-longer lists. A box the runner had already booked and handed to the holder before the cancel reached it is an actual
-allocation: the runner keeps it until its minimum period passed (E-86), and its items, which name the `void` booking,
+(ADR-1106 section 2) as long as the device assigned no box to the booking: the runner books none for a booking the
+device state no longer lists. A box the device had already assigned to the holder before the cancel reached it is an
+actual allocation, metered from its assignment also before its account is prepared: the runner keeps it until its
+minimum period passed (E-86), and its items, which name the `void` booking,
 match no booking here and are charged at the Mac hour like every Mac of no booking - never free.
 
 So a booking ended after one hour costs the minimum period, and one held 30 hours the minimum period plus six hours.
