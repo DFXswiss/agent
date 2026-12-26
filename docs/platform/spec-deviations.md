@@ -414,6 +414,7 @@ ADRs exist in both repositories and are cited by number only.
 - §: §8, §8.1 `get_notifications`
   - As built: `get_notifications` is answered by the guest and not forwarded; the guest journals `platform.read {tool,result_count}` and the runner records the `platform.read` event and the audit `read.session.get_notifications` as for a forwarded read;
     each delivered ping ID is also audited through `ping.delivered {via:"tool"}` (agent: `src/agent_guest/mcp_tools/get_notifications.py`, `src/agent_runner/session_api/journal.py`).
+    `read_skill` is answered and journaled the same way (ADR-433 §4).
   - Source: agent: decisions/RUN-14.md #11; agent: decisions/RUN-14.md #15; agent: decisions/RUN-08.md #2; agent-core: decisions/KOR-07.md #9
   - Handling: as built
 - §: §8.1 `list_operations`
