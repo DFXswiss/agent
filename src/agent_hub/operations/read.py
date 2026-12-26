@@ -2,7 +2,8 @@
 
 - `list_operations(task)`: the operations of a task newest first (`created_at DESC, id DESC`, 02-data-model.md section 1
   rule 5), at most `limit` (default 50, max 200), with the opaque cursor `next_before` of the task lists
-  (`agent_hub.device.tasks.encode_cursor`).
+  (`agent_hub.device.tasks.encode_cursor`) and `total`, the number of the task's operations whatever the page,
+  counted up to `TOTAL_MAX` (that figure means "that many or more").
 - `get_operation(id)`: the operation row with its newest 100 transitions (ascending). The row names the
   `operation.params` and `operation.result` events (`params_event_id`, `result_event_id`); parameters, results and
   pull-request data exist only inside those encrypted events.
@@ -24,6 +25,8 @@ from agent_hub.sessions.rows import as_json
 Connection = psycopg.Connection[Any]
 LIST_DEFAULT = 50
 LIST_MAX = 200
+TOTAL_MAX = 10001
+"""The highest figure of `total`: a count ends there, so its cost has an end as well."""
 TRANSITIONS_MAX = 100
 _CREATED = ROW_FIELDS.index("created_at")
 TRANSITION_FIELDS = ("seq", "state", "error_code", "at", "by_id")
@@ -48,9 +51,13 @@ def list_operations(connection: Connection, task: UUID, *, before: str | None, l
         params,
     ).fetchall()
     page = found[:limit]
+    counted = connection.execute(
+        f"SELECT count(*) FROM (SELECT 1 FROM hub.operation WHERE task_id = %s LIMIT {TOTAL_MAX}) counted", (task,)
+    ).fetchone()
     return {
         "operations": [_row(row) for row in page],
         "next_before": encode_cursor(page[-1][_CREATED], page[-1][0]) if len(found) > limit else None,
+        "total": int(cast(tuple[int], counted)[0]),
     }
 
 

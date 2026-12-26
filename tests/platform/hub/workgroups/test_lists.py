@@ -192,11 +192,12 @@ def platform_ready(fleet: Fleet, desk: Desk, free: int, *, online: bool = True, 
 def test_candidates_are_ordered_by_availability(world: World, fleet: Fleet) -> None:
     draft = world.private_org()
     desk = Desk.build(world)
-    low = platform_ready(fleet, desk, 0)
-    many = platform_ready(fleet, desk, 6)
-    tie_more_memory = platform_ready(fleet, desk, 3)
-    tie_less_memory = platform_ready(fleet, desk, 3, used=1000)
-    offline = platform_ready(fleet, desk, 8, online=False)
+    # the free RAM orders them; the number of VMs a report still counts does not
+    low = platform_ready(fleet, desk, 0, used=60000)
+    many = platform_ready(fleet, desk, 1)
+    more_memory = platform_ready(fleet, desk, 6, used=1000)
+    less_memory = platform_ready(fleet, desk, 7, used=2000)
+    offline = platform_ready(fleet, desk, 8, online=False, used=1000)
     # its connection ended within the online window of its last heartbeat: offline, the stored time stays
     ended = platform_ready(fleet, desk, 9)
     desk.offline(ended[0])
@@ -206,8 +207,8 @@ def test_candidates_are_ordered_by_availability(world: World, fleet: Fleet) -> N
     body = founder.get(f"/v1/workgroups/{draft.default_wg}/device-candidates").json()
     assert [item["device_id"] for item in body["candidates"]] == [
         many[0].id,
-        tie_more_memory[0].id,
-        tie_less_memory[0].id,
+        more_memory[0].id,
+        less_memory[0].id,
         low[0].id,
         ended[0].id,
         offline[0].id,
@@ -220,13 +221,32 @@ def test_candidates_are_ordered_by_availability(world: World, fleet: Fleet) -> N
     assert body["candidates"][4]["online"] is False
 
 
+def test_candidates_are_ordered_by_the_free_figure_while_every_online_one_has_it(world: World, fleet: Fleet) -> None:
+    """The free figure holds the CPU, the RAM and the disk (ADR-2020 D-2020-15): it orders the online candidates before
+    their free RAM; while one online device has none the free RAM orders them all, as the placement does."""
+    draft = world.private_org()
+    desk = Desk.build(world)
+    roomy = platform_ready(fleet, desk, 7)[0].id
+    freer = platform_ready(fleet, desk, 0, used=30000)[0].id
+    away = platform_ready(fleet, desk, 7, online=False)[0].id  # without a figure, and offline: it changes no order
+    url = f"/v1/workgroups/{draft.default_wg}/device-candidates"
+
+    def listed() -> list[str]:
+        return [item["device_id"] for item in draft.founder.browser.get(url).json()["candidates"]]
+
+    desk.execute("UPDATE hub.device SET free_milli = 100, free_binding = 'cpu' WHERE id = %s", roomy)
+    assert listed() == [roomy, freer, away]
+    desk.execute("UPDATE hub.device SET free_milli = 500, free_binding = 'memory' WHERE id = %s", freer)
+    assert listed() == [freer, roomy, away]
+
+
 def test_a_candidate_whose_connection_ended_is_offline(world: World, fleet: Fleet) -> None:
     """The hub keeps the presence row of an ended connection (`agent_hub.stream.presence`): its heartbeat is still
-    within the online window, yet the candidate is offline and comes after an online one with fewer free slots."""
+    within the online window, yet the candidate is offline and comes after an online one with less free RAM."""
     draft = world.private_org()
     desk = Desk.build(world)
     ended = platform_ready(fleet, desk, 8)
-    online = platform_ready(fleet, desk, 1)
+    online = platform_ready(fleet, desk, 1, used=50000)
     desk.offline(ended[0])
     body = draft.founder.browser.get(f"/v1/workgroups/{draft.default_wg}/device-candidates").json()
     found = {item["device_id"]: item for item in body["candidates"]}
@@ -352,7 +372,7 @@ def test_candidates_page_in_enrolment_order_and_are_capped(
 ) -> None:
     draft = world.private_org()
     desk = Desk.build(world)
-    devices = [platform_ready(fleet, desk, free)[0].id for free in (1, 6, 3)]
+    devices = [platform_ready(fleet, desk, 4, used=used)[0].id for used in (3000, 1000, 2000)]
     founder = draft.founder.browser
     url = f"/v1/workgroups/{draft.default_wg}/device-candidates"
     ranked = [item["device_id"] for item in founder.get(url).json()["candidates"]]

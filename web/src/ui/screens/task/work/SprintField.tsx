@@ -27,6 +27,7 @@ import {
   typedPoints,
 } from '../../../../core/work/sprints';
 import { LiveRegion } from '../../../a11y/LiveRegion';
+import { Info, InfoField } from '../../../calm/Info';
 import { useI18n } from '../../../i18n';
 import { useAppEnv } from '../../../shell/context';
 import { PendingMark, RefusalBox } from '../../../work/DragDrop';
@@ -246,21 +247,29 @@ export function SprintSection({ row, writer }: DetailSectionProps) {
                   </select>
                 </label>
               )}
-              <label className="flex min-w-0 flex-col gap-1 text-xs text-theme-text-subtle">
-                {t('backlog.field.points')}
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  className={FIELD}
-                  value={editing.points}
-                  autoFocus={epic}
-                  maxLength={3}
-                  aria-invalid={invalid || undefined}
-                  aria-describedby={invalid ? `${id}-problem` : `${id}-hint`}
-                  onChange={(event) => setEditing({ ...editing, points: event.target.value })}
-                  data-testid="task.sprint.points.input"
-                />
-              </label>
+              <InfoField
+                info={
+                  <Info topic={t('backlog.field.points')} testId="task.sprint.points.info">
+                    {t('backlog.field.points.hint')}
+                  </Info>
+                }
+              >
+                <label className="flex min-w-0 flex-col gap-1 text-xs text-theme-text-subtle">
+                  {t('backlog.field.points')}
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    className={FIELD}
+                    value={editing.points}
+                    autoFocus={epic}
+                    maxLength={3}
+                    aria-invalid={invalid || undefined}
+                    aria-describedby={invalid ? `${id}-problem` : undefined}
+                    onChange={(event) => setEditing({ ...editing, points: event.target.value })}
+                    data-testid="task.sprint.points.input"
+                  />
+                </label>
+              </InfoField>
             </div>
             {!epic && choices.status === 'loading' && (
               <p className="text-sm text-theme-text-muted" role="status" data-testid="task.sprint.loading">
@@ -277,13 +286,9 @@ export function SprintSection({ row, writer }: DetailSectionProps) {
                 {t(noSprintKey(row.topic_id ?? null, choices.scrum))}
               </p>
             )}
-            {invalid ? (
+            {invalid && (
               <p id={`${id}-problem`} className="text-sm text-theme-danger-text" data-testid="task.sprint.problem">
                 {t('backlog.field.points.invalid')}
-              </p>
-            ) : (
-              <p id={`${id}-hint`} className="text-xs text-theme-text-muted">
-                {t('backlog.field.points.hint')}
               </p>
             )}
             <div className="flex flex-wrap gap-2">

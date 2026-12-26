@@ -4,31 +4,63 @@ A **run** goes `listing` (the hub plans its VMs from the two lists it holds), `m
 batch of endpoints), `entering` (one VM enters the results with the repository's own scripts), `publishing` (the hub
 writes the commit and the pull request) and ends `done`, `failed` or `stopped`.
 
-A **job** is one VM. A job whose VM the platform lost - no VM, a VM that went away, a set-up that failed - with rows
-that have no result is placed once more for those; the second loss leaves it `unfinished`, and its rows without a report
-stay as they were. A red test run and an endpoint over 100 ms are results: they are never repeated.
+A **job** is one VM. A job whose VM the platform lost - a VM that went away, a set-up that failed - with rows that have
+no result is placed once more for those; the second loss leaves it `unfinished`, and its rows without a report stay as
+they were. A VM a device refused before it existed ran nothing: its job waits for another device and has lost nothing.
+A red test run and an endpoint over 100 ms are results: they are never repeated.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterable
+from datetime import datetime, timedelta
+
+from agent_hub.pulls.derive import storable
 
 LISTING, MEASURING, ENTERING, PUBLISHING = "listing", "measuring", "entering", "publishing"
 DONE, FAILED, STOPPED = "done", "failed", "stopped"
 WAITING, PLACED, UNFINISHED = "waiting", "placed", "unfinished"
 """The states of a job, with `DONE`."""
 TEST, TIME, ENTER = "test", "time", "enter"
-MAX_ATTEMPTS = 2
+MAX_LOSSES = 2
 NOTHING_MEASURED = "nothing_measured"
 """The reason of a run without a single result: it opens no pull request."""
+VERDICTS = ("pass", "fail")
+MAX_LINE_BYTES = 4096
+MAX_ROWS = 200
+"""The most rows of one VM, and of one statement that writes rows: so a report stays below 100 ms (ADR-1191)."""
+NOT_STARTED = timedelta(minutes=15)
+"""A device that did not start a VM placed on it within this time gives it back."""
+OFFLINE = timedelta(minutes=15)
+"""A device offline this long lost the VM it started, as for a placed CI check (`agent_hub.ciplace.store`)."""
+SILENT = timedelta(hours=2)
+"""A VM that has no end this long after its start is lost: a test VM lives at most 90 minutes (ADR-1849)."""
+NO_ROOM = timedelta(hours=12)
+"""A job no device had room for within this time ends `unfinished`, so that a run always ends."""
 
 
-def after_loss(attempts: int, *, complete: bool) -> str:
-    """The state of a job whose VM the platform lost in its placement number `attempts`; `complete` when every row it
-    renews has its report, so nothing is left to repeat."""
+def after_loss(losses: int, *, complete: bool) -> str:
+    """The state of a job once the platform lost `losses` VMs of it; `complete` when every row it renews has its report,
+    so nothing is left to repeat."""
     if complete:
         return DONE
-    return WAITING if attempts < MAX_ATTEMPTS else UNFINISHED
+    return WAITING if losses < MAX_LOSSES else UNFINISHED
+
+
+def silent(now: datetime, *, placed_at: datetime, started_at: datetime | None, offline: datetime | None) -> str | None:
+    """Why a placed job is not waited for any longer, or None while it is. `offline` is since when its device is
+    offline, None while it is online."""
+    if started_at is None:
+        return "not_started" if now - placed_at >= NOT_STARTED else None
+    if offline is not None and now - max(offline, started_at) >= OFFLINE:
+        return "device_lost"
+    return "vm_silent" if now - started_at >= SILENT else None
+
+
+def fits(line: str, verdict: str) -> bool:
+    """Whether the hub can keep what a VM reported for a row. A row whose report does not fit stays without a result: a
+    report is content of the repository's scripts, so it must never hold its job or its run."""
+    return verdict in VERDICTS and storable(line) and 1 <= len(line.encode()) <= MAX_LINE_BYTES
 
 
 def following(state: str, jobs: Iterable[tuple[str, str]], *, measured: bool) -> tuple[str, str | None]:
