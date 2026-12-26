@@ -1030,8 +1030,9 @@ def test_the_slot_accounts_follow_the_ram() -> None:
     from agent_runner.workvm import accounts  # noqa: PLC0415
 
     reserve = 32768
-    # what the admission admits: the RAM above the reserve with the bounded overcommit (ADR-364), twice 16
-    assert accounts.slot_count(reserve + 16 * 8400 + 100, reserve) == 32
+    # what the admission admits: work VMs of one core (2048 MiB and their host share of 208) in the RAM above the
+    # reserve with the bounded overcommit (ADR-364), twice 16
+    assert accounts.slot_count(reserve + 16 * 2256, reserve) == 32
     assert accounts.slot_count(reserve + 1000 * 8192, reserve) == accounts.MAX_SLOTS
     assert accounts.slot_count(16384, reserve) == 1  # a small machine still has one
 
