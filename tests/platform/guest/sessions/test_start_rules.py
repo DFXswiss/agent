@@ -1,9 +1,9 @@
 """#2194, Review 2 at 60f3a92: the hub's rules a start hands are what the guest applies, through the real start.
 
 Every case goes through the guest's own `POST /v1/sessions` (the control route, its contract and
-`SessionManager.create`, for a new session and for a resume of a suspended one) and reads what the guest then applies:
-the question rule its `AskUserQuestion` follows (`agent_guest.questions.refuses_ask`) and the early-stop rule its turn
-ends are read against (`agent_guest.early_stop.rule_of`) - nothing writes the session's meta by hand. A resume without
+`SessionManager.create`, for a new session and for a resume of a suspended one) and reads what the guest then holds:
+the question rule (`agent_guest.questions.reasons_of`) and the early-stop rule its turn ends are read against
+(`agent_guest.early_stop.rule_of`) - nothing writes the session's meta by hand. A resume without
 the rules (the switch went off, an older runner) drops them; one with them applies them again; a start the guest
 refuses leaves what the session held. The runner records a start's question rule only once the guest accepted it
 (`tests/platform/runner/credentials/test_question_rule.py`), so both sides follow the same accepted start.
@@ -27,9 +27,10 @@ ATTEMPT_2 = "0193000b-0000-7000-8000-0000000000a8"
 
 
 def applied(manager: sessions.SessionManager) -> tuple[bool, object]:
-    """What the guest applies to the session now: whether `AskUserQuestion` is refused, and the early-stop rule."""
+    """What the guest holds for the session now: whether it has a question rule, and the early-stop rule."""
     meta = manager._meta(SESSION)
-    return questions.refuses_ask(meta), early_stop.rule_of(meta)
+    held = questions.reasons_of((meta or {}).get(questions.FIELD)) is not None
+    return held, early_stop.rule_of(meta)
 
 
 def created(control_client: ControlClient, body: dict[str, Any]) -> tuple[int, Any]:

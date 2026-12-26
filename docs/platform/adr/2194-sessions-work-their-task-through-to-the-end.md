@@ -4,6 +4,8 @@ Status: Proposed (2026-12-23, the owner's order of the same day).
 Amended on 2026-12-23 by pull request #2310 (the findings of Review 2 of #2194): section "Amendment of 2026-12-23 (#2310)".
 Amended on 2026-12-23 by pull request #2335 (the findings of the first and the second review of #2310's merged head): section "Amendment of 2026-12-23 (#2335)".
 Amended on 2026-12-24 by pull request #2454 (the owner's order of 2026-12-24 on German answer verbs in a request): section "Amendment of 2026-12-24 (#2454)".
+Superseded in part by [ADR-2911](2911-sessions-ask-nothing-open-steps-for-a-person.md) (2026-12-26): decision 3 and the section "Question gate" - a session asks no question for any reason, and what only a person can do is an open step (`person.request`).
+The principle, the goals and the section "Early stop" stay, and so does the switch `work_through`.
 It amends [ADR-076](076-situation-view-and-attention-categories.md) section 3 (a question of a session names one reason of a closed list where the switch `work_through` is on) and [ADR-098](098-working-modes.md) section 3 (the refusals `mode_not_instructed` and `mode_needs` no longer send the session to ask).
 It extends the principle of [ADR-989](989-orchestrator-decides-obvious-choices-itself.md), which the hosted orchestrator follows since 2026-12-11, to every session.
 It amends step 8 of the instruction "fix merge conflicts" of [ADR-1088](1088-the-hub-orders-the-fix-of-a-conflict-as-priority-1.md) section 9 (its version stays 2) and the job texts of [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) that tell a session to ask.

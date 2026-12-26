@@ -13,10 +13,10 @@ from agent_guest.apisock import ApiClient, ApiSockError
 from agent_guest.control import ControlContext
 from agent_guest.control_routes import hooks as control_hooks
 from agent_guest.policy import BLOCK_REASON, deny_reason
+from agent_guest.questions import ASK_REFUSED
 from agent_guest.state import Session
 from tests.platform.guest.conftest import ControlClient
 from tests.platform.guest.hooks.conftest import bodies
-from tests.platform.guest.hooks.test_ask_question import PASSED
 from tests.platform.guest.hooks.test_prompts import PROMPT_ID
 
 
@@ -65,20 +65,19 @@ def main_session(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(control_hooks, "session_depth", lambda context, session_id: 0)
 
 
-def test_a_tool_decided_after_answer_by_is_the_closed_deny_without_a_question(
+def test_a_tool_decided_after_answer_by_is_the_closed_deny(
     api_client: ApiClient, session: Session, context: ControlContext, main_session: None
 ) -> None:
     args = {
         "session_id": session.id,
         "tool_name": "AskUserQuestion",
         "tool_input": {},
-        "question": "Which one?",
         "answer_by": past(),
     }
     answer = api_client.call("hook.pre_tool_use", args)
     reason = deny_reason("input_invalid")
     assert answer == {"decision": "deny", "rule": 4, "reason": reason}
-    assert bodies(context, "operation.request") == []  # nobody is asked a question Claude Code was told is denied
+    assert bodies(context, "operation.request") == []
     assert bodies(context, "session.hook") == [
         {"event": "PreToolUse", "tool": "AskUserQuestion", "decision": "deny", "rule": 4, "reason": reason}
     ]
@@ -87,13 +86,7 @@ def test_a_tool_decided_after_answer_by_is_the_closed_deny_without_a_question(
 def test_a_tool_decided_in_time_is_decided_as_before(
     api_client: ApiClient, session: Session, context: ControlContext, main_session: None
 ) -> None:
-    args = {
-        "session_id": session.id,
-        "tool_name": "AskUserQuestion",
-        "tool_input": {},
-        "question": "Which one?",
-        "answer_by": future(),
-    }
+    args = {"session_id": session.id, "tool_name": "AskUserQuestion", "tool_input": {}, "answer_by": future()}
     answer = api_client.call("hook.pre_tool_use", args)
-    assert answer == {"decision": "deny", "rule": 1, "reason": PASSED}
-    assert len(bodies(context, "operation.request")) == 1
+    assert answer == {"decision": "deny", "rule": 2, "reason": ASK_REFUSED}
+    assert bodies(context, "operation.request") == []

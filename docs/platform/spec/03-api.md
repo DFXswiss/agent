@@ -4029,8 +4029,8 @@ row a reader does not see.
     The runner takes the VMs of `order` first, passes the `withheld` ones over and keeps its room check for every VM - no limit, no refusal, no VM started for the count alone (ADR-1872, 05-runner.md §3.3.3).
     It also names `test_rule`, the test programs whose `workvm_exec` the runner refuses so that they run in a test VM of `test.run` (null while the switch `tests_in_run_vm` is off; ADR-1594, 13-work-vm.md §12.1a).
     It also names `test_run_files`, the limits and the time of the result files a `test.run` hands over (null while the switch `test_run_files` is off, absent from an older hub: the runner then refuses a run that names files; ADR-2488, 13-work-vm.md §12.2c).
-    It also names `question_rule` `{reasons}`, the closed list of what only a person can do (`sign_in`, `missing_access`, `reserved_approval`, `order_conflict`): the runner refuses a `human.question`, `human.approval` or `person.request` of a main session whose `reason` the list does not name
-    (`question_needs_reason`, §9) and hands the rule with the start of a main session to a guest of the change `WORK-THROUGH`, which refuses `AskUserQuestion` instead of passing it on; null while the switch `work_through` is off, and absent from an older hub, which an older runner reads past (ADR-2194, `contracts/changes/QUESTION-RULE.md`).
+    It also names `question_rule` `{reasons}`, the closed list of what only a person can do (`sign_in`, `missing_access`, `reserved_approval`, `order_conflict`, `security`): the runner refuses a `person.request` of a main session whose `reason` the list does not name
+    (`question_needs_reason`, §9) and hands the rule with the start of a main session to a guest of the change `WORK-THROUGH`, which before the change `OPEN-STEPS` refuses `AskUserQuestion` only with it (a newer guest always, ADR-2911); null while the switch `work_through` is off, and absent from an older hub, which an older runner reads past (ADR-2194, `contracts/changes/QUESTION-RULE.md`).
     It also names `warm_pool`, whether the device keeps warm reserve VMs - its warm session VM and its warm work VMs - before any demand: the switch `warm_vm_pool`; false, and absent from an older hub, means VMs only on demand (ADR-1824, 05-runner.md §3.2, 13-work-vm.md §7).
     It also names `decisions` (ADR-820, rule E-76, work package WP-00): what a device used to decide from its own settings - `vm_size`, `idle`, `queue`, `pool`, `workvm`, `context`, `log_max_mib`, `browser`, `guest_operator_root` -, stored by the hub per field as the platform default, a default per device kind and an override per device (`hub.device_decision`, `agent_hub.device.decisions`);
     a leaf without a value is left out, and the runner then refuses the work that needs it (`decision_missing <field>`) instead of a default of its own; an older runner reads past it (`contracts/changes/ADR-820-DECISIONS.md`).
@@ -7623,33 +7623,37 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
 - Type: `human.question`
   - Params: `{question,reason?}`
   - Formal checks (runner): 1–4000 chars; `reason` a reason name; main sessions only (a subagent ⇒ `denied`, `rights_denied`) (KOR-39, ADR-076 §3)
-  - Question rule (ADR-2194, the switch `work_through`): while the device state names `question_rule` (§6.1), a main session of a guest with the change `WORK-THROUGH` whose start carried the rule must name in `reason` one of its reasons - `sign_in` (a login, captcha or second factor),
-    `missing_access` (a missing right, connection or secret), `reserved_approval` (an approval the rules reserve for a person, such as production), `order_conflict` (a contradiction to an explicit order of the person or a change of its decided core) -, else the pre-check refuses it with
-    `question_needs_reason` and the sentence that tells the session to evaluate the existing solutions, decide by the principle "consistent with what exists, and professional", record the decision with its reason and go on; registered `rejected` like every local refusal.
-    Without the rule a `reason` is not checked, but it is not dropped: it travels with the operation, the situation view shows it with the question, and the task a `person.request` captures ends its description with it ("not checked" is never "not displayed or conveyed").
-    The runner reads whether the start the session's guest accepted handed it the rule from its own store (`runner.session_question_rule`), also after a restart of the daemon, so a question the guest passed on from `AskUserQuestion` is never refused, except in the cases the next sentences name.
+  - Refused for every session (ADR-2911, no switch): the runner's pre-check refuses it with `question_needs_reason` and the sentence that tells the session to decide by the principle "consistent with what exists, and professional", record the decision with its reason and go on,
+    and to record what only a person can do as an open step (`person.request`); registered `rejected` like every local refusal.
+    The hub refuses it for every runner: a main session's `rejected` with `question_needs_reason` (check H4a), a subagent's `denied` with `rights_denied` (check H4).
+    A question asked before this rule stays open and visible until a person answers it.
+  - Question rule (ADR-2194, the switch `work_through`): while the device state names `question_rule` (§6.1), a main session of a guest with the change `WORK-THROUGH` whose start carried the rule must name in the `reason` of a `person.request` one of its reasons - `sign_in` (a login, captcha or second factor),
+    `missing_access` (a missing right, connection or secret), `reserved_approval` (an approval the rules reserve for a person, spending money or an irreversible act), `order_conflict` (a contradiction to an explicit order of the person or a change of its decided core), `security` (a security message) -,
+    else the pre-check refuses it with `question_needs_reason`.
+    Without the rule a `reason` is not checked, but it is not dropped: the task a `person.request` captures ends its description with it ("not checked" is never "not displayed or conveyed").
+    The runner reads whether the start the session's guest accepted handed it the rule from its own store (`runner.session_question_rule`), also after a restart of the daemon.
     Since #2335 the runner keeps every start as an attempt with the rule it handed and the form of acknowledgement its guest gives (`runner.session_question_attempt`, `ack_form` `attempt`, `rule` or `none`), and it records only the rule it stored with the attempt the guest acknowledges in that form.
     A guest with the change `WORK-THROUGH-HANDOVER` that received `question_attempt` names it in its `sandbox_ready` record together with `question_rule`; the runner then takes the stored rule of exactly that attempt, never the one `question_rule` names, and only for an attempt of the form `attempt`.
     A record that names `question_rule` alone (`WORK-THROUGH-ACCEPTED`, #2310) counts only for the newest outstanding attempt of the form `rule` that handed exactly that rule, and a record that names neither field counts only while the newest outstanding attempt is of the form `none`.
     The guest and the pre-check agree about every start the runner recorded an attempt for and the guest acknowledged in the form that attempt expects.
     An acknowledgement that matches no outstanding attempt in that form - also one that names neither field while no attempt of a guest that names neither is the newest outstanding one - changes nothing and is logged (`runner.rules question_ack_unmatched`).
     The one remaining exception is a guest with `WORK-THROUGH` alone after a retried start that changed the rule, until the next start (ADR-2194, question gate decision 6).
-    After an unmatched acknowledgement, for example for a start an older runner prepared, the previous record stays until the next start: with a rule it refuses every question the guest passes on, without one (or without a record) the session is unchecked until then.
-    The tool `AskUserQuestion` carries no reason: while the start held the rule the guest denies it (rule 2, `question_needs_reason` of `contracts/mcp/hook-deny-reasons.json`) and requests no `human.question`.
+    After an unmatched acknowledgement, for example for a start an older runner prepared, the previous record stays until the next start: with a rule the reason of a `person.request` is checked, without one (or without a record) it is not until then.
+    The guest denies the tool `AskUserQuestion` of every main session (rule 2, `question_needs_reason` of `contracts/mcp/hook-deny-reasons.json`) and requests no operation (guest change `OPEN-STEPS`).
   - Dedupe fields: –
   - Window: –
-  - Result: `{}` – succeeds at once; the task waits for a person (`needs_decision/question`) until the next prompt answers it
+  - Result: `{}` – of a question asked before ADR-2911: the task waits for a person (`needs_decision/question`) until the next prompt answers it
 - Type: `human.approval`
   - Params: `{question,reason?}`
-  - Formal checks (runner): as `human.question`, also the question rule
+  - Formal checks (runner): as `human.question`; refused like it (ADR-2911)
   - Dedupe fields: –
   - Window: –
   - Result: `{}` – as `human.question`, the view offers approve / decline (`needs_decision/approval`); the answer prompt starts with `Approved.` or `Declined.`
 - Type: `person.request`
   - Params: `{person,title,text,urgency?,reason?}`
-  - Formal checks (runner): `person` a user ID, title 1–120 chars single line, text 1–4000 chars, `reason` a reason name; main sessions only (as `human.question`), and the question rule of `human.question` (ADR-2194 decision 3: `person.request` follows the same list); the registration carries
+  - Formal checks (runner): `person` a user ID, title 1–120 chars single line, text 1–4000 chars, `reason` a reason name; main sessions only (as `human.question`), and the question rule named there; it is the open step of a person (ADR-2911); the registration carries
     `person_request` `{task_id,assignee_id,urgency?,meta_event}` (the task's `task.meta` sealed by the device);
-    the hub refuses `params_invalid` without it, for the task owner (the session asks as the agent of its task, ADR-636) or for anybody who is no active member or does not read the workgroup (ADR-351)
+    the hub refuses `params_invalid` without it or for anybody who is no active member or does not read the workgroup (ADR-351); the task owner may be named (ADR-2911)
   - Dedupe fields: –
   - Window: –
   - Result: `{task_id}` – the hub captured the task for the person when it accepted (`request_task_id`), owned by the task owner; the person is notified, each answer on its whiteboard and its close ping the session (`whiteboard.entry`, level `task`, `ref` = entry or task)
@@ -8088,7 +8092,7 @@ With the hub's default such a request without a size gets 1 core; the runner ref
 `runner_outdated` (the hub refuses a registration of a runner older than its release that does not send what the hub needs to judge the operation; only to a device that announced `code.runner_outdated`, with `runner_outdated: {needs}`; `contracts/changes/RUNNER-OUTDATED.md`).
 Every other device reads for it the code of the same refusal before, by the operation's type (`params_invalid`, for a `github.merge` `rights_denied`), also in its lists of operations.
 `params_lost` (the hub cannot route a registration that names `handover` to the central executor of the operation's route, which kept the parameters of its pre-check: nothing ran, and a new attempt starts with a new route; §8.3, ADR-538 §4b point 1).
-`question_needs_reason` (a `human.question`, `human.approval` or `person.request` of a main session whose `reason` is none of the hub's question rule while it names one; the runner's pre-check, §9, ADR-2194; a guest without the change `WORK-THROUGH` reads it as `params_invalid` with the same message).
+`question_needs_reason` (every `human.question` and `human.approval` of a main session, and a `person.request` whose `reason` is none of the hub's question rule while it names one; the hub's check H4a and the runner's pre-check, §9, ADR-2911, ADR-2194; a guest without the change `WORK-THROUGH` reads it as `params_invalid` with the same message).
 Session failure reasons (in `session.state_reason`):
 `model_access_unavailable`, `vm_start_failed`, `vm_set_aside` (the workgroup's VM was set aside after a failed restart
 and no replacement could be made, HOT-34), `guest_unreachable`, `sandbox_failed`, `agent_start_failed`,

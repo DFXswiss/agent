@@ -4216,8 +4216,8 @@ covers that.
   - Risk: low
   - Verdict: stays
   - Kind: policy-check
-  - Where: `src/agent_guest/control_routes/hooks.py` `pre_tool_use` (206-215), `_ask` (152); `src/agent_guest/policy.py` `question_text` (201)
-  - Decides: that a main session's `AskUserQuestion` is denied and turned into an operation request; a subagent's call is only denied, and so is the call of a main session whose start held the hub's question rule (ADR-2194: the rule is the hub's, `agent_guest.questions`).
+  - Where: `src/agent_guest/policy.py` `evaluate`; `src/agent_guest/questions.py` `ASK_REFUSED`
+  - Decides: that a session's `AskUserQuestion` is denied, a main session's with the sentence that says what to do instead; no operation is requested (ADR-2911, `agent_guest.questions`).
   - Package: -
 - ID: GU-08
   - Risk: low
@@ -5067,7 +5067,7 @@ covers that.
 - Module: `src/agent_guest/prompts.py`
   - Items: GU-18
 - Module: `src/agent_guest/questions.py`
-  - Items: none - applies the hub's question rule of a session's start to `AskUserQuestion` (refused while the start held one) and holds the refusal sentences; which reasons count the hub names (ADR-2194, ADR-820 D-820-5)
+  - Items: GU-05 - holds the refusal sentences; which reasons of an open step count the hub names (ADR-2911, ADR-2194, ADR-820 D-820-5)
 - Module: `src/agent_guest/registry.py`
   - Items: none - module discovery only
 - Module: `src/agent_guest/relay.py`

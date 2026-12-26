@@ -136,6 +136,7 @@ instruction (web `core/pulls/instruction.ts`, the same text in `agent_platform/p
 
 Amended by [ADR-1088](1088-the-hub-orders-the-fix-of-a-conflict-as-priority-1.md) section 9 (2026-12-14): the text above is version 1; version 2 replaces it for every sender, and it lives in three places that `tests/platform/test_fix_instruction_twins.py` keeps equal.
 Changed by [ADR-2194](2194-sessions-work-their-task-through-to-the-end.md) (2026-12-23): a resolution the session is unsure of it decides consistent with both sides and the repository and records in the pull request; it asks with `human.question` only with the reason `order_conflict`, when the resolution would change the core the person decided (step 8 of version 2).
+Changed by [ADR-2911](2911-sessions-ask-nothing-open-steps-for-a-person.md) (2026-12-26): that case, and the agreement before `discard: true`, is an open step of the person (`person.request`), no question.
 
 Because every follow-up continues the original conversation (ADR-072), the AI that wrote the pull request resolves
 its conflicts with its full context; when the context cannot be restored, the new AI starts with ADR-072's reported

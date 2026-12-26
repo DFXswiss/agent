@@ -4476,6 +4476,12 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Bezug:** Anlass: Der Task #2560 stand ab dem 2026-12-22 17:35 UTC still, auf einer Entwurfsfrage zum Pull Request #2029, die [E-76](#e-76) schon beantwortete.
   Überträgt den Grundsatz von [ADR-989](adr/989-orchestrator-decides-obvious-choices-itself.md) (der gehostete Orchestrator entscheidet offensichtliche Wahlen selbst) auf jede Session; hält [E-72](#e-72) (die Session handelt als Agent ihres Tasks).
 - **Umsetzung:** offen – [ADR-2194](adr/2194-sessions-work-their-task-through-to-the-end.md), Pull Request #2194: die Regeltexte; die Prüfung des Grundes einer Frage und das Weiterführen eines frühen Stillstands hinter dem Schalter `work_through` (`src/agent_hub/features.json`); das Ein- oder Ausschalten in einer Umgebung ist ein einzeiliger Pull Request für sich (CONTRIBUTING.md).
+- **Amendment of 2026-12-26:** Point 5 names no reason to ask any more: asking is forbidden for every session.
+  A session with a recommendation carries it out and records the decision with its reason.
+  What only a person can do is an open step of that person (`person.request`), with what to do, why only a person can do it, and the link or command.
+  The list of point 5 names the reasons of such a step, with `security` for a security message; spending money and an irreversible or destructive act are `reserved_approval`.
+  Each person sees their open steps of every organization in one list until each is closed.
+  A session started only to talk answers in the chat ([ADR-2911](adr/2911-sessions-ask-nothing-open-steps-for-a-person.md)).
 
 <a id="e-99"></a>
 

@@ -6,7 +6,7 @@ Decision: [ADR-2911](../../docs/platform/adr/2911-sessions-ask-nothing-open-step
 
 ## Operations
 - `human.question` and `human.approval` stay in the contract and are refused: the hub answers a main session's `rejected` with `question_needs_reason` (check H4a), a subagent's `denied` with `rights_denied` as before (check H4).
-  The runner refuses them before the registration with the same code and a message that says what to do instead (`agent_guest.questions.REFUSED`).
+  The runner's pre-check refuses them with the same code, registered `rejected`, and a message that says what to do instead (`agent_guest.questions.REFUSED`).
 - `person.request` is the open step of a person: `person` may now also be the task's own user.
   No field is new.
 - The reason `security` joins the hub's list (`question_rule`), beside `sign_in`, `missing_access`, `reserved_approval` and `order_conflict`; the names are the hub's list, so this is no contract change.

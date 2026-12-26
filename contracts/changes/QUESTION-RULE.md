@@ -3,6 +3,7 @@
 ADR-027 section 3.
 Additive.
 Decision: [ADR-2194](../../docs/platform/adr/2194-sessions-work-their-task-through-to-the-end.md), the owner's order of 2026-12-23; the switch `work_through` of `src/agent_hub/features.json`.
+Changed by `contracts/changes/OPEN-STEPS.md` (ADR-2911): a question is refused whatever its reason and whatever the switch, and the rule names the reasons of a `person.request` alone, with `security` added.
 The hub names the rule and the device applies it ([KONZEPT E-76](../../docs/platform/KONZEPT.md#e-76), ADR-820), as for `test_rule` (ADR-1594).
 
 ## Hub: `GET /v1/device/state`

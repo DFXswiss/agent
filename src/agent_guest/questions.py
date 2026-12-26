@@ -23,7 +23,6 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from typing import Any
 
 FIELD = "question_rule"
 """The field of the session's start request and meta that holds the hub's rule."""
@@ -79,8 +78,3 @@ def reasons_of(rule: object) -> frozenset[str] | None:
     if len(set(reasons)) != len(reasons):
         return None
     return frozenset(reasons)
-
-
-def rule_of(meta: Mapping[str, Any]) -> object:
-    """The rule kept in a session's meta (None for a session started without one)."""
-    return meta.get(FIELD)

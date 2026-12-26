@@ -1913,7 +1913,7 @@ search is not switched on: open a search page with url, like a person."
   To
   look at an app running in the work VM, the session uses `workvm_browse` or a Playwright script there (not recorded,
   not live, E-09).
-- Watch only: a captcha or a second factor that needs a person goes through `human.question`.
+- Watch only: a captcha or a second factor that needs a person is an open step of that person (`person.request`, reason `sign_in`, ADR-2911).
 - The record keeps every action as text like every event of the task (no own quota; an entry is a few hundred bytes
   up to a few KiB).
   It keeps no picture: the hub stores no pictures (ADR-085 amendment of 2026-12-12).

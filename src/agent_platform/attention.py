@@ -2,7 +2,8 @@
 4.0): `status --attention [--org ORG]`, `task list --org ORG --state needs-decision|blocked|working|done|waiting|
 no-agent [--mine] [--limit N]` and `status --overview [--org ORG]` (the start page's three numbers of the open tasks:
 working, waiting for a person, no agent; contracts/changes/HOME-COUNTS.md - with its tiles, the situations, and
-`open_total`, summed over the user's orgs by the hub, `GET /v1/me/attention/summary`, contracts/changes/HOME-TOTALS.md).
+`open_total`, summed over the user's orgs by the hub, `GET /v1/me/attention/summary`, contracts/changes/HOME-TOTALS.md),
+and `status --steps` (the open steps of the user over all their orgs, contracts/changes/OPEN-STEPS.md).
 
 The hub derives one attention record per task (`GET /v1/orgs/{org}/attention`, paged with `next_before`, and
 `/attention/summary`); the tool adds what only the client can read: the task titles (`task.meta`), the workgroup and
@@ -47,7 +48,8 @@ SITUATIONS = ("answer", "person", "merge", "decision", "stuck", "paused", "resul
 """The situations of the open tasks, the start page's tiles (HOT-53, `agent_hub.attention.derive.SITUATIONS`); the
 summary counts them as `open_<situation>`."""
 ASKING = {"question": "human.question", "approval": "human.approval"}
-"""Reason -> the operation type whose `operation.params` holds the question."""
+"""Reason -> the operation type whose `operation.params` holds the question; no session asks a new one (ADR-2911), a
+question asked before stays readable until it is answered."""
 SUMMARY_KEYS = ("needs_decision", "needs_decision_mine", "blocked", "working", "done_since")
 ATTENTION_KEYS = (
     "category",
@@ -290,6 +292,39 @@ def overview(account: Account, org: str | None) -> dict[str, Any]:
         "open_total": numbers["open_total"],
         "orgs": each,
     }
+
+
+def steps(account: Account) -> dict[str, Any]:
+    """The open steps of the user (ADR-2911): every task that waits for them until it is closed, over all their
+    organizations, in the hub's order - the most urgent first, then the longest waiting (`GET /v1/me/open-steps`).
+    `complete` is false when more than `STATUS_MAX` wait."""
+    orgs = {str(item.get("org_id")) for item in account.me().get("orgs", [])}
+    readers: dict[str, Reader] = {}
+    found: list[dict[str, Any]] = []
+    unverified, before = 0, None
+    while len(found) < STATUS_MAX:
+        query: dict[str, object] = {"limit": PAGE_MAX, **({} if before is None else {"before": before})}
+        page = account.call("GET", f"/v1/me/open-steps?{urlencode(query)}")
+        items = page.get("items")
+        if not isinstance(items, list):
+            raise PlatformError("hub_refused", reason="response_invalid")
+        for item in items:
+            task = item.get("task") if isinstance(item, dict) else None
+            org = str(task.get("org_id")) if isinstance(task, dict) else ""
+            row = _item(org, "needs_decision", item) if org in orgs else None
+            if row is None:
+                unverified += 1
+                continue
+            if org not in readers:
+                readers[org] = Reader(account, org)
+            reader = readers[org]
+            found.append({"org_id": org, "urgency": row[0].get("urgency"), **reader.entry(*row, question=False)})
+        following = page.get("next_before")
+        if not items or not isinstance(following, str) or not following or following == before:
+            before = None
+            break
+        before = following
+    return {"steps": found, "complete": before is None, "unverified": unverified}
 
 
 def status(account: Account, org: str | None) -> dict[str, Any]:

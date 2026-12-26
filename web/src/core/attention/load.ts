@@ -88,7 +88,8 @@ interface Item {
   readonly attention: AttentionRow;
 }
 
-const isItem = (value: unknown): value is Item =>
+/** Whether `value` is a task row with the attention record of that task (also of `core/attention/steps.ts`). */
+export const isItem = (value: unknown): value is Item =>
   isRecord(value) &&
   isTaskRow(value.task) &&
   isAttentionRow(value.attention) &&

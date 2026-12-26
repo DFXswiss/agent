@@ -1220,7 +1220,7 @@ pull request, or one nobody reported, such as a person's link) and the task's `l
 The entries of `status --attention` and `task list --org --state` carry the same fields of each
 record with its `since_kind`, `overview`, `situation` and the person it `waits_for`.
 `task wait` answers with the same `agent_state` and `next_action`.
-A question or an approval of the agent stays open until a person answers it, also while the agent works on in a turn the platform started (a subagent finished): `agent_state` stays `question`.
+No session asks a new question; one asked before that rule stays open until a person answers it, also while the agent works on in a turn the platform started (a subagent finished): `agent_state` stays `question`.
 While the task no longer works and waits for that answer (`next_action` `answer` or `approve`), `task wait` returns at once, without waiting for the final message of the turn.
 A prompt still in the task's queue is waited for also then, as for every waiting task: `prompt_pending` is true when the time runs out first.
 While the agent still works with the question open, `task wait` waits as for every task and names the two fields once the task settled.
@@ -1527,7 +1527,8 @@ same text the web client's "Fix conflicts" button sends).
 The task's own session then merges the base branch into
 the pull request's branch with a merge commit, resolves the conflicts and pushes the branch; it never merges, closes
 or force-pushes the pull request, decides a resolution it is unsure of itself and records it in the pull request, and
-asks your user (`human.question`, reason `order_conflict`) only when a resolution would change the core they decided.
+records an open step of your user (`person.request`, reason `order_conflict`) only when a resolution would change the
+core they decided.
 Follow
 it with `task follow`.
 The command refuses a pull request whose state in the hub shows no conflict (`pr_no_conflict` with the `reason`:
@@ -3145,13 +3146,26 @@ through this tool and the platform's API; never look for another way around its 
 Where your user is needed (the situation view of the web client's home):
 
 ```sh
-agent-platform status --attention [--org <org_id>]        # counters, decisions with their questions, stuck tasks
+agent-platform status --steps                            # your user's open steps, over all organizations
+agent-platform status --attention [--org <org_id>]        # counters, decisions, stuck tasks
 agent-platform status --overview [--org <org_id>]         # the start page's tiles and open_total, all organizations
 agent-platform task list --org <org_id> --state needs-decision [--mine]   # also blocked, working, done
-agent-platform task prompt --task <task_id> --text "Use PostgreSQL."      # answer a question
+agent-platform task prompt --task <task_id> --text "Use PostgreSQL."      # answer a question asked before the ban
 agent-platform task prompt --task <task_id> --approve [--text "Go ahead."]  # or --decline
 agent-platform task model-consent --task <task_id>                       # quota_choice: continue on DFX access
 ```
+
+**Open steps.**
+A session asks no question while it works: it decides by the principle "consistent with what exists, and professional", records the decision with its reason and goes on.
+What only a person can do - a merge into `main`, a login or second factor, a missing right or secret, spending money, a step that cannot be undone, a contradiction to an explicit order, a security message - it records as an open step with `person.request`, after it finished everything else.
+An open step is a task assigned to that person; its title names the action, and its description says what is to be done, why only a person can do it and the link or command.
+`status --steps` lists the open steps of your user over every organization, the most urgent first and within an urgency the longest waiting first, with every task a colleague assigned to them.
+`task show --task <task_id>` prints the description.
+A step stays in the list until its task is closed, also while the session that recorded it works on or ends.
+When your user did or approved it, close it: `agent-platform task close --task <task_id>`; the session that recorded it is then woken and reads it.
+When your user does not want it, write that on its whiteboard first (`whiteboard add --task <task_id>`), then close it: the session reads the whiteboard before it acts.
+Never close a step your user did not decide, and never carry out a step for them that only they may do.
+Tell your user about a step of the urgency `high` or `urgent` at once.
 
 While the web client's start page shows net free of DFX Workspace (feature `start_net_free`), it shows the numbers of
 the situations without their tasks, each a link to the list of its situation; the rest of its situation view is

@@ -165,6 +165,9 @@ Concept: [Idee 32](../KONZEPT.md#k-idee-32),
 
 ## Runner, guest, agent tool
 
+Changed by [ADR-2911](../adr/2911-sessions-ask-nothing-open-steps-for-a-person.md) (2026-12-26): no session asks a question.
+Hub and runner refuse `human.question` and `human.approval` of a main session, rule 1a is gone, and the guest denies `AskUserQuestion` by rule 2 without requesting an operation.
+
 - **A subagent's question is denied by the hub, the runner only guards.**
   The runner cannot produce the state
   `denied` itself (a local refusal is registered as `rejected`, `03-api.md` §8.3), so it registers `human.question` /

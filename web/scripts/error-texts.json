@@ -2150,12 +2150,12 @@
   "question_needs_reason": {
     "en": {
       "title": "Not passed to a person",
-      "body": "A session asks a person only for what a person alone can do: a sign-in, a missing access, an approval the rules reserve for a person, or a conflict with an explicit order. This question named none of them, so the session decides it itself, consistent with what exists, and records the decision with its reason.",
+      "body": "A session does not interrupt its work with questions. It decides itself, consistent with what exists, and records the decision with its reason. What only a person can do it records as an open step with its reason; that step stands on this person's start page.",
       "action": "No action needed. The session goes on with its work."
     },
     "de": {
       "title": "Nicht an eine Person weitergegeben",
-      "body": "Eine Session fragt eine Person nur nach dem, was allein eine Person kann: eine Anmeldung, einen fehlenden Zugang, eine Freigabe, die die Regeln einer Person vorbehalten, oder einen Widerspruch zu einem ausdrücklichen Auftrag. Diese Frage nannte nichts davon, darum entscheidet die Session selbst, konsistent zum Bestehenden, und hält die Entscheidung mit ihrem Grund fest.",
+      "body": "Eine Session unterbricht ihre Arbeit nicht mit Fragen. Sie entscheidet selbst, konsistent zum Bestehenden, und hält die Entscheidung mit ihrem Grund fest. Was nur eine Person kann, hält sie als offenen Schritt mit seinem Grund fest; er steht auf der Startseite dieser Person.",
       "action": "Keine Aktion nötig. Die Session arbeitet weiter."
     }
   }
