@@ -275,7 +275,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Screen: none: the default workgroup's addresses of before are replaced by the same page of the default workgroup (`/o/:org/w/:wg/pulls/all`, `/people`, `/obligations`), query and fragment kept (ADR-1516 section 6)
   - One page: while the feature `pulls_one_page` is on, the landing page `/o/:org/w/:wg/pulls` leads to `/o/:org/pulls?wg=<wg>` instead, query kept, and takes the defaults of the one page (ADR-1516 section 9)
   - List pages: the sub-pages `/all`, `/people` and `/obligations` of the workgroup are the list pages of the one page's lists, whatever the switch says (ADR-1516 section 12)
-    - until the pull request of this area brings them (§12.3c), they lead to the one page with the fragment of their section (`#list`, `#people`, `#obligations`), query kept and each of the two filters it does not carry named as `all`
+    - they have no defaults: an address that names no person and no age shows every entry, so a link of the one page names both choices
   - Right: wg:read
 - Route: `/o/:org/repos`, `/o/:org/repos/all` and `/o/:org/repos/:owner/:name`
   - Screen: the central repository overview: the core repositories with the hub's figures, every one, one repository's pull requests with the user's own ignore list (§5.5b, ADR-1035 section 7, ADR-1137 sections 7 and 9)
@@ -283,7 +283,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/o/:org/repos/:former`
   - Screen: none: an address of before with one segment (the watched repository `/o/:org/repos/:watch`, the retired manage page `/o/:org/repos/manage`; ADR-1137 section 9) is replaced by `/o/:org/repos`
   - Right: org:member
-- Route: `/o/:org/pulls` and `/o/:org/pulls/repos`
+- Route: `/o/:org/pulls`, `/o/:org/pulls/open` and `/o/:org/pulls/repos`
   - Screen: the landing page of the one entry "Pull Requests" (ADR-1516 sections 4 and 5, owner decisions of 2026-12-18 and 2026-12-19), the open pull request overview, a calm page
     - heading, the chart, the hub's two figures, the filter "Responsible person" above the table, the first ten rows "Organization" / "Repository" / "Open PRs" of the setting with "Show all {n}", and every row on the sub-page
     - each repository a link to its open pull requests, and a link to the pull request pages of the workgroups; a dash where the hub holds no count; one read at a time, live and every 20 s while visible
@@ -292,7 +292,6 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - One page: while the feature `pulls_one_page` is on, `/o/:org/pulls` is the one page with every view of the pull requests instead (ADR-1516 sections 9 and 12, ADR-796 sections 11 and 12, `OnePullsPage.tsx`)
     - each of its lists has at most ten entries and reads no more (§12.3c C3); with more, one link "Show all {n}" with the hub's total leads to its list page, which keeps the chosen workgroup, person, age and filters
     - the list pages: `/o/:org/pulls/open` for every open pull request (`?kind=release` for the release ones), `/o/:org/pulls/repos` for the repositories, and `/o/:org/w/:wg/pulls/all`, `/people` and `/obligations` for the workgroup's linked ones, its persons and its merged ones
-    - the limit of ten and these list pages come with the pull request of this area (§12.3c)
     - top to bottom: the heading; the filter "Responsible person" of the whole page, what it filters behind the i symbol beside it (C15); directly below it the chart; while no person is chosen each person's open and old pull requests (`#people`); the chosen workgroup (`?wg=`, the default without it) with its tabs and the hub's five figures, each filtering the list in place
     - defaults: an address without a person means "Mine" and one without an age "> 24h", each for itself; with `#people` an address without a person means "All"; the controls show it, nothing is read without it and the address stays as it was opened (`core/pulls/filters.ts`, `open-pulls/filters.ts`, ADR-1516 section 9, amendment of 2026-12-26)
     - "All" stands in the address as `?person=all` and `?age=all`; the links of the page and the way back from one repository name both choices, and a link inside the platform that promises every pull request names both as `all`
@@ -303,7 +302,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
     - filters repository, state, age and "No task" (while no person is chosen), orders newest, oldest, last change and state, all sent to the hub and kept in the address (`orepo`, `ostate`, `oage`, `otask`, `osort`); "Show all {n}" takes them to the list page
     - then the workgroup's list of linked pull requests (`#list`, "Linked to tasks of {wg}") with search, filters, orders, its first ten rows with their actions; the first ten merged ones with reviews or fixes pending (`#obligations`), "Who worked on a pull request?", the production release and "Link a pull request"
     - the chosen person reaches the hub as the query `person` of the workgroup's lists (contracts/changes/PULLS-ONE-PAGE.md) and of the list of every open pull request, on the page and on the list pages alike
-    - until the pull request of this area, `/o/:org/pulls/repos` leads to `#repos`, query kept and each of the two filters it does not carry named as `all`
+    - without the feature `pulls_one_page` the hub answers no list of every open pull request, and `/o/:org/pulls/open` leads to the landing page
     - volume: at most ten rows per list keep the page within the budget of the volume gate; the list pages of pull requests keep the window of heavy rows (`PULLS_MAX_ROWS`, §5.6 "Volume")
     - age filter: while the feature `pulls_age_filter` is also on, the filter "Age" (All, > 24h, > 3d, > 7d; the segmented control, `age.tsx`) stands beside "Responsible person" (ADR-1516 section 11)
     - the chosen age stands in the address as `?age=` (`24h`, `3d`, `7d`, `all`; the former `stale` reads as `24h`), goes with the links between the pages and reaches every read of the page as the query `age` (contracts/changes/PULLS-AGE-FILTER.md)

@@ -347,6 +347,7 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
         "/o/{org}/settings/resolutions/all",
     } <= set(SPA_ROUTES)
     assert {"/o/{org}/pulls/repos", "/o/{org}/pulls/repos/{owner}/{name}"} <= set(SPA_ROUTES)
+    assert "/o/{org}/pulls/open" in SPA_ROUTES
     assert {"/deploy/{target}/{request}", "/deploy/{target}/{request}/keys"} <= set(SPA_ROUTES)
     assert "/o/{org}/t/{task}/children" in SPA_ROUTES
     assert {"/github/{owner}/{repo}/pull/{number}", "/github/{owner}/{repo}/pull/{number}/all"} <= set(SPA_ROUTES)
@@ -567,11 +568,12 @@ def test_the_pages_of_the_deep_link_answer_within_100_ms(web: HubHarness, monkey
 
 
 PULL_REPO_PAGES = (
+    "/o/0193002d-0000-7000-8000-000000000001/pulls/open",
     "/o/0193002d-0000-7000-8000-000000000001/pulls/repos",
     "/o/0193002d-0000-7000-8000-000000000001/pulls/repos/DFXswiss/agent",
 )
-"""The pages of the one entry "Pull Requests" that #1828 added to `SPA_ROUTES` (ADR-1516 section 5): every repository
-of the overview and one repository's open pull requests."""
+"""The pages of the one entry "Pull Requests" that #1828 added to `SPA_ROUTES` (ADR-1516 section 5), every repository
+of the overview and one repository's open pull requests, and the list page of every open pull request (section 12)."""
 
 
 @pytest.mark.timing

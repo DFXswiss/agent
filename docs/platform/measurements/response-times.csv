@@ -127,6 +127,8 @@ GET /o/{org}/pulls/all,0.6,2026-12-26T09:30:36.539Z,
 
 GET /o/{org}/pulls/obligations,0.5,2026-12-26T09:30:36.540Z,
 
+GET /o/{org}/pulls/open,0,0,
+
 GET /o/{org}/pulls/people,0.5,2026-12-26T09:30:36.539Z,
 
 GET /o/{org}/pulls/repos,0.6,2026-12-26T10:15:18.505Z,

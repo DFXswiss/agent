@@ -232,7 +232,7 @@ describe('the scan', () => {
     const sources = new Map([
       ['src/ui/a.tsx', '<WindowedList onLoadMore={f} failed={x} /><FullListPage items={i} />'],
       ['src/ui/b.tsx', '<FullListPage onLoadMore={f} /><WindowedList {...(p && { onLoadMore: f })} />'],
-      ['src/ui/c.tsx', '<FullListSection {...(p && { onLoadMore: f, failed: g })} />'],
+      ['src/ui/c.tsx', '<FullListPage {...(p && { onLoadMore: f, failed: g })} />'],
     ]);
     expect(silentReads(sources)).toEqual(['src/ui/b.tsx | FullListPage', 'src/ui/b.tsx | WindowedList']);
   });
@@ -314,7 +314,7 @@ describe('the scan', () => {
       ['src/ui/calm/FullListPage.tsx', '<WindowedList a={1} />'],
       [
         'src/ui/alias.tsx',
-        "import { WindowedList as Rows, OverviewList as Few } from './lists';\n<FullListSection onLoadMore={f} />",
+        "import { WindowedList as Rows, OverviewList as Few } from './lists';\n<FullListPage items={i} />",
       ],
       [
         'src/ui/hand.tsx',
@@ -339,7 +339,6 @@ describe('the scan', () => {
     expect(places(sources, table, ['a.more', 'b.more']).map(line)).toEqual([
       'src/core/i18n (b) | text | b.more | 1',
       'src/ui/alias.tsx | limit | OverviewList as Few | 1',
-      'src/ui/alias.tsx | list | FullListSection | 1',
       'src/ui/alias.tsx | list | WindowedList as Rows | 1',
       'src/ui/hand.tsx | form | Rows | 2',
       'src/ui/hand.tsx | form | Tasks | 1',

@@ -118,6 +118,7 @@ SPA_ROUTES = (
     "/o/{org}/workgroups",
     "/o/{org}/pulls",
     # the one entry "Pull Requests" (ADR-1516 section 5): every repository of the overview and one repository's
+    "/o/{org}/pulls/open",
     "/o/{org}/pulls/repos",
     "/o/{org}/pulls/repos/{owner}/{name}",
     "/o/{org}/pulls/all",
