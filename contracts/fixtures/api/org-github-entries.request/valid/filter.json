@@ -1,0 +1,7 @@
+{
+  "list": "test-results",
+  "repo": "example-repo",
+  "branch": "staging",
+  "state": "red",
+  "after": "100"
+}

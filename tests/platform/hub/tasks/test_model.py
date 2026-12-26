@@ -209,8 +209,7 @@ def test_an_outdated_device_holds_no_model_back_and_takes_no_task_with_one(desk:
     desk.online(old, load=(1, 1))  # the outdated device would win the order
     desk.online(current, load=(90, 20))
     response, body = _create(desk, writer, OPUS_48)
-    assert response.status_code == 200, response.text
-    assert response.json()["session"]["device_id"] == current.id
+    assert desk.placed(response)["session"]["device_id"] == current.id
     assert desk.rows("SELECT model_id FROM hub.task WHERE id = %s", body["task_id"]) == [(OPUS_48,)]
     task, session = desk.started()  # without a model: the idler device, outdated or not
     assert desk.session(session)["device_id"] == old.id
@@ -260,7 +259,7 @@ def test_a_follow_up_of_a_task_with_a_model_starts_only_on_a_device_that_runs_it
     desk.online(other, load=(90, 20))
     response, body = _create(desk, writer, OPUS_48)
     task, first = body["task_id"], response.json()["session"]["session_id"]
-    assert response.json()["session"]["device_id"] == current.id
+    assert desk.placed(response)["session"]["device_id"] == current.id
     desk.walk(first, "prompt_delivering", "working", "idle")
     desk.transition(first, "stopped")
     desk.execute("UPDATE hub.device SET features = '{}' WHERE id = %s", current.id)
@@ -290,7 +289,7 @@ def test_a_task_with_a_model_moves_only_to_a_device_that_runs_it(desk: Desk) -> 
     desk.online(other)
     response, body = _create(desk, writer, OPUS_48)
     task = body["task_id"]
-    assert response.json()["session"]["device_id"] == current.id
+    assert desk.placed(response)["session"]["device_id"] == current.id
     source = load.Source(current.id, "platform", None)  # a failed device whose task may go to any other one
 
     def candidates(model: bool) -> list[tuple[str, bool]]:

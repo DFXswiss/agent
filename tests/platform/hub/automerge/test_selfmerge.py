@@ -1,6 +1,6 @@
 """U-HUB-automerge (KONZEPT E-60, supplement of 2026-12-24; switch `hub_self_merge`, `agent_hub.automerge.selfmerge`):
-the hub merges every finished pull request by itself - a head in no class too, and a finished draft nobody works on is
-taken out of draft first -, and everything that holds a merge back still does.
+the hub merges every finished pull request by itself - of an admin's task, a head in no class too, and a finished draft
+is taken out of draft first, also while a session still works -, and everything that holds a merge back still does.
 
 Red on the old state: a head in no class waited `not_eligible` for a person, and a finished draft waited for a device's
 report."""
@@ -12,19 +12,31 @@ from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 
 from agent_hub.automerge import conditions, hubdecide, selfmerge, store
+from agent_hub.crypto.ids import uuid7
 from agent_hub.features import HUB_SELF_MERGE, Switches
 from agent_hub.merging import policy
-from agent_hub.merging import requests as merge_requests
 from agent_hub.operations import readying
 from agent_hub.sessions import prompts
-from tests.platform.hub.automerge.support import NUMBER
-from tests.platform.hub.automerge.test_decision import NEW_HEAD, facts, ready, setting
+from tests.platform.hub.automerge.support import NUMBER, by_admin, creation
+from tests.platform.hub.automerge.test_decision import (
+    NEW_HEAD,
+    events,
+    facts,
+    full,
+    merge_item,
+    mode,
+    ready,
+    setting,
+    shown,
+)
 from tests.platform.hub.automerge.test_executor_handover import core_repo, request_of
 from tests.platform.hub.automerge.test_hubdecide import finished, hub_pass, hub_rows, requests, state_of
 from tests.platform.hub.automerge.test_hubfacts_lifecycle import BUILT, built
+from tests.platform.hub.automerge.test_merge_orders import order, owner
 from tests.platform.hub.contexts.support import Checkpoints
 
 UNCLASSED = {"change_class": "none"}
@@ -39,6 +51,12 @@ def fresh_memory() -> Iterator[None]:
     hubdecide.TRIED.clear()
     policy.set_hand_over(False)
     policy.configure()
+
+
+@pytest.fixture
+def owner_role(owner: psycopg.Connection[Any]) -> psycopg.Connection[Any]:
+    """The owner's connection to the database (`owner` is a helper of the merge orders here)."""
+    return owner
 
 
 @pytest.fixture
@@ -93,10 +111,6 @@ def test_the_switch_is_bound_from_the_hubs_features() -> None:
     assert not selfmerge.on()
 
 
-def test_the_working_roles_are_those_of_a_merge_request() -> None:
-    assert selfmerge.OWNING_ROLES == merge_requests.OWNING_ROLES
-
-
 def test_the_class_is_the_only_condition_the_switch_lifts() -> None:
     names = [name for name, _test in conditions.CHECKS]
     lifted = conditions.Conditions(self_merge=True)
@@ -141,7 +155,7 @@ def test_everything_else_still_holds_a_merge_back(checkpoints: Checkpoints, held
     assert requests(checkpoints) == 0
 
 
-def test_a_finished_draft_nobody_works_on_is_taken_out_of_draft(checkpoints: Checkpoints, recorded: list[str]) -> None:
+def test_a_finished_draft_is_taken_out_of_draft(checkpoints: Checkpoints, recorded: list[str]) -> None:
     """The hub's own pass records the Ready and keeps it; the merge follows once the pull request is no draft."""
     switched(checkpoints, facts(**UNCLASSED, draft=True))
     assert hub_pass(checkpoints) == 0  # a Ready is no hand-over
@@ -218,34 +232,31 @@ def test_a_failed_ready_is_tried_again_only_while_the_head_still_wants_it(
     assert len(recorded) == 2
 
 
-@pytest.mark.parametrize("state", selfmerge.BUSY)
-def test_a_draft_somebody_works_on_stays_a_draft(checkpoints: Checkpoints, recorded: list[str], state: str) -> None:
-    """Both reviews are recorded, but a session of the task still works: the pull request is not finished. Once the
-    session rests, the next pass takes it out of draft."""
+@pytest.mark.parametrize("state", ["scheduling", "starting", "working"])
+def test_a_working_session_does_not_hold_an_admins_draft(
+    checkpoints: Checkpoints, recorded: list[str], state: str
+) -> None:
+    """The owner's decision of 2026-12-26: once both reviews of the head are clean, the draft goes at once, also while a
+    session of its task still works (red on the old state: it waited until the session rested)."""
     switched(checkpoints, facts(**UNCLASSED, draft=True), task=state)
-    assert hub_pass(checkpoints) == 0
-    assert recorded == []
-    assert hubdecide.TRIED == {}  # not even a candidate: nothing delays it once the work ends
-    worked(checkpoints, "idle")
     hub_pass(checkpoints)
     assert len(recorded) == 1
+    # out of draft: the merge is handed over in the next pass, the session still at work
+    hubdecide.TRIED.clear()
+    finished(checkpoints, facts(**UNCLASSED))
+    checkpoints.outbox.desk.execute("UPDATE hub.core_pull SET draft = false WHERE number = %s", NUMBER)
+    assert hub_pass(checkpoints) == 1
+    assert requests(checkpoints) == 1
 
 
-def test_a_prompt_not_delivered_yet_is_open_work(
+def test_a_prompt_not_delivered_yet_does_not_hold_an_admins_draft(
     checkpoints: Checkpoints, recorded: list[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    switched(checkpoints, facts(**UNCLASSED, draft=True))
     waiting = {"any": SimpleNamespace(pending=("prompt",))}
     monkeypatch.setattr(prompts, "routing_of", lambda _connection, _sessions: waiting)
-    repo, number = pull_of(checkpoints)
-    with checkpoints.outbox.desk.hub.pool.connection() as connection:
-        assert selfmerge.worked_on(connection, repo, number)
-    assert hub_pass(checkpoints) == 0
-    assert recorded == []
-    assert state_of(checkpoints)[4] is None  # nothing readied: wanted again later
-    waiting["any"] = SimpleNamespace(pending=())
-    with checkpoints.outbox.desk.hub.pool.connection() as connection:
-        assert not selfmerge.worked_on(connection, repo, number)
+    switched(checkpoints, facts(**UNCLASSED, draft=True))
+    hub_pass(checkpoints)
+    assert len(recorded) == 1
 
 
 def test_a_persons_draft_hold_stands(checkpoints: Checkpoints, recorded: list[str]) -> None:
@@ -265,14 +276,153 @@ def test_a_new_commit_starts_the_conditions_anew(checkpoints: Checkpoints, recor
     assert (recorded, requests(checkpoints)) == ([], 0)
 
 
-def test_a_task_that_only_read_the_pull_request_does_not_hold_it(checkpoints: Checkpoints) -> None:
-    """Only a task in a working role, or named by the title, works on a pull request (`OWNING_ROLES`)."""
-    switched(checkpoints, facts(**UNCLASSED, draft=True), task="working")
-    repo, number = pull_of(checkpoints)
-    pool = checkpoints.outbox.desk.hub.pool
-    with pool.connection() as connection:
-        assert selfmerge.worked_on(connection, repo, number)
-        assert not selfmerge.worked_on(connection, repo, number + 1)
+# ------------------------------------------------------------------ only an admin's pull request (owner, 2026-12-26)
+
+
+def members(checkpoints: Checkpoints, *, admin: bool = False) -> None:
+    """The person whose task created the pull request is a member of the organization, or an admin again."""
+    [(task,)] = checkpoints.outbox.desk.rows(
+        "SELECT task_id::text FROM hub.core_pull_task WHERE number = %s AND role = 'created'", NUMBER
+    )
+    by_admin(checkpoints, task, admin=admin)
+
+
+def other_task(checkpoints: Checkpoints, *, admin: bool) -> str:
+    """Another task of the workgroup, started by the organization's admin or by its reader, a member."""
+    desk, scene_ = checkpoints.outbox.desk, checkpoints.scene
+    task, _session = checkpoints.outbox.session()
+    desk.execute(
+        "UPDATE hub.task SET owner_id = %s WHERE id = %s", scene_.admin.id if admin else scene_.reader.id, task
+    )
+    return str(task)
+
+
+@pytest.mark.parametrize("draft", [False, True])
+@pytest.mark.parametrize("repo", [OTHER, AGENT])
+def test_a_members_pull_request_waits_for_an_admin(
+    checkpoints: Checkpoints, recorded: list[str], repo: str, *, draft: bool
+) -> None:
+    """In every repository, also with the link set `on` (`ready`): nothing is merged, nothing taken out of draft, and
+    the report says why (red on the old state: the hub merged every finished pull request)."""
+    switched(checkpoints, facts(**UNCLASSED, draft=draft), repo=repo)
+    members(checkpoints)
+    assert setting(checkpoints, "on")[0] == 200
+    assert hub_pass(checkpoints) == 0
+    assert (recorded, requests(checkpoints)) == ([], 0)
+    [found] = full(checkpoints, merge_item(facts(**UNCLASSED, draft=draft)))
+    assert (found["state"], found["reason"], found["ready"]) == ("waiting", "not_admin", None)
+    assert (recorded, requests(checkpoints)) == ([], 0)
+    assert shown(checkpoints)["reason"] == "not_admin"
+    assert events(checkpoints)[-1] == ("waiting", "not_admin", None)
+
+
+def test_the_working_mode_and_a_class_of_a_member_merge_nothing(checkpoints: Checkpoints) -> None:
+    switched(checkpoints, facts(change_class="tests"))
+    members(checkpoints)
+    [(task,)] = checkpoints.outbox.desk.rows("SELECT DISTINCT task_id::text FROM hub.pr_link")
+    mode(checkpoints, task)
+    assert hub_pass(checkpoints) == 0
+    [found] = full(checkpoints, merge_item(facts(change_class="tests")))
+    assert (found["reason"], requests(checkpoints)) == ("not_admin", 0)
+
+
+def test_a_role_that_changed_counts_at_once(checkpoints: Checkpoints) -> None:
+    """The role is read by the statement that decides: a member made admin is merged with the next pass, an admin who
+    became a member, or left the organization, is not."""
+    switched(checkpoints, facts(**UNCLASSED))
+    desk = checkpoints.outbox.desk
+    members(checkpoints)
+    assert hub_pass(checkpoints) == 0
+    person = checkpoints.scene.writer.id
+    desk.execute("UPDATE hub.org_member SET role = 'admin', removed_seq = 999 WHERE principal_id = %s", person)
+    assert hub_pass(checkpoints) == 0  # an admin who left
+    desk.execute("UPDATE hub.org_member SET removed_seq = NULL WHERE principal_id = %s", person)
+    assert hub_pass(checkpoints) == 1
+
+
+@pytest.mark.parametrize("unknown", ["no task", "title", "pushed", "asked", "a task the hub does not know"])
+def test_a_pull_request_whose_person_is_unknown_is_not_merged(
+    checkpoints: Checkpoints, owner_role: psycopg.Connection[Any], unknown: str
+) -> None:
+    """Without a creation the hub knows it is no admin's: opened on GitHub, or an admin's task only names it in its
+    title, pushed to it or watches it."""
+    switched(checkpoints, facts(**UNCLASSED))
+    desk = checkpoints.outbox.desk
+    repo, _number = pull_of(checkpoints)
+    admins_task = other_task(checkpoints, admin=True)
+    owner_role.execute("ALTER TABLE hub.core_pull_task DISABLE TRIGGER USER")
+    owner_role.execute("UPDATE hub.core_pull_task SET role = 'read' WHERE number = %s", (NUMBER,))
+    owner_role.execute("ALTER TABLE hub.core_pull_task ENABLE TRIGGER USER")
+    if unknown == "title":
+        desk.execute(
+            "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at)"
+            " VALUES (%s, %s, %s, %s, %s, 'title', now())", uuid7(), desk.org, str(repo), NUMBER, admins_task,
+        )  # fmt: skip
+    elif unknown == "a task the hub does not know":
+        creation(checkpoints, str(repo), uuid7())
+    elif unknown != "no task":
+        creation(checkpoints, str(repo), admins_task, role=unknown)
+    assert hub_pass(checkpoints) == 0
+    assert requests(checkpoints) == 0
+    creation(checkpoints, str(repo), admins_task)
+    if unknown != "a task the hub does not know":  # all who created it are admins now
+        assert hub_pass(checkpoints) == 1
+
+
+@pytest.mark.parametrize(("creator", "merged"), [("admin", 1), ("member", 0), ("both", 0)])
+def test_of_several_tasks_the_one_that_created_it_counts(checkpoints: Checkpoints, creator: str, merged: int) -> None:
+    """An admin's task that reviewed or fixed a member's pull request does not make it an admin's, and a member's task
+    that worked on an admin's takes nothing away."""
+    switched(checkpoints, facts(**UNCLASSED))
+    members(checkpoints, admin=creator != "member")
+    repo, _number = pull_of(checkpoints)
+    worker = other_task(checkpoints, admin=creator == "member")
+    for role in ("pushed", "reviewed", "resolved_conflicts", "merged"):
+        creation(checkpoints, str(repo), worker, role=role)
+    if creator == "both":
+        creation(checkpoints, str(repo), worker)
+    assert hub_pass(checkpoints) == merged
+    assert requests(checkpoints) == merged
+
+
+@pytest.mark.parametrize("draft", [False, True])
+def test_an_admins_order_merges_a_members_pull_request(
+    checkpoints: Checkpoints, recorded: list[str], *, draft: bool
+) -> None:
+    switched(checkpoints, facts(**UNCLASSED, draft=draft), repo=OTHER)
+    members(checkpoints)
+    assert hub_pass(checkpoints) == 0
+    [(task,)] = checkpoints.outbox.desk.rows("SELECT DISTINCT task_id::text FROM hub.pr_link")
+    assert order(checkpoints, person_id=owner(checkpoints, task), repo=OTHER)[0] == 200
+    hubdecide.TRIED.clear()
+    hub_pass(checkpoints)
+    assert (len(recorded), requests(checkpoints)) == ((1, 0) if draft else (0, 1))
+
+
+def test_the_task_of_a_members_pull_request_is_told_once_that_a_person_merges_it(checkpoints: Checkpoints) -> None:
+    switched(checkpoints, facts(**UNCLASSED))
+    members(checkpoints)
+    [found] = full(checkpoints, merge_item(facts(**UNCLASSED)))
+    assert (found["tell"]["event"], found["tell"]["reason"]) == ("waiting", "not_admin")
+    [again] = full(checkpoints, merge_item(facts(**UNCLASSED)))
+    assert again["tell"] is None
+
+
+def test_a_members_red_checks_are_told_as_before(checkpoints: Checkpoints) -> None:
+    red = facts(**UNCLASSED, checks="failure", red_checks=True)
+    switched(checkpoints, red)
+    members(checkpoints)
+    [found] = full(checkpoints, merge_item(red))
+    assert (found["reason"], found["tell"]["reason"]) == ("not_admin", "checks")
+
+
+def test_the_light_checks_of_a_members_head_still_start(checkpoints: Checkpoints) -> None:
+    bare = facts(**UNCLASSED, checks="none", review2="missing", light_missing=True)
+    switched(checkpoints, bare)
+    members(checkpoints)
+    [found] = full(checkpoints, merge_item(bare))
+    assert found["reason"] == "not_admin"
+    assert found["dispatch"] is not None
 
 
 def test_a_build_of_a_draft_is_finished_only_while_the_switch_is_on() -> None:

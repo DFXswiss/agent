@@ -190,8 +190,8 @@ hub stores no log, ADR-080 addendum of 2026-12-12),
 checkpoint per task, the one a continuation needs; 3 before HOT-37 part 2; older ones leave the live tables when a newer one completes, never one pinned for a successor; since rule
 [E-66](../KONZEPT.md#e-66) they move into `hub.context_object_removed` / `hub.context_chunk_removed`, ADR-111 §7), `AGENT_HUB_CONTEXT_ORG_BYTES` (default
 200 GiB per organisation; refusal `413 quota_exceeded` with the numbers; the hub writes the audit row
-`session.context_refused {reason, scope, limit, used, requested, declared?}` (`declared`: the object size the chunk
-declared, [ADR-111](111-bounded-hub-storage.md) addendum "a refused checkpoint stores nothing"); the runner keeps the
+`session.context_refused {reason, scope, limit, used, requested, piece, declared?}` (`piece`: the position of the refused
+chunk; `declared`: the object size the chunk declared, [ADR-111](111-bounded-hub-storage.md) addendum "a refused checkpoint stores nothing"); the runner keeps the
 local copy and a restore on the same device uses it; after a refusal of scope `object` the runner sends no later checkpoint of the same session above
 that limit - it stays local the same way, with the log line `upload_skipped`, so the audit row names each such
 session at its first refusal; amended by ADR-776: after the task's close that copy holds the task's wipe, which fails

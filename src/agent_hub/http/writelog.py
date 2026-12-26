@@ -17,10 +17,12 @@ window are counted in `audit.repeat`), so a device that pushes telemetry or retr
 
 Both rows carry the request's actor (`Principal.actor_kind`, the agent of an agent principal), the device of a device
 principal, the organization, workgroup, task and session IDs the request named (path parameters of those names, else
-single query parameters; UUIDv7 text only, never looked up), the last path parameter as target and the detail
-`{method, route, status, code}` (`route` is the path template, never the requested path; `code` the error code of the
-answer, `ok` for a success). Requests refused before a principal is known and `429` answers are not audited here
-(module `agent_hub.http.pipeline`).
+single query parameters; UUIDv7 text only, never looked up), the last path parameter as target (for one piece of an
+object, `{object}/chunks/{index}`, the object, `placement.write_target`) and the detail `{method, route, status, code,
+piece?}` (`route` is the path template, never the requested path; `code` the error code of the answer, `ok` for a
+success; `piece` the position of a refused piece, so each refused position is a row of its own). An accepted piece needs
+no row of the pipeline: its route recorded its position in its own transaction (`agent_hub.audit.pieces`). Requests
+refused before a principal is known and `429` answers are not audited here (module `agent_hub.http.pipeline`).
 """
 
 from __future__ import annotations
@@ -36,9 +38,9 @@ from uuid import UUID
 import psycopg
 from psycopg_pool import ConnectionPool
 
-from agent_hub.audit.chain import AuditRow
+from agent_hub.audit.chain import AuditRow, DetailValue
 from agent_hub.audit.generic_routes import GENERIC
-from agent_hub.audit.placement import named_ids, target
+from agent_hub.audit.placement import named_ids, piece, write_target
 from agent_hub.audit.recorder import Recording, any_committed
 from agent_hub.auth.keys import Principal
 from agent_hub.db.pool import transaction
@@ -84,7 +86,11 @@ def guard_row(
 ) -> AuditRow:
     """The pipeline's own row of a write request (module docstring)."""
     ids = named_ids(path_params, query)
-    kind, target_id = target(path_params, "id")
+    kind, target_id = write_target(path_params)
+    detail: dict[str, DetailValue] = {"method": method, "route": route[:256], "status": status, "code": code}
+    position = piece(path_params) if status >= 400 else None
+    if position is not None:
+        detail["piece"] = position
     agent = principal.attributes.get("agent_id") if principal.kind == "agent" else None
     return AuditRow(
         at=at,
@@ -99,7 +105,7 @@ def guard_row(
         device_id=principal.principal_id if principal.kind == "device" else None,
         target_kind=kind,
         target_id=target_id,
-        detail={"method": method, "route": route[:256], "status": status, "code": code},
+        detail=detail,
         agent_id=agent if isinstance(agent, UUID) else None,
     )
 

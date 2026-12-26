@@ -3,16 +3,22 @@
 **`create_task`** (`POST /v1/tasks`, `wg:write`): the body is `{task_id, wg_id, events:[task.meta, prompt]}`; both
 events must be wg-scope events of that workgroup that name the task (`400 request_invalid` with the pointer
 otherwise). One transaction (03-api.md section 4.6.1 step 3): the events through `append_events`, the task
-(`scheduling`, first `task_transition`), the main session (`requested`, depth 0, `claude-code`), the scheduler's
-decision (device and `estimate_ms` and the task `starting`, or the task stays `scheduling` with a waiting reason of
-03-api.md section 4.6.2), the audit row `task.create`. The task is always created (ADR-075 section 7): a workgroup
-without any active assigned device waits with `no_device` or `platform_access_required`. An optional `placement`
+(`scheduling`, first `task_transition`), the main session (`requested`, depth 0, `claude-code`) waiting without a
+device and without a reason (`scheduler.core.AFTER_ANSWER`, the situation view's `queued`), the audit row
+`task.create`, and the internal signal `sessions.waiting` of its workgroup. The request decides no placement (ADR-2431
+decision 9 as amended, ADR-1191): right after the answer the scheduler's worker places the session by the rule of every
+waiting session (`agent_hub.scheduler.reschedule`: device and `estimate_ms`, the hint `session.start` and the task
+`starting`, or the task stays `scheduling` with a waiting reason of 03-api.md section 4.6.2), and the job
+`scheduler.reschedule` does so within 15 s when the hub process ended before its worker ran. The answer names the
+session as waiting; the placement follows as `session` and `task` frames. The task is always created (ADR-075 section
+7): a workgroup without any active assigned device waits with `no_device` or `platform_access_required`, which the
+worker sets. An optional `placement`
 (only from a platform operator, a preference, rule E-78; `"automatic"` and none: the scheduler chooses) is checked
 and stored with the task (`agent_hub.placement.service`: `403 placement_forbidden`, `409 placement_invalid`). The
 main session is triggered by the creating user (`triggered_by`, ADR-083 section 2). Creating a task notifies nobody:
 the creator sees the waiting reason with the task (a workgroup without devices may receive many tasks at once);
 `prompt.waiting_for_device` is only sent for follow-ups and when a device goes offline.
-After the commit: the event announcement, the hint `session.start`, the `task`/`session` frames and `task.state`.
+After the commit: the event announcement, the `task`/`session` frames, `task.state` and `sessions.waiting`.
 Idempotency over `task_id`: the same request again (same workgroup, owner, GitHub identity, byte-identical events and,
 when the request names one, the same stored `placement` - none for `"automatic"`; without one the stored choice
 is not compared)
@@ -28,12 +34,16 @@ then the hub time, always later than the newest main session), so of two concurr
 reach the new main session (A-09). The prompt goes to the main session: a live session gets the hint `prompt
 {session_id, scope_id, scope_seq}` from its device (idle: delivered; suspended: resumed first; still starting or
 working: queued by the runner); after `stopping`/`stopped`/`failed` (or on a closed task, which is reopened) the hub
-creates a new main session placed by the scheduler on any suitable device (triggered by the prompt's author). The hint
+creates a new main session (triggered by the prompt's author), waiting without a device like the main session of a new
+task: the scheduler's worker places it on any suitable device right after the answer (ADR-2431 decision 9 as amended;
+the placement after a move's release of ADR-631 section 4 stays in the request, below). The hint
 carries `via_agent: true` when the user's agent sent the prompt (ADR-083 section 1). A prompt that waits for a device
 (the main session has none and waits with a reason of the category `waiting_for_device`, or its device is offline)
-notifies its author once (`prompt.waiting_for_device`); so does a prompt to a started main session on a device below the
-minimum runner version, which gets no hint (KONZEPT E-89: its device state withholds the prompt, and the failover
-sweep continues the session on another device, `agent_hub.failover.outdated`). That session continues the **same
+notifies its author once (`prompt.waiting_for_device`) - for a new main session the worker does it when it leaves the
+session waiting with such a reason (`agent_hub.scheduler.reschedule`); so does a prompt to a started main session on a
+device below the minimum runner version, which gets no hint (KONZEPT E-89: its device state withholds the prompt, and
+the failover sweep continues the session on another device, `agent_hub.failover.outdated`). That session continues the
+**same
 conversation**: the device state names the previous main session (`resume_from`) and the task's newest context
 checkpoint (`context`), which the runner restores before it resumes the agent (03-api.md section 4.6.3, ADR-072);
 only when no checkpoint can be used does the session start a new conversation, and the runner reports that. Replays
@@ -104,9 +114,16 @@ from agent_hub.orgs import rights
 from agent_hub.placement import service as placement
 from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
 from agent_hub.records import store as todo_store
-from agent_hub.release import canary
-from agent_hub.scheduler import load
-from agent_hub.scheduler.core import CATEGORIES, DEVICE_OFFLINE, WAITING_FOR_DEVICE, Decision, NoPlacement
+from agent_hub.release import canary, review_page
+from agent_hub.scheduler.core import (
+    AFTER_ANSWER,
+    CATEGORIES,
+    DEVICE_OFFLINE,
+    WAITING_FOR_DEVICE,
+    Decision,
+    NoPlacement,
+    after_answer,
+)
 from agent_hub.sessions import prompts, recovery, rows
 from agent_hub.sessions.derive import ENDING, FINAL, IDLE, SCHEDULING, STOPPED, STOPPING
 from agent_hub.sessions.effects import Effects
@@ -251,6 +268,8 @@ class Given:
     none repeats a task whose model came from its workgroup's default as well."""
     release_request: str | None = None
     """The release request whose canary the task is (ADR-1821 section 13): a repetition names the same."""
+    release_review: review_page.Asked | None = None
+    """The review of a release the task is (`agent_hub.release.review_page`): a repetition names the same."""
 
 
 def _same_combination(
@@ -326,6 +345,7 @@ def _replayed_create(
     if (
         hosted.is_hosted_task(connection, task_id) != given.orchestrator
         or canary.request_of(connection, task_id) != given.release_request
+        or review_page.asked_of(connection, task_id) != given.release_review
     ):
         raise HubError("id_conflict")
     if _was_imported(connection, task_id) != given.imported or (
@@ -356,18 +376,32 @@ def _replayed_create(
     }
 
 
-def _choose_modes(
+def _start_review_and_modes(
     context: HubContext,
     connection: Connection,
+    asked: review_page.Asked | None,
     *,
     principal: Principal | None,
     user: UUID,
     task: TaskRow,
     modes: Sequence[str],
+    now: datetime,
     effects: Effects,
 ) -> None:
-    """The working modes chosen with a new task: only what the person names, nothing by default (ADR-098 section 2);
-    a captured task keeps them for its first start (ADR-107)."""
+    """The review of a release the new task is (`review_page.start`, nothing for every other task), and the working
+    modes chosen with it, which a review never has (`_check_review`): only what the person names, nothing by default
+    (ADR-098 section 2); a captured task keeps them for its first start (ADR-107)."""
+    review_page.start(
+        connection,
+        asked,
+        user=user,
+        org=task.org_id,
+        wg=task.wg_id,
+        task=task.id,
+        now=now,
+        switches=context.config.features,
+        effects=effects,
+    )
     if modes:
         choose(
             context,
@@ -440,30 +474,28 @@ def _create_detail(
 
 
 def _placed(
-    context: HubContext,
     connection: Connection,
     *,
     user: UUID,
     wg_id: UUID,
     requested: placement.Requested,
-    now: datetime,
     captured: bool,
-    model: bool,  # the task's model is chosen (`load.with_model`)
-    combination: Combination | None = None,
     waits: bool = False,
 ) -> tuple[Any, Decision | None]:
     """The stored placement of a new task and the decision for its main session; a captured task has none
     (ADR-107), and the canary of a release (`waits`) gets no device before its rollout names one (ADR-1821 section
-    13, `agent_hub.scheduler.canary`). A pinned program that not every runner runs places only on a device that
-    announces its runtime (ADR-1027, `agent_hub.scheduler.load.inputs`)."""
+    13, `agent_hub.scheduler.canary`). Every other main session is left for the scheduler's worker right after the
+    answer (`scheduler.core.AFTER_ANSWER`, ADR-2431 decision 9 as amended): the request decides no placement, and the
+    worker places it by the rule of every waiting session (`agent_hub.scheduler.reschedule`), which reads what this
+    request stores - the chosen device (`load.task_pin`), the pinned program (`load.runtime_of`), the person's model
+    (`load.task_model`) and the hold of a canary (`load.held`). A chosen device is still checked here, so its refusal
+    stays the request's answer (`placement.for_new_task`)."""
     pin = placement.for_new_task(connection, user, wg_id, requested)
     if captured:
         return pin, None
     if waits:
         return pin, NoPlacement(DEVICE_OFFLINE)
-    runtime = None if combination is None else combination.runtime_feature
-    online = context.config.device_online_seconds
-    return pin, load.decide(connection, wg_id, now, online, pin=pin, owner=user, runtime=runtime, model=model)
+    return pin, AFTER_ANSWER
 
 
 def _org_handling(
@@ -560,6 +592,49 @@ def _canary_of(
     return canary.require(connection, cast(UUID, principal.principal_id), wg_id, given.release_request)
 
 
+def _check_review(
+    principal: Principal | None, given: Given, *, captured: bool, handling: str, modes: bool, todos: bool
+) -> None:
+    """The form of a task that is a review of a release (`review_page`), nothing for every other one: an ordinary task
+    with its prompt like a canary (`_canary_of`), which is no canary itself and takes no working mode, whose driver
+    would write into it, no to-dos, whose texts its session reads, and no orchestrator session, when the request names
+    one; without a name it is handled by one session (`400 request_invalid` with the pointer). Only a
+    person's own click starts one: every agent - of a platform session, the hosted orchestrator, one connected by a
+    person - is refused (`403 mode_needs_instruction`)."""
+    if given.release_review is None:
+        return
+    special = given.start or given.analysis is not None or given.orchestrator or given.release_request is not None
+    refused = {
+        "/release_review": captured or special,
+        "/placement": given.requested is not None and not isinstance(given.requested, str),
+        "/handling": handling == handling_settings.ORCHESTRATOR,
+        "/modes": modes,
+        "/todos": todos,
+    }
+    pointers = [pointer for pointer, holds in refused.items() if holds]
+    if pointers:
+        raise HubError("request_invalid", detail={"pointers": pointers})
+    if principal is None or principal.kind == "agent":
+        raise HubError("mode_needs_instruction")
+
+
+def _release_of(
+    connection: Connection,
+    principal: Principal | None,
+    wg_id: UUID,
+    given: Given,
+    *,
+    captured: bool,
+    handling: str,
+    modes: bool,
+    todos: bool,
+) -> UUID | None:
+    """What the new task has to do with a release: the request it is the canary of (`_canary_of`), after the form of
+    a review (`_check_review`); None for every other task."""
+    _check_review(principal, given, captured=captured, handling=handling, modes=modes, todos=todos)
+    return _canary_of(connection, principal, wg_id, given, captured=captured, handling=handling)
+
+
 def create_task(
     context: HubContext,
     user: UUID,
@@ -582,6 +657,7 @@ def create_task(
     combination: pinning.Requested = pinning.NONE,
     todos: Sequence[dict[str, Any]] = (),
     release_request: str | None = None,
+    release_review: review_page.Asked | None = None,
 ) -> Outcome:
     """`POST /v1/tasks` (module docstring); `requested` is the chosen device and VM of the request (or
     `placement.AUTOMATIC`), `author` the
@@ -613,7 +689,9 @@ def create_task(
     `text_event_id` the text's event); an ID of an existing to-do is
     `409 conflict` with the reason `todo_exists` and nothing is created; the answer names their event results as
     `todos`. `release_request`: the task is the canary of this release request (`agent_hub.release.canary`,
-    `_canary_of`) and waits without a device."""
+    `_canary_of`) and waits without a device. `release_review`: the task is this review of a release pull request
+    (`_check_review`, `_start_review_and_modes`), placed like every task, without a working mode,
+    to-dos or a link of the pull request."""
     now = context.clock()
     fields_given = ticket or Ticket()
     given = Given(
@@ -628,6 +706,7 @@ def create_task(
         handling=handling,
         combination=combination,
         release_request=release_request,
+        release_review=release_review,
     )
     actor = Actor("user", user)
     switches = context.config.features
@@ -657,7 +736,13 @@ def create_task(
         checked = None if analysis is None else analysis_request.parse(analysis, now)
         check_model(context.config.model_catalog, model_id)
         org_id, stored_handling = _org_handling(
-            connection, wg_id, named, captured=captured, special=orchestrator or analysis is not None, switches=switches
+            connection,
+            wg_id,
+            named,
+            captured=captured,
+            # a review of a release is one session's work, whatever the organization preselects
+            special=orchestrator or analysis is not None or release_review is not None,
+            switches=switches,
         )
         pinned, model_id = _pin_for_new_task(
             context,
@@ -677,7 +762,16 @@ def create_task(
         )
         _require_named(connection, user, wg_id, given, context.config.platform_root_key)
         _lock_and_check_fields(connection, org_id, fields_given)
-        release = _canary_of(connection, principal, wg_id, given, captured=captured, handling=stored_handling)
+        release = _release_of(
+            connection,
+            principal,
+            wg_id,
+            given,
+            captured=captured,
+            handling=stored_handling,
+            modes=bool(modes),
+            todos=bool(todos),
+        )
         stored = append_events(
             connection,
             [*events, *todos],
@@ -699,19 +793,15 @@ def create_task(
         )
         if again is not None:
             return Outcome(body=again)
-        # only a person's model filters the placement; a role model is a preference (ADR-1012 section 4). Decided
-        # after `append_events`: the placement counts the occupancy under the audit lock (ADR-1452), which comes last in
-        # the one lock order, after the rows `append_events` locks (`agent_hub.workitems.store.LOCK_ORDER`)
+        # no placement in the request (ADR-2431 decision 9 as amended): the main session waits for the scheduler's
+        # worker, which places it right after the answer; only a person's model filters that placement, a role model is
+        # a preference (ADR-1012 section 4, `load.task_model` reads `model_by_role`)
         pin, decision = _placed(
-            context,
             connection,
             user=user,
             wg_id=wg_id,
             requested=requested,
-            now=now,
             captured=captured,
-            model=model_id is not None,
-            combination=pinned,
             waits=release is not None,
         )
         state = IDLE if captured else SCHEDULING
@@ -778,8 +868,17 @@ def create_task(
         canary.attach(connection, release, task_id, org=org_id, wg=wg_id, user=user, now=now)
         placement.store_for_new_task(connection, user, (task_id, org_id, wg_id), pin, now=now)
         outcome = Outcome(body={}, stored=stored)
-        _choose_modes(
-            context, connection, principal=principal, user=user, task=task, modes=modes, effects=outcome.effects
+        # after `append_events`, so the audit lock comes before the pull request's row
+        _start_review_and_modes(
+            context,
+            connection,
+            release_review,
+            principal=principal,
+            user=user,
+            task=task,
+            modes=modes,
+            now=now,
+            effects=outcome.effects,
         )
         if decision is None:
             # a captured task's attention record: `done/idle`, no agent works on it (ADR-107 section 6, ADR-108)
@@ -803,6 +902,8 @@ def create_task(
             effects=outcome.effects,
             triggered_by=user,
         )
+        if decision is AFTER_ANSWER:
+            after_answer(outcome.effects, wg_id)
         watched.created(connection, switches, task, fields_given.assignee_id, now=now, effects=outcome.effects)
         outcome.body = {
             "task": rows.task_json(connection, task_id),
@@ -1016,28 +1117,20 @@ def _follow_up_placement(
     task: TaskRow,
     main: SessionRow | None,
     now: datetime,
-    window: int,
     *,
     plan: room.Plan | None,
 ) -> tuple[prompts.Released | None, Decision]:
-    """Where a follow-up's new main session goes: the scheduler's decision as always, except within
-    `prompts.MOVE_COOLDOWN` after the end of a session a move released that created no next session (ADR-631 section
-    4, `prompts.pending_move`): then it is placed like that end would have placed it (the stored target first,
-    `prompts.moved_to` with the room `plan` computed before the locks), and the task page shows the move
-    (`prompts.follow_up`)."""
+    """Where a follow-up's new main session goes: left for the scheduler's worker right after the answer
+    (`scheduler.core.AFTER_ANSWER`, ADR-2431 decision 9 as amended), which places it by the rule of every waiting
+    session (`agent_hub.scheduler.reschedule`: the task's pin, program and model, as `load.decide` judged it in the
+    request before), except within `prompts.MOVE_COOLDOWN` after the end of a session a move released that created no
+    next session (ADR-631 section 4, `prompts.pending_move`): then it is placed like that end would have placed it (the
+    stored target first, `prompts.moved_to` with the room `plan` computed before the locks), and the task page shows the
+    move with the device it was placed on (`prompts.follow_up`), which only that placement knows."""
     move = None if main is None or task.state == "closed" else prompts.pending_move(connection, main.id, now)
     if move is not None:
         return move, prompts.moved_to(connection, task, move, now, plan=plan)
-    return None, load.decide(
-        connection,
-        task.wg_id,
-        now,
-        window,
-        pin=load.task_pin(connection, task.id),
-        owner=task.owner_id,
-        task=task.id,
-        model=load.task_model(connection, task.id),
-    )
+    return None, AFTER_ANSWER
 
 
 def _start_progress(
@@ -1186,7 +1279,7 @@ def add_prompt(
                 first=main is None,
                 catalog=context.config.model_catalog,
             )
-            move, decision = _follow_up_placement(connection, task, main, now, window, plan=planned)
+            move, decision = _follow_up_placement(connection, task, main, now, plan=planned)
             new_id = new_session_id(now)
             create_main_session(
                 connection,
@@ -1203,6 +1296,9 @@ def add_prompt(
                 prompts.follow_up(
                     connection, task, move, decision, now=now, ended=cast(SessionRow, main).id, session_id=new_id
                 )
+            if decision is AFTER_ANSWER:
+                # the worker that places it tells the prompt's author when it waits for a device (`reschedule._one`)
+                after_answer(outcome.effects, task.wg_id)
             session_id = str(new_id)
             waiting = waits_for_device(decision)
         else:

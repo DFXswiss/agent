@@ -42,8 +42,8 @@ own `LimitNOFILE` (`service.unit_text`), and a test process never bounds itself.
   pull request #2019, ML-01, gives the runner's spawner: this change merges after #2019, and until #2019 is on the
   base the helpers are bounded only by this module's process limit), the store - its own processes
   (`STORE_OWN_PROCESSES`) and one backend per connection of the daemon's pool plus `STORE_EXTRA_CONNECTIONS`
-  (`store.pool.server_connections`) - and `PROCESSES_PER_VM` for every VM the host may ever run (`files.max_vms`, the
-  count ceiling of the admission). `runner_process_limit` takes `PROCESS_FACTOR` times that, at least
+  (`store.pool.server_connections`) - and `PROCESSES_PER_VM` for every VM the host may ever run (`files.max_vms`; it
+  sizes the limits and admits no VM). `runner_process_limit` takes `PROCESS_FACTOR` times that, at least
   `PROCESS_FLOOR`, rounded up to `PROCESS_STEP`, at most `PROCESS_CEILING`.
   On an own device the runner runs as the owner (`run --account-shared`, written by `install.daemons.runner_plist`),
   whose desktop session shares the count: `OWNER_SESSION_PROCESSES` more, at most `SHARED_PROCESS_CEILING`.

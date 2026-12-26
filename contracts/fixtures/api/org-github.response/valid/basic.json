@@ -1,0 +1,146 @@
+{
+  "owner": "example-org",
+  "now": "2026-12-26T10:00:00.000Z",
+  "totals": {
+    "repos": 1,
+    "pulls": 1,
+    "ignored": 1,
+    "tests_red": 0,
+    "tests_due": 0,
+    "times_due": null,
+    "times_slow": null
+  },
+  "missing": {
+    "repos": 0,
+    "pulls": 0,
+    "test-results": 0,
+    "response-times": 1
+  },
+  "ignored": [
+    {
+      "repo": "example-org/example-repo",
+      "branch": "develop",
+      "list": "test-results",
+      "entry": "hub/tasks",
+      "state": "ignored",
+      "reason": "failed",
+      "at": "2026-12-26T10:00:00.000Z",
+      "duration": 48.016,
+      "cores": 1,
+      "result": "fail",
+      "slow": false,
+      "invalid": false,
+      "ignored_until": "2027-01-10T00:00:00.000Z",
+      "due_at": "2027-01-10T00:00:00.000Z",
+      "target": {
+        "kind": "pull",
+        "repo": "example-org/example-repo",
+        "number": 42
+      }
+    }
+  ],
+  "repos": [
+    {
+      "repo": "example-org/example-repo",
+      "private": false,
+      "read_at": "2026-12-26T10:00:00.000Z",
+      "problem": null,
+      "pulls": {
+        "open": 1,
+        "conflict": 0,
+        "red": 0,
+        "ready": 1,
+        "review": 0,
+        "progress": 0
+      },
+      "branches": [
+        {
+          "name": "develop",
+          "ci": "success",
+          "head_sha": "0123456789abcdef0123456789abcdef01234567",
+          "read_at": "2026-12-26T10:00:00.000Z"
+        }
+      ],
+      "releases": [
+        {
+          "number": 41,
+          "title": "Release",
+          "head": "staging",
+          "base": "main",
+          "holds": [
+            {
+              "kind": "conflict"
+            },
+            {
+              "kind": "checks",
+              "red": 1,
+              "running": 0
+            },
+            {
+              "kind": "list",
+              "list": "response-times",
+              "state": "waiting"
+            },
+            {
+              "kind": "entries",
+              "list": "test-results",
+              "red": 102,
+              "due": 14,
+              "never": 3,
+              "invalid": 0
+            },
+            {
+              "kind": "gate",
+              "item": "release review",
+              "state": "missing"
+            }
+          ]
+        }
+      ],
+      "lists": {
+        "develop": {
+          "test-results": {
+            "state": "current",
+            "reason": null,
+            "seen_at": "2026-12-26T10:00:00.000Z",
+            "written_at": "2026-12-26T10:00:00.000Z",
+            "counts": {
+              "total": 1,
+              "red": 0,
+              "due": 0,
+              "fresh": 0,
+              "ignored": 1,
+              "never": 0,
+              "slow": 0,
+              "expiring": 0,
+              "invalid": 0
+            }
+          },
+          "response-times": {
+            "state": "unread",
+            "reason": null,
+            "seen_at": null,
+            "written_at": null,
+            "counts": null
+          }
+        },
+        "staging": {
+          "test-results": {
+            "state": "unread",
+            "reason": null,
+            "seen_at": null,
+            "written_at": null,
+            "counts": null
+          },
+          "response-times": {
+            "state": "refused",
+            "reason": "unreadable",
+            "seen_at": "2026-12-26T10:00:00.000Z",
+            "written_at": null,
+            "counts": null
+          }
+        }
+      }
+    }
+  ]
+}

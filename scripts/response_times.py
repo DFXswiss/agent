@@ -20,11 +20,10 @@ other than `Z` is turned into UTC. The person or session that operates the hub f
 Every `hub.request` line counts, never only the slow ones. An endpoint (`<method> <route>`) whose newest line is newer
 than its row gets that line's duration and time; an endpoint without a newer line keeps its row; a measured route the
 file does not hold yet is added. What is no route of the hub, such as `(unmatched)` for the requests no route serves,
-gets no row and is named on standard error. A line never replaces a newer or equally old row, so feeding the same log
-twice, or an older one, changes nothing. Only a row whose time lies in the future (the clock of a machine was wrong)
-gives way to any line whose time does not. Lines that are no `hub.request` line are ignored; a `hub.request` line
-without a timestamp in front or with a field that does not parse is skipped and counted on standard error. Standard
-library only.
+gets no row and is named on standard error. A line never replaces a newer or equally old row (a row with a time in the
+future, from a wrong clock, counts as older), so feeding the same log twice, or an older one, changes nothing. Lines
+that are no `hub.request` line are ignored; a `hub.request` line without a timestamp in front or with a field that
+does not parse is skipped and counted on standard error. Standard library only.
 
     python3 scripts/response_times.py --routes
 
@@ -63,6 +62,7 @@ import io
 import math
 import os
 import re
+import shutil
 import sys
 import tempfile
 from collections.abc import Iterable, Iterator, Mapping, Sequence
@@ -185,13 +185,14 @@ def sides(text: str) -> tuple[str, str, str]:
 
 
 def newer(row: Row, held: Row | None) -> bool:
-    """Whether the measurement `row` replaces the row `held`: only when it is newer, nothing was measured yet, or the
-    time of `held` alone lies in the future, which no measurement has."""
+    """Whether the measurement `row` replaces the row `held`: only when it is newer, or nothing was measured yet. A time
+    in the future comes from a wrong clock, so it counts as older than every other time."""
     if held is None or held.measured_at is None:
         return True
     if row.measured_at is None:
         return False
-    return row.measured_at > held.measured_at or row.measured_at <= datetime.now(UTC) < held.measured_at
+    now = datetime.now(UTC)
+    return (row.measured_at <= now, row.measured_at) > (held.measured_at <= now, held.measured_at)
 
 
 def inventory() -> ModuleType:
@@ -284,14 +285,17 @@ def newest(lines: Iterable[str]) -> tuple[dict[str, Row], int]:
 def read(text: str) -> dict[str, Row]:
     """The rows of the file's text, by endpoint, with or without blank lines between them; ValueError for a file of
     another shape."""
-    reader = csv.reader(io.StringIO(text))
-    header = next(reader, None)
-    if header is None:
+    try:
+        lines = list(csv.reader(io.StringIO(text)))
+    except csv.Error as error:  # no ValueError by itself, for example a field over the reader's limit
+        raise ValueError(f"no readable CSV: {error}") from error
+    if not lines:
         return {}
+    header = lines[0]
     if tuple(header) not in (HEADER, HEADER[:-1]):
         raise ValueError(f"the header is {','.join(header)!r}, not {','.join(HEADER)!r}")
     rows: dict[str, Row] = {}
-    for number, fields in enumerate(reader, start=2):
+    for number, fields in enumerate(lines[1:], start=2):
         if not fields:
             continue
         row = row_of(fields)
@@ -400,11 +404,25 @@ def alone(path: Path) -> Iterator[None]:
         os.close(directory)
 
 
+@contextlib.contextmanager
+def scratch(prefix: str, parent: Path | None = None) -> Iterator[str]:
+    """A temporary directory. One that cannot be removed at the end is named on standard error and changes no result:
+    what was written before stands."""
+    directory = tempfile.mkdtemp(prefix=prefix, dir=parent)
+    try:
+        yield directory
+    finally:
+        try:
+            shutil.rmtree(directory)
+        except OSError as error:
+            print(f"the temporary directory {directory} was not removed: {error}", file=sys.stderr)
+
+
 def store(path: Path, rows: Sequence[Row], every: bool = False) -> None:
     """Write the file at `path` (created when missing) in one replace, in the form it has (`apart`, `full`); with
     `every` each row gets the last column."""
     text = path.read_text(encoding="utf-8") if path.exists() else ""
-    with tempfile.TemporaryDirectory(prefix=".response-times-", dir=path.parent) as directory:
+    with scratch(".response-times-", path.parent) as directory:
         temporary = Path(directory, path.name)
         temporary.write_text(text_of(rows, apart(text), every or full(text)), encoding="utf-8")
         os.replace(temporary, path)

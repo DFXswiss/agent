@@ -162,6 +162,7 @@ from agent_runner.operations import (
     records,
     release_record,
     review_record,
+    rules,
 )
 from agent_runner.operations.dedupe import WINDOWS, dedupe_slot
 from agent_runner.operations.extensions import CheckFailed, known_code
@@ -653,18 +654,14 @@ async def new_task(
     return {"task_id": task_id, "meta_event": meta}
 
 
-ENTRY_LINE = "\n\nIgnored entry: `{entry}` in the {list} list of {repo}."
-"""The end of the description of a task that repairs an ignored entry: whoever works on it reads what it is about."""
-
-
 async def task_capture(
     conn: AsyncConnection[Any], sealer: Sealer, op: Operation, *, at: str, params: Mapping[str, Any]
 ) -> dict[str, Any]:
     """The `task_capture` of a checked `task.capture` (module docstring, ADR-2778): the entry and the target the request
-    names, else a new task (`new_task`; the description ends with the entry, `ENTRY_LINE`)."""
+    names, else a new task (`new_task`; the description ends with the entry, `rules.entry_line`)."""
     found = {name: params[name] for name in ("repo", "list", "entry", "task_id", "number") if name in params}
     if "title" in params:
-        described_entry = str(params["text"]) + ENTRY_LINE.format_map(params)
+        described_entry = str(params["text"]) + rules.entry_line(params)
         found["new"] = await new_task(conn, sealer, op, at=at, title=params["title"], description=described_entry)
     return found
 
@@ -944,7 +941,9 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
         raise ValueError("decision")  # the contract: const true, only on a rejection params_invalid of check H3b
     mac_refused = data.get(MAC_REFUSED)
     if MAC_REFUSED in data and (
-        mac_refused not in failures.MAC_REFUSALS or (state, code) != ("rejected", "workvm_unavailable")
+        not isinstance(mac_refused, str)  # a list or an object is no key of the table: no TypeError, a bad decision
+        or mac_refused not in failures.MAC_REFUSALS
+        or (state, code) != ("rejected", "workvm_unavailable")
     ):
         raise ValueError("decision")  # the contract: pending or elsewhere, only on a rejection workvm_unavailable
     return Decision(

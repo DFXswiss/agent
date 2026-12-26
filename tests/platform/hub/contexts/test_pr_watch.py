@@ -26,7 +26,7 @@ from tests.platform.hub.contexts.test_pr_links import OTHER, TAG, sealed
 from tests.platform.hub.contexts.test_pr_links import link as person_link
 from tests.platform.hub.contexts.test_pr_links import post as device_link
 from tests.platform.hub.kept import history
-from tests.platform.hub.scheduler.test_after_answer import held
+from tests.platform.hub.scheduler_hold import held
 from tests.platform.hub.tasks.support import audit_rows
 
 pytestmark = without_auto_fix
@@ -461,7 +461,7 @@ def test_a_report_starts_a_bounded_number_and_the_next_report_the_rest(checkpoin
     # the new sessions land on the reporting device, whose next report names them
     desk.offline(desk.scene.other_device)
     key = context.pr_link_key(WK)
-    count = hub_watch.STARTS_PER_REPORT + 2
+    count = 2 * hub_watch.STARTS_PER_REPORT
     linked = []
     for number in range(500, 500 + count):
         task, session = checkpoints.outbox.session()

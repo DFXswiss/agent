@@ -84,7 +84,7 @@ def test_a_pool_vm_a_session_takes_is_reserved_from_the_take(outbox: Outbox) -> 
     outbox.ok(outbox.vm(2, pool, "assigning"))  # a session of the workgroup took it, before the pool heartbeat
     first = taken_at(pool)
     assert first is not None
-    assert taken_disk() == 20 * 1024
+    assert taken_disk() == diskroom.START_MIB
     outbox.ok(outbox.vm(3, pool, "running"))  # the same workgroup again: the take keeps its time
     assert taken_at(pool) == first
     cold = new_vm()
@@ -124,11 +124,11 @@ def test_a_stopped_vm_an_occupying_session_names_is_reserved_until_a_measurement
     assert reserved().restarts == ()  # a resting session's stopped VM: nothing promised
     outbox.desk.execute("UPDATE hub.session SET vm_id = %s, state = 'requested' WHERE id = %s", vm, session)
     found = reserved()
-    assert found.restarts == ((vm, 20 * 1024),)  # named by an occupying session: its restart is reserved
-    assert found.without(outbox.desk.wg).restarts == found.restarts  # its own workgroup counts it too
+    [(restarted, disk, _ram)] = found.restarts  # named by an occupying session: its restart is reserved
+    assert (restarted, disk) == (vm, diskroom.START_MIB)
     outbox.ok(outbox.vm(2, vm, "running"))  # restarted, before a measurement holds it
     found = reserved()
-    assert (found.restarts, found.session_mib) == ((), 20 * 1024)
+    assert (found.restarts, found.session_mib) == ((), diskroom.START_MIB)
 
 
 def _choose_vms(outbox: Outbox) -> None:

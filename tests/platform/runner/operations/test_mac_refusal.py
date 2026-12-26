@@ -39,6 +39,9 @@ def test_without_the_reason_nothing_is_named() -> None:
     [
         {"state": "rejected", "error_code": "workvm_unavailable", "mac_booking_refused": "busy"},
         {"state": "rejected", "error_code": "workvm_unavailable", "mac_booking_refused": None},
+        # a list or an object is no key of the table of reasons: a bad decision, never a TypeError
+        {"state": "rejected", "error_code": "workvm_unavailable", "mac_booking_refused": ["pending"]},
+        {"state": "rejected", "error_code": "workvm_unavailable", "mac_booking_refused": {"reason": "pending"}},
         {"state": "rejected", "error_code": "rights_denied", "mac_booking_refused": "pending"},
         {"state": "denied", "error_code": "workvm_unavailable", "mac_booking_refused": "pending"},
         {"state": "accepted", "mac_booking_refused": "pending"},

@@ -152,6 +152,20 @@ def test_guard_rows_name_the_request_never_its_values() -> None:
         "status": 403,
         "code": "forbidden",
     }
+    # a refused piece names its object as the target and its position in the detail, whatever text it is; one no audit
+    # row can hold is left out
+    pieces: dict[str, Any] = {"route": "/v1/device/contexts/{object}/chunks/{index}", "query": {}, "at": FIXED_NOW}
+    for index, expected in (("3", "3"), ("x", "x"), ("\x00", None), ("9" * 129, None)):
+        refused = guard_row(
+            device,
+            method="PUT",
+            status=409,
+            code="id_conflict",
+            path_params={"object": str(org), "index": index},
+            **pieces,
+        )
+        assert (refused.target_kind, refused.target_id) == ("object", str(org))
+        assert refused.detail.get("piece") == expected
     acting = Principal(
         kind="agent",
         key_id="agent." + "2" * 32,

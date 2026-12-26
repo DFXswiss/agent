@@ -52,11 +52,12 @@ def test_the_session_goes_to_the_device_with_the_lowest_stored_score(
     desk: Desk, caplog: pytest.LogCaptureFixture
 ) -> None:
     """The cases of ADR-626's table (97 %, 72 %, 12 %) on two devices at a time: the lower score takes the session,
-    although the other device has more free slots, a warm pool and a running VM of the workgroup."""
+    although the other device has more free RAM, a warm pool and a running VM of the workgroup."""
     busy, idle = desk.scene.device, desk.scene.other_device
     desk.vm(busy, "running")
     desk.online(busy, CAPACITY, load=(97, 40))
-    desk.online(idle, {**CAPACITY, "vm_slots_free": 1, "pool_ready": 0}, load=(12, 5))
+    ram = {"memory_measured_free_mib": 9000, "memory_free_mib": 9000}
+    desk.online(idle, {**CAPACITY, **ram, "pool_ready": 0}, load=(12, 5))
     found = stored(desk)
     assert {device_id: None if item is None else item.score for device_id, item in found.items()} == {
         busy.id: 97,
@@ -75,11 +76,10 @@ def test_the_session_goes_to_the_device_with_the_lowest_stored_score(
     _task, second = desk.started()
     assert desk.session(second)["device_id"] == busy.id
     assert desk.session(second)["estimate_ms"] == 2500  # its running VM: the estimate, never the order
-    # the first session's new VM takes the idle device's only free slot: no room for further work there while the busy
-    # device has it (ADR-910), so it is named, not ordered
+    # the first session's new VM is promised the idle device's free RAM: no room for another one there, so it is named
     assert placed_lines(caplog)[-1].endswith(
         f"score=72 new_vm=no pinned=no candidates={busy.id}:72"
-        f" occupied={busy.id}:0/1 not_eligible={idle.id}:strained(slots)"
+        f" occupied={busy.id}:0/1 not_eligible={idle.id}:full(memory need_mib=8192 free_mib=808)"
     )
 
 
@@ -103,15 +103,16 @@ def test_equal_scores_take_turns_and_one_point_decides(desk: Desk) -> None:
 
 
 def test_the_score_is_read_from_the_device_and_no_history_is_read(desk: Desk) -> None:
-    """`Candidate.load` is the copy of the newest measurement on `hub.device`: its score and the hub's time of it."""
+    """`Candidate.load` is the copy of the newest measurement on `hub.device`: its score and the hub's time of it, with
+    the CPU use of that measurement's row alone."""
     device = desk.scene.device
     desk.hub.clock.advance(15)
     at = desk.measure(device, 63, 47)
     desk.online(desk.scene.other_device, load=None)
     found = stored(desk)[device.id]
-    assert found == Load(score=63, measured_at=at)
+    assert found == Load(score=63, measured_at=at, cpu_use_pct=63)
     assert found is not None
-    assert (found.cpu_use_pct, found.memory_use_pct) == (None, None)  # the placement needs the score alone
+    assert (found.cpu_use_pct, found.memory_use_pct) == (63, None)  # the free CPU is part of the room (ADR-2928)
     assert desk.load(device) == (63, at)
 
 
@@ -162,9 +163,10 @@ def test_no_device_reports_its_load_the_task_waits_with_load_unknown(
     names = ",".join(f"{actor.id}:{'none' if actor is never else 'stale(40)'}" for actor in devices(desk))
     waiting = [f"scheduler.waiting session={session} reason=load_unknown not_eligible={names}"]
     assert placed_lines(caplog, "scheduler.waiting") == waiting
-    # the same reason again logs nothing: once per change of the reason
+    # the first pass of the sweep names it once more, a further one with the same reason logs nothing
     assert jobs.sweep(desk.hub.app.state.hub) == 0
-    assert placed_lines(caplog, "scheduler.waiting") == waiting
+    assert jobs.sweep(desk.hub.app.state.hub) == 0
+    assert placed_lines(caplog, "scheduler.waiting") == waiting * 2
     assert placed_lines(caplog) == []
     # the device that never reported one reports: it takes the session
     desk.measure(never, 55, 20)
@@ -179,7 +181,7 @@ def test_no_device_reports_its_load_the_task_waits_with_load_unknown(
 
 def test_a_device_without_a_fresh_score_beside_a_full_one_is_not_load_unknown(desk: Desk) -> None:
     """One fresh score is enough to know the load: the reason is then the room."""
-    full = {**CAPACITY, "vm_slots_free": 0, "pool_ready": 0}
+    full = {**CAPACITY, "memory_measured_free_mib": 0, "memory_free_mib": 0}
     desk.online(desk.scene.device, full)
     desk.execute(
         "UPDATE hub.device SET load_score = NULL, load_measured_at = NULL WHERE id = %s", desk.scene.other_device.id
@@ -342,7 +344,7 @@ def test_the_candidates_statement_returns_the_rows_of_its_former_form(desk: Desk
                 former = connection.execute(_former_candidates_sql(by_free=by_free, run=run), params).fetchall()
                 assert now == former, (by_free, run)
                 for row in now:
-                    found.setdefault(row[0], set()).add(bool(row[7]))
+                    found.setdefault(row[0], set()).add(bool(row[6]))
         return found
 
     def wrapped(scope: str, epoch: int, *recipients: str) -> None:

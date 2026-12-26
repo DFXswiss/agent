@@ -11,9 +11,14 @@ while it is open (attached for the session, detached at its end).
   connect hooks (`sync.extensions`), then hints are dispatched one after the other in arrival order (`sync.hints`) by
   a task of their own, while the socket is read on (2026-12-03: handlers that waited for a busy store held the reading
   for minutes, the hub's buffer for the socket overflowed and every hint in it - also seven `session.control` stops -
-  was replaced by one `reconcile`). At most `HINT_BUFFER` hints wait; beyond, they are replaced by one `reconcile`
-  (`OVERFLOW_HINT`, `runner.sync hints_overflow`), as the hub does. When the socket ends, the hints still waiting are
-  dropped: the reconcile of the next connect brings what they would have.
+  was replaced by one `reconcile`). A hint whose handler only wakes a task of the daemon (`sync.hints.at_once`:
+  `session.start`, `reconcile`, `log`, `wraps`, `decertified`, `events`, `session.orchestrator`, `github_events`,
+  `notice_now`, `fix_order_now`, `request`) never waits in that line: the reader runs its handler as it arrives, also
+  while the connect hooks run (2026-12-26: the starts of sessions waited behind prompts, credentials and controls whose
+  handlers ask the hub and the guests, and were dropped with them, `hints_overflow` on every device). At most
+  `HINT_BUFFER` of the others wait; beyond, they are replaced by one `reconcile` (`OVERFLOW_HINT`,
+  `runner.sync hints_overflow`), as the hub does. When the socket ends, the hints still waiting are dropped: the
+  reconcile of the next connect brings what they would have.
 - Heartbeat every 15 s: `{"type":"heartbeat","capacity":...,"sessions":[...],"vms":[...]}` from the registered
   providers, with every open session and every VM (ADR-088 section 3): when they do not fit into one frame of
   `MAX_FRAME_BYTES` (or a list would have more than `MAX_LIST_ITEMS`), several complete heartbeat frames follow each
@@ -72,7 +77,7 @@ from agent_runner.runplace.stream import RUN_FRAME, channel_for
 from agent_runner.sync import outbox
 from agent_runner.sync.backoff import Backoff
 from agent_runner.sync.extensions import ConnectHook, HeartbeatSection
-from agent_runner.sync.hints import dispatch
+from agent_runner.sync.hints import dispatch, runs_at_once
 from agent_runner.sync.http import HubRefusal, HubTransportError, Signer, format_time
 from agent_runner.sync.push import Pusher, SyncFatal
 from agent_runner.vm import golden, records
@@ -188,6 +193,7 @@ FEATURES = (
     "github.release_review",
     "wait.self_pull",
     "mac.refusal",
+    "loki.pending",
 )
 """What this runner understands: `log.admit` - membership logs with `admit` entries and platform logs with
 `user_certify`/`user_decertify` (the copied verifier of `agent_runner.crypto.log`); `github.ways` - it announces the
@@ -268,7 +274,9 @@ ADR-1191), so the hub leaves out the `events` hint of a kind no device consumes 
 the hub names which of its two refusals `workvm_unavailable` of a `mac.request` it is only to such a device, whose
 session then reads the sentence of that refusal (`operations.failures.MAC_REFUSALS`). The booking of a Mac in its
 `runtime` items needs no token: each item metered towards a hub of `billing.api >= 4` says so itself (`names_booking`,
-`billing.meter`, contracts/changes/MAC-BOOKING-RUNTIME.md)."""
+`billing.meter`, contracts/changes/MAC-BOOKING-RUNTIME.md);
+`loki.pending` - it takes the answer `pending` of a log query and asks again (`loki.executors`, ADR-1191,
+contracts/changes/LOKI-PENDING.md), so the hub runs the query of only such a device after its request."""
 DEVICE_FLOW = "github.device_flow"
 OAUTH_APP = "github.oauth_app"
 OPERATOR_GITHUB = "github.operator"
@@ -718,8 +726,9 @@ class WsClient:
 
     async def _receive(self, socket: Socket) -> None:
         """Read the socket from the start, also while the connect hooks run (`on_connect`): a pull of many minutes
-        never leaves the keepalive's pong unread (ADR-538 section 6a). The hints are dispatched in arrival order once
-        the hooks are done; a failure of the hooks or of the dispatch ends the connection as before."""
+        never leaves the keepalive's pong unread (ADR-538 section 6a). The hints that wait (`_take`) are dispatched in
+        arrival order once the hooks are done; a failure of the hooks or of the dispatch ends the connection as
+        before."""
         pending: asyncio.Queue[str | bytes] = asyncio.Queue()
         worker = asyncio.ensure_future(self._dispatch_all(pending))
         reader = asyncio.ensure_future(self._read(socket, pending))
@@ -749,8 +758,15 @@ class WsClient:
             if pending.qsize() >= HINT_BUFFER:
                 while not pending.empty():
                     pending.get_nowait()
-                pending.put_nowait(OVERFLOW_HINT)
                 self.line(f"hints_overflow buffer={HINT_BUFFER}")
+                await self._take(OVERFLOW_HINT, pending)
+            await self._take(message, pending)
+
+    async def _take(self, message: str | bytes, pending: asyncio.Queue[str | bytes]) -> None:
+        """Run the handler of a hint that only wakes a task now, keep every other hint for `_dispatch_all`."""
+        if runs_at_once(self.handlers, message):
+            await dispatch(self.handlers, self.context, message, self.log)
+        else:
             pending.put_nowait(message)
 
     async def _dispatch_all(self, pending: asyncio.Queue[str | bytes]) -> None:

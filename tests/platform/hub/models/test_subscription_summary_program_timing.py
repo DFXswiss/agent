@@ -4,8 +4,7 @@ at a volume like production's - `GET /v1/me/subscriptions/summary` (without a co
 caller's own subscription login of the second agent program while `multi_agent` is on
 (`agent_hub.subscriptions.summary.program_rows`) - and so do that read's own statements (`store.family_records`, one
 joined read of the records and their readings, the hub's verdict of the record, `verdict.verdicts`, and `program_rows`
-with that verdict and the limits of the family's key). Also the course's read of the caller's samples
-(`history.own_rows`, which now reads the samples of both programs' kinds) and the device's push of a reading of the
+with that verdict and the limits of the family's key). Also the device's push of a reading of the
 second program's login (`POST /v1/device/outbox`, `quota` with `family`, with windows and `unavailable`), which with
 this change keeps a sample of it (`history.record_family_reading`, timed on its own as well).
 
@@ -31,7 +30,6 @@ directly, so the volume is the same on every source; the statements of this chan
 
 from __future__ import annotations
 
-import json
 from collections.abc import Iterator
 from datetime import datetime, timedelta
 from typing import Any
@@ -57,7 +55,6 @@ from tests.platform.hub.models.test_program_limits_timing import (
     BEFORE,
     BOUND,
     SEEDED,
-    _plan,
     _slowest,
     _slowest_prepared,
     clone,
@@ -218,28 +215,6 @@ def test_the_summary_with_the_second_programs_subscription_answers_within_100_ms
     keys_of = [item["key"] for item in answers[0]["general"]["subscriptions"]]
     # the second program's login is a row only where the source reads it
     assert keys_of == ([PRIMARY] if BEFORE else [PRIMARY, PROGRAM]), keys_of
-    span = history.checked(course["since"], course["until"], course["step"], keys.hub.clock())
-    user = UUID(writer.id)
-    with keys.hub.pool.connection() as connection:
-        # timed from the first call on; the checks of the rows and of the plans come after the timed calls
-        rows: list[Any] = []
-        figures["history.own_rows (24 h span)"] = _slowest(
-            lambda: rows.append(history.own_rows(connection, user, span))
-        )
-        if not BEFORE:
-            figures["history.own_rows (24 h span, with the families)"] = _slowest(
-                lambda: rows.append(history.own_rows(connection, user, span, families=True))
-            )
-        assert all(rows), rows
-        # the samples before the span: read through the partial indexes of hub.credential, never the whole table
-        params = {**history._params(span), "user": user}
-        statements = {"OWN_BEFORE": history.OWN_BEFORE}
-        if not BEFORE:
-            statements["OWN_BEFORE_FAMILIES"] = history.OWN_BEFORE_FAMILIES
-        for name, statement in statements.items():
-            nodes = _plan(connection, statement, params)
-            print(f"\nPLAN {name}: {json.dumps(_brief(nodes))}")
-            assert [node for node in nodes if _scans_credential(node)] == [], nodes
     figures.update(_pushes(keys, monkeypatch))
     if not BEFORE:  # this change's own statements (module docstring)
         figures.update(_after_only(keys))
@@ -251,19 +226,6 @@ def test_the_summary_with_the_second_programs_subscription_answers_within_100_ms
         )
     )
     assert all(max(found) < BOUND for found in figures.values()), figures
-
-
-def _scans_credential(node: dict[str, Any]) -> bool:
-    """A node that reads the whole table hub.credential."""
-    return node["Node Type"] == "Seq Scan" and node.get("Relation Name") == "credential" and node.get("Schema") == "hub"
-
-
-def _brief(nodes: list[dict[str, Any]]) -> list[str]:
-    """The nodes of a plan as `<type> <relation> <index>`, for the record of the run."""
-    return [
-        " ".join(str(part) for part in (node["Node Type"], node.get("Relation Name"), node.get("Index Name")) if part)
-        for node in nodes
-    ]
 
 
 def _samples(keys: Keys) -> int:

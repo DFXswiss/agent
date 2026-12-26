@@ -1,0 +1,23 @@
+diff --git a/hub/budget.py b/hub/budget.py
+--- a/hub/budget.py
++++ b/hub/budget.py
+@@ -22,5 +22,6 @@ def view(words: Iterable[Word], now: float) -> tuple[int, int] | None:
+     current = [word for word in words if word.resets_at > now]
+     if not current:
+         return None
+-    newest = max(current, key=lambda word: word.at)
+-    return newest.limit, newest.remaining
++    limit = max(word.limit for word in current)
++    remaining = min(word.remaining for word in current)
++    return limit, remaining
+diff --git a/tests/test_budget.py b/tests/test_budget.py
+--- a/tests/test_budget.py
++++ b/tests/test_budget.py
+@@ -10,3 +10,7 @@ class View(unittest.TestCase):
+     def test_the_newest_word_counts(self):
+         words = [Word("a", 10.0, 5000, 4000, 99.0), Word("b", 20.0, 5000, 3500, 99.0)]
+         self.assertEqual((5000, 3500), view(words, 60.0))
++
++    def test_a_late_report_does_not_raise_the_rest(self):
++        words = [Word("a", 20.0, 5000, 3500, 99.0), Word("b", 21.0, 5000, 3600, 99.0)]
++        self.assertEqual((5000, 3500), view(words, 60.0))

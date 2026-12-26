@@ -13,7 +13,7 @@ afterwards, `vm.cli.existing_store`); it makes no hub request. Facts, one per li
         cordoned=no|cordon|replace|cordon,replace      (per VM, not deleted; closed for new sessions, `vm cordon`)
     runner.status.session session_id=… state=… wg_id=… vm_id=<id|none> depth=<n>        (per session not ended)
     runner.status.golden version=… guest_version=<v|unknown> state=ready|retired|building|unknown vms=<n>
-        supported=yes|no role=current|previous|unused|kept bytes=<n|unknown>       (per golden version, HOT-38)
+        supported=yes|no role=current|unused|kept bytes=<n|unknown>       (per golden version, HOT-38)
     runner.status.goldens count=<n> bytes=<n> unused=<n> unused_bytes=<n> min_guest=<v> vms_unsupported=<n>
     runner.status.pool size=<n> ready=<n> warm=on|off|unknown|unreadable    (the hub's pool.session while its switch
         `warm_vm_pool` is on, else 0; ADR-1824, ADR-820)
@@ -23,7 +23,7 @@ afterwards, `vm.cli.existing_store`); it makes no hub request. Facts, one per li
 
 The golden facts (`vm.guest_stand.golden_uses`, HOT-38) say how many VMs (not `deleted`, pool VMs included) run each
 golden and so each guest stand, whether that guest reaches the runner's minimum (`supported`), the golden's role
-(`current`, `previous`, `unused`: what the clean-up of the daemon removes, `kept`: in use or being built) and the space
+(`current`, `unused`: what the clean-up of the daemon removes, `kept`: in use or being built) and the space
 its instance takes in the Lima home (allocated blocks; `unknown` for a shared cache or an unreadable directory).
 `vms_unsupported` counts the VMs on a guest below `min_guest`.
 
@@ -86,21 +86,23 @@ def default_options() -> checks.DoctorOptions:
 
 
 WORKVM_SLOTS = (
-    "SELECT (SELECT count(*) FROM (SELECT slot FROM runner.workvm WHERE state = ANY(%s)"
+    "SELECT (SELECT count(*) FROM (SELECT slot FROM runner.workvm WHERE state = ANY(%s) AND remote_placement IS NULL"
     " UNION SELECT slot FROM runner.workvm_pool) AS held),"
     " (SELECT count(*) FROM runner.workvm WHERE state = 'stopped'),"
     " (SELECT count(*) FROM runner.workvm_wait WHERE kind = 'work'),"
     " (SELECT COALESCE(EXTRACT(EPOCH FROM now() - min(since)), 0)::bigint FROM runner.workvm_wait WHERE kind = 'work'),"
-    " (SELECT COALESCE(sum(memory_mib), 0) FROM runner.workvm WHERE state = ANY(%s))"
+    " (SELECT COALESCE(sum(memory_mib), 0) FROM runner.workvm WHERE state = ANY(%s) AND remote_placement IS NULL)"
     " + (SELECT COALESCE(sum(memory_mib), 0) FROM runner.workvm_pool),"
-    " (SELECT COALESCE(sum(disk_gib), 0) FROM runner.workvm WHERE state <> 'deleted')"
+    " (SELECT COALESCE(sum(disk_gib), 0) FROM runner.workvm WHERE state <> 'deleted' AND remote_placement IS NULL)"
     " + (SELECT count(*) FROM runner.workvm_pool) * 50"
 )
-"""Work VM slots held (a VM that is not stopped, a pool entry), stopped VMs, waiting requests, the age of the oldest in
+"""Only the work VMs on this device, never a session's VM the hub placed on another one (`workvm.records.live`). Work
+VM slots held (a VM that is not stopped, a pool entry), stopped VMs, waiting requests, the age of the oldest in
 seconds, the RAM (MiB) and the disk (GiB) work VMs and their pool hold (ADR-059 addendum 4, `workvm.records`)."""
 ADMISSION = (
     "SELECT kind, (CASE kind WHEN 'session' THEN (SELECT count(*) FROM runner.vm WHERE state = ANY(%s))"
-    " WHEN 'work' THEN (SELECT count(*) FROM runner.workvm WHERE state = ANY(%s)) ELSE 0 END),"
+    " WHEN 'work' THEN (SELECT count(*) FROM runner.workvm WHERE state = ANY(%s) AND remote_placement IS NULL)"
+    " ELSE 0 END),"
     " (SELECT count(*) FROM runner.workvm_wait w WHERE w.kind = k.kind AND (w.until IS NULL OR w.until > now())),"
     " (SELECT COALESCE(EXTRACT(EPOCH FROM now() - min(w.since))::int, 0) FROM runner.workvm_wait w"
     " WHERE w.kind = k.kind AND (w.until IS NULL OR w.until > now()))"

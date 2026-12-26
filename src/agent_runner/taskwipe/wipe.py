@@ -72,12 +72,12 @@ other.
    that is deleted took the session with its disk.
 3. Every entry directly below each root (`<home>/tmp/`, the per-operation scratch, and `<home>/contexts/`, the
    checkpoint cache) whose name holds one of the IDs (`remove_files`), counted (paths, bytes) before it is removed and
-   checked to be gone afterwards (`files_left`). Removing never follows a symbolic link. Then the repository caches
-   only this task used (`_drop_cached`): each kept GitHub archive (`<home>/github-archives/<name>.tar`) and each blob
-   of the encrypted blob store (`<contexts>/blobs`) that `runner.github_archive_use` or `runner.context_blob_use`
-   names for the task and for no other task of the device; the blobs under the store's exclusive lock (a restore of
+   checked to be gone afterwards (`files_left`). Removing never follows a symbolic link. Then the blobs only this task
+   used (`_drop_cached`): each blob of the encrypted blob store (`<contexts>/blobs`) that `runner.context_blob_use`
+   names for the task and for no other task of the device, under the store's exclusive lock (a restore of
    a checkpoint sealed before 2026-12-12 that holds its shared lock holds the attempt: `blobs`; since the ADR-072
-   addendum of 2026-12-12 no checkpoint records, writes or locks a blob). Their usage rows go in step 4. This runs in
+   addendum of 2026-12-12 no checkpoint records, writes or locks a blob). Their usage rows go in step 4, with the rows
+   `runner.github_archive_use` an earlier version wrote (no archive is kept any more, `github.archives`). This runs in
    the bulk-file pool (`bulkio.run`), never on the event loop.
 4. In one transaction, under the task's advisory lock (`taskseal.lock`, which the inbox holds while it keeps an event
    of the task): every row of every table of the schema `runner` (but `SKIPPED_TABLES`) one of whose owner
@@ -108,13 +108,12 @@ task_wipe_failed task_id=… attempts=… reason=…`, the device counter `agent
 
 **What stays** (ADR-776 section 4): the outbox items of other tasks and of none (the retention task deletes each an
 hour after the hub acknowledged it; the wipe waits until no item of the task is left, `outbox`), events of other tasks
-held for a newer key epoch (`outbox_held`: never touched, they still have to reach the hub), the GitHub archives and
-blobs another task of the device also used (step 3; an archive taken by a caller without a task is not recorded and
-goes with the first wipe of a task that used it, a later use downloads or stores it again), the daemon log (IDs and
-codes only, rotated), the rows of open tasks that refer to the closed one and the merge gate's references with
-session tags (`merge_gate_fact`, step 4: a rejection by a closed reviewing task still blocks its head, and a session
-that wrote the pull request is still kept apart from its verdicts). No auto-merge attempt row of the task stays: each
-goes in step 4 once the gate `auto_merge` lets the wipe through, also the row of a link the watch could not open of a
+held for a newer key epoch (`outbox_held`: never touched, they still have to reach the hub), the blobs another task of
+the device also used (step 3), the daemon log (IDs and codes only, rotated), the rows of open tasks that refer
+to the closed one and the merge gate's references with session tags (`merge_gate_fact`, step 4: a rejection by a
+closed reviewing task still blocks its head, and a session that wrote the pull request is still kept apart from its
+verdicts). No auto-merge attempt row of the task stays: each goes in step 4 once the gate `auto_merge`
+lets the wipe through, also the row of a link the watch could not open of a
 task the device holds nothing else of (`HELD` finds that task). The runner's PostgreSQL keeps
 deleted rows as dead row versions in its data files and WAL until the space is reused (normal autovacuum; no `VACUUM
 FULL`, which would not reach the WAL or a clone either); of an operation's result and answer, and of the task's event
@@ -636,11 +635,11 @@ def blob_lock(root: Path) -> IO[bytes] | None:
     return handle
 
 
-def remove_cached(archives: Path, blobs: Path, names: Iterable[str], shas: Iterable[str]) -> tuple[int, int]:
-    """Remove the kept GitHub archives `names` and the blobs `shas` (module docstring, step 3); (paths, bytes)
-    removed. The names and SHAs are hex digests (checked by the store). Runs in the bulk-file pool."""
+def remove_cached(blobs: Path, shas: Iterable[str]) -> tuple[int, int]:
+    """Remove the blobs `shas` (module docstring, step 3); (paths, bytes) removed. The SHAs are hex digests (checked by
+    the store). Runs in the bulk-file pool."""
     paths = size = 0
-    for path in [archives / f"{name}.tar" for name in names] + [blobs / sha[:2] / sha for sha in shas]:
+    for path in [blobs / sha[:2] / sha for sha in shas]:
         try:
             info = os.lstat(path)
         except FileNotFoundError:
@@ -702,7 +701,6 @@ class Wiper:
         pool: Any,
         enqueue: Enqueue,
         roots: Sequence[Path],
-        archives: Path,
         blobs: Path,
         purge: Purge,
         wall: Callable[[], float],
@@ -715,8 +713,6 @@ class Wiper:
         """The task keys whose key of the task the wipe destroys (`agent_runner.taskkeys`)."""
         self.enqueue = enqueue
         self.roots = tuple(roots)
-        self.archives = archives
-        """`<home>/github-archives` (`github.archives.root`)."""
         self.blobs = blobs
         """`<contexts>/blobs` (`contexts.env.ContextEnv.blobs`)."""
         self.purge = purge
@@ -925,21 +921,20 @@ class Wiper:
         )
 
     async def _drop_cached(self, task_id: str) -> tuple[int, int]:
-        """Remove the GitHub archives and blobs only the task used (module docstring, step 3); (paths, bytes). The
-        blob store's exclusive lock is held from before the usage is read until the blobs went, so no restore of a
-        checkpoint sealed before 2026-12-12 reads a blob while it goes. Since the ADR-072 addendum of 2026-12-12 no
-        checkpoint records or writes a blob (until then a checkpoint recorded its blobs before it took the shared
-        lock). Without a store no blob is removed."""
+        """Remove the blobs only the task used (module docstring, step 3); (paths, bytes). The blob store's
+        exclusive lock is held from before the usage is read until the blobs went, so no restore of a checkpoint sealed
+        before 2026-12-12 reads a blob while it goes. Since the ADR-072 addendum of 2026-12-12 no checkpoint records
+        or writes a blob (until then a checkpoint recorded its blobs before it took the shared lock). Without a store no
+        blob is removed."""
         lock = await bulkio.run(blob_lock, self.blobs)
+        if lock is None:
+            return 0, 0
         try:
             async with self.pool.connection() as conn:
-                params = {"task": task_id}
-                names = await _texts(conn, _only_task("github_archive_use", "name"), params)
-                shas = await _texts(conn, _only_task("context_blob_use", "sha"), params) if lock else set()
-            return await bulkio.run(remove_cached, self.archives, self.blobs, sorted(names), sorted(shas))
+                shas = await _texts(conn, _only_task("context_blob_use", "sha"), {"task": task_id})
+            return await bulkio.run(remove_cached, self.blobs, sorted(shas))
         finally:
-            if lock is not None:
-                lock.close()
+            lock.close()
 
     async def _wait(self, row: Row, gate: str) -> None:
         async with self.pool.connection() as conn, conn.transaction():

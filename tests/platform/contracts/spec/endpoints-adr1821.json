@@ -1,6 +1,7 @@
 {
-  "description": "Endpoints added by ADR-1821 (contracts/changes/ADR-1821.md): the release approvals of DFXswiss/agent, one of which with an allowlisted approval key orders the merge of the release pull request staging -> main, and the overview the page shows before (03-api.md section 4.5), and the question of the central executor whether it may write the GitHub approval that goes with it (section 6.1).",
+  "description": "Endpoints added by ADR-1821 (contracts/changes/ADR-1821.md): the release approvals of DFXswiss/agent, one of which with an allowlisted approval key orders the merge of the release pull request staging -> main, and the overview the page shows before (03-api.md section 4.5), and the question of the central executor whether it may write the GitHub approval that goes with it (section 6.1), and the update of a runner device in a rollout with its report (section 6.1).",
   "rights": [
+    "device",
     "device_addressed",
     "wg:read",
     "wg:write"
@@ -39,6 +40,22 @@
       "path": "/v1/device/requests/{id}/release-review",
       "rights": [
         "device_addressed"
+      ],
+      "section": "6.1"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/device/release-update",
+      "rights": [
+        "device"
+      ],
+      "section": "6.1"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/release-update/report",
+      "rights": [
+        "device"
       ],
       "section": "6.1"
     }

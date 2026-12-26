@@ -18,6 +18,7 @@ Every sentence below on the release suites or on a required run at the release h
   Changed by the amendment of 2026-12-24 on the job limits (below): `static` has 2 minutes on every event, and the push run of `check` has the minute.
   Changed by the amendment of 2026-12-24 on runners of their own (below): the parts of `platform-pr-check` run as jobs on runners of their own, and every light job has a time limit of 10 minutes as a safety net against a hung job.
   The default CI budget of 10 runner-minutes in total per push or pull request update stays and is held by the measured running time of all automatic jobs (`tests/platform/test_ci_budget.py`).
+  Changed by [ADR-2775](2775-caches-of-the-light-checks-and-the-budget-of-the-event.md): the part `platform tests` of `platform-pr-check` runs the static checks of `platform-static` with its one setup and posts their status, `static` ends within seconds, the light jobs cache their Python environment and mypy's results, and `check` warns when the whole event nears the budget.
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -242,7 +243,7 @@ Changed by the amendment on runners of their own (below): every light job has a 
 ### Alternatives
 
 - One job for the release source and the release gate on `staging`: it would free a minute, but the rulesets of `staging` and `main` require both results by name.
-- No release gate run on the update of the release pull request: the new head would have no `release gate` status until the next event or the schedule.
+- No release gate run on the update of the release pull request: the new head would have no `release gate` status until a person re-runs the check.
 
 ## Amendment of 2026-12-24: a manual run of `check` on `staging` runs what its push run runs
 
@@ -357,6 +358,7 @@ Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): t
    `.github/pr-guard.json`, the rulesets of `staging` and `main`, the hub and the gate `ci-after-review-1.yml` read the job `check` as before; the names of the parts are no required check and start neither with `check` nor with `static` ([ADR-2111](2111-dispatched-runs-report-a-commit-status.md) decision 6).
    `tests/platform/test_develop_merge_gate.py` holds that no job of a light workflow stands skipped on a push to `develop`, `staging` or `main` or on a dispatch on `staging`.
 3. The commit status of a dispatched run stays one, `platform-pr-check / check (workflow_dispatch)`: the part `platform` posts `pending` in its second step, and the job `check` posts the result last (ADR-2111, amendment below).
+   Changed by [ADR-2775](2775-caches-of-the-light-checks-and-the-budget-of-the-event.md): the part `platform` also posts the status `platform-static / static (workflow_dispatch)` of its static checks, `pending` in its third step and their result in its last.
 4. Every light job, the two parts, `check` and `static` of `platform-static.yml`, has `timeout-minutes: 10` on every event.
    This limit is a safety net against a hung job and never the budget: it is set so far above the longest measured healthy run of every job that no healthy run is cancelled by it.
    The input `extended` stays accepted and has no effect.
@@ -368,7 +370,9 @@ Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): t
    The guard of the launcher's build and the second `npm ci` count 0 s, since no run measured them alone, so the estimate errs on the long side.
    A push to `develop` 432 s (`platform tests` 265 s with the step `scripts/due_tests.py check`, run 51646842928), to `staging` 449 s and to `main` 279 s (their `platform tests` measured before the release that brings them that step); on a push the part `web` counts 15 s, an estimate until a push run after the merge measures it.
    Measured since: the dispatched runs of #2602 replaced the figures of a pull request update with their longer measurements, `platform tests` 273 s, `web checks and release build` 194 s and `check` 9 s (run 51677963302) and `static` 111 s (run 51677967827), so the estimate of the part `web` is gone and the sum is 600 s, the whole budget.
+   Changed by [ADR-2775](2775-caches-of-the-light-checks-and-the-budget-of-the-event.md): `platform tests` runs the static checks with its one setup, so the sums of a push are estimates of a cold run until the first push runs measure them, and a pull request update counts 526 s, each job at its longest measured run.
 6. The job `check` sums the running time of every job of its attempt so far and warns when the sum exceeds the run's share of the budget: 600 s less the longest measured other automatic work of its event and a margin of 60 s, 420 s for a dispatch and the merge queue and 360 s for a push; `tests/platform/test_ci_budget.py` derives both figures from its measurements.
+   Changed by [ADR-2775](2775-caches-of-the-light-checks-and-the-budget-of-the-event.md): the share warned on every normal run, so `check` now compares the whole event, its own jobs, the run of `platform-static` of the same head and the measured rest, and warns above 540 s.
    Measured since (decision 5): `static` at 111 s leaves a dispatch and the merge queue 360 s (600 - 13 - 111 - 60 = 416 s, rounded down to a whole minute), the same as a push.
    Each part also says its time in its last step and warns above 7 minutes, long before its safety net.
 7. The concurrency group of the workflow stays, so a newer commit cancels every job of the run; a run holds at most two runners at once, of the organization's 20 concurrent jobs.

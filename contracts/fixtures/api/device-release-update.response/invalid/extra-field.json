@@ -1,0 +1,12 @@
+{
+  "update": {
+    "device_id": "0193002d-0000-7000-8000-0000000000d1",
+    "request": "8e5b771fcd6493337f07be2b92804eb2eba8368d7b0786ccaad04068ee1a80db",
+    "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "text": "dfx-agent-release-v1\n",
+    "signatures": [
+      "-----BEGIN SSH SIGNATURE-----\nAAAA\n-----END SSH SIGNATURE-----\n"
+    ],
+    "command": "x"
+  }
+}

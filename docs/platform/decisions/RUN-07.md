@@ -112,7 +112,7 @@ The architecture-level points are ADR-041.
     original.
     The hub's `original.result_event_id` is not compared.
     A duplicate's answer comes from the original's local row (it ran here) or its verified `operation.result` event
-    (another device; one inbox pull per second while waiting).
+    (another device; asked for by name each second while waiting).
     It waits within the MCP wait (20 s from the request);
     nothing final gives `pending` with `duplicate_of`.
     An original that failed gives `failed` with its error.

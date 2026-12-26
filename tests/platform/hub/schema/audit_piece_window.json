@@ -1,0 +1,56 @@
+{
+  "columns": [
+    ["id", "bigint"],
+    ["route", "text"],
+    ["object_id", "uuid"],
+    ["actor_id", "uuid"],
+    ["actor_kind", "text"],
+    ["org_id", "uuid"],
+    ["wg_id", "uuid"],
+    ["task_id", "uuid"],
+    ["session_id", "uuid"],
+    ["device_id", "uuid"],
+    ["agent_id", "uuid"],
+    ["opened_at", "timestamp with time zone"],
+    ["last_at", "timestamp with time zone"],
+    ["positions", "text"],
+    ["requests", "integer"],
+    ["repeated", "jsonb"],
+    ["ended_at", "timestamp with time zone"],
+    ["written_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["id"],
+  "unique": [
+    "object_id, route, actor_id, agent_id) NULLS NOT DISTINCT WHERE (ended_at IS NULL"
+  ],
+  "indexes": [
+    "(object_id, route, actor_id, agent_id) NULLS NOT DISTINCT WHERE (ended_at IS NULL)",
+    "(object_id) WHERE (written_at IS NULL)"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "triggers": [
+    ["audit_piece_window_kept", "A", ["row", "before", "delete", "update"], "audit_piece_window_kept"],
+    ["audit_piece_window_no_truncate", "A", ["before", "truncate"], "audit_piece_window_kept"]
+  ],
+  "notes": {
+    "columns": [
+      "the positions of the accepted pieces of an upload, committed with each piece, until one audit row names them all",
+      "(ADR-063 section 1, amendment of 2026-12-25, migration 20261225101500_audit_piece_window)"
+    ],
+    "primary_key": [
+      "ADR-063 section 1, amendment of 2026-12-25 (20261225101500_audit_piece_window)"
+    ],
+    "unique": [
+      "one open window per object, route, actor and agent, a null agent equal to another: the one a piece joins",
+      "(`agent_hub.audit.pieces.record`)"
+    ],
+    "indexes": [
+      "the windows whose audit row is not written: those of an object for its commit, all of them for the sweeper",
+      "(`agent_hub.audit.pieces.due_at_commit`, `write_ended`)"
+    ],
+    "triggers": [
+      "rule E-66: a window is never deleted, keeps its object and actor, loses no position, takes none once it ended",
+      "and never changes once its row is written (migration 20261225101500_audit_piece_window)"
+    ]
+  }
+}

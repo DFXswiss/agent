@@ -391,8 +391,8 @@ def test_the_dispatch_is_live_whether_or_not_the_organization_has_a_writer_of_pr
         def available(self) -> bool:
             return True
 
-        def writer_of(self, org: UUID) -> object | None:
-            return object() if org == self.org else None
+        def registered(self, org: UUID) -> bool:
+            return org == self.org
 
     facts_of(owner, scene)
     switches = features.Switches("local", frozenset({*FLOW.on, features.HUB_PR_LIVE}))

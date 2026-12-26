@@ -72,6 +72,7 @@ from tests.platform.conftest import hard_limit
 from tests.platform.contracts.harness import CONTRACTS, Contracts
 from tests.platform.hub import io_figures, statement_budget
 from tests.platform.hub.contract_checks import held
+from tests.platform.hub.scheduler_hold import SCHEDULER_HELD
 
 with warnings.catch_warnings():
     # Starlette asks for `httpx2`; the platform extras pin httpx (00-overview.md section 4).
@@ -995,17 +996,40 @@ def start_hub(
     _LIVE_IMAGES.append(scheduler_occupancy.counting_images())
     try:
         with TestClient(app, base_url=config.public.origin) as base, inline_decisions(app.state.hub):
-            base.event_hooks = {"request": [check_contract_request], "response": [check_contract_response]}
+            base.event_hooks = {
+                "request": [check_contract_request],
+                "response": [check_contract_response, placed_after_the_answer],
+            }
             yield HubHarness(app=app, config=config, clock=clock, keys=keys, pool=pool, base=base)
     finally:
         _LIVE_BINDINGS.pop()
         _LIVE_IMAGES.pop()
 
 
+PLACING_ROUTES = re.compile(r"/v1/tasks(/[^/]+/prompts)?")
+"""The paths of `POST /v1/tasks` and `POST /v1/tasks/{task}/prompts`: each leaves the main session it creates for the
+scheduler's worker right after its answer (ADR-2431 decision 9 as amended, `agent_hub.scheduler.core.AFTER_ANSWER`)."""
+
+
+def placed_after_the_answer(response: httpx.Response) -> None:
+    """After the answer of a route that leaves its new main session for the scheduler's worker (`PLACING_ROUTES`):
+    wait until the worker ran (`agent_hub.scheduler.signals.wait`), so the caller reads the placement when the call
+    returned, as `inline_decisions` does for the access worker. The worker runs on its own thread as in production, and
+    its statements count under `signal scheduler`, never under the route. Not while a test holds the worker
+    (`tests/platform/hub/scheduler_hold.SCHEDULER_HELD`). Only these routes: each takes the global audit lock itself,
+    so a test that holds that lock calls neither, and the wait never meets a placement that waits for the test."""
+    from agent_hub.scheduler import signals as scheduler_signals  # noqa: PLC0415 - imported with the app's areas
+
+    request = response.request
+    if request.method == "POST" and PLACING_ROUTES.fullmatch(request.url.path) and not SCHEDULER_HELD.is_set():
+        scheduler_signals.wait()
+
+
 class _Inline:
-    """The notification worker of `agent_hub.models.pending` and `agent_hub.usage.frames` in a test: queued work runs
-    at once, on the thread that sent the signal, with the test hub's context - after the commit of the call that left
-    it, as the worker runs it, so the call's caller reads the decisions and the frames when the call returned."""
+    """The notification worker of `agent_hub.models.pending`, `agent_hub.usage.frames` and
+    `agent_hub.release.review_close` in a test: queued work runs at once, on the thread that sent the signal, with the
+    test hub's context - after the commit of the call that left it, as the worker runs it, so the call's caller reads
+    the decisions, the frames and the closed task when the call returned."""
 
     def __init__(self, context: Any) -> None:
         self.context = context
@@ -1018,9 +1042,10 @@ class _Inline:
 def _worker_of_the_areas(worker: Any) -> Iterator[None]:
     """`worker` as the notification worker of the areas that leave work for after an answer, until the block ends."""
     from agent_hub.models import pending  # noqa: PLC0415 - imported with the app's areas
+    from agent_hub.release import review_close  # noqa: PLC0415 - imported with the app's areas
     from agent_hub.usage import frames  # noqa: PLC0415 - imported with the app's areas
 
-    areas = (pending, frames)
+    areas = (pending, frames, review_close)
     kept = [getattr(area, "worker") for area in areas]  # noqa: B009 - the modules' worker, swapped for the test
     for area in areas:
         setattr(area, "worker", worker)  # noqa: B010

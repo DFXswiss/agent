@@ -20,7 +20,7 @@ and an optional value (versions, counts, seconds; never a secret). The order is 
 - `guest_stand` (HOT-38): ok `supported` (value: the VMs); warn `guest_unsupported` (value: the VMs whose guest is
   below the runner's minimum while the current golden reaches it, `vm.guest_stand`).
 - `golden_disk` (HOT-38): ok `measured` (value: MiB of all golden instances); warn `unused` (value: the goldens the
-  clean-up removes: neither current nor previous, no VM, not being built).
+  clean-up removes: not current, no VM, not being built).
 - `landlock`: ok for Landlock ABI >= 4 in the golden's build record; warn `record_missing`; fail for ABI < 4.
 - `login_cli`: the host program of the subscription login (`LOGIN_ARGV`, default `claude setup-token`, 05 section
   11.2), looked up with the login's own `relay.resolve` in the daemon's `PATH` (the `PATH` of the installed

@@ -14,6 +14,11 @@ Amended 2026-12-15 by rule E-88 ([ADR-1316](1316-hub-work-runs-only-on-the-hub.m
 Superseded in part by [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (work package P9a, #1965, decision D-4): the branch keeper is gone, so no keeper round waits below the reserve or skips while an operation waits for GitHub (§4);
 the conflict watch (and the moved-target check until ADR-1316 P9b) read in its place under the meter type `keeper`, and at a low quota (`client.low()`) the watch skips a link for the round (`checking`, reason `quota`) instead of waiting, as ADR-798's status line says.
 `Pipeline.github_waiting` was removed with its only caller, the keeper (`skipped reason=github_waiting`).
+Superseded in part on 2026-12-26 by rule [E-96](../KONZEPT.md#e-96) ([ADR-2020](2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md)): a runner device only hosts Lima VMs and looks the same after every one of them, so no archive is kept on it (§2, "Archives" and "Contents of a merge").
+Every `github.checkout` downloads its commit into the scratch directory of the operation (one counted request, where a kept archive cost none), and a merge that misses more than 20 contents downloads the archive of the base, then of the head.
+The rule of 2026-12-01 this decision quotes named no scarcity of storage; the rule of 2026-12-26 is the later one and decides what lies on a device.
+A cache of archives, should the meter show that it is needed, belongs to the central executor (ADR-538 P4).
+Amended on 2026-12-26 (#3055, last addendum): Git data - refs, commits, trees, contents, archives and comparisons - travels over the Git protocol, which GitHub does not count, and REST is the way back (§2).
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no
@@ -284,3 +289,116 @@ Three things were missing:
   eleven minutes in `received` of that night fit the commit's pre-check waiting for a slot of the queue above (its
   workspace export ran inside `heavy.slot(..., "commit_export")` with the guest connection already open); which error
   ended it only the runner's `precheck_failed` line of that time names - the answer did not.
+
+## Addendum (2026-12-26: every Git object is asked for once)
+
+On 2026-12-26 the installation's 7850 requests of one hour were used up at 19:40 UTC, and 4886 reads were held until 20:00.
+`github.merge_base` took 1352 counted requests for 106 operations (12.8 each), 744 of them `GET /git/blobs/{sha}`, and `github.bundle` 233 for `GET /commits/{ref}`.
+
+Two causes, both in how section 2 was built:
+
+- **One bound for two kinds of answers.**
+  The recursive listing of a repository of 38 768 entries is 9.97 MB as GitHub sends it, and every commit and every merge keeps new ones (#2452).
+  About 25 of them fill 256 MiB, so they drove out blobs, comparisons and the answers with an `ETag`, and all of these were counted again.
+- **One counted request per missing content.**
+  Up to 20 missing contents were read one by one.
+
+Decided:
+
+1. **Two bounds** (`quota.ResponseCache`): the objects named by their SHA have 256 MiB of their own (`OBJECT_BYTES`), the answers with an `ETag` keep theirs (`CACHE_BYTES`), and neither drives out the other.
+2. **Objects are kept compressed** (`quota.pack`) and without GitHub's headers: the listing above takes 1.55 MB instead of 9.97 MB, so the same bound holds about six times as many.
+3. **Missing contents come with one Git fetch** (`objects.fetch`): `git-upload-pack`, protocol version 2, one `want` per blob, as `github.bundle` fetches its pack.
+   GitHub does not count Git traffic against the REST quota.
+   Each content is checked against its SHA; what the fetch does not bring is read as before, from an archive or over REST.
+4. **A commit is resolved once** (`objects.commit_sha`): a full SHA that GitHub named as a commit of the repository in an earlier answer needs no `GET /commits/{ref}`.
+   The daemon remembers up to 100 000 of them by repository.
+   A name gives no access: the operation has read the repository with its own identity before and reads the content with it afterwards.
+5. **The workflow files of a pushed commit come from its kept listing** (`push._workflow_files`): the check whether an App's push needs `workflows: write` (ADR-681 section 2) read that directory once per push, 174 counted requests in that hour.
+6. **A push compares only commits the daemon did not make** (`push._made`): GitHub's answer to the creation of a commit names its parents and its verification, and the daemon keeps that answer (`commit.keep_made`).
+   When they lead from the pushed commit back to the branch's tip, the push is a fast-forward, and the kept listings of both ends tell whether a workflow file changed.
+   Each push sent one counted `GET /compare/{tip}...{sha}` for that, 173 in that hour.
+   GitHub still refuses a move that is no fast-forward itself (`force: false`).
+7. **In memory only.**
+   The kept objects live in the daemon, across operations and sessions, and end with it.
+   A runner device keeps nothing of an ended VM ([E-96](../KONZEPT.md#e-96)), which is why the archives on its disk left with #2797; a store on disk belongs to the central executor.
+
+Rows R-078, R-079, R-080, R-081, R-090 and R-104 of the [request inventory](../github-request-inventory/runner-operations.md) changed (note 23 there).
+
+## Addendum (2026-12-26: Git data travels over the Git protocol)
+
+In the hour from 20:00 UTC of that day, 2402 of the 4277 counted requests of the first 17 minutes moved Git data: commits, trees, blobs, archives, comparisons and refs.
+GitHub counts such a request over its REST API; it does not count the requests of Git's own smart HTTP protocol.
+The owner's target is a tenth of the requests ("Wir müssen 90% einsparen, wir brauchen mindestens Faktor 10.").
+
+This decision (#3055) replaces "`git` over HTTPS [...] stay not taken" of stage 2 and the judgement of [ADR-798](798-github-limit-never-holds-up-work.md) on it; the `git` binary is still not used.
+ADR-798 found the gain small, because a commit of text files costs two writes; the meter shows now that the reads before and after those writes are the larger part.
+
+Decided:
+
+1. **Every transfer of Git data uses smart HTTP**: `git-upload-pack` of protocol version 2 to read, `git-receive-pack` to write (`gitdata`, `gitsend`, `objects`, `archives`).
+2. **What a fetch told is not asked again.**
+   The commits, their trees, parents and times stay in the daemon's memory by repository (`quota.ResponseCache.graph`), the listings of trees with the kept objects.
+   Merge bases, ancestry, fast-forwards and changed workflow files are computed from them (`gitdata.merge_base`, `gitdata.contains`, `push._changed`).
+   A question is never answered from a history that is cut where the missing part could change the answer.
+3. **Every object is checked**: it is read under the ID its content has, so nothing is taken for the object asked for but itself.
+4. **A commit keeps one request**, `POST /repos/{r}/git/commits`.
+   GitHub signs the commit of an App only there ([ADR-681](681-github-app-company-identity.md) section 4), and there it takes the SSH signature of a person's or company's key.
+   A commit pushed over Git would carry a person's signature as well, but an App has no key of its own whose signature GitHub calls verified.
+5. **Its content comes before it with one push of a temporary ref** (`gitsend.held`), `refs/agent/transfer/<UUIDv7>`.
+   No branch or tag rule, pull request or workflow can mean a ref outside `refs/heads/` and `refs/tags/`.
+   The ref is deleted when the request is done, also when it failed; one a daemon left behind is deleted with the next one after an hour.
+6. **A branch is created and moved with a push of the ref alone** (`gitsend.move`), from exactly the commit the operation saw.
+   GitHub compares that commit under its lock, so a branch that moved meanwhile is refused and never overwritten.
+   The rules of the repository for a branch hold for a push as for the REST request, and the operation's own checks before it do not change.
+7. **The way over REST stays as the way back.**
+   When the Git protocol does not answer, for whatever reason, the operation sends the requests of before, whose answers and refusals the session sees.
+   So nothing here depends on a behaviour GitHub does not document.
+8. **The token** goes as HTTP Basic credential to the configured web host only, without a redirect; it is in no message and no log line and reaches no VM.
+
+### Counted requests per operation
+
+The figures are asserted by `tests/platform/runner/github/test_git_bounds.py`, each operation in a daemon that keeps nothing yet; "before" is the way over REST with the same work.
+The read of the repository itself (`GET /repos/{r}`, kept for minutes for all operations) is not in them.
+
+| Operation | Work of the test | Before | After | What remains |
+|---|---|---|---|---|
+| `github.checkout` | a branch | 2 | 0 | - |
+| `github.merge_base` | six files changed on both sides | 19 | 1 | the pull request, no Git data |
+| `github.commit` | one text, one binary file | 5 | 1 | `POST git/commits` |
+| `github.push` | a new branch | 2 | 0 | - |
+| `github.create_branch` | from a branch | 2 | 0 | - |
+| `github.bundle` | two branches | 2 | 0 | - |
+| `github.rebase` | three commits, three merged files | 26 | 3 | `POST git/commits` per commit |
+| all | | 58 | 5 | a factor of 11.6; Git data alone 57 to 4, 14.3 |
+
+Applied to the measured 17 minutes, the 2402 requests of these operations become the 136 `POST git/commits`, a factor of 17.7.
+That is an estimate from the measurement and the bounds above, not a measurement; the meter names the new figure after the release.
+
+The whole traffic of the installation does not reach a factor of 10 with this alone.
+Git data was 56 % of it; the rest are the states of pull requests, checks and logs, which ADR-2032 takes from the hub's mirror (#3054).
+
+### What stays over REST, and why
+
+- `POST git/commits`, one per commit: point 4.
+- `GET compare` or `GET commits/{sha}`, one per push: only for commits this daemon did not make, since only GitHub knows whether it calls a signature valid.
+- `GET commits/{short SHA}`: the Git protocol cannot complete a short SHA.
+- `GET compare` of `github.workflow_dispatch`: its rules read the changed files with their former names as GitHub names them (ADR-1259).
+- `POST forks` and `POST merge-upstream`: no Git data.
+
+### What GitHub documents and what it does not
+
+- Documented: a commit an App makes over REST without an author, a committer or a signature is signed by GitHub; protocol version 2 and its filters.
+- Observed, not documented: GitHub does not count Git traffic against the REST quota.
+- Not documented: refs outside `refs/heads/` and `refs/tags/`, and that `POST git/commits` sees a tree that came with a push.
+  Point 7 covers both.
+- GitHub recommends at most six pushes a minute per repository, and names no refusal beyond it.
+  A commit costs two pushes, the content and the deletion of its ref, and a move of a branch one.
+  In a busy hour that is more than recommended; moving the branches over REST instead would halve the saving of commits and pushes (a factor of 8.8 on the measured operations).
+  A refused push falls back to REST and is counted there.
+
+### Consequences
+
+- A file with the attribute `export-ignore` is in a checkout now, as in a clone; GitHub's archive leaves it out.
+- Nothing is written to a device beyond the scratch directory of the operation (E-96), and what is kept goes with the daemon.
+
+Note 24 of the [request inventory](../github-request-inventory/runner-operations.md) names the rows this changes.

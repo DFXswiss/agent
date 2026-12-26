@@ -10,14 +10,16 @@ tasks, 500,000 ended and 20,000 resting main sessions), and the writer's own sub
 and columns the hub had before #1992 are written, so the file runs on the base unchanged.
 
 Measured at the hub as ADR-1191 section 2 says (`HubTime`), `TRIES` calls each: `POST /v1/tasks` (a new task and its
-main session, placed in the request), then for each of those tasks, its main session ended, a follow-up
-`POST /v1/tasks/{task}/prompts` (a new main session, placed in the request). Printed per call; the test fails on a
+main session, placed by the scheduler's worker right after the answer since ADR-2431 decision 9 as amended, #2763),
+then for each of those tasks, its main session ended, a follow-up `POST /v1/tasks/{task}/prompts` (a new main session,
+placed after the answer as well). Printed per call; the test fails on a
 call over 100 ms, the first call of each route included (the slowest: it meets the caches the seed and `quiet` left
 cold, V7 of `docs/platform/hub-call-inventory/V7.md`).
 
-Counted as well, independent of the machine: each call reads the disk reservations of the candidates once
-(`diskroom.RESERVED_SQL`, after the placement lock in `load.refreshed`); the placement read them twice before V7's
-repair, the first time for nothing.
+Counted as well, independent of the machine: each call's placement reads the disk reservations of the candidates once
+(`diskroom.RESERVED_SQL`, after the placement lock in `load.refreshed`), on the worker (`WORKER`); the placement read
+them twice before V7's repair, the first time for nothing. The figures before and after the placement left the request
+are measured by `test_placement_after_answer_timing.py`.
 
 The hub's pool is the served hub's (`served_pool`: `open_served_pool` where the code has it, else `open_pool` with the
 general lane as `agent_hub.app` opened it before), so the browser's calls borrow from the general lane as in
@@ -93,6 +95,10 @@ _ENDED = "UPDATE hub.session SET state = 'stopped', ended_at = %s WHERE task_id 
 CREATE = "POST /v1/tasks"
 PROMPT = "POST /v1/tasks/{task}/prompts"
 """The owners of the two routes' statements in the hub's own timing (`agent_hub.http.timing.Owner.name`)."""
+WORKER = "signal scheduler"
+"""The owner of the statements of the scheduler's worker, which places the main session of both routes right after
+their answer (ADR-2431 decision 9 as amended); the test client waits for it after each call
+(`tests/platform/hub/conftest.placed_after_the_answer`), so each call's placement is counted before the next call."""
 
 
 RESTARTS = 5
@@ -214,13 +220,13 @@ def test_the_calls_that_place_a_main_session_answer_within_100_ms_at_production_
         tasks.append(response.json()["task"]["task_id"])
 
     figures: dict[str, list[float]] = {}
-    reads = {CREATE: _reservation_reads(CREATE), PROMPT: _reservation_reads(PROMPT)}
+    reads = {CREATE: _reservation_reads(WORKER), PROMPT: 0}
     figures["POST /v1/tasks"], _client = _at_hub(hub_time, created)
-    reads[CREATE] = _reservation_reads(CREATE) - reads[CREATE]
+    reads[CREATE] = _reservation_reads(WORKER) - reads[CREATE]
     placed = desk.rows(
         "SELECT count(*) FROM hub.session WHERE task_id = ANY(%s::uuid[]) AND device_id IS NOT NULL", tasks
     )
-    assert placed[0][0] == TRIES, "every new task's main session is placed in the request"
+    assert placed[0][0] == TRIES, "every new task's main session is placed after the answer"
     for task in tasks:
         desk.execute(_ENDED, hub.clock(), task)
     remaining = iter(tasks)
@@ -228,12 +234,15 @@ def test_the_calls_that_place_a_main_session_answer_within_100_ms_at_production_
     def prompted() -> None:
         _ok(desk.prompt(writer, next(remaining)))
 
+    reads[PROMPT] = _reservation_reads(WORKER)
     figures["POST /v1/tasks/{task}/prompts (new main session)"], _client = _at_hub(hub_time, prompted)
-    reads[PROMPT] = _reservation_reads(PROMPT) - reads[PROMPT]
+    reads[PROMPT] = _reservation_reads(WORKER) - reads[PROMPT]
     created_again = desk.rows(
-        "SELECT count(DISTINCT task_id) FROM hub.session WHERE task_id = ANY(%s::uuid[]) AND state <> 'stopped'", tasks
+        "SELECT count(DISTINCT task_id) FROM hub.session WHERE task_id = ANY(%s::uuid[]) AND state <> 'stopped'"
+        " AND device_id IS NOT NULL",
+        tasks,
     )
-    assert created_again[0][0] == TRIES, "every follow-up created a main session"
+    assert created_again[0][0] == TRIES, "every follow-up created a main session, placed after the answer"
     after_restart: list[float] = []
     for _ in range(RESTARTS):
         _restart(hub.pool)
@@ -259,6 +268,7 @@ def test_the_calls_that_place_a_main_session_answer_within_100_ms_at_production_
     print(f"E-87 disk reservation reads per {TRIES} calls: {reads}")
     over = {name: max(values) for name, values in figures.items() if max(values) > BOUND}
     assert not over, over
-    # one read of the disk reservations per placement, after its lock (V7): the read before it was replaced unread
+    # one read of the disk reservations per placement, after its lock (V7), on the scheduler's worker after each answer
+    # (ADR-2431 decision 9 as amended): the read before it was replaced unread
     assert reads == {CREATE: TRIES, PROMPT: TRIES}, reads
     central_images.check()  # switch on: one `IMAGE_BUILDS` per occupancy count; off: none

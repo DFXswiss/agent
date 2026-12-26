@@ -120,6 +120,7 @@ AUTO_MERGE_REASONS = (
     "not_core",
     "not_read_yet",
     "unread",
+    "not_admin",
     "not_eligible",
     "closed",
     "waits_for",

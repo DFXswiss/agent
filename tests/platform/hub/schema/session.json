@@ -114,7 +114,9 @@
     ["session_open_delta_change", "A", ["update"], "session_open_delta"],
     ["session_open_delta_delete", "A", ["delete"], "session_open_delta"],
     ["session_parent_device", "O", ["row", "before", "insert", "update"], "session_parent_device"],
-    ["session_children_device", "O", ["row", "update"], "session_children_device"]
+    ["session_children_device", "O", ["row", "update"], "session_children_device"],
+    ["session_figure_session", "A", ["row", "insert", "delete"], "session_figure_session"],
+    ["session_figure_session_change", "A", ["row", "update"], "session_figure_session"]
   ],
   "notes": {
     "columns": [

@@ -27,9 +27,10 @@ by `decisions.browser.live_max_kbps`) that posts sealed frames to the hub with t
 workgroup's current key (`HubLink`) and runs the screencast over the slot's `limactl shell`.
 
 Work images: in self mode the stopped image instance in the runner's Lima home is the clone base of every slot. With
-slot accounts each slot keeps its own base `<prefix>wbase-<image hash>` in its Lima home, created from the image's
-exported disk in `IMAGES_DIR` (readable by the slot accounts) on first use (`image.base_suffix`); the daemon deletes
-the base of an image `image build` retired (`WorkVms._delete_orphans`, HOT-60).
+slot accounts a slot with a VM has its own base `<prefix>wbase-<image hash>` in its Lima home, created from the image's
+exported disk in `IMAGES_DIR` (readable by the slot accounts) before the clone (`image.base_suffix`); the daemon deletes
+it with the slot's last VM (`WorkVms._end_bases`), and the base of an image `image build` retired
+(`WorkVms._delete_orphans`, HOT-60).
 """
 
 from __future__ import annotations
@@ -53,6 +54,7 @@ from typing import Any
 
 from agent_runner import admission, bulkio, spawner, vm_size
 from agent_runner.billing import state as billing_state
+from agent_runner.contexts import store as context_store
 from agent_runner.crypto.encoding import parse_time
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import is_uuid7
@@ -80,7 +82,7 @@ from agent_runner.vm.capacity import (
     physical_memory_mib,
     vm_footprint_mib,
 )
-from agent_runner.vm.lima import LimaError, blocking
+from agent_runner.vm.lima import Lima, LimaError, blocking, settled
 from agent_runner.vm.pool import warm_pool_named, warm_pool_unreadable
 from agent_runner.workvm import accounts, firewall, image, lifetime, records, resultfiles, test_rule, volume, work_cap
 from agent_runner.workvm.browser import Browsers, BrowserSettings
@@ -90,6 +92,7 @@ from agent_runner.workvm.jobs import WorkVmError
 from agent_runner.workvm.manager import (
     ASK_AGAIN_S,
     NO_ANSWER,
+    PLACED,
     VOLUME_POLL,
     Deps,
     GuestGrant,
@@ -99,6 +102,7 @@ from agent_runner.workvm.manager import (
     WorkVms,
 )
 from agent_runner.workvm.manager import port_free as manager_port_free
+from agent_runner.workvm.placed_source import Party, PlacedShell, PlacedSource
 from agent_runner.workvm.records import WorkVm
 from agent_runner.workvm.shell import SlotCommand, VmShell
 from agent_runner.workvm.testrun import Store, TestRuns
@@ -177,6 +181,13 @@ def _placed_served(context: Any) -> bool | None:
     return served(context)
 
 
+def _placed_party(context: Any) -> Party | None:
+    """This device as the source of a placed work VM's calls (ML-18, `agent_runner.runplace.wiring.party_for`)."""
+    from agent_runner.runplace.wiring import party_for  # noqa: PLC0415 - the placed runs import the work VMs
+
+    return party_for(context)
+
+
 def _placement_cancel(context: Any) -> Any:
     """Tell the hub to end the attempt of a placed run that ended in a restart (`TestRuns.reconcile`)."""
 
@@ -248,6 +259,8 @@ GUEST_HUB = re.compile(r"https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?")
 """The form of the hub's origin of the answer (its `pattern`, matched whole; `GUEST_HUB_LENGTH` its `maxLength`)."""
 GUEST_HUB_LENGTH = 256
 """The most characters of the hub's origin the contract allows (`maxLength`)."""
+PLACEMENT_FIELDS = ("placement_id", "device_id", "placement_state", "reason")
+"""What the answer `placed` of a work start names (`contracts/api/device-work-start.response.json`)."""
 IMPOSSIBLE = "impossible"
 """The hub's final answer to a work start that no device of its session can ever hold (WORK-DISK.md)."""
 IMPOSSIBLE_TEXT = "No device this session may use can ever hold the disk of this VM size. Ask for fewer cores."
@@ -381,7 +394,8 @@ class HubLink:
         (no device the session may use can ever hold the VM's disk), retryable with `wait` (the hub's backstop ended
         this ticket's wait). The state `grant_yield` (`manager.GRANT_YIELD`) is a grant with the hub's order to give the
         ready agent pool's disk to the start. An answer that names why the start waits (`held_back`, ML-16) is handed
-        on as it is, state and `held_back` alone (`manager._hub_held` keeps them); every other answer as its state."""
+        on as it is, state and `held_back` alone (`manager._hub_held` keeps them), and so is the answer `placed` with
+        its placement (ML-18, `placed_source`); every other answer as its state."""
         try:
             result = await self.post("/v1/device/work-start", body)
         except HubTransportError:
@@ -406,6 +420,8 @@ class HubLink:
                 retry_after=ASK_AGAIN_S if waited else None,
                 message=str(result.get("message") or IMPOSSIBLE_TEXT)[:400],
             )
+        if state == PLACED:  # the VM is on the device the hub chose: the answer goes on with its placement (ML-18)
+            return {name: result.get(name) for name in ("state", *PLACEMENT_FIELDS)}
         held = result.get("held_back")
         if isinstance(held, Mapping):
             return {"state": state, "held_back": held}
@@ -746,9 +762,12 @@ class Bases:
     A base has the disk `disk_gib`: the smallest disk of the device class's table, so every clone grows it
     to exactly the disk of its cores (rule E-84, ADR-1085 D3), but never less than the exported disk of the
     image - Lima creates no disk smaller than its source image ("specified size ... is smaller than the
-    original image size"), and the image has the disk of its build VM (`images/workvm.yaml`). Its template
-    `<image>.yaml` is written again whenever its `disk:` differs (a template from before has the image's
-    50 GiB). A base of a larger disk than that (made before) is deleted and created again: the start that
+    original image size"), and the image has the disk of its build VM (`images/workvm.yaml`). Its template is
+    written for its creation alone and removed after it, so a VM leaves no file beside the exported disk; the one a
+    crash of the daemon left goes at its next start (`clear_templates`).
+    A caller holds the slot's base lock (`WorkVms._base_lock`), and a cancelled one leaves only once the deletion or
+    the creation of its base ended (`lima.settled`).
+    A base of a larger disk than that (made before) is deleted and created again: the start that
     asks holds the slot, so no other clone from this slot's base is in flight, and a clone made from it
     before is a copy of its own (`runner.workvm.base.replaced`). When the deletion fails the base stays and
     the clone keeps its larger disk (`WorkVms._clone_disk`, `runner.workvm.base.replace_failed`).
@@ -799,7 +818,7 @@ class Bases:
         found = await blocking(lima.get, name)  # before every clone: never in the default pool (`lima.blocking`)
         if found is not None and found.disk_bytes > wanted * GIB:
             try:
-                await blocking(lima.delete, name)
+                await settled(lima.delete, name)
             except LimaError as error:
                 self.log(f"runner.workvm.base.replace_failed slot={slot} code={error.code}")
             else:
@@ -813,20 +832,30 @@ class Bases:
             if not await bulkio.run(disk.is_file):
                 self.log(f"runner.workvm.base.failed slot={slot} path={disk}")
                 raise WorkVmError("workvm_image_missing", image)
-            path = self.images / f"{image}.yaml"
-            await bulkio.run(self._write_spec, path, disk, wanted, slot)
-            await blocking(lima.create, name, str(path))
+            path = self.images / f".{image}.{slot}.yaml"  # one per slot: another slot may create its base meanwhile
+            await settled(self._create, lima, name, path, disk, wanted)
         return name
 
-    def _write_spec(self, path: Path, disk: Path, wanted: int, slot: int) -> None:
-        """Write the base template `path` when it is missing or differs (class docstring); file work (`bulkio.run`)."""
-        text = base_template(self.template.read_text(encoding="utf-8"), disk, wanted)
-        if path.exists() and path.read_text(encoding="utf-8") == text:
-            return
-        part = path.with_name(f".{path.name}.{slot}.part")  # slots may write it at once: never half a file
-        part.write_text(text, encoding="utf-8")
-        part.chmod(0o644)
-        part.replace(path)
+    def _create(self, lima: Lima, name: str, path: Path, disk: Path, wanted: int) -> None:
+        """Create the base from its template `path`, readable for the slot account and gone once Lima ended; one call
+        of the pool of `limactl` calls, so no cancelled caller parts the template from the creation that reads it."""
+        try:
+            path.write_text(base_template(self.template.read_text(encoding="utf-8"), disk, wanted), encoding="utf-8")
+            path.chmod(0o644)
+            lima.create(name, str(path))
+        finally:
+            path.unlink(missing_ok=True)
+
+    async def clear_templates(self, slot: int) -> None:
+        """Remove the templates of the slot's bases a crashed daemon left (class docstring); the caller holds the
+        slot's base lock, so none of them is in use. Nothing in self mode."""
+        if self.images is not None:
+            await bulkio.run(_unlink_all, self.images, f".*.{slot}.yaml")
+
+
+def _unlink_all(directory: Path, pattern: str) -> None:
+    for path in directory.glob(pattern):
+        path.unlink(missing_ok=True)
 
 
 def _file_size(path: Path) -> int | None:
@@ -1098,29 +1127,43 @@ def disk_measured_of(
         disks.append(diskfit.Disk(in_flight() * GIB_BYTES, None, work_volume=False))
         # the work VMs - also a stopped one, whose resume is judged by nobody else (`_resume_queued`), so what it
         # may still take stays reserved for it - and the pool entries, each beside its slot's base of its image
-        by_slot: dict[int, list[tuple[str, int, str | None]]] = {}
-        for slot, name, gib, of_image in [
-            *((int(w["slot"]), str(w["lima_name"]), int(w["disk_gib"]), w.get("image")) for w in works),
+        by_slot: dict[int, list[tuple[str, int, str | None, bool]]] = {}
+        for slot, name, gib, of_image, boots in [
+            *(
+                (int(w["slot"]), str(w["lima_name"]), int(w["disk_gib"]), w.get("image"), w["state"] == "starting")
+                for w in works
+            ),
             # a pool entry with the disk its clone really got (#1858: one of an older, larger base keeps it), as
             # `records.disk_in_use` books it; `pool_gib` only for an entry made before the runner recorded it
             *(
-                (entry.slot, entry.lima_name, pool_gib if entry.disk_gib is None else int(entry.disk_gib), entry.image)
+                (
+                    entry.slot,
+                    entry.lima_name,
+                    pool_gib if entry.disk_gib is None else int(entry.disk_gib),
+                    entry.image,
+                    entry.state == "starting",
+                )
                 for entry in pool
             ),
         ]:
-            by_slot.setdefault(slot, []).append((name, gib, None if of_image is None else base_of(str(of_image))))
+            base = None if of_image is None else base_of(str(of_image))
+            by_slot.setdefault(slot, []).append((name, gib, base, boots))
+        # the VMs being started, whose blocks the free space does not show yet (`diskfit.Figures.room_mib`)
+        starting: list[tuple[int, bool]] = [(in_flight(), False)]
         for slot, entries in by_slot.items():
             where = work_home(slot)
             on_work = where is not None and where.startswith(work_root + "/")
             # each instance and base once, in the order the rows came (a slot's call names them all at once)
             names = list(
-                dict.fromkeys([*(name for name, _, _ in entries), *(b for _, _, b in entries if b is not None)])
+                dict.fromkeys([*(name for name, _, _, _ in entries), *(b for _, _, b, _ in entries if b is not None)])
             )
             if slot_allocated is not None:
                 found = dict(slot_allocated(slot, names))
             else:
                 found = {name: None if where is None else measure(where, name) for name in names}
-            for name, gib, base in entries:
+            for name, gib, base, boots in entries:
+                if boots:
+                    starting.append((diskfit.start_gib(gib), on_work))
                 shared = None if base is None else found.get(base)
                 disks.append(diskfit.Disk(gib * GIB_BYTES, found.get(name), work_volume=on_work, shared_bytes=shared))
         # the container's size from the same read (FREE-FIGURE.md): the whole of the hub's disk share, measured only
@@ -1129,6 +1172,7 @@ def disk_measured_of(
             work[1] if limited and work is not None else None,
             disks,
             None if container is None else container[0],
+            starting,
         )
 
     async def disk_measured_now(pool_gib: int) -> diskfit.Figures | None:
@@ -1139,6 +1183,19 @@ def disk_measured_of(
         return await asyncio.to_thread(read, pool_gib, vms, goldens, works, pool)
 
     return disk_measured_now
+
+
+def checkpointed_of(db: Any) -> Callable[[Sequence[str], datetime | None], Awaitable[bool]]:
+    """`Deps.checkpointed`: nothing holds the newest checkpoint of any of the sessions (`checkpoint_holds` of
+    `contexts.store`), and with `since` each was taken after it (`saved_since`)."""
+
+    async def checkpointed(session_ids: Sequence[str], since: datetime | None) -> bool:
+        async with db.connection() as conn:
+            holds = await context_store.checkpoint_holds(conn, list(session_ids))
+            saved = since is None or await context_store.saved_since(conn, list(session_ids), since)
+        return saved and all(reason is None for reason in holds.values())
+
+    return checkpointed
 
 
 ALLOCATED_TTL_S = 30.0
@@ -1153,7 +1210,7 @@ class SlotAllocations:
     directories as the slot's wrapper last answered them (`SlotCommand.allocated`).
 
     Reading (`__call__`) never starts a process: the figures are asked also under the device's one admission lock
-    (`WorkVms._disk_fits`, `Pool.disk_room_gib` through `VmEnv.figures`, both inside `slot_lock`), where a `sudo` and a
+    (`WorkVms._disk_fits`, `Pool.disk_room_mib` through `VmEnv.figures`, both inside `slot_lock`), where a `sudo` and a
     `du` per slot would hold every start of the device. It answers the last known value - None for a name never
     answered, which counts in full - and notes the name as wanted. `refresh` asks the wrappers for the wanted names
     whose answer is older than `ttl`, outside every lock: the daemon task `workvm_disk` runs it every
@@ -1319,7 +1376,17 @@ def workvms_for(context: Any) -> WorkVms | None:
 
     shell_log = _logger(context)
 
-    def shell_for(vm: WorkVm) -> VmShell:
+    placed = PlacedSource(
+        db=db,
+        storage_key=lambda: service.env.storage_key,
+        post=HubLink(context).post,
+        party=functools.partial(_placed_party, context),
+        log=shell_log,
+    )
+
+    def shell_for(vm: WorkVm) -> VmShell | PlacedShell:
+        if vm.remote_placement is not None:  # on another device: its calls go there (ML-18)
+            return placed.shell(vm)
         return VmShell(command, vm.slot, vm.lima_name, log=shell_log)
 
     settings = Settings(
@@ -1391,6 +1458,7 @@ def workvms_for(context: Any) -> WorkVms | None:
     )
     deps = Deps(
         start_request=HubLink(context).start_request,
+        placed=placed,
         guest_links=lambda: guest_links_named(service.env.desired),
         guest_links_unreadable=lambda: guest_links_unreadable(service.env.desired),
         guest_link=HubLink(context).guest_link,
@@ -1403,6 +1471,7 @@ def workvms_for(context: Any) -> WorkVms | None:
         shell_for=shell_for,
         base_for=bases,
         base_disk_gib=bases.disk_gib,
+        clear_templates=bases.clear_templates,
         boundary_ok=boundary,
         boundary_holds=boundary.holds,
         free_memory_mib=free_memory_mib,
@@ -1451,6 +1520,7 @@ def workvms_for(context: Any) -> WorkVms | None:
         spawn=spawn,
         audit=audit,
         port_free=manager_port_free,
+        checkpointed=checkpointed_of(db),
     )
     return install(context, WorkVms(deps))
 
