@@ -481,8 +481,8 @@ class RegistrationRequest(Strict):
         """The error code comes exactly with `local_check: "rejected"` (the contract's `oneOf`); `label_ci` and
         `review_once` only with `local_check: "passed"` (the contract's `oneOf`); `mac_booking` only with a
         `mac.request` that passed; `dispatch_pull` only with a `github.workflow_dispatch` that passed; `task_capture`
-        only with a `task.capture` that passed; `pull_note` only with a `pull.*` type that passed; `handover`, `boot_key` and `boot_sig` together, and only with
-        `local_check: "passed"`."""
+        only with a `task.capture` that passed; `pull_note` only with a `pull.*` type that passed; `handover`,
+        `boot_key` and `boot_sig` together, and only with `local_check: "passed"`."""
         if (self.local_check == "rejected") != (self.error_code is not None):
             raise HubError("request_invalid", detail={"pointers": ["/error_code"]})
         if self.label_ci is not None and self.local_check != "passed":
@@ -1037,8 +1037,8 @@ def _person_refusal(
     (ADR-1049 section 8, `agent_hub.milestones.operations.refusal`); so is a `task.todo_*` type, and a `task.todo_drop`
     is `denied` `rights_denied` - only a person drops a to-do (`agent_hub.records.operations.refusal`); a `task.capture`
     without its entry, for a target it may not name or beyond the bound of its task is refused by
-    `agent_hub.tasks.repairs.refusal`, and a `pull.note` or `pull.note_list` without its pull request, for one the hub
-    keeps no row of or beyond the bound of its task by `agent_hub.records.notes.refusal`."""
+    `agent_hub.tasks.repairs.refusal`, and a `pull.note` or `pull.note_list` without its pull request or for one the hub
+    keeps no row of by `agent_hub.records.notes.refusal`."""
     refused_milestone = milestone_ops.refusal(request.type, request.milestone_query, request.milestone_link)
     if refused_milestone is not None:
         return "rejected", refused_milestone
