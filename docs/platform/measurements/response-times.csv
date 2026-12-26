@@ -575,7 +575,7 @@ POST /v1/device/work-placements/cancel,2.0,2026-12-26T10:16:59.340Z,
 
 POST /v1/device/work-placements/report,2.7,2026-12-26T09:25:00.329Z,
 
-POST /v1/device/work-start,10.4,2026-12-26T10:57:26.211Z,
+POST /v1/device/work-start,54.1,2026-12-26T12:14:51.870Z,
 
 GET /v1/device/workgroups/{wg}/audit,135.1,2026-12-24T08:57:27.408Z,2027-01-24T00:00:00Z
 
