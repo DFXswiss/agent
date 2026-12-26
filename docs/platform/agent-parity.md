@@ -545,7 +545,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: deploy-approve
   - Screen: screens/deploy (a signature with one approval passkey that has not signed, over exactly the shown text, sealed to the device and the reader and stored in the target's mailbox, ADR-849 section 7)
-  - Command: `deploy sign --key --wg` (a signature with one Ed25519 SSH key that has not signed, over exactly the shown text, after the person's confirmation on a terminal, sealed to the device and the reader and stored; a passkey signature stays the person's gesture on the page, ADR-1528 section 3)
+  - Command: `deploy sign --key --wg` (a signature with one Ed25519 SSH key that has not signed, over exactly the shown text, after the person's confirmation on a terminal, sealed to the device and the reader and stored, a store the person confirms with the passkey when the hub asks, ADR-1750; a passkey signature stays the person's gesture on the page, ADR-1528 section 3)
   - State: done
 - Action: deploy-targets-list
   - Screen: screens/wg-settings (the section "Deploy targets": each target with its label, repository, gate target, the three fingerprints, the reader line and the people to ask, ADR-849 section 4)

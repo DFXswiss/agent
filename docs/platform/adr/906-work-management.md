@@ -11,6 +11,7 @@ Extends
 superseded, and the statements of existing documents the design changes are listed at the end of the Context.
 The
 open decisions of the owner are section 14.
+Amended 2026-12-26 by [ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md) section 12: the full lists named here read their further pages while scrolling, and no "Load more" exists.
 
 - [KONZEPT](../KONZEPT.md): [E-77](../KONZEPT.md#e-77), [E-41](../KONZEPT.md#e-41), [A22](../KONZEPT.md#a-22), [E-04](../KONZEPT.md#e-04), [E-26](../KONZEPT.md#e-26), [E-50](../KONZEPT.md#e-50), [E-58](../KONZEPT.md#e-58), [E-61](../KONZEPT.md#e-61), [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67), [E-70](../KONZEPT.md#e-70), [E-76](../KONZEPT.md#e-76)
 - Deviates from DESIGN.md: no

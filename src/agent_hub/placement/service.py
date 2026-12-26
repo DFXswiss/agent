@@ -50,7 +50,7 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK, AuditRow, append_audit
 from agent_hub.errors import HubError
 from agent_hub.platform.fleet import is_admin
 from agent_hub.platform.pause import OPERATOR_ROLES
@@ -205,6 +205,9 @@ def set_default(
         raise HubError("placement_forbidden", detail={"pointers": ["/device_id"]})
     if vm is not None:
         raise HubError("request_invalid", detail={"pointers": ["/vm_id"]})
+    # the workgroup default after the global audit lock, as the switch of a VM moves it
+    # (`agent_hub.vmswitch.service.apply_report`): never a default row held while waiting for the audit lock
+    connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
     connection.execute("DELETE FROM hub.wg_placement WHERE wg_id = %s", (wg_id,))
     pin = None
     _audit(
