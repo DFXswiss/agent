@@ -8,10 +8,11 @@
 //   release pull requests, with or without a task, also the ones the reader ignores; with a person only that person's),
 //   newest number first, as the hub answers them in pages of 50 (`GET /v1/orgs/{org}/pulls/open-list`); the count
 //   stands in the intro, a dash while the hub holds no current read, and then there is no row.
-// - The end of the windowed list reads the next page; how many pages are loaded stands in the address
-//   (`?pages=<n>`), so a reload, a link and the browser's back show the same rows, and a live frame, "Reload" or the
-//   20 s fallback reads the same pages again, one after the other in one read of the shared one-read-at-a-time hook of
-//   the landing page (`useOrgRead`): the pages the person asked for, never more (at most `MAX_PAGES`).
+// - The end of the windowed list reads the next page, and only that one: its rows follow the ones on screen. How many
+//   pages are loaded stands in the address (`?pages=<n>`), so a reload, a link and the browser's back show the same
+//   rows, and a live frame, "Reload" or the 20 s fallback reads the same pages again, one after the other in one read
+//   of the shared one-read-at-a-time hook of the landing page (`useOrgRead`): the pages the person asked for, never
+//   more (at most `MAX_PAGES`).
 // - The way back leads to the landing page with the chosen person and age, "All" named as `all`: an address of this page
 //   without a filter shows all, the landing page has defaults (`filters.ts`). Each number leads to the pull request on
 //   GitHub, a link the person follows; the page itself reads only the Agent API.
@@ -51,8 +52,9 @@ interface Row extends OpenPull {
   readonly repo: string;
 }
 
-/** The pages `pages` of the open pull requests of `repo`, read one after the other from the first, each page after
- *  the last number of the one before: the rows of every page and the count and `next` of the last one read. A page
+/** The pages `pages` of the open pull requests of `repo`, read one after the other from the first - or, with the
+ *  answer `held` of the pages before, only the ones that follow it -, each page after the last number of the one
+ *  before: the rows of every page and the count and `next` of the last one read. A page
  *  whose count the hub no longer holds (its read failed or went stale between two pages) ends the read with that
  *  answer and no row: never rows beside a dash. */
 async function readPages(
@@ -61,11 +63,13 @@ async function readPages(
   repo: string,
   pages: number,
   person: string | null,
-  age: string | null = null,
+  age: string | null,
+  held: OpenList | null,
 ): Promise<OpenList> {
-  let answer = await loadOpenList(tasks, org, repo, null, person, age);
+  let answer = held ?? (await loadOpenList(tasks, org, repo, null, person, age));
   const pulls = [...answer.pulls];
-  for (let page = 1; page < pages && answer.next !== null; page += 1) {
+  const first = Math.max(1, Math.ceil(pulls.length / OPEN_LIST_PAGE));
+  for (let page = first; page < pages && answer.next !== null; page += 1) {
     answer = await loadOpenList(tasks, org, repo, answer.next, person, age);
     if (answer.open === null) return { ...answer, pulls: [] };
     pulls.push(...answer.pulls);
@@ -142,21 +146,23 @@ export function RepoPullsScreen() {
   const whole = sortValue === 'oldest' || sortValue === 'updated';
   const pages = whole ? MAX_PAGES : pagesOf(pagesValue);
   const load = useCallback(
-    (tasks: TasksContext) => readPages(tasks, org, repo, pages, person, age),
+    (tasks: TasksContext, held: OpenList | null) => readPages(tasks, org, repo, pages, person, age, held),
     [org, repo, pages, person, age],
   );
-  // the read is the repository's and the person's: a further page keeps the rows on screen (the windowed list moves
-  // the focus to the first new row) and reads the pages again with one more; the newest `load` names the pages
+  // the read is the repository's and the person's: a further page keeps the rows on screen (a focus that waits at the
+  // end goes on to the first new row, any other stays) and is read alone; the newest `load` names the pages
   const read = useOrgRead<OpenList>(org, `${repo}\n${person ?? ''}\n${age ?? ''}`, ready ? load : null, (held) => {
     return held.next !== null && held.pulls.length < pages * OPEN_LIST_PAGE;
   });
-  const { reload } = read;
+  const { reload, further } = read;
   const asked = useRef(pages);
   useEffect(() => {
-    if (asked.current === pages) return;
+    const before = asked.current;
+    if (before === pages) return;
     asked.current = pages;
-    reload();
-  }, [pages, reload]);
+    if (pages > before) further();
+    else reload();
+  }, [pages, reload, further]);
   const answer = read.answer;
   // further pages are on their way, or failed, while the rows read are fewer than the pages asked for and the hub has
   // more
@@ -221,7 +227,7 @@ export function RepoPullsScreen() {
       failed={failed}
       {...(more && {
         onLoadMore: () => {
-          if (failed) reload();
+          if (failed) further();
           else if (!loading) setPages(String(pages + 1));
         },
       })}

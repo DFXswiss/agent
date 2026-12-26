@@ -834,7 +834,8 @@ describe('one entry "Pull Requests"', () => {
     const total = () => screen.getByTestId('open-pulls.repo.rows').getAttribute('data-total');
     await waitFor(() => expect(total()).toBe('55'));
     expect(router.state.location.search).toBe('?pages=2');
-    expect(list.reads.slice(-2)).toEqual(['repo=Example-Org%2FApp', 'repo=Example-Org%2FApp&after=6']);
+    // the first page is not read again for the second
+    expect(list.reads).toEqual(['repo=Example-Org%2FApp', 'repo=Example-Org%2FApp&after=6']);
     expect(screen.queryByTestId('open-pulls.repo.rows.older')).toBeNull();
     // a live frame reads the same two pages again, the rows kept
     const before = list.reads.length;
@@ -880,6 +881,98 @@ describe('one entry "Pull Requests"', () => {
     await waitFor(() => expect(list).toHaveAttribute('data-total', '55'));
     expect(screen.getByTestId('open-pulls.repo.rows')).toBe(list);
     expect(document.activeElement).toBe(list.querySelector('[data-key]'));
+  });
+
+  /** 210 open pull requests in five pages; a read of a page waits while `gate.held` is set, until `release`, which
+   *  may let it fail; `gate.down` fails the others. */
+  function serveFive(t: TaskWorld) {
+    const gate = { reads: [] as (number | null)[], held: false, waiting: [] as ((down: boolean) => void)[], down: false };
+    t.client.on(`GET /v1/orgs/${t.org}/pulls/open-list`, async (_body: unknown, target: string) => {
+      const value = new URL(target, 'https://hub.example').searchParams.get('after');
+      const after = value === null ? 211 : Number(value);
+      gate.reads.push(value === null ? null : after);
+      const down = gate.held ? await new Promise<boolean>((resolve) => gate.waiting.push(resolve)) : gate.down;
+      if (down) throw new Error('down');
+      const pulls = Array.from({ length: Math.min(50, after - 1) }, (_, index) => openPull(after - 1 - index));
+      const next = after - 50;
+      return { repo: 'example-org/app', open: 210, pulls, more: next > 1, next: next > 1 ? next : null };
+    });
+    const release = (down = false) =>
+      act(async () => {
+        gate.held = false;
+        for (const go of gate.waiting.splice(0)) go(down);
+        await Promise.resolve();
+      });
+    return { gate, release };
+  }
+  const loaded = () => screen.getByTestId('open-pulls.repo.rows').getAttribute('data-total');
+
+  it('reads each further page alone, and every page again only on a live frame', async () => {
+    const t = await taskWorld();
+    const { gate } = serveFive(t);
+    mount(t, PAGES, `/o/${t.org}/pulls/repos/example-org/app`);
+    await waitFor(() => expect(loaded()).toBe('50'));
+    for (const total of ['100', '150', '200', '210']) {
+      toEnd('open-pulls.repo.rows');
+      readOn('open-pulls.repo.rows');
+      await waitFor(() => expect(loaded()).toBe(total));
+    }
+    // five pages are five reads, not fifteen
+    expect(gate.reads).toEqual([null, 161, 111, 61, 11]);
+    act(() => frames.pulls(t.store, { org_id: t.org }));
+    await waitFor(() => expect(gate.reads).toHaveLength(10));
+    expect(gate.reads.slice(5)).toEqual([null, 161, 111, 61, 11]);
+    expect(loaded()).toBe('210');
+  });
+
+  it('reads on from the newest answer after a read that runs, and everything again when a live frame came too', async () => {
+    const t = await taskWorld();
+    const { gate, release } = serveFive(t);
+    mount(t, PAGES, `/o/${t.org}/pulls/repos/example-org/app`);
+    await waitFor(() => expect(loaded()).toBe('50'));
+    // a live read runs while the reader comes to the end: the further page follows it, alone
+    gate.held = true;
+    act(() => frames.pulls(t.store, { org_id: t.org }));
+    await waitFor(() => expect(gate.waiting).toHaveLength(1));
+    toEnd('open-pulls.repo.rows');
+    readOn('open-pulls.repo.rows');
+    await release();
+    await waitFor(() => expect(loaded()).toBe('100'));
+    expect(gate.reads).toEqual([null, null, 161]);
+    // a live frame while the third page is read: that read ends, then all three pages are read again
+    gate.held = true;
+    toEnd('open-pulls.repo.rows');
+    readOn('open-pulls.repo.rows');
+    await waitFor(() => expect(gate.waiting).toHaveLength(1));
+    act(() => frames.pulls(t.store, { org_id: t.org }));
+    await release();
+    await waitFor(() => expect(gate.reads).toHaveLength(7));
+    expect(gate.reads.slice(3)).toEqual([111, null, 161, 111]);
+    await waitFor(() => expect(loaded()).toBe('150'));
+  });
+
+  it('reads a failed further page again alone, and every page after a failed live read', async () => {
+    const t = await taskWorld();
+    const { gate, release } = serveFive(t);
+    mount(t, PAGES, `/o/${t.org}/pulls/repos/example-org/app`);
+    await waitFor(() => expect(loaded()).toBe('50'));
+    toEnd('open-pulls.repo.rows');
+    gate.down = true;
+    readOn('open-pulls.repo.rows');
+    const retry = await screen.findByTestId('open-pulls.repo.rows.retry');
+    gate.down = false;
+    fireEvent.click(retry);
+    await waitFor(() => expect(loaded()).toBe('100'));
+    expect(gate.reads).toEqual([null, 161, 161]);
+    // a live read fails while a further page waits for it: no page is appended to rows that are not confirmed
+    gate.held = true;
+    act(() => frames.pulls(t.store, { org_id: t.org }));
+    await waitFor(() => expect(gate.waiting).toHaveLength(1));
+    toEnd('open-pulls.repo.rows');
+    readOn('open-pulls.repo.rows');
+    await release(true);
+    await waitFor(() => expect(loaded()).toBe('150'));
+    expect(gate.reads.slice(3)).toEqual([null, null, 161, 111]);
   });
 
   it('keeps the loaded rows when a further page fails, reads it again on request, and shows no part as sorted', async () => {
