@@ -11,8 +11,9 @@ subscriptions, the own mailbox included; the other `subscriptions` commands (`lo
   name `title` (`subaddresses.own_title`: its address, else why there is none with its ID), the organization's
   subscriptions of the second agent program (`program_subscriptions`, ADR-1882 as amended on 2026-12-24: the primary
   one first, each with its name, note, status, state and need, `same_account_as` for a second login of one account;
-  managed by their ID as the others, a new one is `subscriptions add --for-org <org> --program`), `rotation_due`, and -
-  only while the
+  managed by their ID as the others, a new one is `subscriptions add --for-org <org> --program`), `rotation_due`,
+  `unchecked` (only while the hub has not checked the signature of some of them yet: their IDs; it makes the checks
+  right after the answer, ADR-1882 "Built: a limit per program" point 7), and - only while the
   organization holds a KAS login (ADR-418 as amended on 2026-12-23) - that login apart (`kas`: ID and version only,
   also while `org_kas` or `org_subscriptions` is off, when no command shows it); without one the answer is that of
   before.
@@ -497,6 +498,7 @@ def org_list(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     # one request: the rows with every record sealed as stored (`records=sealed`), opened here - never a read per row
     answer = account.call("GET", f"{_base(org)}/subscriptions?records=sealed")
     rows = rows_of(answer, "subscriptions")
+    open_checks = _open_checks(answer)
     records = answer.get("records")
     sealed = {
         str(item.get("id")): item.get("record")
@@ -549,7 +551,23 @@ def org_list(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     }
     if kas is not None:  # only while the organization holds a KAS login: without one the answer of before
         listed["kas"] = kas
+    if open_checks:  # only while a check is open, never from an older hub
+        listed["unchecked"] = open_checks
     return listed
+
+
+def _open_checks(answer: dict[str, Any]) -> list[str]:
+    """The subscriptions whose signature check the hub has not made yet (`unchecked`), none from an older hub, which
+    sends no such field; a malformed one is `response_invalid`, as `rows_of` answers a malformed list."""
+    if "unchecked" not in answer:
+        return []
+    found = answer["unchecked"]
+    named = found.get("subscriptions") if isinstance(found, dict) else None
+    if not isinstance(named, list) or not all(isinstance(record, str) for record in named):
+        raise unverified("response_invalid")
+    if found.get("count") != len(named):
+        raise unverified("response_invalid")
+    return named
 
 
 def _program_list(account: Account, org: str, answer: dict[str, Any], keys: dict[int, bytes]) -> list[dict[str, Any]]:

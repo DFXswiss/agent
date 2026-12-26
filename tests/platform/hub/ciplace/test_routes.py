@@ -182,7 +182,7 @@ def test_among_equally_occupied_devices_the_free_figure_orders_while_every_one_h
     freer = Candidate(device_id=scene.short.id, online=True, capacity=room, load=busy, free_milli=900)
     bound = Candidate(device_id=scene.room.id, online=True, capacity=room, load=idle, free_milli=100)
     found: list[Candidate] = []
-    monkeypatch.setattr(load, "candidates", lambda db, wg, now, seconds: found)
+    monkeypatch.setattr(load, "candidates", lambda db, wg, now, seconds, reserved_now: found)
     with scene.desk.hub.pool.connection() as connection:
 
         def order() -> list[str]:
