@@ -191,6 +191,8 @@ although `hub.subscription_usage` keeps every row per session.
   "Who used how much" the sessions of a person are a list on the page of the subscription, behind a disclosure – ten
   at first, the rest by the list's own control, no longer "the latest ten" only –, and the ID of a shared
   subscription and of a session is handed out by a copy control beside the name instead of being shown.
+  Amended 2026-12-26 by [ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md) section 12: the target is the first ten sessions and one link "Show all {n}" to their list page.
+  The list's own control for the rest stays only until the pull request of this area.
 - **Root cause of missing rows**: the runner took the record of a request from volatile state.
   The renewal drops the
   pool binding of every session that is not live any more (`model.operator.prune`: suspended, stopped, failed), while
