@@ -917,7 +917,7 @@ def people_page(usage: dict[str, Any], page: PeoplePage) -> dict[str, Any]:
 
 
 def runner_usage(
-    connection: Connection, org: UUID, user: UUID, window: Window, now: datetime, page: PeoplePage | None = None
+    connection: Connection, org: UUID, user: UUID, window: Window, now: datetime, *, page: PeoplePage | None = None
 ) -> dict[str, Any]:
     """`GET /v1/monitoring/runner-usage` (module docstring) by the hub clock `now`, everybody or one `page`;
     `404 not_found` for a caller who is no member of `org`."""

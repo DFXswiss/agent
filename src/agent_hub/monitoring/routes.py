@@ -21,6 +21,7 @@ malformed query parameter of the series or the job is `400 request_invalid` with
 from __future__ import annotations
 
 import asyncio
+import functools
 from typing import Any, cast
 from uuid import UUID
 
@@ -66,14 +67,14 @@ def _before(text: str | None) -> str | None:
 
 
 def _runner_usage(
-    context: HubContext, user: UUID, org: str | None, range_id: str | None, before: str | None, limit: str | None
+    context: HubContext, user: UUID, org: str | None, range_id: str | None, *, before: str | None, limit: str | None
 ) -> dict[str, Any]:
     now = context.clock()
     org_id = capacity.parse_org(org)
     window = capacity.parse_window(range_id, now)
     page = capacity.parse_page(before, limit)
     with context.pool.connection() as connection:
-        return capacity.runner_usage(connection, org_id, user, window, now, page)
+        return capacity.runner_usage(connection, org_id, user, window, now, page=page)
 
 
 def _overview(context: HubContext, user: UUID, org: UUID, page: paging.Window | None) -> dict[str, Any]:
@@ -102,6 +103,7 @@ def _series(context: HubContext, user: UUID, params: dict[str, str | None]) -> d
 async def get_overview(
     context: Context,
     principal: CurrentPrincipal,
+    *,
     org: str | None = None,
     part: str | None = None,
     before: str | None = None,
@@ -216,10 +218,13 @@ async def get_runner_hours(
 async def get_runner_usage(
     context: Context,
     principal: CurrentPrincipal,
+    *,
     org: str | None = None,
     range_id: str | None = Query(default=None, alias="range"),
     before: str | None = None,
     limit: str | None = None,
 ) -> dict[str, Any]:
     user = cast(UUID, principal.principal_id)
-    return await asyncio.to_thread(_runner_usage, context, user, org, range_id, _before(before), _limit(limit))
+    return await asyncio.to_thread(
+        functools.partial(_runner_usage, context, user, org, range_id, before=_before(before), limit=_limit(limit))
+    )
