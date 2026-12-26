@@ -342,9 +342,13 @@ def answer_of(raw: bytes, fmt: str) -> tuple[dict[str, Any], dict[str, str], fro
         raise ValueError("nesting") from None
     if not isinstance(data, dict) or not isinstance(data.get("listing"), list):
         raise ValueError("answer")
-    count, size, skipped = (data.get(key) for key in ("files", "bytes", "skipped"))
-    if any(type(value) is not int or value < 0 for value in (count, size, skipped)):
-        raise ValueError("counts")
+    counts: list[int] = []
+    for key in ("files", "bytes", "skipped"):
+        value = data.get(key)
+        if type(value) is not int or value < 0:
+            raise ValueError("counts")
+        counts.append(value)
+    count, size, skipped = counts
     files: dict[str, str] = {}
     executable: set[str] = set()
     for item in data["listing"]:

@@ -7,7 +7,8 @@ its own grant for that one archive. No credential of the runner enters the VM, a
 pass through the runner's event loop (``agent_runner.github.checkout``).
 
 * ``link_ok(url)``: ``https``, exactly the host ``CODELOAD`` (no port, no user info), printable ASCII without a
-  backslash, at most ``URL_MAX`` characters; anything else is ``request_invalid`` with the cause ``link_refused`` before anything is fetched.
+  backslash, at most ``URL_MAX`` characters; anything else is ``request_invalid`` with the cause ``link_refused``
+  before anything is fetched.
 * ``download(url, out)``: one ``GET`` with ``http.client``, which reads no proxy of the environment and follows no
   redirect: an answer other than ``200`` is ``unavailable`` with the cause ``fetch_refused``; a failed connection, TLS
   handshake or read, or the end of ``DEADLINE_S``, is ``unavailable`` with the cause ``fetch_failed``. At most
@@ -26,8 +27,9 @@ pass through the runner's event loop (``agent_runner.github.checkout``).
   ``guard``, one rename), so nothing of it is written twice; the move into place happens only after the whole archive
   was read without a refusal.
 * The answer is ``{files, bytes, skipped, listing}``: the counts of the import, the members left out, and per file its
-  path below ``dir``, its git blob in ``object_format`` (``sha1`` or ``sha256``, the format of the commit's ID) and git's
-  mode, which the runner records as the workspace's base (``merge_prep``, ``gittree``) without reading the files again.
+  path below ``dir``, its git blob in ``object_format`` (``sha1`` or ``sha256``, the format of the commit's ID) and
+  git's mode, which the runner records as the workspace's base (``merge_prep``, ``gittree``) without reading the
+  files again.
 """
 
 from __future__ import annotations
@@ -196,14 +198,13 @@ class Repacked:
         return data
 
     def _plain(self, source: BinaryIO) -> Iterator[bytes]:
+        # A tar error escapes `_members` only from opening or closing the stream: every read inside is turned into
+        # `archive_invalid` (or another refusal) where it happens.
         try:
-            archive = tarfile.open(fileobj=source, mode="r|gz", tarinfo=files.CappedInfo)
+            with tarfile.open(fileobj=source, mode="r|gz", tarinfo=files.CappedInfo) as archive:
+                yield from self._members(archive)
         except (tarfile.TarError, OSError, EOFError):
             raise _invalid() from None
-        try:
-            yield from self._members(archive)
-        finally:
-            archive.close()
         self.finished = True
         yield END
 

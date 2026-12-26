@@ -14,7 +14,7 @@ Transport: the Unix socket `<lima instance dir>/sock/agent-guest.sock` that Lima
 | `control(session_id, action)` | `POST /v1/sessions/{id}/control` |
 | `import_files(session_id, dir, data, replace=)` | `POST /v1/sessions/{id}/files/import` (tar body) |
 | `export_files(session_id, dir, write, paths=, known=)` | `POST /v1/sessions/{id}/files/export` (tar chunks) |
-| `fetch_files(session_id, dir, url, object_format)` | `POST /v1/sessions/{id}/files/fetch` (the guest downloads, ML-06) |
+| `fetch_files(session_id, dir, url, object_format)` | `POST /v1/sessions/{id}/files/fetch` (guest download, ML-06) |
 | `export_context(session_id, write, ...)` | `POST /v1/sessions/{id}/context/export` (tar chunks to `write`, KOR-33) |
 | `stage_context(session_id, data, size)` | `POST /v1/contexts/{id}/stage` (tar body, KOR-33) |
 | `ping(session_id, ping)` | `POST /v1/sessions/{id}/pings` |

@@ -1,4 +1,4 @@
-"""``POST /v1/sessions/{id}/files/fetch`` and ``agent_guest.fetch`` (guest change ``GUEST-FILES-FETCH``, ADR-2020 ML-06):
+"""``POST /v1/sessions/{id}/files/fetch`` and ``agent_guest.fetch`` (guest change ``GUEST-FILES-FETCH``, ML-06):
 the control process downloads a commit's tarball behind the codeload link the runner hands it - no proxy, no redirect,
 bounded -, repacks it with the rules of the runner's ``tarsafe.repack`` and imports it, and answers the listing the
 runner records; a refused link, download or archive changes nothing in the workspace."""
@@ -179,14 +179,15 @@ def test_the_guest_fetches_repacks_and_imports_and_answers_the_listing(
         {"path": "src/app.py", "blob": blob(files_in["src/app.py"]), "mode": "100644"},
     ]
     root = root_of(ws)
-    assert sorted(str(path.relative_to(root)) for path in root.rglob("*")) == ["README.md", "run.sh", "src", "src/app.py"]
+    names = sorted(str(path.relative_to(root)) for path in root.rglob("*"))
+    assert names == ["README.md", "run.sh", "src", "src/app.py"]
     assert stat.S_IMODE((root / "run.sh").stat().st_mode) == 0o700
     assert stat.S_IMODE((root / "README.md").stat().st_mode) == 0o600
     assert stat.S_IMODE((root / "src").stat().st_mode) == 0o700
     (sent,) = served.headers
     assert sent["target"] == "/octo-org/hello/legacy.tar.gz/" + "a" * 40
     assert sent["user-agent"] == fetch.USER_AGENT
-    assert "authorization" not in sent and "proxy-authorization" not in sent
+    assert {"authorization", "proxy-authorization"}.isdisjoint(sent)
 
 
 def test_a_sha256_repository_names_its_blobs_in_sha256(ws: Session, control_client: ControlClient, served: Any) -> None:

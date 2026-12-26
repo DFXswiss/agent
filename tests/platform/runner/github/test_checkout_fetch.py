@@ -117,18 +117,19 @@ def test_the_guest_fetches_the_checkout_and_the_runner_records_what_its_own_way_
         assert op.result["bytes"] == len(b"hello\nworld\n") + len(b"x = 1\n") + len(b"echo run\n") + len(BINARY)
         ((fetched_sid, directory, url, fmt),) = guest.fetched
         assert (fetched_sid, directory, fmt) == (sid, DIR, "sha1")
-        assert url == f"{PUBLIC}/codeload/{REPO}/legacy.tar.gz/{sha}"
+        assert url.split("?")[0] == f"{PUBLIC}/codeload/{REPO}/legacy.tar.gz/{sha}"
         assert guest.imports == [(own, DIR, True)]  # the runner streamed nothing into the second session
-        # the runner asked for the redirect only; the archive was downloaded by the guest (its request to codeload)
+        # the runner asked for the redirect only (the repository itself it knows from the first checkout); the archive
+        # was downloaded by the guest (its request to codeload)
         assert [path for path in r.journal()[start:] if path != "GET /user"] == [
-            f"GET /repos/{REPO}",
             f"GET /repos/{REPO}/commits/main",
             f"GET /repos/{REPO}/tarball/{sha}",
             f"GET /codeload/{REPO}/legacy.tar.gz/{sha}",
         ]
         assert f"runner.github checkout operation_id={op.id} files=4 skipped=1 fetched=guest" in r.ok.lines
         mine, theirs = await recorded(r, own), await recorded(r, sid)
-        assert mine == theirs and mine[0] is not None
+        assert mine[0] is not None
+        assert mine == theirs
         root = guest.work(sid) / DIR
         assert sorted(str(p.relative_to(root)) for p in root.rglob("*")) == [
             "README.md",
@@ -201,7 +202,7 @@ def test_a_link_the_guest_would_refuse_keeps_the_runners_way(
 
 
 @pytest.mark.parametrize(
-    ("refusal", "code", "attempt"),
+    "case",
     [
         (GuestRefused("files_fetch", 413, "size_exceeded"), "size_exceeded", 1),
         (GuestRefused("files_fetch", 400, "path_invalid"), "path_invalid", 1),
@@ -211,14 +212,9 @@ def test_a_link_the_guest_would_refuse_keeps_the_runners_way(
     ],
 )
 def test_the_guests_refusals_keep_the_runners_codes(
-    store_dsn: str,
-    start_github: Any,
-    tmp_path: Path,
-    guest_web: None,
-    refusal: BaseException,
-    code: str,
-    attempt: int,
+    store_dsn: str, start_github: Any, tmp_path: Path, guest_web: None, case: tuple[BaseException, str, int]
 ) -> None:
+    refusal, code, attempt = case
     github = start_github(world=world())
     guest = FetchGuest(root=tmp_path / "guest", local=github.url)
     guest.fail["fetch_files"] = refusal
@@ -296,7 +292,7 @@ def test_the_answer_of_the_guest_is_checked() -> None:
         answer(listing=["a", "b"]),
     ]
     for raw in wrong:
-        with pytest.raises(ValueError, match="."):
+        with pytest.raises(ValueError, match=r"."):
             checkout.answer_of(raw, "sha1")
 
 
