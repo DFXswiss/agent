@@ -74,6 +74,8 @@ from tests.platform.hub.models.test_review_child import ASTRA, _accepted, _main
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.outbox.support import usage_body
 from tests.platform.hub.quiet import quiet
+from tests.platform.hub.scheduler.test_placement_after_answer_timing import CREATE, PROMPT, watched
+from tests.platform.hub.scheduler_hold import unwaited
 from tests.platform.hub.tasks.test_model import OPUS_48
 
 ANY_LINE = re.compile(r"hub\.request method=\w+ route=(\S+) kind=\w+ status=(\d+) ms=([0-9.]+)")
@@ -228,9 +230,10 @@ def _hub_each(
     for _ in range(tries):
         before()
         caplog.clear()
-        started = time.perf_counter()
-        call()
-        client = time.perf_counter() - started
+        with unwaited():  # the client's time ends with the answer, not with the worker's placement after it
+            started = time.perf_counter()
+            call()
+            client = time.perf_counter() - started
         found_lines = [hit for record in caplog.records if (hit := line.search(record.getMessage())) is not None]
         assert len(found_lines) == 1, [record.getMessage() for record in caplog.records]
         found.append((float(found_lines[0].group(3)) / 1000, client))
@@ -423,7 +426,8 @@ def test_a_new_task_of_the_private_organization_is_measured(
 ) -> None:
     """`POST /v1/tasks` in the private organization's workgroup answers within 100 ms for every single request: while
     the switch is on its default access kind (`agents.defaults._pooled` through `shared.serving`) reads the rule and a
-    wider `released_in`, and its placement decides the session's access over the admin organizations' subscriptions.
+    wider `released_in`, and the worker's placement right after the answer (#2763) decides the session's access over the
+    admin organizations' subscriptions (`test_the_placement_after_the_answer_of_the_private_organization`).
     The route is no open call (ADR-1191 section 5), so it carries the whole bound; at this volume (180 candidates) the
     decision is cheap enough with pull request #1942, merged before this test's; at 1,000 candidates it is not, this
     feature's own overrun until option C (#1963, `docs/platform/hub-call-inventory.md`, V7; ADR-1907 section 7). Each
@@ -551,10 +555,11 @@ def ended_tasks(keys: Keys, private_estate: str) -> list[str]:
 def test_a_follow_up_and_a_subagent_of_the_private_organization_answer_within_100_ms(
     keys: Keys, ended_tasks: list[str], caplog: pytest.LogCaptureFixture
 ) -> None:
-    """The two other calls that run the decision of a new session of the private organization inside the request,
-    each within 100 ms on every single request (neither is an open call, ADR-1191 section 5): `POST
-    /v1/tasks/{task}/prompts` to a task whose main session stopped (V6 of `docs/platform/hub-call-inventory.md`) and
-    `POST /v1/device/operations` with a `subagent.request` of such a session (V33). Each new session is placed on one
+    """The two other calls whose new session of the private organization gets its access decided, each within 100 ms on
+    every single request (neither is an open call, ADR-1191 section 5): `POST /v1/tasks/{task}/prompts` to a task whose
+    main session stopped (V6 of `docs/platform/hub-call-inventory.md`; since #2763 the scheduler's worker decides it
+    right after the answer) and `POST /v1/device/operations` with a `subagent.request` of such a session (V33, decided
+    in the request). Each new session is placed on one
     of the admin organizations' released subscriptions. Each request is judged by the hub's own measure (`_hub_each`);
     the client's is printed beside it. The tasks whose main session ran and stopped come from the fixture `ended_tasks`,
     whose setup builds them inside `statement_budget.fixture_setup` with the other device offline: a slow statement of
@@ -610,6 +615,47 @@ def test_a_follow_up_and_a_subagent_of_the_private_organization_answer_within_10
     assert placed.get(access.START, 0) == 2 * TRIES, placed  # the tasks' first sessions and their follow-ups
     assert [ops.state(operation) for operation in operations] == ["accepted"] * TRIES
     assert all(seconds < BOUND for seconds in figures.values()), figures
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(900)
+def test_the_placement_after_the_answer_of_the_private_organization(
+    keys: Keys, ended_tasks: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What the scheduler's worker costs right after the answer of the two calls that create a main session (#2763,
+    ADR-2431 decision 9 as amended), at the volume bound of 180 candidates: `POST /v1/tasks` and a follow-up to a task
+    whose main session stopped, `TRIES` calls each. `Watched` prints each request at the hub, the statements of the
+    route and of the worker, each hold of the global audit lock and the time until the device is told. No request and
+    no hold reaches `BOUND`: every other writer waits for that lock in one statement, which would last as long. Every
+    new main session is decided over the admin organizations' released subscriptions (`_shared_starts`)."""
+    writer, desk = keys.bill.scene.writer, keys.bill.meter.desk
+    # room for every session of the scene and of the calls on the scene's device, the only one online (`ended_tasks`)
+    capacity = {
+        **CAPACITY,
+        "vm_memory_budget_mib": 1 << 20,
+        "vm_slots_total": 4 * TRIES,
+        "vm_slots_free": 4 * TRIES,
+        "memory_free_mib": 1 << 20,
+    }
+    desk.online(keys.device, capacity)
+    remaining = iter(ended_tasks)
+
+    def created() -> str:
+        response = desk.create(writer)
+        _ok(response)
+        return str(response.json()["session"]["session_id"])
+
+    def followed() -> str:
+        response = desk.prompt(writer, next(remaining))
+        _ok(response)
+        return str(response.json()["session_id"])
+
+    before = _shared_starts(keys).get(access.SHARED, 0)
+    with watched(keys.hub.app, monkeypatch) as placements:
+        placements.measured(f"{CREATE} (private organization, 180 candidates)", CREATE, created)
+        placements.measured(f"{PROMPT} (private organization, new main session, 180 candidates)", PROMPT, followed)
+    assert _shared_starts(keys).get(access.SHARED, 0) == before + 2 * TRIES
+    assert placements.over(BOUND) == {}
 
 
 def _judged(monkeypatch: pytest.MonkeyPatch) -> list[tuple[list[str], bool]]:
