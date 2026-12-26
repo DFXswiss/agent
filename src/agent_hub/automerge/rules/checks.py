@@ -12,12 +12,20 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from typing import Any
 
+from agent_hub.pulls import derive
+
 GOOD_CONCLUSIONS = frozenset({"success", "neutral", "skipped"})
 """`merge.GOOD_CONCLUSIONS`: the conclusions Ready's state takes as passed."""
 HUB_STATUS = "agent/hub"
 """The status the hub's pull request orchestration writes with its explanation of a head (ADR-1661 step 5,
 `agent_runner.github.merge.HUB_STATUS`): no check of the head, so neither the gate, Ready's state nor the facts count
 it."""
+LIGHT_STATUS = derive.LIGHT_STATUS
+"""The status in which the hub shows the state of the light checks on the page of the pull request
+(`agent_hub.prflow.cistatus`, PR-2915; `agent_runner.github.merge.LIGHT_STATUS`): it says what the light checks
+themselves say, so it is no check of the head either and nothing waits for it."""
+HUB_STATUSES = frozenset({HUB_STATUS, LIGHT_STATUS})
+"""The hub's own statuses, left out wherever the checks of a head are judged."""
 BAD_STATUSES = frozenset({"failure", "error"})
 CANCELLER_JOB = "nothing to run"
 """The one job of the canceller's called workflow (ADR-957 point 4): skipped by design."""
@@ -224,8 +232,8 @@ def checks_with(state: str, required: str) -> str:
 
 def checks_state(runs: list[dict[str, Any]], statuses: list[dict[str, Any]]) -> str:
     """Ready's state of a head's checks (`merge.checks_state`): `none`, `failure`, `pending` or `success`; the hub's own
-    status `HUB_STATUS` is left out."""
-    statuses = [status for status in statuses if status["context"] != HUB_STATUS]
+    statuses `HUB_STATUSES` are left out."""
+    statuses = [status for status in statuses if status["context"] not in HUB_STATUSES]
     if not runs and not statuses:
         return "none"
     failed = any(run["status"] == "completed" and run["conclusion"] not in GOOD_CONCLUSIONS for run in runs) or any(
@@ -235,6 +243,15 @@ def checks_state(runs: list[dict[str, Any]], statuses: list[dict[str, Any]]) -> 
         return "failure"
     waiting = any(run["status"] != "completed" for run in runs) or any(s["state"] == "pending" for s in statuses)
     return "pending" if waiting else "success"
+
+
+def only_hub_statuses_open(runs: list[dict[str, Any]], statuses: list[dict[str, Any]]) -> bool:
+    """GitHub's word `unstable` of the head comes from the hub's own statuses alone (ADR-2915; no copy):
+    the head carries one, and every other check run and status passed or there is none. GitHub counts each status that
+    is not green, so a waiting or red entry of the light checks makes the word `unstable`, whatever the checks say. One
+    that is green by now counts too: GitHub gave its word before the lists were read."""
+    own = any(status["context"] in HUB_STATUSES for status in statuses)
+    return own and checks_state(runs, statuses) in ("none", "success")
 
 
 def red_checks(runs: list[dict[str, Any]], statuses: list[dict[str, Any]], verdicts: frozenset[str]) -> bool:

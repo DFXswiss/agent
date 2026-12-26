@@ -645,4 +645,10 @@ def test_nothing_runs_with_a_switch_off_and_live_writer_stays_untouched(
 
 
 def test_the_job_is_registered_beside_the_other_jobs_of_the_flow() -> None:
-    assert [job.name for job in jobs.JOBS] == ["prflow.shadow", "prflow.live", "prflow.ready", "prflow.dispatch"]
+    assert [job.name for job in jobs.JOBS] == [
+        "prflow.shadow",
+        "prflow.live",
+        "prflow.ready",
+        "prflow.dispatch",
+        "prflow.ci_status",
+    ]

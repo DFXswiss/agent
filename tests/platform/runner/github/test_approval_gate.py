@@ -450,11 +450,15 @@ def test_facts_of_a_release_base_read_no_reviews_and_a_transient_failure_is_rais
     assert raised.value is error
 
 
+@pytest.mark.parametrize("context", ["agent/hub", "agent/light-checks"])
 @pytest.mark.parametrize("state", ["pending", "failure", "error"])
-def test_the_hub_s_explaining_status_never_turns_the_gate_red(monkeypatch: pytest.MonkeyPatch, state: str) -> None:
-    """ADR-1661 step 5: the status `agent/hub` explains the head; the gate counts it neither as failing nor pending."""
+def test_the_hub_s_explaining_status_never_turns_the_gate_red(
+    monkeypatch: pytest.MonkeyPatch, state: str, context: str
+) -> None:
+    """ADR-1661 step 5, ADR-2915: the hub's statuses explain the head; the gate counts them neither as failing nor
+    pending."""
     monkeypatch.setattr(approval_gate, "reviews_sync", lambda api, rule, repo, number, current: ((), False, HEAD))
-    statuses = [{"context": A38, "state": "success"}, {"context": "agent/hub", "state": state}]
+    statuses = [{"context": A38, "state": "success"}, {"context": context, "state": state}]
     client = FakeClient(routes_of(pull(), [run("build")], statuses))
     found = asyncio.run(approval_gate.read_facts(client, RULE, REPO, 5, "agent/approval", accounts=ACCOUNTS))  # type: ignore[arg-type]
     assert (found.checks, found.failing) == ("success", ())

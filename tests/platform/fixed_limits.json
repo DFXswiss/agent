@@ -2804,6 +2804,11 @@
    "MAX_SKEW": "time",
    "SEEN_LIMIT": "answer"
   },
+  "src/agent_hub/prflow/cistatus.py": {
+   "LIMITED": "external",
+   "RETRY_MAX": "time",
+   "slice:140": "external"
+  },
   "src/agent_hub/prflow/dispatch.py": {
    "LIMIT": "page"
   },

@@ -593,6 +593,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "entity",
             "at most one per pull request of a core repository, its stored decision (E-93, ADR-1869 part 1)",
         ),
+        "core_head_light": ("record", "one per head of a pull request whose light checks the hub starts (PR-2915)"),
         "core_review": ("record", "one per A38 review comment on a pull request of a core repository (ADR-1137)"),
         "core_pull_change": ("record", "one per change of a core pull request the hub wrote, append-only (E-66)"),
         "core_pull_task": ("record", "one per task link of a core pull request, append-only (E-66, ADR-1137)"),

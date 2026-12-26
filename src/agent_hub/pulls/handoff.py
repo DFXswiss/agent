@@ -361,13 +361,14 @@ def _pulls(connection: Any, repo: Repo, where: str, params: Sequence[object]) ->
 
 def head_ci(connection: Any, repo_id: UUID, head_sha: str) -> tuple[str, dict[str, int]]:
     """The CI rollup of a head from its rows of `hub.core_check`, only the newest run of a name counted
-    (`derive.counted_results`)."""
-    rows = connection.execute(
+    (`derive.counted_results`) and the hub's own entry of the light checks left out (`derive.counts_as_check`)."""
+    found = connection.execute(
         "SELECT kind, workflow, name, github_id, conclusion FROM hub.core_check"
         " WHERE repo_id = %s AND head_sha = %s AND kind = ANY(%s)",
         (repo_id, head_sha, list(derive.ROLLUP_KINDS)),
     ).fetchall()
-    return derive.rollup(derive.counted_results(derive.CheckRow(*row) for row in rows))
+    rows = [derive.CheckRow(*row) for row in found]
+    return derive.rollup(derive.counted_results(row for row in rows if derive.counts_as_check(row.kind, row.name)))
 
 
 def _state_change(old: str | None, new: str) -> str | None:

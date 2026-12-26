@@ -75,7 +75,7 @@ DEFINITIONS: list[bytes | None] = [
     definition(check("lint", extra=1)),
     definition("not a check"),
 ]
-CONTEXTS = ("agent/lint", "agent/e2e", "agent/ci", "agent/migrations", "other/ci", "agent/hub")
+CONTEXTS = ("agent/lint", "agent/e2e", "agent/ci", "agent/migrations", "other/ci", "agent/hub", "agent/light-checks")
 STATES = ("success", "failure", "pending", "error")
 CREATORS = (LOGIN, "someone", None)
 RUN_FORMS = (("completed", "success"), ("completed", "failure"), ("completed", "timed_out"), ("completed", "cancelled"),

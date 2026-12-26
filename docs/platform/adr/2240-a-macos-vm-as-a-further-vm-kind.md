@@ -344,6 +344,7 @@ No legal advice.
   - Confirmation asked of the owner: does D-2 (e) also cover the iOS release workflow DFXswiss/btc-wallet still runs on GitHub-hosted runners, so that it is already a deviation until way B replaces it?
   - Recommendation: B, which runs no GitHub Actions workflow and so holds whatever the owner confirms.
   - With B, for the owner and the reviewers: the existing operation `status.hub` of the role `coordinator` writes only the status `agent/hub` (ADR-1759 section 3); if it does not cover a release status, a distinct, narrow release-status operation of that role is added, never a second App and never a check through the role `approval`.
+    Amended on 2026-12-26: it also writes the status `agent/light-checks` ([ADR-2915](2915-the-state-of-the-light-checks-on-the-pull-page.md)), which is no release status either.
 - **D-2240-5 The VM kind in the rules and its release.**
   - Questions: does a macOS build VM count as one of the things a runner device does under E-88 (which names Ubuntu VMs), and is it built in the launcher only (after ML-04 and ML-05) with the minimum version raised when it ships?
   - Recommendation: yes to both; no interim in today's runner, because E-96 point 4 forbids to extend it; the interim is `mac.request`, once D-2240-2 decided its secrets.

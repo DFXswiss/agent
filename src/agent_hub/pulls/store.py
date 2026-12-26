@@ -248,8 +248,9 @@ def _write_checks(
 
 
 def _ci(checks: Sequence[Check]) -> tuple[str, dict[str, int]]:
-    """The CI of a head and its counts: `derive.rollup` over its check runs and commit statuses."""
-    return derive.rollup(check.conclusion for check in checks if check.kind in derive.ROLLUP_KINDS)
+    """The CI of a head and its counts: `derive.rollup` over its check runs and commit statuses, without the hub's own
+    entry of the light checks (`derive.counts_as_check`)."""
+    return derive.rollup(check.conclusion for check in checks if derive.counts_as_check(check.kind, check.name))
 
 
 def write_branch(connection: Any, repo: Repo, branch: Branch, now: datetime) -> bool:
@@ -315,6 +316,9 @@ class Stored:
     count (`review_source.stale`: columns counted from comments before the activation, or from records before the way
     back): the reconciliation reads the pull request once more (`reader._differs`), which writes the columns from the
     counted source."""
+    light: str | None = None
+    """The state of the hub's own entry of the light checks on the head (`derive.LIGHT_STATUS`), None without one: the
+    stored `ci` leaves it out and GitHub's rollup counts it (`derive.with_light`)."""
 
     def facts(self) -> derive.Facts:
         """The stored facts the derived fields were computed from (`derive.Facts`)."""
@@ -347,7 +351,9 @@ def _stored(records: bool) -> str:
         " review2_result, review2_head_sha, class, merge_ready, h.model_unread, p.review2_count > 0, p.review2_model,"
         " (p.state = 'open' AND h.unflagged), "
         + review_source.stale("h")
-        + " FROM hub.core_pull p CROSS JOIN LATERAL (SELECT"
+        + ", (SELECT COALESCE(c.conclusion, 'pending') FROM hub.core_check c WHERE c.repo_id = p.repo_id"
+        " AND c.head_sha = p.head_sha AND c.kind = 'status' AND c.name = %s LIMIT 1)"
+        " FROM hub.core_pull p CROSS JOIN LATERAL (SELECT"
         " coalesce(bool_or(v.run = 2 AND v.result <> 'invalid' AND NOT v.model_read), false) AS model_unread,"
         " coalesce(bool_or(v.run = 2 AND v.result = 'defects' AND v.blocks_merge IS NULL), false) AS unflagged, "
         + review_source.held_columns(records)
@@ -361,7 +367,7 @@ STORED = {records: _stored(records) for records in (False, True)}
 def stored_pulls(connection: Any, repo: Repo, *, records: bool = False) -> dict[int, Stored]:
     """The stored pull requests of `repo` (`Stored`); `records` is the switch `records_decide` for the repository, the
     source whose runs the review columns must rest on (`Stored.stale_source`)."""
-    rows = connection.execute(STORED[records], (repo.id,)).fetchall()
+    rows = connection.execute(STORED[records], (derive.LIGHT_STATUS, repo.id)).fetchall()
     found: dict[int, Stored] = {}
     for number, *values in rows:
         values[14] = tuple(values[14])  # labels

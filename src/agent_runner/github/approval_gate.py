@@ -112,7 +112,7 @@ from agent_cli.a38_errors import GuardError
 from agent_runner.github import a38_local_ci, app, approval_policy, attribution, ops, review_once, review_records
 from agent_runner.github.a38 import GuardApi, Transient
 from agent_runner.github.client import GitHubClient, GitHubError
-from agent_runner.github.merge import GOOD_CONCLUSIONS, HUB_STATUS, checks_of, checks_state, statuses_of
+from agent_runner.github.merge import GOOD_CONCLUSIONS, HUB_STATUSES, checks_of, checks_state, statuses_of
 
 TYPE = "github.approval_gate"
 """The background reader's type (`app.WANTED`): its App token's permissions."""
@@ -768,8 +768,9 @@ async def read_facts(
     base_ref = str(base.get("ref"))
     found = await checks_of(client, repo, head_sha)
     runs = [run for run in found["check_runs"] if run["name"] != check_name]
-    # the hub's own explanation of the head (`HUB_STATUS`, ADR-1661 step 5) is no check of it, like the gate's own
-    statuses = [status for status in found["statuses"] if status["context"] not in (check_name, HUB_STATUS)]
+    # the hub's own statuses (`HUB_STATUSES`: its explanation of the head, ADR-1661 step 5, and its entry of the light
+    # checks, PR-2915) are no checks of it, like the gate's own
+    statuses = [status for status in found["statuses"] if status["context"] not in HUB_STATUSES | {check_name}]
     failing = tuple(
         [run["name"] for run in runs if run["status"] == "completed" and run["conclusion"] not in GOOD_CONCLUSIONS]
         + [status["context"] for status in statuses if status["state"] in ("failure", "error")]

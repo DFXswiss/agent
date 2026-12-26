@@ -40,7 +40,8 @@ plans the dispatch of the head's light checks at once, as the planner's own tran
 `hub_pr_live`; every other intent keeps the mode above. The start waits for no fresh facts (`start`): a pass plans it on
 the kept ones, takes the heads with a clean Review 1 and no planned start first, whatever the position of the cycle
 (`store.unstarted`), and records a start still missing two minutes after it became possible as an error
-(`start.overdue`).
+(`start.overdue`). The job `prflow.ci_status` shows the state of those light checks on the page of each pull request
+(`cistatus`).
 """
 
 from __future__ import annotations
@@ -62,7 +63,7 @@ from agent_hub.features import (
 from agent_hub.jobs import Job
 from agent_hub.pulls import core_repos
 
-from . import dispatch, handoff, live, plan, ready, routes, start, store
+from . import cistatus, dispatch, handoff, live, plan, ready, routes, start, store
 from .assessors import Assessor
 from .facts import FactsAssessor
 
@@ -317,7 +318,13 @@ def sweep(context: Any) -> dict[str, int]:
     return counted
 
 
-JOBS = (Job("prflow.shadow", SWEEP_INTERVAL_SECONDS, sweep), *live.JOBS, *ready.JOBS, *dispatch.JOBS)
+JOBS = (
+    Job("prflow.shadow", SWEEP_INTERVAL_SECONDS, sweep),
+    *live.JOBS,
+    *ready.JOBS,
+    *dispatch.JOBS,
+    *cistatus.JOBS,
+)
 """The shadow job of step 2, the live job of step 5 (`live`), the hub's own Ready writes (`ready`, WP-29b of
-ADR-1932) and its own start of the light checks while the records decide (`dispatch`); the hub discovers jobs only
-here."""
+ADR-1932), its own start of the light checks while the records decide (`dispatch`) and the entry that shows their state
+on the page of a pull request (`cistatus`); the hub discovers jobs only here."""

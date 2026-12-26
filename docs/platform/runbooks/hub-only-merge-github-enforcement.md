@@ -63,7 +63,7 @@ Least privilege stays per operation, not per App.
 Today `agent_runner.github.app.WANTED` narrows the token of each operation type of the platform to the permissions of its endpoints ([ADR-681](../adr/681-github-app-company-identity.md) section 2); the CI controller's token is the exception ADR-871 section 1 names, not narrowed.
 There a merge asks for Contents write and Pull requests read (`github.merge`), a re-run or a dispatch for Actions write, and a read for read permissions only.
 The hub's merge writer of #1682 asks the shared credential provider for a token of exactly one repository and one set per call: Contents and Pull requests write with Metadata read for a merge and the merge queue's enqueue and dequeue, Metadata and Pull requests read for its reads, never an installation-wide token.
-The other writers get their sets with the shared credential provider: Commit statuses write for the status `agent/hub`, Pull requests and Contents write for Ready and the draft hold, and Actions write for a cancel, a re-run or a dispatch.
+The other writers get their sets with the shared credential provider: Commit statuses write for the statuses `agent/hub` and, since 2026-12-26, `agent/light-checks` ([ADR-2915](../adr/2915-the-state-of-the-light-checks-on-the-pull-page.md)), Pull requests and Contents write for Ready and the draft hold, and Actions write for a cancel, a re-run or a dispatch.
 
 ### Production only
 

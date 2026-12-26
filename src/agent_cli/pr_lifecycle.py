@@ -1085,6 +1085,11 @@ def _unstarted_non_allowlisted_hold(
     return _workflow_run_never_started(api, assessment.repo, run)
 
 
+LIGHT_STATUS = "agent/light-checks"
+"""The status in which the hub of agent.dfx.swiss shows the state of the light checks (`agent_hub.pulls.derive`): it
+repeats what the workflow runs above say, up to a minute later, so it is no check and never blocks Ready."""
+
+
 def _skipped_run(run: Mapping) -> bool:
     """A completed workflow run that GitHub concluded `skipped`: no job of it ran."""
     return run.get("status") == "completed" and run.get("conclusion") == "skipped"
@@ -1300,7 +1305,7 @@ def ci_state(
             context = _field(status, "context")
             if not isinstance(context, str):
                 raise GuardError("CI status inventory invalid")
-            if context not in seen and status.get("state") != "success":
+            if context not in seen and context != LIGHT_STATUS and status.get("state") != "success":
                 reason = f"CI status not green: {context} ({status.get('state') or 'unknown'})"
                 if reason not in reasons:
                     reasons.append(reason)
