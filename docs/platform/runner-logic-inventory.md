@@ -4694,7 +4694,7 @@ covers that.
   - Risk: low
   - Verdict: stays
   - Kind: schedule
-  - Where: `src/agent_runner/workvm/tasks.py` `run_workvm` (63), `run_workvm_health` (102), `INTERVAL` (32), `HEALTH_INTERVAL` (99), `run_workvm_disk` (119), `DISK_INTERVAL` (115), `run_workvm_placed` (132)
+  - Where: `src/agent_runner/workvm/tasks.py` `run_workvm` (65), `run_workvm_health` (106), `INTERVAL` (34), `HEALTH_INTERVAL` (103), `run_workvm_disk` (123), `DISK_INTERVAL` (119), `run_workvm_placed` (136)
   - Decides: that guard, browser idle, idle, pressure, slot, sweep and pool passes run every 60 s in that order, the pass of the placed work VMs every 60 s beside them, and health every 30 s.
   - Package: -
 - ID: WV-47
