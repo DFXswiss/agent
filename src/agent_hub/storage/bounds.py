@@ -369,6 +369,16 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " monitoring.session_counts, the row of a number that reaches 0 removed (V57,"
             " 20261222182519_session_active_order)",
         ),
+        "session_figure": (
+            "latest",
+            "one row per session: the usage counters, charge, runtime and operation counts"
+            " (V54, 20261226123000_session_figures)",
+        ),
+        "session_figure_delta": (
+            "retention",
+            "the changes of the sessions' figures since the last fold; the job analysis.session_figures folds and"
+            " deletes them every 10 s (V54, 20261226123000_session_figures)",
+        ),
         "session_open_delta": (
             "retention",
             "the changes of the open sessions' numbers since the last fold, one row per workgroup and VM a statement"
