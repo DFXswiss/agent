@@ -1665,6 +1665,15 @@ The backup exports none of them: a restored hub projects its audit again.
     A member with write rights in the workgroup asks for it; the hub answers at once, and a CI controller of a device assigned to the workgroup takes it once with one conditional update (`taken`) and starts the checks as for the comment, or ends it `refused` `unknown_check`.
     An open start reads `not_open` once its pull request closed, `not_the_head` once its head was pushed over (both from `core_pull`) and `expired` after one hour; the row stays `open`.
     Ended, never deleted (rule E-66), every update kept in `row_history`
+- Table: `workflow_run_request`
+  - Columns: `id` PK, `org_id`, `repo` text (`owner/name` in lower case, a repository the hub keeps, listed and coordinated), `action` (`start`, `rerun`), `workflow` text (the file name below `.github/workflows/`), `branch` text, `number` integer NULL (the open pull request whose head branch it is), `head_sha` text, `heavy` boolean,
+    `run_id` bigint NULL, `run_attempt` integer NULL and `failed_only` boolean NULL (all three exactly for a `rerun`), `actor_id`, `agent_id` uuid NULL (the user's agent that asked), `idempotency_key` text (UNIQUE with `org_id` and `actor_id`),
+    `state` (`queued`, `claimed`, `sent`, `refused`, `unsettled`), `reason` text NULL (exactly when `refused` or `unsettled`), `created_at`, `claimed_at` NULL, `ended_at` NULL (exactly when ended);
+    partial indexes of the queued (`created_at`, `id`), the claimed (`claimed_at`, `id`) and the not refused requests of a branch (`org_id`, `repo`, `branch`, `created_at` DESC)
+  - Notes: a user's start or re-run of a permitted GitHub workflow by the hub (contracts/changes/WORKFLOW-RUNS.md; hub migration `20261226100904_workflow_run_request`, `agent_hub.workflowruns`).
+    The job `workflowruns.send` commits the claim before its call to GitHub, so a request is sent at most once; a call without a usable answer ends `unsettled` and is never sent again.
+    The run a request made is read from `gh_workflow_run`, never written here.
+    Ended, never deleted (rule E-66), every update kept in `row_history`
 - Table: `release_canary`
   - Columns: `task_id` PK, `release_id` UNIQUE (→ `release_request`), `org_id`, `wg_id`, `person_id` (the approving person who created the task), `state` (`waiting`, `passed`, `failed`, `ended`), `reason` text NULL (1-40 of `[a-z_]`, exactly when `failed` or `ended`),
     `device_id` uuid NULL, `commit_sha` text NULL and `bound_at` timestamptz NULL (all three or none: the device and release commit the rollout named), `base_sha` text NULL (the canary branch's head kept at the binding), `head_sha` text NULL (exactly when `passed`),
@@ -1835,7 +1844,9 @@ The backup exports none of them: a restored hub projects its audit again.
     Since S3b (hub migration `20261223224127_github_mirror_owner`) each row is bound to the owner whose hook spoke for its delivery, the owner part of the key and of the index after the commit's columns.
 - Table: `gh_workflow_run` **(new, ADR-2032 S4)**
   - Columns: (`id` bigint (GitHub's run ID), `attempt`, `owner`) PK, `repository_id`, `head_sha`, `workflow_file` NULL (the path, no content), `check_suite_id` NULL, `status`, `conclusion` NULL, `linked_numbers` integer[] (the numbers of the pull requests the run names), `created_at` NULL, `fact_digest`, `seq` NULL, `as_of` (`updated_at`), `written_at`, `source`;
-    indexes `gh_workflow_run_head` (`repository_id`, `head_sha`, `owner`, `id`, `attempt`) and `gh_workflow_run_suite` (`repository_id`, `check_suite_id`, `owner`, `id`, `attempt`; a suite belongs to one commit)
+    indexes `gh_workflow_run_head` (`repository_id`, `head_sha`, `owner`, `id`, `attempt`) and `gh_workflow_run_suite` (`repository_id`, `check_suite_id`, `owner`, `id`, `attempt`; a suite belongs to one commit);
+    since hub migration `20261226100903_github_mirror_run_branch` also `head_branch` text NULL (the branch the run stands on, a name, of a fork `<repository ID>:<branch>`; NULL in a row a delivery wrote before, filled by a rebuild; no part of `fact_digest`),
+    with the indexes `gh_workflow_run_newest` (`repository_id`, `owner`, `created_at`, `id`, `attempt`), `gh_workflow_run_branch` (`repository_id`, `owner`, `head_branch`, `created_at`, `id`, `attempt`) and `gh_workflow_run_open` (`repository_id`, `owner`, `as_of`) WHERE `status` is not `completed`
   - Notes: a GitHub Actions run at one attempt (S4), from `workflow_run` deliveries, one row per attempt, so the check suite and workflow file of every attempt stay, whether GitHub keeps the suite across a re-run's attempts or gives each a new one;
     order rule within a row: the rank of `status`, then `as_of`, then the larger digest; a consumer reads each run at its newest attempt, as GitHub's list of a commit's runs shows it; class `projection`, not exported
     Since S3b (hub migration `20261223224127_github_mirror_owner`) each row is bound to the owner whose hook spoke for its delivery, the owner part of the key and of both indexes after the commit's columns.

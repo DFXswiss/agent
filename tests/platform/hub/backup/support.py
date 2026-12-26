@@ -1075,6 +1075,14 @@ class Estate:
                 (new_id(), org, wg, "a" * 40, writer.id, now, now, new_id()),
             ),
             (
+                # an unsettled re-run of a workflow, every column filled (migration 20261226100904_workflow_run_request)
+                "INSERT INTO hub.workflow_run_request (id, org_id, repo, action, workflow, branch, number, head_sha,"
+                " heavy, run_id, run_attempt, failed_only, actor_id, agent_id, idempotency_key, state, reason,"
+                " created_at, claimed_at, ended_at) VALUES (%s, %s, 'dfxswiss/agent', 'rerun', 'platform-web.yml',"
+                " 'develop', 7, %s, true, 5, 1, true, %s, %s, 'rerun-0001', 'unsettled', 'no_outcome', %s, %s, %s)",
+                (new_id(), org, "a" * 40, writer.id, new_id(), now, now, now),
+            ),
+            (
                 # the pinned answer of a session's github.merge (ADR-1905, 20261221135740_merge_operation)
                 "INSERT INTO hub.merge_operation (operation_id, wg_id, task_id, actor_id, repo, number, head_sha,"
                 " epoch, tag, answer, at) VALUES (%s, %s, %s, %s, 'dfxswiss/agent', 7, %s, 1, %s, %s::jsonb, %s)",

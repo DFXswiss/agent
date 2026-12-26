@@ -483,6 +483,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("merge_request", "wg_id = ANY(%(wgs)s)"),
     # the starts of heavy checks as a platform action (20261223180000_ci_start)
     TableRule("ci_start", "wg_id = ANY(%(wgs)s)"),
+    # the starts and re-runs of workflows a user asked the hub for (20261226100904_workflow_run_request)
+    TableRule("workflow_run_request", "org_id = %(org)s"),
     # the pinned answer of a session's github.merge (ADR-1905, 20261221135740_merge_operation)
     TableRule("merge_operation", "wg_id = ANY(%(wgs)s)", append_only=True),
     # the cases of the moved-target check, every step append-only (ADR-1316 P9b, 20261221212136_moved_target_event)

@@ -96,9 +96,7 @@ def of_repo(repo: str, listed: Mapping[str, tuple[Workflow, ...]] = WORKFLOWS) -
     return tuple(entry for entry in listed.get(repo.lower(), ()) if not denied(entry.file))
 
 
-def find(
-    repo: str, file: str | None, listed: Mapping[str, tuple[Workflow, ...]] = WORKFLOWS
-) -> Workflow | None:
+def find(repo: str, file: str | None, listed: Mapping[str, tuple[Workflow, ...]] = WORKFLOWS) -> Workflow | None:
     """The permitted workflow `file` of `repo`, None for any other."""
     return next((entry for entry in of_repo(repo, listed) if entry.file == file), None)
 

@@ -498,7 +498,8 @@
       "kind": "platform",
       "paths": [
         "tests/platform/hub/ciplace/",
-        "tests/platform/hub/cistart/"
+        "tests/platform/hub/cistart/",
+        "tests/platform/hub/workflowruns/"
       ]
     },
     {
@@ -1858,6 +1859,7 @@
         "tests/platform/tool/test_githubapp*",
         "tests/platform/tool/test_auto_*",
         "tests/platform/tool/test_ci_start*",
+        "tests/platform/tool/test_workflow_run*",
         "tests/platform/tool/test_deploy*",
         "tests/platform/tool/test_release_*",
         "tests/platform/tool/test_removed_events*"

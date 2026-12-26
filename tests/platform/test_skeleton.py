@@ -132,6 +132,7 @@ AREAS: dict[ModuleType, list[str]] = {
         "watchers",
         "webhooks",
         "whiteboards",
+        "workflowruns",
         "workflows",
         "workgroups",
         "workitems",

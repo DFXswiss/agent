@@ -752,6 +752,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "merge_freeze": (Kept(ORG, ("org_id",)),),
         # a start of heavy checks as a platform action (20261223180000_ci_start): ended once, never deleted
         "ci_start": (Kept(WG, ("id",)),),
+        # a user's start or re-run of a workflow (20261226100904_workflow_run_request): ended once, never deleted
+        "workflow_run_request": (Kept(ORG, ("id",)),),
         # the merge managers of an organization (ADR-1660 amendment of 2026-12-18, 20261218190121_merge_managers):
         # ended, never deleted
         "merge_manager": (Kept(ORG, ("id",)),),

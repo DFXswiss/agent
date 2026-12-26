@@ -1,5 +1,5 @@
-"""Whether a user may start or re-run a workflow on a branch now (`agent_hub.workflowruns`): `check` is the one place that
-judges a target, for the request (`store.create`) and again right before the write (`jobs`).
+"""Whether a user may start or re-run a workflow on a branch now (`agent_hub.workflowruns`): `check` is the one place
+that judges a target, for the request (`store.create`) and again right before the write (`jobs`).
 
 - The repository is a core repository the hub keeps for the organization, listed and coordinated (`REPOSITORY`).
 - `develop`, `staging` and `main` (`catalog.LEADS`) are decided before any pull request, so a release pull request's

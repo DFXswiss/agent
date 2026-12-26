@@ -115,6 +115,8 @@ BOUNDS: dict[str, str] = {
     "/v1/device/ci-starts": "capped:20",
     # a page of `cistart.store.SHOWN` (20) starts of checks of one pull request, paged with `before`
     "/v1/workgroups/{wg}/ci-starts": "capped:20",
+    # the newest `workflowruns.store.SHOWN` (30) kept runs of one repository, `cut` when older ones are left out
+    "/v1/orgs/{org}/workflow-runs": "capped:30",
     # ADR-2020 section 4 (ML-03): the device's queued orders, at most `agent_hub.launcher.orders.QUEUE_MAX` (32)
     "/v1/device/launcher/orders": "capped:32",
     # ML-06, first part: the device's recent links, one per work VM, at most `agent_hub.guestlink.store.LINKS_MAX` (128)

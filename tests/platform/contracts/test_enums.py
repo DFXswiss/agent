@@ -720,6 +720,9 @@ INDEX.json."""
 CI_START_AUDIT = "pr.ci_start"
 """A member asked for a start of heavy checks, the hub refused it, or the CI controller ended it
 (pull-request-records.md, "The comments end", contracts/changes/CI-START.md); the reads come from INDEX.json."""
+WORKFLOW_RUN_AUDIT = "pr.workflow_run"
+"""A step of a user's start or re-run of a permitted workflow (contracts/changes/WORKFLOW-RUNS.md); the reads come from
+INDEX.json."""
 NOT_CHANGE_AUDIT = frozenset({"SPEC_OUTBOX_AUDIT"})
 """`*_AUDIT` constants that are no audit actions of a change (the outbox list has its own test)."""
 

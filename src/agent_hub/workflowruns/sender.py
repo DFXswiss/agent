@@ -1,5 +1,5 @@
-"""The one write of a request to GitHub (`agent_hub.workflowruns`): the dispatch of a workflow or the re-run of a run, with
-DFX Agent's App through the shared provider's role `coordinator` and its existing operations `actions.dispatch` and
+"""The one write of a request to GitHub (`agent_hub.workflowruns`): the dispatch of a workflow or the re-run of a run,
+with DFX Agent's App through the shared provider's role `coordinator` and its existing operations `actions.dispatch` and
 `actions.runs` (`dfx_app.json`, ADR-1759), as the hub's other process writes (`agent_hub.coordinator.writes`,
 `agent_hub.prflow.dispatch`). It reads nothing at GitHub (KONZEPT E-93).
 
@@ -58,9 +58,7 @@ class Sender:
     """The job's writer (module docstring); `coordination` answers whether and for whom the hub writes, `source` the
     process's provider."""
 
-    def __init__(
-        self, coordination: Any = None, source: Callable[[], DfxAppProvider | None] = shared.current
-    ) -> None:
+    def __init__(self, coordination: Any = None, source: Callable[[], DfxAppProvider | None] = shared.current) -> None:
         self._coordination = Coordination() if coordination is None else coordination
         self._source = source
 

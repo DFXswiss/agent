@@ -80,9 +80,7 @@ def _show(context: HubContext, user: UUID, org: UUID, request: UUID) -> dict[str
 async def get_workflow_run_request(
     context: Context, principal: CurrentPrincipal, org: str, request: str
 ) -> dict[str, Any]:
-    return await asyncio.to_thread(
-        _show, context, cast(UUID, principal.principal_id), path_id(org), path_id(request)
-    )
+    return await asyncio.to_thread(_show, context, cast(UUID, principal.principal_id), path_id(org), path_id(request))
 
 
 def _overview(context: HubContext, user: UUID, org: UUID, repo: str, branch: str | None) -> dict[str, Any]:

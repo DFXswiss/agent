@@ -825,6 +825,28 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "write access starts them with the comment `/agent-ci run <head sha> [<check> ...]` on the pull request, and "
         "run the command again once it is switched on."
     ),
+    ("hub_refused", "workflow_run_not_kept"): (
+        "None of your organizations keeps this repository at the hub; nothing was sent. Check its name with "
+        "`agent-platform pr list --org <org_id>`, or name the organization with `--org`."
+    ),
+    ("hub_refused", "workflow_run_request_unknown"): (
+        "None of your organizations holds a request with this ID: the answer of `workflow-run start` and `workflow-run "
+        "rerun` names it as `request.id`; `--org` names its organization."
+    ),
+    ("hub_refused", "run_active"): (
+        "One run at a time holds this branch, and `run_id` or `request` names the one in the way; nothing was started. "
+        "Follow it with `agent-platform workflow-run list --repo <owner>/<name> --branch <branch>` or `agent-platform "
+        "workflow-run show <request>`, and ask again once it ended."
+    ),
+    ("hub_refused", "runs_unknown"): (
+        "The hub's copy of this repository's runs is not whole and current now, so it cannot tell whether one is going "
+        "on; nothing was started. Ask again later: `current` of `agent-platform workflow-run list --repo "
+        "<owner>/<name>` turns true once it can."
+    ),
+    ("hub_refused", "not_permitted"): (
+        "The hub's reviewed list does not permit this workflow on this branch; nothing was started. `agent-platform "
+        "workflow-run list --repo <owner>/<name>` shows what it permits where."
+    ),
     ("hub_refused", "ci_start_not_kept"): (
         "The hub keeps no such pull request of a repository it coordinates for your organizations; nothing was sent. "
         "Check the reference (`agent-platform pr show <pull>`), or name the workgroup with `--wg`."

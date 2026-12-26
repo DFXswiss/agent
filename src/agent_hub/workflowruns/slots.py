@@ -1,5 +1,5 @@
-"""At most one heavy run at a time per branch (`agent_hub.workflowruns`; CONTRIBUTING.md, "Tests and measurements of a pull
-request"): a branch without a pull request has one slot and a pull request has the slot of its head branch, whoever
+"""At most one heavy run at a time per branch (`agent_hub.workflowruns`; CONTRIBUTING.md, "Tests and measurements of a
+pull request"): a branch without a pull request has one slot and a pull request has the slot of its head branch, whoever
 started the run.
 
 `take` decides it under a transaction lock of the repository's branch (`LOCK`), so of two concurrent requests the second
@@ -11,8 +11,8 @@ sees the first. The slot is held by
   started it. A kept run without a branch (written before the hub kept it) holds every branch's slot: it may be there. A
   run GitHub last named more than `ENDED_AFTER` ago holds none: its end was lost, and nobody would be able to start.
 
-A light check has no slot, but the same light workflow twice on one branch only cancels itself, so its own unfinished run
-or request is in the way in the same way.
+A light check has no slot, but the same light workflow twice on one branch only cancels itself, so its own unfinished
+run or request is in the way in the same way.
 
 The kept runs count only while the mirror is whole and current (`known`): otherwise the request is refused
 (`runs_unknown`), never decided on runs the hub may not have seen (KONZEPT E-93). The mirror is up to
@@ -49,7 +49,8 @@ STARTED = (
     " AND w.owner = %(owner)s AND w.head_branch = %(branch)s AND w.created_at >= %(since)s"
     " AND w.workflow_file = %(file)s ORDER BY w.created_at, w.id, w.attempt DESC LIMIT 1"
 )
-"""The run a start made: the first one of its workflow on its branch created after it was sent, at its newest attempt."""
+"""The run a start made: the first one of its workflow on its branch created after it was sent, at its newest
+attempt."""
 RERUN = (
     "SELECT w.id, w.attempt, w.status, w.conclusion FROM hub.gh_workflow_run w WHERE w.id = %(run)s"
     " AND w.owner = %(owner)s AND w.repository_id = %(github)s AND w.attempt > %(attempt)s ORDER BY w.attempt LIMIT 1"
@@ -64,7 +65,8 @@ REQUESTS = (
 """The newest requests of the branch that may hold the slot. One is asked at a time, so the open ones are among them."""
 REQUESTS_MAX = 20
 REQUESTS_SINCE = timedelta(hours=2)
-"""How far back `REQUESTS` reads: a request waits at most `store.OPEN_FOR` and holds the slot `UNSEEN` after its claim."""
+"""How far back `REQUESTS` reads: a request waits at most `store.OPEN_FOR` and holds the slot `UNSEEN` after its
+claim."""
 RUNS = (
     "SELECT w.id FROM hub.gh_workflow_run w WHERE w.repository_id = %(github)s AND w.owner = %(owner)s"
     " AND w.status <> 'completed' AND w.as_of > %(since)s AND w.workflow_file = ANY(%(files)s)"

@@ -1,11 +1,13 @@
-"""The requests to start or re-run a workflow (`agent_hub.workflowruns`; migration `20261226100904_workflow_run_request`).
+"""The requests to start or re-run a workflow (`agent_hub.workflowruns`; migration
+`20261226100904_workflow_run_request`).
 
 `create` checks a request on the hub's own facts and stores it `queued`, within the request and without GitHub:
 
 - the user is a member of the organization (`404 not_found` otherwise), in person or through an own agent; the agent of
   a session is refused (`403 mode_needs_instruction`), as for the starts of heavy checks and the merge requests: a
   session has its own narrower operations (ADR-1259);
-- the workflow is an entry of the reviewed list for the action and the branch, and the target allows it (`target.check`);
+- the workflow is an entry of the reviewed list for the action and the branch, and the target allows it
+  (`target.check`);
 - a re-run names a run the hub keeps, ended at its newest attempt (`run_unknown`, `run_active`), not held for an
   approval (`run_held`), with a failed job when only those run again (`nothing_failed`), and on a pull request at its
   current head (`not_the_head`); on develop, staging and main an older commit may be tested again;
@@ -16,8 +18,8 @@ The same user with the same `idempotency_key` and the same fields gets the first
 stored request `requested`; the acting agent is named by the request pipeline (`agent_hub.audit.chain.ACTING_AGENT`) and
 kept with the request for the rows the job writes.
 
-`view` answers a request with the run it made as the hub keeps it; `overview` the permitted workflows of a repository and
-its newest kept runs. Neither writes anything.
+`view` answers a request with the run it made as the hub keeps it; `overview` the permitted workflows of a repository
+and its newest kept runs. Neither writes anything.
 """
 
 from __future__ import annotations
@@ -189,9 +191,7 @@ def audit_refusal(connection: Connection, refused: Refused, now: datetime) -> No
     )
 
 
-def kept_run(
-    connection: Connection, found: target.Repository, run_id: int, *, failed_only: bool
-) -> tuple[Run, str]:
+def kept_run(connection: Connection, found: target.Repository, run_id: int, *, failed_only: bool) -> tuple[Run, str]:
     """The kept run a re-run names and the commit it tested (module docstring); `target.Refused` when it cannot run
     again."""
     row = connection.execute(KEPT, (run_id, found.owner, found.github_id)).fetchone()

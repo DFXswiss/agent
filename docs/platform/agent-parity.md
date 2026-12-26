@@ -1073,6 +1073,14 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Screen: screens/github-pull (the newest starts of the pull request with their state and the reason of a refused one, and `Show all` to the full list of its starts, paged)
   - Command: `pr ci-starts --wg --before`
   - State: done
+- Action: workflow-run-start
+  - Screen: – (agent only: the hub starts or re-runs a permitted GitHub workflow for the user's local agent and hosted orchestrator, contracts/changes/WORKFLOW-RUNS.md; a person starts one on GitHub)
+  - Command: `workflow-run start --repo --workflow --branch --org --key`, `workflow-run rerun --repo --run --all --org --key`
+  - State: done
+- Action: workflow-run-view
+  - Screen: – (agent only: a request with its outcome, the permitted workflows and the newest runs the hub keeps of a repository)
+  - Command: `workflow-run show --org`, `workflow-run list --repo --branch --org`
+  - State: done
 - Action: merge-grants
   - Screen: screens/wg-settings (the section "Merge grants": whose word lets the hub merge which repository into which base; set and revoked as the hub allows, ADR-1660 section 1)
   - Command: `merge grants --wg`, `merge grant-set --wg --person --repo --base --release --until`, `merge grant-revoke --wg`

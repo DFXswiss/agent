@@ -1,0 +1,7 @@
+{
+  "action": "start",
+  "repo": "DFXswiss/agent",
+  "workflow": ".github/workflows/platform-web.yml",
+  "branch": "develop",
+  "idempotency_key": "start-0001"
+}

@@ -118,6 +118,7 @@
     "tests/platform/test_text_only.py",
     "tests/platform/test_volume_known_over.py",
     "tests/platform/test_without_person.py",
+    "tests/platform/test_workflow_run_catalog.py",
     "tests/platform/tool/test_modes.py",
     "tests/platform/tool/test_task_glance.py",
     "tests/platform/tool/test_telegram_body.py",

@@ -759,6 +759,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "entity",
             "one per start of heavy checks a member asked for, at most one open per pull request head",
         ),
+        "workflow_run_request": (
+            "entity",
+            "one per start or re-run of a workflow a user asked for, at most one open heavy one per branch",
+        ),
         "merge_operation": (
             "record",
             "the pinned answer of a session's github.merge, one per accepted operation, kept by decision (E-66,"

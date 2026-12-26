@@ -2956,6 +2956,19 @@
   "src/agent_hub/cistart/models.py": {
    "CHECKS_MAX": "answer"
   },
+  "src/agent_hub/workflowruns/jobs.py": {
+   "LIMIT": "page"
+  },
+  "src/agent_hub/workflowruns/models.py": {
+   "RUN_ID_MAX": "integer"
+  },
+  "src/agent_hub/workflowruns/slots.py": {
+   "REQUESTS_MAX": "page"
+  },
+  "src/agent_hub/workflowruns/target.py": {
+   "PULLS_MAX": "page",
+   "WORKGROUPS_MAX": "page"
+  },
   "src/agent_runner/ci/starts.py": {
    "NAMES_MAX": "answer",
    "NAME_MAX": "size",
@@ -6048,6 +6061,21 @@
   },
   "contracts/audit/pr.ci_start.json": {
    "/properties/checks/maximum": "answer"
+  },
+  "contracts/api/org-workflow-run-request.response.json": {
+   "/properties/run/anyOf/0/properties/id/maximum": "integer",
+   "/properties/run_id/anyOf/0/maximum": "integer"
+  },
+  "contracts/api/org-workflow-run-requests-post.request.json": {
+   "/properties/run_id/maximum": "integer"
+  },
+  "contracts/api/org-workflow-run-requests-post.response.json": {
+   "/properties/run/anyOf/0/properties/id/maximum": "integer",
+   "/properties/run_id/anyOf/0/maximum": "integer"
+  },
+  "contracts/api/org-workflow-runs.response.json": {
+   "/properties/runs/items/properties/id/maximum": "integer",
+   "/properties/runs/maxItems": "page"
   },
   "contracts/api/device-images.response.json": {
    "/$defs/build/properties/max_bytes/maximum": "size",

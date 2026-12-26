@@ -1,0 +1,36 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["org_id", "uuid"],
+    ["repo", "text"],
+    ["action", "text"],
+    ["workflow", "text"],
+    ["branch", "text"],
+    ["number", "integer"],
+    ["head_sha", "text"],
+    ["heavy", "boolean"],
+    ["run_id", "bigint"],
+    ["run_attempt", "integer"],
+    ["failed_only", "boolean"],
+    ["actor_id", "uuid"],
+    ["agent_id", "uuid"],
+    ["idempotency_key", "text"],
+    ["state", "text"],
+    ["reason", "text"],
+    ["created_at", "timestamp with time zone"],
+    ["claimed_at", "timestamp with time zone"],
+    ["ended_at", "timestamp with time zone"]
+  ],
+  "plaintext_allowed": [
+    "repo"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "hub migration 20261226100904_workflow_run_request: a user's start or re-run of a permitted workflow (ADR-1259)"
+    ],
+    "writer": [
+      "ended, never deleted (E-66, migration 20261226100904_workflow_run_request)"
+    ]
+  }
+}

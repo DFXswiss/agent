@@ -126,7 +126,8 @@ class WorkflowRunFact:
     """The numbers of the pull requests the run names (`pull_requests[].number`)."""
     created_at: datetime | None
     head_branch: str | None
-    """The branch the run stands on; no part of the digest (`checkstore.fact_digest`)."""
+    """The branch the run stands on, `<repository ID>:<branch>` for a branch of another repository (`_branch`); no part
+    of the digest (`checkstore.fact_digest`)."""
     as_of: datetime
 
     @property
@@ -226,6 +227,15 @@ def reason_object(run_id: int, attempt: int | None) -> int:
     return run_id * ATTEMPTS + (attempt or 0)
 
 
+def _branch(item: Mapping[str, Any], repository_id: int) -> str | None:
+    """The branch a workflow run stands on; one of another repository (a fork) as `<repository ID>:<branch>`, with the
+    ID 0 for one GitHub names no more. No branch name holds a colon, so a fork's `develop` is never read as the
+    repository's own."""
+    name = _text(item.get("head_branch"), BRANCH_BYTES)
+    head = _id(_obj(item.get("head_repository")).get("id"))
+    return name if name is None or head == repository_id else f"{head or 0}:{name}"
+
+
 def _workflow_run(payload: Mapping[str, Any], repository_id: int) -> WorkflowRunFact:
     item = _obj(payload.get("workflow_run"))
     run_id = _need(_id(item.get("id")), "workflow_run.id")
@@ -249,7 +259,7 @@ def _workflow_run(payload: Mapping[str, Any], repository_id: int) -> WorkflowRun
         _conclusion(item, status),
         _numbers(item.get("pull_requests")),
         _time(item.get("created_at")),
-        _text(item.get("head_branch"), BRANCH_BYTES),
+        _branch(item, repository_id),
         need(_time(item.get("updated_at")), "updated_at"),
     )
 

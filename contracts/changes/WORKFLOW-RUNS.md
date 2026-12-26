@@ -1,0 +1,34 @@
+# WORKFLOW-RUNS – The hub starts and re-runs permitted workflows for a user's orchestrators
+
+Additive contract changes (ADR-027 section 3) of the start and re-run of permitted GitHub workflows by the hub for a user.
+The user in person, a local agent of the user and the user's hosted orchestrator ask alike, with the user's rights ([ADR-1750](../../docs/platform/adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md)); the agent of a task's session is refused and keeps `github.workflow_dispatch` and `github.rerun` ([ADR-1259](../../docs/platform/adr/1259-sessions-start-allowed-workflows.md)).
+The hub checks a request on its own facts, stores it and answers at once; its job `workflowruns.send` sends it to GitHub outside the request and at most once.
+There is no switch.
+
+An older client never names a new route.
+An older hub answers `404 not_found` on them, and the agent tool passes that on.
+Every refusal uses an existing code; a `409 conflict` names its `detail.reason`, and with `run_active` also `run_id` or `request`, what holds the slot of the branch.
+
+## Endpoints (`api/INDEX.json`, owner `WORKFLOW-RUNS`)
+
+| Endpoint | Name | Right |
+|---|---|---|
+| `POST /v1/orgs/{org}/workflow-run-requests` | `org-workflow-run-requests-post` | org:member, and the target's |
+| `GET /v1/orgs/{org}/workflow-run-requests/{request}` | `org-workflow-run-request` | org:member |
+| `GET /v1/orgs/{org}/workflow-runs` | `org-workflow-runs` | org:member |
+
+- The target's right: org:admin for develop, staging and main; for the branch of an open pull request org:admin, or wg:write in a workgroup of a task the pull request is linked to.
+- `api/org-workflow-run-requests-post.request.json` / `.response.json`: `{action: "start", repo, workflow, branch, idempotency_key}` or `{action: "rerun", repo, run_id, all?, idempotency_key}` → the request.
+- `api/org-workflow-run-request.request.json` / `.response.json`: → the request with its state, reason and the run it made.
+- `api/org-workflow-runs.request.json` / `.response.json`: query `repo`, `branch` → `{repo, workflows, runs, current, cut}`, the permitted workflows and at most 30 kept runs, newest first.
+- Fixtures: `valid` and `invalid` of every request and response.
+
+## Audit
+
+- New audit action `pr.workflow_run` (`{event, action, reason}`: `requested`, `sent`, `refused` with result `denied`, `unsettled` with result `failed`), with the user and the acting agent; no repository, workflow or branch name.
+- The reads `read.org.workflow_runs` and `read.org.workflow_run_request`, each with fixtures.
+
+## Storage
+
+- New table `hub.workflow_run_request` (migration `20261226100904_workflow_run_request`), its row history kept per organization, in the organization's backup; the hub deletes no row.
+- `hub.gh_workflow_run` gains `head_branch` and three indexes (migration `20261226100903_github_mirror_run_branch`), the branch GitHub's `workflow_run` delivery names.

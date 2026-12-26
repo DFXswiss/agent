@@ -101,9 +101,7 @@ def start(
     return _ask(account, _org(account, repo, org), body, key)
 
 
-def rerun(
-    account: Account, repo: str, *, run: str, every: bool, org: str | None, key: str | None
-) -> dict[str, Any]:
+def rerun(account: Account, repo: str, *, run: str, every: bool, org: str | None, key: str | None) -> dict[str, Any]:
     """`workflow-run rerun`: the failed jobs of a finished run again, with `--all` every job."""
     body = {
         "action": "rerun",

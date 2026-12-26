@@ -1,0 +1,6 @@
+{
+  "action": "rerun",
+  "repo": "DFXswiss/agent",
+  "run_id": 123456789,
+  "idempotency_key": "rerun-0001"
+}
