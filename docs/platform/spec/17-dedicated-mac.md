@@ -74,8 +74,8 @@ While the hub switch `mac_booking` is on and the runner announced `mac.booking`,
   `mac.release`, the end of the holder's session and the close of its task only end the hold.
   The tool calls reach the Mac only from its holder.
 - **End:** the runner ends the booked Mac at its `until`: the booking's `ends_at` as the device state's `mac_bookings` names it (earlier after a member's end, later after the hub moved it to the start), never before `minimum_until`; a booking the section no longer lists ends once its minimum period passed.
-  A booking a member cancelled while it waited for its box stays in the section for its minimum period from the cancel, marked `cancelled` (no holder, `ends_at` the cancel).
-  The runner books no box for it and ends the box it booked for it before the cancel reached it at once (`expired`, `Macs.cancel`); the hub charges the runtime items that name it nothing (`agent_hub.billing.mac.cancelled`, contracts/changes/MAC-BOOKING-CANCELLED.md).
+  A booking a member cancelled while it waited for its box is no longer listed, so the runner books no box for it and nothing is charged.
+  A box the runner had already booked and handed to the holder before the cancel reached it is an actual allocation: it stays until its minimum period passed, like every booked Mac the section no longer lists, and its runtime is charged at the Mac hour as a Mac of no booking (`agent_hub.billing.mac`).
   Idleness does not end a booking; used-up credit ends it only after the minimum period; a lost box ends it (`failed`), and the next request of the workgroup, or the next desired state, books a box for the same booking, which takes over the booking's `minimum_until` and never lasts past its `ends_at`.
   The box is erased (section 6) only then.
   A box that could not be prepared is released with the reason `prepare_failed` (its `mac.state` says `failed`; runner migration `20261214200312_mac_prepare_failed`), and the next box of the booking takes over no minimum period from it.

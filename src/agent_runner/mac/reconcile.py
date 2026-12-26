@@ -12,11 +12,7 @@ While the desired state carries `mac_bookings` (the hub decides bookings, ADR-11
   later when the hub moved the end with the booking's start (ADR-1106 section 2: the duration counts from the start) -,
   never before the end of its minimum period; a booked Mac whose booking the section no longer lists ends once its
   minimum period passed. The hub can so keep a booked Mac only as long as its booking lasts, which an order of a
-  `mac.request` can already do;
-- an entry marked `cancelled` (a member cancelled the booking while it waited for its box, ADR-1106 section 2: it costs
-  nothing) books no box, and the Mac this device booked for it before the cancel reached it ends at once (`expired`),
-  without waiting for its minimum period: the booking never started, so no minimum period is paid, and the hub charges
-  the Mac's runtime nothing. That only makes the device give up a Mac early, which the hub can already do.
+  `mac.request` can already do.
 
 Entries that are not well formed are ignored."""
 
@@ -51,20 +47,13 @@ def entries(desired: Mapping[str, Any]) -> list[Mapping[str, Any]]:
     return found
 
 
-def cancelled(entry: Mapping[str, Any]) -> bool:
-    """The entry names a booking a member cancelled before it started (module docstring)."""
-    return entry.get("cancelled") is True
-
-
 def booking_ends(desired: Mapping[str, Any]) -> dict[str, datetime] | None:
-    """`booking_id` -> `ends_at` of the live bookings of the section `mac_bookings` (a cancelled one is no live
-    booking); None when the desired state has no such section."""
+    """`booking_id` -> `ends_at` of the section `mac_bookings`; None when the desired state has no such section."""
     if not isinstance(desired.get(FIELD), list):
         return None
     return {
         str(item["booking_id"]): datetime.fromisoformat(str(item["ends_at"]).replace("Z", "+00:00"))
         for item in entries(desired)
-        if not cancelled(item)
     }
 
 
@@ -83,10 +72,7 @@ async def step(run: Run) -> None:
     if ends is None:
         return
     for entry in entries(run.desired):
-        if cancelled(entry):
-            await macs.cancel(str(entry["booking_id"]), str(entry["wg_id"]))
-        else:
-            await macs.follow(entry)
+        await macs.follow(entry)
     for mac in await records.live(macs.deps.db, "assigned"):
         if mac.booking_id is None or mac.minimum_until is None:
             continue

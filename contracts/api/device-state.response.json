@@ -3226,7 +3226,7 @@
         },
         "mac_bookings": {
           "type": "array",
-          "description": "ADR-1106, only while the switch mac_booking is on: the live bookings of a dedicated Mac whose box is in this device's stock, oldest first; the runner ends a booked Mac at its booking's ends_at, never before minimum_until, and ends one the list no longer names once its minimum period passed. The presence of the field tells the runner that the hub decides bookings (it names the duration of a mac.request in its registration); the runner books a box for a member's booking that has none, and gives the Mac to the holder a member assigned (holder_seq above the one it carried out). After the live bookings come the bookings a member cancelled while they waited for their box, within their minimum period from the cancel, each with cancelled true, ends_at the time of the cancel and no holder: the runner books no box for one and releases at once a box it booked for it before the cancel reached it (nothing of a cancelled booking is charged)",
+          "description": "ADR-1106, only while the switch mac_booking is on: the live bookings of a dedicated Mac whose box is in this device's stock, oldest first; the runner ends a booked Mac at its booking's ends_at, never before minimum_until, and ends one the list no longer names once its minimum period passed. The presence of the field tells the runner that the hub decides bookings (it names the duration of a mac.request in its registration); the runner books a box for a member's booking that has none, and gives the Mac to the holder a member assigned (holder_seq above the one it carried out)",
           "items": {
             "type": "object",
             "properties": {
@@ -3268,10 +3268,6 @@
                     "type": "null"
                   }
                 ]
-              },
-              "cancelled": {
-                "const": true,
-                "description": "a member cancelled the booking while it waited for its box; absent for a live booking"
               }
             },
             "required": [

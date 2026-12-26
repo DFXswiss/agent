@@ -26,11 +26,11 @@ which is charged as every Mac. An item metered before - by an older runner, or b
 `billing.api` 4, also when it is pushed later - names neither: it is matched by workgroup and device as before, so its
 booking is neither charged twice nor left uncharged.
 
-A booking a member cancelled while it waited for its box (`void` with `ended_by`, `cancelled`) never started and costs
-nothing (ADR-1106 section 2): the runner may have booked the box meanwhile and metered it until the device state names
-the booking cancelled (`agent_hub.macbooking.device_state`, the reconcile step `mac` of the runner releases it then),
-and those items name the cancelled booking - they are charged nothing. Only a named item is matched so; an unmarked one
-(an older runner) is matched by workgroup and device as before.
+A booking a member cancelled while it waited for its box (`void` with `ended_by`) never started and costs nothing
+(ADR-1106 section 2) as long as no box reached its holder: the runner books none for a booking the device state no
+longer lists. A box the runner had already booked and handed to the holder before the cancel reached it is an actual
+allocation: the runner keeps it until its minimum period passed (E-86), and its items, which name the `void` booking,
+match no booking here and are charged at the Mac hour like every Mac of no booking - never free.
 
 So a booking ended after one hour costs the minimum period, and one held 30 hours the minimum period plus six hours.
 Nothing is charged on an organization's own device or while no price list is in force (the gating of every charge).
@@ -91,20 +91,6 @@ def booking_of(body: RuntimeBody) -> tuple[bool, UUID | None]:
     return True, None if body.booking_id is None else UUID(body.booking_id)
 
 
-def cancelled(connection: Connection, booking_id: UUID, wg_id: UUID, device_id: UUID) -> bool:
-    """The booking is one a member cancelled while it waited for its box (`void` with `ended_by`,
-    `agent_hub.macbooking.store.end`): it never started, so the runtime of its Mac is charged nothing (module
-    docstring). One read by the primary key, only for a named item that matched no booking."""
-    return (
-        connection.execute(
-            "SELECT 1 FROM hub.mac_booking WHERE id = %s AND wg_id = %s AND device_id = %s AND state = 'void'"
-            " AND ended_by IS NOT NULL",
-            (booking_id, wg_id, device_id),
-        ).fetchone()
-        is not None
-    )
-
-
 _OVERLAP = (
     " AND state IN ('pending', 'active', 'ended') AND created_at < %s AND ends_at > %s ORDER BY created_at DESC LIMIT 1"
 )
@@ -127,14 +113,12 @@ def uncovered_ms(
     strict, booking_id = named
     if strict and booking_id is None:
         return runtime_ms, None
-    if booking_id is not None:  # strict: the item names this booking
+    if strict:
         row = connection.execute(
             "SELECT id, created_at, minimum_until FROM hub.mac_booking WHERE id = %s AND wg_id = %s AND device_id = %s"
             + _OVERLAP,
             (booking_id, wg_id, device_id, end, start),
         ).fetchone()
-        if row is None and cancelled(connection, booking_id, wg_id, device_id):
-            return 0, booking_id  # a member cancelled it before it started: nothing is charged (module docstring)
     else:
         row = connection.execute(
             "SELECT id, created_at, minimum_until FROM hub.mac_booking WHERE wg_id = %s AND device_id = %s" + _OVERLAP,

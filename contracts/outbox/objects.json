@@ -1581,18 +1581,22 @@
           ],
           "anyOf": [
             {
-              "description": "no booking_id",
-              "not": {
-                "required": [
-                  "booking_id"
-                ]
+              "description": "no booking_id (no property is named booking_id, said without required for Ajv strict mode)",
+              "propertyNames": {
+                "not": {
+                  "const": "booking_id"
+                }
               }
             },
             {
-              "description": "booking_id with names_booking",
-              "required": [
-                "names_booking"
-              ]
+              "description": "booking_id with names_booking (some property is named names_booking, said without required for Ajv strict mode)",
+              "not": {
+                "propertyNames": {
+                  "not": {
+                    "const": "names_booking"
+                  }
+                }
+              }
             }
           ],
           "additionalProperties": false

@@ -55,8 +55,9 @@ Reason: on the platform, members, rights, devices and bookings of capacity are o
 - A member with write access ends it earlier, but only once the minimum period passed (`POST /v1/workgroups/{wg}/mac-booking/end`, `409 conflict` with `minimum_not_passed` before).
   A member's booking that still waits for its box is cancelled by the same call at once: it becomes `void` with `ended_by`, nothing was started or charged, and the audit row `mac_booking.end` names `cancelled`; one pending on the `mac.request` that created it answers `409 conflict` with `booking_pending` until that request ended, because its box may be on its way.
   Reason: a booking whose box never comes would otherwise block the workgroup's next booking until its end.
-  The device may have booked the box before the cancel reached it: the device state names the cancelled booking for its minimum period from the cancel (`cancelled`), the runner releases that box at once, and the hub charges the runtime items that name the booking nothing (contracts/changes/MAC-BOOKING-CANCELLED.md).
-  Reason: "nothing charged" must hold also when the box was on its way, and a box of a booking nobody pays for must not stay with the workgroup for a day.
+  "Nothing charged" holds while no box reached the booking's holder: the device state no longer lists the booking, and the runner books none for it.
+  The device may have booked the box and handed it to the holder before the cancel reached it: that is an actual allocation, which the runner keeps until its minimum period passed, and its runtime items, which name the `void` booking, are charged at the Mac hour as a Mac of no booking.
+  Reason: the holder may already run commands on that box, so releasing it at once would break the 24-hour minimum of an allocation (section 1, E-86), and a box the workgroup used is never free.
   The hub answers whether that is possible now (`can_end` of the read), and the web client offers the end only then, as the destructive action of its action group behind a confirmation; it computes nothing itself.
 - `mac.release` never ends a booking: it only lets the agent's hold go (section 3).
 - A request that failed or expired leaves the booking `void`, also one the hub's own expiry job ended: every pass of `operations.expire` voids each pending booking whose creating request ended so; nothing is charged.
@@ -124,7 +125,6 @@ Following [E-76](../KONZEPT.md#e-76) and [ADR-820](820-a-device-decides-nothing.
 - the hub answers the order (`mac_booking`: `booking_id`, `ends_at`, `minimum_hours`, `holder_seq`; for a release only `booking_id`), which the runner carries out;
 - the device state lists the live bookings of the device's stock (`mac_bookings`, with the holder and its number);
 - the device state does not list a booking still pending on the `mac.request` that created it;
-- the device state names a booking a member cancelled before it started `cancelled` for its minimum period from the cancel, and the runner releases its box at once;
 - the runner books a box for a member's booking that has none, gives the Mac to the holder a member assigned, and keeps a booked Mac until `ends_at` there, never shorter than its minimum period;
 - the runner books that box only while no `mac.request` waits for a box and the booking's end has not passed;
 - the `ends_at` of the device state may be earlier or later than the booked Mac's own end;
