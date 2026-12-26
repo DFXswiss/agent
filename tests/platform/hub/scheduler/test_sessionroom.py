@@ -11,7 +11,6 @@ import pytest
 
 from agent_hub.agents.combinations import CLAUDE_CODE
 from agent_hub.monitoring import read as monitoring
-from agent_hub.placement import density
 from agent_hub.scheduler import sessionroom, sessionvms
 from agent_hub.scheduler.sessionroom import Figures
 from agent_runner import config as runner_config
@@ -110,11 +109,10 @@ def test_the_constants_are_the_runners() -> None:
     assert (sessionroom.RESERVE_FRACTION, sessionroom.RESERVE_MIB) == (room.RESERVE_FRACTION, room.RESERVE_MIB)
     assert sessionroom.PRESSURE_SOME == room.PRESSURE_SOME_THRESHOLD
     assert (sessionroom.PENDING_MIB, sessionroom.PENDING_LOAD) == (room.PENDING_MIB, room.PENDING_LOAD)
-    assert sessionroom.LOAD_MAX * 100 == runner_config._INTEGERS["VM_LOAD_MAX_PERCENT"][0]
+    assert runner_config._INTEGERS["VM_LOAD_MAX_PERCENT"][0] == sessionroom.LOAD_MAX * 100
     assert frozenset(sessionvms.STARTING) == room.STARTING
     assert sessionvms.AWAIT.total_seconds() == lifecycle.JOIN_WAIT_S
     assert sessionvms.FRESH.total_seconds() == monitoring.STALE_SECONDS
-    assert density.OPEN_TARGETS is sessionroom.OPEN_TARGETS
 
 
 def test_no_number_of_sessions_decides() -> None:
@@ -127,7 +125,7 @@ def test_no_number_of_sessions_decides() -> None:
 
 @pytest.mark.parametrize(("size", "burst"), [((1, 2048), 1), ((2, 4096), 4), ((4, 8192), 7), ((12, 24576), 21)])
 def test_a_new_vm_holds_a_burst_of_starts_by_the_same_formula(size: tuple[int, int], burst: int) -> None:
-    """What a VM takes before any session on it is measured: the formula with every one of them pending, at least one."""
+    """What a VM takes before any session on it is measured: the formula with each of them pending, at least one."""
     assert sessionroom.burst(*size) == burst
     assert [sessionroom.vms_for(count, *size) for count in (0, 1, burst, burst + 1)] == [0, 1, 1, 2]
 

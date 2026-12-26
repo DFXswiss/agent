@@ -92,12 +92,13 @@ STATEMENT = (
     " FROM hub.vm v JOIN hub.wg w ON w.id = v.wg_id LEFT JOIN hub.wg_vm_policy p ON p.wg_id = v.wg_id"
     " LEFT JOIN hub.metric_latest l ON l.entity_kind = 'vm' AND l.entity_id = v.id AND l.ts > %(fresh)s"
     " WHERE v.wg_id = %(wg)s AND v.state <> 'deleted' AND (%(device)s::uuid IS NULL OR v.device_id = %(device)s::uuid)"
-    # the sessions placed on a device whose VM is not known yet (`session_device_pending`)
-    " UNION ALL SELECT s.device_id::text, NULL, jsonb_build_object('join', s.join_vm_id, 'task', s.task_id,"
-    " 'program', " + program_sql("s") + ", 'awaited', s.state IN ('requested', 'vm_assigning')"
-    " AND coalesce(s.placed_at, s.created_at) > %(await)s)"
-    " FROM hub.session s WHERE s.device_id IS NOT NULL AND s.wg_id = %(wg)s AND s.vm_id IS NULL"
+    # the sessions on their way to a VM the hub named, and the ones whose own new VM others wait for (`AWAIT`)
+    " UNION ALL SELECT s.device_id::text, NULL, jsonb_build_object('join', s.join_vm_id, 'program', "
+    + program_sql("s")
+    + ") FROM hub.session s WHERE s.device_id IS NOT NULL AND s.wg_id = %(wg)s AND s.vm_id IS NULL"
     f" AND s.state IN ({_OCCUPYING}) AND (%(device)s::uuid IS NULL OR s.device_id = %(device)s::uuid)"
+    " AND (s.join_vm_id IS NOT NULL OR s.state IN ('requested', 'vm_assigning')"
+    " AND coalesce(s.placed_at, s.created_at) > %(await)s)"
 )
 """The session VMs of a workgroup with what is known of each, and its sessions that have a device and no VM yet, in one
 statement - of every device, or of one (`device`): the VMs by `vm_wg`, their sessions by `session_vm_occupying` and
@@ -179,7 +180,7 @@ def read(connection: Any, wg_id: UUID | str, now: datetime, *, device: UUID | st
             continue
         if body["join"] is not None:
             joining.setdefault(body["join"], []).append(body["program"])
-        elif body["awaited"]:
+        else:
             programs = found.awaiting.setdefault(device_id, {})
             programs[body["program"]] = programs.get(body["program"], 0) + 1
     for device_id, vm_id, body in sorted((row for row in rows if row[1] is not None), key=lambda row: row[1]):
