@@ -682,6 +682,7 @@ The condition for the switch is point 2 of "Built: the records are managed by ID
 Point 7 does that; the switch goes on in no staging or production environment before point 7 is in `develop`.
 Test run tr-08a29fa158fa (2026-12-24, commit dac6882a) measured points 5 and 6 with 422 records, three times: the end of a rotation at most 20.1 ms, the list at most 56.1 ms, its first call right after a restart included ([M73](../hub-call-inventory/M73.md)).
 Test run tr-097b6594947e (2026-12-25, commit 05893774) measured them three times also at the largest size, 4 MiB of ciphertext: a part at most 33.2 ms, the end 43.7 ms with its longest statement at 32.9 ms, and the list at most 59.5 ms.
+Test run tr-b34fbc2ef0f8 (2026-12-26, commit fdd9c6c7) measured point 7 with 422 records and no kept check, 60 requests per case: no signature check in any request, where develop made 401, and the list at most 70.7 ms, on develop 98.1 ms on the same machine ([M73](../hub-call-inventory/M73.md)).
 
 ### Built: the transfer, the commands and the web (amendment of 2026-12-25)
 
