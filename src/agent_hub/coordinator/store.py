@@ -498,10 +498,12 @@ _WORK = (
 )
 """The operations of the task that have not ended (NULL) or ended since `since`, through the index `operation_task`."""
 _SUBAGENTS = (
-    "SELECT s.id, s.created_at, s.state <> ALL(%s), COALESCE(s.agent_profile->>'name' = 'review', false)"
+    "SELECT s.id, s.created_at, s.state <> ALL(%s), COALESCE(s.agent_profile->>'name' = 'review', false),"
+    " (SELECT max(t.at) FROM hub.session_transition t WHERE t.session_id = s.id)"
     " FROM hub.session s WHERE s.task_id = %s AND s.depth > 0"
 )
-"""The subagents of the task, whether each runs and whether its profile is `review`, through `session_task`."""
+"""The subagents of the task, whether each runs, whether its profile is `review` and its newest state change, through
+`session_task`."""
 HEAD_WRITES = ("github.push", "github.rebase", "github.create_pull_request")
 """The operations that write a head and leave no link before they end."""
 ELSEWHERE = ""
@@ -516,12 +518,14 @@ _WRITTEN = (
 
 @dataclass(frozen=True)
 class Touch:
-    """A session turned to a pull request (`key_of`): it wrote its head, or the hub gave it a job of it (`job`)."""
+    """A session turned to a pull request (`key_of`): it wrote its head, or the hub gave it a job of it (`job`),
+    which may ask for a review subagent without the profile `review` (`plain`, `texts.answers`)."""
 
     session: UUID | None
     pull: str
     at: datetime
     job: bool = False
+    plain: bool = False
 
 
 @dataclass(frozen=True)
@@ -530,17 +534,23 @@ class Work:
 
     operating: bool = False
     operated_at: datetime | None = None
+    helping: bool = False
+    """A subagent among it runs, whatever it does."""
     busy_since: datetime | None = None
-    """When the newest running subagent among it was created."""
+    """When the newest running review subagent among it was created."""
+    quiet_since: datetime | None = None
+    """The newest state change of its subagents, and of the main session while that works on the pull request."""
 
 
 @dataclass(frozen=True)
 class Subagent:
-    """A subagent session of the task: when it was created, whether it runs and whether its profile is `review`."""
+    """A subagent session of the task: when it was created, whether it runs, whether its profile is `review` and its
+    newest state change."""
 
     at: datetime
     runs: bool
     reviews: bool
+    moved: datetime | None = None
 
 
 class Touches:
@@ -555,17 +565,26 @@ class Touches:
 
     def on(self, session: UUID, at: datetime | None) -> str | None:
         """The pull request (`key_of`) `session` works on at `at` (None: now): the one it wrote or got a job of last
-        until then. A subagent that did neither: with the profile `review` it works on the job that was the task's
-        newest turn to a pull request when the subagent was created, any other one on nothing the hub knows as a head
+        until then. A subagent that did neither: a review (`reviews`) works on the job that was the task's newest turn
+        to a pull request when the subagent was created, any other one on nothing the hub knows as a head
         (`ELSEWHERE`), since only a push makes it one. Else the hub cannot tell (None)."""
         own = _last(self._own.get(session, []), at)
         if own is not None:
             return own.pull
         subagent = self._subagents.get(session)
-        if subagent is not None and not subagent.reviews:
+        if subagent is not None and not self.reviews(session):
             return ELSEWHERE
         newest = _last(self._all, at if subagent is None else subagent.at)
         return newest.pull if newest is not None and newest.job else None
+
+    def reviews(self, session: UUID) -> bool:
+        """Whether the subagent `session` is a review: its profile is `review`, or it wrote no head and was created
+        when the task's newest turn was a review job that names no profile (`Touch.plain`)."""
+        subagent = self._subagents[session]
+        if subagent.reviews:
+            return True
+        newest = _last(self._all, subagent.at)
+        return newest is not None and newest.plain and session not in self._own
 
 
 def _at(touch: Touch) -> datetime:
@@ -585,62 +604,78 @@ def _given(stored: dict[str, Any] | None) -> list[Touch]:
         order = state.get("order") if isinstance(state, dict) else None
         if order and order.get("delivered_at") and state.get("repo") and state.get("number"):
             session = None if order.get("session_id") is None else UUID(order["session_id"])
-            pull = key_of(str(state["repo"]), int(state["number"]))
-            found.append(Touch(session, pull, parse_time(order["delivered_at"]), job=True))
+            repo, base = str(state["repo"]), order.get("base")
+            plain = order["kind"] == machine.REVIEW_2 and not order.get("records") and not texts.answers(2, repo, base)
+            pull = key_of(repo, int(state["number"]))
+            found.append(Touch(session, pull, parse_time(order["delivered_at"]), job=True, plain=plain))
     return found
 
 
 @dataclass(frozen=True)
 class Item:
-    """An operation (`ended` None: not ended) or a running subagent (`created`) of the task, and the pull request it
-    works on (None: the hub cannot tell)."""
+    """An operation (`ended` None: not ended) or a subagent (`subagent`; whether it is a review, `reviews`) of the
+    task, and the pull request it works on (None: the hub cannot tell)."""
 
     pull: str | None
     ended: datetime | None = None
-    created: datetime | None = None
+    subagent: Subagent | None = None
+    reviews: bool = False
 
 
-def working_of(connection: Connection, task_id: UUID, now: datetime) -> list[Item]:
-    """The operations and running subagents of the task, each with its pull request, read only while the hub leads and
-    once for the task's other open pull requests together (`others`). The parameters of an operation are sealed for the
-    hub, so a test run names no pull request: it belongs to the one its session worked on when it started
-    (`Touches.on`)."""
+@dataclass(frozen=True)
+class Working:
+    """The work of a task (`working_of`): its items, and what its sessions turned to."""
+
+    items: list[Item]
+    touches: Touches
+
+
+def working_of(connection: Connection, task_id: UUID, now: datetime) -> Working:
+    """The operations and subagents of the task, each with its pull request, read only while the hub leads and once for
+    the task's other open pull requests together (`others`). The parameters of an operation are sealed for the hub, so
+    a test run names no pull request: it belongs to the one its session worked on when it started (`Touches.on`). A
+    write of a head that runs may go to any pull request."""
     from agent_hub.openpulls import store as openpulls  # noqa: PLC0415 - as `newest_main`
 
     subagents = {
-        cast(UUID, row[0]): Subagent(row[1], row[2], row[3])
+        cast(UUID, row[0]): Subagent(row[1], row[2], row[3], row[4])
         for row in connection.execute(_SUBAGENTS, (list(QUIET), task_id)).fetchall()
     }
-    running = {session: found.at for session, found in subagents.items() if found.runs}
     pending = list(openpulls.PENDING_OPERATIONS)
     operations = connection.execute(
         _WORK, {"task": task_id, "pending": pending, "since": now - DELIVERY_BOUND}
     ).fetchall()
-    if not operations and not running:
-        return []
     written = connection.execute(_WRITTEN, (task_id, list(WRITING_ROLES))).fetchall()
     driver = connection.execute(
         "SELECT driver_state FROM hub.task_mode WHERE task_id = %s AND mode = %s", (task_id, MODE)
     ).fetchone()
     found = [Touch(session, key_of(str(repo), int(number)), at) for session, repo, number, at in written]
     touches = Touches(found + _given(None if driver is None else driver[0]), subagents)
-    items = [Item(touches.on(session, None), created=at) for session, at in running.items()]
+    items = [
+        Item(touches.on(session, None), subagent=subagent, reviews=touches.reviews(session))
+        for session, subagent in subagents.items()
+    ]
     for session, at, ended, kind in operations:
-        pull = touches.on(session, at)
-        writes = pull == ELSEWHERE and ended is None and kind in HEAD_WRITES
-        items.append(Item(None if writes else pull, ended=ended))  # a first push: the hub cannot tell yet
-    return items
+        unknown = ended is None and kind in HEAD_WRITES
+        items.append(Item(None if unknown else touches.on(session, at), ended=ended))
+    return Working(items, touches)
 
 
-def work_on(working: list[Item], pull: str) -> Work:
-    """The work of the task that can still change the head of `pull` (`key_of`) or reviews it. Work the hub can tie to
-    no pull request counts for each one, as before."""
-    here = [item for item in working if item.pull is None or item.pull == pull]
-    ends = [item.ended for item in here if item.created is None]
+def work_on(working: Working, pull: str, main: Newest = None) -> Work:
+    """The work of the task that can still change the head of `pull` (`key_of`) or reviews it; `main` the task's newest
+    main session. Work the hub can tie to no pull request counts for each one, as before."""
+    here = [item for item in working.items if item.pull is None or item.pull == pull]
+    ends = [item.ended for item in here if item.subagent is None]
+    helpers = [(item.subagent, item.reviews) for item in here if item.subagent is not None]
+    moved = [helper.moved for helper, _reviews in helpers]
+    if main is not None and working.touches.on(main[0], None) in (None, pull):
+        moved.append(main[3])
     return Work(
         operating=None in ends,
         operated_at=max((ended for ended in ends if ended is not None), default=None),
-        busy_since=max((item.created for item in here if item.created is not None), default=None),
+        helping=any(helper.runs for helper, _reviews in helpers),
+        busy_since=max((helper.at for helper, reviews in helpers if reviews and helper.runs), default=None),
+        quiet_since=max((at for at in moved if at is not None), default=None),
     )
 
 
@@ -704,7 +739,7 @@ def others(
     (a pull request the task both opened and names in its title has two links)."""
     found: list[machine.Facts] = []
     seen = {key_of(newest.repo, newest.number)}
-    working: list[Item] | None = None
+    working: Working | None = None
     for pull in connection.execute(_OPEN, (task_id,)).fetchall():
         key = key_of(str(pull[1]), int(pull[2]))
         if key not in seen:
@@ -731,7 +766,7 @@ def _facts_of(
     *,
     own: bool = True,
     org: UUID | None = None,
-    working: list[Item] | None = None,
+    working: Working | None = None,
 ) -> tuple[machine.Facts, UUID | None]:
     """The facts of one pull request of the task (a row of `_PULLS`) and the device of its newest main session. Only
     the task's newest pull request (`own`) gets new carry-over judgements and scopes: their judges read and write the
@@ -786,10 +821,11 @@ def _facts_of(
         # the main session's newest change counts as well: a run is judged ended only after the whole task was quiet
         quiet_since = newest[3] if quiet_since is None else max(quiet_since, newest[3])
     ended = gone(newest, now)
-    work = None
+    work, moved_at = None, quiet_since
     if leads(switches):
-        work = work_on(working_of(connection, task_id, now) if working is None else working, key_of(repo, number))
-        busy_since = work.busy_since
+        working = working_of(connection, task_id, now) if working is None else working
+        work = work_on(working, key_of(repo, number), newest)
+        busy_since, quiet_since = work.busy_since, work.quiet_since  # the other pull requests' work left out
     merge = mergeable if current else "unknown"  # ADR-1137 keeps the last answer
     prepared = merge == "conflict" and basemerge.enabled(switches)  # ADR-1469: the files of both sides
     found = machine.Facts(
@@ -813,6 +849,8 @@ def _facts_of(
         helpers_read=True,
         helper_busy_since=busy_since,
         helper_quiet_since=quiet_since,
+        helping=work is not None and work.helping,
+        moved_at=moved_at,
         operating=operating(connection, task_id) if work is None else work.operating,
         fixer=merge == "conflict" and autofix.in_effect(connection, switches, pull_id),
         carriable=carriable,

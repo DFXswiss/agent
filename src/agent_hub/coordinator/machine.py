@@ -64,16 +64,17 @@ read (`Facts.wait`), else `light_missing`, `checks_held` or `checks_pending`; in
 step names its own reason again once the turn ended. A new job or step clears it; a new reason or code is a new state.
 
 **A review that runs or ended** (test (a) of 2026-12-23, task #2633 on DFXswiss/agent#2204): the hub reads the task's
-subagent sessions (`Facts.helpers_read`). A delivered review job whose run has no result while no subagent of the task
-runs, no operation of the task is pending (`Facts.operating`: the full suite of a `review_2` job's step 0b, for
-example) and `REVIEW_IDLE` passed since the job's delivery and since the newest state change of a subagent - its turn
-ended without an answer, or no subagent was started at all - starts the run once more as its `REVIEW_WAIT` would
-(`_run_ended`), then asks; before, such a run waited 4 hours. A pending operation keeps the run open, still bounded by
-`REVIEW_WAIT`. The first job of a review run waits with the reason
-`review_running` while a subagent created since the step began still runs, at most `REVIEW_WAIT` (`_review_running`),
-so a review started on another order is not started twice. A defect fixed without a new head (only in the pull
-request's text) is reviewed again the same way: the review job tells the session to give its subagent the run once
-more (`texts.REVIEW_LOOP`), and a run that ends without a result is started again.
+subagent sessions (`Facts.helpers_read`); while the hub leads only the reviews of this pull request and the state
+changes on it count, not the task's other work (`store.work_on`). A delivered review job whose run has no result while
+no subagent of the task runs, no operation of the task is pending (`Facts.operating`: the full suite of a `review_2`
+job's step 0b, for example) and `REVIEW_IDLE` passed since the job's delivery and since the newest state change of a
+subagent - its turn ended without an answer, or no subagent was started at all - starts the run once more as its
+`REVIEW_WAIT` would (`_run_ended`), then asks; before, such a run waited 4 hours. A pending operation keeps the run
+open, still bounded by `REVIEW_WAIT`. The first job of a review run waits with the reason `review_running` while a
+subagent created since the step began still runs, at most `REVIEW_WAIT` (`_review_running`), so a review started on
+another order is not started twice. A defect fixed without a new head (only in the pull request's text) is reviewed
+again the same way: the review job tells the session to give its subagent the run once more (`texts.REVIEW_LOOP`), and a
+run that ends without a result is started again.
 
 **An interrupted job** (test (c) of 2026-12-23): a step's own job that was delivered to a session that is gone
 (`Facts.gone`) without its result on the head is offered again - the same kind, run and facts as a new, undelivered job
@@ -558,11 +559,18 @@ class Facts:
     `helper_quiet_since` decide (module docstring, "A review that runs or ended"); false, the waits are as before."""
     helper_busy_since: datetime | None = None
     """When the newest subagent of the task that still runs (any state but `idle`, `suspended`, `stopped`, `failed`) was
-    created; None while none runs. While the hub leads only one that works on this pull request counts, or a review
-    whose pull request the hub cannot tell (`store.work_on`)."""
+    created; None while none runs. While the hub leads only a review of this pull request counts, or a review whose
+    pull request the hub cannot tell (`store.work_on`)."""
     helper_quiet_since: datetime | None = None
     """The newest state change of the task's newest main session or of any of its subagents (their newest
-    `hub.session_transition`); None without one."""
+    `hub.session_transition`); None without one. While the hub leads only the changes of the subagents that work on this
+    pull request count, and those of the main session while it does (`store.work_on`)."""
+    helping: bool = False
+    """A subagent that works on this pull request runs, a review or not (`store.work_on`), read only while the hub
+    leads: the first job of the head waits for it (`_quick`)."""
+    moved_at: datetime | None = None
+    """The newest state change of the task's newest main session or of any of its subagents, whatever they work on: a
+    session that changed its state since took the result of an operation (`_settling`)."""
     gone: bool = False
     """The task's newest main session ended at least ADR-1517's `GUARD_AFTER` ago, or the task has none
     (`store.gone`): a job delivered to a session that ended is offered again (module docstring, "An interrupted
@@ -1533,7 +1541,7 @@ def _quick(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State 
     busy = facts.operating or (facts.operated_at is not None and _settling(facts, facts.operated_at, now))
     if not state.quick:
         since = cast(datetime, state.since)
-        if (busy or facts.helper_busy_since is not None) and now - since <= FIX_WAIT:
+        if (busy or facts.helping) and now - since <= FIX_WAIT:
             return _waiting(state, (WORK_RUNNING, None, ()))
         if state.rounds > ROUNDS:  # only heads pushed out of the quick checks count past it (`_observed`)
             return _ask(state, now, make_id, ROUNDS_REASON)
@@ -1546,7 +1554,7 @@ def _quick(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State 
 def _settling(facts: Facts, ended: datetime, now: datetime) -> bool:
     """An operation of the task ended and the session has not changed its state since, so its turn on the result has
     not begun yet; at most `DELIVERY_BOUND`."""
-    return (facts.helper_quiet_since is None or ended > facts.helper_quiet_since) and now - ended <= DELIVERY_BOUND
+    return (facts.moved_at is None or ended > facts.moved_at) and now - ended <= DELIVERY_BOUND
 
 
 def _merge_unknown(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State:

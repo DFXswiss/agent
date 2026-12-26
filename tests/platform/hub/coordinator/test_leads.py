@@ -24,6 +24,7 @@ from tests.platform.hub.coordinator.test_coordinator import (
     _another,
     _checks,
     _driver,
+    _ended,
     _helper,
     _jobs,
     _now,
@@ -239,8 +240,33 @@ def test_only_a_review_or_a_subagent_of_this_pull_request_holds_its_review(ops: 
     _wrote(ops, task, helper, repo, number=NUMBER, at=now + timedelta(minutes=2))
     with transaction(ops.hub.pool) as connection:
         found = store.working_of(connection, UUID(task), now + timedelta(minutes=3))
-    assert store.work_on(found, store.key_of(REPO, NUMBER)).busy_since is not None
-    assert store.work_on(found, store.key_of(REPO, NUMBER + 1)).busy_since is None
+    wrote = store.work_on(found, store.key_of(REPO, NUMBER))
+    assert (wrote.helping, wrote.busy_since) == (True, None)  # it writes the head and reviews nothing
+    assert not store.work_on(found, store.key_of(REPO, NUMBER + 1)).helping
+
+
+def test_a_helper_of_another_pull_request_delays_no_second_start_of_a_review(ops: Ops) -> None:
+    """Review 2 of #2867: the quiet time of a review run counts the changes on its own pull request alone. Red on the
+    old state: the newest change of the task held the run."""
+    now = _now(ops)
+    task, session = _two_pulls(ops, now)
+    reviewer = _helper(ops, session, now - timedelta(minutes=1))
+    writer = _helper(ops, session, now - timedelta(minutes=1), profile="development")
+    [(repo,)] = ops.desk.rows("SELECT repo_id::text FROM hub.core_pull WHERE number = %s", NUMBER)
+    _wrote(ops, task, reviewer, repo, number=NUMBER + 1, at=now)
+    _wrote(ops, task, writer, repo, number=NUMBER, at=now)
+    _ended(ops, reviewer, "idle", now + timedelta(minutes=1))
+    _ended(ops, writer, "idle", now + timedelta(minutes=9))
+    with transaction(ops.hub.pool) as connection:
+        main = store.newest_main(connection, UUID(task))
+        found = store.working_of(connection, UUID(task), now + timedelta(minutes=10))
+    assert main is not None
+    moved = (*main[:3], now + timedelta(minutes=5))
+    newest, older = (store.work_on(found, store.key_of(REPO, number), moved) for number in (NUMBER + 1, NUMBER))
+    assert newest.quiet_since == now + timedelta(minutes=5)  # the main session pushed this one last
+    assert older.quiet_since == now + timedelta(minutes=9)
+    late = (*main[:3], now + timedelta(minutes=12))
+    assert store.work_on(found, store.key_of(REPO, NUMBER), late).quiet_since == now + timedelta(minutes=9)
 
 
 def test_work_belongs_to_the_pull_request_its_session_turned_to_last() -> None:
@@ -271,6 +297,28 @@ def test_work_belongs_to_the_pull_request_its_session_turned_to_last() -> None:
     given = store.Touches([*touches, *jobs], subagents)
     assert given.on(main, at(8)) == "o/r#1"
     assert given.on(reviewer, None) == "o/r#1"  # the job it was started for, not a later one
+    assert given.on(fresh, None) == store.ELSEWHERE
+    # a review job that names no profile: the subagent started for it is its review, a writer of a head never is
+    plain = store.Touch(main, "o/r#1", at(7), job=True, plain=True)
+    asked = store.Touches([*touches, plain], subagents)
+    assert (asked.on(fresh, None), asked.reviews(fresh)) == ("o/r#1", True)
+    assert not asked.reviews(writer)
+
+
+def test_a_push_that_runs_names_no_pull_request(ops: Ops) -> None:
+    """A hint of Review 2 of #2867: it is not the work of the pull request the session turned to before."""
+    now = _now(ops)
+    task, session = _two_pulls(ops, now)
+    _test_run(ops, session, now)
+
+    def operating() -> list[bool]:
+        with transaction(ops.hub.pool) as connection:
+            found = store.working_of(connection, UUID(task), now)
+        return [store.work_on(found, store.key_of(REPO, number)).operating for number in (NUMBER, NUMBER + 1)]
+
+    assert operating() == [False, True]
+    ops.desk.execute("UPDATE hub.operation SET type = 'github.push' WHERE state = 'executing'")
+    assert operating() == [True, True]
 
 
 def test_the_hub_leads_a_pull_request_once_its_machine_drives_it(ops: Ops) -> None:
