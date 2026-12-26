@@ -664,7 +664,8 @@ def test_the_first_pass_sweeps_before_any_relay_pass_switched_the_notes_on(
             features=Switches("local", frozenset({PULL_PAGE_LINK})), public=SimpleNamespace(origin=ORIGIN)
         ),
     )
-    assert page_link.run_job(context) == {"swept": 1}
+    # the job's writer has no provider here, so the noted delivery waits for it
+    assert page_link.run_job(context) == {"swept": 1, page_link.WAITING: 1}
     assert len(fresh_pending) == 1
     assert fresh_pending.sweep_from is None  # the window was read to its end, with its delivery noted
 
@@ -894,8 +895,11 @@ def test_a_note_left_out_after_the_sweeps_end_while_a_page_is_read_extends_the_s
 
 def scans(writer: Connection, sql: str, params: Any) -> list[tuple[str, int]]:
     """The scans of `hub.github_delivery_raw` in the executed plan of `sql` (`EXPLAIN ANALYZE`): the index each reads
-    and the rows it read - the rows it returned and the rows a filter removed, times its loops."""
-    writer.execute("SET enable_seqscan = off")
+    and the rows it read - the rows it returned and the rows a filter removed, times its loops. The few rows of a test
+    are never analyzed, so the planner may take a scan of the whole table or a bitmap with a sort for as cheap as the
+    index read in its order: both are off here."""
+    for setting in ("enable_seqscan", "enable_bitmapscan"):
+        writer.execute(f"SET {setting} = off")
     row = writer.execute("EXPLAIN (ANALYZE, FORMAT JSON) " + sql, params).fetchone()
     assert row is not None
     plan = json.loads(row[0]) if isinstance(row[0], str) else row[0]

@@ -2649,7 +2649,8 @@
    "MAX_FILES": "external",
    "SETTLED_MAX": "size",
    "SETTLED_MAX_BYTES": "size",
-   "SHAPES_MAX": "size"
+   "SHAPES_MAX": "size",
+   "max_pages": "external"
   },
   "src/agent_hub/pulls/told.py": {
    "KEYS_MAX": "size"

@@ -13,7 +13,7 @@ import asyncio
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID, uuid4
@@ -147,7 +147,9 @@ def test_the_shape_of_a_build_holds_for_another_pull_request() -> None:
         hubfacts.Ask("one", f"/repos/o/r/git/blobs/{head}"),  # never kept (E-67)
     ]
     hubfacts.learn("o/r", 7, pull, asks)
-    app = FakeApp({"/repos/o/r/pulls/8": {"mergeable": True, "head": {"sha": other, "ref": "next"}}})
+    wanted = ("", "/pulls/8/files", "/issues/8/comments", f"/commits/{other}/status", "/activity")
+    answers: dict[str, Any] = {f"/repos/o/r{path}": [] for path in wanted}
+    app = FakeApp({**answers, "/repos/o/r/pulls/8": {"mergeable": True, "head": {"sha": other, "ref": "next"}}})
     asyncio.run(hubfacts.warm(hubfacts.AppRead(app, Clock()), "o/r", 8))  # type: ignore[arg-type]
     paged = (("page", "1"), ("per_page", "100"))
     # GitHub named no merge commit of #8: its runs are left to the build
@@ -273,13 +275,9 @@ def test_the_event_of_the_last_check_merges_while_every_other_pull_request_chang
     kept(checkpoints)
     policy.set_hand_over(True)
     _many(scene, 30)
-    clock = scene.desk.hub.clock
-    clock.advance(40 * 86400)  # after the seeded rows' times
-    now = clock()
     scene.desk.execute(
         "UPDATE hub.core_pull SET review1_on_head = true, review1_result = 'no_defect', review2_on_head = true,"
-        " review2_result = 'no_defect', ci = 'success', changed_at = %s WHERE repo_id = %s",
-        now,
+        " review2_result = 'no_defect', ci = 'success', changed_at = read_at + interval '1 second' WHERE repo_id = %s",
         str(scene.repo.id),
     )
     handed: list[int] = []
@@ -329,13 +327,20 @@ def test_missing_facts_are_rebuilt_at_once_and_ready_and_merge_follow(
     clock.advance((datetime.now(UTC) - clock()).total_seconds())  # the Ready rule reads the database's time
     row = {**FINISHED, "review2_on_head": False, "review2_result": None}
     _row(scene, support.NUMBER, **{**row, "draft": True})
+    plain = hubfacts.build
+
+    async def build(*args: Any, **named: Any) -> hubfacts.Built:
+        clock.advance(0.01)  # the next build is taken later: the hub leaves a decided build alone (`hubdecide.TRIED`)
+        return await plain(*args, **named)
+
+    monkeypatch.setattr(hubfacts, "build", build)
     started = time.monotonic()
     TOLD.tell([(scene.repo.id, support.NUMBER)])  # the event of the last check; its build brings no usable facts
     assert lane(scene, missing, draft_built()) == 2
     intents = "SELECT kind, head_sha FROM hub.core_pull_intent WHERE number = %s"
     assert scene.desk.rows(intents, support.NUMBER) == [("ready", HEAD)]
     assert requests(checkpoints) == 0
-    _row(scene, support.NUMBER, draft=False)  # GitHub's delivery of the hub's Ready
+    _row(scene, support.NUMBER, draft=False, read_at=clock.advance(1))  # GitHub's delivery of the hub's Ready
     TOLD.tell([(scene.repo.id, support.NUMBER)])
     assert lane(scene, draft_built(draft=False)) == 1
     assert requests(checkpoints) == 1
@@ -407,7 +412,7 @@ def test_a_build_of_an_older_state_never_replaces_a_newer_one(
     with scene.desk.hub.pool.connection() as connection, connection.transaction():
         now = scene.desk.hub.clock()
         [old] = hubfacts.due(connection, now)
-        new = replace(old, source_read_at=scene.desk.hub.clock.advance(1))
+        new = replace(old, source_read_at=old.source_read_at + timedelta(seconds=1))
         later = scene.desk.hub.clock.advance(1)
         org = scene.repo.org_id
         assert hubfacts.keep(connection, org, new, later, built=built(), failure=None)
