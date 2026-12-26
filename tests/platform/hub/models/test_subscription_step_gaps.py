@@ -4,7 +4,8 @@ each side of the step that holds it), whatever the gap before it, and names itse
 `hub.operator_step_gap` when it changes more; the job `subscriptions.fill_gaps` (`steps.fill_gap`) then writes every
 step of it with the write path's own function. Every test compares what the request wrote with the computation from
 every stored sample, and the table after the job with that computation and with the rows the write path gave before
-the bound (`steps.record_rows`, `steps.file_rows` without it: the one function)."""
+the bound (`steps.record_rows`, `steps.file_rows` without it: the one function). The pruning of old samples
+(`history.prune`) waits for the job: it keeps the samples of a record or token file with a gap row."""
 
 from __future__ import annotations
 
@@ -103,6 +104,81 @@ def test_a_record_sample_after_90_days_writes_at_most_the_bound_and_the_job_the_
     assert {key: found[key] for key in unbounded} == unbounded
     assert found == _kept(reference, second)
     assert _gaps(meter) == 0
+
+
+def _pruned(keys: Keys, now: datetime) -> int:
+    """One pass of the job `subscriptions.prune_history` at `now`; the samples it removed."""
+    with transaction(keys.hub.pool) as connection:
+        return history.prune(connection, now)
+
+
+def test_the_pruning_keeps_the_sample_before_a_record_gap_until_the_job_wrote_its_steps(keys: Keys) -> None:
+    """Review 2 of #2792 (merge blocker, harm regression): a sample more than the retention after the one before it
+    leaves a gap; the pruning deleted that older sample before the job's pass, and the job then deleted the gap row
+    without writing the steps the older sample holds (before #2792 the request wrote them at once). The pruning keeps a
+    record's samples while it has a gap row, so the job writes every step as the write path gave it before the bound,
+    and the next pruning takes the old sample."""
+    meter = keys.bill.meter
+    writer = meter.scene.writer
+    record = _further(meter, writer)
+    rng = random.Random(27921)
+    clock = meter.hub.clock()
+    first = bucket_start(clock) - history.RETENTION - timedelta(days=1) + timedelta(seconds=40)
+    second = clock - timedelta(seconds=30)
+    one, two = _record_sample(rng, first, meter.low.id), _record_sample(rng, second, meter.low.id)
+    assert _store(keys, record, writer.id, first, one)
+    assert _store(keys, record, writer.id, second, two, drain=False)
+    assert _gaps(meter) == 1
+    reference = _reference(meter, record, writer.id)
+    assert _pruned(keys, clock) == 0
+    assert meter.rows("SELECT at FROM hub.subscription_sample WHERE credential_id = %s ORDER BY at", record) == [
+        (first,),
+        (second,),
+    ]
+    assert drained(keys.hub) > 0
+    found = _table(meter, record, writer.id)
+    unbounded = _rows(steps.record_rows((first, *one), second, two, None, horizon=second))
+    assert len(unbounded) > 10 * BOUND
+    assert {key: found[key] for key in unbounded} == unbounded
+    assert found == _kept(reference, second)
+    assert _gaps(meter) == 0
+    # the next pass takes the old sample and leaves the steps
+    assert _pruned(keys, clock) == 1
+    assert meter.rows("SELECT at FROM hub.subscription_sample WHERE credential_id = %s", record) == [(second,)]
+    assert _table(meter, record, writer.id) == found
+
+
+def test_the_pruning_keeps_the_sample_before_a_token_file_gap_until_the_job_wrote_its_steps(keys: Keys) -> None:
+    """The same of a device's token file (`history.PRUNE_OPERATOR`): its samples stay while it has a gap row."""
+    meter = keys.bill.meter
+    rng = random.Random(27922)
+    device, label = new_id(), "seat-a"
+    clock = meter.hub.clock()
+    # whole seconds: the snapshot names its time as text (`fetched_at`), which the hub keeps as the sample's time
+    first = bucket_start(clock) - history.RETENTION - timedelta(days=1) + timedelta(seconds=20)
+    second = bucket_start(clock) - timedelta(seconds=290)
+    old, new = _entry(rng, label, first), _entry(rng, label, second)
+    with transaction(keys.hub.pool) as connection:
+        history.record_operator(connection, UUID(device), [old], first)
+    drained(keys.hub)
+    with transaction(keys.hub.pool) as connection:
+        history.record_operator(connection, UUID(device), [new], second)
+    assert _gaps(meter) == 1
+    reference = _file_reference(meter, device, label)
+    assert _pruned(keys, clock) == 0
+    samples = "SELECT at FROM hub.operator_sample WHERE device_id = %s AND label = %s ORDER BY at"
+    assert meter.rows(samples, device, label) == [(first,), (second,)]
+    assert drained(keys.hub) > 0
+    found = _file_table(meter, device, label)
+    unbounded = _rows(steps.file_rows((first, old), (first, old), second, new, None, horizon=second))
+    assert len(unbounded) > 10 * BOUND
+    assert {key: found[key] for key in unbounded} == unbounded
+    assert found == _kept(reference, second)
+    assert _gaps(meter) == 0
+    # the next pass takes the old sample, the new one is within the retention
+    assert _pruned(keys, clock) == 1
+    assert meter.rows(samples, device, label) == [(second,)]
+    assert _file_table(meter, device, label) == found
 
 
 def test_a_snapshot_of_ten_token_files_after_90_days_writes_at_most_the_bound_per_file(keys: Keys) -> None:

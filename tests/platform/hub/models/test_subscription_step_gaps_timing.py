@@ -3,7 +3,8 @@ with one `operator_quota` snapshot of ten token files of a platform device answe
 of it within 100 ms, when the snapshot before it lies 7, 30 or 90 days back - the case of the merge blocker of #2448,
 where the request wrote every kept step of the gap of each file (up to 1,352 rows per file). Each step of the job
 `subscriptions.fill_gaps` (`steps.fill_gap`), which then writes the rest of the steps of one file, stays within 100 ms
-as well, and so does every statement of it.
+as well, and so does every statement of it. So does every statement of the pruning of old samples
+(`history.prune`, the job `subscriptions.prune_history`), which probes the gap tables for each old sample.
 
 Each case has ten token files of its own: their snapshot before the gap is kept through the write path
 (`history.record_operator`) with every step written, the snapshot after it is the timed request. The clock moves by
@@ -137,6 +138,20 @@ def test_a_snapshot_of_ten_token_files_after_a_gap_and_each_job_step_answer_with
                 lines.append(text)
                 if took >= BOUND or (ranked and ranked[0][1] >= BOUND):
                     over.append(text)
+    # the pruning of the job subscriptions.prune_history, whose statements probe the gap tables for every old sample
+    # (`history.PRUNE_OWN`, `history.PRUNE_OPERATOR`): a day later the samples before the gaps of 90 days go
+    captured["statements"].clear()
+    with transaction(keys.hub.pool) as connection:
+        removed = history.prune(connection, keys.hub.clock() + timedelta(days=1))
+    assert removed >= FILES * ROUNDS
+    ranked = sorted(captured["statements"], key=lambda item: -item[1])
+    text = (
+        f"STEP-GAP PRUNE: {removed} samples, statements {len(ranked)}, slowest"
+        + "".join(f" | {item[1] * 1000:.1f} ms {item[0][:70]}" for item in ranked[:2])
+    )
+    lines.append(text)
+    if ranked and ranked[0][1] >= BOUND:
+        over.append(text)
     print("".join(f"\n{text}" for text in lines))
     if not UNBOUNDED:
         assert over == [], over
