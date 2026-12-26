@@ -153,7 +153,7 @@ hub/monitoring,2026-12-25T16:58:45Z,264.624,2,pass,
 
 hub/monitoring: capacity and delivery,2026-12-25T06:13:06Z,249.981,4,fail,2027-01-24T00:00:00Z
 
-hub/monitoring: fleet and devices,2026-12-26T11:13:07Z,245.062,4,fail,2027-01-24T00:00:00Z
+hub/monitoring: fleet and devices,2026-12-26T14:28:03Z,345.059,4,pass,
 
 hub/monitoring: github,2026-12-25T06:09:05Z,283.824,4,pass,
 

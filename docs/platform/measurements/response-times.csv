@@ -1093,7 +1093,7 @@ PUT /v1/platform/devices/{device}/vm-class,2.6,2026-12-26T09:29:45.563Z,
 
 GET /v1/platform/enrollments,2.6,2026-12-25T07:40:59.564Z,
 
-GET /v1/platform/fleet,8.2,2026-12-26T09:29:45.577Z,
+GET /v1/platform/fleet,13.8,2026-12-26T14:34:57.461Z,
 
 GET /v1/platform/github-budgets,2.1,2026-12-26T11:04:28.284Z,
 
