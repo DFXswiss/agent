@@ -634,8 +634,18 @@ Steps (each idempotent):
   Reconcile step `outbox` (order 45) discards a queue only when the verified log shows the device
   may no longer read the scope, with audit `runner.alert {alert:"outbox_discarded",value:<items>}`; held items are not
   part of the outbox backlog.
-- Pull: one cursor per scope (`inbox_cursor`), `GET /v1/device/pull` until empty after each `events`/`prompt`
-  hint and every 30 s.
+- Pull: one cursor per scope (`inbox_cursor`), `GET /v1/device/pull` until empty after each `events` hint and every
+  30 s.
+  The pull names the kinds the runner has a consumer for and asks for the heads of its scopes: once a scope has no such
+  event left, its cursor is set to the head, so the events of other kinds - nearly all of a workgroup's traffic - are
+  passed in one step, never received.
+  What a session waits for is fetched by its own key also above the cursor and while a pull runs, so it never waits
+  behind the events of other sessions: a routed prompt together with the earlier prompts of its task, the request of a
+  child placed on the device and the result an operation waits for.
+  The workgroup's settings between the cursor and such an event come first; the cursor stays, and the pull passes the
+  event later without handing it over again.
+  A workgroup scope that has not begun yet is begun first, and a scope the device left or whose organization it stopped
+  during a pull keeps its cursor.
   A runner that announces `wait.self_pull` gets the `events` hint only for the kinds a device consumes (ADR-1191,
   `agent_hub.events.notify.HINTED_KINDS`), so it asks for every pull it waits for itself: a wraps run that stored a
   key (`keys_stored`), a reconcile run whose verified logs give the device a scope its newest pull did not cover
@@ -653,15 +663,16 @@ Steps (each idempotent):
   the older ones with the first page.
   A workgroup scope the device gets for the first time (no cursor) begins at its present position (ADR-538 §6a): the device loads the state kinds (`settings.workgroup`, `task.meta`, `task.agent_name`, the whiteboard kinds) up to the position the hub names with them (`heads=true`), sets its cursor there and keeps it in `inbox_start`; it loads no history.
   A begin keeps the position of each event it handled (`inbox_begin`), so one that fails or is cut off goes on behind it with the next pull; one pull reads at most 1000 pages of a begin and the next one, which starts at once, goes on, so no number of events is too many.
-  What lies below the position is fetched only as something names it (`Inbox.fetch`, the same checks and consumers): a routed prompt by its `scope_seq`, a child's `operation.params` and an operation's `operation.result` by `ref`, a task's chat by `task` (`queries.refetch`).
+  What lies below the position is fetched as well only as something names it (`Inbox.fetch`, the same checks and consumers): a routed prompt by its `scope_seq`, a child's `operation.params` and an operation's `operation.result` by `ref`, a task's chat by `task` (`queries.refetch`).
   A fetch that fails never stands for "nothing there".
   The org scope holds only state and is pulled from its start; a scope with a cursor is never begun again.
   One kind comes of every epoch: `settings.skills` of the org scope (ADR-433
   §1), which the consumer `skills.settings` keeps also unopened (`Consumer.unopened`), so a skill source this device
   cannot read fails the organization's starts loudly instead of being missing.
-  The hub records which scopes a pull in this form drained
-  (`device_presence.inbox_drained`); the record is kept, but the scheduler no longer reads it: a device that is still
-  catching up on the workgroup is no longer passed over (ADR-819 §4, 03-api.md §4.6.2).
+  The hub records which scopes a pull without `kinds` drained (`device_presence.inbox_drained`).
+  The runner's pull names its kinds since 2026-12-26, so only an older runner's pull is recorded.
+  The scheduler does not read the record: a device that is still catching up on the workgroup is not passed over
+  (ADR-819 §4, 03-api.md §4.6.2).
 - WebSocket: signed upgrade; heartbeat every 15 s with capacity, sessions, VMs; reconnect backoff 1 s doubling to
   30 s, ±20 % jitter, reset after 30 s stable.
   Order on reconnect: reconcile → push outbox → pull.
@@ -3164,15 +3175,15 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   to it (`credentials.acting.opened_for_start`, KONZEPT E-72 point 1B; else `github_not_connected`), the listed skill
   directories
   are read and checked (`agent_runner/skills/manifest.py`) and kept per commit in `<runner home>/skill-sets/`, and
-  the set goes as `harness.skills` to the guest, which installs it root-owned and read-only at
-  `$CLAUDE_CONFIG_DIR/skills/` and renders the `SKILL.md` of every skill into the harness file under
-  `# Organization skills`, before the personal rules, each under `## <name>` in a code fence longer than any backtick
-  run of it (the sandbox denies the `Skill` tool and reads below the home, so this block is what the model reads; at
-  most 56 Ki characters of block per set).
-  A resumed or restored conversation whose known block differs gets the
-  block of its start through session notices: announced, then in pieces of at most 3 000 characters on the following
-  hook answers (Claude Code adds at most 10 000 characters of a hook's context, shared with the other texts of the
-  answer; `sessions.notice_keys`, `take_notice`).
+  the set goes as `harness.skills` to the guest, which installs it for root alone at `/srv/sessions/<id>/skills`, for
+  every agent program, and puts the name and the description of every skill, one line each, into the harness file under
+  `# Organization skills`, before the personal rules (at most 16 Ki characters per set).
+  The session reads the `SKILL.md` and the other files with the tool `read_skill`, which control answers from the
+  installed set (api.sock op `skill.read`); the sandbox still denies the `Skill` tool and reads below the home.
+  A resumed or restored conversation that knows another set is told in its session notice what changed, or the whole
+  list when what it knows is unknown (`sessions.notice_keys`, `harness.skills_notice`).
+  A guest without the change `ADR-433-on-demand` pastes every `SKILL.md` instead; a set over its bounds is
+  `guest_outdated` for it.
   The runner runs the guest's own check before
   it sends a set (`manifest.fits_guest`) and tries a `source_unreachable` load again after 5 s and 20 s, all within 480 s (below the watchdog's 600 s
   for `vm_ready`).
@@ -3201,12 +3212,10 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   by the api.sock op `session.notice` (§5.5) and its facts become known; the meta file is replaced atomically, so a
   restart of the control process neither loses nor repeats it.
   The conversation's history is never replaced.
-  A
-  changed block of the organization's skills (ADR-433 section 4) is announced in that notice and follows as further
-  notices, one piece of at most 3 000 characters on each following decorated hook answer (Claude Code adds at most
-  10 000 characters of a hook's context, which the sender line, the draft pull request notice, the waiting
-  instruction and a ping notice of the same answer share); it becomes known with its last piece, and a new start during the hand-over
-  hands the block of that start over again.
+  When the organization's skills changed (ADR-433 section 4), the same notice names the new and changed ones with their
+  descriptions and the removed ones, in at most 3 000 characters and never more than the facts leave of 5 000 (Claude
+  Code adds at most 10 000 characters of a hook's context, which the sender line, the draft pull request notice, the
+  waiting instruction and a ping notice of the same answer share); the meta file keeps one digest per known skill.
 
 ## 9. Pings (ADR-020)
 
@@ -4631,6 +4640,7 @@ given up, the login or the browser session ended), `idle` (120 s without a recor
 `{step:"done", reason}`.
 The hub's remote screen channels, which wait up to 120 s for the other end of the tunnel (`unpaired`), are open calls under rule [E-87](../KONZEPT.md#e-87) until the owner decides ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 5 and 6).
 The password and the key are never logged.
+As long as the screen of a session's platform browser is offered or connected, that browser stays open and its session does not act in it ([ADR-106](../adr/106-vnc-when-a-human-is-needed.md) section 4a, 13-work-vm.md §13.2).
 
 ### 11.3b `terminal.attach` – the person's terminal on a session's pane (ADR-544, KONZEPT E-56)
 
@@ -5663,7 +5673,9 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   from `hub.log_query`, `model.policy.logs_read`), which outlives the task's close, the wipe of a closed task and a
   move to another device.
 - **Execution** (`loki.executors`): `POST /v1/device/loki/query` `{operation_id, session_id, attempt, params}`; the
-  hub's `{outcome: "ok", result}` is the result, its `{outcome: "failed", code, message, retryable}` the failure; an
+  hub's `{outcome: "ok", result}` is the result, its `{outcome: "failed", code, message, retryable}` the failure; at
+  `{outcome: "pending"}` (the runner announces `loki.pending`, ADR-1191) the query runs at the hub and the executor asks
+  again with the same body every 0.25 s, also after an ask the hub did not answer, at most 40 s (`timeout`, retryable); an
   answer outside the contract is `upstream_error`; a hub that cannot be reached or answers `429`/`5xx` is
   `hub_unreachable`, retryable; any other refusal of the hub (`404` for an operation it does not know of this
   device's session, `400`, `403`) is `upstream_error` naming the hub's code, not retried.

@@ -173,6 +173,7 @@ function TopicBacklog() {
   const { t } = useI18n();
   const [params] = useSearchParams();
   const boards = useTopicBoards(org, topic);
+  const found = boards.read.status === 'ready' ? boards.read.boards.boards : [];
   const board = chosenBoard(boards.read, params.get('board'));
   const { profile } = useBoardProfile(org, board?.id ?? null);
   const boardName = useBoardName(board, profile);
@@ -211,11 +212,7 @@ function TopicBacklog() {
         />
       ) : (
         // a board of its own reads anew: its sprints, tasks and moves are its own
-        <BacklogBody
-          key={board.id}
-          board={board}
-          boards={boards.read.status === 'ready' ? boards.read.boards.boards : [board]}
-        />
+        <BacklogBody key={board.id} board={board} boards={found} />
       )}
     </Page>
   );
@@ -396,7 +393,8 @@ function Planning({
     }
     if (target === BACKLOG) return t('backlog.part.backlog');
     const sprint = backlog.sprints.find((item) => item.sprint.id === target)?.sprint ?? seen.sprints.get(target);
-    return sprint === undefined ? target : names.name(sprint);
+    // a move kept from an earlier visit may name a sprint this visit never saw: its sealed name, else "Sprint"
+    return sprint === undefined ? (names.named(target) ?? t('backlog.sprint.unknown')) : names.name(sprint);
   };
   // the sprints that stand open: the active one (else the first planned one) and every sprint a task was moved into,
   // so the task shows at its drop place; every other sprint stays closed until asked for (C6); a person's toggle wins
