@@ -282,6 +282,7 @@ The migration sums nothing.
 It enters every organization that has hour rows as `building` in `hub.cost_day_org`, and the job then sums one organization and day per transaction, 11 ms each and 37 ms at most, with a pause of 50 ms after each.
 An organization with 92 days is through after about 6 s.
 Until its last day is summed, its requests read the hour rows as before this change: the answers are right and take as long as before.
+An organization whose costs are read while it is `building` goes first: the hub's process remembers it, a restart forgets it until the next read.
 
 **A deviation and its repair.**
 Once a day the job compares every day's sums of an organization with its hour rows, one day per transaction.
@@ -292,12 +293,14 @@ A restore writes no difference, because it may write the hour rows before the ma
 **The time.**
 In a work VM with 1 core and PostgreSQL 16, 276,000 hour rows, 18,400 tasks of three hours, another model every hour, 10,000 charges, the median request before and after:
 
-- the overview with every person and task 217 and 51 ms; a page of its people 150 and 31 ms;
-- a person's costs 137 and 53 ms; those of one person responsible for every task 359 and 54 ms;
-- the AI value overview with every person and task 102 and 34 ms.
+- the overview with every person and task 217 and 55 ms; a page of its people 150 and 35 ms;
+- a person's costs 137 and 42 ms; those of one person responsible for every task 359 and 52 ms;
+- those of a person with 45 per cent of the tasks, the slowest share, 65 ms after;
+- the AI value overview with every person and task 102 and 36 ms.
 
 With sessions of eight hours (6,900 tasks) the overview with every person and task takes 33 ms instead of 172.
-Of 5,380 measured requests three took longer than 100 ms (100.8, 102.9 and 105.8 ms), of kinds whose medians are 20 to 52 ms; the cause of these three is not known, and the volume test decides.
+Of 5,040 requests four took longer than 100 ms, the slowest 134 ms, and so did three of 5,040 runs of a statement of 47 ms that reads no table, measured in turn with them (slowest 107 ms).
+The outliers are the machine's: another process had the only core, or the same work needed up to four times its processor time; no lock, checkpoint, garbage collection or changed plan was behind one of them ([F-PR2839](../hub-call-inventory/F-PR2839.md)).
 A `usage` item writes 0.10 instead of 0.055 ms (median, one hour row), a `runtime` item with its four rows 0.18 instead of 0.12 ms.
 
 ### 5. The answers

@@ -411,6 +411,23 @@ def one_for_all(many: Value, migrated_db: HubDatabase, owner: psycopg.Connection
     return many
 
 
+HALF = 45
+"""The per cent of the tasks `PERSON` has in `one_for_half`: just below half, where the fewer tasks are the most."""
+
+
+@pytest.fixture
+def one_for_half(many: Value, migrated_db: HubDatabase, owner: psycopg.Connection[Any]) -> Value:
+    """`many` with `PERSON` responsible for `HALF` per cent of the tasks and a second person for the others."""
+    second = PERSON[:-1] + "2"
+    with statement_budget.fixture_setup("one_for_half"):
+        owner.execute(
+            "UPDATE hub.task SET assignee_id = CASE WHEN number %% 100 < %s THEN %s::uuid ELSE %s::uuid END",
+            (HALF, PERSON, second),
+        )
+    quiet(migrated_db, "hub.task")
+    return many
+
+
 def _slowest(ai: Value, ask: Callable[..., dict[str, Any]], choices: list[dict[str, str]], tasks: int) -> None:
     """Ten requests of every choice over the longest span in two zones and over 30 days, each within the bound; the
     figures beside a shortened list are those of the whole span."""
@@ -454,3 +471,10 @@ def test_a_person_responsible_for_every_task_is_read_within_100_ms(one_for_all: 
     ask = partial(one_for_all.costs.person, PERSON)
     _slowest(one_for_all, ask, _choices(read.PERSON_PARTS), VOLUME_TASKS)
     _slowest(one_for_all, one_for_all.costs.overview, _choices(read.PARTS, WHOLE), VOLUME_TASKS)
+
+
+@pytest.mark.timing
+def test_a_person_responsible_for_half_of_the_tasks_is_read_within_100_ms(one_for_half: Value) -> None:
+    """The slowest share of a person: with more tasks than half, the hub takes the others' tasks off the whole."""
+    own = sum(number % 100 < HALF for number in range(1, VOLUME_TASKS + 1))
+    _slowest(one_for_half, partial(one_for_half.costs.person, PERSON), _choices(read.PERSON_PARTS), own)

@@ -379,6 +379,38 @@ def test_what_a_read_takes_from_the_sums(ai: Value, admin: Admin) -> None:
     assert _source(ai) == kept.HOURS
 
 
+def test_the_backfill_takes_the_organization_whose_costs_are_read_first(
+    ai: Value, admin: Admin, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Of two organizations that are `building` the other one is begun; a read of the first one's costs puts it before
+    it, and once it is ready the other one goes on."""
+    monkeypatch.setattr(kept, "_ASKED", set())
+    other = new_id()
+    admin.execute(
+        "INSERT INTO hub.org (id, private, default_wg, created_by, created_at, log_head_seq, log_head_hash)"
+        " SELECT %s, false, %s, o.created_by, o.created_at, 0, '' FROM hub.org o WHERE o.id = %s",
+        (other, new_id(), ai.org),
+    )
+    _run(ai)
+    ai.tokens(ai.costs.session()[1], ai.hour() - 30 * H, 10, 7)
+    _run_folds(ai)
+    begun = datetime(2026, 1, 1, tzinfo=UTC).date()
+    admin.execute("UPDATE hub.cost_day_org SET state = 'building', cursor_day = NULL")
+    admin.execute("UPDATE hub.cost_day_org SET cursor_day = %s WHERE org_id = %s", (begun, other))
+
+    def next_state() -> str:
+        with ai.costs.hub.pool.connection() as connection, connection.transaction():
+            assert kept.step(connection, ai.costs.now())
+        return str(_state(admin, ai.org)[0])
+
+    assert _source(ai) == kept.HOURS
+    assert {UUID(ai.org)} == kept._ASKED
+    assert next_state() == "ready"  # its only day, while the one that was begun waits
+    assert (_state(admin, other)[:2], kept._ASKED) == (("building", begun), set())
+    next_state()
+    assert _state(admin, other)[0] == "ready"
+
+
 @pytest.mark.parametrize("zone", ["UTC", "Europe/Zurich", "America/St_Johns"])
 def test_the_pieces_cover_each_whole_hour_once_in_its_bucket(zone: str) -> None:
     span = periods.span(

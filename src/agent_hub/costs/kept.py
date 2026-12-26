@@ -202,7 +202,12 @@ _ORG_BUCKETS = (
 )
 
 
-_OF_PART, _SIGN = " JOIN part m ON m.task_id = c.task_id", "(CASE WHEN side.most THEN -1 ELSE 1 END)"
+_OF_PART = " AND (SELECT EXISTS (SELECT 1 FROM part)) AND (c.task_id IN (SELECT m.task_id FROM part m)) IS TRUE"
+"""A condition with `IS TRUE` and no join: the planner cannot know how few tasks `part` holds and hashed the wide kept
+rows instead (25 MB for 20 475 rows of `hub.cost_day_task_hours`, new memory from the system on every request). This way
+it always hashes the task IDs of `part` once and tests each kept row where it lies; with an empty `part` (one person has
+every task) it reads none of them."""
+_SIGN = "(CASE WHEN side.most THEN -1 ELSE 1 END)"
 
 
 def _person_buckets() -> str:
@@ -230,13 +235,13 @@ def _person_buckets() -> str:
     )
     return (
         f"{_ORG_BUCKETS} AND (SELECT side.most FROM side)"
-        f" UNION ALL SELECT w.b, v.* FROM (SELECT p.b, {sums} FROM hub.cost_day_task c{_OF_PART} JOIN {_PIECES}"
-        f" ON p.day = c.day AND p.until = {DAY_HOURS} CROSS JOIN side WHERE {_WHOLE}"
+        f" UNION ALL SELECT w.b, v.* FROM (SELECT p.b, {sums} FROM hub.cost_day_task c JOIN {_PIECES}"
+        f" ON p.day = c.day AND p.until = {DAY_HOURS} CROSS JOIN side WHERE {_WHOLE}{_OF_PART}"
         f" GROUP BY p.b, side.most) w CROSS JOIN LATERAL (VALUES {days})"
         " AS v(source, amount, quantity, unpriced, spread)"
         f" UNION ALL SELECT v.b, v.source, v.amount, 0, NULL, NULL FROM (SELECT p.b, {before}"
-        f" FROM hub.cost_day_task_hours c{_OF_PART} JOIN {_PIECES} ON p.day = c.day AND p.until < {DAY_HOURS}"
-        f" CROSS JOIN side WHERE {_WHOLE} GROUP BY p.b, side.most) w"
+        f" FROM hub.cost_day_task_hours c JOIN {_PIECES} ON p.day = c.day AND p.until < {DAY_HOURS}"
+        f" CROSS JOIN side WHERE {_WHOLE}{_OF_PART} GROUP BY p.b, side.most) w"
         f" CROSS JOIN LATERAL (VALUES {moved}) AS v(b, source, amount)"
     )
 
@@ -273,7 +278,7 @@ def tokens_per_model(relation: str, *, person: bool = False) -> str:
     if person:
         kept = (
             f"{all_of_org} AND (SELECT side.most FROM side) UNION ALL SELECT c.model_id, {_SIGN} * c.tokens,"
-            f" {_SIGN} * c.value FROM hub.cost_day_task_model c{_OF_PART} CROSS JOIN side WHERE {_WHOLE}"
+            f" {_SIGN} * c.value FROM hub.cost_day_task_model c CROSS JOIN side WHERE {_WHOLE}{_OF_PART}"
         )
     return (
         f"SELECT model_id, {_TOKENS_SUMMED} FROM ({kept} UNION ALL"
@@ -292,13 +297,23 @@ def token_buckets(relation: str) -> str:
     )
 
 
+_ASKED: set[UUID] = set()
+"""The organizations whose costs were read in this process while they were `building`: the backfill takes them first
+(`_TAKE`). The job runs in the hub's process beside the requests, so a read writes nothing for it; a restart forgets
+them until the next read, which only changes the order."""
+
+
 def source(connection: Connection, org: UUID, span: Span) -> str:
-    """Where a request reads the organization's computed costs of the span in its snapshot (module docstring)."""
+    """Where a request reads the organization's computed costs of the span in its snapshot (module docstring); one that
+    is `building` is remembered for the backfill (`_ASKED`)."""
     first, last = whole_days(span)
     if span.bucket == "hour" or first == last:
         return HOURS
     found = connection.execute("SELECT state FROM hub.cost_day_org WHERE org_id = %s", (org,)).fetchone()
-    return DAYS if found is None or found[0] == READY else HOURS
+    if found is None or found[0] == READY:
+        return DAYS
+    _ASKED.add(org)
+    return HOURS
 
 
 def whole_days(span: Span) -> tuple[datetime, datetime]:
@@ -497,9 +512,11 @@ _NEXT_DAY = (
 _TAKE = (
     "SELECT org_id, state, cursor_day FROM hub.cost_day_org"
     " WHERE state = 'building' OR cursor_day IS NOT NULL OR checked_at IS NULL OR checked_at < %s"
-    " ORDER BY state, cursor_day IS NULL, checked_at NULLS FIRST, org_id LIMIT 1 FOR UPDATE"
+    " ORDER BY state, org_id = ANY(%s::uuid[]) DESC, cursor_day IS NULL, checked_at NULLS FIRST, org_id"
+    " LIMIT 1 FOR UPDATE"
 )
-"""The organization of the next step: one that is `building` first, then the check that runs, then the oldest due."""
+"""The organization of the next step: one that is `building` first, of these one whose costs were read (`_ASKED`), then
+the check that runs, then the oldest due."""
 
 
 def _locked(connection: Connection) -> bool:
@@ -530,7 +547,9 @@ def rebuild(connection: Connection, unit: Mapping[str, Any]) -> None:
 
 def step(connection: Connection, now: datetime) -> bool:
     """One step of the backfill or the check in the caller's transaction (READ COMMITTED); False when nothing is due."""
-    taken = connection.execute(_TAKE, (now - CHECK_INTERVAL,)).fetchone() if _locked(connection) else None
+    if not _locked(connection):
+        return False
+    taken = connection.execute(_TAKE, (now - CHECK_INTERVAL, list(_ASKED))).fetchone()
     if taken is None:
         return False
     org, state, day = taken
@@ -550,6 +569,7 @@ def step(connection: Connection, now: datetime) -> bool:
             " END, checked_at = %s, cursor_day = NULL WHERE org_id = %s",
             (now, now, org),
         )
+        _ASKED.discard(org)
         LOG.info("costs.days_%s", "built" if state == BUILDING else "checked")
     else:
         connection.execute("UPDATE hub.cost_day_org SET cursor_day = %s WHERE org_id = %s", (day, org))
