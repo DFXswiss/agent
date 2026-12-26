@@ -52,6 +52,18 @@ def parse_since(text: str | None) -> datetime | None:
         raise _invalid("since") from None
 
 
+def _limit(text: str | None) -> int:
+    """The `limit` of the list (`agent_hub.events.routes.parse_count`), with its length bounded first: a text longer
+    than the largest number it may name is refused like any other number out of bounds, before the conversion, which
+    does not convert a text of thousands of digits."""
+    if text is not None and len(text) > len(str(read.LIST_MAX)):
+        raise _invalid("limit")
+    try:
+        return parse_count(text, read.LIST_DEFAULT, 1, read.LIST_MAX)
+    except HubError:
+        raise _invalid("limit") from None
+
+
 def _list(context: HubContext, user: UUID, org: UUID, **options: Any) -> dict[str, Any]:
     with context.pool.connection() as connection:
         rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
@@ -86,10 +98,7 @@ async def list_attention(
         raise _invalid("category")
     if mine not in MINE:
         raise _invalid("mine")
-    try:
-        count = parse_count(limit, read.LIST_DEFAULT, 1, read.LIST_MAX)
-    except HubError:
-        raise _invalid("limit") from None
+    count = _limit(limit)
     options = {
         "category": category,
         "overview": overview,

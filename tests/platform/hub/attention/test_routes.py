@@ -4,6 +4,8 @@ workgroup never sees its tasks, not even in a counter (03-api.md section 4.6, AD
 
 from __future__ import annotations
 
+import itertools
+import json
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -11,11 +13,30 @@ import httpx
 import pytest
 
 from agent_hub.attention import read
-from agent_hub.crypto.encoding import format_time
+from agent_hub.attention.derive import CATEGORIES, OVERVIEW, overview_of, situation_of
+from agent_hub.crypto.encoding import b64u_encode, format_time
 from tests.platform.hub.attention.support import Situation
 from tests.platform.hub.orgs.support import Actor, new_id
 
 NOT_CONTRACT = {"contract": False}
+KINDS = (
+    ("needs_decision", "question"),
+    ("needs_decision", "assigned"),
+    ("needs_decision", "merge"),
+    ("needs_decision", "credit_empty"),
+    ("blocked", "session_failed"),
+    ("blocked", "quota_wait"),
+    ("working", "working"),
+    ("done", "idle"),
+    ("done", "unstarted"),
+    ("done", "closed"),
+)
+"""One record of every situation and the closed one."""
+
+
+def _cursor_at(micros: int) -> str:
+    """A cursor of the right shape whose time is `micros`."""
+    return b64u_encode(json.dumps({"at": micros, "id": new_id()}, separators=(",", ":")).encode())
 
 
 def _second_workgroup(situation: Situation) -> str:
@@ -132,6 +153,54 @@ def test_filters_mine_and_since(situation: Situation) -> None:
     assert (summary["needs_decision"], summary["needs_decision_mine"]) == (2, 1)
 
 
+def test_the_later_pages_of_every_filter_go_on_where_the_page_before_ended(situation: Situation) -> None:
+    """Every category, overview and situation, each alone, with `mine`, with `since` and with both: the pages of two
+    records hold each record the filters leave once and in the list's order, also those of the same instant."""
+    scene, wg = situation.scene, situation.desk.wg
+    reader, writer = scene.reader.id, scene.writer.id
+    now = situation.hub.clock()
+    times = [now - timedelta(minutes=minutes) for minutes in (9, 1, 4, 1)]
+    recent = now - timedelta(minutes=5)
+    records: list[dict[str, Any]] = []
+    for (category, reason), owner in itertools.product(KINDS, (writer, reader)):
+        waits_for = owner
+        tasks = _records(situation, wg, owner, (category, reason), times)
+        if reason == "assigned":  # it waits for the person it was captured for, not for its owner
+            waits_for = reader if owner == writer else writer
+            situation.desk.execute(
+                "UPDATE hub.task_attention SET ref_kind = 'user', ref_id = %s WHERE task_id = ANY(%s::uuid[])",
+                waits_for,
+                tasks,
+            )
+        records += [
+            {
+                "task": task,
+                "since": entered,
+                "mine": waits_for == reader,
+                "category": category,
+                "overview": overview_of(category, reason),
+                "situation": situation_of(category, reason) or read.CLOSED_LIST,
+            }
+            for entered, task in zip(times, tasks, strict=True)
+        ]
+    lists = [("category", name) for name in CATEGORIES]
+    lists += [("overview", name) for name in OVERVIEW]
+    lists += [("situation", name) for name in read.LIST_SITUATIONS]
+    mine, since = {"mine": "1"}, {"since": format_time(recent)}
+    filters: list[dict[str, str]] = [{}, mine, since, {**mine, **since}]
+    for (name, value), more in itertools.product(lists, filters):
+        kept = [record for record in records if record[name] == value]
+        params = {name: value, **more}
+        if "mine" in params:
+            kept = [record for record in kept if record["mine"]]
+        if "since" in params:
+            kept = [record for record in kept if record["since"] >= recent]
+        assert len(kept) > 2, params  # more than one page
+        newest_first = kept[0]["category"] != "needs_decision"
+        kept.sort(key=lambda record: (record["since"], record["task"]), reverse=newest_first)
+        assert _all(situation, scene.reader, limit="2", **params) == [record["task"] for record in kept], params
+
+
 def test_the_summary_counts_recently_finished_tasks(situation: Situation) -> None:
     scene, wg = situation.scene, situation.desk.wg
     now = situation.hub.clock()
@@ -190,6 +259,18 @@ def test_the_overview_counts_every_open_task_once_and_lists_it(situation: Situat
         ({"category": "done", "since": "yesterday"}, "/since"),
         ({"category": "done", "since": "2026-02-31T00:00:00.000Z"}, "/since"),
         ({"category": "done", "before": "not-a-cursor"}, "/before"),
+        # an empty value is a value outside its form, never a parameter left out
+        ({"category": ""}, "/category"),
+        ({"overview": ""}, "/overview"),
+        ({"situation": ""}, "/situation"),
+        ({"category": "done", "mine": ""}, "/mine"),
+        ({"category": "done", "limit": ""}, "/limit"),
+        ({"category": "done", "since": ""}, "/since"),
+        ({"category": "done", "before": ""}, "/before"),
+        # more digits than Python converts, and cursors whose time no date holds: refused, never a failure
+        ({"category": "done", "limit": "1" * 5000}, "/limit"),
+        ({"category": "done", "before": _cursor_at(10**100)}, "/before"),
+        ({"category": "done", "before": _cursor_at(10**400)}, "/before"),
     ],
 )
 def test_malformed_queries_are_refused(situation: Situation, params: dict[str, str], pointer: str) -> None:
