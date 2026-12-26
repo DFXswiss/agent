@@ -192,7 +192,7 @@ from agent_runner.vaultuse import ssh
 from agent_runner.vaultuse import vm as vault_vm
 from agent_runner.vm import diskfit
 from agent_runner.vm.capacity import vm_footprint_mib
-from agent_runner.vm.lima import Instance, Lima, LimaError, blocking
+from agent_runner.vm.lima import Instance, Lima, LimaError, blocking, settled
 from agent_runner.vm.pool import warm_pool_fields, warm_pool_state
 from agent_runner.workvm import (
     firewall,
@@ -895,6 +895,9 @@ class Deps:
     """The disk in GiB of a slot's clone base of the image (`service.Bases.disk_gib`: read off the event loop, once per
     image), which a clone of fewer cores keeps (`_clone_gib`); 0: unknown (self mode), the clone's disk is then read
     from Lima before it (`_clone_disk`). Asked before `slot_lock` is taken."""
+    clear_templates: Callable[[int], Awaitable[None]] = field(default_factory=lambda: _no_templates)
+    """Removes the templates of the slot's clone bases a crashed daemon left (`service.Bases.clear_templates`), once at
+    the start of the daemon (`reconcile`) under the slot's base lock. Default: there are none."""
     warm_pool: Callable[[], bool | None] = field(default_factory=lambda: _no_warm_pool)
     """Whether the hub's device state names warm reserve VMs (`vm.pool.warm_pool_named`, ADR-1824): True keeps
     `Settings.pool_size` ready entries, False keeps none and gives back those there are, None (no device state yet)
@@ -1136,6 +1139,10 @@ async def _no_base_disk(_image: str) -> int:
     return 0
 
 
+async def _no_templates(_slot: int) -> None:
+    return None
+
+
 def port_free(port: int) -> bool:
     """Nobody listens on `127.0.0.1:port` now: a probe binds it as Lima's host agent will (`SO_REUSEADDR`, as Go's
     listeners set it, so a connection in `TIME_WAIT` does not count) and closes it at once."""
@@ -1229,6 +1236,8 @@ class WorkVms:
 
     def __init__(self, deps: Deps) -> None:  # noqa: PLR0915 - one statement per piece of the manager's state
         self.deps = deps
+        self.space_short = False
+        """The last `space_pass` found no room for a further start beside the reserve."""
         self.pool_gib = deps.settings.sizes[POOL_CPUS][2]
         self.base_gib = 0
         """The disk of the clone base of the current work image as last asked (`_clone_disks`); 0 before that."""
@@ -2719,13 +2728,15 @@ class WorkVms:
 
     async def _clone_and_start(self, probe: WorkVm, phases: dict[str, float] | None = None) -> WorkVm:
         """Clone, start and wait for the VM; the seconds of each phase go into `phases` when given. Returns the VM with
-        the disk its clone really got (`_clone_disk`)."""
+        the disk its clone really got (`_clone_disk`). A clone whose image was replaced meanwhile is made once more,
+        from the image that is ready now (`_replaced`)."""
         lima = self.deps.lima_for(probe.slot)
         lap = time.monotonic()
         async with self._base_lock(probe.slot):  # no `_end_bases` between the base and its clone
-            probe, base = await self._base(probe)
-            probe = await self._clone_disk(lima, base, probe)
-            await blocking(lima.clone, base, probe.lima_name, sets=self._sets(probe))
+            try:
+                probe = await self._clone(lima, probe)
+            except (LimaError, WorkVmError) as error:
+                probe = await self._clone(lima, await self._replaced(lima, probe, error))
         lap = _lap(phases, "clone", lap)
         await blocking(lima.start, probe.lima_name)
         lap = _lap(phases, "boot", lap)
@@ -2733,21 +2744,34 @@ class WorkVms:
         _lap(phases, "ready", lap)
         return probe
 
-    async def _base(self, probe: WorkVm) -> tuple[WorkVm, str]:
-        """The VM and the base its clone is made from. A device keeps one work image (`image.KEEP_READY`), so the image
-        a start read may be retired before it clones: the VM is then made from the image that is ready now, and its row
-        names that one. A pool entry fails instead (`POOL_PROBE_ID`, no row yet), and the next refill makes it."""
+    async def _clone(self, lima: Lima, probe: WorkVm) -> WorkVm:
+        """Clone the VM from its slot's base of its image, under the slot's base lock: a cancelled start gives the lock
+        back only once its clone ended (`lima.settled`), so `_end_bases` never deletes a base a clone still reads."""
+        base = await self.deps.base_for(probe.slot, probe.image)
+        probe = await self._clone_disk(lima, base, probe)
+        await settled(lima.clone, base, probe.lima_name, sets=self._sets(probe))
+        return probe
+
+    async def _replaced(self, lima: Lima, probe: WorkVm, error: LimaError | WorkVmError) -> WorkVm:
+        """The VM of the failed clone with the image that is ready now, or `error` again when its image was not
+        replaced. A device keeps one work image (`image.KEEP_READY`), so a build may retire the image of a start at any
+        moment until its clone ended: before its base is looked up (`workvm_image_missing`), while Lima creates the base
+        from the exported disk or, in self mode, while it clones the image instance. What the clone left goes, and the
+        row names the new image. A pool entry fails instead (`POOL_PROBE_ID`, no row yet), and the next refill makes
+        it."""
+        if probe.id == POOL_PROBE_ID or (isinstance(error, WorkVmError) and error.code != "workvm_image_missing"):
+            raise error
+        ready = await records.ready_image(self.deps.db)
+        if ready is None or ready == probe.image:
+            raise error
         try:
-            return probe, await self.deps.base_for(probe.slot, probe.image)
-        except WorkVmError as error:
-            if error.code != "workvm_image_missing" or probe.id == POOL_PROBE_ID:
-                raise
-            ready = await records.ready_image(self.deps.db)
-            if ready is None or ready == probe.image:
-                raise
+            await settled(lima.delete, probe.lima_name)
+        except LimaError:
+            raise error from None
         self.deps.log(f"runner.workvm image_replaced workvm_id={probe.id} image={ready}")
-        await records.update(self.deps.db, probe.id, image=ready)
-        return replace(probe, image=ready), await self.deps.base_for(probe.slot, ready)
+        # with the booked disk: the base of the new image may be smaller than the one before (`_clone_disk`)
+        await records.update(self.deps.db, probe.id, image=ready, disk_gib=probe.disk_gib)
+        return replace(probe, image=ready)
 
     async def _clone_disk(self, lima: Lima, base: str, probe: WorkVm) -> WorkVm:
         """The VM with the disk its clone gets: the larger of its booked disk (`probe.disk_gib`, `_clone_gib`) and the
@@ -2928,7 +2952,7 @@ class WorkVms:
                 len(await records.pool(self.deps.db)) >= size
                 or slot is None
                 or not (await self._fits(2 * memory_mib))[0]
-                or not await self._disk_fits(2 * disk_gib, POOL_CPUS, count=2, pool_gib=disk_gib)
+                or not await self._disk_fits(2 * disk_gib, POOL_CPUS, count=2, pool_gib=disk_gib, spare=1)
             ):
                 return 0
             lima_name = self.deps.lima_for(slot).name(_lima_suffix())
@@ -3000,23 +3024,53 @@ class WorkVms:
         else:
             await self._end_bases(entry.slot, ended=entry.lima_name)
 
-    async def _disk_fits(self, disk_gib: int, cpus: int, count: int = 1, *, pool_gib: int) -> bool:
-        """The device's last physical check of the disk of `count` new VMs (`disk_gib` together; `cpus` and `count`
-        only name them): the measured free space of every volume the new disks land on - the container, and the work
-        volume while it has a limit of its own - holds them beside what every disk that is not deleted may still take
-        (`Deps.disk_measured`, `agent_runner.vm.diskfit`, #1855). The hub judges every grant by the same figures and
-        also by its reservations, so it never asks more than this lets through; no quota, reserve or nominal sum of
-        the device's own (owner order of 2026-12-19). Each pool entry counts with the disk its clone really got
-        (`Pooled.disk_gib`), one recorded without it with `pool_gib`. Unknown figures: the hub's judgement stands."""
-        del cpus, count
+    async def _disk_fits(self, disk_gib: int, cpus: int, count: int = 1, *, pool_gib: int, spare: int = 0) -> bool:
+        """The device's last physical check of the disk of `count` new VMs (`disk_gib` together, each charged as a
+        start, `diskfit.start_gib`; `cpus` only names them): the hub's rule with the hub's constants (ADR-2928) on what
+        is measured now - of every volume the new disks land on (the container, and the work volume while it has a limit
+        of its own) the free space less its reserve less the VMs being started there (`Deps.disk_measured`,
+        `diskfit.Figures.room_mib`). At the reserve nothing new starts; what running disks could still take and the
+        number of VMs decide nothing. `spare`: the further starts that must fit beside them, for a VM the hub did not
+        ask for (the warm pool). `pool_gib` is the disk of a pool entry recorded without its own. Unknown figures: the
+        hub's judgement stands."""
+        del cpus
         found = await self.deps.disk_measured(pool_gib)
         if found is None:
             return True
-        need_mib = disk_gib * 1024
-        rooms = [found.container_free_mib - found.container_growth_mib]
-        if found.work_free_mib is not None:
-            rooms.append(found.work_free_mib - found.work_growth_mib)
-        return need_mib <= min(rooms)
+        need = diskfit.start_gib(-(-disk_gib // count)) * count + diskfit.START_GIB * spare
+        return need * 1024 <= found.room_mib()
+
+    async def space_pass(self) -> int:
+        """Give disk back in time (ADR-2928): while the device's room holds no further start (`diskfit.Figures.room_mib`
+        below `START_GIB`; the hub places nothing new here then), one VM nobody uses goes
+        per pass - a ready pool entry of the work VMs, else a ready warm VM of the sessions, else the oldest stopped
+        work VM. Running work is never ended. One per pass, so the next pass judges by the space measured after it.
+        The number given back (0 or 1); nothing while the figures are not known or the volume of the slot homes is
+        away. Each change between short and not short is logged once."""
+        if await self.volume_away():
+            return 0
+        found = await self.deps.disk_measured(self.pool_gib)
+        room = None if found is None else found.room_mib()
+        short = room is not None and room < diskfit.START_GIB * 1024
+        if short != self.space_short:
+            self.space_short = short
+            self.deps.log(f"runner.workvm space_{'short' if short else 'ok'} room_mib={room}")
+        if not short:
+            return 0
+        if await self._drop_one_pooled(free_mib=0, need_mib=0, disk_short=True):
+            given = "pool"
+        else:
+            async with self.slot_lock:
+                finish = await self.deps.claim_agent_pool()
+            if finish is not None:
+                await self._finish_yielded([finish])
+                given = "agent_pool"
+            elif await self._drop_one_stopped():
+                given = "stopped"
+            else:
+                return 0
+        self.deps.log(f"runner.workvm space_given_back from={given} room_mib={room}")
+        return 1
 
     async def _yield_agent_pool(
         self, yielded: list[Callable[[], Awaitable[None]]], disk_gib: int, cpus: int, pool_gib: int
@@ -3050,12 +3104,12 @@ class WorkVms:
 
     async def disk_figures(self) -> dict[str, int]:
         """The disk figures of the heartbeat's capacity, measured only and judged only by the hub (rule E-76;
-        contracts/changes/DISK-MEASURED.md, #1855): the free space per volume and what the disks there may still take
-        (`Deps.disk_measured`, `agent_runner.vm.diskfit`), when they were measured (`disk_measured_s`, the runner's
-        wall clock in seconds, taken before the measurement), `workvm_disk_reclaim_mib`, what a start takes back by
-        itself (the ready pool entries and the stopped work VMs), and `workvm_disk_base_mib`, the disk of the current
-        image's clone base (no clone gets less, `_clone_gib`; 0 before it was asked). None while the free space is not
-        known: the hub then judges the device as a runner before these figures."""
+        contracts/changes/DISK-MEASURED.md, #1855): the free space per volume, what the disks there may still take
+        (display only; `Deps.disk_measured`, `agent_runner.vm.diskfit`), when they were measured (`disk_measured_s`, the
+        runner's wall clock in seconds, taken before the measurement), `workvm_disk_reclaim_mib`, what a start takes
+        back by itself (the ready pool entries and the stopped work VMs), and `workvm_disk_base_mib`, the disk of the
+        current image's clone base (no clone gets less, `_clone_gib`; 0 before it was asked). None while the free space
+        is not known: the hub then judges the device as a runner before these figures."""
         # the time first, then the measurement: every row it reads is at least as new as this time, so the hub counts
         # every grant and VM after it (less a margin) as not held yet (`diskroom.RESERVED_SQL`, review 2 of #1855)
         measured_s = int(self.deps.now().timestamp())
@@ -3429,6 +3483,10 @@ class WorkVms:
 
     def _base_lock(self, slot: int) -> asyncio.Lock:
         return self.base_locks.setdefault(slot, asyncio.Lock())
+
+    async def _clear_templates(self, slot: int) -> None:
+        async with self._base_lock(slot):
+            await self.deps.clear_templates(slot)
 
     async def _end_bases(self, slot: int, *, ended: str | None = None) -> None:
         """Delete the clone bases of a slot without a VM, so an ended VM leaves nothing in its slot's Lima home: a
@@ -4779,6 +4837,8 @@ class WorkVms:
                 self.deps.log(f"runner.workvm waits_cleared count={cleared}")
             for entry in await records.pool(self.deps.db):
                 await self._step("reconcile", "pool_entry", self._drop(entry))
+            for slot in range(self.deps.settings.slots):
+                await self._step("reconcile", f"templates slot={slot}", self._clear_templates(slot))
             self.pool_cleared = True
         leftovers = list(await records.live(self.deps.db) if left is None else left)
         evidence = self.evidence()  # every listing before the first deletion: one look decides for all of them
@@ -4930,7 +4990,7 @@ class WorkVms:
         In the same listing the clone base of every work image `image build` retired (`image.base_suffix`, HOT-60) is
         deleted - `base_deleted` / `base_delete_failed` (tried again in the next pass), never counted as an orphan -
         unless a live row or pool entry still names that image, and under the slot's base lock (`_base_lock`): a start
-        that inserted its row since has cloned by then, or finds no base and makes a new one (`_base`). A base is
+        that inserted its row since has cloned by then, or finds no base and makes a new one (`_clone`). A base is
         decided on a retired image, not on an absent row, so it needs no look at the volume: an instance the listing
         named is deleted, and one the volume took out of sight is not listed. A listed slot without a row or pool entry
         that still has a base (a deletion that failed or was cut off) loses it as well (`_end_bases`, which looks at
@@ -4956,15 +5016,14 @@ class WorkVms:
         orphans: list[tuple[int, Lima, str]] = []
         for slot, lima, instances in listed:
             marker = lima.prefix + "wvm-"
+            # also for a slot without a VM: in self mode every slot lists the one Lima home with the VMs of all slots
+            orphans += [(slot, lima, i.name) for i in instances if i.name.startswith(marker) and i.name not in known]
             if slot not in held:
                 if any(instance.name.startswith(lima.prefix + image.BASE_PREFIX) for instance in instances):
                     await self._end_bases(slot)
-                orphans += [(slot, lima, instance.name) for instance in instances if instance.name.startswith(marker)]
                 continue
             for instance in instances:
-                if instance.name.startswith(marker) and instance.name not in known:
-                    orphans.append((slot, lima, instance.name))
-                elif instance.name.startswith(lima.prefix) and instance.name[len(lima.prefix) :] in bases:
+                if instance.name.startswith(lima.prefix) and instance.name[len(lima.prefix) :] in bases:
                     async with self._base_lock(slot):
                         await self._delete_orphan(step, slot, lima, instance.name, kind="base")
         if not orphans or await self.volume_gone(step, f"orphans={len(orphans)}", evidence):
@@ -4977,7 +5036,7 @@ class WorkVms:
     async def _delete_orphan(self, step: str, slot: int, lima: Lima, name: str, kind: str = "orphan") -> int:
         """Delete one instance of the slot (`kind`: `orphan`, or `base` of a retired image); 1 when it was deleted."""
         try:
-            if not await blocking(lima.delete, name):
+            if not await settled(lima.delete, name):  # a base: under its slot's base lock
                 return 0  # gone meanwhile: nothing was deleted here
         except LimaError as error:
             self.deps.log(f"runner.workvm {kind}_delete_failed slot={slot} {failure(error)}")

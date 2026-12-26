@@ -98,6 +98,9 @@ BOUNDS: dict[str, str] = {
     "/v1/tasks/{task}/todos": "paged",
     # ADR-2778: a page of the open assignments of a repository's ignored entries (`tasks.repairs.PAGE`) with its `next`
     "/v1/orgs/{org}/repairs/{owner}/{name}": "capped:200",
+    # ADR-2895: the ten ignored entries that count again first; a page of 100 rows of the lists with its `next`
+    "/v1/orgs/{org}/github/{owner}": "capped:10",
+    "/v1/orgs/{org}/github/{owner}/entries": "capped:100",
     "/v1/orgs/{org}/records/{record}/findings": "capped:50",
     # ADR-1516: the organization's one setting of at most `pulls.overview.MAX_REPOS` (50) repositories, and one count
     # per repository of that setting
