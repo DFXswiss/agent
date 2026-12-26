@@ -277,7 +277,7 @@ describe('a page read and a write that end in either order', () => {
     await waitFor(() => expect(rows()).toHaveLength(1));
     drop(1);
     await waitFor(() => expect(t.client.of(`POST /v1/tasks/${TASK}/todos/${id(1)}/drop`)).toHaveLength(1));
-    loadMore();
+    // the menu gave the focus to the last row, which brings the next page
     await waitFor(() => expect(rows()).toHaveLength(2));
     expect(screen.getByTestId('todos.summary')).toHaveAttribute('data-open', '5');
     await act(async () => slowWrite.resolve(writtenAnswer(todo(1, { state: 'dropped', dropped_by: t.me.id }), 4)));

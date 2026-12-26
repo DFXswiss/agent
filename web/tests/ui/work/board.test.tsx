@@ -24,6 +24,7 @@ import { servedViews, topicViews } from '../../../src/ui/work/topicViews';
 import '../../../src/core/i18n/lazy/ticketing';
 import { putSealed, sealed, STATUS, TOPIC } from '../../core/work/fixtures';
 import { taskRow } from '../../core/tasks/world';
+import { readOn } from '../reach';
 import { held, named, titled } from '../task-page/kit';
 import { task } from './timeline-kit';
 import { mountWork, workWorld, type WorkWorld } from './world';
@@ -630,7 +631,7 @@ describe('the full list of a column and the list of the lanes', () => {
     mountBoard(w.t, `/columns/${TODO}?lane=none`);
     await waitFor(() => expect(screen.getAllByTestId('board.page.item')).toHaveLength(1));
     expect(screen.getByTestId('board.page.link')).toHaveTextContent(/SEC-31\s*Card form/);
-    fireEvent.click(screen.getByRole('button', { name: /Load more/ }));
+    readOn('board.page.rows');
     await waitFor(() => expect(screen.getAllByTestId('board.page.item')).toHaveLength(2));
     const targets = w.t.client.of(`GET /v1/orgs/${w.t.org}/boards/${BOARD}/columns/${TODO}/cards`);
     expect(new URLSearchParams(targets[0]!.target.split('?')[1]).get('lane')).toBe('none');

@@ -900,10 +900,13 @@ describe('one entry "Pull Requests"', () => {
       'Only the newest 1,000 open pull requests are loaded',
     );
     expect(reads).toBe(20);
-    // no count of the whole list and no "Load more"
+    // no count of the whole list
     expect(screen.queryByTestId('open-pulls.repo.count')).toBeNull();
-    expect(screen.queryByTestId('open-pulls.repo.rows.older')).toBeNull();
     expect(screen.getAllByTestId('open-pulls.repo.row')[0]).toHaveAttribute('data-number', '51');
+    // the end of the loaded rows is the end of the list: no page beyond the most is read
+    toEnd('open-pulls.repo.rows');
+    expect(screen.queryByTestId('open-pulls.repo.rows.older')).toBeNull();
+    expect(reads).toBe(20);
   });
 
   it('sorts the whole list for "Oldest number first", reading every page first', async () => {
@@ -914,7 +917,9 @@ describe('one entry "Pull Requests"', () => {
     // both pages read before any row is shown, and the oldest open pull request first - not the newest page reversed
     expect(list.reads).toEqual(['repo=Example-Org%2FApp', 'repo=Example-Org%2FApp&after=6']);
     expect(screen.getAllByTestId('open-pulls.repo.row')[0]).toHaveAttribute('data-number', '1');
-    // the whole list is loaded: no "Load more"
+    // the whole list is loaded: its end reads no further page
+    toEnd('open-pulls.repo.rows');
+    expect(list.reads).toHaveLength(2);
     expect(screen.queryByTestId('open-pulls.repo.rows.older')).toBeNull();
   });
 

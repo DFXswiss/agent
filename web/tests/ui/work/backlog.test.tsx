@@ -20,6 +20,7 @@ import type { TopicViewContext } from '../../../src/ui/screens/topics/context';
 import { AppEnvProvider } from '../../../src/ui/shell/context';
 import { servedViews, topicViews } from '../../../src/ui/work/topicViews';
 import { TOPIC } from '../../core/work/fixtures';
+import { readOn } from '../reach';
 import { named } from '../task-page/kit';
 import { task } from './timeline-kit';
 import { workWorld, type WorkWorld } from './world';
@@ -723,7 +724,7 @@ describe('the full list of a part', () => {
     await waitFor(() =>
       expect(screen.getAllByTestId('backlog.page.item').map((entry) => entry.dataset.task)).toEqual([A, B]),
     );
-    fireEvent.click(screen.getByRole('button', { name: /load more/i }));
+    readOn('backlog.page.rows');
     await waitFor(() =>
       expect(screen.getAllByTestId('backlog.page.item').map((entry) => entry.dataset.task)).toEqual([A, B, C]),
     );

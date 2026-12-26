@@ -20,6 +20,7 @@ import { AppEnvProvider } from '../../src/ui/shell/context';
 import { AT, pullRow, summary, summaryRepo, TASK, taskOf, ZERO } from '../core/repos/answers';
 import { type TaskWorld, taskWorld } from '../core/tasks/world';
 import { appStandIn } from './app-stand-in';
+import { readOn } from './reach';
 
 function wrap(t: TaskWorld, children: ReactNode) {
   const app = appStandIn({ store: t.store, tasks: t.context });
@@ -273,7 +274,7 @@ describe('a repository', () => {
     expect(facts).toHaveTextContent('develop red');
     expect(screen.getByTestId('repos.repo.github')).toHaveAttribute('href', 'https://github.com/DFXswiss/Backend');
     expect(screen.getByTestId('repos.blocked')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /load more/i }));
+    readOn('repos.repo.rows');
     await waitFor(() => expect(screen.getAllByTestId('repos.pull')).toHaveLength(3));
     expect(queries[1]!.get('after')).toBe('0190f000-0000-7000-8000-0000000b0002');
   });
@@ -366,13 +367,13 @@ describe('a repository', () => {
     });
     mount(t, `/o/${t.org}/repos/dfxswiss/backend`);
     await screen.findAllByTestId('repos.pull');
-    fireEvent.click(screen.getByRole('button', { name: /load more/i }));
+    readOn('repos.repo.rows');
     expect(await screen.findByTestId('repos.error')).toHaveAttribute('data-code', 'unavailable');
     // a live frame reads the first page again; a further page that fails after a newer first page arrived is dropped
     mode = 'hold';
     act(() => frames.pulls(t.store, { org_id: t.org }));
     await screen.findAllByTestId('repos.pull');
-    fireEvent.click(screen.getByRole('button', { name: /load more/i }));
+    readOn('repos.repo.rows');
     await waitFor(() => expect(held.reject).toBeDefined());
     act(() => frames.pulls(t.store, { org_id: t.org }));
     await act(async () => {
@@ -401,7 +402,7 @@ describe('a repository', () => {
     });
     mount(t, `/o/${t.org}/repos/dfxswiss/backend`);
     await screen.findAllByTestId('repos.pull');
-    fireEvent.click(screen.getByRole('button', { name: /load more/i }));
+    readOn('repos.repo.rows');
     await waitFor(() => expect(held.release).toBeDefined());
     fireEvent.click(screen.getByTestId('repos.repo.ignored'));
     await waitFor(() => expect(screen.getAllByTestId('repos.pull').map((row) => row.dataset.number)).toEqual(['5']));
@@ -435,12 +436,12 @@ describe('a repository', () => {
     });
     mount(t, `/o/${t.org}/repos/dfxswiss/backend`);
     await screen.findAllByTestId('repos.pull');
-    // the new filter's first page is still on its way when "Load more" is clicked on the old list
+    // the new filter's first page is still on its way when the reader reaches the end of the old list
     fireEvent.click(screen.getByTestId('repos.repo.ignored'));
     await waitFor(() => expect(held.first).toBeDefined());
     // the old list's cursor belongs to the old filter: in either order of the answers it would mix the two lists
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: /load more/i }));
+      readOn('repos.repo.rows');
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
     expect(further).toHaveLength(0);
@@ -465,7 +466,7 @@ describe('a repository', () => {
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
-    fireEvent.click(screen.getByRole('button', { name: /load more/i }));
+    readOn('repos.repo.rows');
     await waitFor(() => expect(screen.getAllByTestId('repos.pull')).toHaveLength(3));
     expect(queries.at(-1)!.get('after')).toBe('0190f000-0000-7000-8000-0000000b0002');
   });

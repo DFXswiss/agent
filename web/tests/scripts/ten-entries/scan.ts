@@ -4,8 +4,8 @@
 //
 // - `list`: the windowed list (`<WindowedList`), which shows as many rows as there are. It belongs to a list page only
 //   (`LIST_PAGES`).
-// - `limit`: a `<ResponsiveTable` whose `limit` is not a number of at most ten (its default is ten; `<OverviewList`
-//   never shows more than ten whatever it is given).
+// - `limit`: a `<ResponsiveTable` or an `<OverviewList` whose `limit` is not a number of at most ten (the default of
+//   both is ten).
 // - `request`: a module with a preview and no list page that asks the hub for more than ten entries, itself or through
 //   a module of `src/core/` it imports.
 // - `markup`: a list made by hand whose reason in `list-markup.test.ts` names a bound above ten.
@@ -127,7 +127,8 @@ export function places(sources: Sources, table: string, more: readonly string[])
     if (file.startsWith('src/ui/')) {
       if (!(file in LIST_PAGES)) add(file, 'list', 'WindowedList', tags(text, 'WindowedList').length);
       const known = seen(text, all);
-      const limits = tags(text, 'ResponsiveTable')
+      const limits = ['ResponsiveTable', 'OverviewList']
+        .flatMap((name) => tags(text, name))
         .map((tag) => attribute(tag, 'limit'))
         .filter((limit) => limit !== null)
         .filter((limit) => (valueOf(limit, known) ?? Infinity) > MOST);

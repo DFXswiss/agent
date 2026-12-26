@@ -399,12 +399,12 @@ describe('task overview', () => {
     );
     mount(t);
     fireEvent.click(screen.getByTestId('tasks.mode.board'));
-    await screen.findByTestId('tasks.list.older');
+    await screen.findByTestId('tasks.board.window.older');
     expect(screen.getAllByTestId('tasks.board.card')).toHaveLength(1);
     expect(screen.getByTestId('tasks.board.empty.working')).toHaveTextContent('No tasks in this column');
-    readOn('tasks.list');
+    readOn('tasks.board.window');
     await waitFor(() => expect(screen.getAllByTestId('tasks.board.card')).toHaveLength(2));
-    expect(screen.queryByTestId('tasks.list.older')).toBeNull();
+    expect(screen.queryByTestId('tasks.board.window.older')).toBeNull();
   });
 
   it('keeps one overview list row within its element budget', async () => {

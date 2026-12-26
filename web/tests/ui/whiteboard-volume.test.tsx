@@ -122,7 +122,10 @@ describe('board window', () => {
     class Never {
       observe() {}
       unobserve() {}
+      disconnect() {}
     }
+    // the observer the tests before share is dropped
+    resetNearViewport();
     globalThis.IntersectionObserver = Never as unknown as typeof IntersectionObserver;
     try {
       const w = await board();
@@ -158,7 +161,8 @@ describe('history window', () => {
     expect(versions()).toHaveLength(HISTORY_WINDOW);
     expect(within(versions()[0]!).getByTestId('whiteboard.history.action')).toHaveTextContent('Edited');
     for (let move = 0; move < 3; move += 1) readOn('whiteboard.history.list', dialog);
-    expect(versions()).toHaveLength(HISTORY_MAX);
+    // the dialog gave its focus to the first version, which stays in the document beside the window
+    expect(versions()).toHaveLength(HISTORY_MAX + 1);
     expect(within(dialog).getByTestId('whiteboard.history.list.newer')).toBeInTheDocument();
     fireEvent.click(within(dialog).getByTestId('whiteboard.history.list.newest'));
     expect(scroll).toHaveBeenCalledOnce();

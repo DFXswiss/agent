@@ -170,9 +170,9 @@ describe('OverviewList', () => {
     expect(items[2]!.className).toContain('row-extra');
   });
 
-  it('shows no more than ten items whatever limit it is given', () => {
+  it('leaves out no item its caller asked for', () => {
     mount(<OverviewList items={subs(30)} getKey={getKey} Row={Row} label="Subscriptions" limit={25} />);
-    expect(screen.getAllByTestId('calm.overview.list.item')).toHaveLength(OVERVIEW_LIMIT);
+    expect(screen.getAllByTestId('calm.overview.list.item')).toHaveLength(25);
   });
 });
 

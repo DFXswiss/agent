@@ -28,7 +28,6 @@ import { orgWorld, type OrgWorld } from '../core/org/world';
 import type { AppParts } from './app-stand-in';
 import { deviceCard, deviceRow } from './device-detail';
 import { cardValuesOpen, mount as mountWorld, names } from './org-world';
-import { readOn } from './reach';
 
 afterEach(() => vi.useRealTimers());
 
@@ -473,10 +472,10 @@ describe('hub paging', () => {
     fireEvent.click(within(item(dev2.id)).getByTestId('devices.item.vms-toggle'));
     expect(item(dev2.id)).toHaveAttribute('aria-setsize', '1');
     fireEvent.click(screen.getByTestId('devices.detail.dismiss'));
-    readOn('devices.list');
+    fireEvent.click(screen.getByTestId('devices.list.load-more'));
     await waitFor(() => expect(screen.getAllByTestId('devices.item')).toHaveLength(2));
     expect(within(item(dev1.id)).getByTestId('devices.item.online')).toHaveTextContent('Limited');
-    expect(screen.queryByTestId('devices.list.older')).toBeNull();
+    expect(screen.queryByTestId('devices.list.load-more')).toBeNull();
     // the poll reads both loaded pages again
     devices[0] = { ...devices[0]!, online: false };
     await act(async () => {
@@ -499,7 +498,7 @@ describe('hub paging', () => {
     expect(screen.queryByTestId('devices.truncated')).toBeNull();
   });
 
-  it('reads on while a page names no device of the log, and shows a failing or late page', async () => {
+  it('offers "Load more" while a page names no device of the log, and shows a failing or late page', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const { w, devices } = await deviceWorld({ as: 'bob' });
     const slow: { release: () => void; fail: boolean }[] = [];
@@ -514,12 +513,13 @@ describe('hub paging', () => {
       return { devices: devices.map((row) => ({ ...row })), next_before: null };
     });
     mount(w, at, `/o/${w.org}/devices`);
-    await screen.findByTestId('devices.list.older');
+    const more = await screen.findByTestId('devices.list.load-more');
     expect(screen.queryByTestId('devices.item')).toBeNull();
     expect(screen.queryByTestId('devices.empty')).toBeNull();
     // a page that arrives after a poll started is dropped
-    readOn('devices.list');
-    await waitFor(() => expect(screen.getByTestId('devices.list.older')).toHaveTextContent('Loading…'));
+    fireEvent.click(more);
+    await waitFor(() => expect(screen.getByTestId('devices.list.load-more')).toHaveTextContent('Loading…'));
+    expect(screen.getByTestId('devices.list.load-more')).toBeDisabled();
     await act(async () => {
       await vi.advanceTimersByTimeAsync(POLL_MS);
     });
@@ -527,10 +527,10 @@ describe('hub paging', () => {
       slow[0]!.release();
       await Promise.resolve();
     });
-    await waitFor(() => expect(screen.getByTestId('devices.list.older')).toBeEmptyDOMElement());
+    await waitFor(() => expect(screen.getByTestId('devices.list.load-more')).toHaveTextContent('Load more'));
     expect(screen.queryByTestId('devices.item')).toBeNull();
     // a late failure is dropped as well
-    readOn('devices.list');
+    fireEvent.click(screen.getByTestId('devices.list.load-more'));
     await waitFor(() => expect(slow).toHaveLength(2));
     await act(async () => {
       await vi.advanceTimersByTimeAsync(POLL_MS);
@@ -540,10 +540,10 @@ describe('hub paging', () => {
       slow[1]!.release();
       await Promise.resolve();
     });
-    await waitFor(() => expect(screen.getByTestId('devices.list.older')).toBeEmptyDOMElement());
+    await waitFor(() => expect(screen.getByTestId('devices.list.load-more')).toBeEnabled());
     expect(screen.queryByTestId('devices.error')).toBeNull();
     // a failing page is shown
-    readOn('devices.list');
+    fireEvent.click(screen.getByTestId('devices.list.load-more'));
     await waitFor(() => expect(slow).toHaveLength(3));
     await act(async () => {
       slow[2]!.fail = true;
@@ -552,7 +552,7 @@ describe('hub paging', () => {
     });
     await waitFor(() => expect(screen.getByTestId('devices.error')).toHaveAttribute('data-code', 'forbidden'));
     // and the next one arrives
-    readOn('devices.list');
+    fireEvent.click(screen.getByTestId('devices.list.load-more'));
     await waitFor(() => expect(slow).toHaveLength(4));
     await act(async () => {
       slow[3]!.release();
@@ -577,7 +577,7 @@ describe('hub paging', () => {
     // without the hub's row and without measured values the card has no capacity: no section of measured values
     expect(within(item(w.others.dev1.id)).queryByTestId('devices.item.values')).toBeNull();
     expect(within(item(w.others.dev2.id)).getByTestId('devices.item.values')).toBeInTheDocument();
-    expect(screen.queryByTestId('devices.list.older')).toBeNull();
+    expect(screen.queryByTestId('devices.list.load-more')).toBeNull();
     expect(w.client.of(`GET /v1/orgs/${w.org}/devices`).map((call) => call.target)).toEqual([
       `/v1/orgs/${w.org}/devices?limit=200`,
       `/v1/orgs/${w.org}/devices`,

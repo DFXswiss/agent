@@ -18,7 +18,7 @@ import { actor } from '../core/log/world';
 import { sessionRow, taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 import { MAIN, mount, TASK } from './chat-world';
 import { labelDevice } from './device-labels';
-import { readOn, toEnd } from './reach';
+import { readOn } from './reach';
 
 /** The chat reads newest first (the DFX Work design's conversation card): its rows in the order they happened. */
 const oldestFirst = <T,>(nodes: readonly T[]): T[] => [...nodes].reverse();
@@ -721,7 +721,8 @@ describe('Operations tab under volume', () => {
     await waitFor(() => expect(t.store.getState().operations.tasks[TASK]?.nextBefore).toBe('c1'));
     readOn('operations.list');
     expect(within(list).getAllByTestId('operations.item')).toHaveLength(WINDOW + PAGE);
-    toEnd('operations.list');
+    for (let row = WINDOW + PAGE; row < COUNT; row += PAGE) readOn('operations.list');
+    expect(list.querySelector('[data-operation="op-0"]')).not.toBeNull();
     expect(within(list).getAllByTestId('operations.item')).toHaveLength(MAX_ROWS);
     expect(pages).toBe(1);
     // the window reached the loaded end: the next page from the hub

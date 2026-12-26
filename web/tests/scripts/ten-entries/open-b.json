@@ -37,6 +37,7 @@
   { "file": "src/ui/screens/tasks/TaskCardTable.tsx", "kind": "limit", "what": "items.length", "count": 1 },
   { "file": "src/ui/screens/tasks/TaskTable.tsx", "kind": "control", "what": "lists.load-more", "count": 1 },
   { "file": "src/ui/screens/tasks/TaskTable.tsx", "kind": "control", "what": "tasks.search.further", "count": 2 },
+  { "file": "src/ui/screens/tasks/TaskTable.tsx", "kind": "limit", "what": "limit", "count": 1 },
   { "file": "src/ui/screens/tasks/TaskTable.tsx", "kind": "list", "what": "WindowedList", "count": 3 },
   { "file": "src/ui/screens/timeline/TimelineScreen.tsx", "kind": "markup", "what": "list-markup.test.ts", "count": 1 },
   { "file": "src/ui/task-tabs/charges/ChargesTab.tsx", "kind": "list", "what": "WindowedList", "count": 1 },

@@ -14,6 +14,7 @@ import { CiStartsAllScreen } from '../../src/ui/cistart/CiStartsAll';
 import { CiStartSections } from '../../src/ui/screens/github-pull/PullDeepLinkScreen';
 import { taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
+import { readOn } from './reach';
 
 const HEAD = 'a'.repeat(40);
 const NEW_HEAD = 'b'.repeat(40);
@@ -243,15 +244,15 @@ describe('the sub-page of every start', () => {
     open(t, `${PULL}/ci-starts/${t.wg}`);
     await waitFor(() => expect(screen.getAllByTestId('ci.start.row')).toHaveLength(20));
     expect(screen.getByTestId('ci.starts.all.title')).toHaveTextContent('DFXswiss/agent#42');
-    fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
+    readOn('ci.starts.all.rows');
     await waitFor(() => expect(screen.getAllByTestId('ci.start.row')).toHaveLength(22));
     const targets = t.client.of(`GET ${startsPath(t.wg)}`).map((call) => call.target);
     expect(targets).toEqual([
       `${startsPath(t.wg)}?repo=dfxswiss%2Fagent&number=42`,
       `${startsPath(t.wg)}?repo=dfxswiss%2Fagent&number=42&before=${first[19]!.id}`,
     ]);
-    // the hub said that nothing older follows: no further page is offered
-    expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull();
+    // the hub said that nothing older follows: no further page is read
+    expect(screen.queryByTestId('ci.starts.all.rows.older')).toBeNull();
     fireEvent.click(screen.getByTestId('ci.starts.all.back'));
     expect(await screen.findByTestId('pull-page')).toBeVisible();
     expect(onlyHub(t)).toBe(true);
@@ -279,7 +280,7 @@ describe('the sub-page of every start', () => {
     });
     open(t, `${PULL}/ci-starts/${t.wg}`);
     await waitFor(() => expect(screen.getAllByTestId('ci.start.row')).toHaveLength(20));
-    fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
+    readOn('ci.starts.all.rows');
     expect(await screen.findByTestId('ci.starts.all.failed')).toBeVisible();
     expect(t.client.of(`GET ${startsPath(t.wg)}`)).toHaveLength(2);
   });

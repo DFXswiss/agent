@@ -161,7 +161,8 @@ export interface OverviewListProps<T> {
   readonly Row: ComponentType<RowProps<T>>;
   /** The accessible name of the list. */
   readonly label: string;
-  /** At most `OVERVIEW_LIMIT`, which is the default; a larger number shows no more than that. */
+  /** Default and at most `OVERVIEW_LIMIT`, which `tests/scripts/ten-entries.test.ts` holds; the list never leaves an
+   *  entry out that its caller asked for. */
   readonly limit?: number;
   readonly rowAttributes?: (item: T) => RowAttributes;
   /** False: no frame of its own, for rows inside a card (the design's card table with a head of columns). */
@@ -184,7 +185,7 @@ export function OverviewList<T>(props: OverviewListProps<T>) {
       data-calm-list=""
       data-testid={testId}
     >
-      {items.slice(0, Math.min(limit, OVERVIEW_LIMIT)).map((item) => {
+      {items.slice(0, limit).map((item) => {
         const { className = '', ...data } = rowAttributes?.(item) ?? {};
         return (
           <li
