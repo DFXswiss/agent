@@ -285,7 +285,7 @@ async def deliver(
                 return False  # held: stored for nobody, also a wake stored for the chooser at an earlier pass
         row = await (running_vm(deliverer, session_id) if still is not None else wake_vm(deliverer, session_id))
         if row is not None and await gate.holds(env, session_id, row.id):
-            return False  # a hosted orchestrator whose tools are not back in its VM: before `bind`, a later pass hands it
+            return False  # a hosted orchestrator's tools are not back in its VM: before `bind`, a later pass hands it
         goes, turn = await _with_turn(env, row, turn, bind, again=again, retry=retry)
         if not goes:
             return False

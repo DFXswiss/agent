@@ -36,8 +36,8 @@ state, measures the claim in the session's VM and reports it to the hub, which o
   switch moves such a paused session although it has no context checkpoint (`contexts.vm_retire`); the orchestrator's
   retire hook holds every other `handed_over` session (`vm_retire.checkpoints`).
 
-A claim read in the session's VM and a state put into it confirm that VM (`store.confirm`): until then no prompt is handed
-to the session there (`gate`).
+A claim read in the session's VM and a state put into it confirm that VM (`store.confirm`): until then no prompt is
+handed to the session there (`gate`).
 
 A report (`_report`) is the outbox item `orchestrator_claim` (`{session_id, pairing_id, claim, kept, outcome, at}`),
 written with the row's `claim` and `claim_outcome` in one transaction and only when one of the two changed, so the

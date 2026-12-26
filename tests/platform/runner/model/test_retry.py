@@ -17,9 +17,11 @@ import pytest
 
 from agent_runner.billing import pause as credit
 from agent_runner.credentials import acting
+from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestUnreachable
 from agent_runner.model import fallback, limits, ordered, retry
 from agent_runner.model import session_state as model_state
+from agent_runner.orchestrator import gate
 from agent_runner.prompts import speaker
 from agent_runner.prompts.resume import RESUMED, RETRY
 from agent_runner.registry import ROOT_PACKAGE
@@ -407,6 +409,34 @@ def test_a_suspended_session_is_resumed_first(store_dsn: str, monkeypatch: Any) 
         await retry.run_once(found.deliverer)
         assert found.guest.texts() == [retry.CONTINUATION]
         assert resume.await_count == 2
+
+    run(store_dsn, body)
+
+
+def test_a_continuation_waits_while_the_orchestrators_tools_are_not_back(store_dsn: str, monkeypatch: Any) -> None:
+    """`orchestrator.gate`: a session resumed for the continuation is `resuming` without it - a state in which the row
+    is otherwise dropped -, then idle and held; the row stays due throughout and the continuation goes once."""
+
+    async def body(found: FKit) -> None:
+        sid = await started(found, state_="resuming")
+        await failed(found, sid)
+        found.wall.now = T0 + FIRST
+        waking = AsyncMock(return_value=True)
+        passed = AsyncMock(side_effect=RunnerError(gate.RESTORING))
+        monkeypatch.setattr(gate, "waking", waking)
+        monkeypatch.setattr(gate, "passed", passed)
+        await retry.run_once(found.deliverer)
+        assert passed.await_count == 0
+        await found.state(sid, "idle")
+        waking.return_value = False
+        await retry.run_once(found.deliverer)
+        assert f"retry_failed session_id={sid} code={gate.RESTORING}" in found.log()
+        assert found.guest.texts() == []
+        assert (await row(found, sid) or ())[1:] == (0, at(T0 + FIRST), None)
+        passed.side_effect = lambda _env, _sid, _vm, _prompt, line, _limit: line
+        await retry.run_once(found.deliverer)
+        await retry.run_once(found.deliverer)
+        assert found.guest.texts() == [retry.CONTINUATION]
 
     run(store_dsn, body)
 

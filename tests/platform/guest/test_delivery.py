@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from agent_guest import delivery, sessions, tmux, toolsready
+from agent_guest import delivery, orchestrator, sessions, tmux, toolsready
 from agent_guest import prompts as guest_prompts
 from agent_guest.control import ControlContext
 from agent_guest.control_routes import prompts as control_prompts
@@ -619,6 +619,35 @@ def test_a_ready_state_without_an_input_box_waits(
     tui.fail.clear()
     tui.box = False
     assert engine._box(SESSION_ID) is None
+
+
+@pytest.mark.parametrize("state", ["idle", "prompt_delivering"])
+def test_a_prompt_waits_for_the_tools_of_an_imported_orchestrator(
+    context: ControlContext,
+    make: Callable[..., delivery.Delivery],
+    tui: FakeTui,
+    *,
+    clock_: Clock,
+    state: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A ready session whose imported orchestrator's tools its agent has not listed gets no prompt; once it listed them
+    the prompt is typed, once."""
+    put(context, state)
+    tools_listed(context)
+    register(context, "Who runs?")
+    waits = {"tools": True}
+    monkeypatch.setattr(orchestrator.orchestrator(context), "awaits_tools", lambda session_id: waits["tools"])
+
+    def listed(elapsed: float) -> None:
+        assert not waits["tools"] or tui.submitted == []
+        if elapsed >= 5.0:
+            waits["tools"] = False
+
+    clock_.on_sleep = listed
+    assert make(wait_seconds=60.0).deliver(SESSION_ID, PROMPT_ID, "Who runs?")
+    assert sum(clock_.slept) >= 5.0
+    assert tui.submitted == ["Who runs?"]
 
 
 @pytest.mark.parametrize("state", ["stopping", "stopped", "failed"])

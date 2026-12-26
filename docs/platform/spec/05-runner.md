@@ -6483,6 +6483,8 @@ of any other session is answered `refused` and logged (`relay_refused`).
   - Request → Response: `{pairing_id, files}` → `{}`; writes the state into this VM's state directory (`agent-orch`, `0700`/`0600`; created when a fresh VM has none, through opened descriptors that follow no link), serves the tool and reloads the agent once between turns;
     only for a running main session (unknown or ended `not_found`, else `state_conflict`), never over another running orchestrator (`state_conflict`), a path outside the directory `request_invalid`, the same orchestrator again `{}` unchanged
   - Running here, also for keys, handover and the Telegram routes: `working`, `idle`, or a main session whose agent resumed its conversation and waits in its terminal without a prompt (`prompt_delivering` after a wake without input - `terminal_wake`, `telegram_wake`, `platform_wake` -, which the runner reports `idle`; ADR-320 §4); a true start waiting for its first prompt is not running
+  - Change `ORCHESTRATOR-RESTORE-GATE` (ADR-320 §4, 2026-12-26): the import is also taken by a main session that resumed with a new conversation and waits without a prompt.
+    After every import the guest types no prompt until the relaunched agent asked `/mcp-orchestrator` for `tools/list`, at most the time the guest gives the tools (`tools_unavailable` is then reported as `guest.error`).
 - Endpoint: `POST /v1/sessions/{id}/orchestrator/telegram`
   - Request → Response: `{text, prompt_id}` → `{event_id, scope_seq, session_id}`; runs `agent-platform telegram-prompt --session` (§17.4a) with `{session_id, task_id, text, prompt_id}` on stdin (the task as the guest recorded it); only for the claimed orchestrator of a running session (another session `not_found`; not claimed, not running or its task unknown `state_conflict`);
     the tool's refusals as in §17.8 item 3 (ADR-706)
@@ -6648,6 +6650,17 @@ the runner opens the kept state and the guest of the session's VM takes it (`...
 reloads the session's agent with it between turns, so the orchestrator's tools are back), then reports `claimed` with
 the outcome `restored`.
 The hosted orchestrator's status is `connecting`, not `running`, while the claim is `missing`.
+
+No prompt reaches the hosted orchestrator before its tools are back (`orchestrator.gate`, ADR-320 §4, change of 2026-12-26).
+The hub names the rule in the device state, `orchestrator_gate` `{hold_s, since}` on the main session (03-api §4.5), and the runner applies it with its own measurement.
+`runner.orchestrator.confirmed_vm_id` is the VM in which this device last found or put the claim (`moves.measure`, `restore_ordered`, `adopt`; migration `20261226101959_orchestrator_gate`).
+While the session's present VM is another one, or its claim is `missing`, every prompt is refused with `orchestrator_restoring` before it goes to the guest, and its sender tries again with the same prompt ID.
+All senders go through `prompts.speaker.register`, and the one other hand-over (`github.autofix`) asks the same gate.
+A resume for such a prompt goes without it, with the reason `platform_wake`, so the session becomes `idle` and is measured and restored while the prompt waits.
+After `hold_s` seconds since the first prompt held in this VM (`held_vm_id`, `held_since`; a resume from `suspended` starts them anew), and at once with `hold_s` 0, the prompt goes out with a sentence in its sender line that names since when the tools are missing.
+The runner logs `orchestrator_gate held` and `orchestrator_gate without_tools`.
+A session whose guest lacks the change `ORCHESTRATOR-RESTORE-GATE` is not held, since such a guest takes no import before the first prompt.
+
 No state of the pairing here (`state_missing`), one that does not open (`state_invalid`) or one sealed under a
 credential key epoch this device does not hold (`cred_key_missing`: it cannot be opened here either) is reported
 `missing` with nothing kept (`moves.UNKEPT`): the hub calls the claim `lost` and revokes the agent (`session_ended`), so

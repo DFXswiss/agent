@@ -44,6 +44,7 @@ class Env:
     def __init__(self, pool: AsyncConnectionPool[Any]) -> None:
         self.pool = pool
         self.context = SimpleNamespace(pool=pool)
+        self.desired: dict[str, Any] = {}
         self.prompts: list[tuple[str, str, str, str | None]] = []
         self.failure: Exception | None = None
         self.lines: list[str] = []

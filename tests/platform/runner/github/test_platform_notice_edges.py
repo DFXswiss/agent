@@ -34,6 +34,7 @@ class Env:
     lines: list[str] = field(default_factory=list)
     context: Any = field(default_factory=SimpleNamespace)
     storage_key: bytes = b"k" * 32
+    desired: dict[str, Any] = field(default_factory=dict)
 
     def log(self, text: str) -> None:
         self.lines.append(text)

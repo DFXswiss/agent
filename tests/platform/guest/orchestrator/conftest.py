@@ -115,6 +115,13 @@ def resumed() -> set[str]:
     return set()
 
 
+@pytest.fixture
+def fresh() -> set[str]:
+    """The sessions whose new conversation waits in its terminal for its first prompt
+    (``sessions.SessionManager.waits_fresh``; only asked for a session in ``prompt_delivering``)."""
+    return set()
+
+
 @dataclass
 class Ticks:
     """Monotonic time that only ``sleep`` moves; ``on_sleep`` runs at every sleep (a session turning idle)."""
@@ -144,6 +151,7 @@ def orch(
     depths: dict[str, int | None],
     ticks: Ticks,
     resumed: set[str],
+    fresh: set[str],
 ) -> Orchestrator:
     created = Orchestrator(
         context,
@@ -154,6 +162,7 @@ def orch(
         monotonic=lambda: ticks.now,
         depth=depths.get,
         waits_resumed=resumed.__contains__,
+        waits_fresh=fresh.__contains__,
     )
     return orchestrator.install(context, created)
 

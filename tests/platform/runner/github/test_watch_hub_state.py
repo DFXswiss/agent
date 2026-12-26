@@ -452,6 +452,7 @@ class Env:
 
     def __init__(self) -> None:
         self.context = SimpleNamespace()
+        self.desired: dict[str, Any] = {}
         self.lines: list[str] = []
 
     def log(self, text: str) -> None:

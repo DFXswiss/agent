@@ -267,7 +267,7 @@ class _Mains:
 def _mains(request: StateRequest, rows: list[tuple[Any, ...]]) -> _Mains:
     mains = [(str(row[0]), str(row[1])) for row in rows if row[6] == 0]
     if not mains:  # no main session: every read below is of an empty list (ADR-1191, V1)
-        return _Mains(kept={},resumed={}, overflowed={}, offers={}, pinned=set())
+        return _Mains(kept={}, resumed={}, overflowed={}, offers={}, pinned=set())
     resumed = request.connection.execute(
         RESUME_FROM_SQL,
         (uuid_array(session for session, _task in mains), uuid_array(task for _session, task in mains)),

@@ -17,6 +17,7 @@ import pytest
 from agent_hub.agents import hosted, orchestrator
 from agent_hub.agents import jobs as agent_jobs
 from agent_hub.crypto.encoding import format_time
+from agent_hub.failover import watchdog
 from agent_hub.stream.publish import CLOSE_KEYS, MemoryPublisher
 from tests.platform.hub.agents.support import TestAgent, agent_row, rows
 from tests.platform.hub.agents.test_hosted import hosted_scene, status_of
@@ -100,6 +101,7 @@ def test_a_missing_claim_is_restored_on_the_hubs_order_and_the_status_follows(
     assert hints(published, scene.device) == [{"type": "session.orchestrator", "session_id": scene.session}]
     reconnecting = status_of(scene)
     assert (reconnecting["phase"], reconnecting["reason"]) == ("connecting", "claim_missing")
+    assert reconnecting["since"] == format_time(since_of(scene, agent))
     assert me_agent(scene)["state"] == "active"
     assert state_work(scene) == restore(scene, agent)
     assert state_work(scene) == restore(scene, agent)  # repeated until the device reports it claimed
@@ -144,7 +146,8 @@ def test_a_lost_claim_revokes_the_agent_and_the_page_connects_anew(
     revoked = {"session_id": scene.session, "step": "revoked", "pairing_id": str(agent.agent_id)}
     assert state_work(scene) == [revoked]
     after = status_of(scene)
-    assert (after["phase"], after["reason"]) == ("connecting", None)  # the page pairs anew
+    assert (after["phase"], after["reason"]) == ("connecting", "claim_lost")  # said, and the page pairs anew
+    assert after["since"] == format_time(since_of(scene, agent))
     scene.hub.clock.advance(1)
     assert scene.request().json()["available"] is True
     assert state_work(scene) == [revoked, {"session_id": scene.session, "step": "keys", "pairing_id": None}]
@@ -250,7 +253,7 @@ def test_a_restore_that_keeps_failing_is_lost_at_the_next_report_after_the_bound
     assert [item.data for item in published.items() if item.frame == CLOSE_KEYS] == [{"key_ids": [agent.key_id]}]
     assert state_work(scene) == [{"session_id": scene.session, "step": "revoked", "pairing_id": str(agent.agent_id)}]
     after = status_of(scene)
-    assert (after["phase"], after["reason"]) == ("connecting", None)
+    assert (after["phase"], after["reason"], after["since"]) == ("connecting", "claim_lost", format_time(second))
 
 
 def test_the_job_bounds_a_restore_that_reports_nothing_more(
@@ -358,3 +361,59 @@ def test_the_status_function_needs_the_claim_for_running() -> None:
     # no agent yet: connecting without a reason, the page pairs
     unpaired = hosted.status(replace(facts, agent_state=None, claim_missing=True), now)
     assert (unpaired.phase, unpaired.reason) == ("connecting", None)
+    # both reasons say since when the claim is missing; without that time the session's own
+    earlier = now - timedelta(minutes=3)
+    assert missing.since == now
+    assert hosted.status(replace(facts, claim_missing=True, missing_since=earlier), now).since == earlier
+    lost = replace(facts, agent_state="revoked", claim_lost=True)
+    assert [
+        (found.phase, found.reason, found.since)
+        for found in (hosted.status(lost, now), hosted.status(replace(lost, missing_since=earlier), now))
+    ] == [("connecting", hosted.CLAIM_LOST, now), ("connecting", hosted.CLAIM_LOST, earlier)]
+    # connected again: the earlier claim says nothing more
+    assert hosted.status(replace(lost, agent_state="active"), now).phase == "running"
+
+
+def gate_of(scene: Scene) -> Any:
+    """`orchestrator_gate` of the session in the device state (absent: None)."""
+    state = scene.fleet.client(scene.device).get("/v1/device/state").json()
+    contracts_registry().validate("api/device-state.response.json", state)
+    (item,) = [entry for entry in state["sessions"] if entry["session_id"] == scene.session]
+    return item.get("orchestrator_gate")
+
+
+def test_the_device_state_names_the_rule_for_the_prompts_after_a_move(world: World, fleet: Fleet) -> None:
+    """`orchestrator_gate` (`hosted.prompt_gate`): the hub decides how long the device holds the prompts while the
+    session's present VM serves no claim. It names the rule for every active orchestrator, also while it still stores
+    `claimed` from the former VM; the device compares with its own VM."""
+    scene = hosted_scene(world, fleet)
+    assert gate_of(scene) is None  # a first pairing: no orchestrator yet
+    agent = orchestrator_of(scene)
+    device = Device(scene)
+    held = {"hold_s": hosted.PROMPT_HOLD_SECONDS, "since": None}
+    assert gate_of(scene) == held
+    device.claim(agent, "claimed")
+    assert gate_of(scene) == held
+    device.claim(agent, "missing")
+    assert gate_of(scene) == {**held, "since": format_time(since_of(scene, agent))}
+    # nothing is restored any more: the prompts go on at once, with the sentence that names the missing tools
+    device.claim(agent, "missing", kept=False, outcome="state_missing")
+    assert gate_of(scene) == {"hold_s": 0, "since": format_time(since_of(scene, agent))}
+
+
+def test_an_ordinary_task_has_no_rule_for_its_prompts(world: World, fleet: Fleet) -> None:
+    scene = build(world, fleet)
+    orchestrator_of(scene)
+    assert gate_of(scene) is None
+
+
+def test_the_rule_of_the_prompts_and_its_bound() -> None:
+    """The hold ends before the watchdog ends a session that takes no prompt, and long before the restore's bound."""
+    now = datetime(2026, 12, 26, 9, 48, tzinfo=UTC)
+    hold = hosted.PROMPT_HOLD_SECONDS
+    assert 31 * 3 < hold < watchdog.PROMPT_SECONDS < BOUND
+    assert hosted.prompt_gate("active", "claimed", None) == {"hold_s": hold, "since": None}
+    assert hosted.prompt_gate("active", "missing", now) == {"hold_s": hold, "since": format_time(now)}
+    assert hosted.prompt_gate("revoked", "lost", now) == {"hold_s": 0, "since": format_time(now)}
+    for state, claim in ((None, None), ("revoked", "claimed"), ("revoked", None), ("confirmed", None)):
+        assert hosted.prompt_gate(state, claim, None) is None

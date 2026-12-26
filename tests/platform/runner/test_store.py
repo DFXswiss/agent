@@ -475,6 +475,7 @@ TABLES = {
     "orchestrator": [
         *("session_id", "pairing_id", "state", "registered_at", "handed_over_at"),
         *("claim", "claim_outcome"),  # 20261212103501_orchestrator_claim: the measured claim in the VM
+        *("confirmed_vm_id", "held_vm_id", "held_since"),  # 20261226101959_orchestrator_gate: the VM that serves it
     ],
     # 0034 (KOR-70, ADR-093): the switch of workgroup VMs to the newest golden
     "golden_switch": ["old_vm_id", "new_vm_id", "golden_version", "switched_at"],

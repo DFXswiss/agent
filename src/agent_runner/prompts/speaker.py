@@ -370,8 +370,8 @@ async def register(
     """`POST /v1/sessions/{id}/prompts` with the sender line (a platform line with `IMITATION` when the text holds a
     look-alike, `platform_line`); once more without it for an older guest. `turn` (#2335) only for a guest that knows
     it (`guest_features.CONTINUATION_TURN`), which knows the sender line as well; `again` and `attempt` only with
-    `turn`. A prompt of a hosted orchestrator whose tools are not back in its VM is held (`RunnerError`, the sender tries
-    again) or, once the hold ended, goes with a sentence that names it (`orchestrator.gate.passed`)."""
+    `turn`. A prompt of a hosted orchestrator whose tools are not back in its VM is held (`RunnerError`, the sender
+    tries again) or, once the hold ended, goes with a sentence that names it (`orchestrator.gate.passed`)."""
     if line is not None and line.startswith(PLATFORM):
         line = platform_line(line, text)
     line = await gate.passed(env, session_id, vm_id, prompt_id, line, MAX_LENGTH)

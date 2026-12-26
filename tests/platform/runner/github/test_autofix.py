@@ -25,9 +25,12 @@ import pytest
 
 from agent_guest.schema import SchemaSet
 from agent_runner.billing import pause
+from agent_runner.errors import RunnerError
 from agent_runner.github import autofix, events, fix_instruction, hints, watch
 from agent_runner.github.client import GitHubClient
 from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
+from agent_runner.orchestrator import gate
+from agent_runner.prompts import speaker
 from agent_runner.sessions import records
 from agent_runner.sync import outbox
 from agent_runner.sync.http import HubRefusal, HubTransportError
@@ -221,6 +224,41 @@ def test_the_order_is_handed_as_priority_1_with_the_hubs_text_hold_and_chat_and_
         assert hub.told == [told(hub, "handed", sid), told(hub, "taken", sid)]
         assert len(await chat_events(r)) == 1
         assert calls == []
+
+    run10(store_dsn, MockDouble(), tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_an_order_waits_while_the_orchestrators_tools_are_not_back(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`orchestrator.gate`: the order is not handed, holds no prompt of a person and is told to nobody; the next round
+    hands it once, with the line the gate answers."""
+    hub = OrderHub()
+    with_orders(monkeypatch, hub)
+    files = guest_of(tmp_path)
+    held = [True]
+
+    async def passed(_env: Any, session_id: str, vm_id: str, prompt_id: str, line: str, limit: int) -> str:
+        assert (prompt_id, limit) == (PROMPT, speaker.MAX_LENGTH)
+        if held:
+            raise RunnerError(gate.RESTORING)
+        return line
+
+    monkeypatch.setattr(gate, "passed", passed)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await ready(r)
+        hub.orders = [order(sid)]
+        await autofix.run_once(deliverer)
+        assert fixes(files) == []
+        assert await platform_rows(r) == []
+        assert (hub.told, await chat_events(r)) == ([], [])
+        held.clear()
+        await autofix.run_once(deliverer)
+        await autofix.run_once(deliverer)
+        assert [prompt[:3] for prompt in fixes(files)] == [(sid, PROMPT, TEXT)]
+        assert hub.told == [told(hub, "handed", sid)]
+        assert len(await chat_events(r)) == 1
 
     run10(store_dsn, MockDouble(), tmp_path, body, guest=files, extra=SIGNED)
 

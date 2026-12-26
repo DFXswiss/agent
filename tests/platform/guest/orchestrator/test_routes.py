@@ -8,6 +8,7 @@ cannot reach the tool; the API process cannot create relay calls; a runner answe
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import http.client
 import json
 import os
@@ -141,6 +142,25 @@ def test_the_mcp_op_of_the_api_process(
         assert error.value.code == "request_invalid"
     claim(control_client, context)
     assert api_client.call("orchestrator.mcp", {"session_id": SESSION_ID}) == {"socket": context.config.orch_mcp_socket}
+
+
+@pytest.mark.usefixtures("orch", "session")
+def test_the_tools_listed_op_takes_a_session_and_a_token_hash(
+    orch: Orchestrator, api_client: ApiClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    told: list[tuple[str, str]] = []
+    monkeypatch.setattr(orch, "tools_listed", lambda session_id, digest: told.append((session_id, digest)))
+    valid = {"session_id": SESSION_ID, "token_sha256": "a" * 64}
+    for args in ({}, {"session_id": SESSION_ID}, {**valid, "session_id": 1}, {**valid, "token_sha256": 1}):
+        with pytest.raises(ApiSockError) as error:
+            api_client.call(orchestrator_mcp.TOOLS_LISTED, args)
+        assert error.value.code == "request_invalid"
+    with pytest.raises(ApiSockError) as error:
+        api_client.call(orchestrator_mcp.TOOLS_LISTED, {**valid, "x": 1})
+    assert error.value.code == "request_invalid"
+    assert told == []
+    assert api_client.call(orchestrator_mcp.TOOLS_LISTED, valid) == {}
+    assert told == [(SESSION_ID, "a" * 64)]
 
 
 @pytest.mark.usefixtures("session")
@@ -293,6 +313,44 @@ def test_only_the_claimed_orchestrator_reaches_the_tool(
     status, _, headers = post(api_port, b"", method="GET")
     assert (status, headers["Allow"]) == (405, "POST")
     assert post(api_port, b"", method="DELETE")[0] == 405
+
+
+@pytest.mark.usefixtures("session")
+def test_an_answered_listing_is_reported_and_nothing_else(
+    orch: Orchestrator,
+    api_port: int,
+    api_server: ApiHttpServer,
+    *,
+    control_client: ControlClient,
+    context: ControlContext,
+    tool_server: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The agent's answered ``tools/list`` ends the wait of a prompt after an import (``Orchestrator.awaits_tools``);
+    another message, a body that is no message and an answer other than 200 report nothing, and a report that fails
+    never fails the agent's request."""
+    told: list[tuple[str, str]] = []
+    monkeypatch.setattr(orch, "tools_listed", lambda session_id, digest: told.append((session_id, digest)))
+    claim(control_client, context)
+    for body in (b'{"jsonrpc":"2.0","id":1,"method":"ping"}', b"not json", b"[]"):
+        assert post(api_port, body)[0] == 200
+    tool_server["reply"] = (404, b"{}")
+    assert post(api_port, MESSAGE)[0] == 404
+    assert told == []
+    tool_server["reply"] = (200, b"{}")
+    assert post(api_port, MESSAGE)[0] == 200
+    assert told == [(SESSION_ID, hashlib.sha256(SESSION_TOKEN.encode()).hexdigest())]
+    original = ApiClient.call
+    control = api_server.context.control
+
+    def failing(op: str, args: Any = None, timeout: Any = None) -> Any:
+        if op == orchestrator_mcp.TOOLS_LISTED:
+            raise ApiSockError("unavailable")
+        return original(control, op, args, timeout)
+
+    monkeypatch.setattr(control, "call", failing)
+    assert post(api_port, MESSAGE)[:2] == (200, b"{}")
+    assert len(told) == 1
 
 
 @pytest.mark.usefixtures("orch", "session")
