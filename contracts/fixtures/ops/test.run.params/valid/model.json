@@ -1,0 +1,11 @@
+{
+  "kind": "custom",
+  "command": "python scripts/example.py",
+  "model": {
+    "models": [
+      "model-a",
+      "model-b"
+    ],
+    "max_tokens": 2000000
+  }
+}

@@ -17,6 +17,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, BinaryIO
 
+from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+
 from agent_runner import sealfile
 from agent_runner.ci.area import FETCH_SCRIPT
 from agent_runner.ci.build import COPY_SCRIPT
@@ -343,6 +345,7 @@ class FakeHelper:
         self.jobs: dict[str, Job] = {}
         self.applied: list[tuple[str, bytes]] = []
         self.pack: bytes = b""
+        self.relay_key = X25519PrivateKey.generate()
 
     async def __call__(  # noqa: PLR0911, PLR0912, PLR0915 - one branch per helper command
         self,
@@ -417,6 +420,9 @@ class FakeHelper:
                 "duration_ms": 7,
             }
             return ShellResult(0, json.dumps(header).encode() + b"\n" + body, False)
+        if command == "relaykey":  # the key of the VM for a run's model access (ADR-2970)
+            public = self.relay_key.public_key().public_bytes_raw()
+            return ShellResult(0, base64.urlsafe_b64encode(public).rstrip(b"=") + b"\n", False)
         if command == "crypt":  # the task volume (ADR-776 section 4): idempotent in the VM
             assert isinstance(stdin, bytes)
             assert len(stdin) == 64

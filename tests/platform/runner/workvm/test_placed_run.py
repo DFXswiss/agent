@@ -768,6 +768,115 @@ def test_a_placement_that_fails_ends_the_run_start_failed_and_runs_nothing(scene
     assert scene[DEVICE_A].world.started == scene[DEVICE_B].world.started == []
 
 
+MODEL = {"models": ["model-a"], "max_tokens": 1000}
+
+
+@dataclass
+class RelayHub(FakeHub):
+    """The hub with a central model relay (ADR-2970): it answers `alive` with a key by a grant sealed to it, as the
+    executor issues it (`agent_runner.relay.runs.issue`), or that none serves (`online` False)."""
+
+    online: bool = True
+    asked: list[Any] = field(default_factory=list)
+    """The `model` of each new ticket."""
+    sealed: dict[str, dict[str, str]] = field(default_factory=dict)
+
+    def _poll(self, device: str, body: Mapping[str, Any]) -> Mapping[str, Any]:
+        self.asked.append(body.get("model"))
+        return super()._poll(device, body)
+
+    def _report(self, device: str, body: Mapping[str, Any]) -> Mapping[str, Any]:
+        from agent_runner.relay import book as books  # noqa: PLC0415
+        from agent_runner.relay import runs as grants  # noqa: PLC0415
+
+        answer = dict(super()._report(device, body))
+        if body.get("run_key") is None:
+            return answer
+        if not self.online:
+            return {**answer, "relay": {"state": "unserved"}}
+        placement, key = str(body["placement_id"]), str(body["run_key"])
+        if placement not in self.sealed:
+            of = books.Listed(session().id, "", "o", "w", key, "claude", None, None)
+            run = grants.Listed(placement, key, ("model-a",), 1000, of)
+            self.sealed[placement] = grants.issue(run, executor=DEVICE_A, relay=RELAY, now=START).item()
+            return {**answer, "relay": {"state": "waiting"}}
+        item = self.sealed[placement]
+        return {**answer, "relay": {"state": "granted", "grant_id": item["grant_id"], "sealed": item["sealed"]}}
+
+
+RELAY = "https://relay.example/relay/v1"
+
+
+def test_a_run_with_model_access_carries_a_grant_only_its_vm_can_open(
+    scene: dict[str, Device], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-2970: the models and the limit go with the ticket, the VM's key with the target's report, and the sealed
+    grant with the job; neither device's key opens it, and nothing of the token is in a log, a row or the result."""
+    import json  # noqa: PLC0415
+
+    from agent_runner.crypto import hpke  # noqa: PLC0415
+    from agent_runner.crypto.encoding import b64u_decode  # noqa: PLC0415
+    from agent_runner.crypto.errors import CryptoError  # noqa: PLC0415
+    from agent_runner.relay import runs as grants  # noqa: PLC0415
+    from agent_runner.runplace import modelaccess  # noqa: PLC0415
+
+    monkeypatch.setattr(modelaccess, "POLL_SECONDS", 0.01)
+    hub = RelayHub(choose=lambda refused: DEVICE_B)
+    result = play(scene, hub, params={**PARAMS, "model": MODEL})
+    assert result["state"] == "passed"
+    assert hub.asked[0] == MODEL
+    [started] = scene[DEVICE_B].world.started
+    relay = started["relay"]
+    [placement] = hub.sealed
+    assert relay == {key: hub.sealed[placement][key] for key in ("placement_id", "grant_id", "sealed")}
+    sealed, info = b64u_decode(relay["sealed"]), grants.info(placement)
+    token = json.loads(hpke.open_(scene[DEVICE_B].world.helper.relay_key, info, sealed))["token"]
+    for device in scene.values():
+        with pytest.raises(CryptoError):
+            hpke.open_(device.kem, info, sealed)
+        assert not any(token in line for line in device.world.logs)
+        assert token not in json.dumps(device.world.events, default=str)
+        assert token not in json.dumps(rows(device, "SELECT to_jsonb(t) FROM runner.test_run t"), default=str)
+    assert token not in json.dumps(result)
+
+
+def test_a_run_whose_relay_is_away_says_so_and_starts_no_command(
+    scene: dict[str, Device], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from agent_runner.runplace import modelaccess  # noqa: PLC0415
+
+    monkeypatch.setattr(modelaccess, "POLL_SECONDS", 0.01)
+    monkeypatch.setattr(modelaccess, "WAIT_SECONDS", 0.05)
+    hub = RelayHub(choose=lambda refused: DEVICE_B, online=False)
+    result = play(scene, hub, params={**PARAMS, "model": MODEL})
+    assert (result["state"], result["reason"], result["tail"]) == ("error", "start_failed", modelaccess.UNSERVED)
+    assert scene[DEVICE_B].world.started == scene[DEVICE_A].world.started == []
+    assert len(hub.attempts) == 1  # another device would meet the same relay
+    assert rows(scene[DEVICE_B], "SELECT state, delete_reason FROM runner.workvm") == [("deleted", "run_ended")]
+
+
+def test_a_vm_that_cannot_open_its_grant_says_so(scene: dict[str, Device], monkeypatch: pytest.MonkeyPatch) -> None:
+    from agent_runner.runplace import modelaccess  # noqa: PLC0415
+    from agent_runner.workvm import testrun  # noqa: PLC0415
+    from agent_runner.workvm.jobs import ShellResult  # noqa: PLC0415
+
+    monkeypatch.setattr(modelaccess, "POLL_SECONDS", 0.01)
+    scene[DEVICE_B].world.helper_fail["start"] = ShellResult(2, b"", False)
+    result = play(scene, RelayHub(choose=lambda refused: DEVICE_B), params={**PARAMS, "model": MODEL})
+    assert (result["state"], result["reason"]) == ("error", "start_failed")
+    assert result["tail"] == testrun.MODEL_NOT_STARTED
+
+
+def test_model_access_is_refused_on_a_run_the_hub_does_not_place(scene: dict[str, Device]) -> None:
+    from agent_runner.operations.extensions import OperationFailed  # noqa: PLC0415
+    from agent_runner.workvm import testrun  # noqa: PLC0415
+
+    with pytest.raises(OperationFailed) as refused:
+        play(scene, None, params={**PARAMS, "model": MODEL})
+    assert (refused.value.code, refused.value.message) == ("params_invalid", testrun.MODEL_UNPLACED)
+    assert scene[DEVICE_A].world.started == []
+
+
 @pytest.mark.parametrize("hub_answers", [True, False], ids=["cancelled", "hub-away"])
 def test_a_restart_of_the_session_device_ends_its_placed_run_and_cancels_the_attempt(
     scene: dict[str, Device], hub_answers: bool

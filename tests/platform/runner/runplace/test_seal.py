@@ -176,6 +176,17 @@ def test_a_result_that_is_no_object_is_refused() -> None:
     refused("header_invalid", seal.open_result, source, fields(), sealed)
 
 
+def test_an_order_says_only_that_its_run_gets_model_access() -> None:
+    """ADR-2970: `model` is true or absent; the models and the limit are the hub's."""
+    target = X25519PrivateKey.generate()
+    raw = target.public_key().public_bytes_raw()
+    sealed = seal.seal_order(raw, fields(), order(b"data", seal.new_key(), model=True))
+    assert seal.open_order(target, fields(), sealed)["model"] is True
+    for wrong in (False, 1, {"models": ["m"]}):
+        with pytest.raises(CryptoError):
+            seal.seal_order(raw, fields(), order(b"data", seal.new_key(), model=wrong))
+
+
 def test_the_result_files_of_an_order_and_their_transfer() -> None:
     """ADR-2488: `files` is optional in an order and checked when it is there; so are the transfer's keys."""
     target = X25519PrivateKey.generate()

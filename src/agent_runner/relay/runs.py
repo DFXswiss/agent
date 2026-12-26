@@ -1,0 +1,464 @@
+"""The grants of placed test runs at the central model relay (ADR-2970; 05-runner.md section 10.2a, 04-crypto.md
+section 4.15d).
+
+A `test.run` that asked for model access gets a grant of its own for the lifetime of the run. It stands beside the
+grants of the sessions (`grants`, `loop`) and never touches them:
+
+- **The list** (`listed`, `central.relay.runs` of the desired state): the live runs whose VM named its key, with their
+  models, their token limit and the **current** access order of their session.
+- **The grant** (`issue`, `runner.run_grant`): one per attempt for good, a token of 32 random bytes sealed to the key of
+  the run's VM under an `info` of its own, so neither the hub nor the runner that carries it can open it. Only its
+  SHA-256 is kept. It is posted (`POST /v1/device/run-relay-grants`) until the hub answered it; a grant the hub
+  refuses ends at once. A daemon that stops between the issue and the hub's answer loses the token: that run gets no
+  grant and says so.
+- **The end**: when the hub no longer lists the run, and `LIFETIME` after the issue in any case. An ended grant is
+  refused.
+- **The limits** (`Meter`, checked by `server.Relay` before a request is forwarded): only the models the run asked for -
+  in the request and in every tool that names one -, no routing field that lets a provider choose another, at most
+  `PARALLEL` requests at once, and none once the limit is used up. The limit is judged before a request: the requests
+  under way when it is reached are finished, so a run can pass it by what these use. An answer whose usage cannot be read
+  uses up the rest of the limit.
+- **The usage** (`Runs.flush`): what the answers used becomes the outbox item `run_usage`, one per model and access, in
+  the same transaction as the count of the grant. What was used in the last seconds before the daemon stops is lost.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import secrets
+import threading
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass, field, replace
+from datetime import datetime, timedelta
+from typing import Any
+
+from agent_guest import gateway as guest_gateway
+from agent_guest.routing import parse_json
+from agent_runner.crypto import hpke
+from agent_runner.crypto.encoding import b64u_decode, b64u_encode
+from agent_runner.crypto.errors import CryptoError
+from agent_runner.crypto.ids import uuid7
+from agent_runner.model.usage import COST_BASIS
+from agent_runner.relay import book as books
+from agent_runner.relay import families, grants, wires
+
+TARGET = "/v1/device/run-relay-grants"
+INFO = grants.P + b"run-grant\0"
+VERSION = 1
+LIFETIME = timedelta(minutes=90)
+"""The longest a grant lives, whatever the hub lists: the longest a test VM lives."""
+PARALLEL = 4
+POSTS = 100
+"""The grants of one request (`contracts/api/device-run-relay-grants-post.request.json`)."""
+MAX_MODELS = 4
+MAX_TOKENS = 20_000_000
+KEY = "run:"
+"""The prefix of a run's key in the relay's book, which no session ID has."""
+
+NOT_LISTED = "model_not_listed"
+USED_UP = "token_limit_reached"
+BUSY = "too_many_requests"
+BODY = "request_body"
+
+COUNTS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "thinking_tokens")
+METERED = {
+    "input_tokens": "input_tokens",
+    "output_tokens": "output_tokens",
+    "cache_read_input_tokens": "cache_read_tokens",
+    "cache_creation_input_tokens": "cache_write_tokens",
+}
+"""The counters of an answer and those of the outbox item."""
+
+
+def origin_of(access: Mapping[str, Any] | None) -> str:
+    """Whose access a request used, as the usage of a session names it (`agent_runner.billing.state.origin`): the
+    platform key, the owner's own record, else a subscription the organization serves (`operator`)."""
+    found = access or {}
+    if found.get("kind") == "platform":
+        return "platform"
+    return "own" if found.get("source") == "own" else "operator"
+
+
+@dataclass(frozen=True)
+class Listed:
+    """One run of the hub's list (`central.relay.runs[]`)."""
+
+    placement_id: str
+    run_key: str
+    models: tuple[str, ...]
+    max_tokens: int
+    session: books.Listed
+    """The run's session as the resolver of the credentials reads it (`loop.Resolver`): owner, organization, family and
+    current access order."""
+
+
+def _ask(value: object) -> tuple[tuple[str, ...], int] | None:
+    """The models and the limit of a listed run; None out of form."""
+    if not isinstance(value, Mapping):
+        return None
+    models, limit = value.get("models"), value.get("max_tokens")
+    if not isinstance(models, list) or not 1 <= len(models) <= MAX_MODELS:
+        return None
+    if not all(isinstance(model, str) and wires.MODEL_RE.fullmatch(model) for model in models):
+        return None
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= MAX_TOKENS:
+        return None
+    return tuple(models), limit
+
+
+def _item(value: object) -> Listed | None:
+    if not isinstance(value, Mapping):
+        return None
+    placement, key, family, access = (value.get(name) for name in ("placement_id", "run_key", "family", "access"))
+    ids = [value.get(name) for name in ("placement_id", "session_id", "org_id", "owner_id")]
+    grant_id, ask = value.get("grant_id"), _ask(value.get("model"))
+    if not all(isinstance(item, str) and books.UUID_RE.fullmatch(item) for item in ids) or ask is None:
+        return None
+    if not isinstance(key, str) or not books.KEY_RE.fullmatch(key):
+        return None
+    found = families.FAMILIES.get(family) if isinstance(family, str) else None
+    if found is None or found.wire is not wires.ANTHROPIC_MESSAGES:
+        return None
+    if access is not None and not isinstance(access, Mapping):
+        return None
+    if grant_id is not None and not (isinstance(grant_id, str) and books.UUID_RE.fullmatch(grant_id)):
+        return None
+    session = books.Listed(str(ids[1]), "", str(ids[2]), str(ids[3]), key, found.name, access, grant_id)
+    return Listed(str(placement), key, *ask, session)
+
+
+def listed(desired: Mapping[str, Any] | None) -> dict[str, Listed]:
+    """The runs the hub lists to this executor, by attempt; an item out of form is left out, and an older hub lists
+    none."""
+    central = None if desired is None else desired.get("central")
+    relay = central.get("relay") if isinstance(central, Mapping) else None
+    values = relay.get("runs") if isinstance(relay, Mapping) else None
+    found = {}
+    for value in values if isinstance(values, list) else []:
+        item = _item(value)
+        if item is not None:
+            found[item.placement_id] = item
+    return found
+
+
+@dataclass(frozen=True)
+class Access:
+    """The access a request was sent on: the kind of the order and whose it is (`origin_of`)."""
+
+    kind: str
+    origin: str
+
+
+@dataclass
+class Used:
+    """What the answers of one model on one access used since the last item."""
+
+    requests: int = 0
+    counts: dict[str, int] = field(default_factory=lambda: dict.fromkeys(COUNTS, 0))
+    provider_cost: float = 0.0
+    at: str = ""
+
+    def add(self, other: Used) -> None:
+        self.requests += other.requests
+        for name in COUNTS:
+            self.counts[name] += other.counts[name]
+        self.provider_cost += other.provider_cost
+        self.at = max(self.at, other.at)
+
+
+def tokens_of(used: Used) -> int:
+    """The tokens that count against a run's limit: input, output, cache read and cache write."""
+    return sum(used.counts[name] for name in COUNTS if name != "thinking_tokens")
+
+
+class Meter:
+    """The limits of one run and what it used, shared by the HTTP threads and the loop (module docstring)."""
+
+    def __init__(self, models: tuple[str, ...], max_tokens: int, *, used: int, until: datetime) -> None:
+        self.models = frozenset(models)
+        self.max_tokens = max_tokens
+        self.until = until
+        self._lock = threading.Lock()
+        self._used = used
+        self._running = 0
+        self._pending: dict[tuple[str, Access], Used] = {}
+
+    def begin(self, model: str, now: datetime) -> str | None:
+        """Take a slot for a request of `model`; the reason it is refused, None when it may go."""
+        if model not in self.models:
+            return NOT_LISTED
+        with self._lock:
+            if now >= self.until:
+                return books.GRANT_ENDED
+            if self._used >= self.max_tokens:
+                return USED_UP
+            if self._running >= PARALLEL:
+                return BUSY
+            self._running += 1
+            return None
+
+    def finish(self, model: str, access: Access, used: Used | None, *, unread: bool = False) -> None:
+        """Give the slot back and count what the answer used; None: the request never reached the provider."""
+        with self._lock:
+            self._running -= 1
+            if used is not None:
+                self._used = self.max_tokens if unread else self._used + tokens_of(used)
+                self._pending.setdefault((model, access), Used()).add(used)
+
+    def take(self) -> dict[tuple[str, Access], Used]:
+        with self._lock:
+            taken, self._pending = self._pending, {}
+            return taken
+
+    def restore(self, taken: Mapping[tuple[str, Access], Used]) -> None:
+        """Put back what `take` gave when it could not be written."""
+        with self._lock:
+            for key, used in taken.items():
+                self._pending.setdefault(key, Used()).add(used)
+
+    @property
+    def used(self) -> int:
+        with self._lock:
+            return self._used
+
+    @property
+    def idle(self) -> bool:
+        """No request runs and nothing waits to be written."""
+        with self._lock:
+            return self._running == 0 and not self._pending
+
+
+def model_in(body: bytes) -> str | None:
+    """The one model a request of a run asks for; None for a body that is no strict JSON object, names no model, holds
+    a routing field, or has a tool that names another model than the request's own (a provider reads such a model as
+    well, and it would pass the check)."""
+    try:
+        data = parse_json(body)
+    except ValueError:
+        return None
+    if not isinstance(data, dict) or guest_gateway.ROUTING_FIELDS & set(data):
+        return None
+    model, tools = data.get("model"), data.get("tools")
+    if not isinstance(model, str) or not wires.MODEL_RE.fullmatch(model):
+        return None
+    for tool in tools if isinstance(tools, list) else []:
+        if isinstance(tool, dict) and tool.get("model", model) != model:
+            return None
+    return model
+
+
+def used_of(meter: guest_gateway.UsageMeter, at: str) -> Used:
+    """What one answer used, from the guest gateway's own reading of it."""
+    counts = dict.fromkeys(COUNTS, 0)
+    for name, counter in METERED.items():
+        counts[counter] = meter.tokens.get(name, 0)
+    counts["thinking_tokens"] = meter.thinking
+    return Used(1, counts, meter.cost or 0.0, at)
+
+
+@dataclass(frozen=True, repr=False)
+class Issued:
+    """A grant just issued; its token exists only in `sealed`."""
+
+    grant_id: str
+    placement_id: str
+    run_key: str
+    token_digest: bytes
+    sealed: str
+
+    def __repr__(self) -> str:
+        return f"Issued(grant_id={self.grant_id!r}, placement_id={self.placement_id!r})"
+
+    def item(self) -> dict[str, str]:
+        """The item of `POST /v1/device/run-relay-grants`."""
+        return {
+            "placement_id": self.placement_id,
+            "grant_id": self.grant_id,
+            "run_key": self.run_key,
+            "sealed": self.sealed,
+        }
+
+
+def info(placement_id: str) -> bytes:
+    """The HPKE `info` of the grant of an attempt."""
+    return INFO + placement_id.encode("ascii")
+
+
+def issue(run: Listed, *, executor: str, relay: str, now: datetime) -> Issued:
+    """A new grant of the run, sealed to its VM's key."""
+    token, grant_id = secrets.token_bytes(grants.TOKEN_BYTES), uuid7()
+    document = {
+        "executor": executor,
+        "grant_id": grant_id,
+        "issued_at": grants.time_text(now),
+        "placement_id": run.placement_id,
+        "relay": relay,
+        "token": b64u_encode(token),
+        "v": VERSION,
+        "wire": wires.ANTHROPIC_MESSAGES.name,
+    }
+    plaintext = json.dumps(document, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+    sealed = hpke.seal(b64u_decode(run.run_key, 32), info(run.placement_id), plaintext)
+    return Issued(grant_id, run.placement_id, run.run_key, grants.digest(token), b64u_encode(sealed))
+
+
+INSERT = (
+    "INSERT INTO runner.run_grant (grant_id, placement_id, run_key, token_digest, issued_at)"
+    " VALUES (%s, %s, %s, %s, %s)"
+)
+END = "UPDATE runner.run_grant SET ended_at = %s WHERE grant_id = %s AND ended_at IS NULL"
+COUNT = "UPDATE runner.run_grant SET used_tokens = GREATEST(used_tokens, %s) WHERE placement_id = %s"
+"""The whole count of the meter, so a limit used up by an unreadable answer stays used up after a restart."""
+LOAD = (
+    "SELECT placement_id::text, grant_id::text, run_key, token_digest, used_tokens, issued_at, ended_at IS NOT NULL"
+    " FROM runner.run_grant WHERE ended_at IS NULL OR placement_id = ANY(%s::uuid[])"
+)
+
+
+@dataclass(frozen=True)
+class Held:
+    """A grant of this executor as its store keeps it."""
+
+    grant_id: str
+    run_key: str
+    token_digest: bytes
+    used: int
+    issued_at: datetime
+    ended: bool
+
+
+Resolve = Callable[[books.Listed, str], Awaitable[books.Served]]
+Entries = tuple[dict[bytes, tuple[str, str]], dict[str, books.Served]]
+"""What the relay's book takes: the grants by their digest, and what is served by its key."""
+
+
+@dataclass
+class Runs:
+    """The loop's state for runs (module docstring); one per `loop.Relay`."""
+
+    executor: str
+    relay_url: str
+    hub: Any
+    store: Any
+    enqueue: Callable[[Any, str, Mapping[str, Any]], Awaitable[Any]]
+    cost: Callable[[str, Mapping[str, int]], int]
+    """The list price of a request in micro-USD (`agent_runner.model.catalog`)."""
+    log: Callable[[str], None] = lambda _text: None
+    meters: dict[str, Meter] = field(default_factory=dict)
+    unposted: dict[str, Issued] = field(default_factory=dict)
+    """The grants the hub has not answered yet, by attempt: posted again with the same ID."""
+
+    async def run_pass(self, desired: Mapping[str, Any], resolve: Resolve, now: datetime) -> Entries:
+        """End, issue and post the grants of the runs the hub lists, and what the book serves of them."""
+        runs = listed(desired)
+        held = await self._settle(runs, now)
+        await self._issue(runs, held, now)
+        await self._post(now, held)
+        found: Entries = ({}, {})
+        for placement, grant in held.items():
+            if grant.ended:
+                continue
+            run = runs[placement]
+            meter = self.meters.get(placement)
+            if meter is None:
+                until = grant.issued_at + LIFETIME
+                meter = self.meters[placement] = Meter(run.models, run.max_tokens, used=grant.used, until=until)
+            served = await resolve(run.session, grant.grant_id)
+            found[0][grant.token_digest] = (grant.grant_id, KEY + placement)
+            # without the order's number: what an answer says of the access is reported by the session's own requests
+            access = Access(str(run.session.kind), origin_of(run.session.access))
+            found[1][KEY + placement] = replace(served, seq=None, run=meter, run_access=access)
+        live = {placement for placement, grant in held.items() if not grant.ended}
+        self.meters = {key: meter for key, meter in self.meters.items() if key in live or not meter.idle}
+        return found
+
+    async def _settle(self, runs: Mapping[str, Listed], now: datetime) -> dict[str, Held]:
+        """The grants of the listed runs, ended ones included; every other grant and every one too old ends."""
+        held: dict[str, Held] = {}
+        async with self.store.transaction() as conn:
+            cursor = await conn.execute(LOAD, (sorted(runs),))
+            for placement, grant_id, key, digest, used, issued_at, ended in await cursor.fetchall():
+                grant = Held(grant_id, key, bytes(digest), int(used), issued_at, ended)
+                over = placement not in runs or runs[placement].run_key != key or issued_at + LIFETIME <= now
+                if over and not ended:
+                    await conn.execute(END, (now, grant_id))
+                    self.log(f"relay.run_grant_ended grant_id={grant_id} placement_id={placement}")
+                    grant = replace(grant, ended=True)
+                if over:
+                    self.unposted.pop(placement, None)
+                if placement in runs:
+                    held[placement] = grant
+        return held
+
+    async def _issue(self, runs: Mapping[str, Listed], held: dict[str, Held], now: datetime) -> None:
+        """A grant for every listed run that never had one."""
+        issued = []
+        for placement, run in runs.items():
+            if placement in held or run.session.grant_id is not None:
+                continue
+            try:
+                issued.append(issue(run, executor=self.executor, relay=self.relay_url, now=now))
+            except CryptoError:  # a key nothing can be sealed to: this run gets no grant, the others go on
+                self.log(f"relay.run_key_unusable placement_id={placement}")
+        if not issued:
+            return
+        async with self.store.transaction() as conn:
+            for grant in issued:
+                values = (grant.grant_id, grant.placement_id, grant.run_key, grant.token_digest, now)
+                await conn.execute(INSERT, values)
+        for grant in issued:
+            self.unposted[grant.placement_id] = grant
+            held[grant.placement_id] = Held(grant.grant_id, grant.run_key, grant.token_digest, 0, now, ended=False)
+            self.log(f"relay.run_grant_issued grant_id={grant.grant_id} placement_id={grant.placement_id}")
+
+    async def _post(self, now: datetime, held: dict[str, Held]) -> None:
+        """Post the grants the hub has not answered; one it refuses ends."""
+        waiting = list(self.unposted.values())[:POSTS]
+        if not waiting:
+            return
+        try:
+            answer = await self.hub.request("POST", TARGET, {"items": [grant.item() for grant in waiting]})
+        except Exception as exc:
+            self.log(f"relay.run_grants_unposted count={len(waiting)} error={type(exc).__name__}")
+            return  # the hub may hold them: the next pass posts the same grants again
+        body = answer if isinstance(answer, Mapping) else {}
+        stored = body.get("stored") if isinstance(body.get("stored"), list) else []
+        for grant in waiting:
+            del self.unposted[grant.placement_id]
+            if grant.grant_id in stored:
+                continue
+            async with self.store.transaction() as conn:
+                await conn.execute(END, (now, grant.grant_id))
+            held[grant.placement_id] = replace(held[grant.placement_id], ended=True)
+            self.log(f"relay.run_grant_refused grant_id={grant.grant_id} placement_id={grant.placement_id}")
+
+    async def flush(self) -> None:
+        """Write what the runs used (module docstring); what cannot be written waits for the next flush and holds
+        neither the other runs nor the reports of the sessions back."""
+        for placement, meter in list(self.meters.items()):
+            taken = meter.take()
+            if not taken:
+                continue
+            try:
+                async with self.store.transaction() as conn:
+                    await conn.execute(COUNT, (meter.used, placement))
+                    for (model, access), used in taken.items():
+                        await self.enqueue(conn, "run_usage", self._body(placement, model, access, used))
+            except BaseException as exc:
+                meter.restore(taken)
+                if not isinstance(exc, Exception):
+                    raise
+                self.log(f"relay.run_usage_unwritten placement_id={placement} error={type(exc).__name__}")
+
+    def _body(self, placement: str, model: str, access: Access, used: Used) -> dict[str, Any]:
+        basis = COST_BASIS[access.kind]
+        cost = round(used.provider_cost * 1_000_000) if basis == "provider" else self.cost(model, used.counts)
+        return {
+            "placement_id": placement,
+            "model": model,
+            "delta": {"requests": used.requests, **used.counts, "cost_micro_usd": cost},
+            "cost_basis": basis,
+            "access_origin": access.origin,
+            "at": used.at,
+        }

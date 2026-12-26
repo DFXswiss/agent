@@ -28,7 +28,7 @@ from agent_runner.credentials import subscriptions
 from agent_runner.crypto.encoding import b64u_decode
 from agent_runner.model import hosted, operator
 from agent_runner.registry import TaskSpec
-from agent_runner.relay import loop, resolver, secrets, server
+from agent_runner.relay import loop, resolver, runs, secrets, server
 
 FLUSH_S = 2.0
 ATTRIBUTE = "relay_loop"
@@ -92,6 +92,15 @@ def build(context: Any, env: Any, hub: Any) -> loop.Relay:
         enqueue=env.outbox.enqueue,
         clock=env.clock,
         log=lambda text: _line(context, text),
+    )
+    found.runs = runs.Runs(
+        executor=found.executor,
+        relay_url=found.relay_url,
+        hub=hub,
+        store=env,
+        enqueue=found.enqueue,
+        cost=lambda model, counts: int(env.catalog.list_cost_micro_usd(model, counts)),
+        log=found.log,
     )
     setattr(context, ATTRIBUTE, found)
     return found

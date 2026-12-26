@@ -64,6 +64,10 @@ whose job list cannot be read while a fresh look does not find the volume in pla
 list was asked for
 (`WorkVms.volume_gone`): the run stays `running` with its VM.
 
+**Model access** (`model`, ADR-2970): only a placed run gets it (else `params_invalid`, nothing ran). Its models and token
+limit go with the ticket to the hub, which refuses what the session's access does not cover, and are part of the
+duplicate key; the target obtains the sealed grant (`agent_runner.runplace.modelaccess`) and the VM's helper opens it.
+
 A runner that takes part in placed runs (`placed`, rule E-92, ADR-1774 gaps V2 and V3, ADR-1776) never obtains the
 run's VM itself: the hub places it on the least loaded eligible device - this one included, by the same path - and the
 exported workspace streams to that device sealed to its key, through the hub, which keeps no copy (`_run_placed`,
@@ -179,6 +183,8 @@ MEASUREMENT = re.compile(r"\bmeasure[\w-]*\.(?:py|js|mjs|ts|sh)\b")
 `custom` run is heavy: `scripts/due_tests.py run` or `make platform` start a suite and name no test program."""
 NOWHERE = "nowhere"
 """`kept` of a log reference whose complete output nobody keeps (`log_reference`)."""
+MODEL_NOT_STARTED = "The command of the test run did not start: its VM could not start it with its model access."
+MODEL_UNPLACED ="model: only a test run the hub places gets model access, and this device's test runs are not placed."
 
 
 def new_run_id() -> str:
@@ -417,6 +423,8 @@ class TestRuns:
         requested = requested_cpus(params)  # a size name or invalid cores: `vm_size_invalid` before anything runs
         ask, policy = self._asked(params)
         source = self._source(ctx)
+        if source is None and params.get("model") is not None:  # only a placed run has the attempt a grant hangs on
+            raise OperationFailed("params_invalid", message=MODEL_UNPLACED)
         if source is not None:
             # a placed run: the credit and a size some class offers; the target's class decides at the hub, never
             # this device's class, its cores limit or its image (rule E-92, ADR-1776)
@@ -447,6 +455,7 @@ class TestRuns:
                 digest,
                 json.dumps(params.get("vault", []), sort_keys=True),
                 *(() if ask is None and not given else (json.dumps([ask and ask.wire(), given], sort_keys=True),)),
+                *(("model", json.dumps(params["model"], sort_keys=True)) if params.get("model") else ()),
             )
             joined = next((found for found in self.active.values() if found.key == key and not found.cancel), None)
             if joined is None:
@@ -752,6 +761,7 @@ class TestRuns:
             declared=_declared(choice),
             files=None if files.ask is None else files.ask.wire(),
             files_to=files.archive,
+            model=params.get("model"),
         )
         recorded: list[str] = []
 
@@ -851,7 +861,15 @@ class TestRuns:
         outcome: Outcome,
         vault: Items | None = None,
         life: lifetime.Lifetime | None = None,
+        relay: Mapping[str, str] | str | None = None,
     ) -> None:
+        """`relay`: the sealed grant of the run's model access for its VM, or the sentence why there is none, with which
+        the run ends unstarted (ADR-2970, `agent_runner.runplace.modelaccess`)."""
+        if isinstance(relay, str):
+            self.store.log(f"runner.testrun model_access_missing run_id={run.run_id}")
+            outcome.end("error", reason="start_failed")
+            outcome.note = relay
+            return
         try:
             await self.workvms.push_export(vm, session, ".", exported)
         except (WorkVmError, CallFailed):
@@ -872,12 +890,13 @@ class TestRuns:
             placed.clear()
             outcome.end("timed_out", reason=lifetime.REASON)
             return
-        spec = jobs.start_input(run.command, [], None, [item.spec() for item in placed])
+        spec = jobs.start_input(run.command, [], None, [item.spec() for item in placed], relay=relay)
         placed.clear()
         job_id = jobs.new_job_id()
         started = await shell(jobs.start_argv(job_id, run.cwd, timeout), stdin=spec, timeout=30.0, limit=4096)
         if started.returncode != 0:
             outcome.end("error", reason="start_failed")
+            outcome.note = "" if relay is None else MODEL_NOT_STARTED
             return
         outcome.job_id, outcome.job_started_at = job_id, self.store.now()
         await self._follow(vm, shell, job_id, run=run, active=active, outcome=outcome, timeout=timeout)

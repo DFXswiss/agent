@@ -4,7 +4,8 @@
 The runner runs every command of a session through this helper as root over Lima's SSH:
 
   workvm-job start ID CWD TIMEOUT     stdin: {"command": str, "env": {name: value}, "vault"?: [{name, value, as}],
-                                      "ssh_agent"?: bool}; TIMEOUT 0 = no limit
+                                      "ssh_agent"?: bool, "relay"?: {sealed, placement_id, grant_id}};
+                                      TIMEOUT 0 = no limit
   workvm-job wait ID OFFSET LIMIT WAIT  one JSON header line, then the output bytes (OFFSET -1 = the tail)
   workvm-job kill ID SIGNAL           TERM, INT, HUP or KILL to the job's process group
   workvm-job list                     the last 50 jobs as one JSON line
@@ -16,6 +17,7 @@ The runner runs every command of a session through this helper as root over Lima
   workvm-job memory ID                the job's memory timeline as one JSON line (JOB-TIMELINE, below)
   workvm-job crypt SIZE_GIB           stdin: the task's volume key; opens the task volume (`cmd_crypt`), idempotent
   workvm-job agent ID                 the relay of the job's SSH agent socket to the runner (stdin/stdout frames)
+  workvm-job relaykey                 a fresh key of this VM for the model access of a run; prints the public half
   workvm-job _run ID                  internal: the job's supervisor, started by systemd-run
 
 A job runs `/bin/bash -lc COMMAND` as root in its own process group inside the transient unit `workvm-job-ID`
@@ -123,6 +125,14 @@ the runner goes) or sends a frame outside the protocol. A relay killed before it
 a dead socket - no secret; a reboot empties the tmpfs. Nothing of a key passes the relay: only the messages of the
 protocol, and the job's root can always use the agent while the job runs (ADR-904 decision 9 accepts that for the items
 the owner released).
+
+Model access (ADR-2970; helper version 10). A placed test run may get a grant of the central model relay. `relaykey`
+makes a fresh X25519 key of this VM, keeps the private half in `RELAY_KEY` (a tmpfs, 0600) and prints the public half,
+to which the relay seals the grant; so neither the hub nor the runner that carries it can read the token. `start` with
+`relay` = `{sealed, placement_id, grant_id}` opens it, removes the key, and gives the job `ANTHROPIC_BASE_URL` and
+`ANTHROPIC_AUTH_TOKEN`; the token takes the way of a vault item, so it is on no disk and masked in the output. A grant
+that does not open stops `start` before anything of the job exists. The job runs as root and can read its token until
+the relay ends the grant with the run.
 """
 
 from __future__ import annotations
@@ -130,6 +140,7 @@ from __future__ import annotations
 import base64
 import contextlib
 import fcntl
+import hmac
 import io
 import json
 import os
@@ -163,12 +174,27 @@ BASE_ENV = {
     "DEBIAN_FRONTEND": "noninteractive",
 }
 KILL_GRACE = 10.0
-HELPER_VERSION = 9
+HELPER_VERSION = 10
 """Raised with every change of this helper the runner depends on (`agent_runner.workvm.jobs.HELPER_VERSION`); 3: the
 exit code `TOO_LARGE_EXIT` of `pack` (ADR-524); 4: `crypt` (ADR-776 section 4); 5: the command `memory`, the job's
 memory and CPU timeline (JOB-TIMELINE); 6: vault items of a job, placed in a tmpfs and masked in its output (ADR-904
 stage S1c); 7: `agent`, the relay of a job's SSH agent socket to the runner (ADR-904 stage S1d); 8: `collect`, the
-result files of a run (ADR-2488); 9: `collect` names and counts every entry it leaves out."""
+result files of a run (ADR-2488); 9: `collect` names and counts every entry it leaves out; 10: `relaykey` and the
+model access of a run (ADR-2970)."""
+RELAY_KEY = "/run/workvm-relay/key"
+"""The private key of this VM's `relaykey` until `start` opened the grant with it (a tmpfs, 0600)."""
+RELAY_INFO = b"agent.dfx.swiss/v1/run-grant\x00"
+RELAY_FIELDS = {"sealed", "placement_id", "grant_id"}
+RELAY_DOCUMENT = {"executor", "grant_id", "issued_at", "placement_id", "relay", "token", "v", "wire"}
+"""The grant's document (`agent_runner.relay.runs.issue`)."""
+RELAY_WIRE = "anthropic-messages"
+RELAY_URL_RE = re.compile(r"https://[!-~]{1,1990}|http://(127\.0\.0\.1|localhost|\[::1\])(:[0-9]{1,5})?(/[!-~]{0,1900})?")
+RELAY_TOKEN_RE = re.compile(r"[A-Za-z0-9_-]{43}")
+RELAY_URL_NAME = "ANTHROPIC_BASE_URL"
+RELAY_TOKEN_NAME = "ANTHROPIC_AUTH_TOKEN"
+KEM_SUITE = b"KEM\x00\x20"
+HPKE_SUITE = b"HPKE\x00\x20\x00\x01\x00\x02"
+"""DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, AES-256-GCM."""
 VAULT_ROOT = "/run/workvm-vault"
 """Where `start` places the vault items of a job (module docstring "Vault items"): a tmpfs."""
 SSH_ROOT = "/run/workvm-ssh"
@@ -452,6 +478,96 @@ def write_secret(path: str, data: bytes) -> None:
     descriptor = os.open(path, CREATE_FLAGS, 0o600)
     with os.fdopen(descriptor, "wb") as handle:
         handle.write(data)
+
+
+# -- model access (ADR-2970) --------------------------------------------------------------------------------------
+
+
+def b64u(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+
+def b64u_bytes(text: str) -> bytes:
+    """The bytes of an unpadded URL-safe Base64 text (`ValueError` for any other)."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", text):
+        raise ValueError("no base64url")
+    return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+
+
+def labeled_extract(suite: bytes, salt: bytes, label: bytes, ikm: bytes) -> bytes:
+    return hmac.digest(salt or bytes(32), b"HPKE-v1" + suite + label + ikm, "sha256")
+
+
+def labeled_expand(suite: bytes, prk: bytes, label: bytes, info: bytes, length: int) -> bytes:
+    """One block: every length here is at most 32 bytes."""
+    labeled = length.to_bytes(2, "big") + b"HPKE-v1" + suite + label + info
+    return hmac.digest(prk, labeled + b"\x01", "sha256")[:length]
+
+
+def hpke_open(private: bytes, info: bytes, sealed: bytes) -> bytes:
+    """The plaintext of `enc || ct` (RFC 9180 base mode, single shot, the suite of `agent_runner.crypto.hpke`; the
+    distribution's library has no HPKE of its own). `ValueError` when the key does not open it."""
+    from cryptography.exceptions import InvalidTag
+    from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+    enc, ciphertext = sealed[:32], sealed[32:]
+    if len(ciphertext) < 16:
+        raise ValueError("short")
+    key = X25519PrivateKey.from_private_bytes(private)
+    public = key.public_key().public_bytes_raw()
+    dh = key.exchange(X25519PublicKey.from_public_bytes(enc))
+    prk = labeled_extract(KEM_SUITE, b"", b"eae_prk", dh)
+    shared = labeled_expand(KEM_SUITE, prk, b"shared_secret", enc + public, 32)
+    context = (
+        b"\x00"
+        + labeled_extract(HPKE_SUITE, b"", b"psk_id_hash", b"")
+        + labeled_extract(HPKE_SUITE, b"", b"info_hash", info)
+    )
+    secret = labeled_extract(HPKE_SUITE, shared, b"secret", b"")
+    aead = AESGCM(labeled_expand(HPKE_SUITE, secret, b"key", context, 32))
+    try:
+        return aead.decrypt(labeled_expand(HPKE_SUITE, secret, b"base_nonce", context, 12), ciphertext, b"")
+    except InvalidTag:
+        raise ValueError("not opened") from None
+
+
+def cmd_relaykey() -> None:
+    """A fresh key of this VM (module docstring "Model access"); prints its public half, b64u."""
+    from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+
+    key = X25519PrivateKey.generate()
+    os.makedirs(os.path.dirname(RELAY_KEY), mode=0o700, exist_ok=True)
+    os.chmod(os.path.dirname(RELAY_KEY), 0o700)
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(RELAY_KEY)
+    write_secret(RELAY_KEY, key.private_bytes_raw())
+    print(b64u(key.public_key().public_bytes_raw()))
+
+
+def relay_grant(value: object) -> tuple[str, str]:
+    """The base URL and the token of the run's grant, opened with the VM's key, which goes with it (`die` for a grant
+    out of form, of another run or sealed to another key; nothing of it is named)."""
+    if not isinstance(value, dict) or set(value) != RELAY_FIELDS or not all(isinstance(v, str) for v in value.values()):
+        die("invalid model access")
+    try:
+        with open(RELAY_KEY, "rb") as handle:
+            private = handle.read()
+        os.unlink(RELAY_KEY)
+        info = RELAY_INFO + value["placement_id"].encode("ascii")
+        document = json.loads(hpke_open(private, info, b64u_bytes(value["sealed"])))
+    except (OSError, ValueError):
+        die("the model access could not be opened")
+    if not isinstance(document, dict) or set(document) != RELAY_DOCUMENT or document["v"] != 1:
+        die("invalid model access")
+    if any(document[name] != value[name] for name in ("grant_id", "placement_id")):
+        die("invalid model access")
+    relay, wire, token = document["relay"], document["wire"], document["token"]
+    if not isinstance(relay, str) or not RELAY_URL_RE.fullmatch(relay) or wire != RELAY_WIRE:
+        die("invalid model access")
+    if not isinstance(token, str) or not RELAY_TOKEN_RE.fullmatch(token):
+        die("invalid model access")
+    return f"{relay.rstrip('/')}/{wire}", token
 
 
 def place_vault(job_id: str, items: list[dict]) -> None:
@@ -753,13 +869,18 @@ def cmd_start(job_id: str, cwd: str, timeout: str) -> None:
         die("invalid job spec")
     spec_stdin = spec.get("stdin")
     spec_ssh = spec.get("ssh_agent", False)
-    vault = vault_items(spec.get("vault"))
+    env = {str(k): str(v) for k, v in (spec.get("env") or {}).items()}
+    vault = spec.get("vault")
+    if spec.get("relay") is not None:  # the token takes the way of a vault item: a tmpfs, masked in the output
+        env[RELAY_URL_NAME], token = relay_grant(spec["relay"])
+        vault = [*(vault or []), {"name": RELAY_TOKEN_NAME, "value": token, "as": "env"}]
+    vault = vault_items(vault)
     os.makedirs(ROOT, mode=0o700, exist_ok=True)
     sweep_vault()
     os.mkdir(directory, 0o700)
     spec = {
         "command": spec["command"],
-        "env": {str(k): str(v) for k, v in (spec.get("env") or {}).items()},
+        "env": env,
         "cwd": cwd,
         "timeout": int(timeout),
         "created_at": now_ms(),
@@ -1988,9 +2109,13 @@ def main(argv: list[str]) -> None:
         "memory": (cmd_memory, 1),
         "crypt": (cmd_crypt, 1),
         "agent": (cmd_agent, 1),
+        "relaykey": (cmd_relaykey, 0),
     }
     if not argv or argv[0] not in commands or len(argv) - 1 != commands[argv[0]][1]:
-        die("usage: workvm-job start|wait|kill|list|selftest|version|apply|pack|packfile|collect|memory|crypt|agent ...")
+        die(
+            "usage: workvm-job start|wait|kill|list|selftest|version|apply|pack|packfile|collect|memory|crypt|agent|"
+            "relaykey ..."
+        )
     function, _count = commands[argv[0]]
     function(*argv[1:])
 
