@@ -547,6 +547,10 @@ CORE_RECORDS = {
 """The `hub.core_*` tables that are no pull request table either: an organization's records of counts and runs, each
 with exactly these columns and a foreign key only to another table of `CORE_RECORDS`, so no number, title, head, state
 or check of a pull request and no row of `hub.core_repo` or `hub.core_pull`."""
+CORE_LISTS = ("core_list", "core_list_row")
+"""The `hub.core_*` tables of the lists of test runs and response times (ADR-2784, migration
+`20261226090000_core_lists`): no pull request table. A list names its listed core repository (`repo_id` references
+`hub.core_repo`), a row its list."""
 HUB_RELATIONS = (
     "SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace"
     " WHERE n.nspname = 'hub' AND c.relkind IN ('r', 'p', 'v', 'm', 'f')"
@@ -643,10 +647,16 @@ def test_no_pull_request_table(ops: Ops) -> None:
     ]
     # the declared deviation of the GitHub mirror (`ADR_2032_MIRROR_DEVIATION`), compared exactly with the rest
     assert sorted(tables) == sorted([*allowed, *((name,) for name in ADR_2032_MIRROR_DEVIATION)])
-    # the core repositories' tables of ADR-1137, the settings of `CORE_SETTINGS`, the records of `CORE_RECORDS`, and no
-    # other `core_*` table
+    # the core repositories' tables of ADR-1137, the settings of `CORE_SETTINGS`, the records of `CORE_RECORDS`, the
+    # lists of `CORE_LISTS`, and no other `core_*` table
     core = ops.desk.rows(HUB_RELATIONS + " AND c.relname LIKE 'core\\_%%'")
-    assert sorted(name for (name,) in core) == sorted((*CORE_PULL_TABLES, *CORE_SETTINGS, *CORE_RECORDS))
+    every = sorted((*CORE_PULL_TABLES, *CORE_SETTINGS, *CORE_RECORDS, *CORE_LISTS))
+    assert sorted(name for (name,) in core) == every
+    listed = ops.desk.rows(
+        "SELECT r.relname FROM pg_constraint c JOIN pg_class r ON r.oid = c.confrelid"
+        " WHERE c.contype = 'f' AND c.conrelid = 'hub.core_list_row'::regclass"
+    )
+    assert listed == [("core_list",)]
     # a record holds exactly its columns and references only another record
     for table, expected in CORE_RECORDS.items():
         columns = ops.desk.rows(
@@ -682,7 +692,10 @@ def test_no_pull_request_table(ops: Ops) -> None:
     )
     # a table may reference it twice (`task_todo_item`: the pull request of origin and the one that did it)
     assert sorted({name for (name,) in bound}) == sorted(
-        (set(CORE_PULL_TABLES) - {"core_repo"} - BOUND_BY_PULL) | set(CORE_REPO_REFERRERS) | set(LINK_PULLS)
+        (set(CORE_PULL_TABLES) - {"core_repo"} - BOUND_BY_PULL)
+        | set(CORE_REPO_REFERRERS)
+        | set(LINK_PULLS)
+        | {"core_list"}
     )
     by_pull = ops.desk.rows(
         "SELECT r.relname FROM pg_constraint c JOIN pg_class r ON r.oid = c.conrelid"
@@ -690,7 +703,7 @@ def test_no_pull_request_table(ops: Ops) -> None:
     )
     assert {name for (name,) in by_pull} >= BOUND_BY_PULL
     owned = ops.desk.rows(HUB_COLUMNS + " AND c.relname LIKE 'core\\_%%' AND a.attname = 'org_id' AND a.attnotnull")
-    assert sorted(name for (name, _) in owned) == sorted((*CORE_PULL_TABLES, *CORE_SETTINGS, *CORE_RECORDS))
+    assert sorted(name for (name, _) in owned) == every
     referrers_owned = ops.desk.rows(
         HUB_COLUMNS + " AND c.relname = ANY(%s) AND a.attname = 'org_id' AND a.attnotnull", list(CORE_REPO_REFERRERS)
     )

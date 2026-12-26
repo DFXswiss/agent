@@ -13,7 +13,8 @@
 //   name, address, own mailbox and whether it holds a token; no record is read one by one. The organization's records
 //   of the second program the hub names (`program_records`) stand beside them alike, opened by `openProgramRecord`; they
 //   have no own mailbox (ADR-1882 as amended on 2026-12-25). A record that does not open keeps the hub's need and names
-//   its code; it is never logged in from here.
+//   its code; it is never logged in from here. The records whose signature the hub has not checked yet (`unchecked`)
+//   are none of them: their number says that a later read may name more.
 // - `syncOrgAddresses`: the admin's writes of the members' addresses from the same answer (ADR-1892 section 6c).
 // - `orgWaiting`: those rows, the longest waiting first.
 import { meOrgs } from '../account/session';
@@ -85,6 +86,9 @@ export interface OrgSubscriptions {
   readonly rows: readonly OrgSubscriptionRow[];
   /** The keys of the rows that ask an admin to act (`owner_requests`), null from a hub that names none. */
   readonly asking: readonly string[] | null;
+  /** How many records' signature the hub has not checked yet (`unchecked`): whether one of them asks an admin to act is
+   *  known on a later read. 0 from an older hub, which checks them all in the request. */
+  readonly unchecked: number;
   /** A holder of the current epoch of the organization's key reads no more: an admin rotates it. */
   readonly rotationDue: boolean;
   /** What the admin's browser writes the members' addresses from (`syncOrgAddresses`): the hub's `addresses`, the
@@ -113,6 +117,11 @@ function askingOf(body: Record<string, unknown>): string[] | null {
   const found = body.owner_requests;
   if (!isRecord(found) || !Array.isArray(found.subscriptions)) return null;
   return found.subscriptions.filter((item): item is string => typeof item === 'string');
+}
+
+function uncheckedOf(body: Record<string, unknown>): number {
+  const found = body.unchecked;
+  return isRecord(found) && Array.isArray(found.subscriptions) ? found.subscriptions.length : 0;
 }
 
 /** The records of the second program that ask an admin (`named`: `owner_requests`), checked as `listedItems` checks the
@@ -198,7 +207,7 @@ export async function loadOrgSubscriptions(context: RequestsContext, org: string
     }
   }
   const addresses = { entries, sealed, keys, opened: versions };
-  return { org, rows, asking, rotationDue: body.rotation_due, addresses };
+  return { org, rows, asking, unchecked: uncheckedOf(body), rotationDue: body.rotation_due, addresses };
 }
 
 /** The address an opened record names, null when it names none in the form of the record. */
