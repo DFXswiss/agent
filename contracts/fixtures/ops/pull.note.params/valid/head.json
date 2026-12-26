@@ -1,0 +1,7 @@
+{
+  "repo": "example-org/example-repo",
+  "number": 42,
+  "class": "measurement",
+  "text": "POST /v1/tasks took more than 100 ms.\nMeasured 312 ms at the hub.",
+  "head_sha": "4c1f0e6a9b2d3c5e7f8091a2b3c4d5e6f7a8b9c0"
+}

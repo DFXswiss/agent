@@ -178,6 +178,7 @@ describe('registration', () => {
       '/github/:owner/:repo/pull/:number',
       '/github/:owner/:repo/pull/:number/all',
       '/github/:owner/:repo/pull/:number/ci-starts/:wg',
+      '/github/:owner/:repo/pull/:number/notes/:org',
     ]);
     expect(DEEP_LINK_ROUTE).toBe(routes[0]!.path);
   });

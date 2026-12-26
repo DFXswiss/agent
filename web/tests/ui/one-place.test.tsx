@@ -54,6 +54,8 @@ const OUTSIDE: Readonly<Record<string, string>> = {
   '/github/:owner/:repo/pull/:number/all': 'every link of that pull request, below its overview: "Show all {n}"',
   '/github/:owner/:repo/pull/:number/ci-starts/:wg':
     'every start of checks of that pull request in one workgroup, below its section "Heavy checks": "Show all starts"',
+  '/github/:owner/:repo/pull/:number/notes/:org':
+    'every note of tasks about that pull request in one organization, below its notes card: "Show all {n} notes"',
   '/deploy/:target/:request':
     'the approval page of one production deploy request (ADR-849 section 7), reached by the link its people receive',
   '/deploy/:target/:request/keys':
@@ -124,6 +126,8 @@ const VIEWS: Readonly<Record<string, string>> = {
   // starts, on that pull request's page only; every start is its sub-page (`CiStartsAllScreen`)
   CiStartSection: 'src/ui/screens/github-pull/PullDeepLinkScreen.tsx',
   CiStartsAllScreen: 'src/ui/screens/github-pull/routes.tsx',
+  // ADR-2925: every note of tasks about one pull request, the list page of the notes card of its page
+  PullNotesAllScreen: 'src/ui/screens/github-pull/routes.tsx',
   MergeGrantsSection: 'src/ui/screens/wg-settings/WgSettingsScreen.tsx',
   MergeManagersSection: 'src/ui/merges/MergeGrantsSection.tsx',
   // ADR-1821: the first use of the one-step production release of DFXswiss/agent - the card on the workgroup's pull
@@ -1004,6 +1008,11 @@ const SUB_PAGES: Readonly<
   '/github/:owner/:repo/pull/:number/ci-starts/:wg': {
     landing: '/github/:owner/:repo/pull/:number',
     module: 'src/ui/cistart/CiStartsAll.tsx',
+  },
+  // every note of tasks about that pull request in one organization (ADR-2925): its notes card shows the newest ten
+  '/github/:owner/:repo/pull/:number/notes/:org': {
+    landing: '/github/:owner/:repo/pull/:number',
+    module: 'src/ui/records/PullNotesAll.tsx',
   },
   // every approval key of the person below the approval page of a production deploy request (ADR-849 section 7)
   '/deploy/:target/:request/keys': {

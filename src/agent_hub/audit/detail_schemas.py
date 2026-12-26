@@ -2524,6 +2524,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "review_recorded",
                         "open_todos_limit",
                         "visual_recorded",
+                        "note_instead",
                     ],
                 }
             ],
@@ -3308,6 +3309,13 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["pull_id", "number", "step"],
     },
+    "pr.note": {
+        "properties": {
+            "step": [{"type": "string", "enum": ["delivered"]}],
+            "notes": [{"type": "integer", "minimum": 1, "maximum": 10}],
+        },
+        "required": ["step", "notes"],
+    },
     "pr.unlinked": {
         "properties": {"epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}]},
         "required": ["epoch"],
@@ -3466,6 +3474,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.repairs": {"properties": {}, "required": []},
     "read.org.github": {"properties": {}, "required": []},
     "read.org.github_entries": {"properties": {}, "required": []},
+    "read.org.pull_notes": {"properties": {}, "required": []},
     "read.org.pulls": {"properties": {}, "required": []},
     "read.org.pulls_auto_fix": {"properties": {}, "required": []},
     "read.org.pulls_summary": {"properties": {}, "required": []},

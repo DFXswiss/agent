@@ -370,6 +370,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/github/:owner/:repo/pull/:number/ci-starts/:wg`
   - Screen: the full list of the starts of checks of that pull request in one workgroup, newest first, 20 a page from the hub while scrolling, with search and the orders newest and oldest first (§5.6b, ADR-796; docs/platform/pull-request-records.md, "The comments end"); only while the hub has `ci_start_action` on, else it says that the action is off
   - Right: user (the starts: wg:read)
+- Route: `/github/:owner/:repo/pull/:number/notes/:org`
+  - Screen: the full list of the notes of tasks about that pull request in one organization, newest first, 20 a page from the hub while scrolling, with search, the filter by class and the orders newest and oldest first (§5.6b, ADR-796, ADR-2925)
+  - Right: user (the notes: org:member; their texts: wg:read)
 - Route: `/settings`
   - Screen: account and security: the account ID, passkeys and recovery code, connected agents, sign out (§3.6, §8.3; ADR-642: a former anchor `/settings#<section>` leads to the page of that section)
   - Right: user
@@ -3755,6 +3758,14 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   A field `operation_id` of the review record in the contract of the records would let the page take exactly that verdict.
   The page does not move while it is read: while visible it reads the head's records again every 30 seconds, and a new record, a new head or a new stored decision (its verdict, blockers or `assessed_at`) is offered as one line with "Show" (`records.fresh`).
   The volume gate keeps measuring both routes with the switches off; with them on, the routes of the records are measured with their rows of the hub call inventory before the switches are turned on.
+- The notes of tasks ([ADR-2925](../adr/2925-notes-about-a-pull-request-stay-on-the-platform.md), `ui/records/PullNotes.tsx`): below the records, one card per organization that links or names the pull request, read from `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/notes`; without a note, or for a pull request the hub keeps no row of, there is no card.
+  Each note shows its class, its head, a link to its author's task, its time and its text; a text longer than its first line, or than 280 characters, shows its beginning and folds the whole.
+  The card reads and shows the newest ten; with more, "Show all {n}" with the hub's total ("Show all notes" beyond 1000) leads to the list page `/github/:owner/:repo/pull/:number/notes/:org` (`ui/records/PullNotesAll.tsx`).
+  That page lists every note in the shared sub-page shell (list `pulls.notes`), 20 a page from the hub (`limit`, `before`), newest or oldest first, filtered by class and searched by text, class, head and task number.
+  The text is the `operation.params` event with `ref` = the note's ID of the author's workgroup, read by that reference and opened in the browser; one of a workgroup the person does not read, or that does not open, is said in words.
+  While visible the card looks for a newer note every 30 seconds and offers it as one line with "Show"; where no note is shown yet, the first one appears by itself.
+- Test IDs of the notes: `notes.section` (`data-org`), `notes.info`, `notes.org`, `notes.fresh` (`.show`), `notes.list`, `notes.note` (`data-note`, `data-class`, `data-head`), `notes.class`, `notes.head`, `notes.task`, `notes.at`, `notes.loading`, `notes.sealed`, `notes.text`, `notes.whole` (`.text`), `notes.failed`, `notes.retry`.
+- Test IDs of their list page and the link to it: `notes.show-all` (`data-total`), `notes.all` (`.back`, `.title`, `.rows`), `notes.all.empty`, `notes.all.failed`, `notes.all.invalid`.
 - Test IDs of the records: `records.section` (`data-org`), `records.info`, `records.org`, `records.fresh` (`.show`), `records.loading`, `records.failed`, `records.retry`, `records.not_kept`, `records.unserved`, `records.decision` (`data-verdict`; `.verdict`, `.assessed`, `.blockers`, `.blocker` with `data-reason`, `.blockers.rest`, `.blockers.more`, `.note`).
 - Test IDs of the reviews: `records.reviews` (`data-head`), `records.reviews.none`, `records.counts`, `records.review` (`data-run`, `data-record`; `.at`, `.models`, `.passes`, `.counts`, `.sealed`, `.summary`, `.summary.text`), `records.findings` (`.list`, `.loading`, `.failed`, `.retry`).
 - Test IDs of the findings and tasks: `records.finding` (`data-class`, `data-position`; `.class`, `.harm`, `.position`, `.todo`), `records.tasks`, `records.tasks.overview` (`.remainder`), `records.task` (`data-task`), `records.task.link`.

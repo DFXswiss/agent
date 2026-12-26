@@ -2999,6 +2999,9 @@
    "MAX_VISUAL_FILES": "answer",
    "MAX_VISUAL_PER_HEAD": "page"
   },
+  "src/agent_hub/records/notes.py": {
+   "TOTAL_MAX": "answer"
+  },
   "src/agent_hub/records/store.py": {
    "EXIT_MAX": "integer"
   },
@@ -3503,6 +3506,7 @@
    "/oneOf/0/properties/local_ci_record/oneOf/0/properties/jobs/items/properties/duration_ms/maximum": "integer",
    "/oneOf/0/properties/local_ci_record/oneOf/0/properties/jobs/items/properties/timeout_ms/maximum": "integer",
    "/oneOf/0/properties/local_ci_record/oneOf/1/properties/number/maximum": "integer",
+   "/oneOf/0/properties/plain_comment/properties/number/maximum": "integer",
    "/oneOf/0/properties/visual_comment/properties/number/maximum": "integer",
    "/oneOf/0/properties/visual_record/properties/defects/maximum": "answer",
    "/oneOf/0/properties/visual_record/properties/files/maximum": "answer",
@@ -3521,6 +3525,7 @@
   "contracts/api/device-operations.response.json": {
    "/oneOf/0/properties/mac_booking/oneOf/0/properties/minimum_hours/maximum": "setting",
    "/oneOf/0/properties/mac_booking/oneOf/0/properties/holder_seq/maximum": "integer",
+   "/oneOf/0/properties/note/anyOf/1/properties/notes/maxItems": "page",
    "/oneOf/0/properties/todo/anyOf/2/properties/open_todos/maximum": "open"
   },
   "contracts/api/workgroup-mac-booking-end.response.json": {
@@ -4597,6 +4602,13 @@
   "contracts/audit/session.pr_resealed.json": {
    "/properties/epoch/maximum": "integer"
   },
+  "contracts/audit/pr.note.json": {
+   "/properties/notes/maximum": "page"
+  },
+  "contracts/api/pull-notes.response.json": {
+   "/properties/notes/maxItems": "page",
+   "/properties/total/anyOf/0/maximum": "answer"
+  },
   "contracts/audit/pr.unattended.json": {
    "/properties/number/maximum": "integer"
   },
@@ -5081,6 +5093,7 @@
    "/$defs/stored_result_web_request/properties/headers/items/maxItems": "structure",
    "/$defs/stored_result_web_request/properties/headers/maxItems": "answer",
    "/$defs/stored_result_web_request/properties/status/maximum": "external",
+   "/$defs/result_pull_note_list/properties/notes/maxItems": "page",
    "/$defs/params_task_todo_list/properties/after/maximum": "integer",
    "/$defs/result_task_todo/properties/open_todos/maximum": "open",
    "/$defs/result_task_todo_list/properties/next_after/anyOf/0/maximum": "integer",

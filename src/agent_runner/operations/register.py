@@ -35,6 +35,9 @@ steps 4-5; 04-crypto.md sections 4.10 and 5.12; ADR-012).
   name - in plaintext, and who repairs it (`task_capture`): the task or pull request the request names, else a new task
   ID and the task's `task.meta` sealed by this device. The hub's answer names the entry's target (`capture`,
   `Decision.capture`), another one with `existing` when one was open already;
+- `pull_note` (ADR-2925): for a `pull.note` or `pull.note_list` that passed the local checks, the pull request, the
+  note's class and head or the page's cursor in plaintext (`pull_note.fields`); the note's text stays sealed. The hub's
+  answer is the stored note or the page of notes (`note`, `Decision.note`), which the pipeline keeps with the checks;
 - `label_ci` (ADR-983): for a type that sets labels (`github.label_ci.LABEL_TYPES`) that passed the local checks, the
   facts its pre-check read - whether the labels it leaves contain `ci`, whether the target carries `ci` now and
   whether a defect-free Review 1 names the pull request's current head -, and for a `web.request` whether it would put
@@ -109,6 +112,9 @@ steps 4-5; 04-crypto.md sections 4.10 and 5.12; ADR-012).
   (`review_record.visual_field`), only towards a hub with `limits.api` 13 or more (`review_record.hub_takes_visual`).
   The answer is `review_record` as above, `{accepted: true, decides: true}` when the record alone counts
   (`Decision.record_decides`), and a comment the record replaces is refused (`visual_recorded`).
+- `plain_comment` (ADR-2925): for a `github.comment` whose text is a note and nothing the platform or a check reads
+  (`pull_note.comment_field`), its repository and number, only towards a hub with `limits.api` 15 or more. The hub
+  refuses it on a pull request of a coordinated core repository (`note_instead`): such a note goes to `pull.note`.
   Every record field goes through one table (`operations.record_fields.KINDS`): whether the hub takes the kind now
   (`record_fields.taken`), its facts (`record_fields.fields`), what the pipeline keeps of the answer and the sentence
   of a refusal (`record_fields.kept`, `record_fields.refusal`).
@@ -158,6 +164,7 @@ from agent_runner.operations import (
     failures,
     local_ci_record,
     notice_record,
+    pull_note,
     record_fields,
     records,
     release_record,
@@ -238,6 +245,8 @@ class Decision:
     """`person.request` (ADR-351): the task the hub captured for the person."""
     capture: dict[str, Any] | None = None
     """`task.capture` (ADR-2778): the target of the entry, `{target, existing?}`."""
+    note: dict[str, Any] | None = None
+    """`pull.note` and `pull.note_list` (ADR-2925): the stored note, or the page of notes without their texts."""
     child_access: Order | None = None
     """The access order of the child of a `subagent.request` (ADR-818 section 5); None also when the hub made no
     decision (`child_access_named` tells the two apart)."""
@@ -513,6 +522,7 @@ async def build(
             | ready_field(op.type, noted, workgroup_key=key, epoch=epoch, enabled=ready_targets)
             | record_fields.fields(op.type, params, taken)
             | todo_fields(op.type, params, complete=todo_facts)
+            | pull_note.fields(op.type, params)
             | page_field(op.type, params, enabled=page_facts)
         )
     body["params_event"] = sealed
@@ -795,6 +805,7 @@ DECISION_FIELDS = frozenset(
         "milestone",
         TODO_ANSWER,
         CAPTURE_ANSWER,
+        pull_note.ANSWER,
         merge_release.ANSWER,
         MAC_BOOKING,
         dispatch_pull.DATA,
@@ -859,8 +870,8 @@ def parse_booking(value: object) -> dict[str, Any] | None:
 
 
 def _mapping(value: object) -> Mapping[str, Any] | None:
-    """An answer object of the decision (`milestone`, `todo`, `merge_request`, `capture`), None when absent; ValueError
-    for one that is no object."""
+    """An answer object of the decision (`milestone`, `todo`, `merge_request`, `capture`, `note`), None when absent;
+    ValueError for one that is no object."""
     if value is not None and not isinstance(value, Mapping):
         raise ValueError("decision")
     return value
@@ -882,8 +893,9 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
         elsewhere = data.get("child_elsewhere")
         if elsewhere is not None and (elsewhere is not True or child is None):
             raise ValueError("decision")  # the contract's const true, only with the child
-        milestone, todo, merged, assigned = (
-            _mapping(data.get(name)) for name in ("milestone", TODO_ANSWER, merge_release.ANSWER, CAPTURE_ANSWER)
+        milestone, todo, merged, assigned, noted = (
+            _mapping(data.get(name))
+            for name in ("milestone", TODO_ANSWER, merge_release.ANSWER, CAPTURE_ANSWER, pull_note.ANSWER)
         )
         booked = parse_booking(data.get(MAC_BOOKING))
         recorded, unrecorded = review_record.parse(data.get(review_record.DATA))
@@ -906,6 +918,7 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
             todo=None if todo is None else dict(todo),
             merge_request=None if merged is None else dict(merged),
             capture=None if assigned is None else dict(assigned),
+            note=None if noted is None else dict(noted),
             mac_booking=booked,
             dispatch_pull=dispatch_pull.parse(data.get(dispatch_pull.DATA)),
             ready_target=ready_target.parse(data.get(ready_target.DATA)),

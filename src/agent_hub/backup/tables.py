@@ -465,6 +465,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("measuring_run", ORG_ROWS),
     TableRule("measuring_job", ORG_ROWS),
     TableRule("measuring_row", ORG_ROWS),
+    # the notes of tasks about a pull request (ADR-2925); it names rows of `core_repo` and `pull_record_pull` above
+    TableRule("pull_note", ORG_ROWS),
     # the review comments the org's workgroups' operations post or posted, one live claim per pull request, head, kind
     # and result (defects and, for Review 2, blocks_merge and model; ADR-1145, migrations
     # 20261214181503_review_claims and 20261219191839_review_claim_model); a released claim stays

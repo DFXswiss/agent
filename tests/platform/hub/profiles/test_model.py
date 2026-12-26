@@ -74,6 +74,7 @@ FORBIDDEN_GROUPS = {
     "questions and agreements as operations": ["human.question", "human.approval", "person.request"],
     "the task itself": ["task.set_title", "task.complete", "task.mode"],
     "tasks captured as an operation": ["task.capture"],
+    "notes about a pull request": ["pull.note", "pull.note_list"],
     "acting in the browser": ["browser.input"],
 }
 

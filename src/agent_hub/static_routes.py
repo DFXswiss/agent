@@ -207,6 +207,8 @@ SPA_ROUTES = (
     # every start of checks of that pull request in one workgroup, the sub-page of its section "Heavy checks"
     # (docs/platform/pull-request-records.md, "The comments end")
     "/github/{owner}/{repo}/pull/{number}/ci-starts/{wg}",
+    # every note of tasks about that pull request in one organization, the list page of its notes card (ADR-2925)
+    "/github/{owner}/{repo}/pull/{number}/notes/{org}",
     # the approval page of a production deploy request (ADR-849 section 7), the link the people of a target receive
     "/deploy/{target}/{request}",
     # its sub-page of every approval key of the person (calm pages C3 and C4)

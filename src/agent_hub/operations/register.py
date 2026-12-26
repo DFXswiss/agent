@@ -126,7 +126,9 @@ registration runs in one transaction:
      record without `review_recorded` while `pull_records` and `pull_records_visual_review` are on, and with
      `records_decide` on as well answers `review_record: {accepted: true, decides: true}`; a `github.comment` that
      names a visual review comment (`visual_comment`) is `rejected` with `visual_recorded` while the visual record
-     decides, for a listed coordinated core repository; both are answered and kept under `review_record`.
+     decides, for a listed coordinated core repository; both are answered and kept under `review_record`. So is a
+     `github.comment` that names `plain_comment`: `rejected` with `note_instead` on a pull request of such a
+     repository, where the operation `pull.note` takes its place (ADR-2925).
      H3f, H3g and H3h are one path (`_record_decision`, `agent_hub.operations.review_records`): a registration
      names at most one record, its kind's decision is made once and refused after the dedupe slot, and its outcome is
      kept in the audit detail under the record's field, which a repetition answers;
@@ -154,7 +156,9 @@ registration runs in one transaction:
    (`agent_hub.tasks.requests`, ADR-351; refused `params_invalid` before by H4a when its `person_request` is missing or
    names nobody it may reach) and answers its ID (`request_task_id`). An accepted `task.capture` answers the open
    target of its ignored entry (`capture`), else assigns the one it names or a task it captures
-   (`agent_hub.tasks.repairs`, ADR-2778). A `subagent.request` of a task pinned to a
+   (`agent_hub.tasks.repairs`, ADR-2778). An accepted `pull.note` stores its note and tells the task responsible for
+   the pull request, a `pull.note_list` answers a page of the notes (`note`, `agent_hub.records.notes`, ADR-2925). A
+   `subagent.request` of a task pinned to a
    combination (ADR-1027) whose `child_model` lies outside it is `rejected` `params_invalid` by H4b
    (`_combination_refusal`): the child runs the task's program, family and access kind; one of a task pinned to a
    further program is `rejected` `combination_unavailable` (detail `subagents`, ADR-1027 section 13: these programs run
@@ -310,7 +314,7 @@ from agent_hub.outbox.handlers_operation import operation_row
 from agent_hub.profiles import model as profile_model
 from agent_hub.profiles import store as profiles
 from agent_hub.profiles.device_state import device_json
-from agent_hub.records import contained, outside, review
+from agent_hub.records import contained, notes, outside, review
 from agent_hub.records import operations as todo_ops
 from agent_hub.scheduler import settings
 from agent_hub.sessions.derive import CLOSED, FINAL
@@ -453,6 +457,13 @@ class RegistrationRequest(Strict):
     visual_comment: review_records.VisualComment | None = None
     """For a `github.comment` of a visual review comment that passed the local checks, only from a runner toward a hub
     of `limits.api` 13: its pull request (H3f), refused while the visual review record decides."""
+    plain_comment: review_records.PlainComment | None = None
+    """For a `github.comment` that passed the local checks and whose text is no record, review or command, only from a
+    runner toward a hub of `limits.api` 15: its issue or pull request, refused where a note takes its place (H3f,
+    ADR-2925)."""
+    pull_note: notes.PullNote | None = None
+    """For a `pull.note` or `pull.note_list` that passed the local checks: the pull request, and for a note its class
+    and head (ADR-2925, `agent_hub.records.notes`)."""
     pull_page: pullpage.PullPageFacts | None = None
     """For a `github.create_pull_request` or a `github.update_pull_request` that changes the text and passed the local
     checks, only from a runner of PR-2279: the repository in plaintext, whose page address the hub answers while its
@@ -471,8 +482,8 @@ class RegistrationRequest(Strict):
         """The error code comes exactly with `local_check: "rejected"` (the contract's `oneOf`); `label_ci` and
         `review_once` only with `local_check: "passed"` (the contract's `oneOf`); `mac_booking` only with a
         `mac.request` that passed; `dispatch_pull` only with a `github.workflow_dispatch` that passed; `task_capture`
-        only with a `task.capture` that passed; `handover`, `boot_key` and `boot_sig` together, and only with
-        `local_check: "passed"`."""
+        only with a `task.capture` that passed; `pull_note` only with a `pull.*` type that passed; `handover`,
+        `boot_key` and `boot_sig` together, and only with `local_check: "passed"`."""
         if (self.local_check == "rejected") != (self.error_code is not None):
             raise HubError("request_invalid", detail={"pointers": ["/error_code"]})
         if self.label_ci is not None and self.local_check != "passed":
@@ -495,10 +506,13 @@ class RegistrationRequest(Strict):
         misplaced = review_records.misplaced(self.type, self.local_check, self.records())
         if misplaced is not None:
             raise HubError("request_invalid", detail={"pointers": [misplaced]})
-        if self.task_capture is not None and (self.local_check != "passed" or self.type != TASK_CAPTURE):
-            raise HubError("request_invalid", detail={"pointers": ["/task_capture"]})
-        if self.pull_page is not None and (self.local_check != "passed" or self.type not in pullpage.TYPES):
-            raise HubError("request_invalid", detail={"pointers": ["/pull_page"]})
+        for name, given, types in (
+            ("task_capture", self.task_capture, {TASK_CAPTURE}),
+            ("pull_note", self.pull_note, notes.TYPES),
+            ("pull_page", self.pull_page, pullpage.TYPES),
+        ):
+            if given is not None and (self.local_check != "passed" or self.type not in types):
+                raise HubError("request_invalid", detail={"pointers": [f"/{name}"]})
         handed = (self.handover, self.boot_key, self.boot_sig)
         if any(part is not None for part in handed) and (None in handed or self.local_check != "passed"):
             raise HubError("request_invalid", detail={"pointers": ["/handover"]})
@@ -512,6 +526,7 @@ class RegistrationRequest(Strict):
             review_records.RELEASE_FIELD: self.release_record,
             review_records.VISUAL_FIELD: self.visual_record,
             review_records.VISUAL_COMMENT_FIELD: self.visual_comment,
+            review_records.PLAIN_COMMENT_FIELD: self.plain_comment,
         }
 
     def handed_over(self) -> central.Handover | None:
@@ -539,6 +554,8 @@ class Outcome:
 
 CAPTURE = "capture"
 """The field of the hub's answer to an accepted `task.capture` (`agent_hub.tasks.repairs`)."""
+NOTE = "note"
+"""The field of the hub's answer to an accepted `pull.note` or `pull.note_list` (`agent_hub.records.notes`)."""
 
 
 @dataclass(frozen=True)
@@ -701,11 +718,20 @@ def _executor(connection: Connection, operation: UUID) -> UUID | None:
 
 
 def _captured_again(
-    connection: Connection, request: RegistrationRequest, session: _Session, *, accepted: bool
+    connection: Connection, request: RegistrationRequest, session: _Session, *, accepted: bool, switches: Switches
 ) -> dict[str, Any]:
-    """`_replay`: the task a repeated `person.request` captured (`request_task_id`), or the target of a repeated
-    `task.capture` (`capture`, `agent_hub.tasks.repairs.replayed`); nothing for every other registration."""
+    """`_replay`: the task a repeated `person.request` captured (`request_task_id`), the target of a repeated
+    `task.capture` (`capture`, `agent_hub.tasks.repairs.replayed`), or the note of a repeated `pull.note` and the notes
+    as of now of a repeated `pull.note_list` (`note`, `agent_hub.records.notes`); nothing for every other
+    registration."""
     operation = UUID(request.operation_id)
+    if request.type in notes.TYPES:
+        if not accepted or request.pull_note is None:
+            return {}
+        reader = cast(TaskRow, lock_task(connection, session.task_id))
+        if request.type == notes.WRITE:
+            return {NOTE: notes.replayed(connection, reader, request.pull_note, operation=operation)}
+        return {NOTE: notes.listed(connection, reader, request.pull_note, switches=switches)}
     if request.type != TASK_CAPTURE:
         captured = requests.request_task(connection, operation)
         return {} if captured is None else {"request_task_id": str(captured)}
@@ -805,7 +831,7 @@ def _replay(
         request=request,
     )
     body.update(compat.refusal_field(decision[1], request, knows=knows))
-    body.update(_captured_again(connection, request, session, accepted=decision[0] == "accepted"))
+    body.update(_captured_again(connection, request, session, accepted=decision[0] == "accepted", switches=switches))
     executor = _executor(connection, operation)
     if executor is not None:
         body["executor_id"] = str(executor)
@@ -1005,13 +1031,16 @@ def _refusal(
     return None if exceeded is None else ("denied", exceeded)
 
 
-def _person_refusal(connection: Connection, request: RegistrationRequest, task: TaskRow) -> tuple[str, str] | None:
+def _person_refusal(
+    connection: Connection, request: RegistrationRequest, task: TaskRow, switches: Switches
+) -> tuple[str, str] | None:
     """H4a: a `person.request` without its request or for nobody it may reach is `rejected` (ADR-351); H4b: a
     `milestone.*` type without its clear field, or with one of another type, is `rejected` `params_invalid`
     (ADR-1049 section 8, `agent_hub.milestones.operations.refusal`); so is a `task.todo_*` type, and a `task.todo_drop`
     is `denied` `rights_denied` - only a person drops a to-do (`agent_hub.records.operations.refusal`); a `task.capture`
     without its entry, for a target it may not name or beyond the bound of its task is refused by
-    `agent_hub.tasks.repairs.refusal`."""
+    `agent_hub.tasks.repairs.refusal`, and a `pull.note` or `pull.note_list` without its pull request or for one the hub
+    keeps no row of by `agent_hub.records.notes.refusal`."""
     refused_milestone = milestone_ops.refusal(request.type, request.milestone_query, request.milestone_link)
     if refused_milestone is not None:
         return "rejected", refused_milestone
@@ -1020,6 +1049,8 @@ def _person_refusal(connection: Connection, request: RegistrationRequest, task: 
         return refused_todo
     if request.type == TASK_CAPTURE:
         return repairs.refusal(connection, request.task_capture, task)
+    if request.type in notes.TYPES:
+        return notes.refusal(connection, request.type, request.pull_note, task, switches)
     if request.type != PERSON_REQUEST:
         return None
     refused = requests.refusal(connection, request.person_request, task, _asker(task))
@@ -1058,6 +1089,36 @@ def _answer_person_request(
     else:
         capture = cast(repairs.TaskCapture, request.task_capture)
         outcome.body[CAPTURE] = repairs.assign(connection, task, capture, **by)
+
+
+def _answer_note(
+    connection: Connection,
+    outcome: Outcome,
+    request: RegistrationRequest,
+    task: TaskRow,
+    *,
+    parent: Parent,
+    now: datetime,
+    switches: Switches,
+) -> None:
+    """An accepted `pull.note` stores its note and tells the responsible task's device, a `pull.note_list` answers a
+    page of the notes (ADR-2925, `agent_hub.records.notes`); the refusal checks required the field."""
+    if request.type not in notes.TYPES:
+        return
+    named = cast(notes.PullNote, request.pull_note)
+    if request.type == notes.LIST:
+        outcome.body[NOTE] = notes.listed(connection, task, named, switches=switches)
+        return
+    outcome.body[NOTE] = notes.write(
+        connection,
+        task,
+        named,
+        operation=UUID(request.operation_id),
+        session=parent.id,
+        now=now,
+        effects=outcome.effects,
+        switches=switches,
+    )
 
 
 def _answer_milestone(
@@ -1428,7 +1489,8 @@ def _record_decision(
     record with the runner version read here), H3h (`notice_records.decide_for`, a session's notice record) and H3f
     (release) (`release_records.decide`, a release record) and H3f of the kind `visual_review`
     (`review_records.decide_visual`, `review_records.decide_comment`), each only while its kind is on
-    (`agent_hub.records.kinds`); None when it names none or its kind is off."""
+    (`agent_hub.records.kinds`), and a comment without a record (`review_records.decide_plain`, ADR-2925); None when it
+    names none or its kind is off."""
     org, wg, session = task.org_id, task.wg_id, parent.id
     deciders: tuple[Callable[[], review_records.Decision | None], ...] = (
         lambda: review_records.decide(
@@ -1490,6 +1552,7 @@ def _record_decision(
         lambda: review_records.decide_comment(
             connection, request.type, request.visual_comment, switches=switches, org=org
         ),
+        lambda: review_records.decide_plain(connection, request.type, request.plain_comment, org=org),
     )
     return next((found for found in (decide() for decide in deciders) if found is not None), None)
 
@@ -1592,7 +1655,7 @@ def _decide(
         features=features,
     )
     if refused is None:
-        refused = _person_refusal(connection, request, task)
+        refused = _person_refusal(connection, request, task, features)
     if refused is None:
         refused = _combination_refusal(connection, request, task)
     if refused is None:
@@ -1802,9 +1865,10 @@ def _answer_work(
     origin: str | None = None,
 ) -> None:
     """The work an accepted operation does in its registration: a `person.request` captures its task, a `task.capture`
-    assigns its entry, a `milestone.*` answers its work, a `mac.request` or `mac.release` whose registration decides a
-    booking (step 5c, ADR-1106) answers its order (`mac_booking`), and a pull request write that named its repository
-    answers the page address (`pull_page`, PR-2279, with `origin` the hub's public address)."""
+    assigns its entry, a `pull.note` stores its note (ADR-2925), a `milestone.*` answers its work, a `mac.request` or
+    `mac.release` whose registration decides a booking (step 5c, ADR-1106) answers its order (`mac_booking`), and a pull
+    request write that named its repository answers the page address (`pull_page`, PR-2279, with `origin` the hub's
+    public address)."""
     _answer_person_request(
         connection,
         outcome,
@@ -1827,6 +1891,7 @@ def _answer_work(
     )
     if decided.accepted:
         _answer_todo(connection, outcome, request, task, decided.todo, switches=switches)
+        _answer_note(connection, outcome, request, task, parent=decided.parent, now=now, switches=switches)
     if decided.accepted:
         # ADR-1259 section 3: the tag of the task's pull request the hub matched, which the device carries out
         outcome.body.update(dispatch.answer(decided.dispatched))

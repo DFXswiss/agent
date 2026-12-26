@@ -13,7 +13,8 @@
         "pull",
         "supervision",
         "moved_target",
-        "early_stop"
+        "early_stop",
+        "note"
       ]
     },
     "outcome": {

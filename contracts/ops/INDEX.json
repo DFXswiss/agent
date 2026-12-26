@@ -463,6 +463,18 @@
       "params": "ops/task.capture.params.json",
       "result": "ops/task.capture.result.json",
       "dedupe": false
+    },
+    {
+      "type": "pull.note",
+      "params": "ops/pull.note.params.json",
+      "result": "ops/pull.note.result.json",
+      "dedupe": false
+    },
+    {
+      "type": "pull.note_list",
+      "params": "ops/pull.note_list.params.json",
+      "result": "ops/pull.note_list.result.json",
+      "dedupe": false
     }
   ]
 }

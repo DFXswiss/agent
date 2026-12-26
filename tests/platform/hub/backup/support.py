@@ -545,6 +545,12 @@ class Estate:
                 " VALUES (%s, %s, 'test-results', 'hub/tasks', %s, 'a line', 'pass', %s)",
                 (org, measuring_run, measuring_job, now),
             ),
+            # a note about a pull request of that repository (ADR-2925)
+            (
+                "INSERT INTO hub.pull_note (id, org_id, wg_id, repo_id, number, class, head_sha, session_id, task_id,"
+                " at) VALUES (%s, %s, %s, %s, 7, 'hint', repeat('a', 40), %s, %s, %s)",
+                (new_id(), org, wg, core_repo, self.session, self.task, now),
+            ),
             (
                 # the repositories its installation reaches as GitHub last answered (ADR-1316 D-2)
                 "INSERT INTO hub.installation_reach (org_id, repos, read_at) VALUES (%s, %s, %s)",

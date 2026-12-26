@@ -53,7 +53,7 @@ EMPTY_SECTIONS: dict[str, Any] = {
         # registration of a local CI report, `notice_record` in a registration of `github.update_issue` and
         # `github.update_pull_request`, and the visual review records `visual_record` and `visual_comment` (13); the
         # auto-merge class a review confirms in `review_record` (14)
-        "api": 14,
+        "api": 15,
         "subagent_max_depth": 5,
         "subagent_max_running": 0,  # no number running at once (ADR-075 addendum 2)
         "subagent_max_total": 0,
@@ -177,7 +177,7 @@ def test_the_limits_section_carries_the_subagent_settings(fleet: Fleet) -> None:
     finally:
         app_state.hub = original
     assert answer["limits"] == {
-        "api": 14,
+        "api": 15,
         "subagent_max_depth": 0,
         "subagent_max_running": 0,
         "subagent_max_total": 100,

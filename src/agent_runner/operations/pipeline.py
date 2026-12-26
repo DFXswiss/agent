@@ -162,6 +162,7 @@ from agent_runner.operations import (
     contentfree,
     drain,
     failures,
+    pull_note,
     record_fields,
     records,
     register,
@@ -245,6 +246,8 @@ def _answered(op: Operation, decision: register.Decision) -> dict[str, Any]:
         kept[register.TODO_ANSWER] = decision.todo  # a to-do type's answer, or the refusal of a `task.complete`
     if decision.capture is not None and op.type == register.TASK_CAPTURE:
         kept[register.CAPTURE_ANSWER] = decision.capture  # ADR-2778: the executor returns it
+    if decision.note is not None and op.type in pull_note.TYPES:
+        kept[pull_note.ANSWER] = decision.note  # ADR-2925: the executor returns it, a list with the opened texts
     if decision.merge_request is not None and op.type == merge_release.TYPE:
         kept[merge_release.ANSWER] = decision.merge_request  # ADR-1905: the executor returns it
     if decision.mac_booking is not None and op.type in register.MAC_TYPES:

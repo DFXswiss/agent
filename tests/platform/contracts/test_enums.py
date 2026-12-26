@@ -722,6 +722,9 @@ TOPIC_MOVE_AUDIT = "topic.move_retry"
 ML03_LAUNCHER_AUDIT = "device.launcher_order"
 """An order of the hub's queue for the minimal VM launcher was queued, ended by the device's result or expired
 (ADR-2020 section 4, contracts/changes/ML-03.md)."""
+ADR2925_AUDIT = "pr.note"
+"""A device reported the notes about a pull request delivered to its responsible task (ADR-2925,
+contracts/changes/ADR-2925.md)."""
 TASK_TODOS_AUDIT = "task.todo_add task.todo_done task.todo_drop task.todo_reopen"
 """A person or a session added a to-do to a task or marked it done, or a person dropped it or opened it again
 (pull-request-records.md, "The to-do list of a task", contracts/changes/TASK-TODOS.md); the reads come from

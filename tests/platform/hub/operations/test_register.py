@@ -486,6 +486,9 @@ CORE_REPO_REFERRERS = (
     # ADR-2852 (migration `20261226105500_measuring_runs`): a measuring run of develop of a core repository, with the
     # number of the pull request of that repository it ended with
     "measuring_run",
+    # ADR-2925 (migration `20261226153000_pull_note`): the notes of tasks about a pull request - its number, a head, the
+    # class and who wrote it - with the text sealed in the operation's event, no pull request state
+    "pull_note",
 )
 """The tables outside `CORE_PULL_TABLES` that reference `hub.core_repo`: no pull request table, but each names a core
 pull request only of a listed core repository of one organization (`org_id`)."""
@@ -647,6 +650,8 @@ def test_no_pull_request_table(ops: Ops) -> None:
         # repository, number, head and task in the clear, of one organization and behind the switch
         # `pull_records_all_repositories`; its records and to-dos name that row instead of a core repository
         ("pull_record_pull",),
+        # the notes of tasks about such a pull request (ADR-2925, `CORE_REPO_REFERRERS`), their texts sealed
+        ("pull_note",),
     ]
     # the declared deviation of the GitHub mirror (`ADR_2032_MIRROR_DEVIATION`), compared exactly with the rest
     assert sorted(tables) == sorted([*allowed, *((name,) for name in ADR_2032_MIRROR_DEVIATION)])

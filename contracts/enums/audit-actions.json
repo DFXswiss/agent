@@ -2526,6 +2526,14 @@
       "group": "read"
     },
     {
+      "action": "read.org.pull_notes",
+      "group": "read"
+    },
+    {
+      "action": "pr.note",
+      "group": "pr"
+    },
+    {
       "action": "read.org.deploy_attention",
       "group": "read"
     }
