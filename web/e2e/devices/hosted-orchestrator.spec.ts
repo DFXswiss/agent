@@ -10,7 +10,7 @@
 import type { Page } from '@playwright/test';
 import { expect, test } from '../fixtures/test.ts';
 import { TestAgent } from '../helpers/agent.ts';
-import { orchestratorView, registerOrchestrator, walk } from '../helpers/director.ts';
+import { mainSession, orchestratorView, registerOrchestrator, walk } from '../helpers/director.ts';
 import { navigateInApp } from '../helpers/onboard.ts';
 import { freshUser, START_STEPS } from '../helpers/tasks.ts';
 import { PageUser } from '../helpers/user.ts';
@@ -27,7 +27,8 @@ async function named(user: PageUser): Promise<Hosted | null> {
   return ((await user.request('GET', '/v1/me/orchestrator')) as { orchestrator: Hosted | null }).orchestrator;
 }
 
-/** The user's hosted orchestrator once its newest main session is not `skip` (null: any session). */
+/** The user's hosted orchestrator once its newest main session is not `skip` (null: any session) and has a device:
+ *  the hub places a session after its answer, and only a session's device reports its states. */
 async function withSession(
   user: PageUser,
   skip: string | null = null,
@@ -43,7 +44,9 @@ async function withSession(
       { timeout: 20_000 },
     )
     .toBe(true);
-  return found! as Hosted & { session: NonNullable<Hosted['session']> };
+  const hosted = found! as Hosted & { session: NonNullable<Hosted['session']> };
+  await mainSession(hosted.task_id);
+  return hosted;
 }
 
 /** The device registers the session's keys and passes the handover the page stored to the session, which claims. */
@@ -80,9 +83,11 @@ async function openClaudeCode(page: Page, timeout?: number): Promise<void> {
   await expect(page).toHaveURL(HOSTED_URL);
 }
 
-/** Sends `text` from the orchestrator's "Claude Code" input and waits until its protocol shows it. */
+/** Sends `text` from the orchestrator's "Claude Code" input and waits until its protocol shows it. The input is named
+ *  by its tab: the conversation of the page before holds one of the same name, stands a moment longer than the address
+ *  that already names the tab, and takes Enter as a new line. */
 async function prompt(page: Page, text: string): Promise<void> {
-  const field = page.getByTestId('chat.composer.prompt');
+  const field = page.getByTestId('terminal.input').getByTestId('chat.composer.prompt');
   await field.fill(text);
   const sent = page.waitForRequest(
     (request) => request.method() === 'POST' && /\/v1\/tasks\/[^/]+\/prompts$/.test(request.url()),

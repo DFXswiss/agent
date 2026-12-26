@@ -330,13 +330,20 @@ class _Pass:
 
     def breakdown(self, items: Sequence[Item], hour: datetime) -> None:
         """The breakdown of one report into the hour of its receipt (ADR-1914 addendum)."""
+        self.told([(item.identity, item.resource, item.calls) for item in items], hour)
         for item in items:
-            for kind, endpoint, outcome, count in item.calls:
-                key = (item.identity, item.resource, hour, kind, endpoint, outcome)
-                self.calls[key] = self.calls.get(key, 0) + count
             self.sessions.extend(
                 (item.identity, item.resource, hour, session, count) for session, count in item.session_calls
             )
+
+    def told(self, found: Sequence[tuple[str, str, Sequence[tuple[str, str, str, int]]]], at: datetime) -> None:
+        """The requests `(kind, endpoint, outcome, count)` of each identity and resource, of a report or of the hub's
+        own meter, into the hour of `at`."""
+        hour = at.replace(minute=0, second=0, microsecond=0)
+        for identity, resource, calls in found:
+            for kind, endpoint, outcome, count in calls:
+                key = (identity, resource, hour, kind, endpoint, outcome)
+                self.calls[key] = self.calls.get(key, 0) + count
 
     def holds(self, found: Sequence[defects.Held], device: UUID | None, at: datetime) -> None:
         """The holds of one report (`device`) or meter pass (None, the hub's own clients) as of `at`."""
@@ -622,7 +629,8 @@ def record_hub(connection: Any, taken: Sequence[hub_meter.Taken], now: datetime)
     word of GitHub goes into the hour and the changes of the limit as a report's fold does (`_Pass`: the word only
     while its window touches the hour, a change of the limit only from a reading of this pass, the audit rows last);
     every hold is a defect, actor `hub`, also one of a client that has no word of GitHub yet (it then has no hour row
-    to add to).
+    to add to). Its requests by caller, endpoint and outcome go into `hub.github_call_hour` beside the executors'
+    (`_Pass.told`, ADR-1914 addendum), their types all beginning `hub.` (`github_calls.kind_of`).
     Never into the minute rows (`hub.github_budget_count`) or a device's word: those make the executors' view - the
     rates, floors and holds `views` hands to the executors, the budget gauges and `GET /v1/platform/github-budgets` -,
     and the hub's own requests must not raise the floors of the executors' lanes (ADR-1051 section 3). The capacity
@@ -637,6 +645,7 @@ def record_hub(connection: Any, taken: Sequence[hub_meter.Taken], now: datetime)
         held.extend(defects.held_of(item.identity, item.resource, item.held, item.longest))
     gathered = _Pass()
     gathered.words(words, now)
+    gathered.told([(item.identity, item.resource, item.calls) for item in taken], now)
     gathered.holds(held, None, now)
     gathered.write(connection)
 
