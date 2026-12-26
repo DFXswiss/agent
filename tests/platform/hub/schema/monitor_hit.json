@@ -21,7 +21,9 @@
     "task_id, digest) WHERE (state = 'open'::text"
   ],
   "indexes": [
-    "(task_id, opened_at DESC, id DESC)"
+    "(task_id, opened_at DESC, id DESC)",
+    "(task_id, digest, opened_at DESC, id DESC) INCLUDE (muted_until)",
+    "(task_id) WHERE (((state = 'open'::text) AND ((told_at IS NULL) OR (told_at < changed_at))) OR ((state = 'cleared'::text) AND (told_at IS NOT NULL) AND (told_at < cleared_at)))"
   ],
   "closed": [
     ["severity", ["info", "warn", "critical"]],
