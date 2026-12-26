@@ -74,10 +74,10 @@ It amends [ADR-2111](2111-dispatched-runs-report-a-commit-status.md) (the part `
 
 - A pull request update, cold, measured on two dispatches of the hub on the branch of this pull request with no cache from before, each job at its longest run.
   - The part `platform` with the static checks: 308 s (run 51930691708) and 278 s (run 51934542603), under 480 s and under the warning of 7 minutes, far under its safety net of 600 s.
-  - The part `web` with the extra `login`: 166 s (run 51930691708) and 152 s (run 51934542603).
+  - The part `web` with the extra `login`: 166 s (run 51930691708) and 152 s (run 51934542603), so its longest run before, 194 s (run 51677963302), stays, since a shorter measurement never lowers a figure.
   - The job `check`: 4 s and 6 s, so its longest run before, 9 s (run 51677963302), stays.
   - The job `static`: 2 s (runs 51930693701 and 51934544641).
-  - The sum: 13 + 308 + 166 + 9 + 2 = 498 s, within the warning limit of 540 s.
+  - The sum: 13 + 308 + 194 + 9 + 2 = 526 s, within the warning limit of 540 s; the two cold runs themselves took 438 s and 480 s of their own jobs and static.
 - The part `platform` of run 51930691708 ended red at its last step, `scripts/due_tests.py check` (a stale row), after every test had run, so it saved no cache and the run 51934542603 was cold too.
 - A pull request update, warm: the run of the next head of the branch measures it, since the dispatch 51934542603 passed and saved the branch's caches.
 - A push to `develop` 426 s, to `staging` 443 s and to `main` 273 s, each an estimate of a cold run, since no push has run yet: 265 s, 250 s and 151 s measured for `platform tests` and 109 s for `static` before this decision, less the setup of 31 s the static checks no longer make, plus 20 s for saving both caches; `static` 5 s.

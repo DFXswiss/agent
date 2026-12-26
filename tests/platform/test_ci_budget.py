@@ -113,8 +113,8 @@ branch with no cache from before, each with its run. Run 51930691708 at 7e93b781
 and the part `web` at 166 s, and its run of platform-static 51930693701 the job `static` at 2 s; run 51934542603 at
 1cab3c27 measured 278 s and 152 s, and its run of platform-static 51934544641 2 s. The part `platform` of 51930691708
 ended red at its last step, `scripts/due_tests.py check` (a stale row), after every test had run, so it saved no cache
-and the run at 1cab3c27 was cold too. The part `web` counts its runs since ADR-2775 alone: the runs before it measured
-a part without `login` and without the cached environment (`WEB_UPDATE`)."""
+and the run at 1cab3c27 was cold too. `INVENTORY` keeps the longest measurement of every job: its cold runs since
+ADR-2775 took at most 166 s, so the part `web` keeps its longest run before it, 194 s (`WEB_UPDATE`)."""
 ESTIMATES: dict[tuple[str, tuple[str, str]], int] = {
     **{(event, (CHECK, "web")): PUSH_ESTIMATE for event in PLATFORM_BASIS},
     **{(event, (CHECK, "platform")): platform_estimate(event) for event in PLATFORM_BASIS},
@@ -134,9 +134,10 @@ INVENTORY: dict[str, dict[tuple[str, str], tuple[int, str]]] = {
         # with the step scripts/due_tests.py check of develop and, since ADR-2775, the static checks: the longer of the
         # cold runs 51930691708 (308 s) and 51934542603 (278 s) (`COLD_UPDATE`)
         (CHECK, "platform"): COLD_UPDATE[(CHECK, "platform")],
-        # the part itself, which runs the web checks and the release build on one runner, with the extra `login` and
-        # the cached environment since ADR-2775: the longer of the cold runs 51930691708 (166 s) and 51934542603 (152 s)
-        (CHECK, "web"): COLD_UPDATE[(CHECK, "web")],
+        # the part itself, which runs the web checks and the release build on one runner: the longest of the runs
+        # 51677963302 (194 s) and 51679698191 (192 s) before ADR-2775 and the cold runs 51930691708 (166 s) and
+        # 51934542603 (152 s) since, with the extra `login` and the cached environment
+        (CHECK, "web"): WEB_UPDATE,
         # the longest of the runs 51677963302 (9 s), 51679698191 (8 s), 51934542603 (6 s) and 51930691708 (4 s)
         (CHECK, "check"): (9, "51677963302"),
         # its head check and one shell step since ADR-2775: the runs 51930693701 and 51934544641 (2 s each)
@@ -184,7 +185,7 @@ INVENTORY: dict[str, dict[tuple[str, str], tuple[int, str]]] = {
 minute), or an estimate of `ESTIMATES`. A longer measurement replaces its figure; a total above `BUDGET_SECONDS` is no
 reason to lower an estimate or to raise the budget: work beyond the budget moves to the manual suites
 (CONTRIBUTING.md)."""
-SUMS = {"pull_request": 498, "develop": 426, "staging": 443, "main": 273}
+SUMS = {"pull_request": 526, "develop": 426, "staging": 443, "main": 273}
 """The sum of each event, as the pull request text and CONTRIBUTING.md name it, each of a cold run: measured for a pull
 request update, estimates for a push since ADR-2775 until the first push runs measure them."""
 PUSHES = ("develop", "staging", "main")
@@ -312,7 +313,7 @@ def test_the_budget_test_sees_an_event_over_the_budget() -> None:
     jobs = dict(INVENTORY["pull_request"])
     seconds, run = jobs[(CHECK, "platform")]
     room = BUDGET_SECONDS - SUMS["pull_request"]
-    assert room == 102
+    assert room == 74
     jobs[(CHECK, "platform")] = (seconds + room + 1, run)
     assert sum(value for value, _run in jobs.values()) > BUDGET_SECONDS
 
@@ -350,11 +351,13 @@ def test_the_part_web_is_measured_and_its_former_estimate_erred_long() -> None:
     longest = max(MEASURED["web"], key=lambda piece: piece[1])
     assert (longest[1], longest[2]) == WEB_UPDATE == (194, "51677963302")
     assert longest[1] <= estimate == 202
-    # since ADR-2775 the part installs `login` as well and restores the cached environment: its cold runs since then
-    # are its figure, and the runs before measured another part
-    assert INVENTORY["pull_request"][(CHECK, "web")] == COLD_UPDATE[(CHECK, "web")] == (166, "51930691708")
+    # since ADR-2775 the part installs `login` as well and restores the cached environment; its cold runs since then
+    # stayed below the longest run before it, which stays its figure: a longer measurement replaces a figure, a shorter
+    # one never lowers it
+    assert COLD_UPDATE[(CHECK, "web")] == (166, "51930691708")
     since = [took for _piece, took, run in MEASURED["web"] if run in ("51930691708", "51934542603")]
-    assert max(since) == 166
+    assert max(since) == 166 < WEB_UPDATE[0]
+    assert INVENTORY["pull_request"][(CHECK, "web")] == WEB_UPDATE
 
 
 def test_the_cold_update_is_measured_with_the_longest_run_of_each_job() -> None:
@@ -366,8 +369,8 @@ def test_the_cold_update_is_measured_with_the_longest_run_of_each_job() -> None:
         (CHECK, "web"): (166, "51930691708"),
         (STATIC, "static"): (2, "51930693701"),
     }
-    for key, figure in COLD_UPDATE.items():
-        assert INVENTORY["pull_request"][key] == figure, key
+    for key in ((CHECK, "platform"), (STATIC, "static")):
+        assert INVENTORY["pull_request"][key] == COLD_UPDATE[key], key
     assert COLD_UPDATE[(CHECK, "platform")] == max(
         ((took, run) for _piece, took, run in MEASURED["platform"]), key=lambda measured: measured[0]
     )
@@ -534,12 +537,12 @@ def test_the_figures_of_the_budget_step_follow_from_the_inventory(files: dict[st
 def test_the_measured_cold_update_stays_within_the_limit() -> None:
     """The jobs of this workflow took 476 s in the longest measured update before ADR-2775, over the former share of
     360 s, so that warning fired on every run whatever the rest of the event took. With the static checks in the part
-    `platform` they took at most 483 s of a cold update (308 + 166 + 9), the whole event 498 s, within the limit of
-    540 s, so the warning does not fire for it."""
+    `platform` they take at most 511 s of an update by the longest measurement of each job (308 + 194 + 9), the whole
+    event 526 s, within the limit of 540 s, so the warning does not fire for it."""
     own = sum(INVENTORY["pull_request"][(CHECK, job)][0] for job in (*PARTS, FINAL))
-    assert own == 483
+    assert own == 511
     total = own + static_work(("pull_request",)) + other_work(("pull_request",))
-    assert total == SUMS["pull_request"] == 498
+    assert total == SUMS["pull_request"] == 526
     assert total <= LIMIT_SECONDS < BUDGET_SECONDS
 
 
@@ -610,8 +613,8 @@ def _run_budget_step(
         ("merge_group", "428", "100", 541, True),
         ("push", "369", "100", 540, False),
         ("push", "370", "100", 541, True),
-        # the measured cold update, 483 s of this run, 2 s of static and 13 s of the gate: 498 s
-        ("workflow_dispatch", "483", "2", 498, False),
+        # the longest measurement of each job of an update, 511 s of this run, 2 s of static and 13 s of the gate: 526 s
+        ("workflow_dispatch", "511", "2", 526, False),
     ],
 )
 def test_the_budget_step_warns_when_the_event_passes_the_limit(

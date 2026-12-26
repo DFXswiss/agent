@@ -764,12 +764,12 @@ The budget is held by the measured running time of the jobs ([ADR-1998](docs/pla
 Since [ADR-2775](docs/platform/adr/2775-caches-of-the-light-checks-and-the-budget-of-the-event.md) the static checks of the platform's Python run in `platform tests` with its one setup, and `static` ends within seconds; the figures of a pull request update are measured on cold runs, and those of a push are estimates of a cold run until the first push runs measure them.
 The sums per event, with their runs and the basis of each estimate in `tests/platform/test_ci_budget.py`:
 
-- Feature PR after Review 1 — 498 s, measured cold: 13 for the dispatch, 308 for `platform tests` with the step `scripts/due_tests.py check` and the static checks, 166 for `web checks and release build` with the extra `login`, 9 for `check` and 2 for `static`.
+- Feature PR after Review 1 — 526 s, each job at its longest measured run: 13 for the dispatch, 308 for `platform tests` with the step `scripts/due_tests.py check` and the static checks (cold), 194 for `web checks and release build`, 9 for `check` and 2 for `static`.
 - Push to `develop` — 426 s: 363 for `platform tests` with the step `scripts/due_tests.py check` and the static checks (an estimate on the same basis), 15 for `web checks and release build` (an estimate until a push run measures it), 4 for `check`, 5 for `static` (an estimate), 10 for opening release PRs and 29 for checking the release source.
 - Push to `staging` — 443 s: the same as `develop` with 348 for `platform tests`, on a measurement from before staging held that step, and 32 for judging the release PR into `main`.
 - Push to `main` — 273 s: 249 for `platform tests`, on a measurement from before main held that step, 15 for `web checks and release build`, 4 for `check` and 5 for `static`.
 
-The runs of `web checks and release build` on a pull request replaced its estimate of 202 s with their longest time, 194 s, before ADR-2775; since then it installs `login` and the cached environment, and its cold runs took at most 166 s; `tests/platform/test_ci_budget.py` names the run of each figure.
+The runs of `web checks and release build` on a pull request replaced its estimate of 202 s with their longest time, 194 s, before ADR-2775; since then it installs `login` and the cached environment, and its cold runs took at most 166 s, so 194 s stays its figure; `tests/platform/test_ci_budget.py` names the run of each figure.
 The sum of a cold pull request update stays within the warning limit of 540 s; the warm figure is measured on the next run of the branch of ADR-2775.
 `tests/platform/test_ci_budget.py` sums every automatic job of every automatic workflow per event, fails above 600 s and checks that it names exactly the automatic jobs the workflow files run for each event.
 The job `check` of `platform-pr-check` compares the whole event with the budget ([ADR-2775](docs/platform/adr/2775-caches-of-the-light-checks-and-the-budget-of-the-event.md)).
