@@ -119,6 +119,7 @@ def test_the_pull_request_names_its_counts_and_the_records_at_its_head(desk: Des
     # no field of agreement between a comment and a record (contract change PULL-RECORDS-NO-COMPARISON)
     assert empty["counts"] == {"open_blockers": 0, "todos_left": 0, "contained_open_todos": 0}
     assert empty["head_records"] == []
+    assert empty["review_carry"] == []
     first = world.review(1, Finding("merge_blocker", "security"), Finding("hint"), seconds=1)
     world.review(1, Finding("task_todo"), head=SHA_B, seconds=2)  # another head: not at the head
     second = world.review(2, seconds=3)
@@ -130,7 +131,7 @@ def test_the_pull_request_names_its_counts_and_the_records_at_its_head(desk: Des
     assert answer["head_records"][0] == first.api()
     assert answer["head_records"][0]["review"]["counts"] == {"merge_blocker": 1, "task_todo": 0, "hint": 1}
     # the fields of before are all still there: the new ones only add to the answer
-    assert set(empty) - {"counts", "head_records"} <= set(answer)
+    assert set(empty) - {"counts", "head_records", "review_carry"} <= set(answer)
     # the head moved: the merge blockers are those of the new head's review records, never the kept count of the old
     moving = "UPDATE hub.core_pull SET head_sha = %(head)s WHERE repo_id = %(repo)s"
     seed.run(moving, {"head": SHA_B, "repo": world.repo})

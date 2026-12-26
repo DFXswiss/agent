@@ -1,0 +1,490 @@
+"""U-HUB-review-carry on PostgreSQL (ADR-2930): `agent_hub.pulls.review_carry` finds the heads whose clean review names
+an earlier head, compares them over GitHub's API (a double here), keeps every comparison once and carries the record
+of a proven one over, so it decides as a review of the head. Every other head keeps the rule of before: its review
+lapsed."""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+from datetime import timedelta
+from types import SimpleNamespace
+from typing import Any
+from uuid import UUID
+
+import psycopg
+import pytest
+
+from agent_hub import features
+from agent_hub.errors import HubError
+from agent_hub.mergepolicy import engine
+from agent_hub.pulls import lists as pull_lists
+from agent_hub.pulls import review_carry, signals
+from agent_hub.pulls import store as pulls
+from agent_hub.pulls.github_app import GitHubAppError, RestAnswer
+from agent_hub.pulls.review_carry import Due, Judged, Pace
+from agent_hub.records import lists, store
+from agent_hub.records.store import Finding
+from tests.platform.hub.conftest import uuid7
+from tests.platform.hub.records.test_decide import columns, decide, reviews
+from tests.platform.hub.records.test_store import HEAD, NOW, NUMBER, OTHER, Scene, make_scene, review
+
+ON = features.Switches("local", frozenset({features.RECORDS_DECIDE}))
+OFF = features.Switches("local", frozenset())
+NAME = "dfxswiss/agent"
+MAIN, OLD_BASE, LATER = "d" * 40, "1" * 40, "f" * 40
+"""The commit of develop `HEAD` took in (and so its merge base), the merge base of `OTHER`, a head after `HEAD`."""
+LIST = sorted(pull_lists.PATHS[NAME].values())[0]
+PATCH = "@@ -1,2 +1,2 @@\n a\n-b\n+c"
+LATER_ON = timedelta(minutes=5)
+
+
+@pytest.fixture
+def scene(writer: psycopg.Connection[Any]) -> Scene:
+    return make_scene(writer)
+
+
+@pytest.fixture(autouse=True)
+def _policy(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(pulls, "review2_model", lambda repo, base: None)
+
+
+class App:
+    """GitHub's REST answers by path (a file's content by `path@ref`); an address it does not know is `not_found`."""
+
+    def __init__(self) -> None:
+        self.answers: dict[str, Any] = {}
+        self.asked: list[str] = []
+
+    async def rest(self, path: str, params: Mapping[str, str] | None = None, *, keep: bool = True) -> RestAnswer:
+        key = path.removeprefix(f"/repos/{NAME}/") + (f"@{params['ref']}" if params else "")
+        self.asked.append(key)
+        found = self.answers.get(key, GitHubAppError("not_found", 404))
+        if isinstance(found, Exception):
+            raise found
+        return found if isinstance(found, RestAnswer) else RestAnswer(found)
+
+    def commit(self, sha: str, *parents: str) -> None:
+        self.answers[f"git/commits/{sha}"] = {"parents": [{"sha": parent} for parent in parents]}
+
+    def compared(self, sha: str, merge_base: str, *files: dict[str, Any], status: str = "diverged") -> None:
+        self.answers[f"compare/develop...{sha}"] = {
+            "status": status,
+            "merge_base_commit": {"sha": merge_base},
+            "files": list(files),
+        }
+
+    def content(self, path: str, ref: str, text: str) -> None:
+        self.answers[f"contents/{path}@{ref}"] = {
+            "sha": f"{abs(hash(text)):040x}"[:40],
+            "encoding": "base64",
+            "content": base64.encodebytes(text.encode()).decode(),
+        }
+
+
+def file(name: str = "src/a.py", patch: str | None = PATCH, status: str = "modified", **more: Any) -> dict[str, Any]:
+    return {"filename": name, "status": status, "changes": 2, **more} | ({} if patch is None else {"patch": patch})
+
+
+@pytest.fixture
+def app() -> App:
+    """`HEAD` merges develop into the reviewed head `OTHER`, with the same own patch."""
+    found = App()
+    found.commit(HEAD, OTHER, MAIN)
+    found.compared(MAIN, MAIN, status="behind")
+    found.compared(OTHER, OLD_BASE, file())
+    found.compared(HEAD, MAIN, file(patch=PATCH.replace("-1,2 +1,2", "-7,2 +8,2")))
+    return found
+
+
+def item(scene: Scene | None = None, run: int = 1, record: UUID | None = None, head: str = HEAD) -> Due:
+    org, repo = (uuid7(), uuid7()) if scene is None else (scene.org, scene.repo)
+    return Due(org, repo, NAME, NUMBER, "develop", head, run, record or uuid7(), OTHER)
+
+
+def judge(app: App) -> Judged:
+    return asyncio.run(review_carry.judge(app, item()))  # type: ignore[arg-type]
+
+
+# --------------------------------------------------------------------------------------------- the comparison
+
+
+def test_a_head_that_only_takes_develop_in_keeps_the_review(app: App) -> None:
+    assert judge(app) == Judged("patch", None, OLD_BASE, MAIN)
+
+
+def test_two_merges_of_develop_keep_it_and_an_own_commit_does_not(app: App) -> None:
+    app.commit(HEAD, LATER, MAIN)
+    app.commit(LATER, OTHER, MAIN)
+    assert judge(app).proof == "patch"
+    app.commit(LATER, OTHER)
+    assert judge(app) == Judged(reason="own_commit")
+    app.commit(LATER, OTHER, MAIN, OLD_BASE)  # three parents
+    assert judge(app) == Judged(reason="own_commit")
+
+
+def test_a_merge_of_another_branch_or_too_many_merges_lapse(app: App) -> None:
+    app.compared(MAIN, OLD_BASE, status="ahead")
+    assert judge(app) == Judged(reason="other_branch")
+    app.compared(MAIN, MAIN, status="identical")
+    app.commit(HEAD, HEAD, MAIN)  # a chain that never reaches the reviewed head
+    assert judge(app) == Judged(reason="too_many")
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        (file(patch=PATCH.replace("+c", "+conflict resolved")),),
+        (file(), file("src/new.py", status="added")),
+        (),
+    ],
+)
+def test_another_own_change_lapses(app: App, files: tuple[dict[str, Any], ...]) -> None:
+    app.compared(HEAD, MAIN, *files)
+    assert judge(app) == Judged(None, "own_change", OLD_BASE, MAIN)
+
+
+def listed(app: App, head: str) -> None:
+    """A list the pull request (row `a`) and develop (row `b`) changed; `head` is what the merge made of it."""
+
+    def text(a: int, b: int) -> str:
+        return "endpoint,duration_ms,measured_at,ignored_until\n" + "".join(
+            f"{name},1.0,2026-12-{day:02d}T10:00:00.000Z,\n" for name, day in (("a", a), ("b", b))
+        )
+
+    both = {"both": (10, 12), "reverted": (10, 1), "lost": (1, 12)}[head]
+    for ref, values in ((OLD_BASE, (1, 1)), (OTHER, (10, 1)), (MAIN, (1, 12)), (HEAD, both)):
+        app.content(LIST, ref, text(*values))
+    app.compared(OTHER, OLD_BASE, file(), file(LIST, "@@ -1 +1 @@\n-a\n+a10"))
+    app.compared(HEAD, MAIN, file(), file(LIST, "@@ -1 +1 @@\n-a\n+a10\n b12"))
+
+
+@pytest.mark.parametrize(("head", "proof"), [("both", "lists"), ("reverted", None), ("lost", None)])
+def test_a_list_counts_by_its_rows(app: App, head: str, proof: str | None) -> None:
+    listed(app, head)
+    found = judge(app)
+    assert (found.proof, found.reason) == (proof, None if proof else "own_change")
+
+
+def test_a_markdown_entry_beside_one_of_develop_is_the_same(app: App) -> None:
+    app.compared(OTHER, OLD_BASE, file("docs/a.md", "@@ -1,2 +1,3 @@\n - one\n+- own\n - end"))
+    app.compared(HEAD, MAIN, file("docs/a.md", "@@ -1,3 +1,4 @@\n - one\n - theirs\n+- own\n - end"))
+    assert judge(app).proof == "lists"
+
+
+def test_a_file_without_a_patch_is_judged_by_its_blobs(app: App) -> None:
+    app.compared(OTHER, OLD_BASE, file("logo.png", None))
+    app.compared(HEAD, MAIN, file("logo.png", None))
+    for ref, text in ((OLD_BASE, "old"), (MAIN, "old"), (OTHER, "own"), (HEAD, "own")):
+        app.content("logo.png", ref, text)
+    assert judge(app).proof == "patch"
+    app.content("logo.png", MAIN, "develop's")
+    assert judge(app).reason == "own_change"
+    moved = file("b.py", None, "renamed", previous_filename="a.py", changes=0)
+    app.compared(OTHER, OLD_BASE, moved)
+    app.compared(HEAD, MAIN, moved)
+    assert judge(app).proof == "patch"
+
+
+def test_a_comparison_github_may_have_cut_proves_nothing(app: App) -> None:
+    many = [file(f"src/{number}.py") for number in range(review_carry.MAX_FILES)]
+    app.compared(HEAD, MAIN, *many)
+    assert judge(app) == Judged(reason="too_large")
+    app.compared(HEAD, MAIN, file())
+    whole = app.answers[f"compare/develop...{HEAD}"]
+    app.answers[f"compare/develop...{HEAD}"] = RestAnswer(whole, link='<x>; rel="next"')
+    assert judge(app) == Judged(reason="too_large")
+    listed(app, "both")
+    app.answers[f"contents/{LIST}@{HEAD}"] = {"sha": "2" * 40, "encoding": "none", "content": ""}
+    assert judge(app) == Judged(reason="too_large")
+
+
+@pytest.mark.parametrize(
+    ("address", "answer"),
+    [
+        (f"git/commits/{HEAD}", {"parents": [{"sha": "x"}]}),
+        (f"git/commits/{HEAD}", []),
+        (f"compare/develop...{HEAD}", []),
+        (f"compare/develop...{HEAD}", {"merge_base_commit": {"sha": MAIN}}),
+        (f"compare/develop...{HEAD}", {"merge_base_commit": {"sha": MAIN}, "files": [{"filename": 1}]}),
+    ],
+)
+def test_an_answer_of_another_form_proves_nothing(app: App, address: str, answer: Any) -> None:
+    app.answers[address] = answer
+    assert judge(app) == Judged(reason="unreadable")
+
+
+# ------------------------------------------------------------------------------------------- due, kept, carried
+
+
+def reviewed(writer: psycopg.Connection[Any], scene: Scene, *findings: Finding, run: int = 1) -> UUID:
+    """The review record of the earlier head `OTHER`."""
+    stored, _decided = decide(writer, review(scene, *findings, run=run, head=OTHER))
+    return stored.record.id
+
+
+def due(writer: psycopg.Connection[Any], scene: Scene) -> list[tuple[int, UUID, str]]:
+    return [(found.run, found.record, found.reviewed) for found in review_carry.due(writer, [scene.repo])]
+
+
+def keep(writer: psycopg.Connection[Any], found: Due, judged: Judged) -> bool:
+    with writer.transaction():
+        return review_carry.keep(writer, found, judged, switches=ON, now=NOW + LATER_ON)
+
+
+PROVEN = Judged("lists", None, OLD_BASE, MAIN)
+
+
+def test_a_clean_review_of_an_earlier_head_is_due_once_per_run(writer: psycopg.Connection[Any], scene: Scene) -> None:
+    assert due(writer, scene) == []
+    first, second = reviewed(writer, scene), reviewed(writer, scene, Finding("task_todo"), run=2)
+    assert due(writer, scene) == [(1, first, OTHER), (2, second, OTHER)]
+    assert review_carry.pending(writer, scene.repo, NUMBER, HEAD) == {1, 2}
+    assert not keep(writer, item(scene, record=first), Judged(None, "own_change", OLD_BASE, MAIN))
+    assert due(writer, scene) == [(2, second, OTHER)]
+    assert review_carry.pending(writer, scene.repo, NUMBER, HEAD) == {2}
+    assert review_carry.due(writer, []) == []
+
+
+def test_a_review_with_a_merge_blocker_or_of_the_head_itself_is_not_due(
+    writer: psycopg.Connection[Any], scene: Scene
+) -> None:
+    reviewed(writer, scene, Finding("merge_blocker", "data"))
+    decide(writer, review(scene, run=2))
+    assert due(writer, scene) == []
+    assert review_carry.pending(writer, scene.repo, NUMBER, HEAD) == frozenset()
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "UPDATE hub.core_pull SET base = 'staging' WHERE repo_id = %s",
+        "UPDATE hub.core_pull SET release = true WHERE repo_id = %s",
+        "UPDATE hub.core_pull SET state = 'closed', closed_at = created_at WHERE repo_id = %s",
+        "UPDATE hub.core_repo SET coordinated = false WHERE id = %s",
+        "UPDATE hub.core_repo SET unlisted_at = listed_at WHERE id = %s",
+    ],
+)
+def test_nothing_else_is_due(
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], scene: Scene, change: str
+) -> None:
+    reviewed(writer, scene)
+    owner.execute(change, (scene.repo,))
+    assert due(writer, scene) == []
+
+
+def test_a_proven_review_decides_at_the_new_head(writer: psycopg.Connection[Any], scene: Scene) -> None:
+    first, second = reviewed(writer, scene, Finding("hint")), reviewed(writer, scene, Finding("task_todo"), run=2)
+    assert columns(writer, scene)[3] is False
+    assert keep(writer, item(scene, record=first), PROVEN)
+    assert keep(writer, item(scene, run=2, record=second), PROVEN)
+    [one, two] = store.head_records(writer, scene.org, scene.repo, NUMBER, HEAD)
+    assert (one.kind, one.run, one.counts) == ("review", 1, {"merge_blocker": 0, "task_todo": 0, "hint": 0})
+    assert one.api()["review"]["carried"] == {"record_id": str(first), "head_sha": OTHER, "proof": "lists"}
+    assert (two.run, two.session, two.models) == (2, scene.session, ("model-one", "model-two"))
+    assert columns(writer, scene)[1:4] == ("no_defect", HEAD, True)
+    assert columns(writer, scene)[5:7] == ("no_defect", HEAD)
+    # the review itself is counted once, whatever heads it was carried to
+    assert (columns(writer, scene)[0], columns(writer, scene)[4]) == (1, 1)
+    assert [(row[0], row[1], row[2]) for row in reviews(writer, scene)][2:] == [
+        (1, HEAD, "no_defect"),
+        (2, HEAD, "no_defect"),
+    ]
+    blockers = f"SELECT {engine.HEAD_BLOCKERS} FROM hub.core_pull p WHERE p.repo_id = %s"
+    assert writer.execute(blockers, (scene.repo,)).fetchone() == (0,)
+    answer = store.pull_extension(writer, scene.org, NAME, NUMBER, head=HEAD)
+    assert [
+        (found["run"], found["reviewed_head"], found["proof"], found["reason"]) for found in answer["review_carry"]
+    ] == [
+        (1, OTHER, "lists", None),
+        (2, OTHER, "lists", None),
+    ]
+    assert answer["review_carry"][0]["record_id"] == str(first)
+    assert due(writer, scene) == []
+
+
+def test_a_lapsed_review_names_why_and_decides_nothing(writer: psycopg.Connection[Any], scene: Scene) -> None:
+    record = reviewed(writer, scene)
+    assert not keep(writer, item(scene, record=record), Judged(reason="own_commit"))
+    assert store.head_records(writer, scene.org, scene.repo, NUMBER, HEAD) == []
+    assert columns(writer, scene)[3] is False
+    [carry] = store.review_carries(writer, scene.repo, NUMBER, HEAD)
+    assert (carry["proof"], carry["reason"], carry["reviewed_head"]) == (None, "own_commit", OTHER)
+
+
+def test_a_moved_or_closed_head_and_a_head_with_its_own_review_keep_nothing(
+    writer: psycopg.Connection[Any], scene: Scene
+) -> None:
+    record = reviewed(writer, scene)
+    assert not keep(writer, item(scene, record=record, head=LATER), PROVEN)
+    decide(writer, review(scene))
+    assert not keep(writer, item(scene, record=record), PROVEN)
+    closed = make_scene(writer)
+    record = reviewed(writer, closed)
+    writer.execute("UPDATE hub.core_pull SET state = 'closed', closed_at = %s WHERE repo_id = %s", (NOW, closed.repo))
+    assert not keep(writer, item(closed, record=record), PROVEN)
+    found = writer.execute("SELECT count(*) FROM hub.pull_record_comparison").fetchone()
+    assert found == (0,)
+
+
+def test_a_later_review_of_the_head_itself_counts_instead(writer: psycopg.Connection[Any], scene: Scene) -> None:
+    record = reviewed(writer, scene)
+    assert keep(writer, item(scene, record=record), PROVEN)
+    stored, _decided = decide(writer, review(scene, Finding("merge_blocker", "security")), now=NOW + LATER_ON)
+    assert [found.id for found in store.head_records(writer, scene.org, scene.repo, NUMBER, HEAD)] == [stored.record.id]
+    assert columns(writer, scene)[1:4] == ("defects", HEAD, True)
+
+
+def test_a_carried_review_is_compared_with_the_head_that_was_reviewed(
+    writer: psycopg.Connection[Any], scene: Scene
+) -> None:
+    """The next head is never compared with the head the review was carried to, so small differences cannot add up."""
+    record = reviewed(writer, scene)
+    assert keep(writer, item(scene, record=record), PROVEN)
+    writer.execute("UPDATE hub.core_pull SET head_sha = %s WHERE repo_id = %s", (LATER, scene.repo))
+    assert due(writer, scene) == [(1, record, OTHER)]
+    assert keep(writer, item(scene, record=record, head=LATER), PROVEN)
+    [found] = store.head_records(writer, scene.org, scene.repo, NUMBER, LATER)
+    assert found.carried == store.Carried(record, OTHER, "lists")
+
+
+def test_only_a_clean_review_of_the_organization_is_carried(writer: psycopg.Connection[Any], scene: Scene) -> None:
+    dirty, clean = reviewed(writer, scene, Finding("merge_blocker", "rule")), reviewed(writer, scene, run=2)
+    for org, record in ((scene.org, dirty), (uuid7(), clean)):
+        with pytest.raises(HubError) as refused:
+            store.carry_record(writer, org, record, head=HEAD, proof="patch", now=NOW)
+        assert refused.value.code == "not_found"
+    carried = store.carry_record(writer, scene.org, clean, head=HEAD, proof="patch", now=NOW).record
+    with pytest.raises(HubError):  # a carried record is no review to carry
+        store.carry_record(writer, scene.org, carried.id, head=LATER, proof="patch", now=NOW)
+    assert lists.CARRIED not in lists.RECORD_KINDS
+
+
+# ------------------------------------------------------------------------------------------------- the pass
+
+
+class Hub:
+    """What the pass takes of the hub: the writer's connection as its pool, the switches and a clock."""
+
+    def __init__(self, writer: psycopg.Connection[Any], switches: features.Switches = ON) -> None:
+        self.writer = writer
+        self.now = NOW + LATER_ON
+        self.pool = SimpleNamespace(connection=self.connection)
+        self.config = SimpleNamespace(features=switches)
+
+    @contextmanager
+    def connection(self) -> Iterator[psycopg.Connection[Any]]:
+        yield self.writer
+
+    def clock(self) -> Any:
+        return self.now
+
+    def judge(self, app: App, scene: Scene, pace: Pace, later: float = 0) -> set[UUID]:
+        self.now += timedelta(seconds=later)
+        return asyncio.run(review_carry.judge_due(self, app, [scene.repo], pace))  # type: ignore[arg-type]
+
+
+@pytest.fixture
+def told(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
+    found: list[Any] = []
+    monkeypatch.setattr(signals, "on_recorded", lambda name, ids: found.append((name, ids["number"])))
+    return found
+
+
+def test_a_pass_compares_both_runs_at_once_and_carries_them(
+    writer: psycopg.Connection[Any], scene: Scene, app: App, told: list[Any]
+) -> None:
+    reviewed(writer, scene)
+    reviewed(writer, scene, run=2)
+    hub, pace = Hub(writer), Pace()
+    assert hub.judge(app, scene, pace) == {scene.org}
+    assert len(app.asked) == len(set(app.asked)) == 4  # one commit, the merged one, both own changes
+    assert told == [(signals.RECORDED, NUMBER)] * 2
+    assert [found.run for found in store.head_records(writer, scene.org, scene.repo, NUMBER, HEAD)] == [1, 2]
+    assert hub.judge(app, scene, pace, review_carry.PASS_SECONDS) == set()
+    assert len(app.asked) == 4
+
+
+def test_while_the_comments_decide_nothing_is_compared(
+    writer: psycopg.Connection[Any], scene: Scene, app: App, told: list[Any]
+) -> None:
+    reviewed(writer, scene)
+    assert Hub(writer, OFF).judge(app, scene, Pace()) == set()
+    assert (app.asked, told) == ([], [])
+
+
+def test_a_pass_waits_its_time(writer: psycopg.Connection[Any], scene: Scene, app: App, told: list[Any]) -> None:
+    hub, pace = Hub(writer), Pace()
+    assert hub.judge(app, scene, pace) == set()
+    reviewed(writer, scene)
+    assert hub.judge(app, scene, pace, review_carry.PASS_SECONDS / 2) == set()
+    assert hub.judge(app, scene, pace, review_carry.PASS_SECONDS) == {scene.org}
+
+
+def test_a_failed_read_is_tried_again_and_a_repeated_refusal_lapses(
+    writer: psycopg.Connection[Any], scene: Scene, app: App, told: list[Any]
+) -> None:
+    reviewed(writer, scene)
+    hub, pace, whole = Hub(writer), Pace(), dict(app.answers)
+    address = f"git/commits/{HEAD}"
+    app.answers[address] = GitHubAppError("unavailable", 503)
+    for _ in range(review_carry.TRIES + 1):  # a failure that may pass is never recorded
+        hub.judge(app, scene, pace, review_carry.RETRY_SECONDS)
+    asked = len(app.asked)
+    hub.judge(app, scene, pace, review_carry.PASS_SECONDS)
+    assert len(app.asked) == asked  # not again before `RETRY_SECONDS`
+    app.answers[address] = GitHubAppError("throttled")
+    with pytest.raises(GitHubAppError):
+        hub.judge(app, scene, pace, review_carry.RETRY_SECONDS)
+    app.answers[address] = GitHubAppError("forbidden", 403)
+    for _ in range(review_carry.TRIES - 1):
+        hub.judge(app, scene, pace, review_carry.RETRY_SECONDS)
+    assert due(writer, scene) != []
+    hub.judge(app, scene, pace, review_carry.RETRY_SECONDS)
+    [carry] = store.review_carries(writer, scene.repo, NUMBER, HEAD)
+    assert (carry["reason"], told) == ("unreadable", [])
+    app.answers = whole
+    assert hub.judge(app, scene, pace, review_carry.RETRY_SECONDS) == set()  # each head is compared once
+
+
+# -------------------------------------------------------------------------------------------- the statements
+
+
+def test_the_statements_read_by_key_with_many_records(
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], scene: Scene
+) -> None:
+    """ADR-1191: 200 open pull requests with 30 reviewed heads each beside 3000 ended ones; each statement, the plan
+    with its run, stays far below the 100 ms of a statement."""
+    owner.execute(
+        "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
+        " created_at, updated_at, closed_at, class, counted, merge_ready, release, read_at, written_by)"
+        " SELECT gen_random_uuid(), %(org)s, %(repo)s, n, 'Invented', 'dev-one', false,"
+        " CASE WHEN n <= 200 THEN 'open' ELSE 'closed' END, 'develop', 'feature/' || n, %(head)s, %(at)s, %(at)s,"
+        " CASE WHEN n <= 200 THEN NULL ELSE %(at)s::timestamptz END, 'waiting', true, false, false, %(at)s,"
+        " 'reconcile' FROM generate_series(8, 3200) n",
+        {"org": scene.org, "repo": scene.repo, "head": HEAD, "at": NOW},
+    )
+    owner.execute(
+        "INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id, at, run,"
+        " passes, models, blockers, todos, hints) SELECT gen_random_uuid(), %s, %s, %s, n, 'review',"
+        " lpad(to_hex(h), 40, '0'), %s, %s, %s + h * interval '1 minute', k, 1, ARRAY['m'], 0, 0, 0"
+        " FROM generate_series(8, 3200) n, generate_series(1, CASE WHEN n <= 200 THEN 30 ELSE 2 END) h,"
+        " generate_series(1, 2) k",
+        (scene.org, scene.wg, scene.repo, scene.session, scene.task, NOW),
+    )
+    owner.execute("ANALYZE hub.core_pull, hub.pull_record, hub.pull_record_comparison")
+    pull = {"repo": scene.repo, "number": 9, "head": HEAD}
+    head = (scene.repo, 9, HEAD)
+    for query, params in (
+        (review_carry.DUE, {"repos": [scene.repo], "base": "develop"}),
+        (review_carry.PENDING, pull),
+        (review_carry.LOCK, head[:2]),
+        (store.REVIEW_CARRIES, head),
+    ):
+        plan = "\n".join(row[0] for row in writer.execute("EXPLAIN (ANALYZE) " + query, params).fetchall())
+        assert "Seq Scan on pull_record" not in plan, plan
+        took = float(plan.rsplit("Execution Time: ", 1)[1].split()[0])
+        assert took < 100, plan
+    assert len(review_carry.due(writer, [scene.repo])) == 193 * 2

@@ -256,9 +256,9 @@ def renewed(root: Path, base: str, names: Iterable[str]) -> dict[str, Any]:
     for commit, parents in own.items():
         for name in names:
             row = at[commit].get(name)
-            if row is not None and row.measured_at is not None:
-                if all(times.newer(row, at[parent].get(name)) for parent in parents):
-                    found.setdefault(name, []).append(row)
+            measured = row is not None and row.measured_at is not None
+            if measured and all(times.newer(row, at[parent].get(name)) for parent in parents):
+                found.setdefault(name, []).append(row)
     if not found:
         return {}
     first = min(row.measured_at for rows in found.values() for row in rows)  # no older commit holds one of them

@@ -95,8 +95,9 @@ LOCK: LiteralString = "SELECT head_sha, state FROM hub.core_pull WHERE repo_id =
 """The pull request's row, held to the end as `records.store.LOCK_PULL` (key `core_pull_repo_id_number_key`)."""
 INSERT: LiteralString = (
     "INSERT INTO hub.pull_record_comparison (org_id, repo_id, number, head_sha, run, reviewed_head, record_id,"
-    " proof, reason, old_base, new_base, at) VALUES (%(org)s, %(repo)s, %(number)s, %(head)s, %(run)s, %(reviewed)s, %(record)s,"
-    " %(proof)s, %(reason)s, %(old_base)s, %(new_base)s, %(at)s) ON CONFLICT DO NOTHING RETURNING run"
+    " proof, reason, old_base, new_base, at) VALUES (%(org)s, %(repo)s, %(number)s, %(head)s, %(run)s,"
+    " %(reviewed)s,"
+    " %(record)s, %(proof)s, %(reason)s, %(old_base)s, %(new_base)s, %(at)s) ON CONFLICT DO NOTHING RETURNING run"
 )
 
 

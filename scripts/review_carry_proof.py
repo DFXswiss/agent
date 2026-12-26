@@ -13,16 +13,28 @@ clone (call it by its path from there), needs only Python and Git, and writes no
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import subprocess
 import sys
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src" / "agent_hub" / "pulls"))
 
-import own_change  # noqa: E402 - the comparison alone, so the script needs no installed hub
+def comparison() -> ModuleType:
+    """`agent_hub.pulls.own_change` by its path: the comparison alone, so the script needs no installed hub."""
+    path = Path(__file__).resolve().parents[1] / "src" / "agent_hub" / "pulls" / "own_change.py"
+    spec = importlib.util.spec_from_file_location("review_carry_own_change", path)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module  # a dataclass looks its module up while the module runs
+    spec.loader.exec_module(module)
+    return module
 
+
+own_change = comparison()
 LISTS = frozenset(
     {
         "docs/test-results.csv",
@@ -47,7 +59,7 @@ def holds(*arguments: str) -> bool:
     return subprocess.run(["git", *arguments], capture_output=True, check=False).returncode == 0
 
 
-def files(base: str, head: str) -> list[own_change.File]:
+def files(base: str, head: str) -> list[Any]:
     """The own change of `head` against its merge base `base`, one entry per file."""
     fields = git("diff", "--no-ext-diff", "-M", "--name-status", "-z", base, head).split("\0")
     found = []
@@ -75,7 +87,7 @@ def blob(revision: str, path: str) -> str | None:
 
 
 def walk(reviewed: str, head: str, base: str) -> str | None:
-    """Why the commits from `head` back to `reviewed` are more than merges of the base branch; None when they are not."""
+    """Why the commits from `head` back to `reviewed` are more than merges of the base branch, None if they are not."""
     commit = head
     for _ in range(MAX_STEPS):
         if commit == reviewed:

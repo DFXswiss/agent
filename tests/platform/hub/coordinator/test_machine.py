@@ -1455,6 +1455,22 @@ def test_a_new_head_waits_for_the_judgement_a_while() -> None:
     assert moved.order.kind == "review_2"  # no longer in `observe`: no wait
 
 
+def test_a_new_head_waits_for_the_hub_s_comparison_a_while() -> None:
+    """ADR-2930: while the hub compares a newly observed head with the head a clean review record names, no review of
+    that run is ordered, at most `CARRY_WAIT`; a carried record is the head's review, a lapsed one gets its job."""
+    found = facts(records=True, carry_on=False, comparing=frozenset({1, 2}))
+    start = observed()
+    assert step(found, start) == step(found, start, machine.CARRY_WAIT) == start
+    late = step(found, start, machine.CARRY_WAIT + timedelta(seconds=1))
+    assert late.order is not None
+    assert late.order.kind == "review_1"
+    lapsed = step(replace(found, comparing=frozenset()), start)
+    assert lapsed.order is not None
+    assert lapsed.order.kind == "review_1"
+    both = step(replace(found, comparing=frozenset(), review1=clean(1), review2=clean(2), ci="pending"), start)
+    assert both.order is None or not both.order.kind.startswith("review_")
+
+
 def test_a_carried_review_1_without_light_checks_gets_the_head_its_own() -> None:
     """ADR-902 starts the light checks on a Review 1 comment of the head: when they have no run `LIGHT_WAIT` after the
     judgement, the head gets its own Review 1, and the carried one no longer counts for it."""

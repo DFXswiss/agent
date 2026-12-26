@@ -253,8 +253,9 @@ INSERT_OUTSIDE_RECORD: LiteralString = (
 INSERT_CARRIED: LiteralString = (
     "INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id, at, run,"
     " passes, models, blockers, todos, hints, automerge_class, " + CARRIED_COLUMNS + ") SELECT %(id)s,"
-    " r.org_id, r.wg_id, r.repo_id, r.number, 'carried_review', %(head)s, r.session_id, r.task_id, %(now)s, r.run, r.passes, r.models, 0,"
-    " 0, 0, r.automerge_class, r.id, r.head_sha, %(proof)s FROM hub.pull_record r WHERE r.id = %(record)s"
+    " r.org_id, r.wg_id, r.repo_id, r.number, 'carried_review', %(head)s, r.session_id, r.task_id,"
+    " %(now)s, r.run, r.passes, r.models, 0, 0, 0, r.automerge_class, r.id, r.head_sha, %(proof)s"
+    " FROM hub.pull_record r WHERE r.id = %(record)s"
     " AND r.org_id = %(org)s AND r.kind = 'review' AND r.blockers = 0 RETURNING " + READ_COLUMNS
 )
 """The copy of a clean review record for a later head (`carry_record`; the review by its primary key): its giver and
