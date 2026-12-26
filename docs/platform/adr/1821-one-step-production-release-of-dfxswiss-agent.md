@@ -456,7 +456,8 @@ There is no feature switch.
   - the text is a release text of section 3, issued in the past, and the present lies before its `not-after`;
   - at least one approval verifies over exactly this text, in the form and the namespace of section 4, with the person present and verified, by a key the operators named; any other signature neither helps nor harms;
   - the commit GitHub serves is the merge of exactly the approved base and head, with exactly the approved tree;
-  - the commit contains the release installed now, and the last one this service started to install, however that ended: an old approval never brings an older release back.
+  - the commit contains the release installed now, and the last one this service or an operator's release command started to install, however that ended: an old approval never brings an older release back.
+    The release command notes that commit in a root-owned file beside the service's configuration before it switches; an operator who installs an older release by hand lowers this note.
 - **A refusal changes nothing.**
   The first check that fails ends the order with its reason, the hub stores it, the command prints it in one sentence, and the rollout stops at that device.
   The other devices stay as they are.
@@ -466,11 +467,14 @@ There is no feature switch.
   That script is the existing update: it waits for the operations, keeps the running VMs and their sessions, and goes back to the previous release by itself when the new one does not come up.
 - **The result.**
   The service writes `started`, then `done` or `failed`, bound to the digest of the order and, once it started, to the request; the runner posts it to `POST /v1/device/release-update/report`.
+  It does so also when the hub names no order any more, because the service may have started or refused it just before, and after a restart for the request the service names.
+  An order the service cannot read has no digest: the runner reports `order_unreadable` only when the service said so after the runner wrote this order, and never after another result of the same request.
   `done` is the device's claim: the command answers 0 only when the device is also connected with the release its runner must run now.
   An order the device does not start within 15 minutes fails as `not_started`, and so does the rollout.
   The hub names it for 13 minutes, and the service starts only an order the runner confirmed with the hub within the last minute, so none starts after it failed.
   An update that does not report its end within 70 minutes after its start fails as `not_ended`: its state is unknown, and the rollout stops.
   A run that was cut off ends as `interrupted` and is never resumed.
+  The service ends an update that still runs after two hours with every process it started (`update_timeout`), so it takes the next order.
 - **The first device.**
   The first device of the rollout updates, runs the canary task of section 13 and only then the next device is ordered.
 - **Installed once by an operator.**

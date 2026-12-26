@@ -579,6 +579,7 @@ An empty `RELEASE_APPROVERS` names no key and changes nothing on a Mac: the serv
 - **Where to look.**
   The release page and the output of `agent-hub release update` name the reason.
   On the Mac `result.json` in the same directory holds the state, the reason and the exit code of the last order, and `/var/log/agent-runner-release.log` the lines of the update itself.
+  `floor` beside it names the last release the release command of §1 started to install, and `floor` in `result.json` the last one the service did; the service takes no release older than either.
   `/var/log/agent-runner-update.log` is the service's own log: one line per order, or why the service is not ready.
   A report can get lost, so after `not_started` the state in `result.json` counts.
 
@@ -592,11 +593,12 @@ An empty `RELEASE_APPROVERS` names no key and changes nothing on a Mac: the serv
 | `signature_missing`, `signature_invalid` | do not install by hand: find out where the approval was changed first |
 | `approval_expired`, `approval_future` | approve again; for `approval_future` check the clock of the Mac |
 | `commit_mismatch`, `tree_mismatch`, `other_device`, `order_invalid`, `order_unreadable` | do not install by hand: the hub handed out something nobody approved, or the file was changed on the Mac |
-| `older_than_installed` | the approval is of an older release than the Mac runs: nothing to do for an old request, otherwise compare both commits |
+| `older_than_installed` | a newer release runs on the Mac or was last started there: ignore an old request, else compare the commits |
 | `installed_unknown` | `current` names no release: §4, `not_switched_over` |
 | `already_run` | this Mac tried this request before: release again, or use the release command of §1 |
 | `fetch_failed` | the Mac did not reach GitHub: check its network, then use the release command of §1 |
 | `interrupted` | the Mac or the service ended during the update: look at the release log, then use the release command of §1 |
+| `update_timeout` | the update hung for two hours and was ended: look at the release log, then at §4 (`switch_unfinished`) |
 | another reason | a line of `runner_update.py`, see §4 (a `+` in it reads `_` here) |
 
 ## 3. The hub's side
@@ -665,6 +667,12 @@ The daily backup and the organization exports
 - Line: `reason=update_python` (phase `images`, exit 4)
   - Meaning: root does not start the Python of the release command for the update service (§2.4): it, a link to it or a directory above it belongs to someone else than root or the signed-in administrator, or others can write there
   - Action: the new runner runs, the update service stays as it was; sign in as the administrator who owns the Python (Homebrew's owner), or correct owner and mode of the path, then release again
+- Line: `reason=update_path` (phase `images`, exit 4)
+  - Meaning: root does not look programs up in the daemon's `PATH` for the update service (§2.4): one of its directories, a link to it or a directory above it belongs to someone else than root or the signed-in administrator, or others can write there; a directory that does not exist is fine
+  - Action: the new runner runs, the update service stays as it was; correct owner and mode of the directory, or take it out of the daemon's `PATH` (runner-installation.md §1), then release again
+- Line: `reason=update_floor` (phase `switch`, exit 1)
+  - Meaning: the release could not be noted beside the update service's configuration (§2.4)
+  - Action: nothing changed; check the disk and the directory `/Library/Application Support/DFXAgentRunner/update`, then release again
 - Line: `reason=update_download` (phase `images`, exit 4)
   - Meaning: `self_update.py` of the release did not come from GitHub
   - Action: the new runner runs, the update service stays as it was; check the device's way to `raw.githubusercontent.com`, then release again

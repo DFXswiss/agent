@@ -134,7 +134,7 @@ import tarfile
 import time
 import urllib.request
 import zlib
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, NoReturn
@@ -212,6 +212,8 @@ ADMIN_GROUPS = (0, 80)
 """`wheel` and `admin` of macOS: whoever is in them is root by `sudo` anyway (`foreign_python`)."""
 MAX_LINKS = 40
 MAX_SCRIPT = 1024 * 1024
+UPDATE_FLOOR = "floor"
+"""Below `UPDATE_BASE`: the last release a release command started to install (`self_update.py` `Place.floor`)."""
 UPDATE_ORDER = Path("release/order.json")
 """Below the runner home: the order the runner wrote from the hub's answer (`agent_runner.install.release_order`)."""
 APPROVER = re.compile(r"SHA256:[A-Za-z0-9+/]{43}")
@@ -430,27 +432,68 @@ def mounted(path: Path) -> bool:
         raise Red("workvm_volume_unreadable") from None
 
 
-def foreign_python(python: str, home: Path, admin: str | None) -> bool:
-    """Whether root may start this Python: it, every link on the way to it and every directory above them belongs to
-    root or to the administrator the release command names, and nobody else can write there. Homebrew's own directories
-    are writable by the group of the administrators; such a group is accepted only while the runner account (the owner
-    of `home`) is not in it."""
+def passed(path: Path) -> Iterator[tuple[Path, os.stat_result]]:
+    """Every place the system passes on the way to `path`, with its own state: each directory, each link, also one
+    between two directories, and the end. A place that is not there is a `FileNotFoundError` after all before it; a
+    relative path and more than `MAX_LINKS` links are an `OSError`."""
+    if not path.is_absolute():
+        raise OSError("not an absolute path")
+    place, rest, links = Path("/"), list(path.parts[1:]), 0
+    yield place, place.lstat()
+    while rest:
+        name = rest.pop(0)
+        if name == "..":
+            place = place.parent  # `place` is never a link
+            continue
+        state = (place / name).lstat()
+        yield place / name, state
+        if not stat.S_ISLNK(state.st_mode):
+            place = place / name
+            continue
+        links += 1
+        if links > MAX_LINKS:
+            raise OSError("too many links")
+        target = Path(os.readlink(place / name))
+        rest[:0] = target.parts[1:] if target.is_absolute() else target.parts
+        place = Path("/") if target.is_absolute() else place
+
+
+def guarded(paths: Sequence[str], home: Path, admin: str | None, *, missing: bool = False) -> bool:
+    """Whether root may use these paths: every place on the way to them (`passed`) belongs to root or to the
+    administrator the release command names, and nobody else can write there. Homebrew's own directories are writable
+    by the group of the administrators; such a group is accepted only while the runner account (the owner of `home`)
+    is not in it. With `missing` a path may be absent: only those same accounts could make it."""
     runner = pwd.getpwuid(home.stat().st_uid)
     owners, groups = {0}, set(os.getgrouplist(runner.pw_name, runner.pw_gid))
     with contextlib.suppress(KeyError):
         owners |= {pwd.getpwnam(admin).pw_uid} if admin else set()
     if runner.pw_uid in owners:
         return False
-    steps = [Path(python)]
-    while steps[-1].is_symlink() and len(steps) < MAX_LINKS:
-        steps.append(Path(os.path.normpath(steps[-1].parent / os.readlink(steps[-1]))))
-    for start in (*steps, Path(os.path.realpath(python))):
-        for path in (start, *start.parents):
-            found = path.stat()
-            shared = found.st_mode & 0o020 and (found.st_gid not in ADMIN_GROUPS or found.st_gid in groups)
-            if found.st_uid not in owners or found.st_mode & 0o002 or shared:
+    for path in paths:
+        try:
+            for _place, found in passed(Path(path)):
+                shared = found.st_mode & 0o020 and (found.st_gid not in ADMIN_GROUPS or found.st_gid in groups)
+                # the modes of a link say nothing: whoever can write its directory can replace it
+                writable = not stat.S_ISLNK(found.st_mode) and (found.st_mode & 0o002 or shared)
+                if found.st_uid not in owners or writable:
+                    return False
+        except FileNotFoundError:
+            if not missing:
                 return False
+        except OSError:
+            return False
     return True
+
+
+def foreign_python(python: str, home: Path, admin: str | None) -> bool:
+    """Whether root may start this Python (`guarded`)."""
+    return guarded([python], home, admin)
+
+
+def foreign_path(value: str, home: Path, admin: str | None) -> bool:
+    """Whether root may look programs up in every directory of this `PATH` (`guarded`); one that is not there is none
+    of the runner account either."""
+    return guarded(value.split(":"), home, admin, missing=True)
 
 
 @dataclass
@@ -480,6 +523,7 @@ class System:
     update_base: Path = UPDATE_BASE
     update_plist: Path = UPDATE_PLIST
     foreign_python: Callable[[str, Path, str | None], bool] = foreign_python
+    foreign_path: Callable[[str, Path, str | None], bool] = foreign_path
     executable: Callable[[Path], bool] = lambda path: os.path.isfile(path) and os.access(path, os.X_OK)
     """Whether a program lies at `path` (`pg_ctl` on the hub host)."""
 
@@ -1466,10 +1510,12 @@ def unchanged(device: Device, sha: str, previous: str, started: float) -> None:
 def checked(device: Device, sha: str) -> bool:
     """What a switch reads before anything changes: on the hub host the login image (`login_image`, red when every
     login would fail after the switch), then whether the release migrates the store (`Plan.store`, read before the
-    switch record exists: `plan` refuses it)."""
+    switch record exists: `plan` refuses it). Last it notes the release for the update service (`update_floor`)."""
     if device.systemd:
         login_image(device, sha)
-    return plan(device, sha).store
+    migrates = plan(device, sha).store
+    update_floor(device, sha)
+    return migrates
 
 
 def link_release(device: Device, sha: str) -> None:
@@ -1809,10 +1855,15 @@ def update_config(device: Device) -> bytes | None:
     return json.dumps(document, sort_keys=True).encode("utf-8")
 
 
+def update_path(device: Device) -> str:
+    """The `PATH` of the update service: the runner daemon's, checked before the service gets it (`foreign_path`)."""
+    return device.env.get("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
+
+
 def update_plist(device: Device) -> bytes:
     """The LaunchDaemon of the update service: root, once a minute, with a Python the runner account cannot change and
     the environment `runner_update.py` needs (`PATH`, and `SUDO_USER` for Claude Code on the host, `System.admin`)."""
-    env = {"PATH": device.env.get("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")}
+    env = {"PATH": update_path(device)}
     admin = device.system.admin()
     if admin and ACCOUNT.fullmatch(admin):
         env["SUDO_USER"] = admin
@@ -1868,6 +1919,19 @@ def replace_file(path: Path, content: bytes, mode: int) -> None:
     os.replace(fresh, path)
 
 
+def update_floor(device: Device, sha: str) -> None:
+    """Note the release this command starts to install where the runner account cannot change it: the update service
+    takes no release that does not hold it, whatever becomes of this one (ADR-1821 section 14). A device without the
+    service gets it with the service."""
+    base = device.system.update_base
+    if device.systemd or not (base / "config.json").exists():
+        return
+    try:
+        replace_file(base / UPDATE_FLOOR, sha.encode("ascii"), 0o644)
+    except OSError:
+        raise Red("update_floor") from None
+
+
 def update_service(device: Device, sha: str) -> str:
     """The update service of a Mac at the release (ADR-1821 section 14): `not_configured` until a release command names
     the approval keys (`RELEASE_APPROVERS`), `current` when nothing differs, else its script - downloaded as root at
@@ -1884,6 +1948,8 @@ def update_service(device: Device, sha: str) -> str:
     home, admin = Path(device.env["AGENT_RUNNER_HOME"]), device.system.admin()
     if not device.system.foreign_python(device.python, home, admin):
         raise Red("update_python", EXIT_IMAGES)
+    if not device.system.foreign_path(update_path(device), home, admin):
+        raise Red("update_path", EXIT_IMAGES)
     try:
         script = device.system.fetch(UPDATE_URL.format(sha=sha), MAX_SCRIPT)
     except Red:
@@ -1892,6 +1958,7 @@ def update_service(device: Device, sha: str) -> str:
     try:
         base.mkdir(mode=0o755, parents=True, exist_ok=True)
         replace_file(base / "self_update.py", script, 0o644)
+        replace_file(base / UPDATE_FLOOR, sha.encode("ascii"), 0o644)
         replace_file(base / "config.json", config, 0o644)
         replace_file(plist, update_plist(device), 0o644)
     except OSError:

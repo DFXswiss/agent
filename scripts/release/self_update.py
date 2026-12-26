@@ -28,14 +28,17 @@ own ID and where the runner keeps its order and its active release.
 
 Then `runner_update.py` of exactly that commit runs as `all --commit <commit>`, without any other argument: it waits for
 the operations, keeps the running VMs and sessions and goes back to the previous release by itself when the new one does
-not come up. The commit is the floor of every later order from that moment on (`floor`), whatever becomes of the update.
+not come up. The commit is the floor of every later order from that moment on (`floor`), whatever becomes of the update;
+so is the last release a release command started to install (`Place.floor`, written by `runner_update.py`).
 
 An order counts only while the runner confirms it with the hub (`FRESH`), looked at before the checks and again before
 the installation, so one the hub gave up changes nothing. **The result** (`result.json`, root-owned, readable) names
 the order by its digest and, once it started, by its request, so the runner reports only what belongs to its own order:
 `started`, `done` or `failed` with the reason and the exit code, and the release the runner runs after a done update. An
-order that ended is never tried again; one the service did not survive ends `interrupted`. A service that cannot trust
-or read its own files does nothing and leaves `not-ready` beside them; the runner reports it as `service_not_ready`.
+order that ended is never tried again; one the service did not survive ends `interrupted`. An order it cannot read is
+said again at every run, so the time of the result shows that it is about the order that lies there now. A service that
+cannot trust or read its own files does nothing and leaves `not-ready` beside them; the runner reports it as
+`service_not_ready`.
 """
 
 from __future__ import annotations
@@ -47,6 +50,7 @@ import hashlib
 import json
 import os
 import re
+import signal
 import stat
 import struct
 import subprocess
@@ -69,9 +73,13 @@ MAX_SIGNATURES = 20
 MAX_SIGNATURE = 16384
 FETCH_TRIES = 3
 FETCH_PAUSE_S = 20
-COMMAND_S = 240
+COMMAND_S = 180
 """The longest one git or ssh-keygen command may take: every try of a fetch ends before the hub gives the order up
-(`agent_hub.release.update.SERVE_MAX`)."""
+(`agent_hub.release.update.SERVE_MAX`), also when the order lay there two minutes before the service looked."""
+INSTALL_S = 2 * 60 * 60
+"""The longest an update may take, well after the hub (`agent_hub.release.update.END_MAX`) and the rollout gave it up:
+it is killed then, so a step that hangs never keeps the service from every later order."""
+KILLED_S = 10
 FRESH = timedelta(minutes=1)
 """How long ago the runner may have confirmed the order (its file's time); it does so every 15 seconds while the hub
 names the update."""
@@ -171,6 +179,11 @@ class Place:
         return self.base / "not-ready"
 
     @property
+    def floor(self) -> Path:
+        """The last release a release command started to install, written by `runner_update.py` as root."""
+        return self.base / "floor"
+
+    @property
     def script(self) -> Path:
         return self.base / "runner_update.py"
 
@@ -223,6 +236,8 @@ class Config:
     approvers: frozenset[str]
     order: Path
     current: Path
+    floor: str | None = None
+    """The commit of `Place.floor`; None without that file."""
 
 
 def load_config(place: Place) -> Config:
@@ -234,7 +249,18 @@ def load_config(place: Place) -> Config:
         raise ValueError("config")
     if not all(path.is_absolute() for path in paths):
         raise ValueError("config")
-    return Config(device, frozenset(approvers), *paths)
+    return Config(device, frozenset(approvers), paths[0], paths[1], load_floor(place))
+
+
+def load_floor(place: Place) -> str | None:
+    """The commit of `Place.floor`; None without the file, a `ValueError` when it holds anything else."""
+    try:
+        found = read_trusted(place, place.floor).decode("ascii")
+    except FileNotFoundError:
+        return None
+    if not SHA.fullmatch(found):
+        raise ValueError("floor")
+    return found
 
 
 def load_result(place: Place) -> dict[str, Any]:
@@ -431,6 +457,30 @@ def check_signatures(place: Place, config: Config, order: Order) -> None:
 # --- the commit ---------------------------------------------------------------------------------------------------
 
 
+def bounded(
+    argv: Sequence[str], env: Mapping[str, str], cwd: Path, seconds: float, stdin: bytes = b""
+) -> subprocess.CompletedProcess[bytes] | None:
+    """A command that ends within `seconds`; one that does not is killed with every process it started: None."""
+    with subprocess.Popen(
+        list(argv),
+        env=env,
+        cwd=cwd,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        start_new_session=True,
+    ) as process:
+        try:
+            stdout, stderr = process.communicate(stdin, timeout=seconds)
+        except subprocess.TimeoutExpired:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(process.pid, signal.SIGKILL)
+            with contextlib.suppress(subprocess.TimeoutExpired):  # a process that left the group may hold the output
+                process.communicate(timeout=KILLED_S)
+            return None
+    return subprocess.CompletedProcess(list(argv), process.returncode, stdout, stderr)
+
+
 def command(place: Place, argv: Sequence[str], stdin: bytes = b"") -> subprocess.CompletedProcess[bytes]:
     """A command in the service's own directory with an environment of its own; one that hangs counts as failed."""
     env = {
@@ -442,11 +492,10 @@ def command(place: Place, argv: Sequence[str], stdin: bytes = b"") -> subprocess
         "GIT_NO_REPLACE_OBJECTS": "1",
     }
     try:
-        return subprocess.run(
-            list(argv), input=stdin, env=env, cwd=place.base, capture_output=True, check=False, timeout=COMMAND_S
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return subprocess.CompletedProcess(list(argv), 124, b"", b"")
+        done = bounded(argv, env, place.base, COMMAND_S, stdin)
+    except OSError:
+        done = None
+    return done or subprocess.CompletedProcess(list(argv), 124, b"", b"")
 
 
 def git(place: Place, *args: str) -> subprocess.CompletedProcess[bytes]:
@@ -506,8 +555,8 @@ def running(config: Config) -> str | None:
 
 def check_commit(place: Place, config: Config, order: Order, release: Release, floor: str | None) -> bytes:
     """That the commit is the approved merge and contains what is installed: the commit `current` names, and the last
-    one this service started to install (`floor`), which the runner account cannot change. The release's
-    `runner_update.py`."""
+    ones this service (`floor`) and a release command (`Config.floor`) started to install, which the runner account
+    cannot change. The release's `runner_update.py`."""
     fetch(place, order.commit)
     found = git(place, "show", "--no-patch", "--format=%T %P", order.commit)
     tree, *parents = found.stdout.decode("ascii", "replace").split() or [""]
@@ -515,7 +564,7 @@ def check_commit(place: Place, config: Config, order: Order, release: Release, f
         raise Refused("commit_mismatch")
     if tree != release.tree:
         raise Refused("tree_mismatch")
-    for known in {installed(config), floor or order.commit}:
+    for known in {installed(config), floor or order.commit, config.floor or order.commit}:
         # a commit the approved history does not hold is a newer or a foreign one
         if git(place, "merge-base", "--is-ancestor", known, order.commit).returncode != 0:
             raise Refused("older_than_installed")
@@ -541,19 +590,24 @@ def check(place: Place, config: Config, content: bytes, last: Mapping[str, Any])
     if now >= release.not_after:
         raise Refused("approval_expired")
     check_signatures(place, config, order)
-    return order, check_commit(place, config, order, release, last.get("floor"))
+    script = check_commit(place, config, order, release, last.get("floor"))
+    if place.now() >= release.not_after:  # it may have expired while the commit was fetched
+        raise Refused("approval_expired")
+    return order, script
 
 
 def install(place: Place, commit: str, script: bytes) -> None:
-    """Run the release's `runner_update.py` for exactly the approved commit, without any other argument."""
+    """Run the release's `runner_update.py` for exactly the approved commit, without any other argument, for at most
+    `INSTALL_S` (`update_timeout`)."""
     write_file(place.script, script, 0o600)
     env = {name: place.env[name] for name in ("PATH", "SUDO_USER") if name in place.env}
     argv = [sys.executable, "-I", str(place.script), "all", "--commit", commit]
-    done = subprocess.run(argv, env=env, cwd="/", stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False)
+    done = bounded(argv, env, Path("/"), INSTALL_S)
+    if done is None:
+        raise Refused("update_timeout")
     if done.returncode != 0:
-        reasons = [
-            found.group(1).lower().replace("+", "_")[:64] for found in map(RED.match, done.stdout.splitlines()) if found
-        ]
+        lines = done.stdout.decode("utf-8", "replace").splitlines()
+        reasons = [found.group(1).lower().replace("+", "_")[:64] for found in map(RED.match, lines) if found]
         raise Refused(reasons[-1] if reasons else "update_failed", done.returncode & 0xFF)
 
 
@@ -588,7 +642,7 @@ def run(place: Place) -> dict[str, Any] | None:
     if content is None:
         return None
     digest = hashlib.sha256(content).hexdigest()
-    if last.get("order") == digest:
+    if content and last.get("order") == digest:
         return None
     result: dict[str, Any] = {**kept, "order": digest, "request": None, "state": "failed", "reason": None, "exit": None}
     try:

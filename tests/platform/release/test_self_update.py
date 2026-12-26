@@ -11,10 +11,12 @@ stub that writes down how it was called; every refusal is proven by that it was 
 | a key the operators did not name, also beside the allowed one's broken signature | refused |
 | an expired approval, one from the future | refused |
 | another commit, another tree, a commit with other parents, one GitHub does not have | refused |
-| an older release, by `current` and by the last one this service installed | refused |
+| an older release, by `current`, by the last one this service installed and by an operator's newer one | refused |
 | an order for another device, a free argument, a changed request, a broken file | refused |
 | the same release again, one interrupted before | never run again |
 | an order the hub no longer names, before or during the checks | nothing runs, nothing is stored |
+| an approval that expires during the checks | refused |
+| a command or an update that hangs | ended with every process it started; the next order counts |
 | the release's update fails | its reason and exit code; nothing is tried again |
 """
 
@@ -30,6 +32,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import time
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -297,6 +300,20 @@ def test_an_expired_approval(bench: Bench) -> None:
     bench.refused(bench.ask(), "approval_expired")
 
 
+def test_an_approval_that_expires_during_the_checks(bench: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
+    fetch = su.fetch
+
+    def slow(*args: Any) -> None:
+        fetch(*args)
+        bench.now = ISSUED + timedelta(hours=24)
+
+    monkeypatch.setattr(su, "fetch", slow)
+    bench.now = ISSUED + timedelta(hours=24) - timedelta(seconds=30)
+    found = bench.run(bench.ask())
+    assert (found["state"], found["reason"], found["floor"]) == ("failed", "approval_expired", None)
+    assert bench.calls() == []
+
+
 def test_an_approval_from_the_future(bench: Bench) -> None:
     bench.now = ISSUED - su.SKEW - timedelta(seconds=1)
     bench.refused(bench.ask(), "approval_future")
@@ -354,6 +371,27 @@ def test_a_runner_account_that_moves_current_back_opens_no_way_to_an_older_relea
     found = bench.run(bench.ask())
     assert (found["state"], found["reason"], found["floor"]) == ("failed", "older_than_installed", newer)
     assert [arguments[-1] for arguments, _env, _isolated in bench.calls()] == [newer]
+
+
+def test_a_release_command_opens_no_way_to_an_older_release(bench: Bench) -> None:
+    """An operator installs a newer release by hand; the runner account moves `current` back and writes an approval
+    again that is still valid. The release command's own note (`Place.floor`) holds."""
+    older = bench.ask()
+    newer = bench.commit("newer", bench.merge, bench.commit("next", bench.head))
+    bench.place.floor.write_text(newer, encoding="ascii")
+    bench.place.floor.chmod(0o644)
+    bench.switch(bench.installed)
+    bench.refused(older, "older_than_installed")
+    assert bench.run(bench.ask(newer))["state"] == "done"
+
+
+@pytest.mark.parametrize("content", ["", "main", "A" * 40, "\u00e9"])
+def test_a_note_of_the_release_command_that_names_no_commit_stops_the_service(bench: Bench, content: str) -> None:
+    bench.place.floor.write_text(content, encoding="utf-8")
+    bench.place.floor.chmod(0o644)
+    with pytest.raises(ValueError, match=r"floor|ascii"):
+        bench.run(bench.ask())
+    assert bench.calls() == []
 
 
 @pytest.mark.parametrize("ending", ["red", "interrupted"])
@@ -439,8 +477,23 @@ def test_an_order_given_up_during_the_checks_is_not_started(
 
 def test_every_try_of_a_fetch_ends_before_the_hub_gives_the_order_up() -> None:
     longest = su.FETCH_TRIES * su.COMMAND_S + (su.FETCH_TRIES - 1) * su.FETCH_PAUSE_S
-    assert longest < update.SERVE_MAX.total_seconds()
+    assert longest + 2 * 60 < update.SERVE_MAX.total_seconds()  # two minutes until the service looked
     assert update.SERVE_MAX + su.FRESH < update.START_MAX
+
+
+def test_a_command_that_hangs_ends_with_every_process_it_started(bench: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`git` fetches in processes of its own: none of them goes on after the limit."""
+    monkeypatch.setattr(su, "COMMAND_S", 0.5)
+    child = bench.place.base / "child"
+    done = su.command(bench.place, ["/bin/sh", "-c", f"sleep 60 & echo $! > '{child}'; wait"])
+    assert done.returncode == 124
+    pid = int(child.read_text())
+    for _ in range(100):  # init takes the killed child over and ends it
+        stat_file = Path(f"/proc/{pid}/stat")
+        if not stat_file.exists() or stat_file.read_text().rsplit(")", 1)[1].split()[0] == "Z":
+            return
+        time.sleep(0.05)
+    pytest.fail("the child lives on")
 
 
 def test_a_clone_whose_making_or_fetch_failed_is_made_anew(bench: Bench) -> None:
@@ -519,6 +572,16 @@ def test_an_order_that_is_no_plain_file(bench: Bench, make: Callable[[Path], obj
     assert (found["state"], found["reason"]) == ("failed", "order_unreadable")
 
 
+def test_an_unreadable_order_is_said_again_at_every_run(bench: Bench) -> None:
+    """The runner tells by the time of the result that it is about the order that lies there now."""
+    bench.order.mkdir()
+    bench.confirm()
+    su.run(bench.place)
+    os.utime(bench.place.result, (1, 1))
+    su.run(bench.place)
+    assert bench.place.result.stat().st_mtime > 1
+
+
 def test_an_order_below_a_linked_directory_is_not_read(bench: Bench) -> None:
     """The runner account may not let root read for it: neither through a directory it links nor a file of others."""
     elsewhere = bench.runner / "elsewhere"
@@ -575,6 +638,29 @@ def test_a_failed_update_names_its_reason_and_what_the_exit_code_says(bench: Ben
     assert (found["state"], found["reason"], found["exit"], found["floor"]) == ("failed", "daemon_ready", 2, merge)
     assert su.run(bench.place) is None
     assert len(bench.calls()) == 1
+
+
+def test_an_update_that_hangs_ends_and_the_service_takes_the_next_order(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    script = "import time\ntime.sleep(60)\n"
+    monkeypatch.setattr(su, "INSTALL_S", 0.5)
+    with monkeypatch.context() as patched:
+        write = su.write_file
+        patched.setattr(
+            su,
+            "write_file",
+            lambda path, content, mode: write(path, script.encode() if path == bench.place.script else content, mode),
+        )
+        found = bench.run(bench.ask())
+    assert (found["state"], found["reason"], found["exit"]) == ("failed", "update_timeout", None)
+    monkeypatch.setattr(su, "INSTALL_S", 60)
+    newer = bench.commit("newer", bench.merge, bench.commit("next", bench.head))
+    assert bench.run(bench.ask(newer))["state"] == "done"
+
+
+def test_an_update_ends_after_the_hub_gave_it_up() -> None:
+    assert update.END_MAX.total_seconds() < su.INSTALL_S
 
 
 def test_a_reason_of_two_parts_reaches_the_hub_in_its_form(bench: Bench) -> None:

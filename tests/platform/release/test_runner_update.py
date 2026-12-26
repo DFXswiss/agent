@@ -264,6 +264,7 @@ class FakeDevice:
         self.service_calls: list[str] = []
         """The `launchctl` actions on the update service that change something."""
         self.python_foreign = True
+        self.path_foreign = True
 
     @property
     def pid(self) -> Path:
@@ -302,6 +303,7 @@ class FakeDevice:
             update_base=self.service,
             update_plist=self.service.with_suffix(".plist"),
             foreign_python=lambda _python, _home, _admin: self.python_foreign,
+            foreign_path=lambda _path, _home, _admin: self.path_foreign,
         )
 
     def fetch(self, url: str, limit: int) -> bytes:
@@ -3435,7 +3437,9 @@ def test_the_first_release_command_that_names_the_keys_installs_the_update_servi
     assert plist["EnvironmentVariables"] == {"PATH": "/usr/bin", "SUDO_USER": "admin"}
     assert (plist["StartInterval"], plist["RunAtLoad"], "UserName" in plist) == (60, True, False)
     assert mac.service_loaded
-    for path in (mac.service / "self_update.py", mac.service / "config.json", mac.service.with_suffix(".plist")):
+    assert (mac.service / "floor").read_text(encoding="ascii") == NEW
+    files = [mac.service / name for name in ("self_update.py", "config.json", "floor")]
+    for path in (*files, mac.service.with_suffix(".plist")):
         assert stat.S_IMODE(path.stat().st_mode) == 0o644
 
 
@@ -3462,6 +3466,25 @@ def test_a_release_without_keys_keeps_whom_the_device_trusts_and_the_running_ser
     assert (mac.service / "config.json").read_bytes() == trusted
     assert mac.service_calls == []
     assert mac.service_loaded
+
+
+@pytest.mark.parametrize("comes_up", [True, False])
+def test_a_release_command_notes_the_release_it_starts_to_install(mac: FakeDevice, comes_up: bool) -> None:
+    """The update service then takes no older one, also when this release goes back (ADR-1821 section 14)."""
+    assert main(mac, "all", "--commit", NEW) == 0
+    mac.healthy[OTHER] = comes_up
+    assert main(mac, "all", "--commit", OTHER) == (0 if comes_up else 2)
+    assert current(mac) == (OTHER if comes_up else NEW)
+    assert (mac.service / "floor").read_text(encoding="ascii") == OTHER
+
+
+def test_a_release_that_cannot_be_noted_changes_nothing(mac: FakeDevice) -> None:
+    assert main(mac, "all", "--commit", NEW) == 0
+    (mac.service / "floor").unlink()
+    (mac.service / "floor").mkdir()
+    assert main(mac, "all", "--commit", OTHER) == 1
+    assert "reason=update_floor" in line(mac, "release.red ")
+    assert current(mac) == NEW
 
 
 def test_a_changed_key_list_alone_is_work_for_the_host(mac: FakeDevice) -> None:
@@ -3491,6 +3514,10 @@ def _python_of_the_runner(mac: FakeDevice) -> None:
     mac.python_foreign = False
 
 
+def _path_of_the_runner(mac: FakeDevice) -> None:
+    mac.path_foreign = False
+
+
 def _no_device(mac: FakeDevice) -> None:
     (mac.home / "device.json").unlink()
 
@@ -3507,6 +3534,7 @@ def _no_bootstrap(mac: FakeDevice) -> None:
     ("breaks", "reason", "loaded"),
     [
         (_python_of_the_runner, "update_python", False),
+        (_path_of_the_runner, "update_path", False),
         (_no_device, "update_device_unknown", False),
         (_no_download, "update_download", False),
         (_no_bootstrap, "update_bootstrap", False),
@@ -3554,9 +3582,8 @@ def test_root_starts_only_a_python_of_root_or_the_administrator(
     home = Path("/var/runner/agent-runner")
     paths = {str(home): _path_found(RUNNER_UID), **found}
     people = {"runner": RUNNER_UID, "operator": ADMIN_UID}
-    monkeypatch.setattr(ru.Path, "stat", lambda path, **_more: paths.get(str(path), _path_found()))
-    monkeypatch.setattr(ru.Path, "is_symlink", lambda _path: False)
-    monkeypatch.setattr(ru.os.path, "realpath", lambda path: path)
+    for name in ("stat", "lstat"):
+        monkeypatch.setattr(ru.Path, name, lambda path, **_more: paths.get(str(path), _path_found()))
     monkeypatch.setattr(ru.os, "getgrouplist", lambda _name, _gid: groups)
     monkeypatch.setattr(ru.pwd, "getpwuid", lambda uid: SimpleNamespace(pw_uid=uid, pw_name="runner", pw_gid=OTHER_GID))
     monkeypatch.setattr(ru.pwd, "getpwnam", lambda name: SimpleNamespace(pw_uid=people[name]))
@@ -3565,7 +3592,38 @@ def test_root_starts_only_a_python_of_root_or_the_administrator(
     assert result is trusted
 
 
-def test_every_link_on_the_way_to_the_python_counts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+class Owners:
+    """Real directories and links whose owner is root, or the runner account for the paths in `runners`."""
+
+    def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.home, self.monkeypatch = tmp_path / "home", monkeypatch
+        self.home.mkdir()
+        self.runners = {str(self.home)}
+
+    def _state(self, path: Path, **more: Any) -> Any:
+        found = os.stat(path, **more)
+        mode = stat.S_IFMT(found.st_mode) | (0o777 if stat.S_ISLNK(found.st_mode) else 0o755)  # a link's says nothing
+        return _path_found(RUNNER_UID if str(path) in self.runners else 0, mode=mode)
+
+    def ask(self, question: Callable[[str, Path, str | None], bool], value: str) -> bool:
+        def state(path: Path, *, follow_symlinks: bool = True) -> Any:
+            return self._state(path, follow_symlinks=follow_symlinks)
+
+        person = SimpleNamespace(pw_uid=RUNNER_UID, pw_name="runner", pw_gid=OTHER_GID)
+        with self.monkeypatch.context() as patched:
+            patched.setattr(ru.Path, "stat", state)
+            patched.setattr(ru.Path, "lstat", lambda path: self._state(path, follow_symlinks=False))
+            patched.setattr(ru.os, "getgrouplist", lambda _name, _gid: [OTHER_GID])
+            patched.setattr(ru.pwd, "getpwuid", lambda _uid: person)
+            return question(value, self.home, None)
+
+
+@pytest.fixture
+def owners(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Owners:
+    return Owners(tmp_path, monkeypatch)
+
+
+def test_every_link_on_the_way_to_the_python_counts(tmp_path: Path, owners: Owners) -> None:
     """A link of the runner account between two trusted places could be pointed elsewhere later."""
     first, middle, last = (tmp_path / name / "python3" for name in ("first", "middle", "last"))
     for path in (first, middle, last):
@@ -3573,20 +3631,37 @@ def test_every_link_on_the_way_to_the_python_counts(tmp_path: Path, monkeypatch:
     last.touch()
     middle.symlink_to(last)
     first.symlink_to(middle)
-    home, real = tmp_path / "home", Path.stat
-    home.mkdir()
-    bad = {str(home)}
+    assert owners.ask(ru.foreign_python, str(first))
+    for path in (middle, middle.parent):
+        owners.runners = {str(owners.home), str(path)}
+        assert not owners.ask(ru.foreign_python, str(first))
 
-    def stat_of(path: Path, **more: Any) -> Any:
-        mode = stat.S_IFMT(real(path, **more).st_mode) | 0o755  # a link stays one
-        return _path_found(RUNNER_UID if str(path) in bad else 0, mode=mode)
 
-    with monkeypatch.context() as patched:
-        patched.setattr(ru.Path, "stat", stat_of)
-        patched.setattr(ru.os, "getgrouplist", lambda _name, _gid: [OTHER_GID])
-        person = SimpleNamespace(pw_uid=RUNNER_UID, pw_name="runner", pw_gid=OTHER_GID)
-        patched.setattr(ru.pwd, "getpwuid", lambda _uid: person)
-        before = ru.foreign_python(str(first), home, None)
-        bad.add(str(middle.parent))
-        after = ru.foreign_python(str(first), home, None)
-    assert (before, after) == (True, False)
+def test_a_link_between_two_directories_counts(tmp_path: Path, owners: Owners) -> None:
+    """`opt/python3` where `opt` is a link into a directory of the runner account that links on to a trusted one."""
+    real, between, opt = tmp_path / "real", tmp_path / "between", tmp_path / "opt"
+    (real / "bin").mkdir(parents=True)
+    (real / "python3").touch()
+    between.mkdir()
+    (between / "link").symlink_to("../real/bin/..")
+    opt.symlink_to("between/link")
+    assert owners.ask(ru.foreign_python, str(opt / "python3"))
+    for path in (between, between / "link", opt, real / "bin"):
+        owners.runners = {str(owners.home), str(path)}
+        assert not owners.ask(ru.foreign_python, str(opt / "python3"))
+
+
+def test_a_python_that_is_not_there_or_links_in_a_circle_is_not_started(tmp_path: Path, owners: Owners) -> None:
+    (tmp_path / "circle").symlink_to("circle")
+    for value in (str(tmp_path / "missing"), str(tmp_path / "circle"), "python3"):
+        assert not owners.ask(ru.foreign_python, value)
+
+
+def test_root_looks_programs_up_only_where_the_runner_account_cannot_write(tmp_path: Path, owners: Owners) -> None:
+    good, bad, missing = (tmp_path / name for name in ("good", "bad", "missing"))
+    good.mkdir()
+    bad.mkdir()
+    owners.runners.add(str(bad))
+    assert owners.ask(ru.foreign_path, f"{good}:{missing}/bin")
+    for value in (f"{good}:{bad}", f"{bad}/none:{good}", f"{good}:", "", "bin"):
+        assert not owners.ask(ru.foreign_path, value)
