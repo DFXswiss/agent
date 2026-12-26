@@ -14,12 +14,12 @@ from __future__ import annotations
 
 import asyncio
 import selectors
-from collections.abc import Iterator, Mapping
+from collections.abc import Coroutine, Iterator, Mapping
 from typing import Any
 
 
 def descriptor(item: Any) -> Any:
-    """The open descriptor of a file object; a number and a closed file object stay as they are."""
+    """The open descriptor of a file object; a number and a closed socket stay as they are."""
     if isinstance(item, int):
         return item
     number = item.fileno()
@@ -55,5 +55,12 @@ class QuietSelector(selectors.DefaultSelector):
 
 
 def new_loop() -> asyncio.AbstractEventLoop:
-    """The event loop of the daemon (`asyncio.run(..., loop_factory=new_loop)`)."""
+    """The event loop of the daemon (`run`)."""
     return asyncio.SelectorEventLoop(QuietSelector())
+
+
+def run(daemon: Coroutine[Any, Any, int]) -> int:
+    """`asyncio.run` in the daemon's event loop: it takes a loop factory only since Python 3.12, `asyncio.Runner`
+    since 3.11."""
+    with asyncio.Runner(loop_factory=new_loop) as runner:
+        return runner.run(daemon)

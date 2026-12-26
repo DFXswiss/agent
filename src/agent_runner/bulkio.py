@@ -76,7 +76,8 @@ PREFIX = "bulk-io"
 TURN_BYTES = 64 * 1024
 """Largest piece one turn hands on (`in_turn`): what one read of a stream brings (`httpcore`)."""
 PASS_BYTES = 8 * TURN_BYTES
-"""Bulk data of all transfers together the event loop takes in one pass (`turn`)."""
+"""Bulk data of all transfers together the event loop takes in one pass at most (`turn`); a single piece larger than
+that goes in a pass of its own."""
 PIECE_COST = 8 * 1024
 """What a piece counts at least: a small one costs the loop its steps as well."""
 
@@ -232,13 +233,19 @@ class _Turns:
             self.scheduled = True
             loop.call_soon(self.next_pass, loop)
 
+    def fits(self, cost: int) -> bool:
+        return self.taken == 0 or self.taken + cost <= PASS_BYTES
+
     def next_pass(self, loop: asyncio.AbstractEventLoop) -> None:
         self.scheduled, self.taken = False, 0
-        while self.waiting and self.taken < PASS_BYTES:
-            waiter, cost = self.waiting.popleft()
-            if not waiter.done():  # cancelled while it waited
+        while self.waiting:
+            waiter, cost = self.waiting[0]
+            if not waiter.done():  # else cancelled while it waited
+                if not self.fits(cost):
+                    break
                 waiter.set_result(None)
                 self.taken += cost
+            self.waiting.popleft()
         if self.taken:
             self.schedule(loop)
 
@@ -254,7 +261,7 @@ async def turn(size: int) -> None:
     turns = _turns.get(loop)
     if turns is None:
         turns = _turns[loop] = _Turns()
-    if turns.waiting or turns.taken >= PASS_BYTES:
+    if turns.waiting or not turns.fits(cost):
         waiter: asyncio.Future[None] = loop.create_future()
         turns.waiting.append((waiter, cost))
         await waiter

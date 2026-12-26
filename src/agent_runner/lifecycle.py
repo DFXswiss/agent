@@ -194,13 +194,13 @@ def run_daemon(
             interval = sys.getswitchinterval()
             sys.setswitchinterval(SWITCH_INTERVAL_S)  # HOT-52 stage 4: file walks in threads beside the loop
             try:
-                code = asyncio.run(serve(), loop_factory=loopselect.new_loop)
+                code = loopselect.run(serve())
                 closed = True
                 return code
             except Exception as error:
                 if not served:
                     raise
-                # the daemon decided its code; only closing the loop failed - `asyncio.run` starts a thread to shut
+                # the daemon decided its code; only closing the loop failed - the runner starts a thread to shut
                 # down the default executor, which a process out of threads cannot (`selfcheck`): keep the code
                 started.write(f"runner.loop_close_failed code={served[0]} {describe(error)}\n")
                 return served[0]

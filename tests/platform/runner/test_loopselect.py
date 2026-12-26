@@ -55,7 +55,8 @@ async def _wait_once(ours: socket.socket, theirs: socket.socket) -> bytes:
 
 def test_a_wait_for_a_socket_object_does_not_format_it(pair: tuple[Loud, socket.socket]) -> None:
     ours, theirs = pair
-    assert asyncio.run(_wait_once(ours, theirs), loop_factory=loopselect.new_loop) == b"x"
+    with asyncio.Runner(loop_factory=loopselect.new_loop) as runner:
+        assert runner.run(_wait_once(ours, theirs)) == b"x"
     assert Loud.formatted == 0
 
 
@@ -110,7 +111,8 @@ def test_a_guest_socket_gets_large_buffers(monkeypatch: pytest.MonkeyPatch) -> N
 
     directory = Path(tempfile.mkdtemp(prefix="gb", dir="/tmp"))
     try:
-        found = asyncio.run(body(str(directory / "g.sock")), loop_factory=loopselect.new_loop)
+        with asyncio.Runner(loop_factory=loopselect.new_loop) as runner:
+            found = runner.run(body(str(directory / "g.sock")))
     finally:
         shutil.rmtree(directory, ignore_errors=True)
     assert found == {"files": 1, "bytes": 3}

@@ -180,6 +180,32 @@ def test_a_small_piece_counts_as_the_steps_it_costs() -> None:
     assert asyncio.run(taken_at_once(places)) is False
 
 
+def test_pieces_of_mixed_sizes_never_take_more_than_a_pass(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A piece that no longer fits waits for the next pass and keeps its place; one larger than a pass goes alone."""
+    small, full = bulkio.PIECE_COST, bulkio.TURN_BYTES
+    sizes = [full] * 7 + [small, full, small, 2 * bulkio.PASS_BYTES, small, full]
+    passes: list[list[int]] = [[]]
+    real = bulkio._Turns.next_pass
+
+    def next_pass(self: bulkio._Turns, loop: asyncio.AbstractEventLoop) -> None:
+        passes.append([])
+        real(self, loop)
+
+    monkeypatch.setattr(bulkio._Turns, "next_pass", next_pass)
+
+    async def take(size: int) -> None:
+        await bulkio.turn(size)
+        passes[-1].append(size)
+
+    async def body() -> None:
+        await asyncio.gather(*(take(size) for size in sizes))
+
+    asyncio.run(body())
+    taken = [found for found in passes if found]
+    assert taken == [[full] * 7 + [small], [full, small], [2 * bulkio.PASS_BYTES], [small, full]]
+    assert all(sum(found) <= bulkio.PASS_BYTES or len(found) == 1 for found in taken)
+
+
 def test_a_file_sink_uses_up_its_turn_piece_by_piece(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A stream out of a guest comes in pieces of 8 KiB on macOS: one turn each gave it an eighth of the others."""
     turns: list[int] = []

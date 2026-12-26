@@ -2854,6 +2854,9 @@
     "src/agent_runner/logstamp.py": [
       "tests/platform/runner/test_logstamp.py"
     ],
+    "src/agent_runner/loopselect.py": [
+      "tests/platform/runner/test_loopselect.py"
+    ],
     "src/agent_runner/procmem.py": [
       "tests/platform/runner/test_procmem.py",
       "tests/platform/runner/storepool/test_pool.py"
