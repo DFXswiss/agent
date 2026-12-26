@@ -1,0 +1,68 @@
+[
+  {
+    "type": "github.checkout",
+    "params": {
+      "repo": "example-org/heavy-results",
+      "ref": "develop"
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.create_branch",
+    "params": {
+      "repo": "example-org/heavy-results",
+      "branch": "verdict-without-pipe",
+      "from": "develop"
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.commit",
+    "params": {
+      "repo": "example-org/heavy-results",
+      "branch": "verdict-without-pipe",
+      "message": "Start: Read the verdict without a pipe that ends with exit code 141.",
+      "allow_empty": true
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.push",
+    "params": {
+      "repo": "example-org/heavy-results",
+      "branch": "verdict-without-pipe",
+      "commit_sha": "1111111111111111111111111111111111111111"
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.create_pull_request",
+    "params": {
+      "repo": "example-org/heavy-results",
+      "head": "verdict-without-pipe",
+      "base": "develop",
+      "title": "Read the verdict without a pipe that ends with exit code 141",
+      "body": "The verdict's first line is cut in the shell, so no pipe ends with exit code 141.\n\n<details>\nBoth scripts use one function of `scripts/lib.sh`, as CONTRIBUTING.md asks.\n</details>",
+      "draft": true
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.commit",
+    "params": {
+      "repo": "example-org/heavy-results",
+      "branch": "verdict-without-pipe",
+      "message": "Read the verdict without a pipe that ends with exit code 141."
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.push",
+    "params": {
+      "repo": "example-org/heavy-results",
+      "branch": "verdict-without-pipe",
+      "commit_sha": "2222222222222222222222222222222222222222"
+    },
+    "status": "succeeded"
+  }
+]
