@@ -315,6 +315,38 @@ def test_a_relay_that_starts_late_has_the_longest_release_of_a_key_left(tmp_path
     asyncio.run(scene())
 
 
+@pytest.mark.parametrize("same", [False, True], ids=["two-devices", "one-device"])
+def test_a_wait_open_during_the_renewal_survives_it(tmp_path: Path, same: bool) -> None:
+    """A relay that starts late replaces the old stream while a `wait` is open there: the wait is repeated under its ID
+    on the new stream and answered; the job's start and its wait reached the VM once each, and the relay runs on."""
+
+    async def scene() -> tuple[jobs.JobView, SimVm, Hub]:
+        hub = Hub(same=same)
+        vm = SimVm(tmp_path / "vm")
+        shell = hub.placed(vm, tmp_path, spawn=Program(ECHO))
+        now = [0.0]
+        shell.clock = lambda: now[0]
+        spec = jobs.start_input("sleep 2; echo done", [], None)
+        await shell(jobs.start_argv(JOBS[0], "/workspace", None), stdin=spec, timeout=30.0, limit=4096)
+        waiting = asyncio.ensure_future(
+            shell(jobs.wait_argv(JOBS[0], None, 4096, 10), stdin=None, timeout=40.0, limit=8192)
+        )
+        await until(lambda: len(vm.calls) == 2)
+        now[0] = remote.RENEW_SECONDS
+        relay = await asyncio.wait_for(shell.spawn(AGENT), 10.0)
+        assert not waiting.done()
+        answer = await asyncio.wait_for(waiting, 15.0)
+        assert await asyncio.wait_for(drive(relay, b"late"), 10.0) == (b"latetotal 4", 3)
+        await shell.close()
+        return jobs.parse_wait(answer, job_id=JOBS[0], command="sleep 2; echo done", limit=4096), vm, hub
+
+    view, vm, hub = asyncio.run(scene())
+    assert (view.state, view.exit_code, view.output) == ("exited", 0, "done\n")
+    assert [call[3] for call in vm.calls] == ["start", "wait"]
+    assert vm.started[JOBS[0]] == 1
+    assert hub.hints == 2
+
+
 def test_a_key_the_source_did_not_sign_reaches_no_vm(tmp_path: Path) -> None:
     """The target reads the source's keys from its own verified logs: a key record signed by another device ends the
     stream before any call, and the source's call fails after its attempts; the VM sees nothing."""

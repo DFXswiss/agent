@@ -113,7 +113,7 @@ def test_the_ends_pair_by_their_named_roles_whatever_arrives_first(target_first:
         await scene.frame(source, "run.close", "source")
 
     asyncio.run(body())
-    assert source.kinds() == ["run.paired", "run.credit", "run.closed"]
+    assert source.kinds() == ["run.paired", "run.credit"]  # it left itself
     assert target.kinds() == ["run.paired", "run.data", "run.closed"]
     assert target.frames[1]["role"] == "target"
     assert source.frames[1] == {
@@ -294,6 +294,32 @@ def test_an_end_whose_socket_ends_closes_its_transfers() -> None:
     asyncio.run(body())
     assert source.frames[-1]["reason"] == "target_left"
     assert scene.channels.transfers == {}
+
+
+@pytest.mark.parametrize("same_device", [True, False], ids=["one-device", "two-devices"])
+@pytest.mark.parametrize("role", ["source", "target"])
+def test_the_end_that_left_hears_nothing_and_opens_the_phase_again_at_once(role: str, same_device: bool) -> None:
+    """A `run.closed` for the end that left would reach the end it opened again under the same key: only the other end
+    hears that it left, the new end takes the free role at once, and both pair again."""
+    scene, source = Scene(), Sink(A)
+    target = source if same_device else Sink(B)
+    peer = stream.PEER[role]
+    sinks = {"source": source, "target": target}
+
+    async def body() -> None:
+        await scene.pair(source, target)
+        await scene.frame(sinks[role], "run.close", role)
+        await scene.frame(sinks[role], "run.open", role)
+        await scene.frame(sinks[peer], "run.open", peer)
+
+    asyncio.run(body())
+
+    def heard(end: str) -> list[tuple[str, str | None]]:
+        return [(frame["type"], frame.get("reason")) for frame in sinks[end].frames if frame["role"] == end]
+
+    assert heard(role) == [("run.paired", None), ("run.paired", None)]
+    assert heard(peer) == [("run.paired", None), ("run.closed", f"{role}_left"), ("run.paired", None)]
+    assert scene.channels.transfers[(PLACEMENT, "workspace")].paired
 
 
 def test_the_hub_ends_an_unpaired_end_and_a_transfer_past_its_time(monkeypatch: pytest.MonkeyPatch) -> None:

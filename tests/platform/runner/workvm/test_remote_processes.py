@@ -331,6 +331,9 @@ class Stuck:
     async def drain(self) -> None:
         await asyncio.Event().wait()
 
+    def close(self) -> None:
+        """Closed with its process (`spawner.end`)."""
+
 
 @pytest.mark.parametrize("case", ["ended", "refused", "not-started"])
 def test_the_target_keeps_no_input_of_a_process_that_ended(tmp_path: Path, case: str) -> None:

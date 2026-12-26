@@ -116,7 +116,7 @@ import struct
 import tempfile
 import time
 from collections import OrderedDict
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, BinaryIO, Protocol
@@ -1138,6 +1138,14 @@ def _forget(inputs: dict[str, Any], call: str, _done: object) -> None:
     inputs.pop(call, None)
 
 
+def _leave(tasks: Iterable[asyncio.Task[None]], processes: Iterable[_Served]) -> None:
+    """A stream ended: its answers are given up (a call that runs goes on) and its long-lived processes end."""
+    for task in tasks:
+        task.cancel()
+    for process in processes:
+        process.stop()
+
+
 @dataclass
 class _Kept:
     returncode: int
@@ -1231,10 +1239,7 @@ class RemoteServer:
                 task.add_done_callback(tasks.discard)
                 task.add_done_callback(functools.partial(_forget, inputs, call))
         finally:
-            for task in tasks:
-                task.cancel()
-            for process in processes.values():
-                process.stop()
+            _leave(tasks, processes.values())
 
     def _opened(self, header: dict[str, Any], put: Put) -> _Served:
         """A long-lived process, run as a task of the server: it ends its process also after its stream has gone."""

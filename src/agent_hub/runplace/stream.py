@@ -25,7 +25,8 @@ and answers `run.paired` and `run.closed`; `agent_runner.runplace.stream` is the
   or absent receiver only stops its own sender. The hub hands the frame to the receiver's socket at once (its data
   queue, behind the socket's hints, `agent_hub.stream.ws.DeviceSocket.offer_data`) and keeps nothing else.
 - `run.close {placement, phase, role}`: the end leaves; the other end gets `run.closed {reason: source_left |
-  target_left}`. A device socket that ends closes every transfer it has an end in the same way.
+  target_left}`, the end that left hears nothing and may open the phase again at once. A device socket that ends closes
+  every transfer it has an end in the same way.
 
 A transfer lasts at most `STREAM_SECONDS`, one of the phase `calls` `CALLS_SECONDS` (`run.closed {reason: expired}`);
 the hub, not a device, bounds it.
@@ -275,11 +276,15 @@ class Channels:
         await self._close(found, reason, audit=audit)
 
     async def _close(self, found: Transfer, reason: str, *, audit: Audit) -> None:
+        """End `found` once and tell its ends. The end that left hears nothing: it waits for no answer, and it may have
+        opened the same phase again meanwhile, whose new end would take this frame as its own."""
         if self.transfers.pop((found.placement, found.phase), None) is not found:
             return
         if found.timer is not None:
             found.timer.cancel()
         for item in found.ends.values():
+            if reason == f"{item.role}_left":
+                continue
             item.sink.offer_data(text("run.closed", found.placement, found.phase, item.role, reason=reason))
         if found.paired:
             device = next(iter(found.ends.values())).sink.device_id
