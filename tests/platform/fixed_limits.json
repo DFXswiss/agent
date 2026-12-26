@@ -1480,6 +1480,7 @@
   "src/agent_runner/inbox/pull.py": {
    "MAX_ROUNDS": "answer",
    "MAX_SEEN": "answer",
+   "MAX_SEQ": "integer",
    "PAGE_LIMIT": "time"
   },
   "src/agent_runner/install/build.py": {
