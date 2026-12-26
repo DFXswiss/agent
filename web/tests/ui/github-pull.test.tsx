@@ -10,7 +10,9 @@ import { describe, expect, it } from 'vitest';
 import { prLinkBodyKey, prLinkKey, prLinkTag, sealPrLink } from '../../src/core/crypto/context';
 import { epochKey, WG } from '../../src/core/log/state';
 import { viewOf } from '../../src/core/monitoring/views';
+import { HubError } from '../../src/core/net/signedFetch';
 import type { PullRef } from '../../src/core/pulls/address';
+import { pullPath } from '../../src/core/records/api';
 import { addKeys, setLog } from '../../src/core/store/slices/orgs';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import { PullDeepLinkAllScreen, PullDeepLinkScreen } from '../../src/ui/screens/github-pull/PullDeepLinkScreen';
@@ -18,6 +20,7 @@ import { routes } from '../../src/ui/screens/github-pull/routes';
 import { DEEP_LINK_ROUTE } from '../../src/core/pulls/deeplink';
 import { afterSignIn, loginTarget, needsUnlock } from '../../src/ui/shell/guard';
 import { idOf } from '../core/log/world';
+import { pullAnswer } from '../core/records/fixtures';
 import { taskRow, taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
 import type { Responsible, ResponsibleTask } from '../../src/core/pulls/responsible';
@@ -186,6 +189,59 @@ describe('registration', () => {
 
   it('is reported as the view type `other`', () => {
     expect(viewOf(PATH, '')).toBe('other');
+  });
+});
+
+describe('the reviews of a release', () => {
+  /** The page of the linked example, whose row the hub answers with `row`, and the calls for its release reviews. */
+  async function page(row: Record<string, unknown>, { records = true, linked = true } = {}) {
+    const t = await taskWorld();
+    profile(t);
+    base(t, [t.wg]);
+    const features = { pull_records: records };
+    act(() => t.store.update('config', (config) => ({ ...config, config: { ...config.config, features } as never })));
+    oneRead(t, linked ? [[t.wg, await linkIn(t, t.wg, TASK, EXAMPLE)]] : []);
+    t.client.on(`GET ${pullPath(t.org, EXAMPLE)}`, () => pullAnswer({ number: EXAMPLE.number, ...row }));
+    const reviews = `GET /v1/orgs/${t.org}/release-reviews`;
+    t.client.on(reviews, () => {
+      throw new HubError('unavailable', 503);
+    });
+    mount(t, SCREEN, PATH);
+    return () => t.client.of(reviews);
+  }
+
+  it('are asked for on a pull request the hub names as staging -> main, and a failed read is said there', async () => {
+    const calls = await page({ base: 'main', head: 'staging' });
+    expect(await screen.findByTestId('release.reviews.unread')).toHaveTextContent(
+      'The reviews of this release could not be read.',
+    );
+    expect(calls()).toHaveLength(1);
+  });
+
+  it('cost and show nothing on every other pull request', async () => {
+    for (const row of [
+      { base: 'develop', head: 'fix-typo' },
+      { base: 'staging', head: 'develop' },
+      { base: 'main', head: 'hotfix' },
+      { base: 'main' },
+    ]) {
+      const calls = await page(row);
+      // the records have read the hub's row
+      await screen.findByTestId('records.unserved');
+      expect(calls(), JSON.stringify(row)).toHaveLength(0);
+      expect(screen.queryByTestId('release.reviews')).toBeNull();
+      cleanup();
+    }
+    // without a row of the hub nothing says that it is a release: no task links it, or the records are off
+    for (const [options, shown] of [
+      [{ linked: false }, 'deeplink.none'],
+      [{ records: false }, 'deeplink.hit'],
+    ] as const) {
+      const calls = await page({ base: 'main', head: 'staging' }, options);
+      await screen.findByTestId(shown);
+      expect(calls(), shown).toHaveLength(0);
+      cleanup();
+    }
   });
 });
 

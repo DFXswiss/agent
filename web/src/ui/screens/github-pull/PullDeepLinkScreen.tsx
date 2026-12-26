@@ -12,8 +12,9 @@
 //   (`PullDeepLinkAllScreen`, the shared `FullListPage` with the orders newest and oldest first).
 // - For the release pull request `staging` -> `main` of DFXswiss/agent, the one release action of each workgroup that
 //   links it (`release/ReleaseSection.tsx`, ADR-1821), to a person with a live release grant there only.
-// - For an open release pull request an organization of the user keeps, linked or not, the states of its release review
-//   and security review with their start (`release/ReleaseReviews.tsx`).
+// - For an open release pull request `staging` -> `main` the states of its release review and security review with their
+//   start (`release/ReleaseReviews.tsx`), only once the hub's row the records below have read says that it is one: every
+//   other pull request, and one no task links, asks nothing and shows nothing of it.
 // - Per organization that links it, what the platform's records say of it - the stored decision once served, the
 //   reviews of its head, its tasks with their to-dos, the other records and the earlier heads (`records/
 //   PullRecords.tsx`, docs/platform/pull-request-records.md "The page") - only while the hub has `pull_records` or
@@ -48,6 +49,7 @@ import {
   deepLinkRef,
   findPull,
 } from '../../../core/pulls/deeplink';
+import type { PullBranches } from '../../../core/records/api';
 import { CARD, CARD_SECTION, CARD_TITLE } from '../../calm/Card';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
 import { Overview, OverviewList } from '../../calm/Overview';
@@ -261,6 +263,7 @@ function Found({
 }) {
   const { t, locale } = useI18n();
   const { hits, tasks } = found;
+  const [branches, setBranches] = useState<PullBranches | null>(null);
   return (
     <>
       {hits.length === 0 && tasks.length === 0 && (
@@ -291,11 +294,11 @@ function Found({
         </section>
       )}
       {/* the records of the pull request and the to-dos of its tasks, behind `pull_records` and `task_todos` */}
-      <PullRecords pull={pull} hits={hits} />
+      <PullRecords pull={pull} hits={hits} onBranches={setBranches} />
       <MergeSections pull={pull} hits={hits} />
       <CiStartSections pull={pull} hits={hits} />
       <ReleaseSections pull={pull} hits={hits} />
-      <ReleaseReviews pull={pull} />
+      {branches?.base === 'main' && branches.head === 'staging' && <ReleaseReviews pull={pull} />}
       {tasks.map(({ org, responsible }) => (
         <section key={org} className={CARD_SECTION} data-testid="deeplink.tasks" data-org={org}>
           <OrgName org={org} />

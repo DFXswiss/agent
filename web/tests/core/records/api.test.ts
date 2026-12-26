@@ -263,6 +263,10 @@ describe('readPull', () => {
     const view = await readPull(t.context, t.org, REF);
     expect(t.client.calls[0]!.target).toBe(`/v1/orgs/${t.org}/pulls/DFXswiss/agent/${NUMBER}`);
     expect(view).toMatchObject({ headSha: HEAD, state: 'open', served: false, head: [], counts: null, decision: null });
+    // the branches only when the row names both
+    expect(view.branches).toBeNull();
+    t.client.on(`GET ${pullPath(t.org, REF)}`, () => pullAnswer({ base: 'main', head: 'staging' }));
+    expect((await readPull(t.context, t.org, REF)).branches).toEqual({ base: 'main', head: 'staging' });
   });
 
   it('takes the answer of the contract fixture with records and counts (#2293)', async () => {

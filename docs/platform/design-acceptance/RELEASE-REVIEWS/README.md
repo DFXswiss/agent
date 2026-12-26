@@ -5,7 +5,8 @@ A record of its time: the pictures show the web client as pull request #2855 bui
 
 **How they were made.**
 With Playwright (Chromium) in a work VM: the page `PullDeepLinkScreen` with the client's own stylesheet, without the app shell, and invented answers of the test double of the hub in the form of the route's contract.
-The test double does not answer the search for linked tasks completely, so every picture also shows "Eine Organisation konnte gerade nicht durchsucht werden" with its button below the section; that line belongs to the page and not to the section.
+A task links the pull request, and the row of the hub names it as `staging` -> `main`: only then does the page ask for the reviews.
+The test double gives no details of that task, so the card of the responsible task says "Die Angaben des Tasks waren nicht Teil der Antwort"; that line does not belong to the section.
 The language is German.
 Phone: 390 CSS px wide.
 Tablet: 768 CSS px wide.

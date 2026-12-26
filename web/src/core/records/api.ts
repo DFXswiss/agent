@@ -107,11 +107,19 @@ async function recordRows(
 /** The records of a page by their clear facts only (the earlier heads show no text). */
 const plainRows = (records: readonly PullRecord[]): RecordRow[] => records.map((record) => ({ record, text: null }));
 
+/** The branches of a pull request, by their names. */
+export interface PullBranches {
+  readonly base: string;
+  readonly head: string;
+}
+
 /** The pull request as the records show it. */
 export interface PullView {
   readonly headSha: string;
   /** The state the hub keeps; null for a pull request outside the core repositories, whose row keeps none. */
   readonly state: 'open' | 'merged' | 'closed' | null;
+  /** The base and head branch of the hub's row; null when the answer names them not. */
+  readonly branches: PullBranches | null;
   /** Whether the view is of a pull request outside the core repositories (`readOutside`). */
   readonly outside: boolean;
   /** Whether the hub's answer carries the records at all (an older hub, or the records not served yet: false). */
@@ -157,6 +165,10 @@ export async function readPull(
   return {
     headSha: answer.head_sha,
     state: answer.state,
+    branches:
+      typeof answer.base === 'string' && typeof answer.head === 'string'
+        ? { base: answer.base, head: answer.head }
+        : null,
     outside: false,
     served,
     head: await recordRows(context, org, ref.repo, head, wgOf),
@@ -192,6 +204,7 @@ export async function readOutside(
   return {
     headSha: pull.head_sha,
     state: null,
+    branches: null,
     outside: true,
     served: true,
     head: await recordRows(context, org, ref.repo, records, wgOf),

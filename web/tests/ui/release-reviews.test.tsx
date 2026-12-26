@@ -1,13 +1,13 @@
 // "Release-Review" and "Security-Review" on the page of a release pull request in jsdom (`ui/release/ReleaseReviews.tsx`):
 // every state in words with its links, the button only where the hub offers a start, a double click, a refusal, a lost
-// answer, the refresh, several organizations and a failed read. Every call is one of the hub's routes - never GitHub.
+// answer, the refresh, several organizations and a failed read. That the page asks for them only on a release pull
+// request is tested with the page (`github-pull.test.tsx`). Every call is one of the hub's routes - never GitHub.
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
 import { OPERATION_PARAMS } from '../../src/core/records/sealed';
 import type { ReleaseReview, ReleaseReviews as Answer } from '../../src/core/release/reviews';
 import { ReleaseReviews } from '../../src/ui/release/ReleaseReviews';
-import { PullDeepLinkScreen } from '../../src/ui/screens/github-pull/PullDeepLinkScreen';
 import {
   AT,
   eventsRoute,
@@ -277,15 +277,5 @@ describe('the reviews of a release', () => {
     const link = await screen.findByTestId('release.reviews.report');
     expect(link).toHaveAttribute('href', REPORT);
     expect(link).toHaveAttribute('rel', 'noopener noreferrer');
-  });
-
-  it('stands on the page of the pull request, also when no task links it', async () => {
-    const t = await taskWorld();
-    profile(t, [t.org]);
-    t.client.on(route(t.org), () => answer(t.wg));
-    const path = '/github/:owner/:repo/pull/:number';
-    mount(t, [{ path, element: <PullDeepLinkScreen /> }], `/github/${REPO}/pull/${NUMBER}`);
-    expect(await rows()).toHaveLength(2);
-    expect(screen.queryByTestId('deeplink.hit')).toBeNull();
   });
 });

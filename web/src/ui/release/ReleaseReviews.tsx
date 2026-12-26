@@ -3,6 +3,7 @@
 // (`core/release/reviews.ts`) and, for a person with a live release grant, the button that starts it
 // (`core/release/reviewStart.ts`).
 //
+// - The page mounts it only for a pull request the hub's row names as `staging` -> `main` (`PullDeepLinkScreen`).
 // - It asks every organization of the person, whatever workgroup links the pull request and whether the hub merges by
 //   itself; an organization that keeps no such release answers `404`, shows nothing and is not asked again until the
 //   page is opened anew. Several that keep it are told apart by their name.

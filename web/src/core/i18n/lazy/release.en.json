@@ -269,5 +269,5 @@
   "reviews.reason.not_open": "The pull request is no longer open.",
   "reviews.no_base": "The hub does not know the state of main yet; until then no review can start.",
   "reviews.gate": "The release gate does not count these results yet: after both reviews, a listed person still posts the two record comments on the pull request.",
-  "reviews.unread": "Whether this pull request has release reviews could not be read. The page tries again by itself."
+  "reviews.unread": "The reviews of this release could not be read. The page tries again by itself."
 }

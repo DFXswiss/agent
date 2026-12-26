@@ -61,7 +61,7 @@ const EARLIER = (from: string, on: NonNullable<OrderFacts['buildsOn']>): string[
 const RULES = [
   '',
   '## Rules',
-  '- Judge exactly the head commit named above. When the pull request gets a newer head, finish this run for the named head all the same.',
+  '- Judge exactly the head commit named above. When the pull request gets a newer head, finish the review of the named head and record the result for that head. The platform accepts it and shows it as outdated.',
   '- Change nothing in the reviewed repository. Do not merge, do not set the pull request to Ready and start no heavy test suite.',
   '- Ask nobody. Decide open points yourself and name them in the report.',
   '- Never report a pass that the work does not carry.',
