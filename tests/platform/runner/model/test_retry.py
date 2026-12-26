@@ -456,6 +456,7 @@ def test_a_continuation_that_failed_after_the_resume_is_handed_once_the_session_
         sid = await started(found, state_="suspended")
         await failed(found, sid)
         found.wall.now = T0 + FIRST
+        found.set_desired(state(listed(1, on_platform(2))))  # the order the real resume provisions
         found.guest.prompt_errors.append(GuestUnreachable("prompts"))
         await retry.run_once(found.deliverer)
         stored = await found.stored(sid)
