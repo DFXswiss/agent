@@ -865,6 +865,10 @@ refused address-independently; private ranges are in the table.
   stay, but `install` first writes the wrapper and sudoers without them (the runner can no longer act as them), then
   kills every process of them before the new anchor loads (while the old anchor still names them); the new anchor ends
   with `# retired slot account` and one `block return out quick user U` per such account.
+  An installation the device started itself (`agent_runner.workvm.cli` `main`, ADR-1821 section 14) refuses instead while such an account runs a VM (`workvm_slots_busy`).
+  With `--check` it changes nothing and answers, before the runner restarts, whether the settings give the device fewer slots than are installed, or one the anchor blocks, while a slot account runs a VM.
+  With `--check-running`, for a runner that is not restarted, it refuses such a change whether a VM runs or not (`workvm_slots_changed`).
+  It never adds a slot: it keeps to those the installed wrapper names, which are the ones a runner counts at its start; when that wrapper names none of the slots of the settings, it refuses with `workvm_slots_busy` and `unknown`.
   `check` accepts such
   block-all rules of accounts that are not slots.
   At its start the daemon reads these UIDs from
@@ -1775,6 +1779,9 @@ The work VM and its free browser (`workvm_browse`) stay as they are and unwatche
   other tool answers `ok:false` with that notice and the blank page.
   `seq` continues; idle still closes such a
   session after `idle_seconds`.
+- **A person on the screen** (ADR-106 section 4a): from the offer of the screen until the connection ended, the idle pass leaves the browser open and its idle time starts again at the end, every action of the session answers `ok:false` with a sentence that a person has the screen (the record keeps the attempt), and `browser.close` is `failed upstream_error` with that sentence.
+  An action that already runs ends first.
+  The end of the session, of its task and of the credit still close the browser session.
 - Log lines `runner.browser opened browser_id= ready_ms= workvm_id=`, `runner.browser restarted browser_id=`,
   `runner.browser closed browser_id= reason= actions=`, `runner.browser live browser_id= frames= bytes=`.
 
