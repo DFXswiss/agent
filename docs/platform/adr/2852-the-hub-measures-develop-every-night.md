@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-12-26), on the owner's order of that day.
 It amends points 1 and 2 of [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): the measuring run is the one start of heavy tests without a person's order for each time; no push, pull request, label or workflow starts one.
-Built in steps: the state of a run is there; the start by hand, the VMs, the pull request, the page and the nightly start follow in pull requests of their own.
+Built in steps: the state of a run and its start and stop by hand are there; the VMs, the pull request, the page and the nightly start follow in pull requests of their own.
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67), [E-76](../KONZEPT.md#e-76), [E-87](../KONZEPT.md#e-87), [E-88](../KONZEPT.md#e-88)
 - Deviates from DESIGN.md: no
@@ -22,17 +22,23 @@ Built in steps: the state of a run is there; the start by hand, the VMs, the pul
 1. A run belongs to one core repository and one commit: the head of develop at its start.
    At most one run per repository is under way; a second start joins it.
 2. The hub's clock starts at most one run per repository and night, a person any number after each other.
-3. A run is a list of jobs, and a job is one VM: one reads the two lists at the commit, one per test run, one per batch of endpoints, and a last one enters the results.
-   The longest job is placed first.
+3. A run is a list of jobs, and a job is one VM: one per test run, one per batch of endpoints, and a last one enters the results.
+   The hub plans them from the two lists of develop it holds itself ([ADR-2784](2784-the-hub-reads-the-lists-of-test-runs-and-response-times.md)), so no VM reads a list.
+   The VM that enters the results is placed first, then the longest job.
 4. The repository's own scripts run, measure and enter.
    The hub keeps the line a script printed for a row and gives it back to the script that enters it; it knows no format of a repository beyond that.
 5. Each finished row is kept at once, so a restart of the hub loses none.
 6. A red test run and an endpoint over 100 ms are results and are never repeated.
    A VM the platform lost gave no result: its job is placed once more, and after a second loss its open rows stay as they were and are named as not finished.
 7. A run with at least one result opens a pull request; a run without any fails and opens none.
-8. The hub keeps the names, results and times of the rows and no file or output, an exception to [E-67](../KONZEPT.md#e-67) of the same kind as [ADR-2778](2778-a-session-assigns-who-repairs-an-ignored-entry.md).
+8. The hub keeps the names, results and times of the rows and no file or output.
+   They are the next values of exactly the two lists the owner's exception to [E-67](../KONZEPT.md#e-67) covers ([ADR-2784](2784-the-hub-reads-the-lists-of-test-runs-and-response-times.md) point 6).
 9. Only the hub of production opens a real pull request, the first one from a run an administrator starts by hand (owner's decision).
    No other environment gets a real credential for it: there a run goes up to the finished commit and text against the stand-in for GitHub.
+10. A repository joins by its entry in `src/agent_hub/measuring/repositories.json` and by nothing else.
+    The file is empty until the VMs of a run are built, so that no run starts that cannot end.
+11. An administrator of the organization starts a run for one repository or for all, and stops one; every member reads the runs.
+    A start writes only the run and answers at once, and a job of the hub plans the VMs.
 
 ## Consequences
 
